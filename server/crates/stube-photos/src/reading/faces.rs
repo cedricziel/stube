@@ -8,6 +8,10 @@ use uuid::Uuid;
 
 /// From this overlap on, two boxes hold the same face.
 const SAME: f32 = 0.5;
+/// What a place counts whose face cannot be compared: a removed one, or one of another model.
+const UNKNOWN: f32 = 0.5;
+/// By how much a turn has to fit better than the others.
+const CLEAR: f32 = 0.1;
 
 /// What is known about a place in a photo from before.
 struct Known {
@@ -152,12 +156,12 @@ async fn write(
     Ok(())
 }
 
-/// By how many quarters the photo was turned clockwise since `known`: the turn that brings most
-/// places onto faces, and of those the one whose faces look most alike. None when that leaves
-/// more than one, as for a face in the middle.
+/// By how many quarters the photo was turned clockwise since `known`: the turn that brings the
+/// places onto the faces most like theirs. None when no turn is clearly best, as for a face in
+/// the middle. The number of places alone would swap two people who stand side by side.
 fn turn_of(known: &[Known], faces: &[Face]) -> usize {
     let faces: Vec<&Face> = faces.iter().collect();
-    let fits = [0, 1, 2, 3].map(|turn| {
+    let fits: [f32; 4] = [0, 1, 2, 3].map(|turn| {
         let places: Vec<Known> = known
             .iter()
             .map(|place| Known {
@@ -166,17 +170,25 @@ fn turn_of(known: &[Known], faces: &[Face]) -> usize {
                 vector: place.vector.clone(),
             })
             .collect();
-        let pairs = pairs(&places, &faces);
-        let alike: f32 = pairs
-            .iter()
-            .flat_map(|&(place, face)| places[place].vector.iter().zip(&faces[face].embedding))
-            .map(|(a, b)| a * b)
-            .sum();
-        (pairs.len(), alike)
+        pairs(&places, &faces)
+            .into_iter()
+            .map(|(place, face)| likeness(&places[place].vector, &faces[face].embedding))
+            .sum()
     });
     (1..fits.len())
-        .find(|&turn| (0..fits.len()).all(|other| other == turn || fits[turn] > fits[other]))
+        .find(|&turn| {
+            (0..fits.len()).all(|other| other == turn || fits[turn] > fits[other] + CLEAR)
+        })
         .unwrap_or(0)
+}
+
+/// From 0 for different faces to 1 for the same, and `UNKNOWN` without a vector to compare.
+fn likeness(before: &[f32], now: &[f32]) -> f32 {
+    if before.is_empty() {
+        return UNKNOWN;
+    }
+    let cosine: f32 = before.iter().zip(now).map(|(a, b)| a * b).sum();
+    cosine.max(0.0)
 }
 
 /// Where the box `at` is after `quarters` clockwise turns of the photo.

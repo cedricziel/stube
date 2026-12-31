@@ -94,7 +94,7 @@ When Photos calls `preview_ready()` with `wants.faces` set, photo-intelligence S
 
 ### Requirement: A changed photo keeps its people
 
-When faces are detected again in a changed photo, each new face that overlaps an old face with IoU ≥ 0.5 SHALL keep its person, assignment kind and rejections. This SHALL also hold when the photo was turned by a quarter, half or three quarters, for suppressions too.
+When faces are detected again in a changed photo, each new face that overlaps an old face with IoU ≥ 0.5 SHALL keep its person, assignment kind and rejections. This SHALL also hold when the photo was turned by a quarter, half or three quarters and is read with the same face model. Suppressions SHALL turn with the photo.
 
 #### Scenario: Turned photo keeps its people
 

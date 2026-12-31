@@ -115,7 +115,18 @@ impl World {
         let changed = "UPDATE m_photos.assets SET revision = revision + 1 WHERE id = $1";
         self.run(changed, asset).await;
         self.ready(asset, AssetKind::Photo).await;
-        self.detect().await;
+        assert_eq!(self.detect().await, JobOutcome::Done);
+        let mut tx = begin(self.test_db.db(), self.home).await;
+        let old: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_photos.ml_faces f JOIN m_photos.assets a ON a.id = f.asset_id \
+             WHERE a.id = $1 AND f.asset_revision <> a.revision",
+        )
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(old, 0, "every face is from the new picture");
+        assert_eq!(self.face_row(asset).await, Some((false, 0, None)));
     }
 
     /// The person of each face of `asset` and how they got it, by the face's own name.
@@ -438,6 +449,11 @@ const REMOVE_ANNA: &str = "WITH gone AS (DELETE FROM m_photos.ml_faces \
 async fn rotation_keeps_person() {
     let world = faces_only().await;
     let photo = world.photo_of_people(&[ANNA, BEN]).await;
+    let grouped = "UPDATE m_photos.ml_faces SET assignment = 'auto' \
+                   WHERE asset_id = $1 AND person_id = \
+                     (SELECT id FROM m_photos.ml_persons WHERE name = 'Ben')";
+    world.run(grouped, photo).await;
+    let ben = Some((Some("Ben".to_owned()), "auto".to_owned()));
 
     let mut turned = [ANNA, BEN];
     for _ in 0..3 {
@@ -445,7 +461,7 @@ async fn rotation_keeps_person() {
         world.change(photo, &turned).await;
 
         let people = world.people(photo, ["Anna", "Ben"]).await;
-        assert_eq!(people, [Some(named("Anna")), Some(named("Ben"))]);
+        assert_eq!(people, [Some(named("Anna")), ben.clone()]);
     }
 }
 
@@ -463,6 +479,24 @@ async fn a_photo_turned_upside_down_does_not_swap_two_people() {
 
     let people = world.people(photo, ["Anna", "Ben"]).await;
     assert_eq!(people, [Some(named("Anna")), Some(named("Ben"))]);
+}
+
+/// Anna's box moved too far to be found again, and both fit where the other one was.
+#[tokio::test]
+async fn a_face_that_moved_does_not_get_the_other_person() {
+    let world = faces_only().await;
+    let anna = ("Anna", [0.1, 0.35, 0.2, 0.3]);
+    let ben = ("Ben", [0.66, 0.35, 0.2, 0.3]);
+    let photo = world.photo_of_people(&[anna, ben]).await;
+
+    let turned = [
+        ("Anna", [0.62, 0.35, 0.2, 0.3]),
+        ("Ben", [0.14, 0.35, 0.2, 0.3]),
+    ];
+    world.change(photo, &turned).await;
+
+    let people = world.people(photo, ["Anna", "Ben"]).await;
+    assert_eq!(people, [Some(pending()), Some(named("Ben"))]);
 }
 
 #[tokio::test]
