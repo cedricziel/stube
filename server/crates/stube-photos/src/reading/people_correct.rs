@@ -50,7 +50,7 @@ pub(super) struct PhotosSplitPerson {
 
 impl PhotosSplitPerson {
     /// The faces as they are named, also twice, so that a fault can point at each.
-    fn parse(body: &[u8]) -> Result<(Vec<Uuid>, Option<String>), Problem> {
+    pub(super) fn parse(body: &[u8]) -> Result<(Vec<Uuid>, Option<String>), Problem> {
         let body: Self = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
         distinct(&body.faces, "faces", "face", MAX_FACES)?;
@@ -75,7 +75,7 @@ pub(super) struct PhotosAssignFace {
 }
 
 impl PhotosAssignFace {
-    fn parse(body: &[u8]) -> Result<Option<Uuid>, Problem> {
+    pub(super) fn parse(body: &[u8]) -> Result<Option<Uuid>, Problem> {
         let fault = |pointer, what: String| Problem::validation([FieldError::new(pointer, what)]);
         let body: Self =
             serde_json::from_slice(body).map_err(|error| fault("", error.to_string()))?;
@@ -141,7 +141,7 @@ async fn hold_people(
 }
 
 /// Makes somebody new, called `name`, of the faces `named`, which are `person`'s so far.
-async fn split(
+pub(super) async fn split(
     store: &PhotosStore,
     scope: &TxScope,
     principal: &Principal,
@@ -260,7 +260,7 @@ async fn take(tx: &mut HouseholdTx, face: Uuid, person: Uuid) -> Result<(), Prob
 }
 
 /// Says that `id` is `person`'s face, or with `None` that it is not whose it was.
-async fn assign(
+pub(super) async fn assign(
     store: &PhotosStore,
     scope: &TxScope,
     principal: &Principal,
@@ -328,14 +328,14 @@ fn named_in(stored: &StoredResponse, pointer: &str) -> Option<Uuid> {
     uuid_of(body.pointer(pointer)?.as_str()?, "person")
 }
 
-/// Refuses a caller who may not change the face any more, or does not see the person whom the
-/// earlier answer names.
-async fn still_assigned(
+/// Refuses a caller who may not change the face any more, or does not see the person `named` in
+/// the earlier answer.
+pub(super) async fn still_assigned(
     store: &PhotosStore,
     scope: &TxScope,
     principal: &Principal,
     face: Uuid,
-    stored: &StoredResponse,
+    named: Option<Uuid>,
 ) -> Result<(), Problem> {
     let ctx = store.ctx()?;
     let is_on = faces_are_on(ctx, scope).await?;
@@ -347,7 +347,7 @@ async fn still_assigned(
     let faces = hold(&mut tx, &[face]).await?;
     let photos = store.seen(&mut tx, principal).await?.1.seen().0;
     all_in(&photos, &faces, 1)?;
-    if let Some(person) = named_in(stored, "/person/id") {
+    if let Some(person) = named {
         people::all_seen(&mut tx, &photos, &[person]).await?;
     }
     tx.commit().await?;
@@ -395,7 +395,8 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
         async move {
             let scope = TxScope::from_principal(&principal)?;
             if let Some(Extension(stored)) = replay {
-                still_assigned(&store, &scope, &principal, id, &stored).await?;
+                let named = named_in(&stored, "/person/id");
+                still_assigned(&store, &scope, &principal, id, named).await?;
                 return again(stored, None);
             }
             let person = PhotosAssignFace::parse(&body)?;

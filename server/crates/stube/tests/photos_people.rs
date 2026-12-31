@@ -414,3 +414,124 @@ async fn assistants_read_and_name_people_as_their_member_may() {
     assert_eq!((&listed["items"], &one), (&json!([]), &not_found));
     f.stop().await;
 }
+
+/// Calls `photos_<tool>` for `account`, whose person gives `answer` when they are asked.
+fn told(f: &Fixture, account: AccountId, tool: &str, args: &Value, answer: &Value) -> Reply {
+    let assistant = f.token_for(account, "agent", SCOPES, "/mcp");
+    f.mcp_answered(&assistant, &format!("photos_{tool}"), args, answer)
+}
+
+/// Whoever may not change `anna`, or delete her, may not do it through an assistant either.
+fn others_are_refused(f: &Fixture, [bob, guest]: [AccountId; 2], anna: &str, face: &str) {
+    let ben = "stube:photos:person:0190aa00-0000-7000-8000-000000000001";
+    for (tool, args, for_bob) in [
+        (
+            "split_person",
+            json!({"person": anna, "faces": [face]}),
+            "not-found",
+        ),
+        (
+            "assign_face",
+            json!({"face": face, "person": null}),
+            "not-found",
+        ),
+        (
+            "merge_persons",
+            json!({"person": anna, "sources": [ben]}),
+            "not-found",
+        ),
+        ("delete_person", json!({"person": anna}), "forbidden"),
+    ] {
+        for (account, problem) in [(bob, for_bob), (guest, "forbidden")] {
+            let mut args = args.clone();
+            args["idempotency_key"] = json!(format!("refused {tool}"));
+            let refused = told(
+                f,
+                account,
+                tool,
+                &args,
+                &json!({"action": "accept", "content": {"confirm": true}}),
+            );
+            let problem = json!(format!("urn:stube:problem:{problem}"));
+            assert_eq!(refused.tool_problem()["type"], problem, "{}", refused.text);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn assistants_correct_people_as_their_member_may() {
+    let fake = fake_worker().await;
+    let f = server(fake.url(), TOKEN).await;
+    f.own_home().await;
+    let (bob, guest) = (f.new_member().await, f.new_member().await);
+    sqlx::query("UPDATE core.memberships SET role = 'guest' WHERE account_id = $1")
+        .bind(guest.uuid())
+        .execute(&f.admin_pool().await)
+        .await
+        .unwrap();
+    f.approve_account(bob).await;
+    f.approve_account(guest).await;
+    let app = f.token("user", SCOPES, "/api", f.home);
+    let faces = json!({"face_recognition": true});
+    let settings = "/api/v1/settings/photos/household";
+    assert_eq!(f.rest(&app, "PATCH", settings, Some(faces)).status, 200);
+    let anna = anna_in_three_photos(&f).await;
+    let get = |id: &Value, more: &str| {
+        let id = id.as_str().unwrap().rsplit(':').next().unwrap().to_owned();
+        f.rest(
+            &app,
+            "GET",
+            &format!("/api/photos/v1/persons/{id}{more}"),
+            None,
+        )
+    };
+    let hers = json!(anna);
+    let moved = get(&hers, "/faces").body["items"][0]["id"].clone();
+    others_are_refused(&f, [bob, guest], &anna, moved.as_str().unwrap());
+
+    let (yes, no) = (
+        json!({"action": "accept", "content": {"confirm": true}}),
+        json!({"action": "decline"}),
+    );
+    // Each is sent twice, as after an answer that got lost, and happens once.
+    let twice = |tool: &str, mut args: Value| {
+        args["idempotency_key"] = json!(tool);
+        let first = told(&f, f.account, tool, &args, &yes);
+        let again = told(&f, f.account, tool, &args, &yes);
+        assert_eq!(first.structured(), again.structured(), "{}", first.text);
+        first.structured().clone()
+    };
+    let ben = twice(
+        "split_person",
+        json!({"person": anna, "faces": [moved], "name": "Ben"}),
+    );
+    assert_eq!(ben["name"], "Ben");
+    assert_eq!(ben, get(&ben["id"], "").body);
+    assert_eq!(people(&f, f.account).len(), 2);
+
+    // Nothing is lost until the person says yes.
+    let merge = json!({"person": anna, "sources": [ben["id"]]});
+    let delete = json!({"person": anna});
+    let assistant = f.token("agent", SCOPES, "/mcp", f.home);
+    for (tool, args) in [("merge_persons", &merge), ("delete_person", &delete)] {
+        let mut args = args.clone();
+        args["idempotency_key"] = json!("not yet");
+        let declined = told(&f, f.account, tool, &args, &no);
+        let unasked = f.mcp_call(&assistant, &format!("photos_{tool}"), &args);
+        for (refused, why) in [(declined, "declined"), (unasked, "required")] {
+            let problem = format!("urn:stube:problem:mcp:confirmation-{why}");
+            assert_eq!(refused.tool_problem()["type"], problem, "{}", refused.text);
+        }
+    }
+    assert_eq!(people(&f, f.account).len(), 2);
+
+    let merged = twice("merge_persons", merge);
+    assert_eq!(merged, get(&hers, "").body);
+    assert_eq!(people(&f, f.account), [anna.as_str()]);
+    let nobodys = twice("assign_face", json!({"face": moved, "person": null}));
+    assert_eq!(nobodys["person"], json!(null));
+    assert_eq!(photos(&f, f.account, &anna).len(), 2);
+    assert_eq!(twice("delete_person", delete), json!({"deleted": true}));
+    assert_eq!(people(&f, f.account), Vec::<String>::new());
+    f.stop().await;
+}

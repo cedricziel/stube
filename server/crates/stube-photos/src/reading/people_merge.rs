@@ -47,7 +47,7 @@ pub(super) struct PhotosMergePersons {
 
 impl PhotosMergePersons {
     /// The people to merge into `target`, each once, in the order they are named.
-    fn parse(body: &[u8], target: Uuid) -> Result<Vec<Uuid>, Problem> {
+    pub(super) fn parse(body: &[u8], target: Uuid) -> Result<Vec<Uuid>, Problem> {
         let body: Self = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
         let sources = distinct(&body.sources, "sources", "person", MAX_SOURCES)?;
@@ -67,7 +67,7 @@ impl PhotosMergePersons {
 
 /// Gives `target` the faces of `sources`, also those in photos that the caller does not see,
 /// and removes `sources`. The caller must see every one of them.
-async fn merge(
+pub(super) async fn merge(
     store: &PhotosStore,
     scope: &TxScope,
     principal: &Principal,
