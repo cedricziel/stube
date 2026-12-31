@@ -481,7 +481,7 @@ change. **Rollback:** end the subscriptions or export them, restore the backup f
 the upgrade and start the previous binary, which refuses a newer schema. A binary that ignored
 the table would let people edit subscribed events.
 
-Groups 1 to 3 can be merged one by one. Groups 4 to 8 are merged together, so that no version
+Groups 1, 2, 3a and 3b can be merged one by one. Groups 4 to 8 are merged together, so that no version
 stores an address that nobody can end or replace, or sends requests without a limit. The
 screens follow in groups 9 and 10, and the form to subscribe comes last. The first release is
 groups 1 to 10.
@@ -498,9 +498,9 @@ To be written in the pull request that builds each part, with the reason:
 - `several-calendars`, groups 4 and 7 here: feeds are no longer a non-goal, `can_change` is
   false for the owner of a subscription, the question before a share of one, and what taking one
   over does to the address.
-- `member-calendars`, group 3 here: an import counts an event as private when any `CLASS` line or
+- `member-calendars`, group 3b here: an import counts an event as private when any `CLASS` line or
   a repeated part says so.
-- `calendar-reminders`, group 3 here: "keep what another app set" does not cover a feed.
+- `calendar-reminders`, group 3b here: "keep what another app set" does not cover a feed.
 
 ## Roadmap decisions
 

@@ -576,8 +576,11 @@ pub async fn run_claimed(
         completed: Arc::clone(&completed),
     });
     let attempt = u32::try_from(job.attempt).unwrap_or(0);
-    let ctx = JobCtx::new(job.id, &job.kind, job.household, attempt, control)
+    let mut ctx = JobCtx::new(job.id, &job.kind, job.household, attempt, control)
         .with_automation_parent(job.automation_parent);
+    if let Some(dispatcher) = crate::dispatch::dispatcher(&registry, &job) {
+        ctx = ctx.with_action_dispatcher(dispatcher);
+    }
     let run = info.kind.handler.clone();
     let (waiting_db, waiting_job, mut stop) = (db.clone(), job.clone(), cancelled);
     let mut handler = tokio::spawn(async move {

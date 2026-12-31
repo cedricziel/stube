@@ -84,6 +84,7 @@ export const de: Texts = {
   calendar: "Kalender",
   calendars: "Kalender",
   untitled: "Ohne Titel",
+  cancelled: "Abgesagt",
   close: "Schließen",
   cancel: "Abbrechen",
   tryAgain: "Noch einmal versuchen",

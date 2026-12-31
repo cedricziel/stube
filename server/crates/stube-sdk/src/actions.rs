@@ -51,6 +51,31 @@ impl ActionDescriptor {
             input_schema: input_schema.into(),
         }
     }
+
+    /// Checks `input` against the schema; the host calls it before the handler.
+    ///
+    /// # Errors
+    ///
+    /// [`ActionError::InvalidInput`] when it does not match, and [`ActionError::Internal`]
+    /// for a schema that startup would have refused.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn check_input(&self, input: &Value) -> Result<(), ActionError> {
+        let schema = serde_json::from_str(&self.input_schema).map_err(|_| ActionError::Internal)?;
+        let schema = compile(&schema).map_err(|_| ActionError::Internal)?;
+        if schema.is_valid(input) {
+            Ok(())
+        } else {
+            Err(ActionError::InvalidInput)
+        }
+    }
+}
+
+fn compile(schema: &Value) -> Result<jsonschema::Validator, jsonschema::ValidationError<'static>> {
+    jsonschema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .offline()
+        .build(schema)
 }
 
 /// Why a module's action could not run. It carries a fixed, safe code and no user data.
@@ -100,6 +125,11 @@ pub trait ActionHandler: Send + Sync {
     fn descriptor(&self) -> &ActionDescriptor;
 
     /// Runs the action for the host-bound `call`, returning a JSON result string.
+    ///
+    /// When [`ActionCall::take_transaction`] gives a transaction, do every write of the
+    /// action in it and commit exactly that one. It holds the member's approval, so a write
+    /// in any other transaction is not covered by it and may outlive a revocation. The host
+    /// treats a success that left the transaction untaken as an internal error.
     ///
     /// # Errors
     ///
@@ -327,11 +357,7 @@ fn schema_problem(source: &str) -> Option<String> {
     if let Err(error) = jsonschema::meta::options().validate(&document) {
         return Some(format!("not a JSON Schema 2020-12 document: {error}"));
     }
-    if let Err(error) = jsonschema::options()
-        .with_draft(jsonschema::Draft::Draft202012)
-        .offline()
-        .build(&document)
-    {
+    if let Err(error) = compile(&document) {
         return Some(format!("does not compile: {error}"));
     }
     None
