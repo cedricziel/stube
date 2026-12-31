@@ -33,6 +33,10 @@ export const deFormal: Texts = {
     someShort: (locks) =>
       de.seen.someShort(locks).replace("siehst nur du", "sehen nur Sie"),
   },
+  did: {
+    ...de.did,
+    bookTaken: (name) => `${name} gehört jetzt Ihnen`,
+  },
   notices: {
     ...de.notices,
     denied: "Das dürfen Sie nicht mehr. Deshalb wurde nichts geändert.",
@@ -58,6 +62,8 @@ export const deFormal: Texts = {
     you: (what) =>
       `${what === "contact" ? "Diesen Kontakt sehen" : "Diese Kontakte sehen"} in Stube nur Sie. Wer den Server betreibt, kommt an die gespeicherten Daten.`,
     onlyLook: " Ändern können Sie hier nichts.",
+    left: (take) =>
+      de.audience.left(take).replace("Du kannst", "Sie können"),
   },
   form: {
     ...de.form,
@@ -111,10 +117,24 @@ export const deFormal: Texts = {
       `Damit endet nur die Freigabe mit Ihrem Namen. „${name}“ sehen Sie weiter, weil das Adressbuch mit dem ganzen Haushalt geteilt ist${change ? ". Vielleicht können Sie es dann nicht mehr ändern" : ""}.`,
     people: (name, owner) =>
       `Sie sehen „${name}“ und seine Kontakte nicht mehr, auch nicht auf Ihren Handys. ${owner ? `Nur ${owner}` : "Nur wem es gehört,"} kann es wieder mit Ihnen teilen.`,
+    ownerless: (name) =>
+      `Sie sehen „${name}“ und seine Kontakte nicht mehr, auch nicht auf Ihren Handys. Es gehört niemandem mehr, der es wieder mit Ihnen teilen könnte.`,
     lost: {
       out: formal(de.leave.lost).out,
       unknown:
         "Der Server hat nicht geantwortet. Deshalb ist nicht klar, ob Sie das Adressbuch verlassen haben. Versuchen Sie es noch einmal: Mehr als einmal geht nicht.",
+    },
+  },
+  takeOver: {
+    ...de.takeOver,
+    description: (change) =>
+      de.takeOver
+        .description(change)
+        .replace("gehört es dir, und du kannst", "gehört es Ihnen, und Sie können"),
+    full: de.takeOver.full.replace("Du hast", "Sie haben"),
+    lost: {
+      out: formal(de.takeOver.lost).out,
+      unknown: again(de.takeOver.lost.unknown).replace("dir gehört", "Ihnen gehört"),
     },
   },
   naming: {

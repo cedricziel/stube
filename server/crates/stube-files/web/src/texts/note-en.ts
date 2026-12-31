@@ -16,6 +16,9 @@ export const note = {
     saving: "Saving…",
     notYet: "Not saved yet",
     saved: "Saved",
+    /** The browser refuses to store it. */
+    unkept:
+      "This browser does not keep unsaved text. Leave this page open until the note is saved.",
   },
   noConnection: "There is no connection.",
   noEditor: "The editor could not be loaded. Reload the page to write.",
@@ -82,6 +85,8 @@ export const note = {
     joined: (title: string) =>
       `Changes somebody else made in ${title} were added.`,
     ownNotes: (title: string) => `Your text is in ${title}, in your own Notes.`,
+    /** Text that an earlier page left on the device. */
+    resumed: (title: string) => `Your unsaved text in ${title} is saved now.`,
     saved: (name: string, moved: boolean) =>
       `Saved ${name}.${moved ? " It was renamed or moved since you opened it." : ""}`,
     /** `home`: in the folder Notes in the person's Home. `updates`: the next save goes there. */

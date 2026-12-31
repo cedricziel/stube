@@ -5336,6 +5336,7 @@ dependencies = [
  "stube-testkit",
  "stube-thumbnails",
  "stube-web",
+ "stube-workflows",
  "tempfile",
  "thiserror 2.0.24",
  "time",
@@ -6116,6 +6117,15 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "stube-workflows"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "stube-sdk",
+ "uuid",
 ]
 
 [[package]]
