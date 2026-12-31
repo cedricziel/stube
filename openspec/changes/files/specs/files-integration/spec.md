@@ -94,7 +94,7 @@ Files SHALL record, in the transaction of each user action, an ActivityStreams a
 
 ### Requirement: Object resolution
 
-Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to summaries with the name as title, the space and the parent path truncated to the ancestors the caller can view as subtitle, `in_own_space` when that path starts at the root of the caller's own home, an icon by media type, the media type, the update time, `deep_link` equal to the route `/files/file/{id}` or `/files/folder/{id}`, and `web_url` equal to `<public_url>/app` followed by the deep link; trashed nodes SHALL resolve as not found.
+Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to summaries with the name as title, the space and the parent path truncated to the ancestors the caller can view as subtitle, an icon by media type, the media type, the update time, `deep_link` equal to the route `/files/file/{id}` or `/files/folder/{id}`, and `web_url` equal to `<public_url>/app` followed by the deep link; trashed nodes SHALL resolve as not found.
 
 #### Scenario: Resolve a file
 
@@ -115,7 +115,20 @@ Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to
 
 - **WHEN** a member resolves their own file at `Contracts/Flat/2026` in their home
 - **THEN** the subtitle is `Home › Contracts › Flat › 2026`, without the file's own name
-- **AND** the summary carries `in_own_space`
+
+#### Scenario: Nothing above is visible
+
+- **WHEN** member B, to whom a single file or a mounted folder was shared, resolves it
+- **THEN** the summary has no subtitle, and for a mount not the name the host configured it under
+
+### Requirement: The caller's own home is marked
+
+Files SHALL set `in_own_space` in a summary when the path in its subtitle starts at the root of the caller's own home, and only then.
+
+#### Scenario: An own file
+
+- **WHEN** a member resolves their own file in a folder of their home
+- **THEN** the summary carries `in_own_space`
 
 #### Scenario: Somebody else's home
 
@@ -126,11 +139,6 @@ Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to
 
 - **WHEN** a member resolves a file in a shared space whose name is `Home`
 - **THEN** the summary does not carry `in_own_space`
-
-#### Scenario: Nothing above is visible
-
-- **WHEN** member B, to whom a single file or a mounted folder was shared, resolves it
-- **THEN** the summary has no subtitle, and for a mount not the name the host configured it under
 
 ### Requirement: Client surface and settings
 
