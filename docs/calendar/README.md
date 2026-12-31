@@ -590,7 +590,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: text/calendar' 
 
 An event that is already there with other text stays as it is, unless you add
 `replace=true`. Events marked private or confidential are left out of a calendar that
-other people see, unless you add `include_private=true`. A repeated request adds nothing twice, so it needs no
+other people see, unless you add `include_private=true`. If Stube cannot tell which events
+of a file are private, every event of that file is treated as possibly private and left out
+unless you add `include_private=true`; the report gives the reason `may_be_private`. A repeated request adds nothing twice, so it needs no
 Idempotency-Key, and the route ignores one. A file has at most 32 MiB and 50,000 entries, and
 a calendar holds 20,000 events. A 429 means that two other files are being read: wait as
 long as `Retry-After` says. Importing needs calendar:read and calendar:write.
@@ -601,8 +603,8 @@ again. There is no tool for it, because the file does not fit in an answer to an
 
 An assistant uses `calendar_import_events` for a file of at most 1 MiB. It asks you before
 every import, also when you allowed it to change things unattended. The question names the
-calendar and who sees it, says when private events are shared or different ones replaced, and
-gives the numbers. It shows no text from the file. If Stube could not check the file first,
+calendar and who sees it, says when private events are shared, including when Stube cannot
+tell which events of a file are private, or different ones replaced, and gives the numbers. It shows no text from the file. If Stube could not check the file first,
 the question says so.
 
 To ask what happens in a time range, send GET to `/api/calendar/v1/occurrences` or call

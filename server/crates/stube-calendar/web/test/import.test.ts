@@ -19,6 +19,7 @@ const found: Report = {
   different: 0,
   replaced: 0,
   private: 2,
+  private_unclear: false,
   left_out: [
     {
       reason: "task",
@@ -236,6 +237,36 @@ test("says what is wrong with a file", async () => {
   await view.findByText(/larger than 32 MiB/);
   expect(view.queryByText("4,997 new events")).toBeNull();
   expect(fake.sent.length).toBe(sent);
+});
+
+test("asks before importing events that may be private", async () => {
+  const { view, pick } = await open({
+    private: 1,
+    private_unclear: true,
+    left_out: [
+      {
+        reason: "may_be_private",
+        count: 1,
+        parts: [{ line: 10, title: "School trip" }],
+      },
+    ],
+  });
+  await fireEvent.click(view.getByRole("radio", { name: "Household" }));
+  await pick();
+  expect(
+    await view.findByText(
+      "Stube cannot tell which events in this file are private. They stay out of a calendar that others can see unless you include them.",
+    ),
+  ).toBeTruthy();
+  expect(
+    view.getByRole("checkbox", {
+      name: /Also import 1 event, which may be private/,
+    }),
+  ).toBeTruthy();
+  expect(
+    view.getByText("Others can then see private events too."),
+  ).toBeTruthy();
+  expect(view.queryByText("They are not private any more then.")).toBeNull();
 });
 
 test("an ended sign-in says so, and lost access ends the import", async () => {

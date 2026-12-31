@@ -16,7 +16,7 @@ const PREFIX: &str = "modules.files";
 /// The shortest and longest `scan_interval`, as written in errors and in seconds.
 const SCAN_INTERVAL_TEXT: (&str, &str) = ("15m", "7d");
 const SCAN_INTERVAL: std::ops::RangeInclusive<Duration> =
-    Duration::from_secs(15 * 60)..=Duration::from_secs(7 * 86_400);
+    Duration::from_mins(15)..=Duration::from_hours(168);
 
 /// The longest mount id (`^[a-z0-9][a-z0-9-]{0,23}$`, mvp-reconciliation F14).
 const MAX_MOUNT_ID: usize = 24;
@@ -395,7 +395,7 @@ fn valid_mount_id(id: &str) -> bool {
 }
 
 pub(crate) const fn default_scan_interval() -> Duration {
-    Duration::from_secs(6 * 3600)
+    Duration::from_hours(6)
 }
 
 const fn yes() -> bool {
@@ -460,7 +460,7 @@ mod tests {
         let (_dir, path) = real_dir();
         let config = mounts(&json!({"media": {"path": path, "read_only": true}}));
         let media = &config.external_mounts["media"];
-        assert_eq!(media.scan_interval, Duration::from_secs(6 * 3600));
+        assert_eq!(media.scan_interval, Duration::from_hours(6));
         assert!(media.watch && media.one_filesystem && media.households.is_empty());
         assert_eq!(config.validate(&system_paths()), Ok(Vec::new()));
     }

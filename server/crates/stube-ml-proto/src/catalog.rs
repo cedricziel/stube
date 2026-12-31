@@ -373,7 +373,7 @@ fn is_pinned(raw: &str) -> bool {
     let text = format!(
         "{}{}",
         url.path(),
-        url.query().map(|q| format!("?{q}")).unwrap_or_default()
+        url.query().map_or_default(|q| format!("?{q}"))
     );
     // A git commit (full or abbreviated) in the path or query.
     let commit = text

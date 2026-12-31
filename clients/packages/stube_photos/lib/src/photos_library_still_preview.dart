@@ -26,6 +26,7 @@ import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
 import 'photo_zoom_pivot.dart';
+import 'photos_kept_notice.dart';
 import 'photos_link_problem.dart' show ViewerProblemView;
 import 'photos_link_sheet.dart';
 import 'photos_send_copy.dart';
@@ -258,6 +259,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.onAssetDenied,
     this.closeOnDenial = true,
     required this.onReauthenticationRequired,
+    this.onSignInAgain,
     required this.retryDeadline,
     required this.onRetryAfter,
     this.openSourceFile,
@@ -308,6 +310,10 @@ class PhotosLibraryStillPreview extends StatefulWidget {
 
   /// Clears the Library into its scoped reauthentication state.
   final VoidCallback onReauthenticationRequired;
+
+  /// Starts sign-in again beside what is shown. With it a refused read keeps the page open
+  /// and says so, and [onReauthenticationRequired] is called only for an ended sign-in.
+  final VoidCallback? onSignInAgain;
 
   /// When the server last asked this account to wait before another request
   /// for [item]'s preview, if that moment has not passed.
@@ -474,6 +480,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   var _generation = 0;
   var _loading = true;
   var _closed = false;
+
+  /// The server refused a read although the sign-in has not ended.
+  var _refused = false;
   var _retired = false;
   var _handlingTerminalResult = false;
   var _popScheduled = false;
@@ -551,7 +560,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (newMonth || _positionOf(widget.order) != _positionOf(oldWidget.order)) {
       _announce(moved: moved, newMonth: newMonth);
     }
-    if (moved) _moveToCurrentItem();
+    if (moved) {
+      _refused = false;
+      _moveToCurrentItem();
+    }
   }
 
   /// Says the position once the frame is built, plus the edge a move reached.
@@ -969,9 +981,33 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     );
   }
 
+  /// Asks the server again after a refusal; a shown photo stays while it does.
+  Future<void> _tryAfterRefusal() async {
+    final generation = _generation;
+    if (!_isCurrent(generation)) return;
+    setState(() => _refused = false);
+    if (_image == null) return _retry();
+    try {
+      await widget
+          .createClient(
+            session: widget.session,
+            isCurrent: () => _isCurrent(generation),
+          )
+          .photoInfo(widget.item.id);
+      if (_isCurrent(generation) && !widget.viewOnly) {
+        unawaited(_askMayShare(generation));
+      }
+    } on Object catch (error) {
+      if (!_isCurrent(generation)) return;
+      if (error is StubeProblem) _handleReadProblem(error);
+    }
+  }
+
   bool _handleReadProblem(StubeProblem problem) {
     if (problem.status == 401 ||
-        problem.type == 'urn:stube:problem:unauthenticated') {
+        problem.type == 'urn:stube:problem:unauthenticated' ||
+        // A token that is gone reports as a passing failure, but nobody is signed in.
+        widget.onSignInAgain != null && photosSignInEnded(widget.session)) {
       _endForSignIn();
       return true;
     }
@@ -1240,8 +1276,22 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   }
 
   /// Ends the viewer because the account must sign in again, as a 401 on the preview does.
+  /// With [PhotosLibraryStillPreview.onSignInAgain] it stays open unless the sign-in ended.
   void _endForSignIn() {
     if (!mounted || _closed || _retired || _handlingTerminalResult) return;
+    if (widget.onSignInAgain != null && !photosSignInEnded(widget.session)) {
+      _sendCopy?.stop();
+      setState(() {
+        _refused = true;
+        _loading = false;
+        _problem = null;
+        _clearInfo();
+        _choosingAlbum = false;
+        _linking = false;
+        _linkHeld = false;
+      });
+      return;
+    }
     _handlingTerminalResult = true;
     _closed = true;
     _loading = false;
@@ -1545,6 +1595,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             ownershipChanges: _paintRevocation,
             createClient: widget.createClient,
             onReauthenticationRequired: _endForSignIn,
+            onSignInAgain: widget.onSignInAgain,
           ),
         ),
       ),
@@ -1867,6 +1918,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                                           ),
                                         ),
                                       )
+                                    : _refused
+                                    ? _refusal()
                                     : _previewError(_problem!),
                               ),
                       ),
@@ -1901,6 +1954,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          // Over the photo, which stays as it was.
+                          if (_refused && showImage)
+                            Flexible(
+                              child: Material(
+                                color: Theme.of(context).colorScheme.surface,
+                                child: _refusal(),
+                              ),
+                            ),
                           if (widget.attribution case final line?)
                             _noticeOf(tokens, line(_says)),
                           if (_sendCopy case final copy?)
@@ -2243,6 +2304,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       });
     });
   }
+
+  Widget _refusal() => PhotosViewerRefusal(
+    onSignIn: widget.onSignInAgain!,
+    onTryAgain: () => unawaited(_tryAfterRefusal()),
+  );
 
   Widget _previewError(StubeProblem problem) => SingleChildScrollView(
     child: Semantics(

@@ -1,6 +1,7 @@
-//! `POST /me/watch-sign-ins`: a code that Hub passes to the paired Watch for a sign-in of
-//! its own. No step-up: the Watch gets less than Hub has, and no longer than Hub has it. No
-//! tool returns a code, for the reason `device_setup` gives.
+//! `POST /me/watch-sign-ins` and `POST /me/files-provider-sign-ins`: a code that Hub passes
+//! to the paired Watch, or to its place in the Files app and Finder, for a sign-in of its own.
+//! No step-up: each gets less than Hub has, and no longer than Hub has it. No tool returns a
+//! code, for the reason `device_setup` gives.
 
 use axum::extract::State;
 use axum::routing::post;
@@ -13,27 +14,39 @@ use stube_sdk::{CoreProblem, ModuleCtx, Principal, Problem};
 use super::{ApiHandle, Route};
 use crate::oauth::clients::APP_CLIENT_ID;
 use crate::oauth::token::Failure;
-use crate::oauth::token::watch::{CODE_LIFETIME, Hub};
+use crate::oauth::token::by_hub::{ByHub, CODE_LIFETIME, FILES_PROVIDER, Hub, WATCH};
 
 pub(super) fn routes() -> Vec<Route> {
-    vec![(
-        Method::POST,
-        "/me/watch-sign-ins",
-        "createWatchSignIn",
-        post(create),
-    )]
+    vec![
+        (
+            Method::POST,
+            "/me/watch-sign-ins",
+            "createWatchSignIn",
+            post(|_: State<ModuleCtx>, handle, principal, headers| {
+                create(&WATCH, handle, principal, headers)
+            }),
+        ),
+        (
+            Method::POST,
+            "/me/files-provider-sign-ins",
+            "createFilesProviderSignIn",
+            post(|_: State<ModuleCtx>, handle, principal, headers| {
+                create(&FILES_PROVIDER, handle, principal, headers)
+            }),
+        ),
+    ]
 }
 
 #[derive(Serialize)]
 struct Answer {
     code: String,
     expires_in: i64,
-    /// Where the Watch redeems the code and reaches this server.
+    /// Where the client redeems the code and reaches this server.
     server: String,
 }
 
 async fn create(
-    State(_): State<ModuleCtx>,
+    by_hub: &ByHub,
     Extension(handle): Extension<ApiHandle>,
     principal: Principal,
     headers: HeaderMap,
@@ -58,7 +71,7 @@ async fn create(
         .flatten()
         .ok_or_else(refused)?;
     let code = devices
-        .watch_code(&hub)
+        .code_for(by_hub, &hub)
         .await
         .map_err(|failure| problem(&failure))?
         .ok_or_else(refused)?;

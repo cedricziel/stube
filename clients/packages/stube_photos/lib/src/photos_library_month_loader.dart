@@ -66,6 +66,43 @@ class PhotosLibraryMonthLoader extends ChangeNotifier {
     return request.completer.future;
   }
 
+  /// Takes the current refresh request for what is accepted, so that it stays shown while a
+  /// fresh index is read beside it. [carry] is told which body replaced which.
+  void adoptRefresh({
+    required void Function(
+      Map<PhotosLibraryAcceptedMonth, PhotosLibraryAcceptedMonth> replaced,
+    )
+    carry,
+  }) {
+    final refresh = refreshGeneration();
+    if (_disposed ||
+        _indexRequest != null ||
+        _contextGeneration != _generation ||
+        _contextRefreshGeneration == refresh) {
+      return;
+    }
+    _invalidateMonthAttempts();
+    _contextRefreshGeneration = refresh;
+    final replaced = <PhotosLibraryAcceptedMonth, PhotosLibraryAcceptedMonth>{};
+    for (final MapEntry(key: key, value: previous)
+        in _acceptedMonths.entries.toList()) {
+      final accepted = PhotosLibraryAcceptedMonth._(
+        this,
+        key,
+        previous.bodyGeneration,
+        previous._generation,
+        refresh,
+        previous.serverWasEmpty,
+      );
+      _acceptedMonths[key] = accepted;
+      final counts = _acceptedRenditionCounts.remove(previous);
+      if (counts != null) _acceptedRenditionCounts[accepted] = counts;
+      replaced[previous] = accepted;
+    }
+    carry(replaced);
+    _notify();
+  }
+
   /// Reads the index, and the bodies of the retained months whose tag changed,
   /// beside what is shown, which is not touched. Null when there is nothing to
   /// look beside; a failed read is thrown. [applyLook] shows the result.

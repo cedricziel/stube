@@ -225,8 +225,8 @@ pub struct EventsConfig {
 impl Default for EventsConfig {
     fn default() -> Self {
         Self {
-            retention: Duration::from_secs(7 * 24 * 3600),
-            max_retention: Duration::from_secs(30 * 24 * 3600),
+            retention: Duration::from_hours(168),
+            max_retention: Duration::from_hours(720),
             lane_concurrency: 4,
         }
     }
@@ -315,8 +315,8 @@ mod tests {
         assert_eq!(config.queue("music-mounted").concurrency, 1);
         assert_eq!(config.queue("search"), QueueConfig::served(2));
         assert_eq!(config.queue("search-rebuild"), QueueConfig::served(1));
-        assert_eq!(config.events.retention, Duration::from_secs(604_800));
-        assert_eq!(config.events.max_retention, Duration::from_secs(2_592_000));
+        assert_eq!(config.events.retention, Duration::from_hours(168));
+        assert_eq!(config.events.max_retention, Duration::from_hours(720));
         assert_eq!(config.events.lane_concurrency, 4);
         assert_eq!(config.sse.max_connections, 2_000);
         assert_eq!(config.sse.per_client, 4);
@@ -333,9 +333,9 @@ mod tests {
         assert_eq!(parse_duration("0"), Some(Duration::ZERO));
         assert_eq!(parse_duration("250ms"), Some(Duration::from_millis(250)));
         assert_eq!(parse_duration("30s"), Some(Duration::from_secs(30)));
-        assert_eq!(parse_duration("15m"), Some(Duration::from_secs(900)));
+        assert_eq!(parse_duration("15m"), Some(Duration::from_mins(15)));
         assert_eq!(parse_duration("2h"), Some(Duration::from_secs(7_200)));
-        assert_eq!(parse_duration("7d"), Some(Duration::from_secs(604_800)));
+        assert_eq!(parse_duration("7d"), Some(Duration::from_hours(168)));
         for bad in ["", "30", "s", "1.5s", "-1s", "3 s", "1w"] {
             assert_eq!(parse_duration(bad), None, "{bad}");
         }

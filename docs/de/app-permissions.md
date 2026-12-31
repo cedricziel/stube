@@ -29,7 +29,7 @@ Das Bild zeigt die Android-Version dieser Seite.
 
 ![Die Seite, die sagt, dass der Zugriff auf Fotos und Videos aus ist, mit den Schaltflächen Einstellungen öffnen, Erneut prüfen und Nicht jetzt](../images/joining/de/photo-access-off.png)
 
-**Später ändern.** Wähle auf der Seite oben **Einstellungen öffnen**. Erlaube den Zugriff, kehre zur App zurück und wähle **Erneut prüfen**. Du kannst auch die Einstellungen deines Handys öffnen und dort **Stube Photos** suchen.
+**Später ändern.** Wähle auf der Seite oben **Einstellungen öffnen**. Erlaube den Zugriff, kehre zur App zurück und wähle **Noch einmal prüfen**. Du kannst auch die Einstellungen deines Handys öffnen und dort **Stube Photos** suchen.
 
 ## Aufnahmeort in Fotos
 

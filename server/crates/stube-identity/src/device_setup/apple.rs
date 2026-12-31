@@ -91,7 +91,7 @@ pub(crate) fn profile(public_url: &Url, setup: &Redeemed) -> Zeroizing<String> {
     // Without the brackets that an IPv6 address has in a URL.
     let host = match public_url.host() {
         Some(Host::Ipv6(ip)) => ip.to_string(),
-        host => host.map(|host| host.to_string()).unwrap_or_default(),
+        host => host.map_or_default(|host| host.to_string()),
     };
     let accounts: Vec<Dict> = account
         .apps

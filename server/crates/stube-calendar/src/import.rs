@@ -102,6 +102,8 @@ struct Choices {
 enum CalendarImportReason {
     /// Marked private or confidential, and other people see the calendar.
     Private,
+    /// Stube cannot tell which events in the file are private.
+    MayBePrivate,
     /// A task.
     Task,
     /// A journal entry.
@@ -164,8 +166,11 @@ struct CalendarImportReport {
     different: usize,
     /// How many of the different ones the file replaces. The others stay as they are.
     replaced: usize,
-    /// How many events in the file are marked private or confidential.
+    /// How many events are private, or may be private because Stube cannot tell which
+    /// events in the file are private.
     private: usize,
+    /// Whether Stube cannot tell which events in the file are private.
+    private_unclear: bool,
     left_out: Vec<CalendarImportLeftOut>,
 }
 
@@ -285,6 +290,7 @@ async fn import(
             0
         },
         private,
+        private_unclear: file.private_is_unclear(),
         left_out: left_out(&file, public_only),
     };
     if !choices.dry_run {
@@ -319,10 +325,18 @@ fn left_out(file: &CalendarFile, public_only: bool) -> Vec<CalendarImportLeftOut
                 line: event.line(),
                 title: event.title().map(str::to_owned),
                 reason: Reason::Other,
+                uid: event.usable_uid().map(str::to_owned),
+                private: true,
+                event: true,
             })
             .collect();
         if !private.is_empty() {
-            groups.insert(CalendarImportReason::Private, private);
+            let reason = if file.private_is_unclear() {
+                CalendarImportReason::MayBePrivate
+            } else {
+                CalendarImportReason::Private
+            };
+            groups.insert(reason, private);
         }
     }
     let named = |part: LeftOut| CalendarImportPart {
@@ -652,7 +666,13 @@ pub(crate) async fn question(
             .as_ref()
             .is_none_or(|(seen_by, _)| *seen_by != CalendarSeenBy::You)
     {
-        said.push(counted("shares private events", |report| report.private));
+        let unclear = report.as_ref().is_some_and(|report| report.private_unclear);
+        let words = if unclear {
+            "may share private events, because Stube cannot tell which events in this file are private"
+        } else {
+            "shares private events"
+        };
+        said.push(counted(words, |report| report.private));
     }
     if choices.replace {
         said.push(counted("replaces different ones", |report| report.replaced));
@@ -739,7 +759,7 @@ pub(crate) fn route(slots: &Slots) -> RouteSpec {
         ),
         (
             "include_private",
-            "Also imports events marked private or confidential into a calendar that other people see",
+            "Also imports events marked private or confidential, or events that may be private because Stube cannot tell which events in a file are private, into a calendar that other people see",
         ),
     ] {
         let mut choice = parameter(name, ParameterIn::Query, Required::False);
@@ -766,13 +786,13 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "import_events",
         "Import a calendar file",
         "Import every event of an iCalendar file of at most 1 MiB into one calendar, by its ID from calendar_list_calendars. Use the private calendar unless the person asked to share the events. Call it with dry_run true first and tell the person what is new, what is different and what is left out, then again with dry_run false. Events that are already there are not added twice. The person is asked each time.",
-    )
+    ).title_in("de", "Kalenderdatei importieren")
     .input_schema(json!({"type":"object","properties":{
         "calendar":{"type":"string","description":"The ID of the calendar"},
         "ical":{"type":"string","description":"The whole text of the .ics file"},
         "dry_run":{"type":"boolean","description":"True to only report what would happen"},
         "replace":{"type":"boolean","description":"Replace events that are already there and say something else. They stay as they are when left out"},
-        "include_private":{"type":"boolean","description":"Also import events marked private or confidential into a calendar that other people see, such as the shared one. Only when the person asked for it"}
+        "include_private":{"type":"boolean","description":"Also import events marked private or confidential, or events that may be private because Stube cannot tell which events in a file are private, into a calendar that other people see, such as the shared one. Only when the person asked for it"}
     },"required":["calendar","ical","dry_run"],"additionalProperties":false}))
     .output_schema(inline("CalendarImportReport", &schemas()))
     // Titles of what is left out come from the file.

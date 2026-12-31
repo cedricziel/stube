@@ -27,6 +27,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::by_hub::ByHub;
 use super::{
     Failure, Form, Grant, Granted, MAX_BODY, TokenEndpoint, internal, invalid_grant, oauth, read,
     standing_since, unauthorized_client,
@@ -34,7 +35,7 @@ use super::{
 use crate::authn::ip::ClientIpConfig;
 use crate::authn::throttle::{Bucket, ThrottleError, ip_key};
 use crate::crypto::{OpaqueKind, OpaqueToken, RandomError, fill_random};
-use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE, WATCH_CLIENT_ID};
+use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE};
 use crate::oauth::no_store;
 use crate::tokens::jwt::AMR_DEVICE;
 
@@ -223,8 +224,8 @@ impl DeviceGrants {
     async fn begin(&self, headers: &HeaderMap, form: &Form) -> Result<Response, Failure> {
         let client = self.endpoint.authenticate(headers, form).await?;
         may_ask(&client)?;
-        // Hub asks for the Watch's codes (`watch`), so no link can.
-        if client.id == WATCH_CLIENT_ID {
+        // Hub asks for the codes of these, so no link can.
+        if ByHub::of(&client.id).is_some() {
             return Err(unauthorized_client());
         }
         let resource = self.endpoint.api_resource();
@@ -522,8 +523,8 @@ impl TokenEndpoint {
         presented: &str,
     ) -> Result<Granted, Failure> {
         may_ask(client)?;
-        if client.id == WATCH_CLIENT_ID {
-            return self.watch_grant(client, presented).await;
+        if let Some(by_hub) = ByHub::of(&client.id) {
+            return self.by_hub_grant(by_hub, client, presented).await;
         }
         let not_valid = || invalid_grant("the device code is not valid");
         let code = OpaqueToken::parse(OpaqueKind::Bare, presented).ok_or_else(not_valid)?;

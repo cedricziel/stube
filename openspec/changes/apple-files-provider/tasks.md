@@ -10,7 +10,7 @@ This lets every client show a viewer's space as read-only.
 
 ## 2. Uploading without wider rights
 
-- [ ] 2.1 Add the scope `core:upload`, included in `core:write`, and ask for it on the upload, blob check and attach routes. Prove with `write_access_to_the_core_includes_uploading_and_not_the_reverse` in `stube-sdk`, `create_needs_only_the_upload_scope_beside_its_own` in `server/crates/stube-files/tests/uploads.rs` and `the_upload_scope_opens_uploads_and_nothing_else` in `server/crates/stube/tests/blobs.rs`.
+- [x] 2.1 Add the scope `core:upload`, included in `core:write`, and ask for it on the upload, blob check and attach routes. Prove with `write_access_to_the_core_includes_uploading_and_not_the_reverse` in `stube-sdk`, `create_needs_only_the_upload_scope_beside_its_own` in `server/crates/stube-files/tests/uploads.rs` and `the_upload_scope_opens_uploads_and_nothing_else` in `server/crates/stube/tests/blobs.rs`.
 
 This unblocks a sign-in that can save files and nothing else.
 
@@ -18,9 +18,9 @@ This unblocks a sign-in that can save files and nothing else.
 
 Requires group 2, and group 1 "A sign-in for the Watch on the server" of `hub-watch-direct-connection`.
 
-- [ ] 3.1 Preregister `stube-files-provider` and turn the Watch's code into one function with a client and a scope list. Prove with failing tests in `server/crates/stube-identity/tests/files_provider_sign_in.rs`: `it_cannot_start_a_request`, `it_gets_only_files_and_uploads` and `a_hub_that_only_reads_gives_only_reading`. The Watch's tests stay green unchanged.
-- [ ] 3.2 Add `POST /api/v1/me/files-provider-sign-ins`. Prove with failing tests in the same file: `only_hub_starts_a_sign_in`, `a_code_works_once`, `a_code_of_the_watch_is_refused`, `signing_out_of_hub_ends_it`, `ending_it_keeps_hub`, `a_new_one_replaces_the_last` and `nobody_ends_that_of_another_member`.
-- [ ] 3.3 Run `make api-client`, add the flow to the `verify` skill and name the sign-in in English and German.
+- [x] 3.1 Preregister `stube-files-provider` and turn the Watch's code into one function with a client and a scope list. Prove with failing tests in `server/crates/stube-identity/tests/files_provider_sign_in.rs`: `it_cannot_start_a_request`, `it_gets_only_files_and_uploads` and `a_hub_that_only_reads_gives_only_reading`. The Watch's tests stay green unchanged.
+- [x] 3.2 Add `POST /api/v1/me/files-provider-sign-ins`. Prove with failing tests in the same file: `only_hub_starts_a_sign_in`, `a_code_works_once`, `a_code_of_the_watch_is_refused`, `signing_out_of_hub_ends_it`, `ending_it_keeps_hub`, `a_new_one_replaces_the_last` and `nobody_ends_that_of_another_member`.
+- [x] 3.3 Run `make api-client` and add the flow to the `verify` skill. The server names the sign-in in one language, as it names every other one.
 
 The sign-in can be created, listed and ended.
 
@@ -38,7 +38,7 @@ This unblocks both extensions.
 Requires groups 3 and 4.
 
 - [ ] 5.1 Add the extension target, its Keychain group and the principal class with listing and whole-file downloads. Prove with the failing test `opensThroughTheSystem`, which reads a file through the registered place on a simulator. Check on a real device that read-only items appear.
-- [ ] 5.2 Add **Show in Files** to Hub's settings, in English and German, with its states: off, connecting, on, server needs an update, ended. Prove with failing widget tests in `clients/apps/general/test/files_place_test.dart`, including sign-out and household switch.
+- [x] 5.2 Add **Show in Files** to Hub's settings, in English and German, with its states: off, connecting, on, server needs an update, ended. Prove with failing widget tests in `clients/apps/general/test/files_place_test.dart`, including sign-out and household switch.
 - [x] 5.3 End access without losing a draft. Prove with failing Swift tests `removesThePlaceWhenNothingWaits` and `keepsThePlaceWhileADraftWaits`.
 - [ ] 5.4 Add the extension to the signing lanes and their entitlement checks. Prove with failing tests for `signed_entitlements.rb`. The owner creates the identifiers and profiles.
 - [ ] 5.5 Attach a document from a shared space to a mail on a real iPhone, end the sign-in on the web, and record both in #3437. Write the guide.

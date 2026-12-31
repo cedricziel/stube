@@ -43,7 +43,7 @@ risk that a module reads from the home network.
 
 ## 3a. Cancelled events
 
-About 320 lines. A person sees at once which event of an imported calendar is cancelled.
+About 720 lines. A person sees at once which event of an imported calendar is cancelled.
 
 - [x] 3.1 Start with `cancelled_series_and_cancelled_day` in `stube-ical`, and `cancelled_parity` and `other_days_answer_as_before` in `tests/calendar.rs`, which compares with the published schema and asks as a person without access and from another household. Add `cancelled` to the days over REST and MCP.
 - [x] 3.2 Start with "says that an event is cancelled" in the tests of the calendar page, in month, week, day and day list, at 360 pixels, with an axe check, and "a cancelled event is no longer the next one" in `watch_today_test.dart`. Show it on web and Hub, and in English, German and formal German.
@@ -51,10 +51,10 @@ About 320 lines. A person sees at once which event of an imported calendar is ca
 
 ## 3b. What a feed needs of a file
 
-About 320 lines. A feed and an import tell one usable UID apart, and keep a private UID private.
+About 1,510 lines. A feed and an import tell one usable UID apart, and keep a private UID private.
 
-- [ ] 3.3 Start with `alarms_are_taken_out_and_nothing_else`, with folded lines, an alarm without an end and the word `VALARM` in a text, and `left_out_event_names_its_uid`, `event_without_one_uid_is_told_apart`, for none, an empty one, two different ones, the same one twice and damage before and after it, and `import_still_names_an_event_without_uid`, in `stube-ical`. Add them. Amend `calendar-reminders`.
-- [ ] 3.4 Start with `any_private_part_makes_the_series_private` in `stube-ical`, a table of a missing, public, private, confidential, unknown and empty `CLASS`, lower case, two `CLASS` lines in both orders, a private changed day, and a private part that is repeated, damaged, too large or without an end, and `left_out_event_says_that_it_is_private`. Keep the mark for every part, and amend `member-calendars`.
+- [x] 3.3 Start with `alarms_are_taken_out_and_nothing_else`, with folded lines, an alarm without an end and the word `VALARM` in a text, and `left_out_event_names_its_uid`, `event_without_one_uid_is_told_apart`, for none, an empty one, two different ones, the same one twice and damage before and after it, and `import_still_names_an_event_without_uid`, `left_out_event_says_that_it_is_private`, in `stube-ical`. Add them. Amend `calendar-reminders`.
+- [x] 3.4 Start with `a_damaged_file_with_a_private_mark_asks_for_every_event`, `changed_lines_keep_the_private_marks_of_a_mixed_file_private`, `sound_files_mark_private_parts_and_leave_other_uids_public`, `a_uid_with_a_trailing_space_stays_a_different_uid`, `sound_files_with_common_structure_stay_precise` and `a_damaged_file_without_a_private_mark_imports_as_before` in `stube-ical`, and `damaged_files_with_private_marks_ask_before_replacing` in `calendar_import`. Keep a sound file precise, make a file with a private mark ask for every event when it cannot be assigned, amend `member-calendars` and the user guides.
 
 ## 4. Store a subscription that nobody can write to
 
@@ -88,9 +88,9 @@ use a scripted `HttpOutbound` that counts requests.
 
 About 480 lines. A family keeps its events when the school's server does not answer, and sees how old they are.
 
-- [ ] 6.1 Start with `failure_keeps_events_and_last_success`, a table of 404, 500, no answer, a refused address, a wrong certificate, a web page and half a file, `works_again_after_a_failure`, `only_the_owner_learns_the_reason` and `key_that_is_gone_asks_for_the_address`. Add the states over REST and MCP.
-- [ ] 6.2 Start with `sudden_emptiness_keeps_events`, `new_empty_calendar_is_current`, `failure_after_private_events_changes_nothing` and `damaged_event_keeps_its_last_version`. Add the rules of design decision 5.
-- [ ] 6.3 Start with `event_without_uid_fails_the_whole_refresh`, where one stored event is moved, one is missing, one is new and one has no `UID`, and events, last success and counts stay, `every_unusable_uid_fails`, a table of an empty one, two different ones, damage before it and a private event without one, `damaged_event_with_a_uid_is_only_skipped`, `absent_uid_is_removed_from_a_good_feed`, `first_read_without_uid_stores_nothing`, `repaired_feed_is_followed_again` and `no_uid_reason_shows_no_title`. Add the reason `no_uid`.
+- [ ] 6.1 Start with `failure_keeps_events_and_last_success`, a table of 404, 500, no answer, a refused address, a wrong certificate, a web page, half a file and structure damage, `works_again_after_a_failure`, `only_the_owner_learns_the_reason` and `key_that_is_gone_asks_for_the_address`. Add the states and `damaged` over REST and MCP.
+- [ ] 6.2 Start with `sudden_emptiness_keeps_events`, `new_empty_calendar_is_current`, `failure_after_private_events_changes_nothing`, `damaged_feed_changes_nothing` (a missing `END:VEVENT`) and `one_bad_line_skips_only_its_event` (a raw line break in one `DESCRIPTION`, the others refresh). Add the rules of design decision 5.
+- [ ] 6.3 Start with `event_without_uid_fails_the_whole_refresh`, where one stored event is moved, one is missing, one is new and one has no `UID`, and events, last success and counts stay, `every_unusable_uid_fails`, a table of closed events with a missing, empty, unusable or two different `UID` lines, `an_event_without_an_end_is_damaged`, `event_that_turns_unusable_keeps_its_last_copy` with the `RR@LE` row, `absent_uid_is_removed_from_a_good_feed`, `first_read_without_uid_stores_nothing`, `repaired_feed_is_followed_again` and `no_uid_reason_shows_no_title`. Add `damaged` and `no_uid`, with `damaged` before `no_uid`.
 - [ ] 6.4 Start with `owner_sees_the_server_that_answered`, over REST and MCP, after a good answer and a 404, `answer_from_the_first_server_clears_it`, `no_answer_keeps_the_last_server`, `incomplete_answer_keeps_the_last_server` for an aborted, oversized and timed-out transfer and `nobody_else_sees_the_server_that_answered`. Add `answered_by`.
 - [ ] 6.5 Start with `feed_above_a_limit_changes_nothing` for size and 5,001 events, `endless_repetition_hides_no_other_event` and `slow_feed_delays_no_other_job`.
 - [ ] 6.6 Start with `refresh_parity`, `retried_refresh_reads_once`, `refresh_within_a_minute_reads_nothing`, `only_the_owner_refreshes` with 403 for a viewer and 404 for a stranger and another household, and `refresh_of_a_normal_calendar_is_refused`. Add `POST /calendars/{id}/refresh` and `calendar_refresh_calendar`.
@@ -120,7 +120,7 @@ About 450 lines. A person sees the state, refreshes, enters a new address and st
 
 - [ ] 9.1 Start with "says when it was last refreshed", "tells only the owner why", "names the server that answered only to the owner", "counts private events apart from unreadable ones and only for the owner", "refreshes on request and shows the result", "says when to ask again" and "says that nobody's address is in use" in the tests of the calendar page, at 360 pixels, with an axe check. Add the state and the menu.
 - [ ] 9.2 Start with "asks for a new address when it is needed", "keeps the old one when the new one is wrong", "says that a feed can lead to another server" and "forgets the address when it closes". Add the form for a new address.
-- [ ] 9.3 Start with "shows a subscribed event without a way to change it", "is no choice for a new event, a move or an import", "shares only to see", "tells of later events before a share and of no private ones" and "asks before it stops following". Adapt form, menus, share panel and question.
+- [ ] 9.3 Start with "shows a subscribed event without a way to change it", "is no choice for a new event, a move or an import", "shares only to see", "tells of later events before a share and of no private ones", "a subscribed cancelled event is shown as cancelled" and "asks before it stops following". Adapt form, menus, share panel and question.
 
 ## 10. Subscribe on the web and in Hub
 
@@ -137,6 +137,7 @@ About 260 lines. Everyone can check the claim of step 2 of #2635.
 - [ ] 11.1 Start with `synthetic_feed_from_end_to_end` in `server/crates/stube/tests/calendar_feed.rs`: a real HTTPS server with a test certificate, reached through the real client with a test resolver, that redirects once to a second server, shows a school event, moves it, cancels it, fails, is empty, sends an event without a `UID` and makes one event private. The subscription is made with a web session. REST, MCP and CalDAV agree after each step. The same test without the test resolver shows that the server is refused.
 - [ ] 11.2 Set the row "iCalendar subscriptions" in `docs/compatibility.yaml` to Implemented with that test, leave the results of named apps as U, and run the compatibility, test and build commands of `website/`.
 - [ ] 11.3 Add to the `verify` skill that a throwaway server refuses `https://127.0.0.1/` at once and `https://localhost/` in the job, with a web session, and answers 403 to a personal access token. Run it, `make spec-check` and every applicable required CI check.
+- [ ] 11.4 Try the shipped `deploy/compose/compose.yaml` with both deny lists in a real container, with the bare variables unset and then set in `.env`. Docker is needed; this has not been done.
 
 ## Workflow follow-up
 

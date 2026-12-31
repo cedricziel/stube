@@ -128,6 +128,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
             "Who am I",
             "Reports the signed-in account, household, role, client, scopes and chosen language.",
         )
+        .title_in("de", "Angemeldetes Konto anzeigen")
         .input_schema(no_arguments())
         .output_schema(serde_json::json!({
             "type": "object",
@@ -154,6 +155,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
             "List households",
             "Lists the households the account belongs to and marks the current one.",
         )
+        .title_in("de", "Haushalte auflisten")
         .input_schema(no_arguments())
         .output_schema(households_output())
         .annotations(annotations)
@@ -166,6 +168,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
             "Resolve objects",
             "Resolves global IDs into the summaries the client renders.",
         )
+        .title_in("de", "Objekte nachschlagen")
         .input_schema(serde_json::json!({
             "type": "object",
             "properties": {
@@ -220,7 +223,7 @@ fn language_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
         SET_LANGUAGE,
         "Change my language",
         "Changes the language you read Stube in, on all your devices: en, de (German with \"du\"), de-x-formal (German with \"Sie\"), or null to follow each device.",
-    )
+    ).title_in("de", "Meine Sprache ändern")
     .input_schema(schema.clone())
     .output_schema(schema)
     .annotations(ToolAnnotations::new(false, false, true, false))
@@ -234,7 +237,7 @@ fn members_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp
         LIST_HOUSEHOLD_MEMBERS,
         "List household members (includes email addresses if you manage members)",
         "Lists members and roles in the current household. Only membership managers see email addresses.",
-    )
+    ).title_in("de", "Mitglieder des Haushalts auflisten; wer Mitglieder verwaltet, sieht auch E-Mail-Adressen")
     .input_schema(no_arguments())
     .output_schema(serde_json::json!({
         "type": "object",
@@ -274,6 +277,7 @@ fn notifications_tool(
         "Notifications",
         "Lists your own notifications in this household, newest first, with the unread count.",
     )
+    .title_in("de", "Mitteilungen anzeigen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -310,7 +314,7 @@ fn activity_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mc
         ACTIVITY,
         "Activity feed",
         "Reads recent visible household activity as an ActivityStreams collection page.",
-    )
+    ).title_in("de", "Letzte Aktivitäten anzeigen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -351,6 +355,7 @@ fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
         "Search",
         "Searches visible objects by text, type, facets and update time.",
     )
+    .title_in("de", "Suchen")
     .input_schema(serde_json::json!({
             "type": "object",
             "properties": {
@@ -397,7 +402,7 @@ const SHARED_OBJECT: &str = "^stube:(files:(file|folder)|(calendar|contacts|task
 
 fn shares_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     ToolSpec::builder(LIST_SHARES, "List direct shares",
-        "List grants on one file, folder, added calendar, added address book or added task list. Requires read access to Files, Calendar, Contacts or Tasks, whichever holds it, and permission to share. Parent grants and public links are excluded. Follow next_cursor until null.")
+        "List grants on one file, folder, added calendar, added address book or added task list. Requires read access to Files, Calendar, Contacts or Tasks, whichever holds it, and permission to share. Parent grants and public links are excluded. Follow next_cursor until null.").title_in("de", "Direkte Freigaben auflisten")
         .input_schema(serde_json::json!({
             "type":"object","properties":{"object":{"type":"string","pattern":SHARED_OBJECT},"cursor":{"type":"string"}},
             "required":["object"],"additionalProperties":false
@@ -416,7 +421,7 @@ const SUBJECT: &str = "^stube:core:(account|household):[0-9a-f]{8}-[0-9a-f]{4}-7
 
 fn share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     ToolSpec::builder(SHARE, "Share a file, folder, calendar, address book or task list",
-        "Give one household account permanent viewer or editor access. Use the account ID from core_list_household_members. An added calendar, address book or task list can also go to all members except guests: use the household's ID as subject with audience members. Requires write access to Files, Calendar, Contacts or Tasks, whichever holds it, and confirmation. Existing direct grants return conflict. Retry with the same key for the original result.")
+        "Give one household account permanent viewer or editor access. Use the account ID from core_list_household_members. An added calendar, address book or task list can also go to all members except guests: use the household's ID as subject with audience members. Requires write access to Files, Calendar, Contacts or Tasks, whichever holds it, and confirmation. Existing direct grants return conflict. Retry with the same key for the original result.").title_in("de", "Datei, Ordner, Kalender, Adressbuch oder Aufgabenliste teilen")
         .input_schema(serde_json::json!({
             "type":"object","properties":{
                 "object":{"type":"string","pattern":SHARED_OBJECT},
@@ -490,7 +495,7 @@ fn update_share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     input["properties"]["new_role"] = input["properties"]["role"].clone();
     input["required"] = serde_json::json!(["id", "object", "subject", "role", "etag", "new_role"]);
     ToolSpec::builder(UPDATE_SHARE, "Change direct access",
-        "Copy id, object.id as object, subject, audience if present, role and etag from core_list_shares for one grant. Set new_role to viewer or editor. Requires write access to Files, Calendar, Contacts or Tasks, whichever holds it, and confirmation. Expiry stays unchanged. Retry with the same key for the original result.")
+        "Copy id, object.id as object, subject, audience if present, role and etag from core_list_shares for one grant. Set new_role to viewer or editor. Requires write access to Files, Calendar, Contacts or Tasks, whichever holds it, and confirmation. Expiry stays unchanged. Retry with the same key for the original result.").title_in("de", "Direkten Zugriff ändern")
         .input_schema(input)
         .output_schema(share_output())
         .transactional_replay()
@@ -502,7 +507,7 @@ fn update_share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
 
 fn unshare_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     ToolSpec::builder(UNSHARE, "Remove direct access",
-        "Remove one direct grant from core_list_shares. Copy id, object.id as object, subject, audience if present, role and etag. Requires write access to Files, Calendar, Contacts or Tasks, whichever holds it. Other grants can still give access. For an account, results describe its permissions at removal, including on retry.")
+        "Remove one direct grant from core_list_shares. Copy id, object.id as object, subject, audience if present, role and etag. Requires write access to Files, Calendar, Contacts or Tasks, whichever holds it. Other grants can still give access. For an account, results describe its permissions at removal, including on retry.").title_in("de", "Direkten Zugriff entfernen")
         .input_schema(direct_grant_input())
         .output_schema(serde_json::json!({
             "type":"object","properties":{"revoked":{"type":"boolean","const":true},
@@ -517,7 +522,7 @@ fn unshare_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
 }
 
 fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
-    ToolSpec::builder(LIST_MY_LINKS, "My active links", "Lists links you created without revealing link secrets.")
+    ToolSpec::builder(LIST_MY_LINKS, "My active links", "Lists links you created without revealing link secrets.").title_in("de", "Aktive Links anzeigen")
         .input_schema(serde_json::json!({
             "type":"object", "properties":{"cursor":{"type":"string"}}, "additionalProperties": false
         }))
@@ -536,7 +541,7 @@ fn revoke_link_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
         REVOKE_SHARE_LINK,
         "Revoke share link",
         "Stop guest access through one link. Use its ID from core_list_my_links, never a URL. Requires write access to the linked module.",
-    )
+    ).title_in("de", "Freigabelink widerrufen")
     .input_schema(serde_json::json!({
         "type":"object",
         "properties":{"id":{"type":"string","pattern":"^stube:core:link:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}},
@@ -558,7 +563,7 @@ fn backup_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
         BACKUP_STATUS,
         "Backup status",
         "Reports the last backup attempt and success, and whether the last update that changed the schema had a copy made first, for instance admins in Stube clients. A recorded success cannot confirm a copy still exists.",
-    )
+    ).title_in("de", "Stand der Backups anzeigen")
     .input_schema(no_arguments())
     .output_schema(serde_json::json!({
         "type": "object",

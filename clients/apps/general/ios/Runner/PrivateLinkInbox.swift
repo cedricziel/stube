@@ -58,6 +58,21 @@ final class PrivateLinkInbox {
     return true
   }
 
+  /// Takes the address of a page the person continues from another device through Handoff. It is
+  /// delivered as the private-use link for that address, so Dart checks both alike.
+  func acceptPage(_ url: URL) {
+    guard
+      let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: Self.unreserved)
+    else {
+      return
+    }
+    hold("\(Self.scheme):/open?url=\(encoded)", limit: Self.maxLength)
+  }
+
+  private static let unreserved = CharacterSet(
+    charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+  )
+
   private func hold(_ text: String, limit: Int) {
     guard text.utf8.count <= limit else {
       return

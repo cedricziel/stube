@@ -22,7 +22,7 @@ String _naming(String reason, PhotosBackupButton button) =>
     button == PhotosBackupButton.tryAgain
     ? reason
           .replaceAll('Back up now', 'Try again')
-          .replaceAll('Jetzt sichern', 'Erneut versuchen')
+          .replaceAll('Jetzt sichern', 'Noch einmal versuchen')
     : reason;
 
 /// Why the backup is not sending, or why one item is not backed up yet.

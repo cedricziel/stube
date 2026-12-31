@@ -123,7 +123,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(said(tester), [
       'Die Sicherungen der Geräte konnten nicht geprüft werden',
-      'Erneut versuchen',
+      'Noch einmal versuchen',
     ]);
   });
 }

@@ -114,7 +114,7 @@ impl Books {
         let read_all = rows.is_empty();
         for (book, href, source) in rows {
             let card = Card::parse(&source);
-            let birthday = card.as_ref().map(of).unwrap_or_default();
+            let birthday = card.as_ref().map_or_default(of);
             // Such a card can lack a summary and an ID as well.
             let summary: Json<Summary> =
                 card.map_or_else(summaries::unreadable, |card| summaries::of(&card));

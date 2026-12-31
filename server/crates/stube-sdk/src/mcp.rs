@@ -152,6 +152,11 @@ pub struct ToolSpec {
     pub action: String,
     /// The human title the host lists.
     pub title: String,
+    /// [`Self::title`] in other languages, by primary language tag, such as `de`. Only the
+    /// consent page reads them; `tools/list` stays English.
+    pub title_in: BTreeMap<String, String>,
+    /// [`Self::may_always_confirm`] in other languages, by primary language tag.
+    pub may_always_confirm_in: BTreeMap<String, String>,
     /// What the tool does, for the model.
     pub description: String,
     /// The input schema, JSON Schema 2020-12 with an object root.
@@ -184,6 +189,8 @@ impl ToolSpec {
             transactional_replay: false,
             action: action.into(),
             title: title.into(),
+            title_in: BTreeMap::new(),
+            may_always_confirm_in: BTreeMap::new(),
             description: description.into(),
             input_schema: None,
             output_schema: None,
@@ -217,6 +224,8 @@ pub struct ToolSpecBuilder {
     transactional_replay: bool,
     action: String,
     title: String,
+    title_in: BTreeMap<String, String>,
+    may_always_confirm_in: BTreeMap<String, String>,
     description: String,
     input_schema: Option<serde_json::Value>,
     output_schema: Option<serde_json::Value>,
@@ -243,6 +252,26 @@ impl ToolSpecBuilder {
     #[must_use]
     pub fn may_always_confirm(mut self, when: impl Into<String>) -> Self {
         self.may_always_confirm = Some(when.into());
+        self
+    }
+
+    /// The title on the consent page for readers of the language `tag`, such as `de`. Give
+    /// words that fit every form of address.
+    #[must_use]
+    pub fn title_in(mut self, tag: impl Into<String>, title: impl Into<String>) -> Self {
+        self.title_in.insert(tag.into(), title.into());
+        self
+    }
+
+    /// The `when` of [`Self::may_always_confirm`] in the language `tag`. It follows a comma,
+    /// such as "wenn es …".
+    #[must_use]
+    pub fn may_always_confirm_in(
+        mut self,
+        tag: impl Into<String>,
+        when: impl Into<String>,
+    ) -> Self {
+        self.may_always_confirm_in.insert(tag.into(), when.into());
         self
     }
 
@@ -330,6 +359,8 @@ impl ToolSpecBuilder {
             transactional_replay: self.transactional_replay,
             action: self.action,
             title: self.title,
+            title_in: self.title_in,
+            may_always_confirm_in: self.may_always_confirm_in,
             description: self.description,
             input_schema,
             output_schema,
@@ -705,6 +736,8 @@ pub struct ConsentItem {
     pub detail: String,
     /// Whether it can delete data.
     pub destructive: bool,
+    /// Whether `label` is in the language of the page. Otherwise it is English.
+    pub translated: bool,
 }
 
 impl ConsentItem {
@@ -715,7 +748,15 @@ impl ConsentItem {
             label: label.into(),
             detail: detail.into(),
             destructive,
+            translated: false,
         }
+    }
+
+    /// The item with a `label` in the language of the page.
+    #[must_use]
+    pub const fn translated(mut self) -> Self {
+        self.translated = true;
+        self
     }
 
     /// The sentence `detail` without a label.

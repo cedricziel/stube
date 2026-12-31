@@ -1154,7 +1154,7 @@ void main() {
     );
     await openGrid(tester, seed, navLabel: 'Tabellen');
     expectGerman(tester);
-    expect(barOffers('Aktualisieren'), isTrue);
+    expect(barOffers('Neu laden'), isTrue);
     expect(find.text('Neue Zeile'), findsOneWidget);
     expect(find.text('Spalten'), findsOneWidget);
     expect(find.bySemanticsLabel('Name umbenennen'), findsNothing);
@@ -1189,7 +1189,7 @@ void main() {
     language.value = StubeLanguage.english;
     await tester.pumpAndSettle();
     expect(barOffers('Refresh'), isTrue);
-    expect(barOffers('Aktualisieren'), isFalse);
+    expect(barOffers('Neu laden'), isFalse);
     expect(find.text('Columns'), findsOneWidget);
     expect(find.bySemanticsLabel('Rename Name'), findsOneWidget);
     expect(find.bySemanticsLabel('Name umbenennen'), findsNothing);
@@ -2111,7 +2111,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Aktualisieren'), findsNothing);
+    expect(find.text('Neu laden'), findsNothing);
     await settleOrFail(
       tester,
       done: () => barOffers('Noch einmal nach der App sehen'),
@@ -2120,7 +2120,7 @@ void main() {
     await tester.tap(find.byTooltip('Weitere Aktionen'));
     await tester.pumpAndSettle();
     for (final entry in [
-      'Aktualisieren',
+      'Neu laden',
       'Teilen',
       'Exportieren',
       'Noch einmal nach der App sehen',

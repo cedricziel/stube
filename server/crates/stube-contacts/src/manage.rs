@@ -549,6 +549,7 @@ impl Offer {
         let changes = matches!(self.action, Action::Rename | Action::Delete);
         let again = !matches!(self.action, Action::Create | Action::TakeOver);
         let mut tool = ToolSpec::builder(self.tool, self.title, self.description)
+            .title_in("de", german_title(self.tool))
             .input_schema(json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}))
             .output_schema(output)
             .output_trust(trust)
@@ -568,4 +569,16 @@ pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         out.add(offer.tool()?);
     }
     Ok(())
+}
+
+/// The title on the German consent page; `consent_words` fails for a tool without one.
+fn german_title(action: &str) -> &'static str {
+    match action {
+        "create_book" => "Adressbuch anlegen",
+        "rename_book" => "Adressbuch umbenennen",
+        "delete_book" => "Adressbuch löschen",
+        "restore_book" => "Gelöschtes Adressbuch wiederherstellen",
+        "take_over_book" => "Adressbuch übernehmen",
+        _ => "",
+    }
 }

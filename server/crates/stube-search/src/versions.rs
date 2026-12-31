@@ -24,7 +24,7 @@ use crate::reindex::SYSTEM_REQUESTER;
 /// How long after a run gave up the job starts the rebuild again; each failure in a row
 /// doubles it, up to a day.
 const FIRST_RETRY_WAIT: Duration = Duration::from_secs(3600);
-const LAST_RETRY_WAIT: Duration = Duration::from_secs(24 * 3600);
+const LAST_RETRY_WAIT: Duration = Duration::from_hours(24);
 
 /// How old a run without a job must be before it is failed: the run and its job are
 /// written in one transaction, so this only covers clocks and slow commits.

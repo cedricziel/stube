@@ -1299,7 +1299,7 @@ pub(crate) mod tests {
             })
         };
 
-        assert_eq!(with(Some("900")), Ok(Duration::from_secs(900)));
+        assert_eq!(with(Some("900")), Ok(Duration::from_mins(15)));
         for bad in [
             None,
             Some(""),
@@ -1525,7 +1525,7 @@ pub(crate) mod tests {
                 assert!(!sentinel.exists(), "{limit:?} spawned the child");
             }
             let outcome = sentinel_runner(&sentinel)
-                .run(&BTreeMap::new(), Duration::from_secs(900))
+                .run(&BTreeMap::new(), Duration::from_mins(15))
                 .unwrap();
             assert!(outcome.success, "a normal limit still starts the child");
             assert!(sentinel.exists());

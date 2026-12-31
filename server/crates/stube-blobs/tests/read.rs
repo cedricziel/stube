@@ -31,9 +31,9 @@ use uuid::Uuid;
 
 const SETTINGS: StoreSettings = StoreSettings {
     max_size: 1 << 30,
-    claim_ttl: std::time::Duration::from_secs(86_400),
-    upload_expiry: std::time::Duration::from_secs(86_400),
-    gc_grace: std::time::Duration::from_secs(7 * 86_400),
+    claim_ttl: std::time::Duration::from_hours(24),
+    upload_expiry: std::time::Duration::from_hours(24),
+    gc_grace: std::time::Duration::from_hours(168),
     gc_delete: false,
     quotas: DefaultQuotas {
         household: Quota::Unlimited,
