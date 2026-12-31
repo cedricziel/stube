@@ -2,7 +2,8 @@ import "@stube/tokens/tokens.css";
 import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { UploadPanel, type UploadRow } from "../../src/index.ts";
+import { loadUiTexts, UploadPanel, type UploadRow } from "../../src/index.ts";
+import UploadTextsHarness from "./UploadTextsHarness.svelte";
 
 const NAME =
   "Holiday at the lake, the long evening on the jetty 2026-07-12 (1).mp4";
@@ -77,4 +78,92 @@ describe("UploadPanel's notes", () => {
     const next = box("b.jpg").top - box("Already there (a)").bottom;
     expect(own).toBeLessThan(next);
   });
+});
+
+/** The boxes of what is painted: each line of a text, or the whole of a control. */
+const lines = (node: Node): DOMRect[] => {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  return [...range.getClientRects()].filter((rect) => rect.width > 0);
+};
+const meet = (a: DOMRect, b: DOMRect): boolean =>
+  a.left < b.right - 0.5 &&
+  b.left < a.right - 0.5 &&
+  a.top < b.bottom - 0.5 &&
+  b.top < a.bottom - 0.5;
+
+describe("UploadPanel's header on a narrow window", () => {
+  const row = (id: string, state: UploadRow["state"]): UploadRow => ({
+    id,
+    name: `${id}.jpg`,
+    fraction: 0.4,
+    state,
+  });
+
+  it.each(
+    ["en", "de"].flatMap((locale) =>
+      [320, 390].flatMap((width) => [
+        {
+          locale,
+          width,
+          what: "uploading",
+          progress: false,
+          rows: [row("a", "done"), row("b", "failed"), row("c", "active")],
+        },
+        {
+          locale,
+          width,
+          what: "over",
+          progress: false,
+          rows: [row("a", "done"), row("b", "failed"), row("c", "failed")],
+        },
+        {
+          locale,
+          width,
+          what: "sending",
+          progress: true,
+          rows: [row("b", "failed"), row("c", "active"), row("d", "active")],
+        },
+      ]),
+    ),
+  )(
+    "$locale $width $what: nothing covers the counts",
+    async ({ locale, width, progress, rows }) => {
+      await page.viewport(width, 700);
+      render(UploadTextsHarness, {
+        texts: await loadUiTexts(locale),
+        rows,
+        progress,
+      });
+      const header = document.querySelector("header");
+      const toggle = header?.querySelector(".toggle");
+      const count = toggle?.querySelector(".count");
+      if (!header || !toggle || !count) throw new Error("no header");
+      const counts = lines(count);
+      const others = [
+        ...header.querySelectorAll(
+          '[role="progressbar"], .percent, button:not(.toggle)',
+        ),
+      ].map((node) => node.getBoundingClientRect());
+      expect(counts.length).toBeGreaterThan(0);
+      for (const line of counts) {
+        expect(line.right).toBeLessThanOrEqual(
+          toggle.getBoundingClientRect().right + 0.5,
+        );
+        for (const other of others) expect(meet(line, other)).toBe(false);
+      }
+      // The counts stand under the title, not beside it.
+      const title = [...toggle.childNodes].find(
+        (node) =>
+          node.textContent?.trim() &&
+          node !== count &&
+          !(node instanceof Element && node.classList.contains("chevron")),
+      );
+      if (!title) throw new Error("no title");
+      expect(Math.min(...counts.map((r) => r.top))).toBeGreaterThanOrEqual(
+        Math.max(...lines(title).map((r) => r.bottom)) - 0.5,
+      );
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    },
+  );
 });
