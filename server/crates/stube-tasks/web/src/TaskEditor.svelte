@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { Button, MenuButton, TextField, Select } from "@stube/ui";
+  import { texts } from "./texts/index.ts";
 
   interface Draft {
     name: string;
@@ -36,6 +37,7 @@
     oncancel: () => void;
   } = $props();
 
+  const t = texts();
   // A refresh while editing must not overwrite what is being typed.
   let name = $state(untrack(() => initial.name));
   let due = $state(untrack(() => initial.due));
@@ -64,11 +66,11 @@
 >
   {#if note}<p role="alert">{note}</p>{/if}
   <div class="fields">
-    <TextField label="Name" maxlength={200} {disabled} bind:value={name} />
+    <TextField label={t.task.name} maxlength={200} {disabled} bind:value={name} />
     {#if weekly}
       <TextField
         type="date"
-        label="Due date"
+        label={t.task.due}
         min="0001-01-01"
         max="9999-12-31"
         required
@@ -77,7 +79,7 @@
       />
       {#if options}
         <Select
-          label="Assigned to"
+          label={t.task.assigned}
           {options}
           {disabled}
           bind:value={assignee}
@@ -88,11 +90,11 @@
   {#if lists.length}
     <div class="move">
       {#if typed || saveDisabled}
-        <Button size="sm" disabled>Move to …</Button>
+        <Button size="sm" disabled>{t.menu.move}</Button>
       {:else}
         <MenuButton
           size="sm"
-          label="Move to …"
+          label={t.menu.move}
           items={lists.map((list) => ({
             id: list.id,
             label: list.name,
@@ -102,22 +104,22 @@
           }))}
         />
       {/if}
-      {#if typed}<small>Save your changes before you move it.</small>{/if}
+      {#if typed}<small>{t.task.saveFirst}</small>{/if}
     </div>
   {/if}
   <div class="actions">
     <span class="remove">
       <Button variant="quiet" disabled={saveDisabled} onclick={ondelete}>
-        Delete
+        {t.delete}
       </Button>
     </span>
-    <Button {disabled} onclick={oncancel}>Cancel</Button>
+    <Button {disabled} onclick={oncancel}>{t.cancel}</Button>
     <Button
       type="submit"
       variant="primary"
       disabled={saveDisabled || incomplete}
     >
-      Save
+      {t.save}
     </Button>
   </div>
 </form>

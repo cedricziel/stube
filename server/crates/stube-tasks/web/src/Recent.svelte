@@ -4,6 +4,8 @@
   import { createApiClient } from "@stube/sdk/client";
   import type { components, paths } from "@stube/sdk/openapi";
   import { RestoreDialog } from "@stube/ui";
+  import type { SeenDeleted } from "./texts/en.ts";
+  import { texts } from "./texts/index.ts";
 
   type Deletion = components["schemas"]["RecentDeletion"];
   type Row = Deletion & { name: string };
@@ -18,14 +20,15 @@
     ctx: ModuleContext;
     /** The ID of the list that the tasks were in. */
     list: string;
-    /** Says who sees this. */
-    seen: string;
+    /** Who sees this. */
+    seen: SeenDeleted;
     /** Closes the dialog, with what came back. */
     done: (restored?: string) => void;
     /** The list is gone, or the person may not use it any more. */
     lost: (problem: ProblemError) => void;
   } = $props();
 
+  const t = texts();
   const client = $derived(createApiClient<paths>(ctx.api));
   const day = $derived(
     new Intl.DateTimeFormat(ctx.session.locale, { dateStyle: "long" }),
@@ -40,17 +43,12 @@
   const named = (row: Deletion) =>
     row.count === 1
       ? (row.names[0] ?? "")
-      : String(row.count) + " completed tasks";
+      : t.recent.several(row.count);
   function about({ names, count, restorable_until }: Row) {
-    const until = "until " + day.format(new Date(restorable_until));
-    if (count === 1) return "Can be restored " + until;
-    const more = count - names.length;
-    return (
-      names.join(", ") +
-      (more > 0 ? ` and ${String(more)} more` : "") +
-      ", " +
-      until
-    );
+    const until = day.format(new Date(restorable_until));
+    return count === 1
+      ? t.recent.until(until)
+      : t.recent.severalUntil(names, count - names.length, until);
   }
   function refused(error: unknown, words: string, missing = false) {
     if (ctx.signal.aborted) return;
@@ -77,7 +75,7 @@
       }
       rows = read;
     } catch (error) {
-      refused(error, "Could not load the deleted tasks.", true);
+      refused(error, t.recent.unread, true);
     }
   }
   async function restore({ id, name }: Row) {
@@ -97,12 +95,9 @@
         // Its 30 days ended.
         rows = rows?.filter((row) => row.id !== id);
         await load();
-        failed ??= `“${name}” cannot be restored any more.`;
+        failed ??= t.problems.tooLate(name);
       } else
-        refused(
-          error,
-          "The server did not answer, so it is not known whether it was restored. Try again: it is restored only once.",
-        );
+        refused(error, t.recent.unknown);
     } finally {
       restoring = undefined;
     }
@@ -111,11 +106,11 @@
 </script>
 
 <RestoreDialog
-  title="Recently deleted"
-  description={"You can restore a task for 30 days. " + seen}
+  title={t.recent.title}
+  description={t.recent.about(seen)}
   items={rows}
   {about}
-  none="Nothing was deleted from this list in the last 30 days."
+  none={t.recent.none}
   {failed}
   {restoring}
   onrestore={(row: Row) => void restore(row)}
