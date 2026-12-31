@@ -121,7 +121,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 13a. Let Workflows manage its own comparison
 
-- [ ] 13a.1 After 12c3, fail `comparison_management_defaults_closed` and `comparison_management_round_trips_wit` before adding check, bind and disable to `ComparisonApprovals` and WIT at the next coordinated contract minor. Each takes the member and the caller's household transaction. The check covers the source, the action, its target and its input. Existing implementations compile unchanged, because the new methods refuse by default. Update module and SDK guidance.
+- [x] 13a.1 After 12c3, fail `comparison_management_defaults_closed` and `comparison_management_round_trips_wit` before adding check, bind and disable to `ComparisonApprovals` and WIT at the next coordinated contract minor. Each takes the member and the caller's household transaction. The check covers the source, the action, its target and its input. Existing implementations compile unchanged, because the new methods refuse by default. Update module and SDK guidance.
 
 ## 13b. Serve comparison management from the host
 

@@ -40,7 +40,7 @@ IETF draft-ietf-oauth-browser-based-apps (BFF pattern), OAuth 2.1 with PKCE (RFC
 
 - Iframe or WASM sandboxing of module UI: modules are first-party and trusted in the MVP; the contract keeps that option open.
 - Offline use: the service worker handles push only and caches nothing.
-- Translations: the MVP ships English only. [`interface-language`](../interface-language/proposal.md) adds German and a choice of language.
+- Translations: the MVP ships English only. [`interface-language`](../archive/2026-12-31-interface-language/proposal.md) adds German and a choice of language.
 - Visual design decisions (colours, type, iconography): they come from the Claude Design handoff in `docs/design/`; this change imports and enforces them but does not make them.
 - Service-account management and household join rules beyond approval in the Admin app; they stay REST-only for now.
 - Cookie authentication on `/dav/` protocol routes or `/mcp`.

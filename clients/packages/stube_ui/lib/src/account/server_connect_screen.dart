@@ -7,6 +7,7 @@ import 'package:stube_core/stube_core.dart';
 
 import '../layout/stube_action_page.dart';
 import '../layout/stube_choice_sheet.dart';
+import '../layout/stube_dialog.dart';
 import '../layout/touch_target.dart';
 import '../states/stube_message_block.dart';
 import '../texts/stube_texts.dart';
@@ -224,7 +225,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           ),
         );
       case ServerSwitchRequired():
-        final confirmed = await showDialog<bool>(
+        final confirmed = await showStubeDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (context) => ServerSwitchDialog(proposal: result),

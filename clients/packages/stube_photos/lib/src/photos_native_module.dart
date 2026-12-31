@@ -16,6 +16,7 @@ import 'photos_library_visibility.dart';
 import 'photos_linked_photo.dart';
 import 'photos_new_albums.dart';
 import 'photos_new_mark.dart';
+import 'photos_open_page.dart';
 import 'photos_search_albums_host.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
@@ -146,18 +147,23 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     });
   }
 
-  /// Shows the album or photo a link names; any other path leaves the Library as it is.
+  /// Shows the albums, or the album or photo, a link names; any other path leaves the Library as it is.
   void _openRoute(ModuleRoute route) {
     const album = '/album/';
     const asset = '/asset/';
     final path = route.path;
     final isAlbum = path.startsWith(album);
-    if (!_armed || !_live || !(isAlbum || path.startsWith(asset))) return;
+    final isAlbums = path == _albumsPath;
+    if (!_armed || !_live || !(isAlbum || isAlbums || path.startsWith(asset))) {
+      return;
+    }
     final open = _route;
     _route = null;
     if (open != null && open.isActive) open.navigator?.removeRoute(open);
     unawaited(
-      isAlbum
+      isAlbums
+          ? _openAlbums()
+          : isAlbum
           ? _openAlbums(path.substring(album.length))
           : _openPhoto(path.substring(asset.length)),
     );
@@ -178,15 +184,19 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     final session = _session;
     late final Route<void> route;
     route = MaterialPageRoute<void>(
-      builder: (_) => PhotosLinkedPhoto(
-        assetId: assetId,
-        session: session,
-        isSessionActive: (account) =>
-            _live && identical(account, session) && identical(_route, route),
-        createClient: _previewClient,
-        onReauthenticationRequired: () => _module.onSignInAgain?.call(),
-        openSourceFile: _module.openSourceFile,
-        sendCopy: _module.sendCopy,
+      builder: (_) => PhotosOpenPage(
+        pages: _pages,
+        path: '/asset/$assetId',
+        child: PhotosLinkedPhoto(
+          assetId: assetId,
+          session: session,
+          isSessionActive: (account) =>
+              _live && identical(account, session) && identical(_route, route),
+          createClient: _previewClient,
+          onReauthenticationRequired: () => _module.onSignInAgain?.call(),
+          openSourceFile: _module.openSourceFile,
+          sendCopy: _module.sendCopy,
+        ),
       ),
     );
     _route = route;
@@ -216,6 +226,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
       refreshGeneration: () => _generation,
     );
     final library = PhotosLibraryScreen(
+      pages: _pages,
       readSucceeded: _read,
       openSourceFile: _module.openSourceFile,
       sendCopy: _module.sendCopy,
@@ -324,6 +335,11 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   /// The counts for the Albums button and switches.
   PhotosNewAlbums? _newAlbums;
   Route<void>? _route;
+
+  /// Tells the app which album or photo is open.
+  late final _pages = PhotosOpenPages((path) {
+    if (!_ended) widget.ctx.navigate(path);
+  });
   late final StreamSubscription<ModuleRoute> _routes;
   late final _identity = DiscoveryIdentity(
     origin: _session.server.origin,
@@ -373,6 +389,8 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
 
   DateTime? _albumRetryAfter;
 
+  static const _albumsPath = '/albums';
+
   Future<void> _openAlbums([String? albumId]) async {
     if (!_live || _route != null) return;
     final session = _session;
@@ -384,29 +402,34 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         route.isActive;
     route = MaterialPageRoute<void>(
       builder: (context) => StubeTranslated(
-        child: _AlbumsRoute(
-          child: OwnerAlbumsSection(
-            copies: _albumCopies,
-            fillsPage: true,
-            openAlbumId: albumId,
-            newAlbums: _newAlbums,
-            reviewSuggestions: switch (Theme.of(context).platform) {
-              TargetPlatform.iOS || TargetPlatform.macOS => true,
-              _ => false,
-            },
-            session: session,
-            httpClient: _module.httpClient,
-            isSessionActive: active,
-            onAuthenticationFailure: (account) async {
-              if (active(account)) _module.onSignInAgain?.call();
-            },
-            retryDeadline: (_) => _albumRetryAfter,
-            onRetryAfter: (account, deadline) {
-              if (active(account) &&
-                  (_albumRetryAfter?.isBefore(deadline) ?? true)) {
-                _albumRetryAfter = deadline;
-              }
-            },
+        child: PhotosOpenPage(
+          pages: _pages,
+          path: _albumsPath,
+          child: _AlbumsRoute(
+            child: OwnerAlbumsSection(
+              copies: _albumCopies,
+              fillsPage: true,
+              openAlbumId: albumId,
+              pages: _pages,
+              newAlbums: _newAlbums,
+              reviewSuggestions: switch (Theme.of(context).platform) {
+                TargetPlatform.iOS || TargetPlatform.macOS => true,
+                _ => false,
+              },
+              session: session,
+              httpClient: _module.httpClient,
+              isSessionActive: active,
+              onAuthenticationFailure: (account) async {
+                if (active(account)) _module.onSignInAgain?.call();
+              },
+              retryDeadline: (_) => _albumRetryAfter,
+              onRetryAfter: (account, deadline) {
+                if (active(account) &&
+                    (_albumRetryAfter?.isBefore(deadline) ?? true)) {
+                  _albumRetryAfter = deadline;
+                }
+              },
+            ),
           ),
         ),
       ),

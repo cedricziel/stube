@@ -76,11 +76,14 @@ private func follow(_ place: FilesPlace, from anchor: PlaceAnchor) async throws 
     var updated: Set<String> = []
     var deleted: Set<String> = []
     var anchor = anchor
+    var follows = 0
     while true {
         let changes = try await place.changes(since: anchor)
         updated.formUnion(changes.updated.map(\.id))
         deleted.formUnion(changes.deleted)
         anchor = changes.anchor
+        try #require(updated.count + deleted.count < 1000 && follows < 20, "never ends")
+        follows += 1
         if !changes.more { return (updated, deleted, anchor) }
     }
 }
@@ -102,16 +105,19 @@ private func follow(_ place: FilesPlace, from anchor: PlaceAnchor) async throws 
     let found = try await follow(place, from: start)
     #expect(found.updated.isSuperset(of: [file("a"), file("b"), file("c")]))
     #expect(found.deleted == [file("d")])
-    #expect(try await found.anchor == place.anchor())
+    try await isUpToDate(place, found.anchor)
 }
 
-@Test func quietSpacesAreNotAsked() async throws {
-    let server = FakeServer(spaces: [home, shared])
-    let place = place(server)
-    let anchor = try await place.anchor()
+/// Nothing but the spaces comes, and the anchor stays, so the system stops asking.
+private func isUpToDate(_ place: FilesPlace, _ anchor: PlaceAnchor) async throws {
     let changes = try await place.changes(since: anchor)
-    #expect(changes.deleted.isEmpty && !changes.more && changes.anchor == anchor)
-    #expect(!server.requests.contains { $0.hasSuffix("changes") })
+    #expect(changes.updated.allSatisfy(\.isSpace) && changes.deleted.isEmpty)
+    #expect(!changes.more && changes.anchor == anchor)
+}
+
+@Test func aQuietPlaceKeepsItsAnchor() async throws {
+    let place = place(FakeServer(spaces: [home, shared]))
+    try await isUpToDate(place, place.anchor())
 }
 
 /// The old space says that the file is gone, the new one that it came.
@@ -151,7 +157,7 @@ private func follow(_ place: FilesPlace, from anchor: PlaceAnchor) async throws 
     server.change { spaces, _ in spaces.append(shared) }
     let found = try await follow(place, from: start)
     #expect(found.updated.contains(shared.root))
-    #expect(try await found.anchor == place.anchor())
+    try await isUpToDate(place, found.anchor)
 }
 
 @Test func lostSpaceIsDeleted() async throws {

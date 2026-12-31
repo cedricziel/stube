@@ -42,7 +42,12 @@ class GermanDevicesTexts extends DevicesTexts {
   String get waitingForSignIn =>
       _say('Hub wartet auf deine Anmeldung', 'Hub wartet auf Ihre Anmeldung');
   @override
-  String connectTitle(String app) => 'Handy mit „$app“ verbinden';
+  String connectTitle(String app) => 'Handy verbinden';
+  @override
+  String connectIntro(String app) => _say(
+    'Verbinde dein Handy mit „$app“.',
+    'Verbinden Sie Ihr Handy mit „$app“.',
+  );
   @override
   String get phoneNotLoaded =>
       '${_say('Was dein Handy braucht', 'Was Ihr Handy braucht')}, konnte nicht geladen werden.';
@@ -314,7 +319,12 @@ class GermanDevicesTexts extends DevicesTexts {
   String get signOut => 'Abmelden';
   @override
   String signOutOf(String client, String when) =>
-      '$client abmelden, angemeldet am $when';
+      'Von $client abmelden, angemeldet seit $when';
+  @override
+  String signOutQuestion(String client, String when) =>
+      'Von $client abmelden? Angemeldet seit $when.';
+  @override
+  String moment(String date, String time) => '$date, $time';
   @override
   String confirmSignOut([String? what]) =>
       what == null ? 'Jetzt abmelden' : 'Bestätigen: $what';

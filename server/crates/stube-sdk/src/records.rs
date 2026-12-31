@@ -1,5 +1,5 @@
 //! Typed household collections. The host binds the module and owns transactions.
-use crate::{BoxFuture, HouseholdTx, IdempotencyCompletion, Principal, Problem};
+use crate::{BoxFuture, CoreProblem, HouseholdTx, IdempotencyCompletion, Principal, Problem};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -251,7 +251,26 @@ impl fmt::Debug for ComparisonApproval {
     }
 }
 
-/// Host-owned comparison approvals; only the host confirms and binds them.
+/// A comparison a module asks the host to check under a member's current access.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ComparisonCheck {
+    /// The comparison source.
+    pub source: ComparisonSource,
+    /// The action the rule runs.
+    pub action: String,
+    /// The target object.
+    pub target: crate::GlobalId,
+    /// The action input.
+    pub input: serde_json::Value,
+}
+
+impl fmt::Debug for ComparisonCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ComparisonCheck").finish_non_exhaustive()
+    }
+}
+
+/// Host-owned comparison approvals and bindings.
 pub trait ComparisonApprovals: Send + Sync {
     /// Confirms `approval` for `actor` inside the household transaction `tx`.
     fn confirm<'a>(
@@ -260,6 +279,44 @@ pub trait ComparisonApprovals: Send + Sync {
         tx: &'a mut HouseholdTx,
         approval: ComparisonApproval,
     ) -> BoxFuture<'a, Result<(), Problem>>;
+
+    /// Checks `check` for `actor` inside `tx`. Takes the collection lock first; call
+    /// before locking the caller's rule.
+    fn check<'a>(
+        &'a self,
+        _actor: &'a Principal,
+        _tx: &'a mut HouseholdTx,
+        _check: &'a ComparisonCheck,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::Forbidden)) })
+    }
+
+    /// Binds `source` to `binding`, `generation` and `consumer` for `actor` inside `tx`.
+    /// Takes the collection lock first; call before locking the caller's rule.
+    fn bind<'a>(
+        &'a self,
+        _actor: &'a Principal,
+        _tx: &'a mut HouseholdTx,
+        _source: &'a ComparisonSource,
+        _binding: Uuid,
+        _generation: i64,
+        _consumer: &'a str,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::Forbidden)) })
+    }
+
+    /// Disables the binding for `actor` inside `tx`, even after access to the source is
+    /// lost. Takes the collection lock first; call before locking the caller's rule.
+    fn disable<'a>(
+        &'a self,
+        _actor: &'a Principal,
+        _tx: &'a mut HouseholdTx,
+        _binding: Uuid,
+        _generation: i64,
+        _consumer: &'a str,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::Forbidden)) })
+    }
 }
 
 /// A single authorized inventory snapshot. Drop it to cancel a download.

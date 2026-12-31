@@ -1,4 +1,8 @@
-import Flutter
+#if os(macOS)
+  import FlutterMacOS
+#else
+  import Flutter
+#endif
 import Foundation
 
 /// Hub's side of Handoff: offers the open page to the person's other devices and claims a page
@@ -38,7 +42,9 @@ final class PageHandoff {
     next.webpageURL = page
     next.isEligibleForHandoff = true
     next.isEligibleForSearch = false
-    next.isEligibleForPrediction = false
+    #if os(iOS)
+      next.isEligibleForPrediction = false
+    #endif
     next.isEligibleForPublicIndexing = false
     next.becomeCurrent()
     activity = next

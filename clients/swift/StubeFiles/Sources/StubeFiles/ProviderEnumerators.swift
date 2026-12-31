@@ -40,6 +40,32 @@
         }
     }
 
+    /// Lists the trash of all spaces.
+    final class TrashEnumerator: NSObject, NSFileProviderEnumerator {
+        private let place: FilesPlace
+
+        init(place: FilesPlace) { self.place = place }
+
+        func invalidate() {}
+
+        func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
+            let observer = Unchecked(value: observer)
+            Task { [place] in
+                do {
+                    var cursor: TrashCursor?
+                    repeat {
+                        let page = try await place.trashed(after: cursor)
+                        observer.value.didEnumerate(page.items.map(ProviderItem.init))
+                        cursor = page.next
+                    } while cursor != nil
+                    observer.value.finishEnumerating(upTo: nil)
+                } catch {
+                    observer.value.finishEnumeratingWithError(providerError(error))
+                }
+            }
+        }
+    }
+
     /// Tells the system what changed. Changes of all folders arrive here.
     final class ChangesEnumerator: NSObject, NSFileProviderEnumerator {
         private let place: FilesPlace

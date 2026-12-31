@@ -9017,6 +9017,7 @@ class PhotosPerson {
     required this.id,
     this.name,
     required this.revision,
+    this.etag,
   });
 
   factory PhotosPerson.fromJson(Map<String, dynamic> json) => PhotosPerson(
@@ -9025,6 +9026,7 @@ class PhotosPerson {
     id: json['id'] as String,
     name: json['name'] == null ? null : json['name'] as String,
     revision: json['revision'] as int,
+    etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
   final PhotosFaceInPhoto cover;
@@ -9032,6 +9034,7 @@ class PhotosPerson {
   final String id;
   final String? name;
   final int revision;
+  final String? etag;
   Map<String, dynamic> toJson() => {
     'cover': cover.toJson(),
     'hidden': hidden,
@@ -9613,6 +9616,32 @@ class PhotosUpdateAlbum {
     if (description != null) 'description': description!,
     if (sort != null) 'sort': sort!,
     if (title != null) 'title': title!,
+  };
+}
+
+/// What to change about a person (RFC 7396); what is left out stays as it is.
+class PhotosUpdatePerson {
+  const PhotosUpdatePerson({this.hidden, this.name});
+
+  factory PhotosUpdatePerson.fromJson(Map<String, dynamic> json) =>
+      PhotosUpdatePerson(
+        hidden: json['hidden'] == null ? null : json['hidden'] as bool,
+        name: json.containsKey('name')
+            ? (json['name'] == null
+                  ? const Patch.clear()
+                  : Patch.set(json['name'] as String))
+            : null,
+      );
+
+  final bool? hidden;
+  final Patch<String>? name;
+  Map<String, dynamic> toJson() => {
+    if (hidden != null) 'hidden': hidden!,
+    if (name != null)
+      'name': switch (name!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
   };
 }
 

@@ -87,8 +87,9 @@ public struct StubeClient: Sendable {
         try JSONDecoder().decode(Answer.self, from: await answer(to: request, among: [200, 201]).0)
     }
 
+    /// The server may finish later what it accepted.
     func sendExpectingNothing(_ request: URLRequest) async throws {
-        _ = try await answer(to: request, among: [204])
+        _ = try await answer(to: request, among: [202, 204])
     }
 
     func answer(to request: URLRequest, among expected: Set<Int>) async throws -> (Data, HTTPURLResponse) {

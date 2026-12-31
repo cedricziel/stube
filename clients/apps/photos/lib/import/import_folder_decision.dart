@@ -23,7 +23,7 @@ abstract interface class ImportFolderSource {
 /// "Import anyway": says what the folder's audience means for the photos and asks once.
 Future<bool> askImportAnyway(BuildContext context, String? folder) async {
   final says = ImportWords.of(context);
-  final sure = await showDialog<bool>(
+  final sure = await showStubeDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
       title: Text(says.importAnywayTitle),
@@ -48,7 +48,7 @@ Future<bool> askImportAnyway(BuildContext context, String? folder) async {
 /// "Choose a new private folder": says what it does and what it leaves alone.
 Future<bool> askNewFolder(BuildContext context, String? folder) async {
   final says = ImportWords.of(context);
-  final sure = await showDialog<bool>(
+  final sure = await showStubeDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
       title: Text(says.newFolderTitle),

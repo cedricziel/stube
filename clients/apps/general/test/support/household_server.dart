@@ -42,6 +42,7 @@ Map<String, Object?> navModule(
   String name, {
   String icon = 'grid',
   String? german,
+  List<String> routes = const [],
 }) => {
   'id': id,
   'version': '0.1.0',
@@ -53,7 +54,7 @@ Map<String, Object?> navModule(
       'icon': icon,
       if (german != null) 'names': {'de': german},
     },
-    'routes': <String>[],
+    'routes': routes,
     'open_with': <Object>[],
     'share_targets': <Object>[],
   },

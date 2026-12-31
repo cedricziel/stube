@@ -24,15 +24,19 @@ pub(super) fn contribute(contributions: &mut Contributions) {
     }
 }
 
-/// Whether `principal` may see people at all. Everybody of the household but guests may, each
+/// Whether `principal` may `view`, `edit` or `delete` people at all. Everybody of the household but guests may, each
 /// only those in photos they see. No single person has rights of its own, so any will do.
-pub(super) async fn may_see_people(
+pub(super) async fn may(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
+    permission: &str,
 ) -> Result<bool, Problem> {
     let anybody = ObjectRef::new("photos/person", Uuid::nil());
-    Ok(ctx.authz()?.check(tx, principal, "view", &anybody).await?)
+    Ok(ctx
+        .authz()?
+        .check(tx, principal, permission, &anybody)
+        .await?)
 }
 
 /// The photos in which `principal` sees `person`, or the person is not found.
@@ -45,7 +49,7 @@ pub(super) async fn photos_of(
     person: Uuid,
 ) -> Result<PersonPhotos, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
-    if !may_see_people(store.ctx()?, tx, principal).await? {
+    if !may(store.ctx()?, tx, principal, "view").await? {
         return Err(not_found());
     }
     let photos: Vec<Uuid> = sqlx::query_scalar(
@@ -103,24 +107,25 @@ pub(super) async fn delete_emptied(
     if people.is_empty() {
         return Ok(());
     }
-    // Locked first, so that the faces are counted after somebody has given them one.
-    let unnamed: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM m_photos.ml_persons \
-         WHERE household_id = $1 AND id = ANY($2) AND name IS NULL ORDER BY id FOR UPDATE",
+    // Locked first and judged by the next statement, which sees who was given a face, or lost
+    // a name, while this one waited.
+    sqlx::query(
+        "SELECT FROM m_photos.ml_persons WHERE household_id = $1 AND id = ANY($2) \
+         ORDER BY id FOR UPDATE",
     )
     .bind(tx.household())
     .bind(people)
-    .fetch_all(tx.conn())
+    .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     let mut deleted: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM m_photos.ml_persons p WHERE household_id = $1 AND id = ANY($2) \
-           AND NOT EXISTS (SELECT FROM m_photos.ml_faces f \
+           AND name IS NULL AND NOT EXISTS (SELECT FROM m_photos.ml_faces f \
                            WHERE f.household_id = p.household_id AND f.person_id = p.id) \
          RETURNING id",
     )
     .bind(tx.household())
-    .bind(unnamed)
+    .bind(people)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;

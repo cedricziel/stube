@@ -17,7 +17,7 @@ impl World {
         self.get(routes, principal, path).await
     }
 
-    async fn read(&self, principal: &Principal, path: &str) -> Value {
+    pub(super) async fn read(&self, principal: &Principal, path: &str) -> Value {
         let (status, _, body) = self.answer(principal, path).await;
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
         body
@@ -28,22 +28,22 @@ impl World {
         (status.as_u16(), body["type"].as_str().unwrap().to_owned())
     }
 
-    fn switch_off(&self) {
+    pub(super) fn switch_off(&self) {
         *self.settings.0.lock().unwrap() = json!({"face_recognition": false});
     }
 
-    async fn another_member(&self) -> Principal {
+    pub(super) async fn another_member(&self) -> Principal {
         let other = household(self.test_db.db(), "Other").await;
         member(self.test_db.db(), other, "owner").await
     }
 }
 
-fn ids(page: &Value) -> Vec<&str> {
+pub(super) fn ids(page: &Value) -> Vec<&str> {
     let items = page["items"].as_array().unwrap().iter();
     items.map(|item| item["id"].as_str().unwrap()).collect()
 }
 
-fn people<const N: usize>(ids: [Uuid; N]) -> [String; N] {
+pub(super) fn people<const N: usize>(ids: [Uuid; N]) -> [String; N] {
     ids.map(|id| global("person", id))
 }
 

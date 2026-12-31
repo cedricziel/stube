@@ -473,7 +473,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     ];
     if (held.isEmpty) return false;
     if (!mounted) return true;
-    final sure = await showDialog<bool>(
+    final sure = await showStubeDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
         title: Text(_says.discardAllTitle),

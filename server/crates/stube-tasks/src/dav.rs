@@ -19,8 +19,9 @@ use http::{
     header::{CONTENT_LENGTH, CONTENT_TYPE},
 };
 use stube_dav::{
-    Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, Write,
-    need_privileges, parse_depth, parse_propfind, privileges,
+    Asked, Multistatus, PropFindMode, Property, Response as Entry, Write,
+    caldav::{CALDAV, Home},
+    ctag_name, file, need_privileges, privileges, refusal,
 };
 use stube_ical::Timestamp;
 use stube_sdk::{
@@ -39,7 +40,10 @@ const HOME: &str = "/dav/tasks/";
 const ME: &str = "/dav/tasks/me/";
 /// Everyone's own list has this address. Whose it is depends on who asks.
 const PRIVATE: &str = "/dav/tasks/private/";
-const CAL: &str = "urn:ietf:params:xml:ns:caldav";
+const PAGES: Home<'_> = Home {
+    me: ME,
+    calendars: HOME,
+};
 const ICAL: &str = "text/calendar; charset=utf-8";
 /// So many tasks of one list fit on a phone.
 const MAX_TASKS: usize = 5_000;
@@ -391,112 +395,21 @@ fn options() -> Response {
         .into_response()
 }
 
-fn xml(result: &Multistatus) -> Response {
-    (
-        Status::MULTI_STATUS,
-        [(CONTENT_TYPE, "application/xml; charset=utf-8")],
-        result.render(),
-    )
-        .into_response()
-}
-
 fn task_error(element: &str) -> Response {
-    (
-        Status::FORBIDDEN,
-        [(CONTENT_TYPE, "application/xml; charset=utf-8")],
-        format!(r#"<D:error xmlns:D="DAV:" xmlns:C="{CAL}">{element}</D:error>"#),
-    )
-        .into_response()
-}
-
-fn ctag_name() -> PropName {
-    PropName::new("http://calendarserver.org/ns/", "getctag")
-}
-
-fn asks_ctag(mode: &PropFindMode) -> bool {
-    matches!(mode, PropFindMode::Prop(names) if names.contains(&ctag_name()))
-}
-
-/// What a phone needs to find its way, for a page or a list.
-fn page(label: &str, kind: &str) -> Vec<Property> {
-    let link = |name, path: &str| Property::xml(name, format!("<D:href>{path}</D:href>"));
-    vec![
-        Property::xml(PropName::dav("resourcetype"), kind),
-        Property::text(PropName::dav("displayname"), label),
-        link(PropName::dav("current-user-principal"), ME),
-        link(PropName::dav("principal-URL"), ME),
-        link(PropName::new(CAL, "calendar-home-set"), HOME),
-    ]
+    refusal(CALDAV, element).into_response()
 }
 
 /// A list with its name and what the caller may do there.
 fn collection(folder: &Folder) -> Vec<Property> {
-    let kind = format!(r#"<D:collection/><C:calendar xmlns:C="{CAL}"/>"#);
-    let mut props = page(&on_one_line(&folder.name), &kind);
-    let reports = ["calendar-query", "calendar-multiget"].map(|name| {
-        format!(
-            r#"<D:supported-report><D:report><C:{name} xmlns:C="{CAL}"/></D:report></D:supported-report>"#
-        )
-    });
-    props.push(Property::xml(
-        PropName::dav("supported-report-set"),
-        reports.concat(),
-    ));
-    props.push(Property::xml(
-        PropName::new(CAL, "supported-calendar-component-set"),
-        format!(r#"<C:comp xmlns:C="{CAL}" name="VTODO"/>"#),
-    ));
-    props.push(Property::text(
-        PropName::new(CAL, "max-resource-size"),
-        stube_ical::MAX_BYTES.to_string(),
-    ));
+    let label = on_one_line(&folder.name);
+    let mut props = PAGES.calendar(&label, "VTODO", stube_ical::MAX_BYTES);
     props.push(privileges(folder.writes));
     props
 }
 
-fn properties(tag: &str) -> Vec<Property> {
-    vec![
-        Property::empty(PropName::dav("resourcetype")),
-        Property::text(PropName::dav("getetag"), format!("\"{tag}\"")),
-        Property::text(PropName::dav("getcontenttype"), ICAL),
-    ]
-}
-
-fn entry(path: &str, mut props: Vec<Property>, mode: &PropFindMode) -> Entry {
-    let mut absent = Vec::new();
-    match mode {
-        PropFindMode::AllProp => {}
-        PropFindMode::PropName => props.iter_mut().for_each(|prop| prop.value = None),
-        PropFindMode::Prop(names) => {
-            let known = |name: &PropName| props.iter().any(|prop| prop.name == *name);
-            absent.extend(names.iter().filter(|name| !known(name)).cloned());
-            props.retain(|prop| names.contains(&prop.name));
-        }
-    }
-    let mut stats = Vec::new();
-    if !props.is_empty() || absent.is_empty() {
-        stats.push(PropStat::ok(props));
-    }
-    if !absent.is_empty() {
-        let absent = absent.into_iter().map(Property::empty).collect();
-        stats.push(PropStat::failed(Status::NOT_FOUND, absent));
-    }
-    Entry::props(path, stats)
-}
-
-/// What is asked for, and whether also for what is inside.
-fn asked(headers: &HeaderMap, body: &[u8]) -> Result<(PropFindMode, bool), Status> {
+fn asked(headers: &HeaderMap, body: &[u8]) -> Result<Asked, Status> {
     let depth = headers.get("depth").and_then(|value| value.to_str().ok());
-    let depth = parse_depth(depth).map_err(|_| Status::BAD_REQUEST)?;
-    if depth == Depth::Infinity {
-        return Err(Status::FORBIDDEN);
-    }
-    let mode = parse_propfind(body).map_err(|_| Status::BAD_REQUEST)?.mode;
-    let long = |name: &PropName| name.namespace.len() + name.name.len() > 256;
-    if matches!(&mode, PropFindMode::Prop(names) if names.len() > 32 || names.iter().any(long)) {
-        return Err(Status::PAYLOAD_TOO_LARGE);
-    }
-    Ok((mode, depth == Depth::One))
+    stube_dav::asked(depth, body)
 }
 
 async fn list_entry(
@@ -505,10 +418,10 @@ async fn list_entry(
     mode: &PropFindMode,
 ) -> Result<Entry, Status> {
     let mut props = collection(folder);
-    if asks_ctag(mode) {
+    if mode.asks(&ctag_name()) {
         props.push(store.ctag(folder).await?);
     }
-    Ok(entry(&folder.path, props, mode))
+    Ok(Entry::selected(&folder.path, props, mode))
 }
 
 async fn above_lists(
@@ -517,19 +430,27 @@ async fn above_lists(
     folders: &[Folder],
     body: &[u8],
 ) -> Result<Response, Status> {
-    let (mode, deep) = asked(&request.headers, body)?;
+    let Asked { mode, deep } = asked(&request.headers, body)?;
     let mut result = Multistatus::new();
     if request.uri.path() == ME {
-        result.push(entry(ME, page("Me", "<D:principal/>"), &mode));
-        return Ok(xml(&result));
+        result.push(Entry::selected(
+            ME,
+            PAGES.page("Me", "<D:principal/>"),
+            &mode,
+        ));
+        return Ok(result.answer().into_response());
     }
-    result.push(entry(HOME, page("Tasks", "<D:collection/>"), &mode));
+    result.push(Entry::selected(
+        HOME,
+        PAGES.page("Tasks", "<D:collection/>"),
+        &mode,
+    ));
     if deep {
         for folder in folders {
             result.push(list_entry(store, folder, &mode).await?);
         }
     }
-    Ok(xml(&result))
+    Ok(result.answer().into_response())
 }
 
 async fn find(
@@ -539,21 +460,25 @@ async fn find(
     body: &[u8],
 ) -> Result<Response, Status> {
     let path = request.uri.path();
-    let (mode, deep) = asked(&request.headers, body)?;
+    let Asked { mode, deep } = asked(&request.headers, body)?;
     let mut result = Multistatus::new();
     if folder.path != path {
         let file = found(store, folder, path).await?;
-        result.push(entry(path, properties(&file.tag()), &mode));
-        return Ok(xml(&result));
+        result.push(Entry::selected(
+            path,
+            stube_dav::file(&file.tag(), ICAL),
+            &mode,
+        ));
+        return Ok(result.answer().into_response());
     }
     result.push(list_entry(store, folder, &mode).await?);
     if deep {
         for (href, tag) in store.listing(folder).await? {
             let path = format!("{path}{href}");
-            result.push(entry(&path, properties(&tag), &mode));
+            result.push(Entry::selected(&path, file(&tag, ICAL), &mode));
         }
     }
-    Ok(xml(&result))
+    Ok(result.answer().into_response())
 }
 
 async fn found(store: &mut Store, folder: &Folder, path: &str) -> Result<File, Status> {

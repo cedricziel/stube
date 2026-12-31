@@ -16,7 +16,6 @@ workspace = true
 [dependencies]
 stube-web-embed.workspace = true
 stube-dav.workspace = true
-quick-xml.workspace = true
 futures-util = { workspace = true, default-features = false, features = ["std"] }
 axum = { workspace = true, default-features = false, features = ["json", "query"] }
 http.workspace = true

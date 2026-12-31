@@ -224,8 +224,8 @@ class GermanTexts extends StubeTexts {
     String? detail,
   }) => switch (type) {
     'urn:stube:problem:unauthenticated' => (
-      title: 'Du bist nicht mehr angemeldet',
-      detail: 'Melde dich an und versuche es noch einmal.',
+      title: 'Melde dich noch einmal an',
+      detail: 'Der Server hat deine Anmeldung nicht angenommen.',
     ),
     'urn:stube:problem:rate-limited' => (
       title: 'Zu oft versucht',

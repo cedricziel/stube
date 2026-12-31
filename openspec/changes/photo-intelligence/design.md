@@ -455,7 +455,7 @@ Persons are household objects with no tuples. On top of `view`, every read appli
 | `GET /api/photos/v1/intelligence/recluster/{id}` | read, `extra_scopes: [core:admin]` | household `manage`; other household → 404 | none |
 | `GET /api/photos/v1/persons` (`cursor`, `limit` ≤ 200, `include_hidden`, `q` name prefix) | read | person `view` (guests 403, link principals 404) + visible-face rule | `photos_list_persons` (read-only) |
 | `GET /api/photos/v1/persons/{id}` | read | same; 404 otherwise | `photos_get_person` (read-only) |
-| `PATCH /api/photos/v1/persons/{id}` | write, `Replay`, `If-Match` | person `edit` + visible | `photos_update_person` (idempotent) |
+| `PATCH /api/photos/v1/persons/{id}` | write, `ReplayAuthorized` (who sees the person can change, so a retry is checked again), `If-Match` | person `edit` + visible | `photos_update_person` (idempotent) |
 | `DELETE /api/photos/v1/persons/{id}` | write, `Replay` | person `delete` + visible | `photos_delete_person` (destructive, `DeletesData`) |
 | `POST /api/photos/v1/persons/{id}/merge` | write, `Replay` | `edit` on target and sources, all visible | `photos_merge_persons` (destructive, `DeletesData`) |
 | `DELETE /api/photos/v1/faces` | write, `extra_scopes: [core:admin]`, `Replay` | household `manage`; 409 `faces-enabled` while the setting is on | none (REST only) |

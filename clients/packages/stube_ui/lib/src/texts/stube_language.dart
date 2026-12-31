@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'german_material.dart';
+
 /// The languages Stube's own texts exist in (interface-language design D2).
 enum StubeLanguage {
   /// English, also for everybody whose language Stube does not have.
@@ -127,9 +129,7 @@ class StubeTranslated extends StatelessWidget {
     if (Localizations.localeOf(context).languageCode != locale.languageCode) {
       // Flutter has its texts in memory, so this answers at once.
       unawaited(
-        GlobalMaterialLocalizations.delegate
-            .load(locale)
-            .then((loaded) => texts = loaded),
+        stubeMaterialDelegate.load(locale).then((loaded) => texts = loaded),
       );
     }
     return texts;
@@ -171,7 +171,10 @@ Widget _inLanguage(
     context: context,
     // The same language keeps its region, which decides how dates look.
     locale: around.languageCode == locale.languageCode ? around : locale,
-    delegates: GlobalMaterialLocalizations.delegates,
+    delegates: const [
+      stubeMaterialDelegate,
+      ...GlobalMaterialLocalizations.delegates,
+    ],
     child: _Translated(translated: translated, child: child),
   );
 }

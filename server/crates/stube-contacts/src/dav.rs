@@ -12,7 +12,7 @@ use http::{
     HeaderMap, Method, StatusCode as Status, Uri,
     header::{CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH},
 };
-use stube_dav::{Write, need_privileges};
+use stube_dav::{Write, need_privileges, refusal};
 use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
 use uuid::Uuid;
 
@@ -93,8 +93,7 @@ fn resource<'a>(
 }
 
 fn error(element: &str) -> Response {
-    (Status::FORBIDDEN,[(CONTENT_TYPE,"application/xml; charset=utf-8")],
-        format!(r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">{element}</D:error>"#)).into_response()
+    refusal(discovery::CARD, element).into_response()
 }
 
 fn conflict(folder: &Folder, href: &str) -> Response {

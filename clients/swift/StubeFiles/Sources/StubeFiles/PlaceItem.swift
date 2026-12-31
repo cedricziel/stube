@@ -13,6 +13,8 @@ public struct PlaceItem: Sendable, Equatable {
     public let kind: Kind
     /// A space can be opened, but only Hub renames or deletes it.
     public let isSpace: Bool
+    /// Whether it lies in the trash of its space. Then it has no `parent`.
+    public let isTrashed: Bool
     /// Whether the member may change it. The server decides again on every change.
     public let canEdit: Bool
     public let size: Int64?
@@ -33,6 +35,7 @@ public struct PlaceItem: Sendable, Equatable {
                 $0.map { String(Int64(($0.timeIntervalSince1970 * 1000).rounded())) } ?? ""
             }
             return "\(version)_\(canEdit)_\(times[0])_\(times[1])_\(size.map(String.init) ?? "")"
+                + (isTrashed ? "_trash" : "")
         }
         // A space has no version, so its name stands for it (FNV-1a).
         let hash = name.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
@@ -44,12 +47,16 @@ public struct PlaceItem: Sendable, Equatable {
         metadataVersion.split(separator: "_").first.flatMap { Int64($0) }
     }
 
+    /// Whether a `metadataVersion` is of an item in the trash.
+    static func isTrashed(metadataVersion: String) -> Bool { metadataVersion.hasSuffix("_trash") }
+
     /// The item as the device knows it, without asking the server: all but its media type is in
     /// the versions. Nil when they are not from here.
     init?(id: String, parent: String?, name: String, contentVersion: String, metadataVersion: String) {
         let parts = metadataVersion.split(separator: "_", omittingEmptySubsequences: false).map(String.init)
-        guard let content = Int64(contentVersion), [2, 5].contains(parts.count) else { return nil }
+        guard let content = Int64(contentVersion), [2, 5, 6].contains(parts.count) else { return nil }
         isSpace = parts.count == 2
+        isTrashed = Self.isTrashed(metadataVersion: metadataVersion)
         guard let row = isSpace ? 0 : Int64(parts[0]) else { return nil }
         func time(_ text: String) -> Date? { Int64(text).map { Date(timeIntervalSince1970: Double($0) / 1000) } }
         self.id = id
@@ -72,6 +79,7 @@ public struct PlaceItem: Sendable, Equatable {
         name = space.name ?? homeName
         kind = .folder
         isSpace = true
+        isTrashed = false
         canEdit = space.mayEdit
         size = nil
         mediaType = nil
@@ -88,6 +96,7 @@ public struct PlaceItem: Sendable, Equatable {
         name = node.name
         kind = node.kind == "folder" ? .folder : .file
         isSpace = false
+        isTrashed = false
         self.canEdit = canEdit
         size = node.size
         mediaType = node.mediaType
@@ -96,6 +105,23 @@ public struct PlaceItem: Sendable, Equatable {
         contentVersion = node.contentVersion
         version = node.version
         blake3 = node.blake3
+    }
+
+    init(_ item: FilesTrashItem, canEdit: Bool) {
+        id = item.id
+        parent = nil
+        name = item.name
+        kind = item.kind == "folder" ? .folder : .file
+        isSpace = false
+        isTrashed = true
+        self.canEdit = canEdit
+        size = item.size
+        mediaType = item.mediaType
+        created = date(item.createdAt)
+        modified = date(item.modifiedAt)
+        contentVersion = item.contentVersion
+        version = item.version
+        blake3 = item.blake3
     }
 }
 

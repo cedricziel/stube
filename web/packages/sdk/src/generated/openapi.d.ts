@@ -1650,7 +1650,8 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** @description Names or hides a person for the whole household, and answers them with the new `ETag`. A request that changes nothing answers them as they are. */
+        patch: operations["updatePerson"];
         trace?: never;
     };
     "/api/photos/v1/persons/{id}/faces": {
@@ -7150,6 +7151,16 @@ export interface components {
             sort?: string;
             /** @description 1 to 200 characters, trimmed. Never `null`. */
             title?: string;
+        };
+        /** @description What to change about a person (RFC 7396); what is left out stays as it is. */
+        PhotosUpdatePerson: {
+            /**
+             * @description Leaves them out of the list. Their faces are still recognised, so that they do not come
+             *     back as somebody new.
+             */
+            hidden?: boolean;
+            /** @description 1 to 100 characters, trimmed; `null` takes the name away. */
+            name?: string | null;
         };
         /** @description The photo worker. */
         PhotosWorker: {
@@ -15333,7 +15344,7 @@ export interface operations {
             /** @description The new album, private to the caller; `Location` names it */
             201: {
                 headers: {
-                    /** @description The album's revision, `"<revision>"`, for `If-Match` */
+                    /** @description The revision, `"<revision>"`, for `If-Match` */
                     ETag?: string;
                     /** @description The album's path, `/api/photos/v1/albums/{id}` */
                     Location?: string;
@@ -15405,7 +15416,7 @@ export interface operations {
             /** @description The album; its cover is a photo the caller may see */
             200: {
                 headers: {
-                    /** @description The album's revision, `"<revision>"`, for `If-Match` */
+                    /** @description The revision, `"<revision>"`, for `If-Match` */
                     ETag?: string;
                     [name: string]: unknown;
                 };
@@ -15571,7 +15582,7 @@ export interface operations {
             /** @description The album after the edit */
             200: {
                 headers: {
-                    /** @description The album's revision, `"<revision>"`, for `If-Match` */
+                    /** @description The revision, `"<revision>"`, for `If-Match` */
                     ETag?: string;
                     [name: string]: unknown;
                 };
@@ -16964,6 +16975,8 @@ export interface operations {
             /** @description The person */
             200: {
                 headers: {
+                    /** @description The revision, `"<revision>"`, for `If-Match` */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -16990,6 +17003,130 @@ export interface operations {
             };
             /** @description `not-found`: the caller sees no such person, or faces are not recognised */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updatePerson: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+                /** @description The `ETag` of the person as last read; `*` takes any */
+                "If-Match": string;
+            };
+            path: {
+                /** @description The local UUID of the person */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotosUpdatePerson"];
+            };
+        };
+        responses: {
+            /** @description The person */
+            200: {
+                headers: {
+                    /** @description The revision, `"<revision>"`, for `If-Match` */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosPerson"];
+                };
+            };
+            /** @description `validation`: the pointer names the field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: guests change nobody */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not-found`: the caller sees no such person */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `faces-disabled`: faces are not recognised in this household */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `precondition-failed`: somebody has changed the person */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `precondition-required`: `If-Match` is missing */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };

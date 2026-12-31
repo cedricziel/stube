@@ -14,6 +14,7 @@ export 'src/layout/stube_action_page.dart';
 export 'src/layout/stube_choice_sheet.dart';
 export 'src/layout/stube_confirm_dialog.dart';
 export 'src/layout/stube_count_badge.dart';
+export 'src/layout/stube_dialog.dart';
 export 'src/layout/stube_filter_field.dart';
 export 'src/layout/stube_item_menu.dart';
 export 'src/layout/stube_licenses_tile.dart';

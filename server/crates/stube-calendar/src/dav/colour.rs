@@ -1,5 +1,5 @@
 //! `PROPPATCH`: a phone may give a calendar another colour, and change nothing else.
-use super::{Folder, Response, Status, colour_name, xml};
+use super::{Folder, IntoResponse, Response, Status, colour_name};
 use crate::{Store, calendars::CalendarColour};
 use stube_dav::{Multistatus, PropPatchOp, PropStat, Property, Response as Entry};
 
@@ -99,7 +99,7 @@ pub(super) async fn recolour(
     }
     let mut result = Multistatus::new();
     result.push(Entry::props(&folder.path, stats));
-    Ok(xml(&result))
+    Ok(result.answer().into_response())
 }
 
 #[cfg(test)]
