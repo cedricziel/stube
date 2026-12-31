@@ -67,12 +67,12 @@ describe("The timeline in German", () => {
     expect(bulkFailure("archived", true, de)).toBe("Die Fotos konnten nicht archiviert werden");
     expect(menuLabel(0, de)).toBe("Aktionen für das Foto");
     expect(menuLabel(3, de)).toBe("Aktionen für 3 Fotos");
-    expect(comingText(3, 1_800_000, "de", de)).toBe("3 Objekte, etwa 1,8 MB");
+    expect(comingText(3, 1_800_000, "de", de)).toBe("3 Objekte, etwa 1,8\u00a0MB");
     expect(de.download.starting(comingText(1, 1_800_000, "de", de))).toBe(
-      "Wird heruntergeladen: 1 Objekt, etwa 1,8 MB.",
+      "Wird heruntergeladen: 1 Objekt, etwa 1,8\u00a0MB.",
     );
     expect(de.download.starting(comingText(2, 5_000_000, "de", de))).toBe(
-      "Wird heruntergeladen: 2 Objekte, etwa 5 MB.",
+      "Wird heruntergeladen: 2 Objekte, etwa 5\u00a0MB.",
     );
     expect(deFormal.download.notStarted).not.toBe(de.download.notStarted);
     const filed = { kind: "video", file_date: "2026-07-12T10:00:00", taken_local: "" } as TimelineAsset;

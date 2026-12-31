@@ -19,8 +19,8 @@ function words(polite: boolean): ImportTexts {
     title: "Exportierte Mediathek importieren",
     folder: "Exportordner",
     zips: "ZIP-Dateien des Exports",
-    intro: `${say("Wähle", "Wählen Sie")} die Mediathek, die ${you} heruntergeladen ${say("hast", "haben")}: den entpackten Ordner oder alle ZIP-Dateien zusammen. Daten, Orte, Bildunterschriften und Alben kommen mit.`,
-    private: `Sie wird auf diesem Computer gelesen. Gespeichert wird in Stube erst, wenn ${you} ${say("bestätigst", "bestätigen")}.`,
+    intro: `${say("Wähle", "Wählen Sie")} die Mediathek, die ${you} heruntergeladen ${say("hast", "haben")}: den entpackten Ordner oder alle ZIP-Dateien zusammen. Aufnahmedaten, Orte, Bildunterschriften und Alben kommen mit.`,
+    private: `Die Mediathek wird auf diesem Computer gelesen. Gespeichert wird in Stube erst, wenn ${you} ${say("bestätigst", "bestätigen")}.`,
     reading: "Export wird gelesen",
     checking: "Es wird geprüft, was schon in Stube ist",
     importing: "Wird importiert",
@@ -44,9 +44,9 @@ function words(polite: boolean): ImportTexts {
     absent: (names, count) =>
       `${names} ${count === 1 ? "fehlt" : "fehlen"} in dieser Auswahl. ${keep} ${yourLibrary}, bis alle Teile importiert sind.`,
     refused: (count, finished) =>
-      `${files(count)} ${finished ? (count === 1 ? "wurde nicht" : "wurden nicht") : "kann nicht"} importiert${finished ? "" : " werden"}. Die Namen stehen unter „Zu prüfen“.`,
+      `${files(count)} ${finished ? (count === 1 ? "wurde nicht" : "wurden nicht") : count === 1 ? "kann nicht" : "können nicht"} importiert${finished ? "" : " werden"}. Die Namen stehen unter „Zu prüfen“.`,
     broken: (count) =>
-      `${details(count)} in dieser Auswahl ${count === 1 ? "konnte" : "konnten"} nicht gelesen werden. Daten, Orte, Bildunterschriften oder ein Albumtitel können fehlen. ${keep} ${yourLibrary} oder ${say("sieh", "sehen Sie")} die Dateien unter „Zu prüfen“ nach.`,
+      `${details(count)} in dieser Auswahl ${count === 1 ? "konnte" : "konnten"} nicht gelesen werden. Aufnahmedaten, Orte, Bildunterschriften oder ein Albumtitel können fehlen. ${keep} ${yourLibrary} oder ${say("sieh", "sehen Sie")} die Dateien unter „Zu prüfen“ nach.`,
     undetailed: (count) =>
       `${items(count)}, ${count === 1 ? "das" : "die"} schon in Stube ${count === 1 ? "ist, hat" : "sind, haben"} die Angaben aus dem Export nicht. Die Gründe stehen unter „Zu prüfen“.`,
     orphans: (count) =>
