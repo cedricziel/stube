@@ -133,6 +133,7 @@ impl fmt::Debug for Contributions {
         kinds.sort_unstable();
         f.debug_struct("Contributions")
             .field("module", &self.module)
+            .field("capabilities", &self.capabilities)
             .field("kinds", &kinds)
             .finish()
     }
