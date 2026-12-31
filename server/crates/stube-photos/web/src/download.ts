@@ -3,7 +3,7 @@ import { saveOriginal } from "./save-original.ts";
 import { clientOf, type Schemas } from "./client.ts";
 import type { TimelineAsset } from "./timeline.ts";
 import { en } from "./texts/en.ts";
-import type { PhotosTexts } from "./texts/index.ts";
+import { said, type PhotosTexts } from "./texts/index.ts";
 
 /**
  * What to download: the photos a selection holds, by id, or one album. A selection of exactly one
@@ -64,7 +64,7 @@ export async function ask(api: ApiAccess, target: Target, signal: AbortSignal): 
   const { data } = await clientOf(api).POST("/api/photos/v1/downloads", {
     body,
     signal,
-    failure: "The download could not be made",
+    failure: said("The download could not be made"),
   });
   return data;
 }
