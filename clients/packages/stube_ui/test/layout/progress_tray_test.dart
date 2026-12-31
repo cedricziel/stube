@@ -14,6 +14,7 @@ void main() {
             children: <Widget>[
               Expanded(child: Text('Screen')),
               StubeProgressTray(
+                label: 'Tasks in progress',
                 rows: <Widget>[
                   StubeProgressRow(
                     label: 'Uploading 2 files',
@@ -54,7 +55,11 @@ void main() {
     );
 
     await tester.pumpWidget(
-      app(const Scaffold(body: StubeProgressTray(rows: <Widget>[]))),
+      app(
+        const Scaffold(
+          body: StubeProgressTray(label: 'Tasks in progress', rows: <Widget>[]),
+        ),
+      ),
     );
 
     expect(find.byType(StubeProgressRow), findsNothing);

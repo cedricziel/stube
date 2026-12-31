@@ -312,8 +312,9 @@ export class Desk {
     return [...this.#adding.values()].some(({ items }) => items.length > 0);
   }
 
-  /** Whether some text is not confirmed yet. */
+  /** Whether some text is not confirmed yet. One that was set aside waits on the device instead. */
   get waiting(): boolean {
+    if ([...this.#gone.keys()].some((id) => !this.#shelf?.has(id))) return true;
     return this.#drafts.size > 0 || [...this.#ticks.values()].some((one) => one.waiting);
   }
 
@@ -1050,7 +1051,10 @@ export class Desk {
     await Promise.all([...this.#running.values()].map((run) => run.report));
     const ids = new Set([...this.#drafts.keys(), ...this.#words.keys()]);
     for (const id of ids) {
-      if (this.#gone.has(id)) continue;
+      if (this.#gone.has(id)) {
+        await this.#shelf?.before(id);
+        continue;
+      }
       const words = this.#words.get(id);
       const latest = (() => {
         if (words === undefined) return this.#drafts.get(id);

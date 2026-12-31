@@ -7,16 +7,12 @@ import 'package:material_ui/material_ui.dart';
 /// mistaken for part of the screen below.
 class StubeProgressTray extends StatelessWidget {
   /// Creates the tray of [rows].
-  const StubeProgressTray({
-    required this.rows,
-    this.label = 'Tasks in progress',
-    super.key,
-  });
+  const StubeProgressTray({required this.rows, required this.label, super.key});
 
   /// The rows to show, oldest first.
   final List<Widget> rows;
 
-  /// What a screen reader calls the group.
+  /// What a screen reader calls the group, in the language of the screen.
   final String label;
 
   @override

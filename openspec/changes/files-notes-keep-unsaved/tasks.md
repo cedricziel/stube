@@ -20,7 +20,7 @@ Requires: files-notes-keep-unsaved group 1
 
 Requires: files-notes-keep-unsaved group 1
 
-- [x] 3.1 Keep a note that was never saved; prove with `web/tests/browser/notes-kept-new.test.ts` `a_new_note_returns`, `a_new_note_that_is_given_up_goes`, `a_lost_answer_makes_one_note`, `an_old_key_asks_first`, `an_old_key_asks_in_an_open_window_too`, `a_refused_place_still_asks_after_a_reload`, `a_sent_note_that_is_emptied_keeps_what_was_sent`, `the_note_for_today_returns_into_its_folder` and `a_rescued_text_is_saved_once_after_a_lost_answer`, and in `e2e/notes-kept-live.test.ts` `a_new_note_typed_offline_is_made_later` and `a_new_note_with_a_lost_answer_is_made_once`.
+- [x] 3.1 Keep a note that was never saved; prove with `web/tests/browser/notes-kept-new.test.ts` `a_new_note_returns`, `a_new_note_that_is_given_up_goes`, `a_lost_answer_makes_one_note`, `an_old_key_asks_first`, `an_old_key_asks_in_an_open_window_too`, `a_text_set_aside_stops_the_first_close_unless_stored`, `a_refused_place_still_asks_after_a_reload`, `a_sent_note_that_is_emptied_keeps_what_was_sent`, `the_note_for_today_returns_into_its_folder` and `a_rescued_text_is_saved_once_after_a_lost_answer`, and in `e2e/notes-kept-live.test.ts` `a_new_note_typed_offline_is_made_later` and `a_new_note_with_a_lost_answer_is_made_once`.
 
 ## 4. Proof
 

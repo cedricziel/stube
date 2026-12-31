@@ -39,6 +39,9 @@ class FakeSource implements SharedFilesSource {
   final Directory temp;
   final List<List<int>> contents;
   final String type;
+
+  /// Holds [describe] until it completes.
+  Completer<void>? reading;
   var describes = 0;
   var stages = 0;
   var discards = 0;
@@ -53,6 +56,7 @@ class FakeSource implements SharedFilesSource {
   @override
   Future<List<SharedFileInfo>?> describe(int generation) async {
     describes++;
+    await reading?.future;
     return [
       for (var i = 0; i < contents.length; i++)
         SharedFileInfo(
@@ -624,6 +628,26 @@ void main() {
         expectGerman(tester, formal: formal);
       });
     }
+
+    testWidgets('the_review_is_loading_in_german', (tester) async {
+      final reading = source.reading = Completer<void>();
+      await open(tester, language: StubeLanguage.german);
+      await real(tester, () => inbox.receive(source));
+      await settleOrFail(
+        tester,
+        done: () => find.byType(StubeLoading).evaluate().isNotEmpty,
+        what: 'the review while it reads the file',
+      );
+      expect(find.text('Wird geladen'), findsOneWidget);
+      expectGerman(tester);
+
+      reading.complete();
+      await settleOrFail(
+        tester,
+        done: () => find.text('report.pdf').evaluate().isNotEmpty,
+        what: 'the review of the file',
+      );
+    });
 
     test('every_upload_problem_has_german_words', () {
       const informal = GermanTransfersTexts();

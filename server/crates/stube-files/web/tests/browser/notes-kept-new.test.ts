@@ -100,6 +100,10 @@ async function forgetKeys(server: NotesServer): Promise<void> {
   await kept?.close();
 }
 
+const refuse = (): never => {
+  throw new DOMException("refused", "SecurityError");
+};
+
 let said: ReturnType<typeof vi.spyOn>[] = [];
 beforeEach(() => {
   said = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
@@ -197,6 +201,42 @@ it("an_old_key_asks_in_an_open_window_too", async () => {
   const dialog = within(await ui.findByRole("dialog", undefined, WAIT));
   expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(MORE);
   await isKept(1);
+});
+
+it.each([
+  ["nothing is stored", "never", false],
+  ["the newest text is not stored", "later", false],
+  ["it is stored", "", true],
+])("a_text_set_aside_stops_the_first_close_unless_stored: %s", async (_, refused, free) => {
+  if (refused === "never") vi.spyOn(indexedDB, "open").mockImplementation(refuse);
+  const server = filled();
+  const { ui, area, close } = await begin(server);
+  const answers = loseAnswers(server);
+  write(area, FIRST);
+  saveNow(area);
+  await vi.waitFor(() => {
+    expect(made(server)).toHaveLength(1);
+  }, WAIT);
+  await ui.findAllByText("Not saved: no connection", undefined, WAIT);
+  answers();
+  if (refused !== "never") await isKept(1);
+  if (refused) vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(refuse);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DAY });
+  write(area, MORE);
+  saveNow(area);
+  const show = await ui.findByRole("button", { name: "Show my text" }, WAIT);
+  // The last write may still be on its way.
+  await vi.waitFor(() => {
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(!free);
+  }, WAIT);
+  expect(await close()).toBe(free);
+  await userEvent.click(show);
+  const dialog = within(await ui.findByRole("dialog", undefined, WAIT));
+  expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(MORE);
+  // Asked a second time, the window goes.
+  expect(await close()).toBe(true);
 });
 
 it("a_refused_place_still_asks_after_a_reload", async () => {

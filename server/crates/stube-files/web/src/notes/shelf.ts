@@ -43,6 +43,8 @@ export class Shelf {
   readonly #records = new Map<string, string>();
   /** The records that are on the device. */
   readonly #there = new Set<string>();
+  /** Those whose newest text is on the device. */
+  readonly #safe = new Set<string>();
   readonly #lines = new Map<string, Promise<void>>();
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #hashes = new WeakMap<Base, Promise<string>>();
@@ -71,6 +73,11 @@ export class Shelf {
   /** `held` says what should be on the device for a note. It is asked again for each write. */
   from(held: (id: string) => Held | undefined): void {
     this.#held = held;
+  }
+
+  /** Whether the text of note `id` outlives the page as it is now. */
+  has(id: string): boolean {
+    return this.#safe.has(id) && !this.#timers.has(id);
   }
 
   typed(id: string): void {
@@ -120,6 +127,7 @@ export class Shelf {
       const id = later || one.gone || !file || this.#records.has(file) ? one.record : file;
       this.#records.set(id, one.record);
       this.#there.add(id);
+      this.#safe.add(id);
       return [{ ...one, id }];
     });
   }
@@ -136,6 +144,7 @@ export class Shelf {
     const kept = await this.#kept;
     if (!kept || this.#closed) return;
     const held = this.#held(id);
+    this.#safe.delete(id);
     const record = this.#records.get(id) ?? crypto.randomUUID();
     if (!held) {
       if (this.#there.delete(id)) await kept.drop(record);
@@ -143,7 +152,9 @@ export class Shelf {
     }
     this.#records.set(id, record);
     this.#there.add(id);
-    this.#told(await kept.put(record, await this.#text(record, held)));
+    const safe = await kept.put(record, await this.#text(record, held));
+    if (safe) this.#safe.add(id);
+    this.#told(safe);
   }
 
   async #text(record: string, { draft, sent, undo }: Held): Promise<KeptText> {
