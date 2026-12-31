@@ -1,0 +1,263 @@
+//! Personal workflow rules (household-workflows group 6).
+
+#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
+
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use parity::Fixture;
+use serde_json::{Value, json};
+use stube_db::ModuleTxSource;
+use stube_sdk::authz::{Access, Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::db::sqlx;
+use stube_sdk::exports::{ExportSink, ExportTarget, Exporter, FileWriter};
+use stube_sdk::{
+    AccountId, AllContributions, BoxFuture, Capability, GlobalId, HouseholdId, HouseholdTx, Jti,
+    Module, Principal, PrincipalKind::User, Problem, Role, Scopes, TxScope, TxSource,
+};
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+use stube_workflows::Workflows;
+use uuid::Uuid;
+
+const MODULE: &str = "workflows";
+const SCOPES: [&str; 3] = ["core:read", "workflows:read", "workflows:write"];
+const SCOPE: &str = "workflows:write";
+
+struct Harness {
+    f: Fixture,
+    contributions: Arc<AllContributions>,
+    engine: Arc<stube_authz::engine::Engine>,
+    ctx: ModuleCtx,
+    principals: [Principal; 3],
+}
+
+struct Rule {
+    id: Uuid,
+    global: GlobalId,
+    label: String,
+    binding: String,
+}
+
+fn principal(account: AccountId, household: HouseholdId) -> Principal {
+    let scopes = Scopes::from_iter(SCOPES);
+    Principal::mint(User, Jti::new("workflows"), scopes)
+        .with_account_id(account)
+        .with_household_id(household)
+        .with_membership_role(Role::Member)
+}
+
+async fn harness() -> Harness {
+    let f = Fixture::with_modules(vec![Box::new(Workflows::default())]).await;
+    let manifest = Workflows::default().manifest();
+    let contributions =
+        Arc::new(stube::server::contributions_for(vec![Box::new(Workflows::default())]).unwrap());
+    let schema = Arc::new(stube_authz::validator::compile(&contributions).unwrap());
+    let engine = Arc::new(stube_authz::engine::Engine::new(schema));
+    let authz = stube_authz::ModuleAuthz::new(Arc::clone(&engine), manifest.id);
+    let source = ModuleTxSource::new(f.db().clone(), manifest.id).unwrap();
+    let ctx = ModuleCtxBuilder::new(
+        &manifest,
+        json!({}),
+        ModuleMetrics::new(manifest.id, Arc::new(SharedMetrics::default())),
+    )
+    .sealer(Arc::new(NoSealer))
+    .household_modules(Arc::new(AllModulesOn))
+    .cursors(Arc::new(NoCursors))
+    .tx_source(Arc::new(source))
+    .service::<dyn Authz>(Capability::Authz, Arc::new(authz))
+    .build()
+    .unwrap();
+    let principals = [
+        principal(f.account, f.home),
+        principal(f.new_member().await, f.home),
+        principal(f.stranger().await, f.other),
+    ];
+    Harness {
+        f,
+        contributions,
+        engine,
+        ctx,
+        principals,
+    }
+}
+
+struct Archive(BTreeMap<String, Vec<u8>>);
+
+impl ExportSink for Archive {
+    fn file<'a>(&'a mut self, path: &'a str) -> BoxFuture<'a, Result<FileWriter<'a>, Problem>> {
+        let bytes = self.0.entry(path.to_owned()).or_default();
+        Box::pin(async move { Ok(FileWriter::new(bytes)) })
+    }
+}
+
+impl Harness {
+    async fn begin(&self, scope: &TxScope) -> HouseholdTx {
+        ModuleTxSource::new(self.f.db().clone(), MODULE)
+            .unwrap()
+            .begin(scope)
+            .await
+            .unwrap()
+    }
+
+    async fn seed_rule(&self, owner: &Principal, label: &str) -> Rule {
+        let id = Uuid::now_v7();
+        let binding = Uuid::now_v7();
+        let list = format!("stube:tasks:list:{}", Uuid::now_v7());
+        let tx_scope = TxScope::from_principal(owner).unwrap();
+        let mut tx = self.begin(&tx_scope).await;
+        let insert = concat!(
+            "INSERT INTO m_workflows.rules ",
+            "(household_id, id, owner_account_id, binding_id, generation, label, list_id, ",
+            "approved_scopes, enabled, revision) ",
+            "VALUES ($1, $2, $3, $4, 1, $5, $6, ARRAY[$7], true, 1)"
+        );
+        sqlx::query(insert)
+            .bind(tx_scope.household())
+            .bind(id)
+            .bind(owner.account_id().unwrap())
+            .bind(binding)
+            .bind(label)
+            .bind(&list)
+            .bind(SCOPE)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let subject = SubjectRef::new("core/account", owner.account_id().unwrap().uuid());
+        let tuple = TupleKey::new(ObjectRef::new("workflows/rule", id), "owner", subject);
+        let engine = &self.engine;
+        engine
+            .write(&mut tx, owner, &[TupleWrite::permanent(tuple)], &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        Rule {
+            id,
+            global: GlobalId::from_parts(MODULE, "rule", id).unwrap(),
+            label: label.to_owned(),
+            binding: binding.to_string(),
+        }
+    }
+
+    async fn count(&self, household: HouseholdId) -> i64 {
+        let scope = TxScope::for_job(household, "workflows.test");
+        let mut tx = self.begin(&scope).await;
+        let sql = "SELECT count(*) FROM m_workflows.rules WHERE household_id = $1";
+        let query = sqlx::query_scalar::<_, i64>(sql).bind(household);
+        let count: i64 = query.fetch_one(tx.conn()).await.unwrap();
+        tx.rollback().await.unwrap();
+        count
+    }
+
+    async fn manage(&self, who: &Principal, rule: &Rule) -> Access {
+        let scope = TxScope::from_principal(who).unwrap();
+        let mut tx = self.begin(&scope).await;
+        let object = ObjectRef::new("workflows/rule", rule.id);
+        let access = self.engine.access(&mut tx, who, "manage", &object);
+        let access = access.await.unwrap();
+        tx.rollback().await.unwrap();
+        access
+    }
+}
+
+async fn export_text(h: &Harness, household: HouseholdId, account: AccountId) -> String {
+    let (_, exporter) = h
+        .contributions
+        .get::<Box<dyn Exporter>>()
+        .find(|(owner, _)| *owner == MODULE)
+        .unwrap();
+    let scope = TxScope::for_job(household, "core.export");
+    let target = ExportTarget::Account(account);
+    let mut archive = Archive(BTreeMap::new());
+    let export = exporter.export(&h.ctx, &scope, target, &mut archive);
+    export.await.unwrap();
+    let mut all = String::new();
+    for (path, bytes) in archive.0 {
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(path.starts_with("workflows/"), "{path}");
+        assert!(path.ends_with(".json"), "{path}");
+        let _: Value = serde_json::from_str(&text).unwrap();
+        all.push_str(&text);
+    }
+    all
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_owner_can_manage_rule() {
+    let h = harness().await;
+    let owner = h.seed_rule(&h.principals[0], "Owner pantry").await;
+    let member = h.seed_rule(&h.principals[1], "Member pantry").await;
+    let foreign = h.seed_rule(&h.principals[2], "Foreign pantry").await;
+
+    let authz: Arc<dyn Authz> = h.engine.clone();
+    let api = stube::objects::Api::new(
+        Arc::clone(&h.contributions),
+        Arc::new(AllModulesOn),
+        authz,
+        h.f.db().clone(),
+    );
+    api.register(&h.ctx);
+
+    let ids = [&owner, &member, &foreign].map(|rule| rule.global.clone());
+    for (who, own, hidden) in [
+        (&h.principals[0], &owner, [&member, &foreign]),
+        (&h.principals[1], &member, [&owner, &foreign]),
+        (&h.principals[2], &foreign, [&owner, &member]),
+    ] {
+        let result = api.resolve(who, &ids).await.unwrap();
+        assert_eq!(result.items.len(), 1);
+        assert_eq!(result.items[0].id, own.global.to_string());
+        assert_eq!(result.items[0].type_name, "workflows/rule");
+        assert!(result.items[0].title.contains(&own.label));
+        assert_eq!(result.not_found, hidden.map(|rule| rule.global.to_string()));
+    }
+
+    let unknown = GlobalId::from_parts(MODULE, "rule", Uuid::now_v7()).unwrap();
+    let ids = [owner.global.clone(), unknown.clone()];
+    let hidden = api.resolve(&h.principals[1], &ids).await.unwrap();
+    assert_eq!(hidden.items.len(), 0);
+    assert_eq!(hidden.not_found, ids.map(|id| id.to_string()));
+
+    assert_eq!(h.manage(&h.principals[0], &owner).await, Access::Allowed);
+    assert_eq!(h.manage(&h.principals[0], &member).await, Access::NotFound);
+    assert_eq!(h.manage(&h.principals[1], &owner).await, Access::NotFound);
+    assert_eq!(h.manage(&h.principals[1], &member).await, Access::Allowed);
+    assert_eq!(h.manage(&h.principals[2], &owner).await, Access::NotFound);
+    assert_eq!(h.manage(&h.principals[2], &foreign).await, Access::Allowed);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workflow_export_and_purge_isolated() {
+    let h = harness().await;
+    let owner = h.seed_rule(&h.principals[0], "Ownér pantry — größe").await;
+    let member = h.seed_rule(&h.principals[1], "Member pantry").await;
+    let foreign = h.seed_rule(&h.principals[2], "Foreign pantry").await;
+
+    let all = export_text(&h, h.f.home, h.f.account).await;
+    assert!(all.contains(&owner.id.to_string()) && all.contains(&owner.label));
+    for bad in ["binding_id", "approved_scopes"] {
+        assert!(!all.contains(bad), "{bad} leaked in export: {all}");
+    }
+    assert!(!all.contains(&owner.binding) && !all.contains(SCOPE));
+    assert!(!all.contains(&member.id.to_string()) && !all.contains(&member.label));
+    assert!(!all.contains(&foreign.id.to_string()) && !all.contains(&foreign.label));
+
+    let text = export_text(&h, h.f.home, h.principals[1].account_id().unwrap()).await;
+    assert!(text.contains(&member.id.to_string()) && text.contains(&member.label));
+    assert!(!text.contains(&owner.id.to_string()) && !text.contains(&foreign.id.to_string()));
+
+    assert_eq!((h.count(h.f.home).await, h.count(h.f.other).await), (2, 1));
+    let scope = TxScope::for_job(h.f.home, "workflows.test");
+    let mut tx = h.begin(&scope).await;
+    let purge = stube::module_purge::purge_data(&mut tx, MODULE, None);
+    purge.await.unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!((h.count(h.f.home).await, h.count(h.f.other).await), (0, 1));
+}
