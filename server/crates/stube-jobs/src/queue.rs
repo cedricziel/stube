@@ -7,6 +7,7 @@
 //! index probes. The claim takes the lowest `vstart` first.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 use stube_db::InstanceTx;
@@ -120,7 +121,7 @@ pub async fn move_to_current_queues(
 }
 
 /// A job this process now runs, fenced by its claim token.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Claimed {
     /// The job.
@@ -143,6 +144,19 @@ pub struct Claimed {
     pub claim_token: Uuid,
     /// How long the job waited between being due and this claim.
     pub waited: Duration,
+}
+
+impl fmt::Debug for Claimed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Claimed")
+            .field("id", &self.id)
+            .field("household", &self.household)
+            .field("kind", &self.kind)
+            .field("attempt", &self.attempt)
+            .field("max_attempts", &self.max_attempts)
+            .field("waited", &self.waited)
+            .finish_non_exhaustive()
+    }
 }
 
 type ClaimedRow = (

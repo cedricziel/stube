@@ -3,6 +3,7 @@
 //! the sequencer only on commit.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -255,9 +256,9 @@ pub(crate) async fn dead_lettered(
     household: HouseholdId,
     id: JobId,
 ) -> Result<EventId, EventError> {
-    let data: Value = sqlx::query_scalar(
+    let (data, automation_parent): (Value, Option<Uuid>) = sqlx::query_as(
         "SELECT jsonb_build_object('kind', kind, 'queue', queue, 'attempt', attempt, \
-                                   'error_code', error_code) \
+                                   'error_code', error_code), automation_parent \
          FROM core.jobs WHERE id = $1",
     )
     .bind(id)
@@ -265,7 +266,7 @@ pub(crate) async fn dead_lettered(
     .await
     .map_err(internal)?;
     let ev = NewEvent::new(DEAD_LETTERED, id.into(), data.to_string());
-    write(conn, household, CORE_ID, ev, None).await
+    write(conn, household, CORE_ID, ev, automation_parent).await
 }
 
 #[expect(
@@ -278,7 +279,7 @@ fn internal(error: sqlx::Error) -> EventError {
 }
 
 /// A stored event, as the router and the delivery lanes read it (D7).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub struct StoredEvent {
     /// The event.
@@ -303,6 +304,22 @@ pub struct StoredEvent {
     pub data: Value,
     /// The host-stamped automation root event this event derives from, if any.
     pub(crate) automation_parent: Option<Uuid>,
+}
+
+impl fmt::Debug for StoredEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredEvent")
+            .field("id", &self.id)
+            .field("household", &self.household)
+            .field("position", &self.position)
+            .field("household_position", &self.household_position)
+            .field("type_", &self.type_)
+            .field("module", &self.module)
+            .field("subject", &self.subject)
+            .field("time", &self.time)
+            .field("subject_version", &self.subject_version)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StoredEvent {
