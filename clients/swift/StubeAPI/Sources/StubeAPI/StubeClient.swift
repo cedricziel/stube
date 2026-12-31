@@ -127,7 +127,10 @@ extension URLRequest {
     func write(_ method: String, body: some Encodable) throws -> URLRequest {
         var request = self
         request.httpMethod = method
-        request.httpBody = try JSONEncoder().encode(body)
+        let encoder = JSONEncoder()
+        // Otherwise the order changes, and the server refuses a repeat with the same key.
+        encoder.outputFormatting = .sortedKeys
+        request.httpBody = try encoder.encode(body)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         return request
     }

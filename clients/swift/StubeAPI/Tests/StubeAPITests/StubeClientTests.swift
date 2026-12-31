@@ -186,3 +186,16 @@ func aKeyThatNeedsQuotingIsRefused(key: String) throws {
     let refusal = await refusal(of: "https://denied.invalid") { try await $0.trashNode(id: uuid, key: "k") }
     #expect(refusal?.status == 403)
 }
+
+/// The server takes a key again only with the same bytes.
+@Test func aRepeatSendsTheSameBytes() throws {
+    let api = try client("https://home.example")
+    let bodies = try (0..<20).map { _ in
+        try api.createFileRequest(
+            body: FilesNewFile(blob: "b", name: "n", onConflict: "fail", parent: "p", skipSame: true), key: "k"
+        ).httpBody
+    }
+    #expect(Set(bodies).count == 1)
+    #expect(
+        try String(decoding: #require(bodies[0]), as: UTF8.self).hasPrefix(#"{"blob":"b","name":"n","on_conflict""#))
+}
