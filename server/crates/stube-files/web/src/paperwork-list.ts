@@ -229,9 +229,17 @@ async function foldersOf(
 const asText = (text: string): string => (/^\s*[=+\-@\uFF0B\uFF0D\uFF1D\uFF20]|^[\t\r\n]/.test(text) ? `'${text}` : text);
 const quoted = (cell: string): string => `"${cell.replaceAll('"', '""')}"`;
 
-/** The table of `rows` as CSV, with the byte order mark that spreadsheets need for umlauts. */
+/** Whether `locale` writes `12,50`. */
+const hasComma = (locale: string): boolean =>
+  new Intl.NumberFormat(locale).formatToParts(0.5).some(({ type, value }) => type === "decimal" && value === ",");
+
+/**
+ * The table of `rows` as CSV, with the byte order mark that spreadsheets need for umlauts. A
+ * spreadsheet reads numbers in its own language, and separates cells with `;` where numbers have a
+ * comma, so the table follows the language of the page.
+ */
 export async function tableOf(
-  ctx: Pick<ModuleContext, "api" | "basePath">,
+  ctx: Pick<ModuleContext, "api" | "basePath" | "session">,
   rows: readonly PaperworkFile[],
   spaces: readonly Space[],
   names: FilesTexts["places"],
@@ -239,6 +247,7 @@ export async function tableOf(
   signal: AbortSignal,
 ): Promise<string> {
   const folders = await foldersOf(ctx.api, rows, spaces, names, signal);
+  const comma = hasComma(ctx.session.locale);
   const lines = rows.map((row) => {
     const { supplier, document_date: date, amount_minor: amount, currency } = row.paperwork;
     return [
@@ -246,10 +255,10 @@ export async function tableOf(
       asText(folders.get(row.parent ?? row.id) ?? ""),
       asText(supplier ?? ""),
       date ?? "",
-      amount == null || !currency ? "" : decimal(amount, currency),
+      amount == null || !currency ? "" : decimal(amount, currency).replace(".", comma ? "," : "."),
       amount == null ? "" : (currency ?? ""),
       canonicalLink(ctx.api, ctx.basePath, row as Pick<FileNode, "id" | "kind">),
     ];
   });
-  return `\uFEFF${[head, ...lines].map((cells) => `${cells.map(quoted).join(",")}\r\n`).join("")}`;
+  return `\uFEFF${[head, ...lines].map((cells) => `${cells.map(quoted).join(comma ? ";" : ",")}\r\n`).join("")}`;
 }
