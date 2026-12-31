@@ -5157,3 +5157,327 @@ async fn slow_feed_delays_no_other_job() {
     );
     f.stop().await;
 }
+
+async fn age_attempt(f: &Fixture, calendar: Uuid) {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "UPDATE m_calendar.subscriptions SET attempted_at=now() - interval '2 minutes'
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(f.home)
+    .bind(calendar)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+async fn feed_job_count(f: &Fixture) -> i64 {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    let found: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.jobs WHERE kind='calendar.feed'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    pool.close().await;
+    found
+}
+
+async fn pending_jobs_for(f: &Fixture, calendar: Uuid) -> i64 {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    let found: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs WHERE kind='calendar.feed'
+           AND payload->>'calendar' = $1
+           AND state IN ('scheduled','pending')",
+    )
+    .bind(calendar.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    found
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_parity() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    age_attempt(&f, calendar).await;
+    let hold = outbound.hold_ok(feed(&school(
+        "school-1@example",
+        "Sports moved",
+        "20270323T110000Z",
+        "20270323T120000Z",
+        "",
+    )));
+    let path = format!("/calendars/{calendar}/refresh");
+    let rest = anna.rest(&f, "POST", &path, "", &Value::Null);
+    assert_eq!(rest.status, 202, "{}", rest.text);
+    hold.entered().await;
+    let tool = anna.tool(&f, "refresh_calendar", &json!({"calendar": id}));
+    assert_eq!(tool.status, 200, "{}", tool.text);
+    assert_eq!(tool.structured(), &rest.body, "{}", tool.text);
+    assert!(
+        rest.body["subscription"].get("server").is_none(),
+        "{}",
+        rest.text
+    );
+    assert!(
+        rest.body["subscription"].get("answered_by").is_none(),
+        "{}",
+        rest.text
+    );
+    hold.release();
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Sports moved");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_refresh_reads_once() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let path = format!("/calendars/{calendar}/refresh");
+
+    age_attempt(&f, calendar).await;
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "One",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    let (key, _) = keyed();
+    let first = rest_with_key(
+        &f,
+        &anna.callers.0,
+        "POST",
+        &format!("/api/calendar/v1{path}"),
+        &Value::Null,
+        &key,
+    );
+    assert_eq!(first.status, 202, "{}", first.text);
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 2);
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "One");
+    age_attempt(&f, calendar).await;
+    let again = rest_with_key(
+        &f,
+        &anna.callers.0,
+        "POST",
+        &format!("/api/calendar/v1{path}"),
+        &Value::Null,
+        &key,
+    );
+    assert_eq!(again.status, 202, "{}", again.text);
+    assert_eq!(again.body, first.body);
+    assert_eq!(outbound.requests(), 2);
+    assert_eq!(feed_job_count(&f).await, 2);
+
+    age_attempt(&f, calendar).await;
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Two",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    let mcp_key = Uuid::now_v7().to_string();
+    let args = json!({"calendar": id, "idempotency_key": mcp_key});
+    let tool_first = f.mcp_call(&anna.callers.1, "calendar_refresh_calendar", &args);
+    assert_eq!(tool_first.status, 200, "{}", tool_first.text);
+    wait_feed_jobs(&f, 3).await;
+    assert_eq!(outbound.requests(), 3);
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Two");
+    age_attempt(&f, calendar).await;
+    let tool_again = f.mcp_call(&anna.callers.1, "calendar_refresh_calendar", &args);
+    assert_eq!(tool_again.status, 200, "{}", tool_again.text);
+    assert_eq!(tool_again.structured(), tool_first.structured());
+    assert_eq!(outbound.requests(), 3);
+    assert_eq!(feed_job_count(&f).await, 3);
+
+    assert_eq!(anna.step(&f, "DELETE", &id).status, 204);
+    let lost = rest_with_key(
+        &f,
+        &anna.callers.0,
+        "POST",
+        &format!("/api/calendar/v1{path}"),
+        &Value::Null,
+        &key,
+    );
+    assert_eq!(
+        (lost.status, lost.problem()),
+        (404, NOT_FOUND),
+        "{}",
+        lost.text
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_within_a_minute_reads_nothing() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let path = format!("/calendars/{calendar}/refresh");
+    let before_jobs = feed_job_count(&f).await;
+
+    let recent = anna.rest(&f, "POST", &path, "", &Value::Null);
+    assert_eq!(recent.status, 202, "{}", recent.text);
+    assert_eq!(recent.body["subscription"]["state"], "current");
+    assert_eq!(outbound.requests(), 1);
+    assert_eq!(feed_job_count(&f).await, before_jobs);
+    let tool = anna.tool(&f, "refresh_calendar", &json!({"calendar": id}));
+    assert_eq!(tool.status, 200, "{}", tool.text);
+    assert_eq!(outbound.requests(), 1);
+    assert_eq!(feed_job_count(&f).await, before_jobs);
+
+    age_attempt(&f, calendar).await;
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "After minute",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    let after_minute = anna.rest(&f, "POST", &path, "", &Value::Null);
+    assert_eq!(after_minute.status, 202, "{}", after_minute.text);
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 2);
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "After minute");
+
+    let blockers = block_feed_queue(&f, &anna, &outbound).await;
+    age_attempt(&f, calendar).await;
+    let queued = anna.rest(&f, "POST", &path, "", &Value::Null);
+    assert_eq!(queued.status, 202, "{}", queued.text);
+    assert_eq!(pending_jobs_for(&f, calendar).await, 1);
+    let repeated = anna.rest(&f, "POST", &path, "", &Value::Null);
+    assert_eq!(repeated.status, 202, "{}", repeated.text);
+    assert_eq!(pending_jobs_for(&f, calendar).await, 1);
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "After waiting",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    for blocker in blockers {
+        blocker.release();
+    }
+    wait_feed_jobs(&f, 7).await;
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "After waiting");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_owner_refreshes() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carol = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let other = other_household_member(&f).await;
+    age_attempt(&f, calendar).await;
+    let path = format!("/calendars/{calendar}/refresh");
+    let before_jobs = feed_job_count(&f).await;
+    let before_requests = outbound.requests();
+
+    check_rest(
+        &ben.rest(&f, "POST", &path, "", &Value::Null),
+        403,
+        FORBIDDEN,
+        "viewer rest",
+    );
+    check_tool(
+        &ben.tool(&f, "refresh_calendar", &json!({"calendar": id})),
+        403,
+        FORBIDDEN,
+        "viewer tool",
+    );
+    check_rest(
+        &carol.rest(&f, "POST", &path, "", &Value::Null),
+        404,
+        NOT_FOUND,
+        "stranger rest",
+    );
+    check_tool(
+        &carol.tool(&f, "refresh_calendar", &json!({"calendar": id})),
+        404,
+        NOT_FOUND,
+        "stranger tool",
+    );
+    check_rest(
+        &other.rest(&f, "POST", &path, "", &Value::Null),
+        404,
+        NOT_FOUND,
+        "other household rest",
+    );
+    check_tool(
+        &other.tool(&f, "refresh_calendar", &json!({"calendar": id})),
+        404,
+        NOT_FOUND,
+        "other household tool",
+    );
+    assert_eq!(outbound.requests(), before_requests);
+    assert_eq!(feed_job_count(&f).await, before_jobs);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_of_a_normal_calendar_is_refused() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = anna.rest(&f, "POST", "/calendars", "", &json!({"name": "Club"}));
+    assert_eq!(made.status, 201, "{}", made.text);
+    let mut calendars = vec![made.body["id"].as_str().unwrap().to_owned()];
+    for item in anna.listed(&f) {
+        if item["kind"] != "added" {
+            calendars.push(item["id"].as_str().unwrap().to_owned());
+        }
+    }
+    let before_jobs = feed_job_count(&f).await;
+    for id in calendars {
+        let uuid = Uuid::parse_str(last(&id)).unwrap();
+        let path = format!("/calendars/{uuid}/refresh");
+        check_rest(
+            &anna.rest(&f, "POST", &path, "", &Value::Null),
+            400,
+            INVALID,
+            &id,
+        );
+        check_tool(
+            &anna.tool(&f, "refresh_calendar", &json!({"calendar": id})),
+            400,
+            INVALID,
+            &id,
+        );
+    }
+    assert_eq!(outbound.requests(), 0);
+    assert_eq!(feed_job_count(&f).await, before_jobs);
+    f.stop().await;
+}
