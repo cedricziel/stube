@@ -6,14 +6,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use stube_db::records::RecordStore;
+use crate::comparisons::ComparisonStores;
 use stube_db::{Db, ModuleTxSource};
 use stube_jobs::KindRegistry;
 use stube_jobs::dispatch::{ActionClaim, ActionHost, Execution};
 use stube_sdk::actions::{ActionError, ActionHandler};
 use stube_sdk::{
-    AllContributions, BoxFuture, Capability, GlobalId, HouseholdTx, ModuleCtx, Problem, TxScope,
-    TxSource as _,
+    AllContributions, BoxFuture, GlobalId, HouseholdTx, ModuleCtx, Problem, TxScope, TxSource as _,
 };
 
 /// The modules of this process whose actions its jobs may run.
@@ -22,6 +21,7 @@ pub(crate) struct Actions {
     pub(crate) kinds: Arc<KindRegistry>,
     pub(crate) contributions: Arc<AllContributions>,
     pub(crate) contexts: BTreeMap<&'static str, ModuleCtx>,
+    pub(crate) comparison_stores: ComparisonStores,
 }
 
 impl fmt::Debug for Actions {
@@ -79,12 +79,11 @@ impl Actions {
         execution: &Execution,
     ) -> Result<(), ActionError> {
         let records = self
-            .contexts
+            .comparison_stores
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(execution.module())
-            .and_then(|ctx| {
-                ctx.service::<RecordStore>(Capability::RecordComparisons)
-                    .ok()
-            })
+            .cloned()
             .ok_or(ActionError::Unavailable)?;
         let row = GlobalId::from_parts(execution.module(), "record", execution.row())
             .map_err(|_| ActionError::Forbidden)?;

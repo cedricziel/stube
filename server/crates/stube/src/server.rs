@@ -281,6 +281,7 @@ impl Loaded {
             kinds,
             contributions,
             contexts,
+            comparison_stores: Arc::clone(&services.comparison_stores),
         }));
         Ok(WorkerServices {
             db: services.db.clone(),
@@ -1351,6 +1352,7 @@ pub async fn serve(
         kinds: Arc::clone(&services.kind_registry),
         contributions: Arc::clone(&contributions),
         contexts: snapshot_contexts.get().cloned().unwrap_or_default(),
+        comparison_stores: Arc::clone(&services.comparison_stores),
     };
     let snapshot_pager = Arc::new(ContributionSnapshotPager {
         contributions: Arc::clone(&contributions),
