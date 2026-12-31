@@ -2087,6 +2087,7 @@ async fn only_the_owner_learns_the_server() {
     f.stop().await;
 }
 
+// ---------------------------------------------------------------------------
 // Feed reads: one scripted outbound client, real jobs, real surfaces.
 // ---------------------------------------------------------------------------
 
@@ -2521,6 +2522,212 @@ async fn block_feed_queue(f: &Fixture, who: &Person, outbound: &Outbound) -> Vec
     holds
 }
 
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repeated_job_stores_once() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = shown(&f, &anna, &id);
+    assert_eq!(before.len(), 1);
+    let same = before[0]["id"].as_str().unwrap().to_owned();
+    let tag = before[0]["etag"].as_str().unwrap().to_owned();
+
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    read_again(&f, calendar).await;
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    let after = shown(&f, &anna, &id);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0]["id"], same);
+    assert_eq!(after[0]["etag"], tag);
+    let stored = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(stored.events.len(), 1);
+    assert_eq!(stored.events[0].1, "school-1@example");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn older_read_never_wins() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let old_feed = feed(&format!(
+        "{}{}",
+        school("school-1@example", "Old sports", SPORTS, SPORTS_END, ""),
+        school(
+            "private@example",
+            "Private",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+    ));
+    let hold = outbound.hold_ok(old_feed);
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    hold.entered().await;
+
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 1).await;
+    let after_new = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after_new.events.len(), 1);
+    assert!(after_new.events[0].4.contains("SUMMARY:Sports day"));
+    hold.release();
+    wait_feed_jobs(&f, 2).await;
+    let after_old = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(
+        after_old, after_new,
+        "the older read changed the stored feed"
+    );
+    assert_eq!(after_old.listed["private"], 0);
+    assert_eq!(after_old.listed["state"], "current");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_during_deletion_stores_nothing() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let feed_text = feed(&school(
+        "school-1@example",
+        "Sports day",
+        SPORTS,
+        SPORTS_END,
+        "CLASS:PUBLIC\r\n",
+    ));
+    let hold = outbound.hold_ok(feed_text);
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    hold.entered().await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+
+    assert_eq!(anna.step(&f, "DELETE", &id).status, 204);
+    let deleted = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(deleted.events, Vec::new());
+    assert_eq!(deleted.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(deleted.sub.problem, before.sub.problem);
+    assert_eq!(deleted.sub.skipped, before.sub.skipped);
+    assert_eq!(deleted.sub.withheld, before.sub.withheld);
+    assert_eq!(deleted.sub.answered_by, before.sub.answered_by);
+
+    hold.release();
+    wait_feed_jobs(&f, 1).await;
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.events, Vec::new());
+    assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(after.sub.problem, before.sub.problem);
+    assert_eq!(after.sub.skipped, before.sub.skipped);
+    assert_eq!(after.sub.withheld, before.sub.withheld);
+    assert_eq!(after.sub.answered_by, before.sub.answered_by);
+    let listed = anna.rest(&f, "GET", "/calendars?deleted=true", "", &Value::Null);
+    assert!(listed.body["items"].to_string().contains("School"));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replaced_read_changes_nothing() {
+    for (older_fails, older_first) in [(false, true), (false, false), (true, true), (true, false)] {
+        let outbound = Outbound::default();
+        let f = feeding(&outbound).await;
+        let anna = Person::new(&f, f.new_member().await).await;
+        let base = feed(&format!(
+            "{}{}",
+            school("school-1@example", "Base", SPORTS, SPORTS_END, ""),
+            school("other@example", "Other", SPORTS, SPORTS_END, ""),
+        ));
+        let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &base).await;
+        set_answered_by(&f, calendar, "files.example.net").await;
+        assert_eq!(outbound.requests(), 1);
+
+        let old_feed = feed(&format!(
+            "{}{}",
+            school("school-1@example", "Old", SPORTS, SPORTS_END, ""),
+            school(
+                "private@example",
+                "Private",
+                SPORTS,
+                SPORTS_END,
+                "CLASS:PRIVATE\r\n"
+            ),
+        ));
+        let old_hold = if older_fails {
+            outbound.hold_fail(EgressError::UpstreamFailed)
+        } else {
+            outbound.hold_ok(old_feed)
+        };
+        read_again(&f, calendar).await;
+        old_hold.entered().await;
+
+        let new_feed = feed(&format!(
+            "{}{}",
+            school("school-1@example", "New", SPORTS, SPORTS_END, ""),
+            vevent(
+                "skipped@example",
+                "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\u{feff}SUMMARY:Skip\r\n"
+            ),
+        ));
+        let new_hold = outbound.hold_ok(new_feed);
+        read_again(&f, calendar).await;
+        new_hold.entered().await;
+        let both = snapshot(&f, f.home, &anna, &id, calendar).await;
+        assert_eq!(outbound.requests(), 3);
+
+        let (first, second) = if older_first {
+            (&old_hold, &new_hold)
+        } else {
+            (&new_hold, &old_hold)
+        };
+        first.release();
+        wait_feed_jobs(&f, 2).await;
+        if older_first {
+            assert_eq!(
+                snapshot(&f, f.home, &anna, &id, calendar).await,
+                both,
+                "older read changed something before the newer one"
+            );
+            assert_eq!(both.sub.problem, None);
+            assert_eq!(both.listed["state"], "current");
+            assert_eq!(both.listed["server"], "school.example");
+            assert_eq!(both.listed["answered_by"], "files.example.net");
+            assert_eq!(both.listed["skipped"], 0);
+            second.release();
+            wait_feed_jobs(&f, 3).await;
+            let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+            assert_eq!(after.events.len(), 1);
+            assert_eq!(after.events[0].1, "school-1@example");
+            assert!(after.events[0].4.contains("SUMMARY:New"));
+            assert_eq!(after.sub.attempt, both.sub.attempt);
+            assert_eq!(after.sub.attempted_at, both.sub.attempted_at);
+            assert_eq!(after.sub.problem, None);
+            assert_eq!(after.sub.skipped, 1);
+            assert_eq!(after.sub.withheld, 0);
+            assert_eq!(after.sub.answered_by, both.sub.answered_by);
+            assert_eq!(after.listed["state"], "current");
+            assert_eq!(after.listed["server"], "school.example");
+            assert_eq!(after.listed["answered_by"], "files.example.net");
+            assert_ne!(
+                after.sub.refreshed_at, both.sub.refreshed_at,
+                "the newer read is the one that stored its success"
+            );
+        } else {
+            let after_new = snapshot(&f, f.home, &anna, &id, calendar).await;
+            assert_eq!(after_new.events.len(), 1);
+            assert!(after_new.events[0].4.contains("SUMMARY:New"));
+            second.release();
+            wait_feed_jobs(&f, 3).await;
+            assert_eq!(
+                snapshot(&f, f.home, &anna, &id, calendar).await,
+                after_new,
+                "older read changed something after the newer one"
+            );
+        }
+        f.stop().await;
+    }
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn school_event_appears_moves_and_is_cancelled() {
