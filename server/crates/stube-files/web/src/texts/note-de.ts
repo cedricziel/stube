@@ -104,6 +104,29 @@ export const note: NoteTexts = {
     full: "Es ist nicht genug Speicherplatz frei.",
     other: (title) => `Der Server meldet: „${title}“`,
   },
+  rescue: {
+    line: (title) =>
+      `Du kannst die Notiz „${title}“ nicht mehr öffnen. Dein nicht gespeicherter Text ist noch hier.`,
+    show: "Meinen Text ansehen",
+    title: "Dein nicht gespeicherter Text",
+    about: (title) =>
+      `Du kannst die Notiz „${title}“ nicht mehr öffnen. Dieser Text ist nur auf diesem Gerät.`,
+    text: "Dein Text",
+    notebook: "Notizbuch für die neue Notiz",
+    later: "Später",
+    remove: "Von diesem Gerät löschen",
+    copy: "Text kopieren",
+    save: "Als neue Notiz speichern",
+    copied: "Dein Text ist kopiert. Er bleibt auch auf diesem Gerät.",
+    notCopied:
+      "Der Text konnte nicht kopiert werden. Markiere ihn hier und kopiere ihn selbst.",
+    noNotes:
+      "Du kannst in diesem Notizbuch keine Notizen hinzufügen. Wähle ein anderes.",
+    unsure: `Stube hat das nicht bestätigt. ${HERE} Versuche es noch einmal.`,
+    sure: "Diesen Text von diesem Gerät löschen? Stube hat keine andere Kopie davon.",
+    cancel: "Abbrechen",
+    delete: "Löschen",
+  },
   notDeleted: (title) =>
     `„${title}“ wurde nicht gelöscht. Versuche es noch einmal.`,
   ticks: {

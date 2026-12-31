@@ -105,6 +105,29 @@ export const note = {
     /** The server's own words for anything else. */
     other: (title: string) => `${title}.`,
   },
+  /** Unsaved text on this device whose note the person cannot open any more. */
+  rescue: {
+    line: (title: string) =>
+      `You can't open the note ${title} any more. Your unsaved text is still here.`,
+    show: "Show my text",
+    title: "Your unsaved text",
+    about: (title: string) =>
+      `You can't open the note ${title} any more. This text is only on this device.`,
+    text: "Your text",
+    notebook: "Notebook for the new note",
+    later: "Later",
+    remove: "Delete from this device",
+    copy: "Copy text",
+    save: "Save as a new note",
+    copied: "Your text is copied. It also stays on this device.",
+    notCopied:
+      "The text could not be copied. Select it here and copy it yourself.",
+    noNotes: "You can't add notes to this notebook. Choose another one.",
+    unsure: "Stube didn't confirm it. Your text is still here. Try again.",
+    sure: "Delete this text from this device? Stube has no other copy of it.",
+    cancel: "Cancel",
+    delete: "Delete",
+  },
   notDeleted: (title: string) => `${title} was not deleted. Try again.`,
   ticks: {
     keepsChanging: (name: string) => `${name} keeps changing.`,
