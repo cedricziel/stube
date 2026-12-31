@@ -63,3 +63,7 @@ The TV SHALL let a viewer see the focused album cover and view loaded still phot
 #### Scenario: Slow preview
 - **WHEN** a slideshow is waiting for an image
 - **THEN** its six-second interval starts when the current photo or its unavailable message appears. A previous photo finishing late cannot start the timer.
+
+#### Scenario: Browse with VoiceOver
+- **WHEN** the visual cue fades
+- **THEN** the viewer retains accessible photo position, playback state and supported actions, distinguishing the last photo from paused playback

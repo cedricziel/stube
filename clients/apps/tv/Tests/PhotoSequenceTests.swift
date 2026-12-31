@@ -126,3 +126,13 @@ private func advanced(_ sequence: inout PhotoSequence) -> Bool {
     sequence.togglePlayback()
     #expect(sequence.timedSlide == nil)
 }
+
+@Test func viewerStatusTracksPlaybackAndBoundaries() {
+    var sequence = PhotoSequence(items: [still("a"), still("b")], start: "a")
+    #expect(sequence.status == .paused)
+    sequence.togglePlayback()
+    #expect(sequence.status == .playing)
+    #expect(advanced(&sequence))
+    #expect(sequence.status == .last)
+    #expect(PhotoSequence(items: [still("a")], start: "a").status == .single)
+}

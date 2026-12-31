@@ -21,7 +21,6 @@ struct AlbumViewer: View {
                     .id(id)
                     .ignoresSafeArea()
                     .environment(\.colorScheme, .dark)
-                    .accessibilityLabel("Photo \(sequence.position) of \(sequence.count)")
                 cueView
             } else {
                 ContentUnavailableView("No photos", systemImage: "photo")
@@ -29,6 +28,15 @@ struct AlbumViewer: View {
         }
         .focusable()
         .focusEffectDisabled()
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(viewerStatus)
+        .accessibilityActions {
+            if sequence.position > 1 { Button("Previous photo") { step(-1) } }
+            if sequence.canAdvance {
+                Button("Next photo") { step(1) }
+                Button(sequence.isPlaying ? "Pause slideshow" : "Play slideshow") { toggle() }
+            }
+        }
         .onMoveCommand { direction in
             switch direction {
             case .left: step(-1)
@@ -46,6 +54,17 @@ struct AlbumViewer: View {
         .onDisappear {
             sequence.stop()
             if let id = sequence.currentId { onSelection(id) }
+        }
+    }
+
+    private var viewerStatus: Text {
+        let position = sequence.position
+        let count = sequence.count
+        switch sequence.status {
+        case .single: return Text("Photo \(position) of \(count)")
+        case .last: return Text("Photo \(position) of \(count), last photo")
+        case .playing: return Text("Photo \(position) of \(count), slideshow playing")
+        case .paused: return Text("Photo \(position) of \(count), slideshow paused")
         }
     }
 
@@ -71,12 +90,7 @@ struct AlbumViewer: View {
             .padding(.bottom, 64)
             .opacity(showCue ? 1 : 0)
             .animation(.easeInOut(duration: 0.3), value: showCue)
-            .accessibilityElement(children: .ignore)
-            .accessibilityHidden(!showCue)
-            .accessibilityLabel(
-                "Photo \(sequence.position) of \(sequence.count), "
-                    + (sequence.isPlaying ? "slideshow playing" : "slideshow paused")
-            )
+            .accessibilityHidden(true)
             .task(id: cue) {
                 do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
                 showCue = false

@@ -23,6 +23,14 @@ struct PhotoSequence {
     var position: Int { stills.isEmpty ? 0 : index + 1 }
     var canAdvance: Bool { index + 1 < stills.count }
 
+    enum Status { case single, last, playing, paused }
+
+    var status: Status {
+        if count <= 1 { return .single }
+        if !canAdvance { return .last }
+        return isPlaying ? .playing : .paused
+    }
+
     mutating func move(_ direction: Int) -> Bool {
         let next = index + direction
         guard next != index, stills.indices.contains(next) else { return false }
