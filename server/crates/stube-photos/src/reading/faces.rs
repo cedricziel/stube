@@ -9,9 +9,11 @@ use uuid::Uuid;
 /// From this overlap on, two boxes hold the same face.
 const SAME: f32 = 0.5;
 /// What a place counts whose face cannot be compared: a removed one, or one of another model.
-const UNKNOWN: f32 = 0.5;
-/// By how much a turn has to fit better than the others.
-const CLEAR: f32 = 0.1;
+/// Less than a face that is recognised, so that it only decides when there is none.
+const UNKNOWN: f32 = 0.2;
+/// By how much a turn has to fit better than the others: more than sums of the same numbers in
+/// another order differ.
+const CLEAR: f32 = 0.01;
 
 /// What is known about a place in a photo from before.
 struct Known {

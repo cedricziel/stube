@@ -530,6 +530,24 @@ async fn a_turn_does_not_suppress_another_persons_face() {
     assert_eq!(people, [None, Some(named("Ben"))]);
 }
 
+/// Ben stands where Anna was, looks only a little like before, and she is not found again.
+#[tokio::test]
+async fn a_removed_face_that_is_not_found_again_does_not_take_another_one_away() {
+    let world = faces_only().await;
+    let anna = ("Anna", [0.1, 0.35, 0.2, 0.3]);
+    let ben = ("Ben", [0.7, 0.35, 0.2, 0.3]);
+    let photo = world.photo_of_people(&[anna, ben]).await;
+    world.run(REMOVE_ANNA, photo).await;
+    let less_like = "UPDATE m_photos.ml_faces SET embedding = \
+                       ARRAY(SELECT 0.55 * v FROM unnest(embedding) WITH ORDINALITY AS e (v, n) \
+                             ORDER BY n) WHERE asset_id = $1";
+    world.run(less_like, photo).await;
+
+    world.change(photo, &[("Ben", anna.1)]).await;
+
+    assert_eq!(world.people(photo, ["Ben"]).await, [Some(named("Ben"))]);
+}
+
 #[tokio::test]
 async fn a_face_in_another_place_is_nobody_yet() {
     let world = faces_only().await;
