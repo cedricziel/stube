@@ -5,6 +5,10 @@
 mod access;
 #[cfg(test)]
 mod approval_lifecycle;
+#[cfg(test)]
+mod approval_rollback;
+#[cfg(test)]
+mod approval_upgrade;
 mod batch;
 pub mod builtins;
 pub mod config;
