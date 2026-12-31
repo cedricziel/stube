@@ -4290,7 +4290,7 @@ async fn new_empty_calendar_is_current() {
     let f = feeding(&outbound).await;
     let anna = Person::new(&f, f.new_member().await).await;
     let (id, _) = subscribe_feeding(&f, &anna, &outbound, &feed("")).await;
-    assert!(shown(&f, &anna, &id).is_empty());
+    assert_eq!(shown(&f, &anna, &id).len(), 0);
     let item = sub_item(&f, &anna, &id);
     let subscription = &item["subscription"];
     assert_eq!(subscription["state"], "current", "{item}");
@@ -4744,14 +4744,14 @@ async fn first_read_without_uid_stores_nothing() {
     let (id, calendar) = start_subscription_job(&f, &anna);
     wait_feed_jobs(&f, 1).await;
     let stored = snapshot(&f, f.home, &anna, &id, calendar).await;
-    assert!(stored.events.is_empty());
+    assert_eq!(stored.events.len(), 0);
     assert_eq!(stored.sub.refreshed_at, None);
     assert_eq!(stored.sub.problem.as_deref(), Some("no_uid"));
     assert_eq!(stored.sub.skipped, 0);
     assert_eq!(stored.sub.withheld, 0);
     assert_eq!(stored.listed["state"], "failing", "{}", stored.listed);
     assert_eq!(stored.listed["refreshed_at"], Value::Null);
-    assert!(shown(&f, &anna, &id).is_empty());
+    assert_eq!(shown(&f, &anna, &id).len(), 0);
     f.stop().await;
 }
 

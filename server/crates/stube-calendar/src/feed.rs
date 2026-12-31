@@ -201,11 +201,18 @@ struct Done {
     slot: Slot,
 }
 
+enum Answered {
+    /// There was no complete answer, so the stored server stays.
+    Unchanged,
+    /// The server of the address answered, so the stored server is cleared.
+    Same,
+    /// Another server answered; its sealed name replaces the stored one.
+    Other(Vec<u8>),
+}
+
 struct Outcome {
     result: Result<Done, SubscriptionProblem>,
-    /// The complete answer's server: outer `None` when there was no complete answer,
-    /// inner `None` when it was the server of the address.
-    answered: Option<Option<Vec<u8>>>,
+    answered: Answered,
 }
 
 enum Fetched {
@@ -235,23 +242,20 @@ async fn read(
     let outcome = match subscriptions::open_address(ctx, household, calendar, &start.sealed) {
         Err(_) => Outcome {
             result: Err(SubscriptionProblem::Sealed),
-            answered: None,
+            answered: Answered::Unchanged,
         },
         Ok(address) => match fetch(ctx, &address).await {
             Fetched::Refused(problem) => Outcome {
                 result: Err(problem),
-                answered: None,
+                answered: Answered::Unchanged,
             },
             Fetched::Answer { status, body, host } => {
-                let answered = Some(subscriptions::answered_by(
-                    ctx, household, calendar, &address, &host,
-                )?);
-                if !(200..300).contains(&status) {
-                    Outcome {
-                        result: Err(SubscriptionProblem::Answer),
-                        answered,
-                    }
-                } else {
+                let answered =
+                    match subscriptions::answered_by(ctx, household, calendar, &address, &host)? {
+                        Some(sealed) => Answered::Other(sealed),
+                        None => Answered::Same,
+                    };
+                if (200..300).contains(&status) {
                     let permit = Arc::clone(slots)
                         .acquire_owned()
                         .await
@@ -273,6 +277,11 @@ async fn read(
                             result: Err(problem),
                             answered,
                         },
+                    }
+                } else {
+                    Outcome {
+                        result: Err(SubscriptionProblem::Answer),
+                        answered,
                     }
                 }
             }
@@ -499,15 +508,19 @@ async fn finish(
     }
     let place = Place::new(calendar, CalendarKind::Added, false);
     let Outcome { result, answered } = outcome;
-    if let Some(sealed) = &answered {
+    if !matches!(answered, Answered::Unchanged) {
         let household = tx.household().uuid();
+        let sealed: Option<&[u8]> = match &answered {
+            Answered::Other(sealed) => Some(sealed),
+            Answered::Same | Answered::Unchanged => None,
+        };
         sqlx::query(
             "UPDATE subscriptions SET answered_by=$3
              WHERE household_id=$1 AND calendar_id=$2 AND attempt=$4",
         )
         .bind(household)
         .bind(calendar)
-        .bind(sealed.as_deref())
+        .bind(sealed)
         .bind(attempt)
         .execute(tx.conn())
         .await
