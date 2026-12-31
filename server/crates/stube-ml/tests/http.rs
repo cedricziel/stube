@@ -472,7 +472,7 @@ async fn unloaded_model_reloads_on_next_request() {
         .inference
         .as_ref()
         .unwrap()
-        .unload_idle(std::time::Instant::now() + std::time::Duration::from_secs(16 * 60));
+        .unload_idle(std::time::Instant::now() + std::time::Duration::from_mins(16));
     assert_eq!(unloaded.len(), 2, "unloaded inference models: {unloaded:?}");
     assert!(
         unloaded.contains(&text_key),

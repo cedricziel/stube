@@ -956,9 +956,9 @@ mod tests {
                 )),
                 StoreSettings {
                     max_size: 1 << 30,
-                    claim_ttl: Duration::from_secs(86_400),
-                    upload_expiry: Duration::from_secs(86_400),
-                    gc_grace: Duration::from_secs(7 * 86_400),
+                    claim_ttl: Duration::from_hours(24),
+                    upload_expiry: Duration::from_hours(24),
+                    gc_grace: Duration::from_hours(168),
                     gc_delete: false,
                     quotas: DefaultQuotas {
                         household: crate::config::Quota::Unlimited,

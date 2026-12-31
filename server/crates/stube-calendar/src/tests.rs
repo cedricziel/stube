@@ -376,7 +376,7 @@ async fn request(ctx: &ModuleCtx, p: Principal, path: &str, input: Option<Value>
                 .uri(path)
                 .method(if input.is_some() { "PUT" } else { "GET" })
                 .header("content-type", "application/json")
-                .body(Body::from(input.map(|v| v.to_string()).unwrap_or_default()))
+                .body(Body::from(input.map_or_default(|v| v.to_string())))
                 .unwrap(),
         )
         .await

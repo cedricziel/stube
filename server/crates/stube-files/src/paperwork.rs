@@ -817,7 +817,7 @@ pub(crate) async fn call(
         return Ok(value.clone());
     }
     let value = if action == "set_paperwork" {
-        let sent = args.as_object_mut().map(std::mem::take).unwrap_or_default();
+        let sent = args.as_object_mut().map_or_default(std::mem::take);
         let (known, values): (Map<_, _>, Map<_, _>) = sent
             .into_iter()
             .partition(|(name, _)| matches!(name.as_str(), "id" | "if_match"));

@@ -993,17 +993,13 @@ fn cursor_after(
 
 /// The share-role relations of the object's type.
 fn share_relations(engine: &Engine, object: &ObjectRef) -> Vec<String> {
-    engine
-        .schema()
-        .get(&object.type_name)
-        .map(|ty| {
-            ty.def()
-                .share_roles
-                .iter()
-                .map(|role| role.relation.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+    engine.schema().get(&object.type_name).map_or_default(|ty| {
+        ty.def()
+            .share_roles
+            .iter()
+            .map(|role| role.relation.clone())
+            .collect()
+    })
 }
 
 /// Every `(object type, share relation)` pair the schema declares.

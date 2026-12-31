@@ -445,8 +445,7 @@ pub fn resolve_runner(configured: Option<&Path>) -> Option<PathBuf> {
         parent.join("stube-photos-sandbox"),
         parent
             .parent()
-            .map(|path| path.join("stube-photos-sandbox"))
-            .unwrap_or_default(),
+            .map_or_default(|path| path.join("stube-photos-sandbox")),
     ];
     candidates
         .into_iter()
