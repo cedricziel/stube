@@ -78,7 +78,7 @@ struct Library: View {
 
     var body: some View {
         NavigationStack {
-            Shelf(api: api, listing: listing).navigationTitle(title)
+            Shelf(api: api, listing: listing).navigationTitle(listing == .albums ? "" : title)
         }
     }
 }
@@ -94,34 +94,66 @@ struct Shelf: View {
     @State private var loading = true
     @State private var failed = false
 
+    @FocusState private var focused: String?
+    @State private var lastAlbum: String?
+    @State private var returnTo: String?
+
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [.init(.adaptive(minimum: listing == .tracks ? 600 : 360))], spacing: 48) {
-                ForEach(items) { entry in
-                    if listing == .tracks {
-                        NavigationLink {
-                            Playback(
-                                stream: Stream(api: api, route: .track(entry.id), connection: connection),
-                                title: entry.title ?? "Music")
-                        } label: {
-                            VStack(alignment: .leading) {
-                                Text(entry.title ?? "Untitled")
-                                Text(entry.artists.joined(separator: ", "))
-                                    .font(.caption)
-                            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    } else {
-                        tile(entry)
+        Group {
+            if listing == .albums, let first = items.first {
+                ZStack(alignment: .bottomLeading) {
+                    FeaturedAlbum(api: api, album: items.first { $0.id == lastAlbum } ?? first)
+                        .ignoresSafeArea()
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 48) {
+                            ForEach(items) { entry in
+                                tile(entry).frame(width: 384)
+                            }
+                            paging
+                        }.padding(.vertical, 40)
+                    }
+                    .scrollClipDisabled()
+                    .frame(height: 360)
+                    .onChange(of: focused) { _, id in
+                        if let id { lastAlbum = id }
                     }
                 }
-            }.padding()
-            if loading {
-                ProgressView()
-            } else if failed || cursor != nil {
-                if failed { Text("Couldn’t load this page.") }
-                Button(failed ? "Try again" : "Load more") { attempt += 1 }
-            } else if items.isEmpty {
-                Text(listing == .tracks ? "No tracks" : listing == .albums ? "No albums" : "This album is empty")
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVGrid(
+                            columns: [.init(.adaptive(minimum: listing == .tracks ? 600 : 360))], spacing: 48
+                        ) {
+                            ForEach(items) { entry in
+                                if listing == .tracks {
+                                    NavigationLink {
+                                        Playback(
+                                            stream: Stream(
+                                                api: api, route: .track(entry.id), connection: connection),
+                                            title: entry.title ?? "Music")
+                                    } label: {
+                                        VStack(alignment: .leading) {
+                                            Text(entry.title ?? "Untitled")
+                                            Text(entry.artists.joined(separator: ", "))
+                                                .font(.caption)
+                                        }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                } else {
+                                    tile(entry)
+                                        .task(id: returnTo == entry.id) {
+                                            guard returnTo == entry.id else { return }
+                                            focused = entry.id
+                                            returnTo = nil
+                                        }
+                                }
+                            }
+                        }.padding()
+                        paging
+                    }
+                    .task(id: returnTo) {
+                        if let id = returnTo { reader.scrollTo(id, anchor: .center) }
+                    }
+                }
             }
         }
         .task(id: attempt) {
@@ -132,7 +164,9 @@ struct Shelf: View {
                 let page = try await api.page(listing, cursor: cursor)
                 try Task.checkCancellation()
                 var seen = Set(items.map(\.id))
-                items += page.items.filter { seen.insert($0.id).inserted }
+                let additions = page.items.filter { seen.insert($0.id).inserted }
+                items += additions
+                if cursor != nil, listing != .tracks, let next = additions.first { focused = next.id }
                 cursor = page.nextCursor
             } catch MediaError.denied {
                 connection.denied(api)
@@ -142,6 +176,19 @@ struct Shelf: View {
             }
             completed = attempt
             loading = false
+        }
+    }
+
+    @ViewBuilder private var paging: some View {
+        if failed || cursor != nil {
+            if failed && !loading { Text("Couldn’t load this page.") }
+            Button(loading ? "Loading…" : failed ? "Try again" : "Load more") {
+                if !loading { attempt += 1 }
+            }
+        } else if loading {
+            ProgressView()
+        } else if items.isEmpty {
+            Text(listing == .tracks ? "No tracks" : listing == .albums ? "No albums" : "This album is empty")
         }
     }
 
@@ -155,16 +202,16 @@ struct Shelf: View {
             } else if video {
                 Playback(stream: Stream(api: api, route: .video(entry.id), connection: connection), title: label)
             } else {
-                Picture(api: api, asset: entry.id, full: true).ignoresSafeArea()
+                AlbumViewer(api: api, items: items, start: entry.id) { returnTo = $0 }
             }
         } label: {
             VStack {
                 Picture(api: api, asset: album ? entry.cover : entry.id, full: false)
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { if video { Image(systemName: "play.circle.fill").font(.title) } }
-                Text(label).font(.caption).lineLimit(1)
+                if album { Text(label).font(.headline).lineLimit(1) }
             }
-        }.buttonStyle(.card).accessibilityLabel(label)
+        }.buttonStyle(.card).accessibilityLabel(label).focused($focused, equals: entry.id).id(entry.id)
     }
 }
 
@@ -173,16 +220,17 @@ struct Picture: View {
     let api: Media
     let asset: String?
     let full: Bool
+    var fill = false
     @State private var image: UIImage?
     @State private var failed = false
 
     var body: some View {
-        Rectangle().fill(.quaternary)
+        Rectangle().fill(full ? AnyShapeStyle(.black) : AnyShapeStyle(.quaternary))
             .overlay {
                 if let image {
-                    Image(uiImage: image).resizable().aspectRatio(contentMode: full ? .fit : .fill)
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: full && !fill ? .fit : .fill)
                 } else if failed || asset == nil {
-                    if full { Text("Preview unavailable") } else { Image(systemName: "photo") }
+                    if full && !fill { Text("Preview unavailable") } else { Image(systemName: "photo") }
                 } else {
                     ProgressView()
                 }
@@ -191,6 +239,7 @@ struct Picture: View {
             .task(id: asset) {
                 guard let asset, image == nil else { return }
                 do {
+                    if fill { try await Task.sleep(for: .milliseconds(180)) }
                     let (data, _) = try await api.read(full ? .preview(asset) : .thumb(asset))
                     try Task.checkCancellation()
                     image = UIImage(data: data)

@@ -120,6 +120,7 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     let albums = try await api.page(.albums)
     #expect(albums.nextCursor == "a&b")
     #expect(albums.items.first?.cover == "b")
+    #expect(albums.items.first?.count == 1)
     let album = try #require(albums.items.first?.id)
     let contents = try await api.page(.contents(album), cursor: albums.nextCursor)
     #expect(contents.items.map(\.kind) == ["video"])

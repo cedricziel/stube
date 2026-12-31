@@ -44,3 +44,18 @@ The TV SHALL discover same-origin HTTPS device authorization and token endpoints
 #### Scenario: Temporary failure
 - **WHEN** renewal cannot reach the server
 - **THEN** the member can retry without losing the saved credential
+
+### Requirement: Browse an album with the remote
+The TV SHALL let a viewer see the focused album cover and view loaded still photos in order without returning to the grid between photos.
+
+#### Scenario: Focus an album
+- **WHEN** a viewer moves between albums
+- **THEN** the featured cover, title and visible item count follow focus and a missing cover never shows another album's image
+
+#### Scenario: Move between photos
+- **WHEN** the viewer opens a still and presses Left or Right
+- **THEN** the viewer moves one loaded still in that direction, skipping videos without wrapping, and Back returns to the last viewed item in the album
+
+#### Scenario: Play a slideshow
+- **WHEN** the viewer presses Play/Pause on a still
+- **THEN** automatic advance toggles and stops at the last loaded still or when leaving the viewer. Videos remain playable from the album grid.

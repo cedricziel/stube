@@ -1,0 +1,38 @@
+import Foundation
+
+struct PhotoSequence {
+    let stills: [Entry]
+    private(set) var index: Int
+    private(set) var isPlaying = false
+
+    init(items: [Entry], start: String) {
+        var seen = Set<String>()
+        stills = items.filter { $0.kind != "video" && seen.insert($0.id).inserted }
+        index = stills.firstIndex { $0.id == start } ?? 0
+    }
+
+    var currentId: String? { stills.indices.contains(index) ? stills[index].id : nil }
+    var count: Int { stills.count }
+    var position: Int { stills.isEmpty ? 0 : index + 1 }
+    var canAdvance: Bool { index + 1 < stills.count }
+
+    mutating func move(_ direction: Int) -> Bool {
+        let next = index + direction
+        guard next != index, stills.indices.contains(next) else { return false }
+        index = next
+        if !canAdvance { isPlaying = false }
+        return true
+    }
+
+    mutating func togglePlayback() {
+        isPlaying = !isPlaying && canAdvance
+    }
+
+    mutating func advance() -> Bool {
+        isPlaying && move(1)
+    }
+
+    mutating func stop() {
+        isPlaying = false
+    }
+}

@@ -10,3 +10,8 @@
 ## 3. Approve on a phone
 
 - [x] 3.1 Start with failing PhoneTests (approval, polling delays, refusal, expiry, server compatibility, rotation, offline retry and revocation). Replace manual tokens with phone sign-in and update the guide. Run Swift tests, tvOS build, spec-check, verify and CI.
+
+## 4. Browse an album with the remote
+
+- [x] 4.1 Start with failing PhotoSequenceTests for mixed media, boundaries and slideshow completion. Add the full-screen viewer and restore grid focus on Back.
+- [x] 4.2 Extend libraryPages to fail on missing visible counts. Feature the selected album and clear stale cover imagery. Verify synthetic rendering, Swift tests and tvOS build.
