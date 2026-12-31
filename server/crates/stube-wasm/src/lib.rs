@@ -5,7 +5,9 @@
 
 mod bindings;
 mod limits;
+mod module;
 mod records;
+mod schema;
 mod state;
 
 use std::sync::Arc;
@@ -15,8 +17,10 @@ use tokio::sync::Semaphore;
 use wasmtime::component::{Component, InstancePre, Linker};
 use wasmtime::{Config, Engine, Store, UpdateDeadline};
 
+use bindings::stube::core::mcp_types::ToolSpec as Tool;
 use bindings::{WasmModule, WasmModulePre};
 pub use limits::Limits;
+pub use module::{Package, PackageError};
 pub use records::{Caller, Rights, Seen};
 use state::State;
 
@@ -207,7 +211,7 @@ impl Loaded {
                 .acquire()
                 .await
                 .map_err(wasmtime::Error::from)?;
-            let mut store = self.store(caller);
+            let mut store = self.store(Some(caller));
             let module = self.module.instantiate_async(&mut store).await?;
             let call = store.data_mut().begin()?;
             let answer = module
@@ -234,7 +238,20 @@ impl Loaded {
         }
     }
 
-    fn store(&self, caller: Caller) -> Store<State> {
+    /// Asks the component what it offers, without a member. The error is for the operator.
+    async fn tools(&self) -> Result<Vec<Tool>, String> {
+        let run = async {
+            let mut store = self.store(None);
+            let module = self.module.instantiate_async(&mut store).await?;
+            module.stube_core_guest().call_tools(&mut store).await
+        };
+        match tokio::time::timeout(self.limits.time, run).await {
+            Ok(tools) => tools.map_err(|error| format!("{error:#}")),
+            Err(_) => Err(CallError::TimedOut.to_string()),
+        }
+    }
+
+    fn store(&self, caller: Option<Caller>) -> Store<State> {
         let mut store = Store::new(
             &self.engine,
             State::new(caller, Arc::clone(&self.exports), self.limits.memory),

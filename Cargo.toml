@@ -113,6 +113,7 @@ stube-search = { path = "server/crates/stube-search" }
 stube-testkit = { path = "server/crates/stube-testkit" }
 stube-thumbnails = { path = "server/crates/stube-thumbnails" }
 stube-vcard = { path = "server/crates/stube-vcard" }
+stube-wasm = { path = "server/crates/stube-wasm" }
 stube-web = { path = "server/crates/stube-web" }
 stube-web-embed = { path = "server/crates/stube-web-embed" }
 stube-web-embed-macros = { path = "server/crates/stube-web-embed-macros" }

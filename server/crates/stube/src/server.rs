@@ -468,7 +468,9 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         let manifest = module.manifest();
         sections.register_module(manifest.id, manifest.secret_keys);
     }
-    let config = sections.load(sources)?;
+    let mut config = sections.load(sources)?;
+    // A module that was left out must not stop the server through its own section.
+    crate::wasm_modules::tolerate(&mut config)?;
     let secrets = config.secret_values();
 
     let (modules_config, module_sections) = module_configs(&config, &modules, &secrets)?;

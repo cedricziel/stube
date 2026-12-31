@@ -49,11 +49,11 @@ This rule has a cost. After release, a WIT interface in the world cannot change 
 
 ### D3. A package is a folder with two files
 
-`<folder>/<id>/module.toml` holds `id`, `name`, `version` and `contract`. `<folder>/<id>/module.wasm` holds the component. The folder comes from `[wasm_modules] folder`; unset is the default. The manifest never turns the module on by default. Capabilities are `records` and `mcp`, fixed by the host.
+`<folder>/<id>/module.toml` holds `id`, `name`, `version` and `contract`. The name goes into a new optional field of `Manifest`. **Admin → Apps** leaves out a module that is off and has no name, so without it a household manager would find no switch. `<folder>/<id>/module.wasm` holds the component. The folder comes from `[wasm_modules] folder`; unset is the default. The manifest never turns the module on by default. Capabilities are `records` and `mcp`, fixed by the host.
 
 The server logs the SHA-256 of each component it loads, so an operator can compare it with a release. Verifying signatures belongs to the installer.
 
-A package that cannot load is logged and left out. The registry stops the server for a faulty native module, because a build should not ship one. A faulty third-party file must not keep a household from its photos.
+A package that cannot load is logged and left out. The server tries each package beside the built-in modules before it starts, with the checks that would otherwise stop it. A configuration section for a package that was left out is accepted. The registry stops the server for a faulty native module, because a build should not ship one. A faulty third-party file must not keep a household from its photos.
 
 ### D4. Each call gets a fresh instance
 
@@ -67,7 +67,7 @@ The Records functions take no actor, household or module. The host binds them fr
 
 ### D6. The host enforces what an action declares
 
-A tool description is a claim from untrusted code, and an assistant acts on it. So the host refuses record changes from an action declared `read-only`, and refuses deletions and grant removals from one not declared `destructive`. Clearing cells and lowering an editor to a reader are changes, not removals; the author guide says so. The confirmation that MCP asks for destructive tools then covers every deletion. `output-trust` is always `user-controlled`. The host refuses a package whose action asks for extra scopes.
+A tool description is a claim from untrusted code, and an assistant acts on it. So the host refuses record changes from an action declared `read-only`, and refuses deletions and grant removals from one not declared `destructive`. Clearing cells and lowering an editor to a reader are changes, not removals; the author guide says so. The confirmation that MCP asks for destructive tools then covers every deletion. `output-trust` is always `user-controlled`. The host refuses a package whose action asks for extra scopes. It does not call `call-confirmation` yet, so an action with `may-always-confirm` always asks, and `call-target` is not shown. The server evaluates the schemas of a component itself, outside its limits. So a schema may have 16 KiB, lists of 100 entries, and only keywords that look at each value once: no references, combinations or patterns. An escaped `$ref` could otherwise double the work at each level. An invalid input names only the first violation, because a list of all can be thousands of times larger than the input. A result that does not match its schema is a 500 on both transports. A component can answer with the 4xx problem types of the core. Any other answer becomes 500, and its text is logged.
 
 ### D7. REST comes from the same declaration
 
@@ -84,9 +84,9 @@ All actions use POST, also the reads, because their input is a JSON document. A 
 | Time of one call, waiting included | 10 s |
 | Calls at once per module | 4 |
 | Input and output | 1 MiB each |
-| Parts of one component | 16 core instances, 2 memories, 16 tables, 1 MiB of bookkeeping |
+| Parts of one component | 16 core instances, 2 memories, 16 tables with 20,000 entries together, 1 MiB of bookkeeping |
 
-These are constants. A setting can follow when a module needs one. The parts are counted when the component is loaded, because their bookkeeping is memory of the server outside the 64 MiB. Wasmtime's pooling allocator does this. Each memory reserves 64 MiB of addresses instead of 4 GiB, which costs bounds checks and lets small ARM computers run modules. Epoch interruption makes a busy component yield to the async runtime, so a loop does not hold a worker thread. It yields through `tokio::task::yield_now`: with the yield of Wasmtime, a loop kept the timers and connections of its thread waiting for about half a second. Text from a trap goes to the server log, never to the caller.
+These are constants. A setting can follow when a module needs one. The parts are counted when the component is loaded, because their bookkeeping is memory of the server outside the 64 MiB. Wasmtime's pooling allocator does this. Each memory reserves 64 MiB of addresses instead of 4 GiB, which costs bounds checks and lets small ARM computers run modules. Epoch interruption makes a busy component yield to the async runtime, so a loop does not hold a worker thread. It yields through `tokio::task::yield_now`: with the yield of Wasmtime, a loop kept the timers and connections of its thread waiting for about half a second. The 64 MiB leave out what the server itself holds for a call. That is mostly one page of a query, at most 100 rows of 256 KiB, so 26 MiB for each running call. Text from a trap goes to the server log, never to the caller.
 
 ### D9. Retries
 
@@ -95,8 +95,9 @@ A stored response must not outlive the access it was made with. If the gateway r
 - Read-only actions store nothing. A repeated request runs again, against current grants.
 - Other actions use `ReplayAuthorized` on REST and `transactional_replay` on MCP. The host, not the component, wraps their result as `{"result": …, "collections": [{"id": …, "role": …}]}`. The list names every collection the call created, opened or listed, with the highest role the caller had during it: the result may hold data of each.
 - On a replay the host opens each collection again as the caller. If one is gone, or the role is now lower, the answer is the problem for an unknown ID, without the stored response. The component does not run.
+- A refusal is never stored. A component could put data into it, and it has no list of collections. The host passes on the problem type only and logs the rest.
 
-The host stores the response in its own transaction after the component returns. A crash between the component's changes and that transaction can repeat a change. Tables avoids this by storing the response together with its one change. A component can make several changes in one call, each in its own transaction, so that path does not fit yet. The author guide says so.
+The host stores the response in its own transaction after the component returns. A crash between the component's changes and that transaction can repeat a change. So can a repeat after a call that changed something and then failed or ran out of time. Tables avoids this by storing the response together with its one change. A component can make several changes in one call, each in its own transaction, so that path does not fit yet. The author guide says so.
 
 ## Data
 
@@ -105,6 +106,7 @@ The change adds no schema, table, migration or CloudEvent. Records stores the da
 ## Risks / Trade-offs
 
 - **An escape from the sandbox** would run as the server. Wasmtime is the mitigation, and its advisories are covered by `cargo deny`. The feature is off until an operator names a folder.
+- **Compiling has no time limit.** It happens at startup, before the server listens, and a large component delays the start. The operator chose the file and can remove it.
 - **Tool descriptions can mislead an assistant.** D6 bounds what a call can do. It does not judge the text. The operator must trust the author.
 - **Larger image and longer builds.** Cranelift adds code to every server. Group 4 links the host into the server and records the difference in binary size and build time. If it is out of proportion, the host becomes a separate process, as `stube-ml` is.
 - **The contract moves quickly.** It went through about twenty minor versions in the last days of 2026. D2's test keeps published components working.

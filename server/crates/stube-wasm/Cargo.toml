@@ -11,10 +11,16 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+axum = { workspace = true, default-features = false, features = ["json"] }
+jsonschema = { workspace = true, default-features = false }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
 # `core-mint`: without it, parts of the SDK that only a host uses are dead code.
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "rt", "sync", "time"] }
+toml = { workspace = true, default-features = false, features = ["parse", "serde"] }
 tracing.workspace = true
 uuid.workspace = true
 wasmtime = { workspace = true, default-features = false, features = ["async", "component-model", "cranelift", "pooling-allocator", "runtime", "std"] }

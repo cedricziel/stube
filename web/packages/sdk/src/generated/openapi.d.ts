@@ -5957,8 +5957,8 @@ export interface components {
             /** @description The module id. */
             id: string;
             /**
-             * @description The module's name for people, its navigation entry's label. Present while the module
-             *     is off too; absent for a module without a navigation entry.
+             * @description The module's name for people, usually its navigation entry's label. Present while the
+             *     module is off too; absent for a module that has none.
              */
             name?: string | null;
             /** @description The name in other languages, by BCP 47 tag such as `de`; absent when it has none. */

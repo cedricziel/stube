@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use wasmtime::{Config, PoolingAllocationConfig, ResourceLimiter};
 
-/// Elements of all tables of one instance. A table only holds references to functions.
-const TABLE_ELEMENTS: usize = 100_000;
+/// Elements of all tables of one instance, as many as the pool gives one table. A table only
+/// holds references to functions.
+const TABLE_ELEMENTS: usize = 20_000;
 
 /// What a component may be made of. A usual one has three core instances, one memory and two
 /// tables. Without these, a small file could ask for thousands of each, and their bookkeeping

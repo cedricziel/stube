@@ -5749,6 +5749,7 @@ dependencies = [
  "stube-tasks",
  "stube-testkit",
  "stube-thumbnails",
+ "stube-wasm",
  "stube-web",
  "stube-workflows",
  "tempfile",
@@ -6507,6 +6508,11 @@ dependencies = [
 name = "stube-wasm"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "jsonschema",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "stube-authz",
  "stube-db",
@@ -6517,6 +6523,7 @@ dependencies = [
  "stube-testkit",
  "thiserror 2.0.27",
  "tokio",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "uuid",
  "wasmtime",

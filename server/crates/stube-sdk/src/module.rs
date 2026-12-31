@@ -155,6 +155,10 @@ pub struct Manifest {
     /// declaration; household admins see the list.
     #[serde(skip)]
     pub content_reads: &'static [&'static str],
+    /// The module's name for people, for one without a navigation entry. The entry's own name
+    /// goes first.
+    #[serde(skip)]
+    pub name: Option<&'static str>,
 }
 
 impl Manifest {
@@ -172,6 +176,7 @@ impl Manifest {
             default_enabled: true,
             secret_keys: &[],
             content_reads: &[],
+            name: None,
         }
     }
 
@@ -221,6 +226,14 @@ impl Manifest {
     #[must_use]
     pub const fn content_reads(mut self, types: &'static [&'static str]) -> Self {
         self.content_reads = types;
+        self
+    }
+
+    /// Sets the name for people of a module without a navigation entry. Household managers
+    /// find the module's switch under it.
+    #[must_use]
+    pub const fn name(mut self, name: &'static str) -> Self {
+        self.name = Some(name);
         self
     }
 }

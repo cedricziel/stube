@@ -297,7 +297,9 @@ impl IdempotencyCompletion {
                 Err(Problem::core(CoreProblem::Internal))
             };
         };
-        self.service.complete(ticket, &response).await
+        self.service.complete(ticket, &response).await?;
+        self.completed.store(true, Ordering::Release);
+        Ok(())
     }
 
     /// Releases the active ticket after a failed request.
