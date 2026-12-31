@@ -58,13 +58,15 @@ async fn gained(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String 
     let known = async {
         let mut store = Store::open(ctx, principal, false).await?;
         let place = store.named(args["object"].as_str().unwrap_or_default())?;
+        let subscribed = place.is_subscribed();
         let known = manage::describe(ctx, &mut store, place).await?;
         store.commit().await?;
-        Ok::<_, Problem>(known.events)
+        Ok::<_, Problem>((known.events, subscribed))
     };
-    let events = match known.await {
-        Ok(1) => "Its 1 event".to_owned(),
-        Ok(events) if events > 1 => format!("All {events} events"),
+    let (events, subscribed) = known.await.unwrap_or_default();
+    let events = match events {
+        1 => "Its 1 event".to_owned(),
+        events if events > 1 => format!("All {events} events"),
         // An empty one gets events later, and a number that cannot be read is not hidden.
         _ => "All its events".to_owned(),
     };
@@ -81,7 +83,12 @@ async fn gained(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String 
     } else {
         ""
     };
-    format!("{events} can be {can}, also those marked private{later}")
+    let more = if subscribed {
+        ", and events which the feed adds later are included"
+    } else {
+        ", also those marked private"
+    };
+    format!("{events} can be {can}{more}{later}")
 }
 
 /// The calendar that a call names, if the caller may change it.

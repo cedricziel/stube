@@ -24,7 +24,7 @@ mod phone;
 use household::enable;
 use log::Log;
 use parity::{Fixture, Reply};
-use people::{Person, count, publish, reaches, set_role};
+use people::{Person, count, publish, reaches, role, set_role};
 use phone::Phone;
 use serde_json::{Value, json};
 use std::{
@@ -5821,4 +5821,350 @@ async fn feed_secret_is_nowhere() {
     assert_nowhere(&f, &[path_secret, query_secret]).await;
     f.stop().await;
     log.holds_none_of(&[path_secret, query_secret, first_host, second_host]);
+}
+
+fn share_calendar(
+    f: &Fixture,
+    owner: &Person,
+    calendar: &str,
+    subject: &str,
+    role: &str,
+) -> String {
+    let mut body = json!({"object": calendar, "subject": subject, "role": role});
+    if subject.starts_with("stube:core:household:") {
+        body["audience"] = "members".into();
+    }
+    let reply = f.rest(&owner.callers.0, "POST", "/api/v1/shares", Some(body));
+    assert!(reply.status < 300, "{}", reply.text);
+    reply.body["id"].as_str().unwrap().to_owned()
+}
+
+async fn export_files(
+    f: &Fixture,
+    token: &str,
+    scope: &str,
+) -> std::collections::BTreeMap<String, String> {
+    let started = f.rest(
+        token,
+        "POST",
+        "/api/v1/exports",
+        Some(json!({"scope": scope})),
+    );
+    assert_eq!(started.status, 202, "{}", started.text);
+    let export = started.body["id"].as_str().unwrap().to_owned();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = f.rest(token, "GET", &format!("/api/v1/exports/{export}"), None);
+        assert_ne!(status.body["status"], "failed", "{}", status.text);
+        if let Some(download) = status.body["download"].as_str() {
+            let bytes = f.rest(token, "GET", download, None).bytes;
+            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            let mut files = std::collections::BTreeMap::new();
+            for index in 0..archive.len() {
+                let mut file = archive.by_index(index).unwrap();
+                let name = file.name().unwrap().to_string();
+                let mut text = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut text).unwrap();
+                files.insert(name, String::from_utf8_lossy(&text).into_owned());
+            }
+            return files;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the export never completed: {}",
+            status.text
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn household_export(f: &Fixture) -> std::collections::BTreeMap<String, String> {
+    role(f, f.account, "owner").await;
+    let token = f.token_for(
+        f.account,
+        "user",
+        "core:read core:write core:admin calendar:read calendar:write",
+        "/api",
+    );
+    export_files(f, &token, "household").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn share_and_its_end_reach_every_surface() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = shown(&f, &anna, &id);
+    assert_eq!(before.len(), 1);
+    let event = event_uuid(&before[0]);
+    let query = [
+        ("from", "2027-03-01"),
+        ("to", "2027-04-01"),
+        ("time_zone", "UTC"),
+        ("calendar", id.as_str()),
+    ];
+    assert_eq!(household::occurrences(&f, &ben.callers, &query).status, 404);
+    assert_eq!(caldav_get(&ben, calendar, &event).status, 404);
+    assert!(!ben.listed(&f).iter().any(|item| item["id"] == id));
+
+    let share = share_calendar(
+        &f,
+        &anna,
+        &id,
+        &format!("stube:core:account:{}", ben.account.uuid()),
+        "viewer",
+    );
+    assert!(ben.listed(&f).iter().any(|item| item["id"] == id));
+    let days = household::occurrences(&f, &ben.callers, &query);
+    assert_eq!(days.status, 200, "{}", days.text);
+    assert_eq!(days.body["items"][0]["title"], "Sports day");
+    assert_eq!(ben.text(&f, &event).status, 200);
+    let dav = caldav_get(&ben, calendar, &event);
+    assert_eq!(dav.status, 200, "{}", dav.text);
+    assert!(dav.text.contains("SUMMARY:Sports day"));
+    let props = ben.phone.send(
+        "PROPFIND",
+        &format!("/dav/calendar/{calendar}/"),
+        &[("Depth", "1")],
+        "",
+    );
+    assert_eq!(props.status, 207, "{}", props.text);
+    assert!(props.text.contains("sports") || props.text.contains(&event));
+
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Sports moved",
+        "20270323T110000Z",
+        "20270323T120000Z",
+        "",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let days = household::occurrences(&f, &ben.callers, &query);
+    assert_eq!(
+        days.body["items"][0]["title"], "Sports moved",
+        "{}",
+        days.text
+    );
+    let dav = caldav_get(&ben, calendar, &event);
+    assert_eq!(dav.status, 200, "{}", dav.text);
+    assert!(dav.text.contains("SUMMARY:Sports moved"));
+
+    let ended = f.rest(
+        &anna.callers.0,
+        "DELETE",
+        &format!("/api/v1/shares/{share}"),
+        None,
+    );
+    assert_eq!(ended.status, 204, "{}", ended.text);
+    assert!(!ben.listed(&f).iter().any(|item| item["id"] == id));
+    let tool = ben.tool(&f, "list_calendars", &json!({}));
+    assert!(
+        !tool.structured()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == id)
+    );
+    assert_eq!(household::occurrences(&f, &ben.callers, &query).status, 404);
+    assert_eq!(ben.text(&f, &event).status, 404);
+    assert_eq!(caldav_get(&ben, calendar, &event).status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn viewer_loses_an_event_that_becomes_private() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let initial = feed(&format!(
+        "{}{}",
+        school("school-1@example", "Sports day", SPORTS, SPORTS_END, ""),
+        school("other@example", "Other", SPORTS, SPORTS_END, "")
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &initial).await;
+    let share_calendar_subject = format!("stube:core:household:{}", f.home.uuid());
+    share_calendar(&f, &anna, &id, &share_calendar_subject, "viewer");
+    let days = shown(&f, &ben, &id);
+    let sports = days
+        .iter()
+        .find(|day| day["title"] == "Sports day")
+        .expect("sports day");
+    let event = event_uuid(sports);
+    let query = [
+        ("from", "2027-03-01"),
+        ("to", "2027-04-01"),
+        ("time_zone", "UTC"),
+        ("calendar", id.as_str()),
+    ];
+    finds(&f, &ben, "sports", "Sports day").await;
+    assert_eq!(caldav_get(&ben, calendar, &event).status, 200);
+    let before_export = household_export(&f).await;
+    assert!(
+        before_export
+            .values()
+            .any(|text| text.contains("Sports day")),
+        "{before_export:?}"
+    );
+
+    outbound.ok(feed(&format!(
+        "{}{}",
+        school(
+            "school-1@example",
+            "Sports day",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+        school("other@example", "Other", SPORTS, SPORTS_END, "")
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let days = shown(&f, &ben, &id);
+    assert_eq!(days.len(), 1, "{days:?}");
+    assert_eq!(days[0]["title"], "Other");
+    let tool = household::occurrences(&f, &ben.callers, &query);
+    assert_eq!(tool.body["items"].as_array().unwrap().len(), 1);
+    assert!(!tool.text.contains("Sports day"));
+    assert_eq!(caldav_get(&ben, calendar, &event).status, 404);
+    assert!(!search(&f, &ben, "sports").text.contains("Sports day"));
+    let after_export = household_export(&f).await;
+    assert!(
+        !after_export
+            .values()
+            .any(|text| text.contains("Sports day")),
+        "{after_export:?}"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn viewer_learns_nothing_of_private_events() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let title = "Therapy session";
+    let uid = "private-uid-7c41@example";
+    let initial = feed(&format!(
+        "{}{}",
+        school("public@example", "Visible", SPORTS, SPORTS_END, ""),
+        school(
+            uid,
+            title,
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\nDESCRIPTION:secret body\r\n"
+        )
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &initial).await;
+    let share_calendar_subject = format!("stube:core:household:{}", f.home.uuid());
+    share_calendar(&f, &anna, &id, &share_calendar_subject, "viewer");
+    let owner = sub_item(&f, &anna, &id);
+    assert_eq!(owner["subscription"]["private"], 1, "{owner}");
+    let viewer = sub_item(&f, &ben, &id)["subscription"].clone();
+    assert_eq!(viewer["state"], "current", "{viewer}");
+    for hidden in ["server", "answered_by", "problem", "skipped", "private"] {
+        assert!(viewer.get(hidden).is_none(), "{hidden}: {viewer}");
+    }
+    assert_eq!(tool_sub_item(&f, &ben, &id), viewer);
+    assert!(!sub_item(&f, &ben, &id).to_string().contains(title));
+    assert!(!sub_item(&f, &ben, &id).to_string().contains(uid));
+    let shown_ben = shown(&f, &ben, &id);
+    assert_eq!(shown_ben.len(), 1);
+    assert_eq!(shown_ben[0]["title"], "Visible");
+    assert!(!search(&f, &ben, "therapy").text.contains(title));
+    let export = household_export(&f).await;
+    for text in export.values() {
+        assert!(!text.contains(title), "{text}");
+        assert!(!text.contains(uid), "{text}");
+        assert!(!text.contains("secret body"), "{text}");
+    }
+    let all_private = feed(&school(
+        uid,
+        title,
+        SPORTS,
+        SPORTS_END,
+        "CLASS:PRIVATE\r\nDESCRIPTION:secret body\r\n",
+    ));
+    outbound.ok(all_private);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let after = sub_item(&f, &ben, &id)["subscription"].clone();
+    assert_eq!(after["state"], "current", "{after}");
+    assert_ne!(after["refreshed_at"], viewer["refreshed_at"]);
+    for hidden in ["server", "answered_by", "problem", "skipped", "private"] {
+        assert!(after.get(hidden).is_none(), "{hidden}: {after}");
+    }
+    assert_eq!(shown(&f, &ben, &id).len(), 0);
+    let query = [
+        ("from", "2027-03-01"),
+        ("to", "2027-04-01"),
+        ("time_zone", "UTC"),
+        ("calendar", id.as_str()),
+    ];
+    let none = household::occurrences(&f, &ben.callers, &query);
+    assert_eq!(
+        none.body["items"].as_array().unwrap().len(),
+        0,
+        "{}",
+        none.text
+    );
+    let export = household_export(&f).await;
+    for text in export.values() {
+        assert!(!text.contains(title), "{text}");
+        assert!(!text.contains(uid), "{text}");
+        assert!(!text.contains("Visible"), "{text}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn share_question_tells_of_later_events_and_not_of_private_ones() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, _) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let person = format!("stube:core:account:{}", ben.account.uuid());
+    let home = format!("stube:core:household:{}", f.home.uuid());
+    let ask = |subject: &str, role: &str| {
+        let mut input = json!({"object": id, "subject": subject, "role": role,
+                               "idempotency_key": Uuid::now_v7().to_string()});
+        if subject == home {
+            input["audience"] = "members".into();
+        }
+        let asked = f.mcp_call_as(
+            &anna.callers.1,
+            "core_share",
+            &input,
+            &json!({"elicitation": {}}),
+        );
+        let message = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+        assert!(message.is_string(), "{}", asked.text);
+        message.as_str().unwrap().to_owned()
+    };
+    let to_person = ask(&person, "viewer");
+    assert!(
+        to_person.starts_with("Its 1 event can be seen"),
+        "{to_person}"
+    );
+    assert!(
+        to_person.contains("events which the feed adds later are included"),
+        "{to_person}"
+    );
+    assert!(!to_person.contains("private"), "{to_person}");
+    let to_home = ask(&home, "editor");
+    assert!(
+        to_home.contains("events which the feed adds later are included"),
+        "{to_home}"
+    );
+    assert!(to_home.contains("by people who join later"), "{to_home}");
+    assert!(!to_home.contains("private"), "{to_home}");
+    f.stop().await;
 }
