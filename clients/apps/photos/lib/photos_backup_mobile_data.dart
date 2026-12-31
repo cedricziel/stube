@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart' show showStubeDialog;
 
 import 'texts/backup_words.dart';
 
@@ -10,7 +11,7 @@ Future<bool> askForMobileData(
   required int items,
   required int? photos,
 }) async =>
-    await showDialog<bool>(
+    await showStubeDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
         scrollable: true,
