@@ -231,7 +231,7 @@ fn observance(text: &mut String, change: &Change, rule: Option<&Rule>) {
         offset(change.before),
         offset(change.after),
         change.name,
-        rule.map(Rule::text).unwrap_or_default(),
+        rule.map_or_default(Rule::text),
     );
 }
 

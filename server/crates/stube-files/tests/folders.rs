@@ -729,22 +729,19 @@ async fn placed(
         ids.join(",")
     );
     let (status, body) = call(app.clone(), Method::GET, &path, token, None, None).await;
-    let rows = body["items"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .map(|item| {
-                    (
-                        item["name"].as_str().unwrap_or_default().to_owned(),
-                        item.get("previous")
-                            .map_or(Some("unknown"), serde_json::Value::as_str)
-                            .map(str::to_owned),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let rows = body["items"].as_array().map_or_default(|items| {
+        items
+            .iter()
+            .map(|item| {
+                (
+                    item["name"].as_str().unwrap_or_default().to_owned(),
+                    item.get("previous")
+                        .map_or(Some("unknown"), serde_json::Value::as_str)
+                        .map(str::to_owned),
+                )
+            })
+            .collect()
+    });
     (status, rows)
 }
 

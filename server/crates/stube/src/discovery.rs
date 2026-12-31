@@ -187,8 +187,7 @@ impl Discovery {
         // A relative path always joins onto an http(s) URL.
         let links = public_url
             .join("api/openapi.json")
-            .map(|url| BTreeMap::from([("openapi".to_owned(), url.to_string())]))
-            .unwrap_or_default();
+            .map_or_default(|url| BTreeMap::from([("openapi".to_owned(), url.to_string())]));
         DiscoveryBuilder {
             public_url,
             modules: order

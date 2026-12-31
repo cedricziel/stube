@@ -48,7 +48,7 @@ const BATCH: usize = 500;
 const BUDGET: Duration = Duration::from_secs(120);
 
 /// How long after a finished pass over the store the next one starts.
-const BETWEEN_PASSES: Duration = Duration::from_secs(23 * 3600);
+const BETWEEN_PASSES: Duration = Duration::from_hours(23);
 
 /// What [`BlobStore::collect_orphans`] found and did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -761,7 +761,7 @@ mod tests {
     use crate::store::{StoreSettings, lock_key};
     use crate::testing::Fixture;
 
-    const DAY: Duration = Duration::from_secs(86_400);
+    const DAY: Duration = Duration::from_hours(24);
 
     fn hash_of(content: &str) -> BlobHash {
         BlobHash::from_bytes(*blake3::hash(content.as_bytes()).as_bytes())

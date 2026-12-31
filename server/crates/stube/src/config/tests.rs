@@ -169,7 +169,7 @@ fn unknown_jobs_key_fails_startup() {
     assert_eq!(jobs.shutdown_grace, Duration::from_secs(45));
     assert_eq!(jobs.queues["ml"].concurrency, 2);
     assert_eq!(jobs.queues["ml"].run_in, stube_jobs::config::RunIn::Worker);
-    assert_eq!(jobs.events.retention, Duration::from_secs(3 * 86_400));
+    assert_eq!(jobs.events.retention, Duration::from_hours(72));
     jobs.validate().unwrap();
     config.check_unknown().unwrap();
 
