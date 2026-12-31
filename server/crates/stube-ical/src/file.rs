@@ -831,7 +831,8 @@ impl Outline {
     }
 
     fn assign_marks(&mut self, part: &mut Open) {
-        if part.private_marks == 0 || !part.uid_ok {
+        // The text of a time zone is stored with every event that names it.
+        if part.private_marks == 0 || !part.uid_ok || part.name == "VTIMEZONE" {
             return;
         }
         self.assigned_marks += part.private_marks;

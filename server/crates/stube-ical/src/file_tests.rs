@@ -618,6 +618,10 @@ fn a_damaged_file_with_a_private_mark_asks_for_every_event() {
         let bad = "BEGIN:VTIMEZONE\r\nTZID:X\r\nCLASS:PRIVATE\r\nEND:VTIMEZONE\r\n";
         placed_bytes(first, &public, bad.as_bytes())
     }));
+    table.extend(both_orders("mark inside a time zone with a UID", |first| {
+        let bad = "BEGIN:VTIMEZONE\r\nTZID:X\r\nUID:zone\r\nCLASS:PRIVATE\r\nEND:VTIMEZONE\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
     table.extend(both_orders("UID outside its part", |first| {
         let bad = "UID:two\r\nBEGIN:VEVENT\r\nDTSTAMP:20270101T000000Z\r\n\
                    RECURRENCE-ID:20270302T090000Z\r\nDTSTART:20270302T090000Z\r\n\
