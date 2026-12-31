@@ -46,6 +46,7 @@ const TRANSLATED_FILES = [
   "PhoneBackups.svelte",
   "ImportLibrary.svelte",
   "Uploads.svelte",
+  "Mounted.svelte",
   "upload-queue.ts",
   "upload-destination.ts",
   "library-import.ts",

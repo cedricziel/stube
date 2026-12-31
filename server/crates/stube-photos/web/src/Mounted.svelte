@@ -3,12 +3,14 @@
   import { onMount } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { clientOf, type Schemas } from "./client.ts";
+  import { mountedTexts } from "./texts/mounted-en.ts";
 
   let { api, signal }: { api: ApiAccess; signal: AbortSignal } = $props();
 
   /** Null for everyone who does not manage the household. */
   let photos = $state.raw<Schemas["PhotosStatus"]["mounted"]>();
-  const number = new Intl.NumberFormat("en");
+  const words = mountedTexts();
+  const number = new Intl.NumberFormat(words.locale);
 
   onMount(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -32,9 +34,8 @@
 
 {#if photos?.waiting}
   <p>
-    Photos has read {number.format(photos.total - photos.waiting)} of
-    {number.format(photos.total)} photos and videos from mounted folders.
-    {#if photos.waits_for_room}The server is almost full. Photos goes on when there is more room.{/if}
+    {words.read(number.format(photos.total - photos.waiting), number.format(photos.total))}
+    {#if photos.waits_for_room}{words.full}{/if}
   </p>
 {/if}
 
