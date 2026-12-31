@@ -32,7 +32,7 @@ class GermanTexts extends StubeTexts {
   @override
   String get filterServers => 'Server filtern';
   @override
-  String get clearServerFilter => 'Filter löschen';
+  String get clearServerFilter => 'Filter entfernen';
   @override
   String get noMatchingServers => 'Kein passender Server';
   @override
@@ -172,7 +172,7 @@ class GermanTexts extends StubeTexts {
   String moreThanNew(int count) => 'mehr als $count neu';
 
   @override
-  String get retry => 'Erneut versuchen';
+  String get retry => 'Noch einmal versuchen';
   @override
   String get back => 'Zurück';
   @override
@@ -214,7 +214,7 @@ class GermanTexts extends StubeTexts {
   @override
   String get offlineSaved => 'Offline. Zu sehen ist, was hier gespeichert ist';
   @override
-  String retryIn(int seconds) => 'Erneut versuchen in $seconds s';
+  String retryIn(int seconds) => 'Noch einmal versuchen in $seconds s';
   @override
   String traceId(String id) => 'Fehler-ID: $id';
   @override

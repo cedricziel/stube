@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/files_link.dart';
 import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/native_module_page.dart';
 import 'package:general/private_link.dart';
 import 'package:general/texts/de.dart';
 import 'package:general/texts/en.dart';
@@ -50,6 +51,7 @@ void main() {
   late HostPageAssets assets;
   late DateTime clock;
   late IncomingLinks links;
+  late List<Uri?> offers;
 
   setUp(() async {
     platform = HostWebViewPlatform();
@@ -79,6 +81,7 @@ void main() {
     session = signedIn.session;
     sessions = signedIn.sessions;
     launched = [];
+    offers = [];
     browserAccepts = true;
     signedOut = [];
     clock = DateTime.utc(2026, 12, 19, 9);
@@ -115,6 +118,7 @@ void main() {
           webSession: cleanup,
           loadHostPage: hosted ? () async => assets : null,
           incomingLinks: links,
+          offerPage: (page) async => offers.add(page),
           openInBrowser: (url) async {
             launched.add(url);
             return browserAccepts;
@@ -302,6 +306,183 @@ void main() {
       expect(launched, isEmpty);
       expect(server.resolves, isEmpty);
     }
+  });
+
+  Map<String, Object?> withRoutes(
+    Map<String, Object?> module,
+    List<String> routes,
+  ) => {
+    ...module,
+    'surface': {...module['surface']! as Map, 'routes': routes},
+  };
+
+  testWidgets('shortcut_opens_a_hosted_page', (tester) async {
+    server.modules[homeId]![0] = withRoutes(server.modules[homeId]![0], [
+      '/files',
+      '/files/shared',
+    ]);
+    await openShell(tester);
+    await mountFiles(tester);
+    await openModulesScreen(tester);
+
+    await deliver(tester, scheme('$home/app/files/shared'));
+
+    expect(find.widgetWithText(AppBar, 'Modules'), findsNothing);
+    expect(routePushes().last, contains('"path":"/shared"'));
+    expect(find.byType(SnackBar), findsNothing);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('shortcut_opens_a_native_page', (tester) async {
+    const path = '/lists/stube:tasks:list:${uuid}03';
+    server.modules[homeId]!.add(
+      withRoutes(navModule('tasks', 'Tasks', icon: 'list'), [
+        '/tasks/lists/{id}',
+      ]),
+    );
+    await openShell(tester);
+
+    await deliver(
+      tester,
+      scheme('$home/app/tasks${path.replaceAll(':', '%3A')}'),
+    );
+
+    final mount = tester
+        .widget<NativeModulePage>(find.byType(NativeModulePage))
+        .mount;
+    expect(mount.moduleId, 'tasks');
+    expect(mount.pendingPath, path);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('shortcut_refuses_undeclared_pages', (tester) async {
+    server.modules[homeId]![0] = withRoutes(server.modules[homeId]![0], [
+      '/files',
+      '/files/shared',
+      '/files/file/{id}',
+      '/files/folder/{id}',
+    ]);
+    await openShell(tester);
+    await mountFiles(tester);
+    final before = routePushes().length;
+    for (final url in [
+      '$home/app/files/mounts',
+      '$home/app/files/file/not-an-id',
+      '$home/app/files/folder/not-an-id',
+      '$home/app/files/shared?q=secret',
+      'https://other.example.net/app/files/shared',
+    ]) {
+      await deliver(tester, scheme(url));
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.textContaining('secret'), findsNothing);
+    }
+    expect(routePushes(), hasLength(before));
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
+  });
+
+  group('handoff', () {
+    Future<void> show(WidgetTester tester, String path) async {
+      page().post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 9,
+          'method': 'navigate',
+          'args': {'path': path, 'replace': false},
+        }),
+      );
+      await idle(tester);
+    }
+
+    setUp(() {
+      server.modules[homeId]![0] = withRoutes(server.modules[homeId]![0], [
+        '/files',
+        '/files/folder/{id}',
+        '/files/shared',
+      ]);
+    });
+
+    testWidgets('the_open_page_is_offered_without_its_query', (tester) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      expect(offers, [Uri.parse('$home/app/files')]);
+
+      await show(tester, '/folder/$folderId?q=salary');
+      expect(offers.last, Uri.parse('$home/app/files/folder/$folderId'));
+      await show(tester, '/shared');
+      expect(offers.last, Uri.parse('$home/app/files/shared'));
+      expect(offers, hasLength(3));
+    });
+
+    testWidgets('undeclared_routes_offer_the_start_page', (tester) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      await show(tester, '/shared');
+      await show(tester, '/draft/secret');
+      expect(offers.last, Uri.parse('$home/app/files'));
+    });
+
+    testWidgets('the_page_is_offered_again_on_return', (tester) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      offers.clear();
+      tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(offers, [Uri.parse('$home/app/files')]);
+      await idle(tester);
+      expect(offers, hasLength(1));
+    });
+
+    testWidgets('a_refused_app_list_withdraws_the_page', (tester) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      server.modulesStatus = 403;
+      tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(offers.last, isNotNull);
+      await settle(tester, done: () => offers.last == null);
+      expect(offers.last, isNull);
+    });
+
+    testWidgets('home_and_settings_offer_nothing', (tester) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      await chooseSettings(tester);
+      await idle(tester);
+      expect(offers.last, isNull);
+
+      tester.widget<StubeScaffold>(find.byType(StubeScaffold)).onSelected(1);
+      await idle(tester);
+      expect(offers.last, Uri.parse('$home/app/files'));
+      tester.widget<StubeScaffold>(find.byType(StubeScaffold)).onSelected(0);
+      await idle(tester);
+      expect(offers.last, isNull);
+    });
+
+    testWidgets('leaving_the_shell_withdraws_the_page', (tester) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      expect(offers.last, isNotNull);
+      await tester.pumpWidget(const SizedBox());
+      expect(offers.last, isNull);
+    });
+
+    testWidgets('switching_household_never_offers_the_old_page', (
+      tester,
+    ) async {
+      await openShell(tester);
+      await mountFiles(tester);
+      await show(tester, '/folder/$folderId');
+      final before = offers.length;
+      await switchToCabin(tester);
+      expect(offers.skip(before), isNot(contains(isNotNull)));
+
+      tester.widget<StubeScaffold>(find.byType(StubeScaffold)).onSelected(1);
+      await idle(tester);
+      expect(offers.last, Uri.parse('$home/app/files'));
+    });
   });
 
   testWidgets('a_cold_link_waits_for_the_modules_then_opens_the_folder', (

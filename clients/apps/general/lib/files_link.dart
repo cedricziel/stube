@@ -231,6 +231,48 @@ String? photosLinkPath(String text, Uri serverOrigin) {
   return kind != null && kind == route ? '/$kind/$id' : null;
 }
 
+/// Whether [module] declares the module-relative [path] as a page that can be opened again. A share
+/// target only makes sense with what was shared, so it is not one.
+bool declaresPage(ModuleItem module, String path) {
+  final surface = module.surface;
+  final routes = surface?['routes'];
+  if (routes is! List) return false;
+  final shares = surface?['share_targets'];
+  final targets = {
+    if (shares is List)
+      for (final share in shares)
+        if (share is Map) share['route'],
+  };
+  final parts = '/${module.id}$path'.split('/');
+  return routes.whereType<String>().any((route) {
+    final pattern = route.split('/');
+    return !targets.contains(route) &&
+        pattern.length == parts.length &&
+        pattern.indexed.every(
+          (part) => part.$2 == parts[part.$1] || part.$2.startsWith('{'),
+        );
+  });
+}
+
+/// The app and the path inside it that [text] names, or null when it is not a plain address of a
+/// page that one of the enabled [modules] declares on [serverOrigin]. Nothing here reads the
+/// network; the app that shows the page decides access.
+({String module, String path})? modulePage(
+  String text,
+  Uri serverOrigin,
+  Iterable<ModuleItem> modules,
+) {
+  final (parts, _) = FilesLink._appSegments(text, serverOrigin);
+  if (parts == null || parts.length < 4) return null;
+  final path = '/${parts.skip(3).join('/')}';
+  for (final module in modules) {
+    if (module.enabled && module.id == parts[2] && declaresPage(module, path)) {
+      return (module: module.id, path: path);
+    }
+  }
+  return null;
+}
+
 /// What the server's manifest says about opening [link] in Files.
 ///
 /// [manifest] is the body of `GET /api/v1/ui/manifest` read with the account's own token for its

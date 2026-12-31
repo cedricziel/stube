@@ -110,7 +110,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "list_note_tags",
         "Tags in a notebook",
         "Lists the #tags of a notebook and how many notes hold each. files_list_notes with tag lists those notes.",
-    )
+    ).title_in("de", "Schlagwörter eines Notizbuchs anzeigen")
     .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
         "properties":{"id":{"type":"string","description":"The notebook's global folder ID"}}}))
     .output_schema(output)

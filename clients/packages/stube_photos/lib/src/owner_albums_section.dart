@@ -17,6 +17,7 @@ import 'photos_album_card.dart';
 import 'photos_album_cover_slot.dart';
 import 'photos_album_feature_card.dart';
 import 'photos_choice_pills.dart';
+import 'photos_kept_notice.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
 import 'photos_new_album_action.dart';
@@ -890,7 +891,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   void _pageFailed(Object error, String? cursor) {
     final problem = error is StubeProblem ? error : _notLoaded;
     final accessDenied = problem.type == 'urn:stube:problem:forbidden';
-    final authenticationFailed = problem.status == 401;
+    // Where the person can sign in again from here, only an ended sign-in removes the list.
+    final authenticationFailed = widget.onSignInAgain == null
+        ? problem.status == 401
+        : photosSignInEnded(widget.session);
     final retryAfter = problem.retryAfter;
     if (retryAfter != null && retryAfter > Duration.zero) {
       widget.onRetryAfter(widget.session, _now.add(retryAfter));
@@ -2189,23 +2193,53 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     }
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final error = _error;
-    if (error?.status == 401 && widget.onReauthenticate != null) {
-      return Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: tokens.space3,
-          children: [
-            Semantics(
-              liveRegion: true,
-              child: StubeMessageBlock.info(message: _says.signInToView),
-            ),
-            FilledButton(
+    final ended =
+        widget.onSignInAgain != null && photosSignInEnded(widget.session);
+    final asksToSignIn =
+        widget.onReauthenticate != null &&
+        error != null &&
+        (error.status == 401 || ended);
+    void again() =>
+        unawaited(_failedCursor == null ? _loadFirstPage() : _loadNextPage());
+    final keeps = widget.onSignInAgain != null;
+    final notice = asksToSignIn
+        ? PhotosKeptNotice(
+            message: _albums.isEmpty
+                ? _says.signInToView
+                : ViewerWords.of(context).signInToGoOn,
+            signIn: (
+              label: _says.signInAgain,
               onPressed: widget.onReauthenticate,
-              child: Text(_says.signInAgain),
             ),
-          ],
-        ),
+            // Only where content is kept, and an ended sign-in cannot be retried.
+            tryAgain: keeps && !ended
+                ? (label: _says.tryAgain, onPressed: again)
+                : null,
+          )
+        : keeps &&
+              error != null &&
+              error.retryAfter == null &&
+              _albums.isNotEmpty
+        ? PhotosKeptNotice(
+            message:
+                _own(error)?.title ??
+                StubeTexts.ofScreen(context)
+                    .problem(
+                      error.type,
+                      title: error.title,
+                      detail: error.detail,
+                    )
+                    .title,
+            isError: true,
+            tryAgain: (label: _says.tryAgain, onPressed: again),
+          )
+        : null;
+    // With nothing to show the message stands alone; otherwise it heads the list.
+    if (asksToSignIn && _albums.isEmpty) {
+      return Padding(
+        padding: AlbumPage.inset(context)
+            .add(EdgeInsets.symmetric(vertical: tokens.space4)),
+        child: notice,
       );
     }
     if (_albums.isEmpty && error != null) {
@@ -2242,6 +2276,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         children: [
           if (_loading) StubeLoading(label: _says.refreshing),
           if (_loadingMore) StubeLoading(label: _says.loadingMore),
+          if (notice != null)
+            Padding(padding: AlbumPage.inset(context), child: notice),
           if (widget.newAlbum == null && error == null && !_shared)
             Align(
               alignment: AlignmentDirectional.centerStart,
@@ -2361,7 +2397,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             Text(_says.sharedNotLoaded),
             TextButton(onPressed: _loadTargets, child: Text(_says.tryAgain)),
           ],
-          if (error != null)
+          if (error != null && notice == null)
             StubeProblemView(
               problem: error,
               words: _own(error),

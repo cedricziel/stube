@@ -140,6 +140,32 @@ const spoken = ({ reminders, deleteEvent, ...rest }: Texts) => [
   ]),
 ];
 
+test("says in German when events may be private", () => {
+  expect(de.import.reasons.may_be_private.one).toBe("Termin, der privat sein kann");
+  expect(de.import.reasons.may_be_private.many).toBe("Termine, die privat sein können");
+  expect(de.import.reasons.may_be_private.why).toContain(
+    "nicht erkennen, welche Termine",
+  );
+  expect(deFormal.import.reasons.may_be_private.why).toContain("wenn Sie sie mitnehmen");
+  expect(de.import.withUnclearPrivate(1, "1 Termin")).toBe(
+    "Auch 1 Termin mitnehmen, der privat sein kann",
+  );
+  expect(de.import.withUnclearPrivate(2, "2 Termine")).toBe(
+    "Auch 2 Termine mitnehmen, von denen einige privat sein können",
+  );
+  expect(deFormal.import.withUnclearPrivate(1, "1 Termin")).toBe(
+    "Auch 1 Termin mitnehmen, der privat sein kann",
+  );
+  expect(en.import.withUnclearPrivate(1, "1 event")).toBe(
+    "Also import 1 event, which may be private",
+  );
+  expect(en.import.withUnclearPrivate(2, "2 events")).toBe(
+    "Also import 2 events, some of which may be private",
+  );
+  expect(de.import.withUnclearNote).toContain("auch private Termine");
+  expect(deFormal.import.withUnclearNote).toContain("auch private Termine");
+});
+
 test("speaks to a person who chose Sie", async () => {
   await page.viewport(1100, 800);
   await open(household(), "de-x-formal");

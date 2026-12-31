@@ -166,9 +166,7 @@ pub async fn lexical(
 /// The prefix word and the query before it, as the statements bind them; both empty when
 /// the query has no prefix.
 pub(crate) fn prefix_binds(query: &str) -> (String, String) {
-    crate::prefix::parse(query)
-        .map(|prefix| (prefix.word, prefix.rest))
-        .unwrap_or_default()
+    crate::prefix::parse(query).map_or_default(|prefix| (prefix.word, prefix.rest))
 }
 
 /// Retrieves the lexical list, optionally constrained to a pre-authorized object set.

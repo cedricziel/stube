@@ -183,7 +183,7 @@ pub enum ConfigError {
         origin: String,
     },
     /// A key outside any section.
-    #[error("configuration key `{key}` (from {origin}) must be inside a section{}", suggestion.as_ref().map(|s| format!("; did you mean `{s}`?")).unwrap_or_default())]
+    #[error("configuration key `{key}` (from {origin}) must be inside a section{}", suggestion.as_ref().map_or_default(|s| format!("; did you mean `{s}`?")))]
     TopLevelKey {
         /// The key.
         key: String,

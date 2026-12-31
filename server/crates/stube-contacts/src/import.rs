@@ -745,7 +745,7 @@ pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             "import_cards",
             "Import contacts",
             "Add every contact of a .vcf file to an address book, or none. Call it with dry_run first, and tell the person what would be added and left out. Use the private book from contacts_list_books unless the person asked to share the contacts: every household member except guests sees and can change those in the shared book. Importing a file again adds nothing. The person is asked each time.",
-        )
+        ).title_in("de", "Kontakte importieren")
         .input_schema(json!({"type":"object","properties":{
             "book":{"type":"string","description":"The global ID of the address book, from contacts_list_books. It says who sees the contacts"},
             "file":{"type":"string","description":"The text of the .vcf file, at most 1 MiB. A larger one is imported on the web"},

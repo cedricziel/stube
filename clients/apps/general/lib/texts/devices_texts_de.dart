@@ -1,5 +1,6 @@
 import 'package:stube_core/stube_core.dart' show StepUpProblem;
 
+import '../files_place.dart' show FilesPlaceFailure, FilesPlaceStatus;
 import 'devices_texts.dart';
 import 'members_texts_de.dart';
 
@@ -253,6 +254,44 @@ class GermanDevicesTexts extends DevicesTexts {
   @override
   String goOn({required bool replaces}) =>
       replaces ? 'Ersetzen und weiter' : 'Weiter';
+  @override
+  String get filesPlace => 'In „Dateien“ anzeigen';
+  @override
+  String filesPlaceState(FilesPlaceStatus status) => switch (status) {
+    FilesPlaceStatus.on => 'Ein',
+    FilesPlaceStatus.ended => 'Abgemeldet',
+    FilesPlaceStatus.busy => connecting,
+    FilesPlaceStatus.off || FilesPlaceStatus.unknown => 'Aus',
+  };
+  @override
+  String filesPlaceMeaning(FilesPlaceStatus status) => switch (status) {
+    FilesPlaceStatus.on =>
+      'Stube ist in der App „Dateien“. Auch andere Apps finden ${_say('deine', 'Ihre')} Dateien dort, zum Beispiel als Anhang einer E-Mail.',
+    FilesPlaceStatus.ended =>
+      'Die Anmeldung für die App „Dateien“ ist beendet. Sie zeigt ${_say('deine', 'Ihre')} Dateien nicht mehr.',
+    _ =>
+      '${_say('Sieh deine', 'Sehen Sie Ihre')} Dateien und geteilten Ordner in der App „Dateien“ auf diesem Gerät und ${_say('hänge', 'hängen Sie')} sie an eine E-Mail oder Nachricht an, ohne Hub zu öffnen.',
+  };
+  @override
+  String get filesPlaceEnds =>
+      'Eine Abmeldung von Hub oder ein Wechsel des Haushalts schaltet das aus.';
+  @override
+  String filesPlaceFailed(FilesPlaceFailure failure) => switch (failure) {
+    FilesPlaceFailure.outdated =>
+      '${_say('Dein', 'Ihr')} Server braucht dafür zuerst eine Aktualisierung.',
+    FilesPlaceFailure.server =>
+      'Der Server hat es nicht erlaubt oder nicht geantwortet. $_again',
+    FilesPlaceFailure.device =>
+      'Das ließ sich in der App „Dateien“ nicht ändern. $_again',
+  };
+  @override
+  String get turnOn => 'Einschalten';
+  @override
+  String get turnOff => 'Ausschalten';
+  @override
+  String get signInAgain => 'Neu anmelden';
+  @override
+  String get connecting => 'Wird verbunden';
   @override
   String get sessions => 'Sitzungen und Geräte';
   @override

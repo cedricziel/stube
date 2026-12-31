@@ -145,7 +145,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "stop_sync_pairing",
         "Stop folder sync on one Mac. The Mac keeps its copies",
         "Request disconnect on the next check. The Mac may continue syncing until it receives the request.",
-    )
+    ).title_in("de", "Ordnerabgleich auf einem Mac beenden. Der Mac behält seine Kopien")
         .input_schema(json!({"type":"object","properties":{
             "id":{"type":"string","description":"Global Files folder ID"},
             "pairing":{"type":"string","description":"Global Files pairing ID"}

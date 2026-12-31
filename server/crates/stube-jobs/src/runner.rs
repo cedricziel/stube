@@ -299,7 +299,7 @@ impl From<Problem> for RecordError {
 }
 
 /// The longest delay a handler may ask for in `Retry { after }`.
-pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(24 * 3600);
+pub const MAX_RETRY_DELAY: Duration = Duration::from_hours(24);
 
 /// The attempts one process runs, so its shutdown can cancel them and hand what is still
 /// running back to `pending` (D5).

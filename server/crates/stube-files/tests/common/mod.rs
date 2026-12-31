@@ -1017,7 +1017,7 @@ impl Storage {
             household: Quota::Unlimited,
             account: Quota::Unlimited,
         };
-        Self::build(db, quotas, bytes, std::time::Duration::from_secs(86_400))
+        Self::build(db, quotas, bytes, std::time::Duration::from_hours(24))
     }
 
     /// A store that gives an upload `expiry` to finish.
@@ -1031,7 +1031,7 @@ impl Storage {
     }
 
     fn new(db: &Db, quotas: DefaultQuotas) -> Self {
-        Self::build(db, quotas, 1 << 30, std::time::Duration::from_secs(86_400))
+        Self::build(db, quotas, 1 << 30, std::time::Duration::from_hours(24))
     }
 
     fn build(
@@ -1047,10 +1047,10 @@ impl Storage {
             backend,
             StoreSettings {
                 max_size,
-                claim_ttl: std::time::Duration::from_secs(86_400),
+                claim_ttl: std::time::Duration::from_hours(24),
                 upload_expiry,
                 quotas,
-                gc_grace: std::time::Duration::from_secs(7 * 86_400),
+                gc_grace: std::time::Duration::from_hours(168),
                 gc_delete: true,
             },
         );

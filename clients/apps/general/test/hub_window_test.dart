@@ -173,7 +173,7 @@ void main() {
         newList: 'Neue Liste',
         editList: 'Liste bearbeiten',
         reload: 'Neu laden',
-        again: 'Erneut versuchen',
+        again: 'Noch einmal versuchen',
         browser: 'Im Browser öffnen',
         signOut: 'Abmelden',
         greeting: 'Guten Morgen, Alex',
@@ -302,7 +302,10 @@ void main() {
         final heading = tester.getSemantics(find.text('Backups'));
         expect(heading.label, 'Backups');
         expect(heading.flagsCollection.isHeader, isTrue);
-        final status = tester.getSemantics(find.textContaining('9:00').first);
+        // The hour depends on the time zone of the computer.
+        final status = tester.getSemantics(
+          find.textContaining(RegExp(r'\d:\d\d')).first,
+        );
         expect(status.flagsCollection.isHeader, isFalse);
       });
 

@@ -164,7 +164,7 @@ impl ManifestModule {
         versions
             .iter()
             .map(|(&id, &version)| {
-                let surface = surfaces.get(id).map(|s| (*s).clone()).unwrap_or_default();
+                let surface = surfaces.get(id).map_or_default(|s| (*s).clone());
                 let mut module = Self::new(id, version, surface, bundles.get(id).copied());
                 module.activity = providers.get(id).map(|&provider| provider.clone());
                 module

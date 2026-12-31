@@ -230,7 +230,7 @@ async fn a_refresh_retry_kills_the_code() {
 #[tokio::test]
 async fn signing_out_of_hub_ends_the_watch() {
     let home = Home::new().await;
-    let watch = home.watch().await;
+    let watch = home.sign_in().await;
     let hub = home.principal(&home.hub.access).await;
 
     let ended = home.end(&hub, &home.hub.sid).await;
@@ -242,7 +242,7 @@ async fn signing_out_of_hub_ends_the_watch() {
 #[tokio::test]
 async fn switching_households_ends_the_watch() {
     let home = Home::new().await;
-    let watch = home.watch().await;
+    let watch = home.sign_in().await;
     let cabin = home.tv.fx.household("Cabin").await;
     home.tv.fx.member(cabin, home.tv.account, "member").await;
 
@@ -254,7 +254,7 @@ async fn switching_households_ends_the_watch() {
 #[tokio::test]
 async fn ending_the_watch_keeps_hub() {
     let home = Home::new().await;
-    let watch = home.watch().await;
+    let watch = home.sign_in().await;
     let hub = home.principal(&home.hub.access).await;
     let listed = home.api.get(&hub, "/me/sessions").await;
     let items = listed.body["items"].as_array().unwrap();
@@ -274,7 +274,7 @@ async fn ending_the_watch_keeps_hub() {
 #[tokio::test]
 async fn nobody_ends_the_watch_of_another_member() {
     let home = Home::new().await;
-    let watch = home.watch().await;
+    let watch = home.sign_in().await;
     let bob = home.tv.fx.account("bob").await;
     home.tv.fx.member(home.tv.household, bob, "owner").await;
     let bob = home.tv.fx.principal(

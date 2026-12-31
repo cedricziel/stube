@@ -45,10 +45,10 @@ pub const RUN_TIME: Duration = Duration::from_secs(45);
 pub const MAX_PAGES: u32 = 30;
 
 /// How long one file is worked on, apart from finishing the page it is on.
-pub const FILE_TIME: Duration = Duration::from_secs(5 * 60);
+pub const FILE_TIME: Duration = Duration::from_mins(5);
 
 /// How long a run waits for its turn to read a page before it leaves the file to a later run.
-pub const TURN_WAIT: Duration = Duration::from_secs(5 * 60);
+pub const TURN_WAIT: Duration = Duration::from_mins(5);
 
 /// The files one run looks at; [`RUN_TIME`] ends a run long before.
 const RUN_FILES: i64 = 100;

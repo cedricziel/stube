@@ -15,7 +15,7 @@ async fn no_code_reaches_the_log() {
     home.redeem(&used).await;
 
     let log = log.text();
-    assert!(log.contains("a Watch signed in"));
+    assert!(log.contains("Hub signed a client in"));
     for secret in [&used, &unused, &watch.access, &watch.refresh] {
         assert!(!log.contains(secret.as_str()));
     }

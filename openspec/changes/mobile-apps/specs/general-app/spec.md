@@ -572,7 +572,7 @@ Hub SHALL open `<public_url>/app/photos/asset/<global id>` under the rules for a
 - **WHEN** the item is a video
 - **THEN** Photos SHALL play it as it does from the Library
 
-### Requirement: The iOS private-use link opens an app tab or Files link
+### Requirement: The iOS private-use link opens an app tab or a page
 
 On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web URL>`, and nothing else on its private-use scheme, and SHALL open the decoded web URL as a pasted link is opened, so the signed-in server, the active household's manifest and its lookup decide whether it opens. The link SHALL never be fetched or used as a redirect, SHALL stay out of logs and messages, and SHALL share nothing with the claimed HTTPS sign-in callback.
 
@@ -599,8 +599,13 @@ On iOS, General SHALL accept `dev.stube.general:/open?url=<percent-encoded web U
 
 #### Scenario: Link that the server side refuses
 
-- **WHEN** the web URL is for another server, an unsupported module route or another household's object, or the session may not read Files
+- **WHEN** the web URL is for another server, a route no enabled app declares or another household's object, or the session may not read Files
 - **THEN** Hub shows the same refusal "Open a link" shows and Files does not move
+
+#### Scenario: Page another app declares
+
+- **WHEN** the web URL names a page that an enabled app with a tab declares, as `hub-handoff` specifies
+- **THEN** Hub SHALL select that app and show the page
 
 #### Scenario: Same link twice
 

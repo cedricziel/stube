@@ -170,8 +170,7 @@ impl DemoService {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&household)
-            .map(|items| items.values().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|items| items.values().cloned().collect())
     }
 }
 

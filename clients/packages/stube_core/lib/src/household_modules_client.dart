@@ -86,7 +86,7 @@ final RegExp _appId = RegExp(r'^[a-z][a-z0-9-]{0,31}$');
 /// [modules] with the further apps their surfaces name (`apps`) as entries of their own.
 ///
 /// An app is on exactly when its module is and has the module's version, so it needs no more than
-/// its own id and navigation entry. One whose id is not valid or already taken is left out.
+/// its own id, navigation entry and routes. One whose id is not valid or already taken is left out.
 List<ModuleItem> withApps(Iterable<ModuleItem> modules) {
   final all = [...modules];
   final taken = {for (final module in all) module.id};
@@ -103,7 +103,7 @@ List<ModuleItem> withApps(Iterable<ModuleItem> modules) {
           enabled: true,
           id: id,
           protocols: const [],
-          surface: {'nav': app['nav']},
+          surface: {'nav': app['nav'], 'routes': app['routes']},
           version: module.version,
         ),
       );

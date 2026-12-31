@@ -46,11 +46,11 @@ pub const RUN_FILES: i64 = 20;
 pub const RUN_TIME: Duration = Duration::from_secs(30);
 
 /// How long scratch or disk pressure, or a missing sandbox, pauses the job on this server.
-pub const PAUSE: Duration = Duration::from_secs(15 * 60);
+pub const PAUSE: Duration = Duration::from_mins(15);
 
 /// How long a file waits after the storage could not give it, or the machine refused it three
 /// times in a row, before it is read again. Files never tried go first.
-pub const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+pub const RETRY_AFTER: Duration = Duration::from_hours(1);
 
 /// How many pauses in a row on the same content send it to the back of the line.
 const BUSY_LIMIT: u32 = 3;

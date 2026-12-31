@@ -1,4 +1,4 @@
-package stube:core@1.62.0;
+package stube:core@1.63.0;
 
 // Notifications (change notifications-and-outbound, design D13). The calling module is
 // implicit in the host call context: it may send only kinds with its own prefix, which it

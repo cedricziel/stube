@@ -339,7 +339,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "set_display",
         "Hide or show a calendar",
         "Hide a calendar on the person's screens, show it again, or give it a colour that only they see. It works for every calendar in calendar_list_calendars, changes nothing for others and deletes nothing. A connected phone still shows a hidden calendar, and calendar_list_occurrences still lists its events unless shown is true.",
-    )
+    ).title_in("de", "Kalender ein- oder ausblenden")
     .input_schema(json!({"type":"object","properties":{
         "calendar":{"type":"string","description":"The ID of the calendar from calendar_list_calendars"},
         "hidden":{"type":"boolean","description":"True to hide it"},

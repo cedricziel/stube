@@ -1,4 +1,5 @@
-//! A member who is signed in to Hub, and their Watch.
+//! A member who is signed in to Hub, and what Hub signs in: their Watch, or the place in the
+//! Files app and Finder.
 
 #![expect(
     clippy::unwrap_used,
@@ -9,7 +10,8 @@
 use http::{Method, StatusCode, header};
 use serde_json::Value;
 use stube_identity::oauth::clients::{
-    APP_CLIENT_ID as APP, APP_PRIVATE_USE_REDIRECT, GRANT_TOKEN_EXCHANGE, WATCH_CLIENT_ID as WATCH,
+    APP_CLIENT_ID as APP, APP_PRIVATE_USE_REDIRECT, FILES_PROVIDER_CLIENT_ID as FILES,
+    GRANT_TOKEN_EXCHANGE, WATCH_CLIENT_ID as WATCH,
 };
 use stube_identity::tokens::verify::Resource;
 use stube_sdk::{HouseholdId, Principal};
@@ -18,8 +20,10 @@ use super::api::{Api, Response};
 use super::device::{Tv, poll};
 use super::oauth::{TokenAnswer, claims, code_for, exchange, refresh, token_request};
 
-/// The route Hub asks at.
+/// The route Hub asks at for the Watch.
 pub const PATH: &str = "/me/watch-sign-ins";
+/// The route Hub asks at for the Files app and Finder.
+pub const FILES_PATH: &str = "/me/files-provider-sign-ins";
 /// A sign-in of an app.
 #[derive(Debug)]
 pub struct SignedIn {
@@ -40,12 +44,25 @@ pub struct Home {
     pub api: Api,
     /// Hub.
     pub hub: SignedIn,
+    /// The client Hub signs in, and the route it asks at.
+    pub client: (&'static str, &'static str),
 }
 
 impl Home {
     /// A server with the modules the Watch shows.
     pub async fn new() -> Self {
         Self::with_modules(&["tasks", "calendar", "photos", "music"]).await
+    }
+
+    /// A server with files, where Hub signs the Files app and Finder in.
+    pub async fn for_files() -> Self {
+        let mut home = Self::with_modules(&["files", "photos"]).await;
+        home.client = (FILES, FILES_PATH);
+        home.grant_hub(&["core:read", "core:write", "files:read", "files:write"])
+            .await;
+        let answer = refresh(&home.tv.router, APP, &home.hub.refresh).await;
+        home.hub = home.signed_in(&answer).await;
+        home
     }
 
     /// A server with `modules`.
@@ -74,6 +91,7 @@ impl Home {
             },
             tv,
             api,
+            client: (WATCH, PATH),
         };
         home.hub = home.signed_in(&answer).await;
         // The fixture's approval page knows neither module.
@@ -154,7 +172,7 @@ impl Home {
         let bearer = format!("Bearer {access}");
         let headers = [(header::AUTHORIZATION.as_str(), bearer.as_str())];
         self.api
-            .send(caller, Method::POST, PATH, None, &headers)
+            .send(caller, Method::POST, self.client.1, None, &headers)
             .await
     }
 
@@ -163,7 +181,7 @@ impl Home {
         self.ask_as(&self.principal(access).await, access).await
     }
 
-    /// A code for the Watch.
+    /// A code for the client.
     pub async fn code(&self) -> String {
         self.code_of(&self.hub.access).await
     }
@@ -175,13 +193,13 @@ impl Home {
         answer.body["code"].as_str().unwrap().to_owned()
     }
 
-    /// Redeems `code` as the Watch.
+    /// Redeems `code` as the client.
     pub async fn redeem(&self, code: &str) -> TokenAnswer {
-        poll(&self.tv.router, WATCH, code).await
+        poll(&self.tv.router, self.client.0, code).await
     }
 
-    /// A Watch that is signed in.
-    pub async fn watch(&self) -> SignedIn {
+    /// The client, signed in.
+    pub async fn sign_in(&self) -> SignedIn {
         let answer = self.redeem(&self.code().await).await;
         self.signed_in(&answer).await
     }
@@ -211,10 +229,10 @@ impl Home {
             .await
     }
 
-    /// Fails while `watch` can still get in.
-    pub async fn assert_ended(&self, watch: &SignedIn) {
-        assert!(!self.accepted(&watch.access).await);
-        let answer = refresh(&self.tv.router, WATCH, &watch.refresh).await;
+    /// Fails while `held` can still get in.
+    pub async fn assert_ended(&self, held: &SignedIn) {
+        assert!(!self.accepted(&held.access).await);
+        let answer = refresh(&self.tv.router, self.client.0, &held.refresh).await;
         assert_invalid_grant(&answer);
     }
 }

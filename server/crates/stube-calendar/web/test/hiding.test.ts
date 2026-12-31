@@ -196,6 +196,7 @@ async function putInClub(how: "menu" | "form" | "import") {
         different: 0,
         replaced: 0,
         private: 0,
+        private_unclear: false,
         left_out: [],
       });
     if (!init?.method)

@@ -158,7 +158,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Reads one photo or video's metadata as the caller may see it: capture time, camera, \
          location, the caller's own flags and, for callers who may open the file in Files, its \
          path. For a copy in the caller's own home space it says whether anyone else can see it. Share-link callers never get location or Files data.",
-    )
+    ).title_in("de", "Foto oder Video lesen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {

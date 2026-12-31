@@ -809,7 +809,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "move_note",
         "Move note",
         "Moves a note to another folder of its notebook and changes links, also in other notes that you may edit, so that each leads to the same note or file as before. dry_run only says what would change. kept names the notes with a link that may lead elsewhere: tell the person. When too_many_links is true, the move is refused: ask the person whether to move only the note, with change_links false. When links_checked is false, no links were changed: tell the person. To undo, move it back with undo set to the changes of the first answer.",
-    )
+    ).title_in("de", "Notiz verschieben")
     .input_schema(json!({"type":"object","required":["id","parent"],"additionalProperties":false,
         "properties":{"id":{"type":"string","description":"The note's global file ID"},
         "parent":{"type":"string","description":"The global ID of the folder, in the same notebook"},

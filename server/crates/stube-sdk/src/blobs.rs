@@ -447,7 +447,7 @@ pub trait Blobs: Send + Sync {
     /// How long an upload has to finish: `blobs.upload_expiry`. A module that reads an
     /// upload off a connection itself ends it then.
     fn upload_expiry(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(24 * 60 * 60)
+        std::time::Duration::from_hours(24)
     }
 
     /// The storage used and left in `scope`'s household for its principal; `None` where the

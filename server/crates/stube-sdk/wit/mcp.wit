@@ -1,4 +1,4 @@
-package stube:core@1.62.0;
+package stube:core@1.63.0;
 
 // MCP host interface (mcp-host design D3). A module contributes its tools, resources and
 // prompts through the generic contributions import; the host calls back into the
@@ -18,6 +18,9 @@ interface mcp-types {
     transactional-replay: bool,
     action: string,
     title: string,
+    // By primary language tag, such as "de"; read by the consent page only.
+    title-in: list<tuple<string, string>>,
+    may-always-confirm-in: list<tuple<string, string>>,
     description: string,
     input-schema: string,
     output-schema: string,
