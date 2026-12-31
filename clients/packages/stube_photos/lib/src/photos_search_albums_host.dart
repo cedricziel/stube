@@ -25,6 +25,7 @@ class PhotosSearchAlbumsHost {
     required this.onAuthenticationFailure,
     required this.retryDeadline,
     required this.onRetryAfter,
+    this.onSignInAgain,
     this.copies,
     this.filledByBackup,
     this.contributions = const CoreAlbumContributions(),
@@ -46,6 +47,9 @@ class PhotosSearchAlbumsHost {
   /// Ends the account when an opened album finds it signed out. The lists never call it: nobody
   /// asked for them, so a failure there only leaves the albums out of the search.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// See [OwnerAlbumContentsView.onSignInAgain].
+  final Future<void> Function(AccountSession session)? onSignInAgain;
 
   /// The app's retry deadline for this account's album requests.
   final DateTime? Function(AccountSession session) retryDeadline;
@@ -150,6 +154,7 @@ class _SearchAlbumPageState extends State<_SearchAlbumPage> {
             httpClient: host.httpClient,
             isSessionActive: host.isSessionActive,
             onAuthenticationFailure: host.onAuthenticationFailure,
+            onSignInAgain: host.onSignInAgain,
             retryDeadline: host.retryDeadline,
             onRetryAfter: host.onRetryAfter,
             now: host.now,

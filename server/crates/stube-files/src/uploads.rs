@@ -27,7 +27,7 @@ use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
     BlobHash, BlobMeta, ByteRange, ByteStream, ChangeKind, CoreProblem, ETag, FieldError, GlobalId,
     Grant, HouseholdTx, IdError, IfMatch, IfNoneMatch, IfNoneMatchFailed, ModuleCtx, Principal,
-    Problem, PutReceipt, RouteMeta, RouteSpec, TxScope,
+    Problem, PutReceipt, RouteMeta, RouteSpec, TxScope, UPLOAD_SCOPE,
 };
 use uuid::Uuid;
 
@@ -1540,10 +1540,10 @@ async fn create_route(
 pub fn routes() -> Vec<RouteSpec> {
     // Both attach a blob the caller uploaded, so both need the upload scope too.
     let create_meta = RouteMeta::rest(&Method::POST)
-        .with_extra_scope("core:write")
+        .with_extra_scope(UPLOAD_SCOPE)
         .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized);
     let replace_meta = RouteMeta::rest(&Method::PUT)
-        .with_extra_scope("core:write")
+        .with_extra_scope(UPLOAD_SCOPE)
         .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized);
     vec![
         submissions::route(),

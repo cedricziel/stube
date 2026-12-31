@@ -114,7 +114,7 @@ interface BaseContext {
   readonly api: ApiAccess; // fetch(path, init); client<Paths>() (D17)
   readonly theme: ThemeState; // scheme, contrast, reducedMotion, onChange(cb)
   readonly events: EventAccess; // subscribe(collections, cb) -> unsubscribe (D10)
-  readonly objects: ObjectAccess; // open(idOrRef, opts), resolve(ids), optional save(idOrRef) from 1.2.0: the host's save dialog; `{ saved }`, false on cancel
+  readonly objects: ObjectAccess; // open(idOrRef, opts), resolve(ids), optional save(idOrRef) from 1.2.0 and folderArchives from 1.4.0, optional saveText({ name, type: "text/csv", text }) from 1.6.0 for a page-made table; `{ saved }`, false on cancel
   readonly dnd: DragAndDrop; // D13
   readonly background: BackgroundControl; // start(surfaceId, input?), stop(surfaceId), running(surfaceId)
   progress(

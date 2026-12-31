@@ -166,14 +166,14 @@ impl Telemetry {
             .with(
                 tracing_opentelemetry::layer()
                     .with_tracer(tracer)
-                    .with_filter(not_exporter_internals().and(parser_cap(LevelFilter::WARN))),
+                    .with_filter(not_exporter_internals().and(record_caps(LevelFilter::WARN))),
             )
             .with(
                 tracing_subscriber::fmt::layer()
                     .with_ansi(false)
                     .event_format(format)
                     .with_writer(writer)
-                    .with_filter(parser_cap(log_parsers).and(filter)),
+                    .with_filter(record_caps(log_parsers).and(filter)),
             );
         let dispatch = Dispatch::new(subscriber);
         // Set once, right here; the formatter cannot use the thread's default dispatcher
@@ -231,12 +231,20 @@ impl Telemetry {
 /// device models and whole `MakerNote`s, at INFO.
 const EXIF_PARSER: &str = "nom_exif";
 
-/// Everything, with the metadata parser held at `level`.
-fn parser_cap(level: LevelFilter) -> Targets {
+/// Global target cap applied to every record, in log lines and exported spans.
+///
+/// The metadata parser uses `level` (TRACE only when the filter names it). Transport
+/// libraries are held at WARN so their trace and debug connection records, including
+/// `rustls` names bridged in from the `log` facade, never put destination names, paths,
+/// queries or bodies into logs or telemetry, even when `RUST_LOG` names the target.
+fn record_caps(level: LevelFilter) -> Targets {
     Targets::new()
         .with_default(LevelFilter::TRACE)
         .with_target(EXIF_PARSER, level)
+        .with_targets(TRANSPORT_TARGETS.map(|target| (target, LevelFilter::WARN)))
 }
+
+const TRANSPORT_TARGETS: [&str; 5] = ["hyper_util", "hyper", "h2", "reqwest", "rustls"];
 
 /// Spans and events of the export path itself (gRPC, HTTP/2, `OpenTelemetry`'s own
 /// logs) are never traced: exporting them would make every export produce more to

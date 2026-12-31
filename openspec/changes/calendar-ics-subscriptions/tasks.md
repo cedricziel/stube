@@ -21,15 +21,25 @@ notification is part of it.
 
 ## 2. The guarded client
 
-About 480 lines, of which about 200 move. Unblocks group 5. Closes the risk that a module
-reads from the home network.
+Seven sequential pull requests, each independently buildable and tested, about 3,280 changed
+lines including tests, local TLS fixtures and documentation. Unblocks group 5. Closes the
+risk that a module reads from the home network.
 
-- [ ] 2.1 Start with Identity's `ipv4_mapped_and_cgnat_refused`, `own_networks_cover_the_lan` and `configured_networks_are_refused`, moved to a new crate `stube-egress`, where they fail to build. Move the address rules and the checked lookup there and let Identity use them. Identity's other tests pass unchanged.
-- [ ] 2.2 Start with `only_https_on_443_without_user_name`, `encoded_loopback_is_refused`, `name_in_the_home_network_is_refused_before_connect` (private IPv4, the IPv6 /64 of an interface that the process sees, a denied range) and `only_a_checked_address_is_dialled`, whose resolver gives another answer the second time. Add `check` and `send` for GET.
-- [ ] 2.3 Start with `each_redirect_is_checked` (public, private, `http:`, a name that resolves inward), `fourth_redirect_is_refused`, `redirect_to_a_private_address_reaches_nobody`, `redirect_carries_nothing_of_the_first_address`, where a second server records every header and the target, for an absolute and a relative `Location` and one with a fragment, and `answer_names_the_last_server`. Add the loop.
-- [ ] 2.4 Start with `announced_and_unannounced_size_end_at_the_limit`, `slow_answer_ends_in_time_over_all_redirects`, `a_request_only_lowers_limits`, `proxy_variables_are_ignored` and `wrong_certificate_fails`. Add the limits.
-- [ ] 2.5 Start with `no_record_has_path_or_query`, which reads all log lines and spans at the finest level for a good, a redirected and a failed request, `identity_deny_list_counts_too`, `malformed_deny_range_stops_the_start` and `worker_gets_the_client_too`. Add `[http_outbound] deny`, register the service in server and worker, and amend `notifications-and-outbound`.
-- [ ] 2.6 Start with a check in `scripts/tests` that the operator guide names `[http_outbound] deny` where it describes running in a container. Write the note of design decision 1: what a container does not see, how to find the prefix of the home, an example, and what to do when the prefix changes.
+- Address rules and URL validation: about 425 lines.
+- Checked resolver and Identity switch: about 555 lines.
+- Single GET client and local TLS fixtures: about 800 lines.
+- Time and response-size bounds: about 245 lines.
+- Redirects: about 425 lines.
+- Production telemetry privacy: about 275 lines.
+- `[http_outbound] deny`, service registration, operator guide and deploy pass-through:
+  about 560 lines.
+
+- [x] 2.1 Start with Identity's `ipv4_mapped_and_cgnat_refused`, `own_networks_cover_the_lan` and `configured_networks_are_refused`, moved to a new crate `stube-egress`, where they fail to build. Move the address rules and the checked lookup there and let Identity use them. Identity's other tests pass unchanged.
+- [x] 2.2 Start with `only_https_on_443_without_user_name`, `encoded_loopback_is_refused`, `name_in_the_home_network_is_refused_before_connect` (private IPv4, the IPv6 /64 of an interface that the process sees, a denied range) and `only_a_checked_address_is_dialled`, whose resolver gives another answer the second time. Add `check` and `send` for GET. Also cover module-supplied `Accept` values: only printable ASCII up to 1024 bytes; control characters including tabs, C1 controls and values over the documented bounded byte length fail with `Reason::Header` before any lookup (`accept_control_and_overlong_are_refused_before_lookup`, `accept_is_printable_ascii_and_bounded`). Cover mixed public and private DNS answers (`mixed_answers_never_fall_back_to_unchecked`, `mixed_answers_are_rechecked_on_every_hop`): only checked public results are dialled on every hop, never an unchecked answer.
+- [x] 2.3 Start with `each_redirect_is_checked` (public, private, `http:`, a name that resolves inward), `fourth_redirect_is_refused`, `redirect_to_a_private_address_reaches_nobody`, `redirect_carries_nothing_of_the_first_address`, where a second server records every header and the target, for an absolute and a relative `Location` and one with a fragment, and `answer_names_the_last_server`. Add the loop. The answer host comes only from the last hop URL, ignoring any contradictory response header; a complete bounded 4xx/5xx response yields that host, while an aborted, oversized or timed-out transfer yields only an error and no new host.
+- [x] 2.4 Start with `announced_and_unannounced_size_end_at_the_limit`, `slow_answer_ends_in_time_over_all_redirects`, `a_request_only_lowers_limits`, `proxy_variables_are_ignored` and `wrong_certificate_fails`. Add the limits.
+- [x] 2.5 Start with `no_record_has_path_or_query`, which reads all log lines and spans at the finest level for a good, a redirected and a failed request (no path, query, host or body), `identity_deny_list_counts_too`, `malformed_deny_range_stops_the_start` and `worker_gets_the_client_too`. Add `[http_outbound] deny`, register the service in server and worker, and amend `notifications-and-outbound`. Prove the production subscriber caps transport records, including the `rustls` target through the `log` facade bridge and exported spans, in an isolated process (`transport_library_records_are_capped_through_production_subscriber`), while `no_record_has_path_or_query` covers our own records.
+- [x] 2.6 Start with a check in `scripts/tests` that the operator guide names `[http_outbound] deny` where it describes running in a container. Write the note of design decision 1: what a container does not see, how to find the prefix of the home, an example, and what to do when the prefix changes.
 
 ## 3a. Cancelled events
 

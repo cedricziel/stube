@@ -2436,7 +2436,9 @@ void main() {
     final screen = tester.widget<SignedInScreen>(
       find.byType(SignedInScreen, skipOffstage: false),
     );
-    await screen.onAuthenticationFailure!(alex);
+    // The sign-in has really ended: no token of it is kept on the phone.
+    phone.secrets.values.remove(refreshTokenKey(alex.record.accountKey));
+    await real(tester, () => screen.onAuthenticationFailure!(alex));
     expect(restored.signOutCalls, 0);
 
     restored.targetResult.complete(const RestoreResult(sessions: []));

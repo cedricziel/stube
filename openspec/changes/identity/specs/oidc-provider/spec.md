@@ -368,6 +368,12 @@ For `resource=<public_url>/mcp` the consent step SHALL call `needs_consent(accou
 
 Requested scopes SHALL be limited to `openid`, `profile`, `email`, `offline_access`, `core:read`, `core:write`, `core:admin`, `instance:admin` and `<module>:read` / `<module>:write` for enabled modules. `core:admin` (household administration) is granted only to owners and admins of the bound household. `instance:admin` is granted only to instance admins, only for first-party clients and `/api`, only on the instance's origin, never with household scopes. Unknown scopes fail with `invalid_scope`.
 
+#### Scenario: Only uploads
+
+- **WHEN** a client asks for `core:upload` instead of `core:write`
+- **THEN** the grant carries it, and the token may upload content and attach it but not change the household, shares, tokens or sign-ins
+- **AND** the consent page says that the client may upload content to the household
+
 #### Scenario: Member asks for core:admin
 
 - **WHEN** a `member` authorizes with scope `core:admin`
@@ -399,7 +405,7 @@ Where a first-party client skips the scope list, the "Continue as" page SHALL na
 
 ### Requirement: ID tokens and UserInfo
 
-When `openid` is granted the token response SHALL include an ID token (RS256 unless the client chose EdDSA, 10 min, `aud` = client ID) with `iss`, `sub` (account global ID), `auth_time`, `nonce`, `amr`, `sid`, and `name`, `preferred_username`, `email`, `email_verified` per granted scopes. `/oauth/userinfo` returns the same claims for a valid access token.
+When `openid` is granted the token response SHALL include an ID token (RS256 unless the client chose EdDSA, 10 min, `aud` = client ID) with `iss`, `sub` (account global ID), `auth_time`, `nonce`, `amr`, `sid`, and `name`, `preferred_username`, `email`, `email_verified` per granted scopes. `/oauth/userinfo` returns `sub` and the same profile and email claims for a valid access token, and `household_name` for a device with `profile`.
 
 #### Scenario: Nonce echoed
 
@@ -576,7 +582,7 @@ The access token of a retry SHALL expire at least one second after every earlier
 
 ### Requirement: Device request limits
 
-A device request SHALL ask only for `photos:read` and `music:read` at `<public_url>/api`; the scope of a module the instance lacks is left out, and any other scope is `invalid_scope`. Requests are limited to 20 per IP within 15 minutes, and expired ones are deleted. The server SHALL store the device code as a hash and the user code as a keyed hash, and SHALL log neither.
+A device request SHALL ask only for `photos:read` and `music:read` at `<public_url>/api`, and beside one of them for `openid` and `profile`; the scope of a module the instance lacks is left out, and any other scope is `invalid_scope`. Requests are limited to 20 per IP within 15 minutes, and expired ones are deleted. The server SHALL store the device code as a hash and the user code as a keyed hash, and SHALL log neither.
 
 #### Scenario: Device asks for more than it may have
 

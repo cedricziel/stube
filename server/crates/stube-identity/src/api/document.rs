@@ -147,6 +147,7 @@ pub(super) fn components() -> Components {
         ("CreatedRecoveryLink", created_recovery_link()),
         ("DeviceSetupRequest", device_setup_request()),
         ("CreatedDeviceSetup", created_device_setup()),
+        ("CreatedWatchSignIn", created_watch_sign_in()),
         ("IdentityProvider", identity_provider()),
         ("IdentityProviders", identity_providers()),
         ("IdentityProviderRequest", identity_provider_request()),
@@ -573,6 +574,18 @@ fn created_device_setup() -> Schema {
             ("expires_at", inline(text())),
         ],
         &["url", "qr_svg", "expires_at"],
+    )
+}
+
+/// The code the Watch redeems, how many seconds it works, and the address of the server.
+fn created_watch_sign_in() -> Schema {
+    object(
+        &[
+            ("code", inline(text())),
+            ("expires_in", inline(account::integer())),
+            ("server", inline(text())),
+        ],
+        &["code", "expires_in", "server"],
     )
 }
 

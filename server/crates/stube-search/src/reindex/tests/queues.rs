@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use sqlx::{Connection as _, Executor as _};
-use stube_jobs::config::JobsConfig;
+use stube_jobs::config::{JobsConfig, QueueConfig};
 use stube_jobs::runtime::{Role, Runtime};
 use stube_jobs::subscriptions::Subscriptions;
 use stube_sdk::jobs::{EnqueueRequest, JobCtx, Jobs as _};
@@ -12,21 +12,28 @@ use stube_sdk::jobs::{EnqueueRequest, JobCtx, Jobs as _};
 use super::*;
 use crate::index::SEARCH_INDEX_JOB;
 
-/// The title of a document that takes some time to index.
+/// The title of the one document of a rebuild that the test holds back.
+const HELD: &str = "held";
+/// The title of the other documents of a rebuild.
 const REBUILT: &str = "rebuilt";
 /// Documents enough for several turns of a drain.
 const MANY: usize = 4000;
 
 impl Fixture {
-    /// The claim loops of a server, with the places that the queues have by default.
+    /// The claim loops of a server. The queues of search have their places by default.
+    /// The shared queue has two, which a rebuild and one of its drains would fill.
     fn serve(&self) -> Runtime {
         let queues = ["default", super::super::REBUILD_QUEUE, crate::index::QUEUE];
+        let mut config = JobsConfig::default();
+        config
+            .queues
+            .insert("default".to_owned(), QueueConfig::served(2));
         Runtime::start(
             self.db.db().clone(),
             &self.kinds,
             Arc::new(Subscriptions::new()),
             &SharedMetrics::default(),
-            &JobsConfig::default(),
+            &config,
             &Role::Worker {
                 queues: queues.map(str::to_owned).to_vec(),
                 concurrency: None,
@@ -41,15 +48,21 @@ impl Fixture {
         admin.execute(statement).await.unwrap();
     }
 
-    /// Lets a rebuild of `MANY` documents take many seconds.
-    async fn slow_rebuilds(&self) {
+    /// Keeps the document [`HELD`] from being indexed while the returned connection is
+    /// open: the drain that claims it waits, with its batch.
+    async fn hold_one_document(&self) -> sqlx::PgConnection {
         self.admin_sql(
-            "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS \
-               $$ BEGIN PERFORM pg_sleep(0.003); RETURN NEW; END $$; \
-             CREATE TRIGGER slow BEFORE INSERT OR UPDATE ON core.search_documents \
-               FOR EACH ROW WHEN (NEW.title = 'rebuilt') EXECUTE FUNCTION slow();",
+            "CREATE FUNCTION held() RETURNS trigger LANGUAGE plpgsql AS \
+               $$ BEGIN PERFORM pg_advisory_xact_lock_shared(1); RETURN NEW; END $$; \
+             CREATE TRIGGER held BEFORE INSERT OR UPDATE ON core.search_documents \
+               FOR EACH ROW WHEN (NEW.title = 'held') EXECUTE FUNCTION held();",
         )
         .await;
+        let mut hold = sqlx::PgConnection::connect(self.db.admin_url())
+            .await
+            .unwrap();
+        hold.execute("SELECT pg_advisory_lock(1)").await.unwrap();
+        hold
     }
 
     async fn tx_in(&self, household: HouseholdId) -> HouseholdTx {
@@ -72,11 +85,15 @@ impl Fixture {
     /// Queues `count` documents, as a rebuild does.
     async fn queue_many(&self, count: usize) {
         let mut tx = self.household_tx().await;
+        self.queue_many_in(&mut tx, count).await;
+        tx.commit().await.unwrap();
+    }
+
+    async fn queue_many_in(&self, tx: &mut HouseholdTx, count: usize) {
         for _ in 0..count {
             let document = note(Uuid::now_v7(), 1, REBUILT);
-            self.service.submit(&mut tx, document, true).await.unwrap();
+            self.service.submit(tx, document, true).await.unwrap();
         }
-        tx.commit().await.unwrap();
     }
 
     async fn is_indexed(&self, household: HouseholdId, id: Uuid) -> bool {
@@ -125,20 +142,24 @@ impl Fixture {
         count
     }
 
-    /// A rebuild that has read its source and not ended, with many documents still to
-    /// index, and drains that took every place they may have.
-    async fn rebuild_that_goes_on(&self) -> (Uuid, Arc<PageGate>) {
-        self.slow_rebuilds().await;
+    /// A rebuild that has read its source and cannot end: a drain waits with its first
+    /// batch, another one has a place beside it, and many documents are still to index.
+    async fn rebuild_that_goes_on(&self) -> (Uuid, Arc<PageGate>, sqlx::PgConnection) {
+        let hold = self.hold_one_document().await;
         let gate = self.source.pause_first_page();
         let run = self.start().await;
         gate.entered.wait().await;
-        self.queue_many(MANY).await;
-        // Every change starts one more drain while there are places.
-        for _ in 0..4 {
-            self.add_in(self.household, "changed").await;
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-        }
-        (run, gate)
+        // First in the queue, so the first batch has it.
+        let mut tx = self.household_tx().await;
+        let first = note(Uuid::now_v7(), 1, HELD);
+        self.service.submit(&mut tx, first, true).await.unwrap();
+        self.queue_many_in(&mut tx, MANY).await;
+        tx.commit().await.unwrap();
+        self.waits_for_a_lock("advisory").await;
+        // A change starts the next drain, which takes what the first one left.
+        let changed = self.add_in(self.household, "changed").await;
+        self.wait_until_indexed(self.household, changed).await;
+        (run, gate, hold)
     }
 
     /// Lets every drain wait in its first statement.
@@ -148,14 +169,17 @@ impl Fixture {
         tx
     }
 
-    async fn drain_waits(&self) {
-        wait("no drain started", async || {
+    /// Waits until a drain waits for a lock of the kind `event`.
+    async fn waits_for_a_lock(&self, event: &'static str) {
+        wait("no drain waits", async || {
             let mut tx = self.db.db().instance_tx().await.unwrap();
             let waiting: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM pg_stat_activity \
                  WHERE datname = current_database() AND wait_event_type = 'Lock' \
-                   AND query LIKE '%core.search_settings%'",
+                   AND (wait_event = $1 OR $1 = 'any') \
+                   AND query LIKE '%core.search_%'",
             )
+            .bind(event)
             .fetch_one(tx.conn())
             .await
             .unwrap();
@@ -163,6 +187,10 @@ impl Fixture {
             waiting > 0
         })
         .await;
+    }
+
+    async fn drain_waits(&self) {
+        self.waits_for_a_lock("any").await;
     }
 
     async fn failed_drains(&self) -> i64 {
@@ -192,7 +220,7 @@ async fn wait(what: &str, done: impl AsyncFn() -> bool) {
 async fn new_documents_and_other_jobs_do_not_wait_for_a_rebuild() {
     let fixture = Fixture::new().await;
     let server = fixture.serve();
-    let (run, gate) = fixture.rebuild_that_goes_on().await;
+    let (run, gate, hold) = fixture.rebuild_that_goes_on().await;
 
     let added = fixture.add_in(fixture.household, "just added").await;
     let mut tx = fixture.household_tx().await;
@@ -208,6 +236,7 @@ async fn new_documents_and_other_jobs_do_not_wait_for_a_rebuild() {
     assert_eq!(fixture.run_state(run).await, "running");
     assert!(fixture.pending().await > 0, "the rebuild was already over");
     gate.release.wait().await;
+    hold.close().await.unwrap();
     drop(server);
 }
 
@@ -220,7 +249,7 @@ async fn another_household_does_not_wait_for_a_rebuild() {
         .unwrap()
         .id;
     let server = fixture.serve();
-    let (run, gate) = fixture.rebuild_that_goes_on().await;
+    let (run, gate, hold) = fixture.rebuild_that_goes_on().await;
 
     let added = fixture.add_in(other, "just added").await;
     fixture.wait_until_indexed(other, added).await;
@@ -228,6 +257,7 @@ async fn another_household_does_not_wait_for_a_rebuild() {
     assert_eq!(fixture.run_state(run).await, "running");
     assert!(fixture.pending().await > 0, "the rebuild was already over");
     gate.release.wait().await;
+    hold.close().await.unwrap();
     drop(server);
 }
 

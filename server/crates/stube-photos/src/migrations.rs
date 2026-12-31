@@ -140,6 +140,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "face-grouping",
         sql: include_str!("../migrations/0027_face_grouping.sql"),
     },
+    Migration {
+        version: 28,
+        name: "face-seeding",
+        sql: include_str!("../migrations/0028_face_seeding.sql"),
+    },
 ];
 
 #[cfg(test)]
