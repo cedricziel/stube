@@ -19,9 +19,10 @@ mod people;
 #[path = "common/phone.rs"]
 mod phone;
 
-use household::enabled;
+use household::{enable, enabled};
 use parity::{Fixture, Reply};
 use people::{Person, count, publish, reaches, set_role};
+use phone::Phone;
 use serde_json::{Value, json};
 use stube_sdk::AccountId;
 use uuid::Uuid;
@@ -32,6 +33,20 @@ const INVALID: &str = "urn:stube:problem:validation";
 const FORBIDDEN: &str = "urn:stube:problem:forbidden";
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const FULL: &str = "urn:stube:problem:insufficient-storage";
+
+/// A fixture with room for the many assistant calls that every write path needs.
+async fn enabled_for_writes() -> Fixture {
+    let f = Fixture::with_modules_and_env(
+        vec![Box::new(stube_calendar::Calendar::default())],
+        &[
+            ("STUBE_MCP__RATE_LIMIT__TOOL_CALL_BURST", "1000"),
+            ("STUBE_MCP__RATE_LIMIT__TOOL_CALLS_PER_MINUTE", "1000"),
+        ],
+    )
+    .await;
+    enable(&f, f.home).await;
+    f
+}
 
 fn last(id: &str) -> &str {
     id.rsplit(':').next().unwrap()
@@ -1104,6 +1119,286 @@ fn check_tool(reply: &Reply, status: u16, problem: &str, label: &str) {
         "{label}: {}",
         reply.text
     );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test names the target and the expected refusal once"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every write path is tried in one place"
+)]
+fn attempt_writes(
+    f: &Fixture,
+    who: &Person,
+    sub_id: &str,
+    sub_uuid: Uuid,
+    event_id: Uuid,
+    tag: Uuid,
+    status: u16,
+    problem: &str,
+) {
+    let tag_header = format!("\"{tag}\"");
+    let event_global = format!("stube:calendar:event:{event_id}");
+    let fresh = Uuid::now_v7();
+    let local = |path: &str| format!("/api/calendar/v1{path}");
+    let private = who
+        .listed(f)
+        .into_iter()
+        .find(|item| item["kind"] == "private")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (own_id, own_tag) = who.create(f, &private, "Own event");
+    // REST routes that write events.
+    let reply = who.rest(f, "POST", "/events", "", &people::event(sub_id, "Another"));
+    check_rest(&reply, status, problem, "POST /events");
+    let body = json!({"calendar": sub_id, "ical": PICKUP});
+    let reply = who.rest(f, "PUT", &format!("/events/{fresh}"), "", &body);
+    check_rest(&reply, status, problem, "PUT /events");
+    let reply = who.rest(
+        f,
+        "PATCH",
+        &format!("/events/{event_id}"),
+        &tag_header,
+        &json!({"title": "Changed"}),
+    );
+    check_rest(&reply, status, problem, "PATCH /events");
+    let reply = who.rest(
+        f,
+        "DELETE",
+        &format!("/events/{event_id}"),
+        &tag_header,
+        &Value::Null,
+    );
+    check_rest(&reply, status, problem, "DELETE /events");
+    let reply = who.rest(
+        f,
+        "POST",
+        &format!("/events/{event_id}/move"),
+        &tag_header,
+        &json!({"calendar": private}),
+    );
+    check_rest(&reply, status, problem, "POST /events/move out");
+    let reply = who.rest(
+        f,
+        "POST",
+        &format!("/events/{own_id}/move"),
+        &own_tag,
+        &json!({"calendar": sub_id}),
+    );
+    check_rest(&reply, status, problem, "POST /events/move in");
+    let day = "2027-03-23";
+    let reply = who.rest(
+        f,
+        "PATCH",
+        &format!("/events/{event_id}?recurrence_id={day}"),
+        &tag_header,
+        &json!({"title": "One day"}),
+    );
+    check_rest(&reply, status, problem, "PATCH single day");
+    let reply = who.rest(
+        f,
+        "DELETE",
+        &format!("/events/{event_id}?recurrence_id={day}"),
+        &tag_header,
+        &Value::Null,
+    );
+    check_rest(&reply, status, problem, "DELETE single day");
+    let reply = who.rest(
+        f,
+        "PATCH",
+        &format!("/events/{event_id}"),
+        &tag_header,
+        &json!({"reminders": [{"minutes_before_start": 10}]}),
+    );
+    check_rest(&reply, status, problem, "PATCH reminder");
+    let file = [("Content-Type", "text/calendar".to_owned())];
+    let import = local(&format!("/calendars/{sub_uuid}/import?dry_run=false"));
+    let reply = f.rest_with_headers(&who.callers.0, "POST", &import, &file, Some(PICKUP));
+    check_rest(&reply, status, problem, "POST import");
+
+    // MCP tools that write events.
+    let reply = who.tool(f, "create_event", &people::event(sub_id, "Another"));
+    check_tool(&reply, status, problem, "create_event");
+    let reply = who.tool(
+        f,
+        "put_event",
+        &json!({"id": format!("stube:calendar:event:{fresh}"), "calendar": sub_id, "ical": PICKUP}),
+    );
+    check_tool(&reply, status, problem, "put_event");
+    let reply = who.tool(
+        f,
+        "update_event",
+        &json!({"id": event_global, "if_match": tag_header, "title": "Changed"}),
+    );
+    check_tool(&reply, status, problem, "update_event");
+    let reply = who.tool(
+        f,
+        "delete_event",
+        &json!({"id": event_global, "if_match": tag_header}),
+    );
+    check_tool(&reply, status, problem, "delete_event");
+    let reply = who.confirmed(
+        f,
+        "move_event",
+        &json!({"id": event_global, "if_match": tag_header, "calendar": private}),
+    );
+    check_tool(&reply, status, problem, "move_event out");
+    let reply = who.confirmed(
+        f,
+        "move_event",
+        &json!({
+            "id": format!("stube:calendar:event:{own_id}"),
+            "if_match": own_tag,
+            "calendar": sub_id,
+        }),
+    );
+    check_tool(&reply, status, problem, "move_event in");
+    let reply = who.tool(
+        f,
+        "update_event",
+        &json!({"id": event_global, "if_match": tag_header, "recurrence_id": day, "title": "One day"}),
+    );
+    check_tool(&reply, status, problem, "update_event single day");
+    let reply = who.tool(
+        f,
+        "delete_event",
+        &json!({"id": event_global, "if_match": tag_header, "recurrence_id": day}),
+    );
+    check_tool(&reply, status, problem, "delete_event single day");
+    let reply = who.confirmed(
+        f,
+        "update_event",
+        &json!({"id": event_global, "if_match": tag_header, "reminders": [{"minutes_before_start": 10}]}),
+    );
+    check_tool(&reply, status, problem, "update_event reminder");
+    let reply = who.confirmed(
+        f,
+        "import_events",
+        &json!({"calendar": sub_id, "ical": PICKUP, "dry_run": false}),
+    );
+    check_tool(&reply, status, problem, "import_events");
+
+    // CalDAV writes at the subscription's address.
+    let put_path = format!("/dav/calendar/{sub_uuid}/new.ics");
+    let put_headers = [("Content-Type", "text/calendar"), ("If-None-Match", "*")];
+    let reply = who.phone.send("PUT", &put_path, &put_headers, PICKUP);
+    let del_path = format!("/dav/calendar/{sub_uuid}/seeded.ics");
+    let del_headers = [("If-Match", tag_header.as_str())];
+    let gone = who.phone.send("DELETE", &del_path, &del_headers, "");
+    for (label, reply) in [("CalDAV PUT", &reply), ("CalDAV DELETE", &gone)] {
+        assert_eq!(reply.status, status, "{label}: {}", reply.text);
+        if status == 403 {
+            assert!(
+                reply.text.contains("<D:need-privileges>"),
+                "{label}: {}",
+                reply.text
+            );
+            assert!(
+                reply.text.contains("<D:write-content/>")
+                    || reply.text.contains("<D:bind/>")
+                    || reply.text.contains("<D:unbind/>"),
+                "{label}: {}",
+                reply.text
+            );
+        }
+    }
+}
+
+async fn other_household_member(f: &Fixture) -> Person {
+    f.join_other().await;
+    enable(f, f.other).await;
+    f.approve_client_in(f.account, parity::CLIENT, f.other)
+        .await;
+    let scopes = "core:read calendar:read calendar:write";
+    Person {
+        account: f.account,
+        callers: (
+            f.token("user", scopes, "/api", f.other),
+            f.token("agent", scopes, "/mcp", f.other),
+        ),
+        phone: Phone::scoped_in(f, f.other, f.account, &["calendar:read", "calendar:write"]).await,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_write_reaches_a_subscription() {
+    use stube_sdk::db::sqlx;
+    let f = enabled_for_writes().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carl = Person::new(&f, f.new_member().await).await;
+    let other = other_household_member(&f).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": sub_id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "editor",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let (event_id, tag) = seed_event(&f, sub_uuid).await;
+
+    // The owner and the person who "can change" see the subscription, but read only.
+    for (who, label) in [(&anna, "owner"), (&ben, "editor")] {
+        let listed = who.listed(&f);
+        let item = listed.iter().find(|item| item["id"] == sub_id).unwrap();
+        assert_eq!(item["can_change"], false, "{label}: {item}");
+        attempt_writes(&f, who, &sub_id, sub_uuid, event_id, tag, 403, FORBIDDEN);
+    }
+    for who in [&carl, &other] {
+        attempt_writes(&f, who, &sub_id, sub_uuid, event_id, tag, 404, NOT_FOUND);
+    }
+
+    // A token that can write and cannot read finds no subscription at all.
+    let write_only = f.token_for(anna.account, "user", "core:read calendar:write", "/api");
+    let answer = f.rest_with_headers(
+        &write_only,
+        "POST",
+        "/api/calendar/v1/events",
+        &[("Content-Type", "application/json".to_owned())],
+        Some(&people::event(&sub_id, "Another").to_string()),
+    );
+    assert_eq!(answer.status, 404, "{}", answer.text);
+    assert!(
+        !anna
+            .listed(&f)
+            .iter()
+            .any(|item| item["id"] == sub_id && item["can_change"] == true)
+    );
+
+    // Nothing moved, changed or was added.
+    let pool = f.admin_pool().await;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id,payload FROM m_calendar.events
+         WHERE household_id=$1 AND calendar_id=$2 ORDER BY id",
+    )
+    .bind(f.home)
+    .bind(sub_uuid)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, event_id);
+    let read = anna.text(&f, &event_id.to_string());
+    assert_eq!(read.status, 200, "{}", read.text);
+    assert_eq!(read.body["event"]["title"], "Seeded");
+    f.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
