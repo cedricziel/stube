@@ -66,6 +66,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     required this.retryDeadline,
     required this.onRetryAfter,
     required this.onBack,
+    this.onSignInAgain,
     this.onSeen,
     this.opened,
     this.onEdit,
@@ -99,6 +100,10 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Ends the expired account through its account-scoped sign-out path.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Asks the person to sign in again after something they opened was refused, or signs them
+  /// out if the sign-in has ended. Without it, [onAuthenticationFailure] is told instead.
+  final Future<void> Function(AccountSession session)? onSignInAgain;
 
   /// AppRoot-owned retry deadline for this canonical server/account.
   final DateTime? Function(AccountSession session) retryDeadline;
@@ -188,6 +193,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   bool _hasLoadedContents = false;
   bool _showDescription = false;
   bool _accessLost = false;
+
+  /// Whether something in this album was refused until the person signs in again.
+  bool _signInNeeded = false;
   bool _sharing = false;
 
   /// Whether the person is asked to leave the shared album.
@@ -581,6 +589,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _hasLoadedContents = true;
         _error = null;
         _accessLost = false;
+        _signInNeeded = false;
         _loading = false;
         _loadingMore = false;
         _nextCursor = page.nextCursor;
@@ -824,6 +833,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         httpClient: widget.httpClient,
         isCurrent: current,
         onAuthenticationFailure: widget.onAuthenticationFailure,
+        onSignInAgain: widget.onSignInAgain,
         retryDeadline: () => widget.retryDeadline(session),
         onRetryAfter: (deadline) {
           widget.onRetryAfter(session, deadline);
@@ -1199,8 +1209,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ownershipChanges: _viewerOwnership,
       createClient: _viewerClient,
       onAssetDenied: () => _quarantineAsset(asset),
-      onReauthenticationRequired: () =>
-          unawaited(widget.onAuthenticationFailure(session)),
+      onReauthenticationRequired: () => _refused(session),
       retryDeadline: () => widget.retryDeadline(session),
       onRetryAfter: (deadline) {
         widget.onRetryAfter(session, deadline);
@@ -1226,6 +1235,16 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       onMove: _moveViewer,
       now: () => _now,
     );
+  }
+
+  void _refused(AccountSession session) {
+    final signIn = widget.onSignInAgain;
+    if (signIn == null) {
+      unawaited(widget.onAuthenticationFailure(session));
+      return;
+    }
+    if (mounted) setState(() => _signInNeeded = true);
+    unawaited(signIn(session));
   }
 
   /// A client for the pages over the album, which end the session themselves.
@@ -1260,8 +1279,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         session: session,
         isCurrent: current,
         createClient: _viewerClient,
-        onReauthenticationRequired: () =>
-            unawaited(widget.onAuthenticationFailure(session)),
+        onReauthenticationRequired: () => _refused(session),
         onDenied: () => _quarantineAsset(asset),
         attribution: _attribution(asset.id),
         copies: widget.copies,
@@ -1990,6 +2008,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   List<Widget> _pageStatus() => [
     if (_loadingMore)
       StubeLoading(label: _says.loadingMore)
+    else if (widget.onSignInAgain != null &&
+        (_error?.status == 401 || _error == null && _signInNeeded))
+      _signInQuestion()
     else if (_error case final error?)
       StubeProblemView(
         problem: error,
@@ -2001,6 +2022,26 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         now: widget.now ?? DateTime.now,
       ),
   ];
+
+  Widget _signInQuestion() {
+    final says = AlbumWords.of(context);
+    return Padding(
+      padding: AlbumPage.inset(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: StubeMessageBlock.info(message: says.signInToView),
+          ),
+          FilledButton(
+            onPressed: () => unawaited(widget.onSignInAgain!(widget.session)),
+            child: Text(says.signInAgain),
+          ),
+        ],
+      ),
+    );
+  }
 
   List<Widget> _moreButton() => [
     if (_nextCursor != null &&

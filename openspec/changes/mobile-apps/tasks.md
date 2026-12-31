@@ -753,3 +753,9 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 - [x] 76.2 Hub on an iPhone reports its text size when a web page opens and when it changes. Every web page in Hub is looked at once at the largest setting. Failing tests `files_follows_the_text_size_of_an_iphone` in `clients/apps/general/test/files_tab_test.dart` and `the_initials_stay_inside_their_circle` in `server/crates/stube-contacts/web/test/phone.test.ts`.
 - [ ] 76.3 Android: find out what its web view does with the phone's text size, then let the pages follow it there too. Until then nothing changes on Android.
 - [x] 76.4 Calendar and the checkboxes hold large text: today's number is inside its circle, the hours are beside their line, a time goes below its date when both do not fit, and a box is beside the first line of its label. Failing tests in `server/crates/stube-calendar/web/test/large-text.test.ts`, and `the_box_is_beside_the_first_line_of_its_label` in `web/packages/ui/test/browser/checkbox.test.ts`.
+
+## 77. Photos app: only an ended sign-in signs people out (scope `app-photos`)
+
+- [x] 77.1 A refusal of a fresh token keeps the person signed in; refused photos, videos, the add-photos page and albums lead to the sign-in; an ended sign-in still signs out. Failing tests `a refused photo asks to sign in, and cancel stays on the album`, `a refused album says so and offers the sign-in` and `a refusal after a fresh sign-in is said again, without a loop` in `clients/apps/photos/test/app_root_refused_sign_in_test.dart`.
+- [ ] 77.2 The Library, albums and viewers show their load error with "Try again" and keep what they already show.
+- [ ] 77.3 Hub keeps the person signed in the same way.
