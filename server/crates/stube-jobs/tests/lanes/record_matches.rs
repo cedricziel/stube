@@ -719,3 +719,81 @@ async fn consumed_match_keeps_its_original_approval() {
         "retry reused the delivery's mint identity"
     );
 }
+
+#[tokio::test]
+async fn uncommitted_rebind_blocks_delivery_before_its_receipts() {
+    let _guard = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let home = fx.household("Home").await;
+    let (columns, row) = (
+        (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7()),
+        Uuid::now_v7(),
+    );
+    seed_records(&fx, home, "tables", columns, row).await;
+    let probe = Probe(Arc::default(), false);
+    let mut subs = Subscriptions::new();
+    let subscriber =
+        EventSubscriber::new(PANTRY, [UPDATED], Arc::new(probe.clone())).record_matches();
+    subs.register("workflows", subscriber).unwrap();
+    register(&fx, &subs).await;
+    let data = json!({
+        "collection_id": format!("stube:tables:collection:{}", columns.0),
+        "revision": 2,
+        "changed_field_ids": [columns.1],
+    });
+    let subject = GlobalId::from_parts("tables", "record", row).unwrap();
+    let event = NewEvent::new(UPDATED, subject, data.to_string()).subject_version(2);
+    let mut tx = fx.tx("core", home).await;
+    let event = ModuleEvents::records()
+        .publish(&mut tx, event)
+        .await
+        .unwrap()
+        .uuid();
+    tx.commit().await.unwrap();
+    let binding = Uuid::now_v7();
+    let crossings = vec![(event, 1, 2)];
+    let seed = (binding, 1, Some(PANTRY), "tables", row, crossings);
+    seed_binding(&fx, home, columns, &seed).await;
+    sequence_all(&fx).await;
+    route_all(&fx, &subs).await;
+
+    let mut rebind = fx.tx("core", home).await;
+    sqlx::query("UPDATE core.record_comparisons SET generation = 2 WHERE binding_id = $1")
+        .bind(binding)
+        .execute(rebind.conn())
+        .await
+        .unwrap();
+    let release = async {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                 WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(rebind.conn())
+            .await
+            .unwrap()
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("delivery did not wait for the binding");
+        // A source deletion clears the receipts next, so the delivery must not hold them.
+        sqlx::query("SELECT 1 FROM core.record_crossings WHERE binding_id = $1 FOR UPDATE NOWAIT")
+            .bind(binding)
+            .execute(rebind.conn())
+            .await
+            .unwrap();
+        rebind.commit().await.unwrap();
+    };
+    let info = subs.get(PANTRY).unwrap();
+    let (delivered, ()) = tokio::join!(deliver(&fx, info, PANTRY), release);
+    assert_eq!(delivered, Delivered::Advanced);
+    let observed = probe.0.lock().unwrap().clone();
+    assert_eq!(observed.len(), 1);
+    assert!(
+        observed[0].3.is_empty(),
+        "delivered a superseded generation"
+    );
+    assert_eq!(receipts(&fx, home).await, [(binding, event)]);
+}
