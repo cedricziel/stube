@@ -143,6 +143,11 @@ Notes, and the page of a Markdown file in Files, SHALL save a changed note by it
 - **WHEN** a member takes back everything they typed before it was saved
 - **THEN** no version is made
 
+#### Scenario: Taken back while a save is on its way
+
+- **WHEN** a member takes back a change while its save is on its way
+- **THEN** the note ends with the text taken back, changes others made stay, no separate note is made for it, and the saves already made stay as versions; if the undo is refused, Notes names the reason once and shows the file as it is
+
 #### Scenario: No connection
 
 - **WHEN** a save gets no answer
@@ -151,7 +156,7 @@ Notes, and the page of a Markdown file in Files, SHALL save a changed note by it
 #### Scenario: Refused while writing
 
 - **WHEN** a save answers `403` `urn:stube:problem:forbidden` or `404` `urn:stube:problem:not-found`
-- **THEN** Notes names the reason once, keeps the text, and tries again only when the person asks or leaves
+- **THEN** Notes names the reason once, keeps the text, and tries again only when the person asks or leaves, except a refused undo, see above
 
 #### Scenario: No space while writing
 

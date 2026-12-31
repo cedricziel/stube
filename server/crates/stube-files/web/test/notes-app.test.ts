@@ -218,6 +218,69 @@ describe("Notes", () => {
     expect(names()).toContain("Attic");
   });
 
+  it("a_remote_change_after_an_own_save_shows_when_own_time_never_changes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = filled();
+    const ownTime = "2026-12-02T10:00:01Z";
+    const { api } = server;
+    const fetch = api.fetch.bind(api);
+    let reads = 0;
+    server.api = {
+      ...api,
+      fetch: async (path, init = {}) => {
+        const method = (init.method ?? "GET").toUpperCase();
+        const url = new URL(path, "http://stube.test");
+        if (method === "GET" && url.pathname.endsWith("/content")) reads += 1;
+        const response = await fetch(path, init);
+        if (server.files.get(GARDEN)?.version !== 2) return response;
+        if (method === "PUT" && url.pathname.endsWith("/content")) {
+          const data = (await response.clone().json()) as Record<string, unknown>;
+          return Response.json(
+            { ...data, modified_at: ownTime },
+            { status: response.status, headers: response.headers },
+          );
+        }
+        if (method === "GET" && url.pathname.endsWith("/notes")) {
+          const data = (await response.clone().json()) as {
+            items: { id: string; [key: string]: unknown }[];
+          };
+          return Response.json(
+            {
+              ...data,
+              items: data.items.map((item) =>
+                item.id === GARDEN ? { ...item, modified_at: ownTime } : item,
+              ),
+            },
+            { status: response.status, headers: response.headers },
+          );
+        }
+        return response;
+      },
+    };
+    const { ui } = open(server, notePath(GARDEN));
+    const area = await ui.findByRole("textbox", { name: "Text of Garden" });
+    await waitFor(() => {
+      expect(textOf(area)).toBe("Beans in May");
+    });
+    expect(reads).toBe(1);
+    write(area, "Beans in June");
+    saveNow(area);
+    await waitFor(() => {
+      expect(server.files.get(GARDEN)?.text).toBe("Beans in June");
+    });
+    expect(await ui.findByText("Saved")).toBeTruthy();
+    expect(reads).toBe(1);
+    const file = server.files.get(GARDEN);
+    if (!file) throw new Error("no note");
+    file.text = "Beans in July";
+    file.version = 3;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await waitFor(() => {
+      expect(textOf(area)).toBe("Beans in July");
+    });
+    expect(reads).toBe(2);
+  });
+
   it("a_hidden_page_asks_nothing_until_it_is_seen_again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const server = filled();

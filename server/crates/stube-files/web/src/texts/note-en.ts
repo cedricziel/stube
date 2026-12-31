@@ -87,6 +87,8 @@ export const note = {
   save: {
     refused: (why: string) =>
       `${why} Nothing was saved. Your text is still here.`,
+    undoConflict: "Someone else changed this note, so their text stays.",
+    undoRefused: (why: string) => `Your undo was not saved. ${why}`,
     reopen: (failure: string) => `${failure} New note opens it again.`,
     changedNoPlace: (title: string) =>
       `Someone else changed ${title} meanwhile, and you can't add notes to this folder. Your text is still here.`,

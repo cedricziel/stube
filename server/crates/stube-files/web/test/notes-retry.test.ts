@@ -283,6 +283,23 @@ describe("Continuing after a lost reply", () => {
     expectShopping(server, "Shopping\nMilk and eggs", 2);
   });
 
+  it("a_saved_new_note_joins_their_other_line_after_more_typing", async () => {
+    const server = filled();
+    const desk = newDesk(server);
+    const old = "Shopping\n\nMilk\n\nBread";
+    const first = await desk.save("n", note(old));
+    const base = first.written?.base;
+    expect(base).toBeDefined();
+    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    if (!file) throw new Error("no Shopping.md");
+    file.text = old.replace("Bread", "Bread THEIRS");
+    file.version = 2;
+    const mine = old.replace("Milk", "Milk and ten eggs");
+    const saved = await desk.save("n", { ...note(mine), base });
+    expect(saved.written?.base?.text).toBe(mine.replace("Bread", "Bread THEIRS"));
+    expectShopping(server, mine.replace("Bread", "Bread THEIRS"), 3);
+  });
+
   it("joins_a_new_note_that_somebody_else_changed", async () => {
     const server = filled();
     loseNewNote(server);
@@ -1519,4 +1536,38 @@ describe("Releasing a taken-back draft", () => {
     expect(later.written?.copy).toBe(saved.written?.copy);
     expectShopping(server, SHOP_MINE, 2);
   });
+});
+
+describe("Unsettled plain saves", () => {
+  it("unsettled_reports_running_and_settled_text", async () => {
+    const server = fresh();
+    let release = (): void => undefined;
+    let reached = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let held = false;
+    intercept(server, async (method, path, _init, go) => {
+      if (isPut(method, path) && !held) {
+        held = true;
+        reached();
+        await gate;
+      }
+      return go();
+    });
+    const desk = newDesk(server);
+    expect(desk.unsettled(GARDEN, MAY)).toBe(false);
+    const saving = desk.save(GARDEN, draft(JUNE));
+    await started;
+    expect(desk.unsettled(GARDEN, JUNE)).toBe(false);
+    expect(desk.unsettled(GARDEN, MAY)).toBe(true);
+    release();
+    await saving;
+    expect(desk.unsettled(GARDEN, MAY)).toBe(false);
+    expect(desk.unsettled(GARDEN, JUNE)).toBe(false);
+  });
+
 });
