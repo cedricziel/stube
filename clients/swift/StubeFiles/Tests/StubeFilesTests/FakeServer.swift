@@ -1,4 +1,5 @@
 import Foundation
+
 @testable import StubeAPI
 
 #if canImport(FoundationNetworking)
@@ -15,6 +16,23 @@ final class FakeServer: @unchecked Sendable {
         var origin = "managed"
         var version = 1
         var content = 7
+        var blob: String?
+    }
+
+    struct Reply {
+        var status: Int
+        var body: Any?
+        var headers: [String: String] = [:]
+    }
+
+    /// What goes wrong once, with the first request it applies to.
+    struct Fault {
+        /// Such as `PATCH uploads/`.
+        var request: String
+        /// How many of these requests pass before.
+        var after = 0
+        /// Whether the server still does what was asked.
+        var arrives: Bool
     }
 
     struct Changes {
@@ -37,8 +55,13 @@ final class FakeServer: @unchecked Sendable {
 
     private let lock = NSLock()
     private let host = "\(UUID().uuidString.lowercased()).invalid"
-    private var spaces: [Space] = []
-    private var nodes: [Node] = []
+    var spaces: [Space] = []
+    var nodes: [Node] = []
+    var uploads: [Upload] = []
+    var expired: Set<String> = []
+    /// What each `Idempotency-Key` was answered with.
+    var replies: [String: (request: Data, reply: Reply)] = [:]
+    private var faults: [Fault] = []
     private var seen: [String] = []
     private var race: ((inout [Node]) -> Void)?
     private var tokens: Set<String> = ["secret"]
@@ -76,6 +99,33 @@ final class FakeServer: @unchecked Sendable {
         config.protocolClasses = [Router.self]
         return try StubeClient(origin: "https://\(host)", token: token, session: URLSession(configuration: config))
     }
+
+    func fail(_ fault: Fault) { lock.withLock { faults.append(fault) } }
+
+    /// Nil when the connection drops.
+    fileprivate func reply(to request: URLRequest) -> Reply? {
+        let path = request.url!.path.split(separator: "/").drop { $0 != "uploads" && $0 != "v1" }
+        let name = "\(request.httpMethod!) \((path.first == "v1" ? path.dropFirst() : path).joined(separator: "/"))"
+        let fault: Fault? = lock.withLock {
+            guard let index = faults.firstIndex(where: { name.hasPrefix($0.request) }) else { return nil }
+            faults[index].after -= 1
+            return faults[index].after < 0 ? faults.remove(at: index) : nil
+        }
+        if fault?.arrives == false { return nil }
+        let reply =
+            lock.withLock { change(request, name: name) }
+            ?? { () -> Reply in
+                let (status, body) = answer(request)
+                return Reply(status: status, body: body)
+            }()
+        return fault == nil ? reply : nil
+    }
+
+    func allows(_ request: URLRequest) -> Bool {
+        tokens.contains(String(request.value(forHTTPHeaderField: "Authorization")?.dropFirst("Bearer ".count) ?? ""))
+    }
+
+    func note(_ request: String) { seen.append(request) }
 
     fileprivate func answer(_ request: URLRequest) -> (Int, Any) {
         lock.withLock {
@@ -149,18 +199,18 @@ final class FakeServer: @unchecked Sendable {
         ]
     }
 
-    private func json(_ node: Node) -> [String: Any] {
+    func json(_ node: Node) -> [String: Any] {
         let isFile = node.id.contains(":file:")
         return [
             "id": node.id, "kind": isFile ? "file" : "folder", "space": node.space, "parent": node.parent ?? NSNull(),
             "name": node.name, "size": isFile ? 5 : NSNull(), "media_type": NSNull(),
             "created_at": "2026-01-02T03:04:05Z", "modified_at": "2026-01-02T03:04:05.678901Z",
             "modified_by": NSNull(), "version": node.version, "content_version": node.content, "origin": node.origin,
-            "blake3": NSNull(), "available": true,
+            "blake3": node.blob ?? NSNull(), "available": true,
         ]
     }
 
-    private func problem(_ status: Int, _ type: String) -> (Int, Any) {
+    func problem(_ status: Int, _ type: String) -> (Int, Any) {
         (status, ["type": "urn:stube:problem:\(type)", "title": type, "status": status])
     }
 }
@@ -169,7 +219,7 @@ func folder(_ name: String) -> String { "stube:files:folder:\(name)" }
 func file(_ name: String) -> String { "stube:files:file:\(name)" }
 
 /// Apple's Foundation hands a protocol the body as a stream.
-private func body(of request: URLRequest) -> Data {
+func body(of request: URLRequest) -> Data {
     if let body = request.httpBody { return body }
     guard let stream = request.httpBodyStream else { return Data() }
     stream.open()
@@ -192,10 +242,16 @@ private final class Router: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let url = request.url!
         let server = Self.lock.withLock { Self.servers[url.host!] }
-        let (status, body) = server?.answer(request) ?? (500, [String: String]())
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        guard let reply = server?.reply(to: request) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
+        let response = HTTPURLResponse(
+            url: url, statusCode: reply.status, httpVersion: nil, headerFields: reply.headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))
+        if let body = reply.body {
+            client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))
+        }
         client?.urlProtocolDidFinishLoading(self)
     }
 }
