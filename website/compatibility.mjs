@@ -57,7 +57,7 @@ Check your app or explore the [roadmap](roadmap.md).
 
 **U** means unverified. **Fixture** marks a request replay in a server test. **—** means outside this workflow. DAV delta sync uses RFC 6578.
 
-> **rclone warning:** With rclone 1.60.1 generic WebDAV, plain \`rclone copy\` can report success and skip edits if file size stays the same. \`--ignore-times\` transfers every file again, including unchanged files. Do not recommend as backup.
+> **rclone warning:** With rclone 1.60.1 in generic WebDAV mode, plain \`rclone copy\` can report success and skip edits if file size stays the same. \`--ignore-times\` transfers every file again, including unchanged files. Do not rely on this command for backups.
 
 ${table(["App", "Workflow", "Discover", "Sign in", "Read", "Write", "Delta sync", "Conflicts", "Revoke", "Evidence"], clients.map(client))}
 
