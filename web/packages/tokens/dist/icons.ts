@@ -50,6 +50,7 @@ export const ICON_NAMES = [
   "settings",
   "share",
   "trash",
+  "undo",
   "upload",
   "user",
   "video",

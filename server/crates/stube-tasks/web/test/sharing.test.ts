@@ -84,6 +84,7 @@ function start(list: object, route = "/lists/" + HOUSE) {
       return items([
         { id: "boxes", label: "Boxes", checked: false, revision: 1, has_phone_notes: true },
         { id: "van", label: "Van", checked: true, revision: 1 },
+        { id: "keys", label: "Keys", checked: false, revision: 1, repeats_on_phone: true },
       ]);
     if (path.includes("/chores?"))
       return items([
@@ -173,6 +174,8 @@ test("opens without Save when I can only see it", async () => {
   await view.findByText(/Anna lets you only look at it/);
   view.getByText("Boxes");
   view.getByText(/Weekly · Bert/);
+  view.getByText("Keys");
+  expect(view.queryByText(/on your phone\.$/)).toBeNull();
   for (const name of [/^Complete/, /^Edit/, /^Undo/, "Add", "Share", "Clear completed", "Recently deleted"])
     expect(view.queryByRole("button", { name })).toBeNull();
   expect(view.queryByLabelText("Task")).toBeNull();
@@ -184,6 +187,9 @@ test("changes tasks of others, and does not rename their list", async () => {
   const { view, press, dialog } = start({ ...others, people: [ANNA] });
   await view.findByText(/You and Anna can see the tasks.*Anna can share it with more people/s);
   view.getByRole("button", { name: "Complete Boxes" });
+  view.getByText("Tick it off on your phone.");
+  const icon = view.getByRole("button", { name: "Undo Van" }).querySelector("use");
+  expect(icon?.getAttribute("href")).toMatch(/#icon-undo$/);
   expect(view.queryByRole("button", { name: "Edit list" })).toBeNull();
   await press("Recently deleted");
   (await dialog()).getByText(/what was deleted since the list was shared with you/);
