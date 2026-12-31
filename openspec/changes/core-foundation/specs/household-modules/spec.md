@@ -89,7 +89,7 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 
 ### Requirement: Owners purge a module's household data
 
-`DELETE /api/v1/household/modules/{id}/data` SHALL require the `core:admin` scope and, for an owner and a module that is off for the household, start a purge that runs the module's purge hook for that household, deletes that household's `core.settings` rows for the module (household and account scoped) in the same job transaction, and then emits `dev.stube.core.module.purged`. It SHALL answer `202` with the purge job and accept an `Idempotency-Key`.
+`DELETE /api/v1/household/modules/{id}/data` SHALL require the `core:admin` scope and, for an owner and a module that is off for the household, start a purge that runs the module's purge hook for that household, deletes that household's Records collections of the module and its `core.settings` rows (household and account scoped) in the same job transaction, and then emits `dev.stube.core.module.purged`. It SHALL answer `202` with the purge job and accept an `Idempotency-Key`.
 
 #### Scenario: Owner purges a disabled module
 

@@ -568,6 +568,12 @@ export const de: Texts = {
     replaceNote: "Was seitdem in Stube geändert wurde, geht verloren",
     withPrivate: (shown) =>
       `Als privat markierte Termine mitnehmen: ${shown}`,
+    withUnclearPrivate: (count, shown) =>
+      count === 1
+        ? `Auch ${shown} mitnehmen, der privat sein kann`
+        : `Auch ${shown} mitnehmen, von denen einige privat sein können`,
+    withUnclearNote:
+      "Andere sehen dann auch private Termine.",
     withPrivateNote: "Sie sind dann nicht mehr privat.",
     do: (shown) => `${shown} importieren`,
     nothing: "Nichts zu importieren",
@@ -598,6 +604,11 @@ export const de: Texts = {
         one: "als privat markierter Termin",
         many: "als privat markierte Termine",
         why: "In einen Kalender, den andere sehen, kommen sie nur, wenn du sie mitnimmst.",
+      },
+      may_be_private: {
+        one: "Termin, der privat sein kann",
+        many: "Termine, die privat sein können",
+        why: "Stube kann nicht erkennen, welche Termine in dieser Datei privat sind. In einen Kalender, den andere sehen, kommen sie nur, wenn du sie mitnimmst.",
       },
       task: {
         one: "Aufgabe",
