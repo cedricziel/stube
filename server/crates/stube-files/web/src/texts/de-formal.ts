@@ -4,6 +4,7 @@ import { editor } from "./editor-de-formal.ts";
 import { files } from "./files-de-formal.ts";
 import { frame } from "./frame-de-formal.ts";
 import { handed } from "./handed-de-formal.ts";
+import { letters } from "./letters-de-formal.ts";
 import { note } from "./note-de-formal.ts";
 import { window } from "./notes-de-formal.ts";
 import { paper } from "./paper-de-formal.ts";
@@ -18,6 +19,7 @@ export const texts: WindowTexts = {
   files,
   frame,
   handed,
+  letters,
   note,
   notes: window,
   paper,

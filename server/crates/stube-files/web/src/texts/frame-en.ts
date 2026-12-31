@@ -229,6 +229,20 @@ export const frame = {
     `${what(name, count)} cut. Open a folder and paste to move ${count === 1 ? "it" : "them"}.`,
   copy: (name: string | undefined, count: number) =>
     `${what(name, count)} copied. Open a folder and paste to add a copy.`,
+  /** Reading the words in scanned PDFs, for the household. */
+  scans: {
+    title: "Read scans",
+    about:
+      "Search also finds scanned PDFs by the German or English words printed on them. Turning this off erases the words already read; your files stay as they are. It applies to everyone in the household.",
+    loading: "Loading the setting",
+    on: "Reading is on. Scans are read in the background.",
+    off: "Reading is off. The words already read are being erased.",
+    /** `null`: the server gave no answer. */
+    notSaved: (why: string | null) =>
+      why === null
+        ? "Not saved. Check your connection and try again."
+        : `Not saved: ${why}`,
+  },
   note: {
     discardFirst: "Discard this draft before starting another note.",
     badName: "Invalid name",

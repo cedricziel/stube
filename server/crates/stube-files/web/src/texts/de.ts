@@ -4,6 +4,7 @@ import { editor } from "./editor-de.ts";
 import { files } from "./files-de.ts";
 import { frame } from "./frame-de.ts";
 import { handed } from "./handed-de.ts";
+import { letters } from "./letters-de.ts";
 import { note } from "./note-de.ts";
 import { window } from "./notes-de.ts";
 import { paper } from "./paper-de.ts";
@@ -18,6 +19,7 @@ export const texts: WindowTexts = {
   files,
   frame,
   handed,
+  letters,
   note,
   notes: window,
   paper,

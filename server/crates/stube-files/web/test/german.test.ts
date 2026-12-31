@@ -26,6 +26,8 @@ import { frame as duFrame } from "../src/texts/frame-de.ts";
 import { frame as formalFrame } from "../src/texts/frame-de-formal.ts";
 import { handed as duHanded } from "../src/texts/handed-de.ts";
 import { handed as formalHanded } from "../src/texts/handed-de-formal.ts";
+import { letters as duLetters } from "../src/texts/letters-de.ts";
+import { letters as formalLetters } from "../src/texts/letters-de-formal.ts";
 import { note as du } from "../src/texts/note-de.ts";
 import { note as formal } from "../src/texts/note-de-formal.ts";
 import { window as duWindow } from "../src/texts/notes-de.ts";
@@ -101,6 +103,7 @@ const FORMAL = {
   files: formalFiles,
   frame: formalFrame,
   handed: formalHanded,
+  letters: formalLetters,
   paper: formalPaper,
   paperwork: formalPaperwork,
   trash: formalTrash,
@@ -894,6 +897,10 @@ it("the_formal_texts_never_say_du", () => {
       duPaper,
       duPaperwork,
       duPaperwork.letter.notNoted("x", false),
+      duLetters,
+      duLetters.cut(200, true, false),
+      duLetters.form.sureAbout("x"),
+      duFrame.scans.notSaved(null),
       duViewer,
       duTrash,
       restoring(duTrash),
@@ -918,6 +925,10 @@ it("the_formal_texts_never_say_du", () => {
       formalPaper,
       formalPaperwork,
       formalPaperwork.letter.notNoted("x", false),
+      formalLetters,
+      formalLetters.cut(200, true, false),
+      formalLetters.form.sureAbout("x"),
+      formalFrame.scans.notSaved(null),
       formalViewer,
       formalTrash,
       restoring(formalTrash),
