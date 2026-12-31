@@ -138,49 +138,43 @@ class HomePage extends StatelessWidget {
             child: ListView(
               padding: EdgeInsets.all(tokens.space4),
               children: <Widget>[
-                Align(
-                  alignment: AlignmentDirectional.topStart,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: tokens.breakpointCompact,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            HubTexts.of(context).greeting(at.hour, name),
-                            style: theme.textTheme.displaySmall,
-                          ),
+                StubeReadable(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          HubTexts.of(context).greeting(at.hour, name),
+                          style: theme.textTheme.displaySmall,
                         ),
-                        SizedBox(height: tokens.space1),
-                        Text(
-                          MaterialLocalizations.of(context).formatFullDate(at),
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
+                      ),
+                      SizedBox(height: tokens.space1),
+                      Text(
+                        MaterialLocalizations.of(context).formatFullDate(at),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
                         ),
-                        SizedBox(height: tokens.space6),
-                        if (empty case final empty?) ...<Widget>[
-                          Text(empty, style: theme.textTheme.bodyMedium),
-                          SizedBox(height: tokens.space4),
-                        ],
-                        _Tiles(tiles),
-                        ValueListenableBuilder(
-                          valueListenable: photos,
-                          builder: (context, news, _) => news == null
-                              ? const SizedBox.shrink()
-                              : _NewPhotosCard(news, now: at, open: openAlbum),
-                        ),
-                        ValueListenableBuilder(
-                          valueListenable: recent,
-                          builder: (context, files, _) => files.isEmpty
-                              ? const SizedBox.shrink()
-                              : _PickUp(files, now: at, open: openFile),
-                        ),
+                      ),
+                      SizedBox(height: tokens.space6),
+                      if (empty case final empty?) ...<Widget>[
+                        Text(empty, style: theme.textTheme.bodyMedium),
+                        SizedBox(height: tokens.space4),
                       ],
-                    ),
+                      _Tiles(tiles),
+                      ValueListenableBuilder(
+                        valueListenable: photos,
+                        builder: (context, news, _) => news == null
+                            ? const SizedBox.shrink()
+                            : _NewPhotosCard(news, now: at, open: openAlbum),
+                      ),
+                      ValueListenableBuilder(
+                        valueListenable: recent,
+                        builder: (context, files, _) => files.isEmpty
+                            ? const SizedBox.shrink()
+                            : _PickUp(files, now: at, open: openFile),
+                      ),
+                    ],
                   ),
                 ),
               ],

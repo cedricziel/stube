@@ -14,12 +14,42 @@ struct Entry: Identifiable {
     var title, cover, kind, takenLocal, album, artwork, fileName: String?
     var artists: [String] = []
     var count: Int64?
+    /// One line about a Music album or artist, such as "2020 · 9 tracks".
+    var details: String?
+    var number: Int?
+    var seconds: Double?
 }
 
 extension Entry {
     init(_ album: PhotosAlbumSummary) {
         self.init(id: album.id, title: album.title, cover: album.cover, count: album.count)
     }
+
+    init(_ album: AlbumSummary) {
+        self.init(
+            id: album.id, title: album.title, artwork: album.artwork,
+            details: Self.albumDetails(year: album.year, tracks: album.trackCount))
+    }
+
+    init(_ album: ArtistAlbum) {
+        self.init(
+            id: album.id, title: album.title, artwork: album.artwork,
+            details: Self.albumDetails(year: album.year, tracks: album.trackCount))
+    }
+
+    init(_ artist: ArtistSummary) {
+        let albums = artist.albumCount
+        self.init(
+            id: artist.id, title: artist.name, artwork: artist.artwork,
+            details: albums == 0
+                ? Self.trackCount(artist.trackCount) : albums == 1 ? "1 album" : "\(albums) albums")
+    }
+
+    private static func albumDetails(year: Int?, tracks: Int) -> String {
+        (year.map { "\($0) · " } ?? "") + trackCount(tracks)
+    }
+
+    private static func trackCount(_ count: Int) -> String { count == 1 ? "1 track" : "\(count) tracks" }
 
     init(_ asset: PhotosTimelineBucketItem) {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
@@ -64,6 +94,8 @@ enum Listing: Hashable {
     case albums
     case contents(String)
     case tracks
+    case musicAlbums
+    case artists
 }
 
 enum Route: Hashable {
@@ -127,7 +159,7 @@ final class Media: Sendable {
     func page(
         _ listing: Listing, cursor: String? = nil, search: TrackTitleSearch = .all
     ) async throws -> Page {
-        do {
+        try await answered {
             switch listing {
             case .albums:
                 let page = try await client.listAlbums(filter: "all", cursor: cursor)
@@ -138,7 +170,29 @@ final class Media: Sendable {
             case .tracks:
                 let page = try await client.listTracks(cursor: cursor, q: search.title, sort: "title")
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
+            case .artists:
+                let page = try await client.listArtists(cursor: cursor)
+                return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
+            case .musicAlbums:
+                let page = try await client.listMusicAlbums(cursor: cursor, sort: "title")
+                return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
             }
+        }
+    }
+
+    func album(_ id: String) async throws -> MusicAlbum {
+        _ = try local(id, "stube:music:album:")
+        return try await answered { MusicAlbum(try await client.getMusicAlbum(id: id)) }
+    }
+
+    func artist(_ id: String) async throws -> MusicArtist {
+        _ = try local(id, "stube:music:artist:")
+        return try await answered { MusicArtist(try await client.getArtist(id: id)) }
+    }
+
+    private func answered<Answer>(_ read: () async throws -> Answer) async throws -> Answer {
+        do {
+            return try await read()
         } catch let refusal as StubeResponseError {
             try Self.validate(refusal.status, ranged: false)
             throw MediaError.unavailable

@@ -7,19 +7,13 @@
         let connection: Connection
         @State private var browser = TrackBrowser()
         @State private var draft = ""
-        @FocusState private var focus: Focus?
-
-        private enum Focus: Hashable {
-            case field
-            case track(String)
-        }
+        @FocusState private var typing: Bool
 
         var body: some View {
             VStack(alignment: .leading, spacing: 24) {
                 searchBar
                 content
             }
-            .task(id: browser.request) { await load() }
         }
 
         private var searchBar: some View {
@@ -30,7 +24,7 @@
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit { submit() }
-                        .focused($focus, equals: .field)
+                        .focused($typing)
                     Button("Search") { submit() }
                     if !draft.isEmpty || browser.request.query != .all {
                         Button("Clear") { clear() }
@@ -46,49 +40,27 @@
             .padding(.top)
         }
 
-        private var content: some View {
-            ScrollView {
-                if let title = browser.request.query.title, !browser.loading, !browser.failed,
-                    browser.cursor == nil, browser.items.isEmpty
-                {
-                    ContentUnavailableView {
-                        Label("No matching tracks", systemImage: "magnifyingglass")
-                    } description: {
-                        Text("No tracks match “\(title)”. Try another title or clear the search.")
-                    }
-                    .frame(maxWidth: .infinity)
-                } else {
-                    LazyVGrid(columns: [.init(.adaptive(minimum: 600))], spacing: 48) {
-                        ForEach(browser.items) { entry in
-                            NavigationLink {
-                                NowPlaying(api: api, track: entry, connection: connection)
-                            } label: {
-                                MusicTrackCard(api: api, track: entry)
-                            }
-                            .focused($focus, equals: .track(entry.id))
-                        }
-                    }
-                    .padding()
-                    paging
+        @ViewBuilder private var content: some View {
+            if let title = browser.request.query.title, !browser.loading, !browser.failed,
+                browser.cursor == nil, browser.items.isEmpty
+            {
+                ContentUnavailableView {
+                    Label("No matching tracks", systemImage: "magnifyingglass")
+                } description: {
+                    Text("No tracks match “\(title)”. Try another title or clear the search.")
                 }
-            }
-        }
-
-        @ViewBuilder private var paging: some View {
-            if browser.failed || browser.cursor != nil {
-                if browser.failed && !browser.loading { Text("Couldn’t load this page.") }
-                Button(browser.loading ? "Loading…" : browser.failed ? "Try again" : "Load more") {
-                    guard !browser.loading else { return }
-                    if browser.failed {
-                        browser.retry()
-                    } else {
-                        browser.loadMore()
+                .frame(maxWidth: .infinity)
+            } else {
+                MusicPages(
+                    api: api, connection: connection, listing: .tracks, minimum: 600, empty: "No tracks",
+                    browser: $browser
+                ) { entry in
+                    NavigationLink {
+                        NowPlaying(api: api, connection: connection, queue: TrackQueue(tracks: [entry]))
+                    } label: {
+                        MusicTrackCard(api: api, track: entry)
                     }
                 }
-            } else if browser.loading {
-                ProgressView()
-            } else if browser.items.isEmpty {
-                Text("No tracks")
             }
         }
 
@@ -100,23 +72,7 @@
         private func clear() {
             draft = ""
             browser.search("")
-            focus = .field
-        }
-
-        private func load() async {
-            // Returning from Now Playing runs this again; a finished page stays as it is.
-            guard browser.loading else { return }
-            let request = browser.request
-            do {
-                let page = try await api.page(.tracks, cursor: request.cursor, search: request.query)
-                try Task.checkCancellation()
-                browser.receive(page, for: request)
-                if let id = browser.focusTarget { focus = .track(id) }
-            } catch MediaError.denied {
-                if !Task.isCancelled { connection.denied(api) }
-            } catch {
-                if !Task.isCancelled { browser.fail(request) }
-            }
+            typing = true
         }
     }
 #endif

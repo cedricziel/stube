@@ -1,6 +1,6 @@
 # Stube on Apple TV
 
-This developer build needs tvOS 17 or later and an HTTPS Stube server with phone sign-in and Photos or Music enabled. Videos and photos come from your own and shared albums. Add media to an album first if it only appears in the timeline. Music lists tracks by title.
+This developer build needs tvOS 17 or later and an HTTPS Stube server with phone sign-in and Photos or Music enabled. Videos and photos come from your own and shared albums. Add media to an album first if it only appears in the timeline. Music lists albums, artists and tracks.
 
 ## Build
 
@@ -40,9 +40,13 @@ Open a photo and press Left or Right to browse the loaded photos. Press Play/Pau
 
 ## Listen to music
 
-Choose **Music** to browse tracks by title. To find a track, focus the search field, type part of the title with the remote and submit it. Typing does not start a search until you submit, and **Clear** returns to the full title-sorted list. Loading another page or choosing **Try again** keeps your search. If nothing matches, change the title or choose **Clear**. The TV does not save searches.
+Choose **Music** to browse albums by cover. Open an album and choose **Play**, or select a track to start there. The album plays to its last track.
 
-Select a track to open Now Playing, which shows the cover and credits when available. Press Play/Pause on the remote or select the center control. Once the duration is known, use the buttons on either side to skip back or forward ten seconds. Select Replay at the end to listen again. Back stops playback and returns to your track list or results.
+Choose **Artists** to find someone’s own albums, followed by the albums they appear on.
+
+Choose **Tracks** to browse every track by title. A track you select there plays alone. To find a track, focus the search field, type part of the title with the remote and submit it. Typing does not start a search until you submit, and **Clear** returns to the full title-sorted list. Loading another page or choosing **Try again** keeps your search. If nothing matches, change the title or choose **Clear**. The TV does not save searches.
+
+Now Playing shows the cover and credits when available. Press Play/Pause on the remote or select the center control. Once the duration is known, use the buttons on either side to skip back or forward ten seconds. In an album, the outer buttons go to the previous and next track. The previous button restarts a track that has played for more than three seconds. If Apple TV cannot play a track, choose **Next track** to go on. Select Replay at the end to hear the last track again. Back returns to the album, track list or results and the music goes on, also while you look at photos. To return to Now Playing, choose the track name at the top right of **Music**. Play/Pause works anywhere outside a photo, where it runs the slideshow. A video pauses the music. Leaving the app stops it.
 
 ## Checks
 
