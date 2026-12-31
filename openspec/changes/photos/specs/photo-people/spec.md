@@ -36,7 +36,7 @@ Photos SHALL NOT declare the `photos/person` authorization type, a person resolv
 
 ### Requirement: Person filter
 
-`GET /api/photos/v1/assets`, `GET /api/photos/v1/search` and the matching MCP tools SHALL accept `person=<person global id>` and SHALL return only assets that the hook reports for that person under photo-intelligence's visibility rules for the caller and that are in the caller's visible set. A person not visible to the caller, or any person when no intelligence implementation is installed, SHALL answer 404 with problem type `urn:stube:problem:not-found`.
+The timeline's buckets and bucket contents, `GET /api/photos/v1/assets`, `GET /api/photos/v1/search` and the MCP tools matching the last two SHALL accept `person=<person global id>` and SHALL return only assets that the hook reports for that person and the caller. A person not visible to the caller, or any person when no intelligence implementation is installed, SHALL answer 404 with problem type `urn:stube:problem:not-found`.
 
 #### Scenario: Photos of Grandma
 
@@ -57,6 +57,25 @@ Photos SHALL NOT declare the `photos/person` authorization type, a person resolv
 
 - **WHEN** a member calls `photos_list_assets` with `{"person": "<id>"}` and the REST endpoint with the same filter
 - **THEN** both return the same asset ids
+
+### Requirement: Timeline of a person
+
+With `person=`, the timeline SHALL also list photos the caller sees only through an album shared with them, and those in the caller's archive. It SHALL refuse `view` together with `person`.
+
+#### Scenario: A person in a shared album
+
+- **WHEN** Bob opens the timeline of Anna, who is in three of Alice's photos, and one of them is in an album Alice shared with him
+- **THEN** he gets that one photo
+
+#### Scenario: An archived photo
+
+- **WHEN** Bob archived a photo of Anna and opens her timeline
+- **THEN** he gets that photo too
+
+#### Scenario: A person and a view
+
+- **WHEN** Bob asks for `person=<Anna>&view=archive`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
 
 ### Requirement: Named faces reach sidecars and exports
 

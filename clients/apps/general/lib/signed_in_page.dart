@@ -72,7 +72,7 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
         ) ??
         const UnsavedNotes();
     if (!mounted) return null;
-    return showDialog<_Answer>(
+    return showStubeDialog<_Answer>(
       context: context,
       builder: (context) => _ConfirmSignOut(
         origin: canonicalOrigin(session.server.origin).toString(),

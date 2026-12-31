@@ -153,6 +153,13 @@ void main() {
     expect(find.text('Something went wrong'), findsOneWidget);
   });
 
+  test('english_never_shows_a_refused_sign_in_in_the_servers_words', () {
+    final (:title, :detail) = StubeTexts.inLanguage(StubeLanguage.english)
+        .problem('urn:stube:problem:unauthenticated', title: 'Unauthenticated');
+    expect(title, 'Sign in again');
+    expect(detail, "The server didn't accept your sign-in.");
+  });
+
   // The problems that every part of the server can answer with (`CoreProblem` in the SDK).
   test('german_knows_every_core_problem', () {
     for (final type in const [
@@ -203,12 +210,12 @@ void main() {
       'unauthenticated',
       null,
       [
-        'Du bist nicht mehr angemeldet',
-        'Melde dich an und versuche es noch einmal.',
+        'Melde dich noch einmal an',
+        'Der Server hat deine Anmeldung nicht angenommen.',
       ],
       [
-        'Sie sind nicht mehr angemeldet',
-        'Melden Sie sich an und versuchen Sie es noch einmal.',
+        'Melden Sie sich noch einmal an',
+        'Der Server hat Ihre Anmeldung nicht angenommen.',
       ],
     ),
     (

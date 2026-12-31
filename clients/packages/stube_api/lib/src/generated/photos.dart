@@ -103,6 +103,20 @@ class PhotosApi {
     query: {'v': v?.toString(), 'include_hidden': includeHidden?.toString()},
   );
 
+  /// getFaceThumbnail
+  Future<Stream<List<int>>> getFaceThumbnail({required String id, int? size}) =>
+      _client.getStream(
+        '/api/photos/v1/faces/${id}/thumbnail',
+        query: {'size': size?.toString()},
+      );
+
+  /// getPerson
+  Future<PhotosPerson> getPerson({required String id}) =>
+      _client.get<PhotosPerson>(
+        '/api/photos/v1/persons/${id}',
+        decode: (json) => PhotosPerson.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getPhotosStatus
   Future<PhotosStatus> getPhotosStatus() => _client.get<PhotosStatus>(
     '/api/photos/v1/status',
@@ -114,9 +128,14 @@ class PhotosApi {
     required String key,
     String? view,
     String? kind,
+    String? person,
   }) => _client.get<PhotosTimelineBucketContents>(
     '/api/photos/v1/timeline/buckets/${key}',
-    query: {'view': view?.toString(), 'kind': kind?.toString()},
+    query: {
+      'view': view?.toString(),
+      'kind': kind?.toString(),
+      'person': person?.toString(),
+    },
     decode: (json) =>
         PhotosTimelineBucketContents.fromJson(json as Map<String, dynamic>),
   );
@@ -185,6 +204,16 @@ class PhotosApi {
     item: (json) => PhotosAlbumSummary.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listAssetFaces
+  Future<PhotosAssetFaces> listAssetFaces({
+    required String id,
+    bool? includeHidden,
+  }) => _client.get<PhotosAssetFaces>(
+    '/api/photos/v1/assets/${id}/faces',
+    query: {'include_hidden': includeHidden?.toString()},
+    decode: (json) => PhotosAssetFaces.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listLeftBehindAlbums
   Future<PhotosLeftBehindPage> listLeftBehindAlbums({
     String? cursor,
@@ -207,6 +236,63 @@ class PhotosApi {
         PhotosLeftBehindAlbum.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listPersonFaces
+  Future<PhotosPersonFacePage> listPersonFaces({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<PhotosPersonFacePage>(
+    '/api/photos/v1/persons/${id}/faces',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) =>
+        PhotosPersonFacePage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listPersonFaces, all pages.
+  Stream<PhotosPersonFace> listPersonFacesAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/photos/v1/persons/${id}/faces',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => PhotosPersonFace.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listPersons
+  Future<PhotosPersonPage> listPersons({
+    String? q,
+    bool? includeHidden,
+    String? cursor,
+    int? limit,
+  }) => _client.get<PhotosPersonPage>(
+    '/api/photos/v1/persons',
+    query: {
+      'q': q?.toString(),
+      'include_hidden': includeHidden?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => PhotosPersonPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listPersons, all pages.
+  Stream<PhotosPerson> listPersonsAll({
+    String? q,
+    bool? includeHidden,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/photos/v1/persons',
+    query: {
+      'q': q?.toString(),
+      'include_hidden': includeHidden?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => PhotosPerson.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listPhoneBackups
   Future<PhotosPhoneBackups> listPhoneBackups() =>
       _client.get<PhotosPhoneBackups>(
@@ -219,9 +305,14 @@ class PhotosApi {
   Future<PhotosTimelineBucketList> listTimelineBuckets({
     String? view,
     String? kind,
+    String? person,
   }) => _client.get<PhotosTimelineBucketList>(
     '/api/photos/v1/timeline/buckets',
-    query: {'view': view?.toString(), 'kind': kind?.toString()},
+    query: {
+      'view': view?.toString(),
+      'kind': kind?.toString(),
+      'person': person?.toString(),
+    },
     decode: (json) =>
         PhotosTimelineBucketList.fromJson(json as Map<String, dynamic>),
   );
@@ -292,5 +383,17 @@ class PhotosApi {
     body: body.toJson(),
     ifMatch: ifMatch,
     decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// updatePerson
+  Future<PhotosPerson> updatePerson({
+    required String id,
+    String? ifMatch,
+    required PhotosUpdatePerson body,
+  }) => _client.patch<PhotosPerson>(
+    '/api/photos/v1/persons/${id}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => PhotosPerson.fromJson(json as Map<String, dynamic>),
   );
 }

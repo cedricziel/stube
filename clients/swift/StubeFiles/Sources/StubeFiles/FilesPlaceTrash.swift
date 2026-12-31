@@ -72,7 +72,7 @@ extension FilesPlace {
 
     /// Those of `ids` that went to the trash of `space` lately. One that is older is missing,
     /// and appears when somebody opens the trash.
-    func latest(_ ids: [String], inTrashOf space: FilesSpace) async throws -> [PlaceItem] {
+    func latest(_ ids: Set<String>, inTrashOf space: FilesSpace) async throws -> [PlaceItem] {
         guard !ids.isEmpty else { return [] }
         return try await trash(of: space, after: nil).items.filter { ids.contains($0.id) }
     }

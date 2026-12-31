@@ -8,8 +8,9 @@ use stube_sdk::db::sqlx;
 use stube_sdk::records::Records as _;
 use tokio::task::JoinHandle;
 
-use super::setup::{Case, PATIENCE, begin, pid, wait_until_blocked};
+use super::setup::{Case, PATIENCE};
 use super::{LABEL, accounts};
+use crate::fixture::{begin, pid, wait_until_blocked};
 
 const CONSUMER: &str = "pantry.stock";
 

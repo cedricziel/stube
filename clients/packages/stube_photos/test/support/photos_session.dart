@@ -127,6 +127,9 @@ class FakeContext implements host.NativeModuleContext {
   Stream<host.ModuleRoute> get routeChanges => const Stream.empty();
 
   @override
+  void navigate(String path, {bool replace = false}) {}
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName} is not used here');
 }

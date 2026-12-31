@@ -132,16 +132,16 @@ After new faces are stored, the photos module SHALL assign a pending face to an 
 
 ### Requirement: Persons are household objects visible through visible photos
 
-The `photos/person` type SHALL grant `view` and `edit` to household owners, admins and members (not guests), and `delete` to principals with `manage` on `core/household`. A person SHALL be listed to a caller only if at least one of its faces is on an asset the caller may `view`; its cover SHALL be the highest-quality face on such an asset. Face lists SHALL contain only faces on assets the caller may view. Requests for persons the caller may not see SHALL answer 404.
+The `photos/person` type SHALL grant `view` and `edit` to household owners, admins and members (not guests), and `delete` to principals with `manage` on `core/household`. A person SHALL be listed to a caller only if the caller sees at least one of its faces; its cover SHALL be the highest-quality face that the caller sees, and face lists SHALL contain only those. Requests for persons the caller may not see SHALL answer 404.
 
 #### Scenario: List persons
 
 - **WHEN** Alice reads `GET /api/photos/v1/persons`
-- **THEN** she gets the persons she may see, ordered by the number of their faces on assets she may view (descending) then ID, each with `id`, `name` (or null), `hidden`, `cover {face, asset, box}` and `revision`, paginated with `next_cursor`
+- **THEN** she gets the persons she may see, ordered by the number of photos in which she sees them (descending) then ID, each with `id`, `name` (or null), `hidden`, `cover {face, asset, box {x, y, width, height}}` and `revision`, paginated with `next_cursor`
 
 #### Scenario: Order does not reveal hidden faces
 
-- **WHEN** Anna has 5 faces on assets Bob may view and 50 on Alice's private assets, and Ben has 10 faces, all on assets Bob may view
+- **WHEN** Anna is in 5 photos Bob may view and in 50 of Alice's private photos, and Ben is in 10 photos, all of which Bob may view
 - **THEN** Bob's list orders Ben before Anna
 
 #### Scenario: Person only in private photos
@@ -175,6 +175,15 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 - **WHEN** face recognition is off and a member lists persons
 - **THEN** the response is 200 with an empty list
 
+### Requirement: Faces a caller sees
+
+A caller SHALL see the faces of people only on assets that they may `view` and that are not in the trash, not hidden by the caller and not the withheld clip of a Live Photo.
+
+#### Scenario: Photos the caller has hidden
+
+- **WHEN** Anna's clearest face is in a photo that Alice has hidden, and another is in one she has not
+- **THEN** Alice's list shows Anna with the other face as cover, and Anna's faces leave out the hidden photo
+
 ### Requirement: Faces on an asset
 
 `GET /api/photos/v1/assets/{id}/faces` and MCP `photos_list_asset_faces` SHALL require `view` on the asset and `view` on `photos/person` (household owners, admins and members). Guests SHALL get 403 and link principals 404, so faces and persons are never shown to either. Each face lists its box and its person (`id`, `name`) or `null`.
@@ -206,12 +215,22 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 
 ### Requirement: Face thumbnails
 
-`GET /api/photos/v1/faces/{id}/thumbnail?size=160|320` SHALL return a square WebP crop of the face from the asset's preview, generated on request and not stored, with `Cache-Control: private, max-age=3600`. It SHALL require `view` on the face's asset and `view` on `photos/person`; guests get 403 and link principals 404.
+`GET /api/photos/v1/faces/{id}/thumbnail?size=160|320` SHALL return a square JPEG crop of the face from the asset's preview, generated on request and not stored, with `Cache-Control: private, no-cache` and an `ETag` that changes with the picture and the place of the face. While face recognition is off it SHALL answer 404. It SHALL require `view` on the face's asset and `view` on `photos/person`; guests get 403 and link principals 404.
 
 #### Scenario: Thumbnail
 
 - **WHEN** Alice requests a thumbnail of a face on an asset she may view
-- **THEN** the response is 200 `image/webp`, 160 × 160 pixels
+- **THEN** the response is 200 `image/jpeg`, 160 × 160 pixels
+
+#### Scenario: Changed photo
+
+- **WHEN** a photo was turned and its faces are not found again yet
+- **THEN** a thumbnail of its faces answers 404, and never shows another person
+
+#### Scenario: Thumbnail the client has
+
+- **WHEN** Alice requests it again with its `ETag` in `If-None-Match`
+- **THEN** the response is 304 if she may still view the asset, and 404 if not
 
 #### Scenario: Asset not visible
 
@@ -230,16 +249,16 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 
 ### Requirement: Person filter for Photos
 
-`PhotoIntelligence::person_assets` SHALL return the IDs of the assets with a face of the person that the principal may view, and `not-found` when the person is not visible to the principal (person `view` and the visible-face rule). Photos' `person=` filter on `GET /api/photos/v1/assets` SHALL be answered only through it.
+`PhotoIntelligence::person_assets` SHALL return the IDs of the assets with a face of the person that the principal may view, with identical copies as one, without the trash and without what the principal has hidden, and `not-found` when the person is not visible to the principal (person `view` and the visible-face rule) or face recognition is off. Photos' `person=` filter SHALL be answered only through it.
 
 #### Scenario: Filter by person
 
-- **WHEN** Bob lists `GET /api/photos/v1/assets?person=<Anna>` and Anna's faces are on 30 assets, 12 of them visible to Bob
+- **WHEN** Bob reads the timeline with `person=<Anna>` and Anna's faces are on 30 assets, 12 of them visible to Bob, some only through an album shared with him
 - **THEN** he gets exactly those 12 assets
 
 #### Scenario: Guest denied
 
-- **WHEN** a guest lists assets with `person=<Anna>`
+- **WHEN** a guest reads the timeline with `person=<Anna>`
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
 #### Scenario: Invisible person
@@ -273,7 +292,7 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 ### Requirement: Naming and hiding persons
 
-`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, honour `If-Match` with the person's revision, support `Idempotency-Key`, and publish `dev.stube.photos.person.updated`. Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and keep attracting their faces so hidden people do not reappear as new persons.
+`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, require `If-Match` with the person's revision (428 without it), support `Idempotency-Key`, and publish `dev.stube.photos.person.updated`.
 
 #### Scenario: Name a person
 
@@ -285,9 +304,19 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 - **WHEN** Bob patches with `If-Match` of an older revision
 - **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed`
 
+#### Scenario: Person the caller does not see
+
+- **WHEN** Bob patches a person who is only in photos he may not view
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, whatever `If-Match` says, and nothing changes
+
+#### Scenario: Face recognition off
+
+- **WHEN** Alice patches a person while face recognition is off
+- **THEN** the response is 409 with problem type `urn:stube:problem:photos:faces-disabled`
+
 #### Scenario: Invalid name
 
-- **WHEN** the name is 101 characters long or only spaces
+- **WHEN** the name is 101 characters long, shows nothing, breaks the line or turns the direction of the text around it
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation` and pointer `/name`
 
 #### Scenario: Guest denied
@@ -300,10 +329,34 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 - **WHEN** Alice repeats the patch with the same `Idempotency-Key` and body
 - **THEN** the first response is replayed with `Idempotency-Replayed: true` and only one `updated` event exists
 
+#### Scenario: Retried after access ended
+
+- **WHEN** Bob repeats his patch with the same `Idempotency-Key` after the last photo of the person he could see is no longer shared with him
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, without the name
+
+#### Scenario: Retried after the cover is gone
+
+- **WHEN** Bob repeats his patch with the same `Idempotency-Key`, and he no longer sees the photo that was the person's cover, but another one of that person
+- **THEN** the first response is replayed with a cover that he sees
+
+#### Scenario: Last photo deleted at the same moment
+
+- **WHEN** Alice takes a person's name away while Anna deletes the last photo of that person
+- **THEN** no person without name and face is left: either the person is deleted, or Alice gets 404 and the name stays
+
 #### Scenario: Same result over REST and MCP
 
 - **WHEN** Alice names a person through REST and another through `photos_update_person` with the same patch
 - **THEN** both return a person object of the same shape with the new name
+
+### Requirement: Hidden persons
+
+Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and keep attracting their faces so hidden people do not reappear as new persons.
+
+#### Scenario: Hide a person
+
+- **WHEN** Alice patches `{"hidden": true}`
+- **THEN** the list leaves the person out, `include_hidden=true` shows them with their name, and new photos of them make no new person
 
 ### Requirement: Merging persons
 

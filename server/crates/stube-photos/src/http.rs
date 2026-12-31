@@ -1,6 +1,7 @@
 //! REST routes for the Photos timeline.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Bytes;
@@ -25,14 +26,16 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::principal::{Principal, PrincipalKind};
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
-use stube_sdk::scope::TxScope;
-use stube_sdk::{IdempotencyMode, ModuleCtx};
+use stube_sdk::scope::{HouseholdTx, TxScope};
+use stube_sdk::{Id, IdempotencyMode, ModuleCtx};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::assets;
 use crate::config::PhotosConfig;
+use crate::copies::Listed;
+use crate::intelligence::{Hook, Person, PhotoIntelligence, Wants, with_wants};
 use crate::lookup::{self, PhotosLookupRequest, PhotosLookupResult};
 use crate::motion;
 use crate::pairing::{self, Candidate, Kind};
@@ -43,6 +46,7 @@ use crate::timeline::{self, AssetKind, BucketList, TimelineView};
 struct TimelineQuery {
     view: Option<String>,
     kind: Option<String>,
+    person: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -118,16 +122,21 @@ pub(crate) struct PhotosTimelineBucketItemRow {
     pub(crate) thumb_v: String,
 }
 
-/// The REST routes of `/api/photos/v1`.
+/// The REST routes of `/api/photos/v1`. `hook` knows the photos of a person.
 #[must_use]
-pub fn routes() -> Vec<RouteSpec> {
+pub(crate) fn routes(hook: &Hook) -> Vec<RouteSpec> {
     let meta = RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read);
     vec![
         RouteSpec::new(
             1,
             Method::GET,
             "/timeline/buckets",
-            get(bucket_list_route),
+            get({
+                let hook = hook.clone();
+                move |ctx, principal, query, tag| {
+                    bucket_list_route(hook.clone(), ctx, principal, query, tag)
+                }
+            }),
             list_operation(),
         )
         .with_components(list_components())
@@ -136,7 +145,12 @@ pub fn routes() -> Vec<RouteSpec> {
             1,
             Method::GET,
             "/timeline/buckets/{key}",
-            get(bucket_contents_route),
+            get({
+                let hook = hook.clone();
+                move |ctx, principal, key, query, tag| {
+                    bucket_contents_route(hook.clone(), ctx, principal, key, query, tag)
+                }
+            }),
             contents_operation(),
         )
         .with_components(contents_components())
@@ -445,15 +459,6 @@ fn streamed_operation(docs: &StreamedFile) -> OperationBuilder {
     id.required = Required::True;
     id.description = Some(docs.id.to_owned());
     id.schema = Some(string_schema());
-    let binary = || -> RefOr<Schema> {
-        Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(Type::String)
-                .format(Some(SchemaFormat::Custom("binary".to_owned())))
-                .build(),
-        )
-        .into()
-    };
     let header_parameter = |name: &str, description: &str| {
         let mut parameter = Parameter::new(name);
         parameter.parameter_in = ParameterIn::Header;
@@ -524,15 +529,6 @@ fn streamed_operation(docs: &StreamedFile) -> OperationBuilder {
 }
 
 fn thumbnail_response() -> ApiResponse {
-    let binary = || -> RefOr<Schema> {
-        Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(Type::String)
-                .format(Some(SchemaFormat::Custom("binary".to_owned())))
-                .build(),
-        )
-        .into()
-    };
     ApiResponse::builder()
         .description("The authorized image derivative")
         .content("image/avif", Content::new(Some(binary())))
@@ -1214,16 +1210,28 @@ fn list_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "timeline, favourites, archive or hidden",
         ))
         .parameter(query_parameter("kind", "photo or video"))
+        .parameter(query_parameter(
+            "person",
+            "The global id of a person: all photos of them that the caller may view, those of \
+             shared albums and the archive included, instead of a view",
+        ))
         .response(
             "200",
             json_response("Month buckets", "PhotosTimelineBucketList"),
         )
         .response("304", ApiResponse::new("The bucket list has not changed"))
-        .response("400", ApiResponse::new("The view or kind is invalid"))
+        .response(
+            "400",
+            ApiResponse::new("The view, kind or person is invalid"),
+        )
         .response("401", ApiResponse::new("Recent authentication is required"))
         .response(
             "403",
             ApiResponse::new("The principal cannot read a timeline"),
+        )
+        .response(
+            "404",
+            problem_response("The caller sees no such person, or faces are not recognised"),
         )
         .response(
             "503",
@@ -1247,6 +1255,11 @@ fn contents_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "timeline, favourites, archive or hidden",
         ))
         .parameter(query_parameter("kind", "photo or video"))
+        .parameter(query_parameter(
+            "person",
+            "The global id of a person: all photos of them that the caller may view, those of \
+             shared albums and the archive included, instead of a view",
+        ))
         .response(
             "200",
             json_response(
@@ -1257,12 +1270,16 @@ fn contents_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response("304", ApiResponse::new("The month has not changed"))
         .response(
             "400",
-            ApiResponse::new("The month, view or kind is invalid"),
+            ApiResponse::new("The month, view, kind or person is invalid"),
         )
         .response("401", ApiResponse::new("Recent authentication is required"))
         .response(
             "403",
             ApiResponse::new("The principal cannot read a timeline"),
+        )
+        .response(
+            "404",
+            problem_response("The caller sees no such person, or faces are not recognised"),
         )
         .response(
             "503",
@@ -1285,6 +1302,17 @@ fn boolean_query_parameter(name: &str, description: &str) -> Parameter {
     parameter.schema =
         Some(Schema::Object(ObjectBuilder::new().schema_type(Type::Boolean).build()).into());
     parameter
+}
+
+/// The bytes of a file or picture.
+pub(crate) fn binary() -> RefOr<Schema> {
+    Schema::Object(
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::Custom("binary".to_owned())))
+            .build(),
+    )
+    .into()
 }
 
 pub(crate) fn string_schema() -> RefOr<Schema> {
@@ -1338,25 +1366,15 @@ fn contents_components() -> Components {
 }
 
 async fn bucket_list_route(
+    hook: Hook,
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Query(query): Query<TimelineQuery>,
     if_none_match: IfNoneMatch,
 ) -> Result<Response, Problem> {
-    let config = config(&ctx)?;
-    let (view, kind) = select_view(&principal, &query, &config)?;
-    let scope = TxScope::from_principal(&principal)?;
-    let authz = ctx.authz()?;
-    let mut tx = ctx.begin(&scope).await?;
-    let list = timeline::bucket_list(
-        &mut tx,
-        authz,
-        &principal,
-        view,
-        kind,
-        config.max_library_set,
-    )
-    .await?;
+    let selected = select(&ctx, &hook, &principal, &query).await?;
+    let mut tx = ctx.begin(&selected.scope).await?;
+    let (list, ..) = selected.buckets(&ctx, &mut tx, &principal).await?;
     let tag = list_etag(&list)?;
     let response = match if_none_match.check(&tag) {
         Err(IfNoneMatchFailed::NotModified(not_modified)) => not_modified.into_response(),
@@ -1381,6 +1399,7 @@ async fn bucket_list_route(
 }
 
 async fn bucket_contents_route(
+    hook: Hook,
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(key): Path<String>,
@@ -1388,20 +1407,9 @@ async fn bucket_contents_route(
     if_none_match: IfNoneMatch,
 ) -> Result<Response, Problem> {
     validate_month(&key)?;
-    let config = config(&ctx)?;
-    let (view, kind) = select_view(&principal, &query, &config)?;
-    let scope = TxScope::from_principal(&principal)?;
-    let authz = ctx.authz()?;
-    let mut tx = ctx.begin(&scope).await?;
-    let (list, ids) = timeline::bucket_list_with_ids(
-        &mut tx,
-        authz,
-        &principal,
-        view,
-        kind,
-        config.max_library_set,
-    )
-    .await?;
+    let selected = select(&ctx, &hook, &principal, &query).await?;
+    let mut tx = ctx.begin(&selected.scope).await?;
+    let (list, ids, listed) = selected.buckets(&ctx, &mut tx, &principal).await?;
     let bucket = list.buckets.iter().find(|bucket| bucket.key == key);
     let response = if let Some(bucket) = bucket {
         let tag =
@@ -1410,7 +1418,11 @@ async fn bucket_contents_route(
             Err(IfNoneMatchFailed::NotModified(not_modified)) => not_modified.into_response(),
             Err(failure @ IfNoneMatchFailed::PreconditionFailed(_)) => failure.into_response(),
             Ok(()) => {
-                let listed = crate::copies::listed(&mut tx, authz, &principal, &ids).await?;
+                let listed = match listed {
+                    Some(listed) => Arc::new(listed),
+                    None => crate::copies::listed(&mut tx, ctx.authz()?, &principal, &ids).await?,
+                };
+                let (view, kind) = (selected.view, selected.kind);
                 let items =
                     bucket_items(&mut tx, &principal, &ids, &listed, &key, view, kind).await?;
                 (tag, Json(PhotosTimelineBucketContents { items })).into_response()
@@ -1421,6 +1433,68 @@ async fn bucket_contents_route(
     };
     tx.commit().await?;
     Ok(response)
+}
+
+/// What a timeline request asks for.
+struct Selected<'a> {
+    scope: TxScope,
+    config: PhotosConfig,
+    view: TimelineView,
+    kind: Option<AssetKind>,
+    person: Option<(Uuid, &'a dyn PhotoIntelligence, Wants)>,
+}
+
+/// Reads a timeline request. A person is not found on a server that knows no people.
+async fn select<'a>(
+    ctx: &ModuleCtx,
+    hook: &'a Hook,
+    principal: &Principal,
+    query: &TimelineQuery,
+) -> Result<Selected<'a>, Problem> {
+    let config = config(ctx)?;
+    let (view, kind) = select_view(principal, query, &config)?;
+    let scope = TxScope::from_principal(principal)?;
+    let person = match query.person.as_deref() {
+        None => None,
+        Some(id) => {
+            let id: Id<Person> = id
+                .parse()
+                .map_err(|_| invalid_query("person", "expected the global id of a person"))?;
+            let hook = with_wants(ctx, &scope, hook.as_deref()).await?;
+            let (hook, wants) = hook.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+            Some((id.uuid(), hook, wants))
+        }
+    };
+    Ok(Selected {
+        scope,
+        config,
+        view,
+        kind,
+        person,
+    })
+}
+
+impl Selected<'_> {
+    /// The buckets and the ids of the caller's library they are made from. For a person, the ids
+    /// of all photos the caller may view, and those of them that are listed.
+    async fn buckets(
+        &self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+    ) -> Result<(BucketList, Vec<Uuid>, Option<Listed>), Problem> {
+        let (authz, max) = (ctx.authz()?, self.config.max_library_set);
+        let Some((person, hook, wants)) = self.person else {
+            let (list, ids) =
+                timeline::bucket_list_with_ids(tx, authz, principal, self.view, self.kind, max)
+                    .await?;
+            return Ok((list, ids, None));
+        };
+        let photos = hook.person_assets(tx, principal, person, wants).await?;
+        let (ids, listed) = (photos.visible, photos.listed);
+        let list = timeline::bucket_list_among(tx, principal, &ids, &listed, self.kind).await?;
+        Ok((list, ids, Some(listed)))
+    }
 }
 
 pub(crate) fn config(ctx: &ModuleCtx) -> Result<PhotosConfig, Problem> {
@@ -1438,7 +1512,11 @@ fn select_view(
     if principal.kind() == PrincipalKind::Link {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
+    if query.view.is_some() && query.person.is_some() {
+        return Err(invalid_query("view", "a person's photos have no views"));
+    }
     let view = match query.view.as_deref().unwrap_or("timeline") {
+        _ if query.person.is_some() => TimelineView::Everything,
         "timeline" => TimelineView::Timeline,
         "favourites" => TimelineView::Favourites,
         "archive" => TimelineView::Archive,
@@ -1503,10 +1581,10 @@ fn list_etag(list: &BucketList) -> Result<ETag, Problem> {
 }
 
 pub(crate) async fn bucket_items(
-    tx: &mut stube_sdk::scope::HouseholdTx,
+    tx: &mut HouseholdTx,
     principal: &Principal,
     ids: &[Uuid],
-    listed: &crate::copies::Listed,
+    listed: &Listed,
     key: &str,
     view: TimelineView,
     kind: Option<AssetKind>,
@@ -1514,16 +1592,8 @@ pub(crate) async fn bucket_items(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let kind_name = kind.map(|kind| match kind {
-        AssetKind::Photo => "photo",
-        AssetKind::Video => "video",
-    });
-    let view_name = match view {
-        TimelineView::Timeline => "timeline",
-        TimelineView::Favourites => "favourites",
-        TimelineView::Archive => "archive",
-        TimelineView::Hidden => "hidden",
-    };
+    let view_name = view.name();
+    let kind_name = kind.map(AssetKind::name);
     let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(
         "SELECT a.id, a.taken_local, \
            a.width, a.height, \
@@ -1541,6 +1611,7 @@ pub(crate) async fn bucket_items(
              WHEN 'favourites' THEN visible.favourite AND NOT visible.hidden \
              WHEN 'archive' THEN visible.archived AND NOT visible.hidden \
              WHEN 'hidden' THEN visible.hidden \
+             WHEN 'everything' THEN NOT visible.hidden \
              ELSE false END \
          ORDER BY a.taken_local DESC, a.id DESC",
     )
@@ -1590,7 +1661,7 @@ pub(crate) fn item_of(
 /// The listed stills whose clip the caller may play: it is among the `visible` ids, and
 /// `/motion` would serve it. Links never play motion.
 pub(crate) async fn playable_stills(
-    tx: &mut stube_sdk::scope::HouseholdTx,
+    tx: &mut HouseholdTx,
     principal: &Principal,
     visible: &[Uuid],
     rows: &[PhotosTimelineBucketItemRow],
@@ -1879,7 +1950,7 @@ pub(crate) mod tests {
 
     fn app(db: &Db, principal: Principal) -> Router {
         let ctx = context(db);
-        let app = super::routes()
+        let app = super::routes(&None)
             .into_iter()
             .fold(Router::new(), |app, route| {
                 app.route(route.path, route.handler)
@@ -1889,7 +1960,7 @@ pub(crate) mod tests {
 
     #[test]
     fn thumbnail_route_is_registered() {
-        assert!(super::routes().iter().any(|route| {
+        assert!(super::routes(&None).iter().any(|route| {
             route.method == http::Method::GET && route.path == "/assets/{id}/thumbnail/{variant}"
         }));
     }
@@ -3600,7 +3671,7 @@ pub(crate) mod tests {
 
     #[test]
     fn motion_route_is_registered_as_a_documented_binary_stream() {
-        let routes = super::routes();
+        let routes = super::routes(&None);
         let route = routes
             .iter()
             .find(|route| route.path == "/assets/{id}/motion")
@@ -3641,7 +3712,7 @@ pub(crate) mod tests {
 
     #[test]
     fn photos_route_shapes_match_the_client_contract() {
-        let routes = super::routes();
+        let routes = super::routes(&None);
         let paths: Vec<_> = routes.iter().map(|route| route.path).collect();
 
         assert_eq!(

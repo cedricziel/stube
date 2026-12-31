@@ -51,7 +51,9 @@ public actor FilesPlace {
 
     private let homeName: String
     private let client: @Sendable (_ fresh: Bool) async throws -> StubeClient
-    private let fetch: Fetch
+    let fetch: Fetch
+    /// How long the server wants to be left alone while it makes a preview.
+    let wait: Duration
     let draftLabel: String
     let digest: Digest
     /// How many bytes one request sends. The system gives an extension little memory.
@@ -78,8 +80,10 @@ public actor FilesPlace {
         homeName: String, draftLabel: String = "",
         client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient,
         fetch: @escaping Fetch = { try await $0.download($1, started: $2) },
-        digest: @escaping Digest = { _ in throw CocoaError(.featureUnsupported) }, part: Int = 4 << 20
+        digest: @escaping Digest = { _ in throw CocoaError(.featureUnsupported) }, part: Int = 4 << 20,
+        wait: Duration = .seconds(3)
     ) {
+        self.wait = wait
         self.draftLabel = draftLabel
         self.digest = digest
         self.part = part
@@ -131,40 +135,47 @@ public actor FilesPlace {
         PlaceAnchor(try await readSpaces())
     }
 
-    /// Reads one page of changes, of one space.
+    /// Reads one page of changes of every space.
     public func changes(since anchor: PlaceAnchor) async throws -> PlaceChanges {
         let current = try await readSpaces()
+        // A new space starts at its current state, because the system lists it when it is opened.
         var next = PlaceAnchor(current)
         let lost = anchor.spaces.filter { next.spaces[$0.key] == nil }.map(\.value.root)
-        // A new space starts at its current state, because the system lists it when it is opened.
-        let behind = anchor.spaces.filter { id, known in next.spaces[id].map { $0.state != known.state } ?? false }
-            .sorted { $0.key < $1.key }
-        for (id, known) in behind { next.spaces[id] = known }
-        // Always all spaces, because no change state tells of a new name.
-        let tops = current.map { PlaceItem($0, homeName: homeName) }
-        guard let (id, known) = behind.first else {
-            return PlaceChanges(updated: tops, deleted: lost, anchor: next, more: false)
+        var changed: Set<String> = []
+        var destroyed: [(FilesSpace, Set<String>)] = []
+        var more = false
+        // Each is asked: the server writes a state differently every time, so two that differ
+        // do not mean that something changed.
+        for space in current {
+            guard let known = anchor.spaces[space.id] else { continue }
+            let page = try await changes(of: space.id, since: known.state)
+            let ids = page.created + page.updated + page.destroyed
+            // The old state stays when nothing happened, so that the anchor stays the same too.
+            next.spaces[space.id]?.state = ids.isEmpty && !page.hasMore ? known.state : page.newState
+            changed.formUnion(ids)
+            destroyed.append((space, Set(page.destroyed)))
+            more = more || page.hasMore
         }
+        // A file that moved to another space counts as destroyed in its old one.
+        let ids = changed.subtracting(current.map(\.root)).sorted()
+        var found = try await find(ids)
+        let missing = Set(ids).subtracting(found.map(\.id))
+        for (space, ids) in destroyed { found += try await latest(ids.intersection(missing), inTrashOf: space) }
+        // Always all spaces, because no change state tells of a new name.
+        return PlaceChanges(
+            updated: current.map { PlaceItem($0, homeName: homeName) } + found,
+            deleted: lost + missing.subtracting(found.map(\.id)).sorted(), anchor: next, more: more)
+    }
 
-        let page: FilesChanges
+    private func changes(of space: String, since state: String) async throws -> FilesChanges {
         do {
-            page = try await ask { try await $0.listSpaceChanges(id: id, since: known.state) }
+            return try await ask { try await $0.listSpaceChanges(id: space, since: state) }
         } catch let error as StubeResponseError where error.status == 410 {
             throw PlaceError.expired
         } catch PlaceError.gone {
-            // Lost since the listing above. The next request leaves it out.
+            // Lost since it was listed. The next request leaves it out.
             throw PlaceError.expired
         }
-        next.spaces[id]?.state = page.newState
-        // A file that moved to another space counts as destroyed in its old one.
-        let roots = Set(current.map(\.root))
-        let ids = Set(page.created + page.updated + page.destroyed).subtracting(roots).sorted()
-        var found = try await find(ids)
-        let missing = Set(ids).subtracting(found.map(\.id)).sorted()
-        if let space = current.first(where: { $0.id == id }) { found += try await latest(missing, inTrashOf: space) }
-        return PlaceChanges(
-            updated: tops + found, deleted: lost + Set(ids).subtracting(found.map(\.id)).sorted(), anchor: next,
-            more: page.hasMore || behind.count > 1)
     }
 
     /// Those of `ids` that the member may view and the place shows.

@@ -70,3 +70,5 @@ with the crate, package or module that shows them.
   translated when they are read ([design D8](design.md#d8-notices)).
 - A language choice on pages before sign-in. They follow the browser.
 - A service or file format for outside translators. Nobody has asked for one.
+- German on Apple TV and in the Linux desktop pilot. Both are English today; the
+  [roadmap](../../../../docs/roadmap.md#what-comes-next) keeps them.

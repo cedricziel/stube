@@ -1,7 +1,6 @@
 import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'backup_access.dart';
@@ -112,7 +111,7 @@ final class BackupAccessFlow {
   }
 
   /// Requests what is missing, then reports what was granted; nothing when everything already
-  /// is. Call it only after the person confirmed an explanation (see [askForBackupAccess]).
+  /// is. Call it only after the person agreed on the page that explains why.
   Future<BackupAccess> requestAfterExplanation() async {
     final before = await current();
     if (before.media == LibraryAccess.full && before.location) return before;
@@ -123,38 +122,4 @@ final class BackupAccessFlow {
     }
     return current();
   }
-}
-
-/// Explains why backup needs access, then, only if the person chooses to continue, requests it.
-/// Returns what was granted, or null when the person chose not now (nothing is requested).
-Future<BackupAccess?> askForBackupAccess(
-  BuildContext context,
-  BackupAccessFlow flow,
-) async {
-  final proceed = await showDialog<bool>(
-    context: context,
-    builder: (_) => AlertDialog(
-      title: const Text('Back up your photos and videos'),
-      content: const Text(
-        'Stube Photos reads your photos and videos to back them up to Stube. '
-        'Android will now ask for access to them, then for the location saved '
-        'in your photos, so they are backed up exactly as taken. You can '
-        'share only some photos and videos instead, and then only those are '
-        'backed up. '
-        'Stube Photos never changes or deletes them.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('Not now'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          child: const Text('Continue'),
-        ),
-      ],
-    ),
-  );
-  if (proceed != true) return null;
-  return flow.requestAfterExplanation();
 }

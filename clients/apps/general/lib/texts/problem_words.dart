@@ -9,7 +9,11 @@ String problemWords(BuildContext context, StubeProblem problem) =>
 
 /// [problemWords] in [language].
 String problemWordsIn(StubeLanguage language, StubeProblem problem) {
-  if (language == StubeLanguage.english) return problem.detail ?? problem.title;
+  // English shows the server's own words, except where they say nothing to a person.
+  if (language == StubeLanguage.english &&
+      problem.type != 'urn:stube:problem:unauthenticated') {
+    return problem.detail ?? problem.title;
+  }
   final (:title, :detail) = StubeTexts.inLanguage(language)
       .problem(problem.type, title: problem.title, detail: problem.detail);
   return detail == null ? title : '$title. $detail';

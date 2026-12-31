@@ -121,7 +121,7 @@ A club needs to edit documents without circulating copies. Two members can co-ed
 ## What comes next
 
 - **Recovery and portability.** Extend the first restore drill to guided upgrades, TrueNAS, storage limits and integrity checks, bulk undo, configurable history and a readable household export. Show the last verified restore separately from the last successful backup. Include originals, photo sidecars, calendars, contacts and notes as each becomes available.
-- **Everyday access.** After Mac, expand desktop coverage to Windows and extend the Linux pilot. Add multiple selected folders and on-demand files. Show people what remains local when access ends. Keep Music working while other apps are open.
+- **Everyday access.** After Mac, expand desktop coverage to Windows and extend the Linux pilot. Add multiple selected folders and on-demand files. Show people what remains local when access ends. Keep Music working while other apps are open. Show Apple TV and the Linux pilot in German too; both are English today.
 - **Household paperwork.** Test receipts, expiring contracts, duplicate detection and email intake after invoice retrieval works. Keep local intelligence optional. People must be able to complete the same work manually.
 - **Group coordination.** Consider bookmarks, polls and forms when a pilot group needs them. Keep CalDAV and CardDAV available alongside the Stube calendar and address book. Keep ordinary tasks in General and camera backup in Photos.
 - **Later bets.** Recipes, inventory, mail clients and calls need repeated demand. Revisit a marketplace when independent module authors need distribution. Defer custom office engines, mail hosting, password storage, enterprise compliance, broad automation and further shell customization.

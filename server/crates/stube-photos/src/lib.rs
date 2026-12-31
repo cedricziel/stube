@@ -101,7 +101,7 @@ impl Module for Photos {
         for def in authz::types() {
             contributions.add(def);
         }
-        for route in http::routes() {
+        for route in http::routes(&self.2) {
             contributions.add(route);
         }
         contributions.add(status::route(&self.2));

@@ -8,15 +8,21 @@ use futures_util::TryStreamExt as _;
 use stube_sdk::blobs::{BlobError, BlobHash, ByteRange};
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Problem};
+use stube_sdk::{
+    BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Principal, Problem,
+};
 use uuid::Uuid;
 
 use crate::PhotosConfig;
+use crate::copies::{Listed, listed_beyond};
+use crate::library::{library_ids, viewable_ids};
 use crate::status::PhotosIntelligence;
 use crate::timeline::AssetKind;
 
 /// The largest preview handed out; the worker takes no larger picture.
 const MAX_PREVIEW: usize = 32 * 1024 * 1024;
+
+stube_sdk::id_kind!(Person, "photos", "person");
 
 /// An asset whose preview is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +45,15 @@ pub struct Wants {
     pub embedding: bool,
     /// The household setting `face_recognition`.
     pub faces: bool,
+}
+
+/// The photos in which somebody sees a person.
+#[derive(Debug)]
+pub struct PersonPhotos {
+    /// The ids of all photos they may view, of whoever.
+    pub(crate) visible: Vec<Uuid>,
+    /// Those of the person: one of identical copies and none that are hidden.
+    pub(crate) listed: Listed,
 }
 
 /// What Photos tells an implementation. Each call shares the transaction of the change it
@@ -96,6 +111,21 @@ pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// The photos of `person` that `principal` sees: at least one.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` when they may not see the person, there is none, or `wants` no faces.
+    fn person_assets<'a>(
+        &'a self,
+        _tx: &'a mut HouseholdTx,
+        _principal: &'a Principal,
+        _person: Uuid,
+        _wants: Wants,
+    ) -> BoxFuture<'a, Result<PersonPhotos, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+
     /// How the reading of the household in `scope` goes, for a person who `manages` it or not.
     /// Only the first may learn how the worker is.
     fn status<'a>(
@@ -145,6 +175,26 @@ impl PhotosStore {
         crate::settings::wants(self.ctx()?, scope).await
     }
 
+    /// The ids of all photos `principal` may view, and which of them stands for each, their own
+    /// before one that others share, and which they have hidden.
+    ///
+    /// # Errors
+    ///
+    /// `library-too-large`, or a failure of authorization or the database.
+    pub(crate) async fn seen(
+        &self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+    ) -> Result<(Vec<Uuid>, Arc<Listed>), Problem> {
+        let ctx = self.ctx()?;
+        let max = crate::http::config(ctx)?.max_library_set;
+        let authz = ctx.authz()?;
+        let ids = viewable_ids(tx, authz, principal, max).await?;
+        let library = library_ids(tx, authz, principal, max).await?;
+        let listed = listed_beyond(tx, authz, principal, &ids, &library).await?;
+        Ok((ids, listed))
+    }
+
     /// The upright JPEG preview of `asset`. This checks no person's access: for a request,
     /// check `view` on the asset first.
     ///
@@ -169,10 +219,21 @@ impl PhotosStore {
         .await
         .map_err(|_| internal())?;
         tx.commit().await.map_err(|_| internal())?;
-        let hash: BlobHash = hash
-            .ok_or_else(not_found)?
-            .parse()
-            .map_err(|_| internal())?;
+        self.preview_at(scope, asset, &hash.ok_or_else(not_found)?)
+            .await
+    }
+
+    /// The preview of `asset` that is stored under `hash`, or `not-found` when it is gone.
+    /// Like [`Self::preview`], this checks no person's access.
+    pub(crate) async fn preview_at(
+        &self,
+        scope: &TxScope,
+        asset: Uuid,
+        hash: &str,
+    ) -> Result<Bytes, Problem> {
+        let internal = || Problem::core(CoreProblem::Internal);
+        let ctx = self.ctx()?;
+        let hash: BlobHash = hash.parse().map_err(|_| internal())?;
         let owner =
             GlobalId::from_parts(crate::MODULE_ID, "asset", asset).map_err(|_| internal())?;
         let mut body = match ctx
@@ -182,7 +243,7 @@ impl PhotosStore {
             .await
         {
             Ok(blob) => blob.body,
-            Err(BlobError::NotFound) => return Err(not_found()),
+            Err(BlobError::NotFound) => return Err(Problem::core(CoreProblem::NotFound)),
             Err(_) => return Err(internal()),
         };
         let mut preview = BytesMut::new();

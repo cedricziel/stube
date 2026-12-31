@@ -2068,7 +2068,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     final shown = _recoveryShown;
     final says = ImportWords.inLanguage(StubeLanguageScope.of(context));
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showStubeDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
         scrollable: true,
@@ -2489,7 +2489,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       // The person chose something else while this was being asked: no prompt, no change.
       return _unchecked(server);
     }
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showStubeDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => ServerSwitchDialog(
@@ -3262,7 +3262,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final commitAccepted = Completer<void>();
     final committedSession = Completer<AccountSession>();
     try {
-      final replacement = await showDialog<AccountSession>(
+      final replacement = await showStubeDialog<AccountSession>(
         context: context,
         builder: (dialogContext) {
           final route = ModalRoute.of(dialogContext);
@@ -3287,68 +3287,65 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             return matches;
           }
 
-          return StubeTranslated(
-            child: PopScope<Object?>(
-              canPop: true,
-              onPopInvokedWithResult: (didPop, _) {
-                if (didPop) routeDismissed = true;
-              },
-              child: Scaffold(
-                appBar: AppBar(
-                  title: Text(
-                    title ??
-                        PhotosTexts.of(dialogContext).signInAgainForLibrary,
-                  ),
-                  leading: IconButton(
-                    tooltip: PhotosTexts.of(dialogContext).cancelSignIn,
-                    onPressed: routeIsCurrent()
-                        ? () {
-                            routeDismissed = true;
+          return PopScope<Object?>(
+            canPop: true,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) routeDismissed = true;
+            },
+            child: Scaffold(
+              appBar: AppBar(
+                title: Text(
+                  title ?? PhotosTexts.of(dialogContext).signInAgainForLibrary,
+                ),
+                leading: IconButton(
+                  tooltip: PhotosTexts.of(dialogContext).cancelSignIn,
+                  onPressed: routeIsCurrent()
+                      ? () {
+                          routeDismissed = true;
+                          Navigator.of(dialogContext).pop();
+                        }
+                      : null,
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+              body: SafeArea(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: SignInPanel(
+                      key: const ValueKey<String>('photos-library-reauth'),
+                      app: photosOAuthApp,
+                      server: expected.server,
+                      title: StubeTexts.of(dialogContext)
+                          .signInTo(shownAddress(expected.server.origin)),
+                      sessions: services.sessions,
+                      browser: widget.browser,
+                      httpClient: widget.httpClient,
+                      flow: _flow,
+                      busy: _saving,
+                      canAdopt: canAdopt,
+                      mismatch: mismatch,
+                      isAttemptCurrent: routeIsCurrent,
+                      onCommitAccepted: () {
+                        if (!commitAccepted.isCompleted) {
+                          commitAccepted.complete();
+                        }
+                      },
+                      onSignedIn: (session) {
+                        if (!committedSession.isCompleted) {
+                          committedSession.complete(session);
+                        }
+                        if (!_isLibraryReplacement(expected, session)) {
+                          wrongAccount = true;
+                          if (routeIsCurrent()) {
                             Navigator.of(dialogContext).pop();
                           }
-                        : null,
-                    icon: const Icon(Icons.close),
-                  ),
-                ),
-                body: SafeArea(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 480),
-                      child: SignInPanel(
-                        key: const ValueKey<String>('photos-library-reauth'),
-                        app: photosOAuthApp,
-                        server: expected.server,
-                        title: StubeTexts.of(dialogContext)
-                            .signInTo(shownAddress(expected.server.origin)),
-                        sessions: services.sessions,
-                        browser: widget.browser,
-                        httpClient: widget.httpClient,
-                        flow: _flow,
-                        busy: _saving,
-                        canAdopt: canAdopt,
-                        mismatch: mismatch,
-                        isAttemptCurrent: routeIsCurrent,
-                        onCommitAccepted: () {
-                          if (!commitAccepted.isCompleted) {
-                            commitAccepted.complete();
-                          }
-                        },
-                        onSignedIn: (session) {
-                          if (!committedSession.isCompleted) {
-                            committedSession.complete(session);
-                          }
-                          if (!_isLibraryReplacement(expected, session)) {
-                            wrongAccount = true;
-                            if (routeIsCurrent()) {
-                              Navigator.of(dialogContext).pop();
-                            }
-                            return;
-                          }
-                          if (routeIsCurrent()) {
-                            Navigator.of(dialogContext).pop(session);
-                          }
-                        },
-                      ),
+                          return;
+                        }
+                        if (routeIsCurrent()) {
+                          Navigator.of(dialogContext).pop(session);
+                        }
+                      },
                     ),
                   ),
                 ),
@@ -3356,8 +3353,6 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             ),
           );
         },
-        barrierDismissible: true,
-        useRootNavigator: true,
         routeSettings: const RouteSettings(name: 'photos.library-reauth'),
       );
       final adopted =

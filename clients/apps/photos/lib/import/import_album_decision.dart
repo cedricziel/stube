@@ -57,13 +57,11 @@ Future<AlbumListing?> askAddAnyway(
       _ => ShareWords.of(context).albumsUnavailable,
     });
   }
-  return showDialog<AlbumListing>(
+  return showStubeDialog<AlbumListing>(
     context: context,
     builder: (dialog) => AlertDialog(
       title: Text(says.addAnywayTitle(chosen.listing.name)),
-      content: StubeTranslated(
-        child: AudienceMessage(offer: offer!, destination: chosen),
-      ),
+      content: AudienceMessage(offer: offer!, destination: chosen),
       actions: <Widget>[
         TextButton(
           style: touchTarget(),
@@ -81,7 +79,7 @@ Future<AlbumListing?> askAddAnyway(
 }
 
 Future<AlbumListing?> _unavailable(BuildContext context, String words) =>
-    showDialog<AlbumListing>(
+    showStubeDialog<AlbumListing>(
       context: context,
       builder: (dialog) => AlertDialog(
         content: Text(words),
@@ -101,11 +99,9 @@ Future<AlbumListing?> askAnotherAlbum(
   BuildContext context,
   ImportAlbumSource source,
   AlbumHold hold,
-) => showDialog<AlbumListing>(
+) => showStubeDialog<AlbumListing>(
   context: context,
-  builder: (dialog) => StubeTranslated(
-    child: _AnotherAlbum(source: source, failed: hold.albumId),
-  ),
+  builder: (_) => _AnotherAlbum(source: source, failed: hold.albumId),
 );
 
 class _AnotherAlbum extends StatefulWidget {
@@ -192,7 +188,7 @@ class _AnotherAlbumState extends State<_AnotherAlbum> {
 /// "Skip the album": asks once, and says the photos stay in the library.
 Future<bool> askSkipAlbum(BuildContext context) async {
   final says = ImportWords.of(context);
-  final sure = await showDialog<bool>(
+  final sure = await showStubeDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
       title: Text(says.skipAlbumTitle),

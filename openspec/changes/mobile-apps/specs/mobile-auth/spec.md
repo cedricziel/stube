@@ -204,7 +204,7 @@ Token refresh SHALL hold an exclusive lock per account, re-read the stored refre
 
 ### Requirement: Expired access tokens are refreshed once on 401
 
-When an API call returns 401 with problem type `urn:stube:problem:unauthenticated`, `stube_core` SHALL refresh the access token once and repeat the call with the same `Idempotency-Key`; after a second 401 the app SHALL mark the account signed out. Photos SHALL do that only when the sign-in has ended or the phone keeps no token; otherwise it SHALL keep the account and, without opening a sign-in by itself, let the person sign in again.
+When an API call returns 401 with problem type `urn:stube:problem:unauthenticated`, `stube_core` SHALL refresh the access token once and repeat the call with the same `Idempotency-Key`; after a second 401 the app SHALL mark the account signed out. Photos and Hub SHALL do that only when the sign-in has ended or the phone keeps no token; otherwise it SHALL keep the account and, without opening a sign-in by itself, let the person sign in again.
 
 #### Scenario: Token expired during a mutation
 
@@ -220,6 +220,11 @@ When an API call returns 401 with problem type `urn:stube:problem:unauthenticate
 
 - **WHEN** the token endpoint gives Photos a fresh token and the server still answers 401 `urn:stube:problem:unauthenticated`
 - **THEN** the person stays signed in, the Library, albums, photos and videos say to sign in again, and a refused add-photos page opens the sign-in; Cancel stays signed in and no sign-in opens again by itself
+
+#### Scenario: Hub is refused although the sign-in has not ended
+
+- **WHEN** the token endpoint gives Hub a fresh token and the server still answers 401 `urn:stube:problem:unauthenticated`
+- **THEN** the person stays signed in, and over the page Hub says to sign in again, offering "Sign in again" and a way to close the message; no sign-in opens by itself
 
 #### Scenario: Photos' sign-in was ended elsewhere
 

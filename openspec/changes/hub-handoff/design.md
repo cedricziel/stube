@@ -25,6 +25,7 @@ No schema, event or file changes. Nothing is stored.
 ## Risks / Trade-offs
 
 - A device signed in to another server or household gets a refusal, not a prompt to switch.
+- A photo opened from Photos search is offered as the start page.
 - An event open in Calendar has no address of its own, so Calendar is offered at its start page.
 - CI has no job that runs the native tests, so they run on a Mac before each merge that changes Swift. Only two real devices prove the transfer.
 

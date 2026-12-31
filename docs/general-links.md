@@ -1,5 +1,5 @@
 ---
-description: Open a folder from Shortcuts or another app.
+description: Open a folder from another app, or continue a Hub page on another Apple device.
 slug: file-links
 ---
 
@@ -64,6 +64,28 @@ For an app address, Hub checks for an exact match in the current household’s e
 Hub never fetches or follows the web address, and the link never signs you in. Sign-in has its own, separate callback.
 
 If Hub is closed, it starts and loads your household's apps first. A link that arrives while you are signed out is dropped at once, so signing in afterwards opens nothing; open it again. Signing out or switching households drops a link that Hub has not opened or shown yet. On an iPhone, opening a link twice in a row opens it once, a newer link replaces an older one that is still being checked, and a link that Hub could not use within a minute is dropped. On an Android phone, a newer link replaces the screen of an older one, and closing the screen opens nothing.
+
+## Continue a page on another Apple device
+
+You can start on a page in Hub on an iPhone, iPad or Mac and continue on another of them with Apple's Handoff.
+
+Before you start, check that both devices:
+
+- use the same Apple Account
+- have Handoff, Wi-Fi and Bluetooth turned on
+- are near each other
+- have Hub signed in to the same server
+
+Open the page in Hub, then continue on the other device:
+
+- **Mac:** choose the Hub icon that appears in the Dock.
+- **iPhone or iPad:** open the app switcher, then tap the Hub banner at the bottom of the screen.
+
+A device without Hub opens the page in its browser.
+
+Hub sends only the page's web address, without anything after `?`. It sends no title, content or sign-in. The receiving Hub checks access with its own account and active household. If the page is on another server, or isn't visible in that household, you get a message. If nobody is signed in, Hub drops the page.
+
+Unsaved text, playback and scroll position stay behind. Home and Settings offer nothing to continue. A page without its own address opens the app's start page instead. Examples are a new form, an event open in Calendar and a photo opened from Photos search.
 
 ## Tap a link to your server (self-built Hub)
 

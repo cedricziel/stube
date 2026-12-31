@@ -117,11 +117,11 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12d. Execute an authorized shopping action
 
-- [ ] 12d.1 After 12d-suspended and 12d-handoff, fail `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before replacing the unavailable handler. Repeat the revocation cases through the worker. Test household isolation, terminal denial after grants return and bounded transient retries using the same execution key even after item removal. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions. Record the outcome on the run. In `stopped_retry_says_the_item_may_exist`, add a Workflows migration that marks a run that stops or fails after an earlier attempt as uncertain. Keep activation unavailable until this passes.
+- [x] 12d.1 After 12d-suspended and 12d-handoff, fail `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before replacing the unavailable handler. Repeat the revocation cases through the worker. Test household isolation, terminal denial after grants return and bounded transient retries using the same execution key even after item removal. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions. Record the outcome on the run. In `stopped_retry_says_the_item_may_exist`, add a Workflows migration that marks a run that stops or fails after an earlier attempt as uncertain. Keep activation unavailable until this passes.
 
 ## 13a. Let Workflows manage its own comparison
 
-- [ ] 13a.1 After 12c3, fail `comparison_management_defaults_closed` and `comparison_management_round_trips_wit` before adding check, bind and disable to `ComparisonApprovals` and WIT at the next coordinated contract minor. Each takes the member and the caller's household transaction. The check covers the source, the action, its target and its input. Existing implementations compile unchanged, because the new methods refuse by default. Update module and SDK guidance.
+- [x] 13a.1 After 12c3, fail `comparison_management_defaults_closed` and `comparison_management_round_trips_wit` before adding check, bind and disable to `ComparisonApprovals` and WIT at the next coordinated contract minor. Each takes the member and the caller's household transaction. The check covers the source, the action, its target and its input. Existing implementations compile unchanged, because the new methods refuse by default. Update module and SDK guidance.
 
 ## 13b. Serve comparison management from the host
 
@@ -137,7 +137,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 14. Inspect and retry
 
-- [ ] 14.1 Fail `history_parity_redacts_after_revocation` and `concurrent_retry_parity_one_effect` before exposing paged history, detail and guarded retry through REST and MCP. Show an uncertain run as one whose item may already be on the list. Show a run whose worker died on its last attempt as failed, not as still running.
+- [ ] 14.1 Fail `history_parity_redacts_after_revocation` and `concurrent_retry_parity_one_effect` before exposing paged history, detail and guarded retry through REST and MCP. Show an uncertain run as one whose item may already be on the list. A run can stay marked as running after its Job ended, because the worker died, an operator cancelled the Job or the outcome could not be saved. Show such a run as failed and uncertain.
 
 ## 15. Configure on web
 

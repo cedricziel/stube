@@ -451,6 +451,14 @@ for path in \
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# So are the routes about the people in photos.
+for path in persons persons/0190aa00-0000-7000-8000-000000000001/faces assets/0190aa00-0000-7000-8000-000000000001/faces faces/0190aa00-0000-7000-8000-000000000001/thumbnail; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/photos/v1/$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+# So is naming one of them.
+curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/json' -H 'If-Match: "1"' -d '{"name":"Oma"}' \
+  "http://127.0.0.1:$port/api/photos/v1/persons/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 # Backup status requires a signed-in web or Hub session.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/system/backup" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
