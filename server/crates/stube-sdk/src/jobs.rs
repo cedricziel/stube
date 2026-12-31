@@ -307,6 +307,9 @@ pub trait Jobs: Send + Sync {
     /// Enqueues a job for `matched`, a host-issued match from the current `delivery`.
     /// The default refuses so a legacy implementation never falls back to an ordinary
     /// enqueue.
+    ///
+    /// [`JobError::Forbidden`] is final for this match: skip it and handle the rest of the
+    /// event. A handler that fails instead gets the same refusal on every retry.
     fn enqueue_matched<'a>(
         &'a self,
         _delivery: &'a mut DeliveryTx,

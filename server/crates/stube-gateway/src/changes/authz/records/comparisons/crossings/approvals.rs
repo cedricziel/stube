@@ -643,3 +643,5 @@ async fn other_approval_trigger_denials_stay_internal() {
     );
     assert!(approval_row(&fixture).await.is_none());
 }
+
+mod handoff;

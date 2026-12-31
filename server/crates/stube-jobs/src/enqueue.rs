@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use sqlx::PgConnection;
 use stube_db::InstanceTx;
+use stube_sdk::events::{DeliveryTx, RecordMatch};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::scope::module_lock_name;
@@ -84,6 +85,21 @@ impl Jobs for ModuleJobs {
         name: &'a str,
     ) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(crate::schedule::delete(tx.conn(), self.module, name))
+    }
+
+    fn enqueue_matched<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        matched: &'a RecordMatch,
+        req: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>> {
+        Box::pin(crate::matched::enqueue(
+            delivery,
+            &self.registry,
+            self.module,
+            matched,
+            req,
+        ))
     }
 }
 
