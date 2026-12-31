@@ -216,6 +216,44 @@ async fn action_parity_over_rest_and_mcp() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removal_waits_for_the_members_yes() {
+    let shelf = Shelf::on().await;
+    let me = shelf.f.account;
+    let other = shelf.member().await;
+    shelf
+        .f
+        .admin_sql(&["UPDATE core.mcp_approvals SET unattended_writes = false"])
+        .await;
+    let made = shelf.mcp(me, "new_list", &json!({"title": "Pantry"}));
+    let list = json!({"id": made.structured()["id"]});
+    shelf.done(
+        "share_list",
+        &json!({"id": list["id"], "account": other, "role": "reader"}),
+    );
+
+    let token = shelf.f.token_for(me, "agent", SCOPES, "/mcp");
+    let remove = |answer: Value| {
+        let input = json!({"id": list["id"], "account": other, "idempotency_key": Uuid::now_v7()});
+        shelf
+            .f
+            .mcp_answered(&token, "shelf_unshare_list", &input, &answer)
+    };
+    let declined = remove(json!({"action": "decline"}));
+    assert_eq!(
+        declined.tool_problem()["type"],
+        "urn:stube:problem:mcp:confirmation-declined",
+        "{}",
+        declined.text
+    );
+    assert_eq!(shelf.rest(other, "list_items", &list).status, 200);
+
+    let agreed = remove(json!({"action": "accept", "content": {"confirm": true}}));
+    assert_eq!(agreed.structured(), &json!({}), "{}", agreed.text);
+    assert_eq!(shelf.rest(other, "list_items", &list).status, 404);
+    shelf.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn missing_scope_hides_the_tool_and_forbids_the_route() {
     let shelf = Shelf::on().await;
     let list = shelf.list();
