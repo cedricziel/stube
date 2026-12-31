@@ -19,13 +19,15 @@ class _Dialog implements SaveDialog {
   _Dialog(this.root);
 
   final Directory root;
-  final saved = <({String name, String body, String path})>[];
+  final saved = <({String name, String body, List<int> bytes, String path})>[];
   final scratches = <Directory>[];
   Future<bool> Function(String path)? onSave;
+  void Function()? onScratch;
   bool answer = true;
 
   @override
   Future<Directory> createScratchDirectory() async {
+    onScratch?.call();
     final directory = await root.createTemp('save-');
     scratches.add(directory);
     return directory;
@@ -33,9 +35,11 @@ class _Dialog implements SaveDialog {
 
   @override
   Future<bool> save({required String sourcePath}) async {
+    final file = File(sourcePath);
     saved.add((
-      name: File(sourcePath).uri.pathSegments.last,
-      body: File(sourcePath).readAsStringSync(),
+      name: file.uri.pathSegments.last,
+      body: file.readAsStringSync(),
+      bytes: file.readAsBytesSync(),
       path: sourcePath,
     ));
     return onSave == null ? answer : onSave!(sourcePath);
@@ -66,6 +70,12 @@ void main() {
     dialog: dialog,
     isCurrent: () => current,
   );
+
+  Future<bool> saveText({required String name, required String text}) async =>
+      saver().saveTextBytes(
+        name: name,
+        bytes: encodeSaveText('text/csv', text),
+      );
 
   void expectNoScratchLeft() {
     for (final directory in dialog.scratches) {
@@ -397,4 +407,131 @@ void main() {
       }
     },
   );
+
+  test('a_table_is_saved_byte_for_byte', () async {
+    const text = '\uFEFF"Name";"Absender"\r\n"Strom.pdf";"Südwerke ⚡"\r\n';
+
+    expect(await saveText(name: 'Unterlagen 2026.csv', text: text), isTrue);
+
+    expect(dialog.saved.single.name, 'Unterlagen 2026.csv');
+    expect(dialog.saved.single.bytes, utf8.encode(text));
+    expect(dialog.saved.single.bytes.take(3), [0xef, 0xbb, 0xbf]);
+    expect(lookups, isEmpty);
+    expect(contentAsked, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  test('a_page_name_never_chooses_a_folder_or_type', () async {
+    for (final (name, expected) in [
+      ('Paperwork 2026.csv', 'Paperwork 2026.csv'),
+      ('Paperwork 2026.CSV', 'Paperwork 2026.csv'),
+      ('../Reports/notes.txt', 'notes.txt.csv'),
+      (r'C:\Users\me\x.txt', 'x.txt.csv'),
+      ('../../etc/passwd', 'passwd.csv'),
+      ('a\u202Eb\u2066c.csv', 'abc.csv'),
+      ('report.zip', 'report.zip.csv'),
+      ('.csv', 'file.csv'),
+      ('  ', 'file.csv'),
+      ('..', 'file.csv'),
+      ('.hidden', 'hidden.csv'),
+      ('...x', 'x.csv'),
+      ('. .hidden', 'hidden.csv'),
+      ('. .CON', '_CON.csv'),
+      ('CON .txt', '_CON .txt.csv'),
+      ('a\u2028b\u206Ec', 'abc.csv'),
+      ('CON', '_CON.csv'),
+      ('nul.csv', '_nul.csv'),
+      ('a\u0085b', 'ab.csv'),
+      ('a\u200Bb', 'ab.csv'),
+      ('旅' * 85, '${'旅' * 83}.csv'),
+    ]) {
+      await saveText(name: name, text: '"Name"\r\n');
+
+      expect(dialog.saved.last.name, expected, reason: name);
+      expect(
+        dialog.saved.last.path,
+        equals(
+          '${dialog.scratches.last.path}${Platform.pathSeparator}$expected',
+        ),
+        reason: name,
+      );
+      expect(dialog.saved.last.name.endsWith('.csv'), isTrue, reason: name);
+      expect(utf8.encode(dialog.saved.last.name).length <= 255, isTrue);
+    }
+    expect(lookups, isEmpty);
+    expect(contentAsked, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  test('a_save_keeps_its_name_as_before', () async {
+    for (final title in ['a\u200Fb.pdf', 'a\u202Eb.pdf', 'a\u200Bb.pdf']) {
+      found = [file(title: title)];
+
+      await saver().save(_id);
+
+      expect(dialog.saved.last.name, title, reason: title);
+    }
+    expectNoScratchLeft();
+  });
+
+  test('a_table_over_the_limit_opens_no_dialog', () async {
+    for (final text in ['x' * (1024 * 1024 + 1), 'ü' * (512 * 1024 + 1)]) {
+      await expectLater(
+        saveText(name: 'Paperwork.csv', text: text),
+        throwsA(isA<SaveTextTooLarge>()),
+      );
+    }
+
+    expect(dialog.scratches, isEmpty);
+    expect(dialog.saved, isEmpty);
+    expect(lookups, isEmpty);
+    expect(contentAsked, isEmpty);
+  });
+
+  test('a_cancelled_table_leaves_no_copy', () async {
+    dialog.answer = false;
+
+    expect(
+      await saveText(name: 'Paperwork.csv', text: '\uFEFF"Name"\r\n'),
+      isFalse,
+    );
+
+    expect(dialog.saved, hasLength(1));
+    expect(dialog.scratches, hasLength(1));
+    expectNoScratchLeft();
+    expect(root.listSync(), isEmpty);
+  });
+
+  test('a_household_switch_opens_no_dialog', () async {
+    dialog.onScratch = () => current = false;
+
+    await expectLater(
+      saveText(name: 'Paperwork.csv', text: '\uFEFF"Name"\r\n'),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(dialog.scratches, hasLength(1));
+    expect(dialog.saved, isEmpty);
+    expectNoScratchLeft();
+  });
+
+  test('a_failed_table_dialog_cleans_up_for_the_next_save', () async {
+    dialog.onSave = (path) async => throw StateError('no activity');
+
+    await expectLater(
+      saveText(name: 'Paperwork.csv', text: '\uFEFF"Name"\r\n'),
+      throwsA(isA<StateError>()),
+    );
+    expectNoScratchLeft();
+    expect(root.listSync(), isEmpty);
+
+    dialog.onSave = null;
+    expect(
+      await saveText(name: 'Paperwork.csv', text: '\uFEFF"Name"\r\n'),
+      isTrue,
+    );
+    expect(dialog.saved, hasLength(2));
+    expectNoScratchLeft();
+    expect(root.listSync(), isEmpty);
+  });
 }

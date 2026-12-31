@@ -149,7 +149,7 @@ No new table, migration or event. Originals are never changed. Large pictures an
 
 | Contract | Change |
 | --- | --- |
-| `@stube/sdk` and `WEB_CONTRACT_VERSION` | 1.5.0 to 1.6.0, optional `objects.preview` |
+| `@stube/sdk` and `WEB_CONTRACT_VERSION` | 1.5.0 to the next free minor, 1.7.0 today, optional `objects.preview` |
 | `stube-sdk` module contract | minor (1.34), `request_sized` for a thumbnail |
 
 Take the next free number if another change lands first.
