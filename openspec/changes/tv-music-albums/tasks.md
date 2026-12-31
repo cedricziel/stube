@@ -6,7 +6,7 @@
 
 ## 2. Browse artists
 
-- [ ] 2.1 Start with a failing artistListsAlbumsAndAppearances. Browse artists and open their albums.
+- [x] 2.1 Start with a failing artistListsAlbumsAndAppearances. Browse artists and open their albums.
 
 ## 3. Keep the music on
 
