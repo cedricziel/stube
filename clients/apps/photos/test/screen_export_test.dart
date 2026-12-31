@@ -701,13 +701,15 @@ void main() {
         );
         // The grid's thumbnails alone make three, so the cover is waited for by itself,
         // and until its preview has taken the place of the thumbnail.
-        if (find.byType(AlbumCoverHeader).evaluate().isNotEmpty) {
+        // Large text on a small phone leaves the header without a cover.
+        final arch = find.descendant(
+          of: find.byType(AlbumCoverHeader),
+          matching: find.byType(PhotosAlbumCover),
+        );
+        if (arch.evaluate().isNotEmpty) {
           bool covered() => tester
               .widgetList<RawImage>(
-                find.descendant(
-                  of: find.byType(AlbumCoverHeader),
-                  matching: find.byType(RawImage),
-                ),
+                find.descendant(of: arch, matching: find.byType(RawImage)),
               )
               .map((picture) => picture.image?.width ?? 0)
               .any(
