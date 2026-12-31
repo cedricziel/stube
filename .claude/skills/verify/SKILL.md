@@ -683,7 +683,7 @@ On Music, check searching by part of a title keeps typing local until submission
 
 Play an album whose third track is not audio. Each track must follow the one before, the broken one must offer Next track, and focus must then be on Play/Pause. Check Previous before and after three seconds, Replay after the last track, an album with two discs and one without a cover. Open an artist with own albums and appearances, play one of each and return with Back. Leave Now Playing and wait on Photos for a track change, then return through the track name on Music. Play a video, which must pause the music, and go to the Home screen, which must end it.
 
-In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. Under All photos, open an older month and repeat this there. Check that an archived photo is missing. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
+In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. With a single album, Down from the switch must reach it, in Photos and in Music. Under All photos, open an older month and repeat this there. Check that an archived photo is missing. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
 
 On Account, check the server address, both libraries and the app version. Sign out must ask first with focus on Cancel. Back keeps the TV signed in. A confirmed sign-out returns to the sign-in screen and stays signed out after a relaunch.
 

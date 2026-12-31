@@ -120,6 +120,8 @@ struct Shelf: View {
                     }
                     .scrollClipDisabled()
                     .frame(height: 360)
+                    // Down from the switch must also reach a lone album at the far left.
+                    .focusSection()
                     .onChange(of: focused) { _, id in
                         if let id { lastAlbum = id }
                     }
