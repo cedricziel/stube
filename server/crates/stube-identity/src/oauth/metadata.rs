@@ -98,6 +98,7 @@ pub fn openid_configuration(public_url: &Url) -> Value {
                 "preferred_username",
                 "email",
                 "email_verified",
+                "household_name",
             ]),
         );
         map.insert("request_parameter_supported".into(), false.into());

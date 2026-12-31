@@ -975,7 +975,10 @@ impl TokenEndpoint {
     /// token is not valid, `Some(None)` when it lacks `openid`.
     async fn userinfo_claims(&self, token: &str) -> Result<Option<Option<Value>>, Failure> {
         let Some(Checked {
-            claims, standing, ..
+            claims,
+            household,
+            standing,
+            ..
         }) = self
             .0
             .verifiers
@@ -990,6 +993,16 @@ impl TokenEndpoint {
         }
         let mut info = json!({ "sub": claims.sub });
         add_profile(&mut info, &scopes, &standing);
+        // The page that approved the device said so; other apps never asked.
+        if claims.amr.iter().any(|a| a == AMR_DEVICE) && scopes.iter().any(|s| s == "profile") {
+            let mut tx = self.0.db.instance_tx().await?;
+            info["household_name"] =
+                sqlx::query_scalar::<_, String>("SELECT name FROM core.households WHERE id = $1")
+                    .bind(household)
+                    .fetch_optional(tx.conn())
+                    .await?
+                    .into();
+        }
         Ok(Some(Some(info)))
     }
 }

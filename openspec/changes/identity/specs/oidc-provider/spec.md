@@ -399,7 +399,7 @@ Where a first-party client skips the scope list, the "Continue as" page SHALL na
 
 ### Requirement: ID tokens and UserInfo
 
-When `openid` is granted the token response SHALL include an ID token (RS256 unless the client chose EdDSA, 10 min, `aud` = client ID) with `iss`, `sub` (account global ID), `auth_time`, `nonce`, `amr`, `sid`, and `name`, `preferred_username`, `email`, `email_verified` per granted scopes. `/oauth/userinfo` returns the same claims for a valid access token.
+When `openid` is granted the token response SHALL include an ID token (RS256 unless the client chose EdDSA, 10 min, `aud` = client ID) with `iss`, `sub` (account global ID), `auth_time`, `nonce`, `amr`, `sid`, and `name`, `preferred_username`, `email`, `email_verified` per granted scopes. `/oauth/userinfo` returns `sub` and the same profile and email claims for a valid access token, and `household_name` for a device with `profile`.
 
 #### Scenario: Nonce echoed
 
@@ -576,7 +576,7 @@ The access token of a retry SHALL expire at least one second after every earlier
 
 ### Requirement: Device request limits
 
-A device request SHALL ask only for `photos:read` and `music:read` at `<public_url>/api`; the scope of a module the instance lacks is left out, and any other scope is `invalid_scope`. Requests are limited to 20 per IP within 15 minutes, and expired ones are deleted. The server SHALL store the device code as a hash and the user code as a keyed hash, and SHALL log neither.
+A device request SHALL ask only for `photos:read` and `music:read` at `<public_url>/api`, and beside one of them for `openid` and `profile`; the scope of a module the instance lacks is left out, and any other scope is `invalid_scope`. Requests are limited to 20 per IP within 15 minutes, and expired ones are deleted. The server SHALL store the device code as a hash and the user code as a keyed hash, and SHALL log neither.
 
 #### Scenario: Device asks for more than it may have
 
