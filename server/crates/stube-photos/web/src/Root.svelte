@@ -1794,7 +1794,7 @@
     />
   {/if}
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
-  <header class="topbar" class:narrow={compact} class:slim class:tight={pageWidth > 0 && pageWidth < 340}>
+  <header class="topbar" class:narrow={compact} class:slim class:tight={pageWidth > 0 && pageWidth < 340} class:crowded={pageWidth > 0 && pageWidth < 370}>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
     {#if compact && albumsAllowed && !onAlbums}
@@ -2207,10 +2207,10 @@
     padding-inline: var(--space-2);
   }
   /* So that all five stay on one line at 360 px, and the photos start higher. */
-  .slim .filters :global(label) {
+  .crowded .filters :global(label) {
     padding-inline: var(--space-1);
   }
-  .slim .filters :global(.group) {
+  .crowded .filters :global(.group) {
     gap: calc(var(--space-1) / 2);
   }
   h1 {
