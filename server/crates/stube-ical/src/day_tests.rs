@@ -579,3 +579,24 @@ fn a_date_alone_names_the_day_of_a_timed_series() {
     let later = hours(";RANGE=THISANDFUTURE");
     assert_eq!((later.len(), &*later[2].0), (4, "2027-03-04T02:00:00Z"));
 }
+
+#[test]
+fn cancelled_series_and_cancelled_day() {
+    let series = event("DTSTART:20270301T080000Z\nRRULE:FREQ=DAILY;COUNT=3\nSTATUS:CANCELLED");
+    let days = occurrences(&series, &spring()).unwrap();
+    assert_eq!(days.len(), 3);
+    assert!(days.iter().all(|day| day.cancelled), "{days:?}");
+
+    let normal = event("DTSTART:20270301T080000Z\nRRULE:FREQ=DAILY;COUNT=3");
+    let cancelled_day = normal.replace(
+        "END:VCALENDAR",
+        "BEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID:20270302T080000Z\r\n\
+         DTSTART:20270302T080000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR",
+    );
+    let days = occurrences(&cancelled_day, &spring()).unwrap();
+    assert_eq!(days.len(), 3);
+    assert_eq!(
+        days.iter().map(|day| day.cancelled).collect::<Vec<_>>(),
+        [false, true, false]
+    );
+}

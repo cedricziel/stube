@@ -65,6 +65,23 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       too_often: false,
     };
   }).sort((a, b) => a.start.localeCompare(b.start));
+  // One cancelled day, shown crossed out in the month and in the list of its day.
+  const cancelledItem = {
+    id: "stube:calendar:event:0190aa00-0000-7000-8000-000000000099",
+    calendar: HOUSEHOLD,
+    etag: '"tag"',
+    title: "School trip",
+    place: "Museum",
+    start: "2027-03-18T09:00:00+01:00",
+    end: "2027-03-18T15:00:00+01:00",
+    all_day: false,
+    repeats: false,
+    first: false,
+    changed: false,
+    recurrence_id: null,
+    too_often: false,
+    cancelled: true,
+  };
   // Two people with a birthday, for a picture of their own.
   const birthdays = [["Kim Example", null], ["Robin Example", 40]].map(([title, age], n) => ({
     id: `stube:contacts:card:0190aa00-0000-7000-8000-00000000004${String(n)}`,
@@ -118,6 +135,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       },
     }).html;
     let contacts = false;
+    let cancelled = false;
     const backend = await startBackend({
       hostPage,
       api: ({ path }) => {
@@ -128,7 +146,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
         if (path.startsWith("/api/calendar/v1/occurrences"))
           return {
             body: {
-              items: [...(contacts ? birthdays : []), ...items].filter((item) => item.end > (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
+              items: [...(contacts ? birthdays : []), ...items, ...(cancelled ? [cancelledItem] : [])].filter((item) => item.end > (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
               next_cursor: null,
               incomplete: false,
             },
@@ -196,6 +214,15 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
         await page.getByRole("button", { name: "More actions" }).click();
         await page.getByRole("menuitem", { name: "Refresh" }).click();
       };
+      cancelled = true;
+      await refresh();
+      await page.getByRole("button", { name: /March 18, 2027, 1 event/ }).click();
+      await page.getByRole("button", { name: /School trip.*Cancelled/i }).first().waitFor();
+      await shoot("cancelled");
+      cancelled = false;
+      await refresh();
+      await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).click();
+      await page.getByRole("button", { name: /Football practice/ }).first().waitFor();
       contacts = true;
       await refresh();
       await page.getByRole("list").getByText("Birthday, turns 40").waitFor();
