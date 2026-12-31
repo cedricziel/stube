@@ -116,7 +116,7 @@ Two pull requests, Contacts and Tasks on web, then Hub's native Tasks, about 350
 
 Requires: several-calendars group 9 ("Share a calendar on web and in Hub")
 
-- [ ] 12.1 Start with "names who gains sight and how many", "clears the list after its share ends" and "opens without Save when I can only see it", in each. Use `SharePanel`.
+- [x] 12.1 Start with "names who gains sight and how many", "clears the list after its share ends" and "opens without Save when I can only see it", in each. Use `SharePanel`.
 
 ## 13. Shared lists and books on the phone and without their owner
 
