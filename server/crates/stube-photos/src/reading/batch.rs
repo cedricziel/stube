@@ -1,4 +1,4 @@
-//! `photos.ml-process`: reads the photos that wait, up to four at a time, new ones before the
+//! `photos.ml-process` and `photos.faces-detect`: each reads the photos that wait for it, up to four at a time, new ones before the
 //! library. A batch takes two short transactions, one that claims the photos and one that
 //! stores the answer; none is open while the worker computes. No batch starts while previews
 //! are being made, and after one of the library the job rests as long as the batch took.
@@ -17,7 +17,8 @@ use stube_sdk::{BoxFuture, ModuleCtx};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use super::{DUE, Reading, database, retry_after, start_if_due};
+use super::work::Work;
+use super::{Reading, database, faces, retry_after, start_if_due};
 use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
 use crate::ml::{Found, Worker, WorkerState};
@@ -31,15 +32,14 @@ const PHOTOS: i64 = 4;
 /// The most bytes of their previews.
 const BYTES: i64 = 64 * 1024 * 1024;
 
-/// How long one job reads before it lets other households go first.
-const BUDGET: Duration = Duration::from_secs(240);
-
-/// Whether the household `h` wants its photos read and no preview is being made. One is when a
+/// Whether the household wants its photos read and no preview is being made. One is when a
 /// photo or video waits for it and either changed in the last 10 minutes or some preview was
 /// finished in the last 2. So a long backup goes first, and a photo that never gets a preview
 /// does not stop the reading for ever. Photos in mounted folders do not count: thousands of them
 /// can wait for days, and new uploads would not be found in all that time.
-const FREE: &str = "h.semantic_on AND NOT EXISTS ( \
+///
+/// The lock lets a switch-off wait for the claim, so that it can take the photos back.
+const FREE: &str = "SELECT h.is_on AND NOT EXISTS ( \
     SELECT FROM m_photos.assets a \
     WHERE a.household_id = h.household_id AND a.state = 'pending' AND a.trashed_at IS NULL \
       AND a.origin = 'managed' \
@@ -47,7 +47,8 @@ const FREE: &str = "h.semantic_on AND NOT EXISTS ( \
         SELECT FROM m_photos.derivatives d \
         JOIN m_photos.assets made ON made.household_id = d.household_id AND made.id = d.asset_id \
         WHERE d.household_id = h.household_id AND made.origin = 'managed' \
-          AND d.created_at > now() - interval '2 minutes')))";
+          AND d.created_at > now() - interval '2 minutes'))) \
+    FROM {households} h WHERE h.household_id = $1 FOR SHARE OF h";
 
 /// How long to wait for a worker that lacks the model.
 const MODEL_WAIT: Duration = Duration::from_secs(600);
@@ -59,17 +60,27 @@ const LOOK: Duration = Duration::from_secs(1);
 /// After this many failures a photo is not read again until its picture changes.
 const MAX_FAILURES: i16 = 5;
 
+/// How the row of a photo changes that was read.
+const DONE: &str = "UPDATE {photos} SET needed = false, failures = 0, last_error = NULL \
+                    WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3";
+/// How the row of a photo changes that has no preview now.
+const NO_PREVIEW: &str = "UPDATE {photos} \
+                          SET last_error = 'preview-missing', next_attempt_at = 'infinity' \
+                          WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3";
+
 pub(super) struct Handler {
     reading: Reading,
+    work: Work,
     pub(super) budget: Duration,
     pub(super) patience: Duration,
 }
 
 impl Handler {
-    pub(super) const fn new(reading: Reading) -> Self {
+    pub(super) const fn new(reading: Reading, work: Work) -> Self {
         Self {
             reading,
-            budget: BUDGET,
+            work,
+            budget: work.budget(),
             patience: PATIENCE,
         }
     }
@@ -77,9 +88,10 @@ impl Handler {
 
 impl JobHandler for Handler {
     fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
-        let (reading, budget, patience) = (self.reading.clone(), self.budget, self.patience);
+        let (reading, work) = (self.reading.clone(), self.work);
+        let (budget, patience) = (self.budget, self.patience);
         Box::pin(async move {
-            match read(&reading, &job, budget, patience).await {
+            match read(&reading, work, &job, budget, patience).await {
                 Ok(()) => JobOutcome::Done,
                 Err(outcome) => outcome,
             }
@@ -91,11 +103,12 @@ impl JobHandler for Handler {
 /// the job is cancelled.
 async fn read(
     reading: &Reading,
+    work: Work,
     job: &JobCtx,
     budget: Duration,
     patience: Duration,
 ) -> Result<(), JobOutcome> {
-    let Some(worker) = reading.worker()? else {
+    let Some(worker) = reading.worker(work)? else {
         return Ok(());
     };
     let ctx = reading.ctx()?;
@@ -108,7 +121,7 @@ async fn read(
     let started = Instant::now();
     loop {
         let batch_started = Instant::now();
-        let Some(batch) = Batch::claim(ctx, &scope).await? else {
+        let Some(batch) = Batch::claim(ctx, &scope, work).await? else {
             return Ok(());
         };
         let (outcomes, stopped) = batch.read(reading, worker, job, &scope, patience).await;
@@ -129,10 +142,10 @@ async fn read(
             Duration::ZERO
         };
         if started.elapsed() + rest >= budget || cancellation_requested(job) {
-            return go_on_later(ctx, job, &scope, rest).await;
+            return go_on_later(ctx, work, job, &scope, rest).await;
         }
         tokio::select! {
-            () = job.cancelled() => return go_on_later(ctx, job, &scope, rest).await,
+            () = job.cancelled() => return go_on_later(ctx, work, job, &scope, rest).await,
             () = tokio::time::sleep(rest) => {}
         }
     }
@@ -141,12 +154,13 @@ async fn read(
 /// Ends this job and queues the next one, after `rest`, when photos still wait.
 async fn go_on_later(
     ctx: &ModuleCtx,
+    work: Work,
     job: &JobCtx,
     scope: &TxScope,
     rest: Duration,
 ) -> Result<(), JobOutcome> {
     let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
-    start_if_due(ctx, &mut tx, rest).await?;
+    start_if_due(ctx, &mut tx, work, rest).await?;
     job.complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
@@ -163,6 +177,7 @@ enum Outcome {
 
 /// Photos that only this job reads, for five minutes.
 struct Batch {
+    work: Work,
     token: Uuid,
     /// Each photo with the revision that was claimed.
     photos: BTreeMap<Uuid, i64>,
@@ -172,29 +187,34 @@ struct Batch {
 
 impl Batch {
     /// Claims the next photos: at most [`PHOTOS`], and only as many as fit in [`BYTES`]. There
-    /// are none unless the household is [`FREE`] for it.
-    async fn claim(ctx: &ModuleCtx, scope: &TxScope) -> Result<Option<Self>, JobOutcome> {
+    /// are none unless the household still wants it and is [`FREE`] for it.
+    async fn claim(
+        ctx: &ModuleCtx,
+        scope: &TxScope,
+        work: Work,
+    ) -> Result<Option<Self>, JobOutcome> {
+        if !is_wanted(ctx, scope, work).await? {
+            return Ok(None);
+        }
         let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
-        let free: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT {FREE} FROM m_photos.ml_household_state h WHERE h.household_id = $1"
-        )))
-        .bind(tx.household())
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|_| database())?;
+        let free: Option<bool> = sqlx::query_scalar(work.sql(FREE))
+            .bind(tx.household())
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|_| database())?;
         if free != Some(true) {
             return Ok(None);
         }
-        let waiting: Vec<(Uuid, i64, i64, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        let waiting: Vec<(Uuid, i64, i64, bool)> = sqlx::query_as(work.sql(
             "SELECT s.asset_id, a.revision, coalesce(d.bytes, 0), s.from_library \
-             FROM m_photos.ml_asset_state s \
+             FROM {photos} s \
              JOIN m_photos.assets a ON a.household_id = s.household_id AND a.id = s.asset_id \
              LEFT JOIN m_photos.derivatives d ON d.household_id = s.household_id \
                AND d.asset_id = s.asset_id AND d.variant = 'preview' AND d.format = 'jpeg' \
-             WHERE s.household_id = $1 AND {DUE} \
+             WHERE s.household_id = $1 AND {due} \
              ORDER BY s.from_library, s.next_attempt_at, s.asset_id LIMIT $2 \
-             FOR UPDATE OF s SKIP LOCKED"
-        )))
+             FOR UPDATE OF s SKIP LOCKED",
+        ))
         .bind(tx.household())
         .bind(PHOTOS)
         .fetch_all(tx.conn())
@@ -215,15 +235,16 @@ impl Batch {
             return Ok(None);
         }
         let batch = Self {
+            work,
             token: Uuid::now_v7(),
             photos,
             of_library,
         };
-        sqlx::query(
-            "UPDATE m_photos.ml_asset_state \
+        sqlx::query(work.sql(
+            "UPDATE {photos} \
              SET claimed_until = now() + interval '5 minutes', claim_token = $3 \
              WHERE household_id = $1 AND asset_id = ANY($2)",
-        )
+        ))
         .bind(tx.household())
         .bind(batch.assets())
         .bind(batch.token)
@@ -270,14 +291,21 @@ impl Batch {
                 None
             }
             Err(Fault::Worker(outcome)) => Some(outcome),
-            Err(Fault::Unclear) => one_by_one(worker, job, &asked, patience, &mut outcomes).await,
+            Err(Fault::Unclear) => {
+                let switch = Switch {
+                    reading,
+                    scope,
+                    work: self.work,
+                };
+                one_by_one(worker, job, &asked, patience, &switch, &mut outcomes).await
+            }
         };
         (outcomes, stopped)
     }
 
     /// Stores `outcomes`. A photo that changed or was deleted meanwhile is left out; if it is
     /// still there, it is read again. Returns `false`, with nothing stored, when the household
-    /// has switched the search off.
+    /// has switched this work off.
     async fn write(
         &self,
         ctx: &ModuleCtx,
@@ -285,15 +313,18 @@ impl Batch {
         model: &CatalogEntry,
         outcomes: BTreeMap<Uuid, Outcome>,
     ) -> Result<bool, JobOutcome> {
+        // The setting too: the row follows it only within a minute.
+        let is_wanted = is_wanted(ctx, scope, self.work).await?;
         let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
         let on: Option<bool> = sqlx::query_scalar(
-            "SELECT semantic_on FROM m_photos.ml_household_state WHERE household_id = $1 FOR SHARE",
+            self.work
+                .sql("SELECT is_on FROM {households} WHERE household_id = $1 FOR SHARE"),
         )
         .bind(tx.household())
         .fetch_optional(tx.conn())
         .await
         .map_err(|_| database())?;
-        let on = on == Some(true);
+        let on = is_wanted && on == Some(true);
         if on {
             let stored = self.store(&mut tx, model, outcomes).await;
             let read = stored.map_err(|error| {
@@ -309,7 +340,7 @@ impl Batch {
         Ok(on)
     }
 
-    /// Returns the photos that have a new vector.
+    /// Returns the photos that have a new vector; their search documents need it.
     async fn store(
         &self,
         tx: &mut HouseholdTx,
@@ -344,15 +375,14 @@ impl Batch {
                         read.push(asset);
                     }
                 }
-                // Only the model of the search is asked here.
-                Outcome::Read(Found::Faces(_)) => {}
+                Outcome::Read(Found::Faces(found)) => {
+                    let done = self.settle(tx, asset, DONE).await?;
+                    if done {
+                        faces::store(tx, model, asset, revision, &found).await?;
+                    }
+                }
                 Outcome::NoPreview if !has_preview => {
-                    self.settle(
-                        tx,
-                        asset,
-                        "last_error = 'preview-missing', next_attempt_at = 'infinity'",
-                    )
-                    .await?;
+                    self.settle(tx, asset, NO_PREVIEW).await?;
                 }
                 // It should have one, so storage has lost it.
                 Outcome::NoPreview => self.fail(tx, asset, "preview-unreadable").await?,
@@ -369,12 +399,12 @@ impl Batch {
         asset: Uuid,
         code: &'static str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE m_photos.ml_asset_state SET last_error = $4, \
-               clip_failures = clip_failures + 1, clip_needed = clip_failures + 1 < $5, \
-               next_attempt_at = now() + interval '1 minute' * power(4, clip_failures) \
+        sqlx::query(self.work.sql(
+            "UPDATE {photos} SET last_error = $4, \
+               failures = failures + 1, needed = failures + 1 < $5, \
+               next_attempt_at = now() + interval '1 minute' * power(4, failures) \
              WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3",
-        )
+        ))
         .bind(tx.household())
         .bind(asset)
         .bind(self.token)
@@ -394,8 +424,7 @@ impl Batch {
         revision: i64,
         vector: &[f32],
     ) -> Result<bool, sqlx::Error> {
-        let done = "clip_needed = false, clip_failures = 0, last_error = NULL";
-        if !self.settle(tx, asset, done).await? {
+        if !self.settle(tx, asset, DONE).await? {
             return Ok(false);
         }
         sqlx::query(
@@ -420,22 +449,19 @@ impl Batch {
         Ok(true)
     }
 
-    /// Sets `change` on the row of `asset`; `false` when this batch no longer holds it.
+    /// Runs `statement` on the row of `asset`; `false` when this batch no longer holds it.
     async fn settle(
         &self,
         tx: &mut HouseholdTx,
         asset: Uuid,
-        change: &'static str,
+        statement: &'static str,
     ) -> Result<bool, sqlx::Error> {
-        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE m_photos.ml_asset_state SET {change} \
-             WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3"
-        )))
-        .bind(tx.household())
-        .bind(asset)
-        .bind(self.token)
-        .execute(tx.conn())
-        .await?;
+        let row = sqlx::query(self.work.sql(statement))
+            .bind(tx.household())
+            .bind(asset)
+            .bind(self.token)
+            .execute(tx.conn())
+            .await?;
         Ok(row.rows_affected() == 1)
     }
 
@@ -447,10 +473,10 @@ impl Batch {
     }
 
     async fn release_in(&self, tx: &mut HouseholdTx) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE m_photos.ml_asset_state SET claimed_until = NULL, claim_token = NULL \
+        sqlx::query(self.work.sql(
+            "UPDATE {photos} SET claimed_until = NULL, claim_token = NULL \
              WHERE household_id = $1 AND asset_id = ANY($2) AND claim_token = $3",
-        )
+        ))
         .bind(tx.household())
         .bind(self.assets())
         .bind(self.token)
@@ -458,6 +484,12 @@ impl Batch {
         .await?;
         Ok(())
     }
+}
+
+/// Whether the setting of the household is still on.
+async fn is_wanted(ctx: &ModuleCtx, scope: &TxScope, work: Work) -> Result<bool, JobOutcome> {
+    let wants = crate::settings::wants(ctx, scope).await;
+    Ok(work.is_wanted(wants.map_err(|_| retry("settings"))?))
 }
 
 /// Why the worker did not read what it was asked.
@@ -501,14 +533,29 @@ async fn ask(
         .collect())
 }
 
+/// The household's setting for one kind of work.
+struct Switch<'a> {
+    reading: &'a Reading,
+    scope: &'a TxScope,
+    work: Work,
+}
+
+impl Switch<'_> {
+    async fn is_on(&self) -> Result<bool, JobOutcome> {
+        is_wanted(self.reading.ctx()?, self.scope, self.work).await
+    }
+}
+
 /// Finds the photo that broke the worker in a call for all of `photos`. One that breaks it
 /// alone too counts a failure, but only when the worker reads other pictures again after it.
-/// Returns how the job ends when the worker does not.
+/// Returns how the job ends when the worker does not. No photo is sent again once the household
+/// does not want it any more.
 async fn one_by_one(
     worker: &Worker,
     job: &JobCtx,
     photos: &[(Uuid, Bytes)],
     patience: Duration,
+    switch: &Switch<'_>,
     outcomes: &mut BTreeMap<Uuid, Outcome>,
 ) -> Option<JobOutcome> {
     if !works_again(worker, job, patience).await {
@@ -519,6 +566,11 @@ async fn one_by_one(
         return None;
     }
     for photo in photos {
+        match switch.is_on().await {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(outcome) => return Some(outcome),
+        }
         match ask(worker, job, std::slice::from_ref(photo)).await {
             Ok(read) => outcomes.extend(read),
             Err(Fault::Worker(outcome)) => return Some(outcome),

@@ -22,7 +22,7 @@ use photo_worker::{
     MODEL, PHOTO, VECTORS, fake_worker, fixtures, photo_of, server, upload, wait_for, worker,
 };
 use serde_json::json;
-use stube_ml_proto::testing::{TOKEN, concept_vector};
+use stube_ml_proto::testing::{TOKEN, concept_vector, with_faces};
 use stube_photos::{Photos, reading::Reading};
 use stube_sdk::{Module as _, QueryEmbedder};
 
@@ -127,5 +127,43 @@ async fn an_admin_and_no_member_takes_the_vectors_out_of_the_index() {
         "1",
         "words still find it"
     );
+    f.stop().await;
+}
+
+/// Faces are looked for only after somebody who manages the household said so.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_and_no_member_lets_faces_be_found() {
+    const FACES: &str = "/v1/faces";
+    let fake = fake_worker().await;
+    let f = server(fake.url(), TOKEN).await;
+    let admin = f.admin_pool().await;
+    let photo = std::fs::read(fixtures().join("golden").join(PHOTO)).unwrap();
+    let (left, right) = ([0.1, 0.2, 0.2, 0.3], [0.6, 0.2, 0.2, 0.3]);
+    let photo = with_faces(&photo, &[("Anna", left), ("Ben", right)]);
+    upload(&f, photo).await;
+    let switch = |on: bool| {
+        let token = f.token("user", "core:read core:write", "/api", f.home);
+        let faces = json!({"face_recognition": on});
+        f.rest(
+            &token,
+            "PATCH",
+            "/api/v1/settings/photos/household",
+            Some(faces),
+        )
+    };
+
+    let refused = switch(true);
+    let forbidden = "urn:stube:problem:forbidden";
+    assert_eq!((refused.status, refused.problem()), (403, forbidden));
+    // The search has read the photo, so the job that starts both has run since.
+    assert_eq!(wait_for(&admin, VECTORS).await, "1");
+    assert_eq!(fake.requests(FACES), 0);
+
+    f.own_home().await;
+    let reply = switch(true);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let found = "SELECT string_agg(assignment, ' ') FROM m_photos.ml_faces HAVING count(*) > 0";
+    assert_eq!(wait_for(&admin, found).await, "pending pending");
+    assert_eq!(fake.requests(FACES), 1);
     f.stop().await;
 }

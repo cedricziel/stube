@@ -1,3 +1,5 @@
+mod faces;
+
 use std::sync::{Mutex, OnceLock};
 
 use bytes::Bytes;
@@ -60,7 +62,9 @@ impl World {
         let catalog = Catalog::embedded().unwrap();
         let mut model = catalog.get(&key).unwrap().clone();
         model.dimension = dimension;
-        let worker = FakeWorker::start(&model).await.unwrap();
+        let key = PhotosConfig::default().face_key().unwrap().unwrap();
+        let faces = catalog.get(&key).unwrap().clone();
+        let worker = FakeWorker::start_with(vec![model, faces]).await.unwrap();
         let mut config = crate::test_support::pairing_off();
         if has_worker {
             config["ml_url"] = json!(worker.url());
@@ -241,7 +245,7 @@ impl World {
 
     /// `patience` is how long the reading waits for a worker that broke.
     async fn process_with(&self, budget: Duration, patience: Duration) -> JobOutcome {
-        let mut handler = batch::Handler::new(self.reading.clone());
+        let mut handler = batch::Handler::new(self.reading.clone(), Work::Search);
         handler.budget = budget;
         handler.patience = patience;
         handler.run(self.job(PROCESS), "{}".to_owned()).await
@@ -251,7 +255,7 @@ impl World {
     async fn row(&self, asset: Uuid) -> Option<(bool, i16, Option<String>)> {
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query_as(
-            "SELECT clip_needed, clip_failures, last_error FROM m_photos.ml_asset_state \
+            "SELECT needed, failures, last_error FROM m_photos.ml_asset_state \
              WHERE asset_id = $1",
         )
         .bind(asset)
@@ -499,7 +503,7 @@ async fn results_are_dropped_when_the_search_was_switched_off_meanwhile() {
     let photo = world.photo("Hund").await;
     world.kick().await;
 
-    let off = "UPDATE m_photos.ml_household_state SET semantic_on = $1 IS NULL";
+    let off = "UPDATE m_photos.ml_household_state SET is_on = $1 IS NULL";
     let outcome = world.during(world.run(off, photo)).await;
 
     assert_eq!(outcome, JobOutcome::Done);
@@ -567,7 +571,13 @@ async fn worker_down_retries_without_failing_assets() {
     let photo = world.photo("Hund").await;
     world.kick().await;
     assert_eq!(
-        world.reading.worker().unwrap().unwrap().state().await,
+        world
+            .reading
+            .worker(Work::Search)
+            .unwrap()
+            .unwrap()
+            .state()
+            .await,
         WorkerState::Ready
     );
 
@@ -621,7 +631,7 @@ async fn a_vector_of_another_dimension_is_not_stored() {
 
 /// Makes every photo that waits for its next attempt due.
 const NOW: &str = "UPDATE m_photos.ml_asset_state SET next_attempt_at = now() \
-                   WHERE clip_needed AND $1 IS NOT NULL";
+                   WHERE needed AND $1 IS NOT NULL";
 
 #[tokio::test]
 async fn a_photo_that_breaks_the_worker_does_not_stop_the_others() {
@@ -858,7 +868,7 @@ async fn the_library_is_added_a_page_at_a_time_newest_first() {
                  ORDER BY from_library, next_attempt_at, asset_id LIMIT 1";
     assert_eq!(world.count(first).await, 2499);
 
-    let read = "UPDATE m_photos.ml_asset_state SET clip_needed = false WHERE $1 IS NOT NULL";
+    let read = "UPDATE m_photos.ml_asset_state SET needed = false WHERE $1 IS NOT NULL";
     for rows in [2000, 2500] {
         world.run(read, oldest).await;
         world.kick().await;
@@ -877,7 +887,7 @@ async fn reading_goes_on_after_a_restart() {
     world.process_for(Duration::ZERO).await;
     // The server stops in the middle of the next batch.
     let claimed = "UPDATE m_photos.ml_asset_state SET claim_token = $1, \
-                     claimed_until = now() - interval '1 second' WHERE clip_needed";
+                     claimed_until = now() - interval '1 second' WHERE needed";
     world.run(claimed, Uuid::now_v7()).await;
     world.reading = Reading::new(world.reading.store.clone());
     world.reading.configure(&world.configuration).unwrap();
@@ -955,7 +965,7 @@ async fn later_photos_do_not_reopen_the_first_reading() {
 async fn a_photo_the_first_pass_missed_is_added() {
     let world = World::new().await;
     let photo = world.library_photo("Hund").await;
-    let on = "INSERT INTO m_photos.ml_household_state (household_id, semantic_on, library_after) \
+    let on = "INSERT INTO m_photos.ml_household_state (household_id, is_on, library_after) \
               VALUES (core.current_household(), true, $1)";
     world.run(on, photo).await;
 
@@ -1098,7 +1108,7 @@ async fn nothing_is_asked_after_the_search_was_switched_off() {
     let world = World::new().await;
     let photo = world.photo("Hund").await;
     world.kick().await;
-    let off = "UPDATE m_photos.ml_household_state SET semantic_on = $1 IS NULL";
+    let off = "UPDATE m_photos.ml_household_state SET is_on = $1 IS NULL";
     world.run(off, photo).await;
 
     assert_eq!(world.process().await, JobOutcome::Done);
