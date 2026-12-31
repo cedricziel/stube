@@ -18,3 +18,8 @@ The TV SHALL show the selected track's authorized artwork or placeholder, credit
 
 - **WHEN** the listener goes Back, backgrounds the app, signs out or loses authorization
 - **THEN** the player stops and its progress observation ends. A denied read clears the session.
+
+#### Scenario: Hear progress with VoiceOver
+
+- **WHEN** a listener focuses playback progress
+- **THEN** VoiceOver receives elapsed time in localized hours, minutes and seconds, with a total only when the duration is known

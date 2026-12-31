@@ -96,11 +96,15 @@
                     .frame(height: 8)
                     .accessibilityHidden(true)
                 }
-                Text(timeLabel)
+                let elapsed = PlaybackTime(stream.elapsed)
+                let duration = stream.duration.map(PlaybackTime.init)
+                Text(duration.map { "\(elapsed.clock) / \($0.clock)" } ?? elapsed.clock)
                     .font(.headline)
                     .monospacedDigit()
                     .accessibilityLabel("Playback progress")
-                    .accessibilityValue(timeLabel)
+                    .accessibilityValue(
+                        duration.map { Text("\(elapsed.spoken()) of \($0.spoken())") } ?? Text(elapsed.spoken())
+                    )
                     .foregroundStyle(.secondary)
             }
         }
@@ -129,22 +133,12 @@
             .accessibilityLabel(label)
         }
 
-        private var timeLabel: String {
-            if let duration = stream.duration { return "\(time(stream.elapsed)) / \(time(duration))" }
-            return time(stream.elapsed)
-        }
-
         private var playTitle: String {
             stream.ended ? "Replay" : stream.isPlaying ? "Pause" : "Play"
         }
 
         private var playIcon: String {
             stream.ended ? "arrow.counterclockwise" : stream.isPlaying ? "pause.fill" : "play.fill"
-        }
-
-        private func time(_ seconds: Double) -> String {
-            guard let total = Int(exactly: seconds.rounded(.down)) else { return "–:––" }
-            return "\(total / 60):" + String(format: "%02d", total % 60)
         }
     }
 #endif

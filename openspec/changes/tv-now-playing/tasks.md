@@ -7,4 +7,5 @@
 ## 2. Now Playing on Apple TV
 
 - [x] 2.1 Use the playback tests above and the existing artwork denial fixtures. Share the Music cover and connect the track destination. Check the signed build, review sample layouts and update the guide.
-- [ ] 2.2 Run Swift tests, spec-check, the verify skill and applicable CI checks.
+- [x] 2.2 Run Swift tests, spec-check and the automated Apple TV verify checks. Require applicable CI checks before merge.
+- [x] 2.3 Start with failing playbackTimeUsesWholeSpokenUnits. Give VoiceOver localized elapsed and total times, and keep the visual clock compact for long tracks.
