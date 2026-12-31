@@ -24763,7 +24763,7 @@
                 }
               }
             },
-            "description": "`validation`: a cursor of another list"
+            "description": "`validation`: a cursor of another list, or a name that cannot be one"
           },
           "401": {
             "content": {
@@ -24794,6 +24794,16 @@
               }
             },
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller sees more photos than Stube can check"
           }
         },
         "security": [
@@ -24873,6 +24883,16 @@
               }
             },
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller sees more photos than Stube can check"
           }
         },
         "security": [
@@ -24980,6 +25000,16 @@
               }
             },
             "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller sees more photos than Stube can check"
           }
         },
         "security": [

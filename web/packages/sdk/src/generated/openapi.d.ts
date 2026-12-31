@@ -16786,7 +16786,7 @@ export interface operations {
                     "application/json": components["schemas"]["PhotosPersonPage"];
                 };
             };
-            /** @description `validation`: a cursor of another list */
+            /** @description `validation`: a cursor of another list, or a name that cannot be one */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16815,6 +16815,15 @@ export interface operations {
             };
             /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16874,6 +16883,15 @@ export interface operations {
             };
             /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16947,6 +16965,15 @@ export interface operations {
             };
             /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

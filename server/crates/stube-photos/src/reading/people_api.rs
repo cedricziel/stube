@@ -257,6 +257,8 @@ async fn rows(
            AND ($7::bigint IS NULL OR found.photos < $7 OR (found.photos = $7 AND p.id > $8)) \
          ORDER BY found.photos DESC, p.id LIMIT $9",
     )
+    // A kept plan would expect a few photos, not a library.
+    .persistent(false)
     .bind(tx.household())
     .bind(assets)
     .bind(shown)
@@ -343,6 +345,10 @@ async fn list(
             next_cursor: None,
         });
     }
+    if query.q.as_deref().is_some_and(|name| name.contains('\0')) {
+        let error = FieldError::new("/q", "must not contain a NUL character");
+        return Err(Problem::validation([error]));
+    }
     let page = PageRequest {
         cursor: query.cursor.clone(),
         limit: query.limit,
@@ -428,6 +434,7 @@ async fn list_faces(
            AND ($4::real IS NULL OR quality < $4 OR (quality = $4 AND id > $5)) \
          ORDER BY quality DESC, id LIMIT $6",
     )
+    .persistent(false)
     .bind(tx.household())
     .bind(person)
     .bind(seen.seen().0)
@@ -591,6 +598,8 @@ fn components() -> Components {
 
 const NOT_SEEN: &str = "`not-found`: the caller sees no such person, or faces are not recognised";
 
+const TOO_LARGE: &str = "`library-too-large`: the caller sees more photos than Stube can check";
+
 fn id_parameter(description: &str) -> Parameter {
     let mut id = Parameter::new("id");
     id.parameter_in = ParameterIn::Path;
@@ -640,9 +649,12 @@ fn list_operation() -> Operation {
         )
         .response(
             "400",
-            problem_response("`validation`: a cursor of another list"),
+            problem_response(
+                "`validation`: a cursor of another list, or a name that cannot be one",
+            ),
         )
         .response("403", problem_response("`forbidden`: guests see no people"))
+        .response("503", problem_response(TOO_LARGE))
         .build()
 }
 
@@ -656,6 +668,7 @@ fn read_operation() -> Operation {
         .parameter(id_parameter("The local UUID of the person"))
         .response("200", json_response("The person", "PhotosPerson"))
         .response("404", problem_response(NOT_SEEN))
+        .response("503", problem_response(TOO_LARGE))
         .build()
 }
 
@@ -677,6 +690,7 @@ fn list_faces_operation() -> Operation {
             problem_response("`validation`: a cursor of another list"),
         )
         .response("404", problem_response(NOT_SEEN))
+        .response("503", problem_response(TOO_LARGE))
         .build()
 }
 

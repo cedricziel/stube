@@ -132,7 +132,7 @@ After new faces are stored, the photos module SHALL assign a pending face to an 
 
 ### Requirement: Persons are household objects visible through visible photos
 
-The `photos/person` type SHALL grant `view` and `edit` to household owners, admins and members (not guests), and `delete` to principals with `manage` on `core/household`. A person SHALL be listed to a caller only if at least one of its faces is on an asset the caller may `view`; its cover SHALL be the highest-quality face on such an asset. Face lists SHALL contain only faces on assets the caller may view. Requests for persons the caller may not see SHALL answer 404.
+The `photos/person` type SHALL grant `view` and `edit` to household owners, admins and members (not guests), and `delete` to principals with `manage` on `core/household`. A person SHALL be listed to a caller only if the caller sees at least one of its faces; its cover SHALL be the highest-quality face that the caller sees, and face lists SHALL contain only those. Requests for persons the caller may not see SHALL answer 404.
 
 #### Scenario: List persons
 
@@ -174,6 +174,15 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 
 - **WHEN** face recognition is off and a member lists persons
 - **THEN** the response is 200 with an empty list
+
+### Requirement: Faces a caller sees
+
+A caller SHALL see the faces of people only on assets that they may `view` and that are not in the trash, not hidden by the caller and not the withheld clip of a Live Photo.
+
+#### Scenario: Photos the caller has hidden
+
+- **WHEN** Anna's clearest face is in a photo that Alice has hidden, and another is in one she has not
+- **THEN** Alice's list shows Anna with the other face as cover, and Anna's faces leave out the hidden photo
 
 ### Requirement: Faces on an asset
 

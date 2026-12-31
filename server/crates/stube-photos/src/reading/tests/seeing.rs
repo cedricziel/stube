@@ -82,6 +82,22 @@ impl World {
         tx.commit().await.unwrap();
     }
 
+    /// `account` hides `photo` for themselves.
+    pub(super) async fn hide(&self, photo: Uuid, account: &Principal) {
+        let mut tx = begin(self.test_db.db(), self.home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+             VALUES ($1, $2, $3, true)",
+        )
+        .bind(self.home)
+        .bind(photo)
+        .bind(account.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     pub(super) async fn member(&self, role: &str) -> Principal {
         member(self.test_db.db(), self.home, role).await
     }
@@ -238,18 +254,7 @@ async fn photos_in_the_trash_or_hidden_by_the_caller_do_not_show_a_person() {
         .await;
     assert_eq!(world.seen(&alice, anna).await, Ok(vec![hidden]));
 
-    let mut tx = begin(world.test_db.db(), world.home).await;
-    sqlx::query(
-        "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
-         VALUES ($1, $2, $3, true)",
-    )
-    .bind(world.home)
-    .bind(hidden)
-    .bind(alice.account_id().unwrap().uuid())
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    world.hide(hidden, &alice).await;
 
     assert_eq!(world.seen(&alice, anna).await, not_found());
     // Hiding is the caller's own matter.

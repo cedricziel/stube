@@ -80,6 +80,7 @@ async fn list_orders_by_visible_photo_count_then_id() {
     assert_eq!(ids(&begins), people([anna]));
     let wildcard = world.read(&alice, "/persons?q=%25").await;
     assert_eq!(ids(&wildcard), Vec::<&str>::new());
+    assert_eq!(world.refused(&alice, "/persons?q=%00").await.0, 400);
 
     let (_, headers, one) = world.answer(&alice, &format!("/persons/{carl}")).await;
     assert_eq!(one, expected);
@@ -145,6 +146,53 @@ async fn order_ignores_faces_on_hidden_assets() {
     assert_eq!(ids(&of_bob), people([ben, anna]));
     // Nor does the cover come from a photo he does not see.
     assert_eq!(of_bob["items"][1]["cover"]["face"], global("face", dim));
+}
+
+#[tokio::test]
+async fn only_photos_that_are_listed_count_and_copies_are_one() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let anna = world.person(Some("Anna"), false).await;
+    let ben = world.person(Some("Ben"), false).await;
+    let carl = world.person(Some("Carl"), false).await;
+    let dora = world.person(Some("Dora"), false).await;
+    let photo = world.library_photo("a photo").await;
+    world.belongs(photo, &alice).await;
+    let dim = world.add_face_like(photo, Some(anna), 0.3).await;
+    let copies = [
+        world.shows(ben, &alice).await,
+        world.shows(ben, &alice).await,
+    ];
+    // Found in one copy each, and only one of the two is listed.
+    world.add_face_like(copies[0], Some(dora), 0.2).await;
+    world.add_face_like(copies[1], Some(carl), 0.2).await;
+    for copy in copies {
+        let same = "UPDATE m_photos.assets SET content_blake3 = decode(repeat('ab', 32), 'hex') \
+                    WHERE id = $1";
+        world.run(same, copy).await;
+    }
+    let trashed = world.shows(ben, &alice).await;
+    let trash = "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1";
+    world.run(trash, trashed).await;
+    let hidden = world.shows(anna, &alice).await;
+    world.hide(hidden, &alice).await;
+
+    let all = world.read(&alice, "/persons").await;
+    assert_eq!(ids(&all), people([anna, ben, carl, dora]));
+    // The clearest face is in the hidden photo.
+    assert_eq!(all["items"][0]["cover"]["face"], global("face", dim));
+    let faces = world.read(&alice, &format!("/persons/{anna}/faces")).await;
+    assert_eq!(ids(&faces), [global("face", dim)]);
+    // Each copy has faces of its own.
+    let faces = world.read(&alice, &format!("/persons/{ben}/faces")).await;
+    assert_eq!(faces["items"].as_array().unwrap().len(), 2);
+
+    world.hide(photo, &alice).await;
+    for copy in copies {
+        world.hide(copy, &alice).await;
+    }
+    let none = world.read(&alice, "/persons").await;
+    assert_eq!(ids(&none), Vec::<&str>::new());
 }
 
 #[tokio::test]
