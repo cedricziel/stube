@@ -113,8 +113,13 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     let path = format!("/api/photos/v1/assets/{photo}/faces");
     let faces = f.rest(&as_bob, "GET", &path, None);
     assert_eq!(faces.body["items"][0]["person"]["id"], anna);
+    let found = faces.body["items"][0]["id"].as_str().unwrap();
+    let found = found.rsplit(':').next().unwrap();
+    let path = format!("/api/photos/v1/faces/{found}/thumbnail");
+    assert_eq!(f.rest(&as_bob, "GET", &path, None).status, 200);
 
     switch(false);
+    assert_eq!(f.rest(&as_bob, "GET", &path, None).status, 404);
     assert_eq!(people(&f, f.account), Vec::<String>::new());
     assert_eq!(months(&f, f.account, &anna).status, 404);
     f.stop().await;

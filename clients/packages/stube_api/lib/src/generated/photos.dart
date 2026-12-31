@@ -103,6 +103,13 @@ class PhotosApi {
     query: {'v': v?.toString(), 'include_hidden': includeHidden?.toString()},
   );
 
+  /// getFaceThumbnail
+  Future<Stream<List<int>>> getFaceThumbnail({required String id, int? size}) =>
+      _client.getStream(
+        '/api/photos/v1/faces/${id}/thumbnail',
+        query: {'size': size?.toString()},
+      );
+
   /// getPerson
   Future<PhotosPerson> getPerson({required String id}) =>
       _client.get<PhotosPerson>(

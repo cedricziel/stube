@@ -459,15 +459,6 @@ fn streamed_operation(docs: &StreamedFile) -> OperationBuilder {
     id.required = Required::True;
     id.description = Some(docs.id.to_owned());
     id.schema = Some(string_schema());
-    let binary = || -> RefOr<Schema> {
-        Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(Type::String)
-                .format(Some(SchemaFormat::Custom("binary".to_owned())))
-                .build(),
-        )
-        .into()
-    };
     let header_parameter = |name: &str, description: &str| {
         let mut parameter = Parameter::new(name);
         parameter.parameter_in = ParameterIn::Header;
@@ -538,15 +529,6 @@ fn streamed_operation(docs: &StreamedFile) -> OperationBuilder {
 }
 
 fn thumbnail_response() -> ApiResponse {
-    let binary = || -> RefOr<Schema> {
-        Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(Type::String)
-                .format(Some(SchemaFormat::Custom("binary".to_owned())))
-                .build(),
-        )
-        .into()
-    };
     ApiResponse::builder()
         .description("The authorized image derivative")
         .content("image/avif", Content::new(Some(binary())))
@@ -1320,6 +1302,17 @@ fn boolean_query_parameter(name: &str, description: &str) -> Parameter {
     parameter.schema =
         Some(Schema::Object(ObjectBuilder::new().schema_type(Type::Boolean).build()).into());
     parameter
+}
+
+/// The bytes of a file or picture.
+pub(crate) fn binary() -> RefOr<Schema> {
+    Schema::Object(
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::Custom("binary".to_owned())))
+            .build(),
+    )
+    .into()
 }
 
 pub(crate) fn string_schema() -> RefOr<Schema> {

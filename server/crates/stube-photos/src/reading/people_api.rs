@@ -313,12 +313,16 @@ fn cut<R, K: Serialize>(
     ctx.cursors().seal(principal, op, query, &keyset).map(Some)
 }
 
-async fn faces_are_on(ctx: &ModuleCtx, scope: &TxScope) -> Result<bool, Problem> {
+pub(super) async fn faces_are_on(ctx: &ModuleCtx, scope: &TxScope) -> Result<bool, Problem> {
     Ok(crate::settings::wants(ctx, scope).await?.faces)
 }
 
 /// Refuses a link as if there were nothing, and a guest openly: both know what they are.
-async fn gate(ctx: &ModuleCtx, tx: &mut HouseholdTx, principal: &Principal) -> Result<(), Problem> {
+pub(super) async fn gate(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<(), Problem> {
     if principal.kind() == PrincipalKind::Link {
         return Err(Problem::core(CoreProblem::NotFound));
     }
@@ -575,6 +579,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     };
     let operation = asset_faces_operation();
     routes.push(route("/assets/{id}/faces", get(handler), operation));
+    routes.push(super::crop::route(store));
     routes
 }
 
@@ -600,7 +605,7 @@ const NOT_SEEN: &str = "`not-found`: the caller sees no such person, or faces ar
 
 const TOO_LARGE: &str = "`library-too-large`: the caller sees more photos than Stube can check";
 
-fn id_parameter(description: &str) -> Parameter {
+pub(super) fn id_parameter(description: &str) -> Parameter {
     let mut id = Parameter::new("id");
     id.parameter_in = ParameterIn::Path;
     id.required = Required::True;
@@ -609,7 +614,7 @@ fn id_parameter(description: &str) -> Parameter {
     id
 }
 
-fn typed_parameter(name: &str, description: &str, of: Type) -> Parameter {
+pub(super) fn typed_parameter(name: &str, description: &str, of: Type) -> Parameter {
     let mut parameter = query_parameter(name, description);
     parameter.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(of).build()).into());
     parameter

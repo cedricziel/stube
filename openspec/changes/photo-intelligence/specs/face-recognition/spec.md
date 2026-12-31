@@ -215,12 +215,17 @@ A caller SHALL see the faces of people only on assets that they may `view` and t
 
 ### Requirement: Face thumbnails
 
-`GET /api/photos/v1/faces/{id}/thumbnail?size=160|320` SHALL return a square WebP crop of the face from the asset's preview, generated on request and not stored, with `Cache-Control: private, max-age=3600`. It SHALL require `view` on the face's asset and `view` on `photos/person`; guests get 403 and link principals 404.
+`GET /api/photos/v1/faces/{id}/thumbnail?size=160|320` SHALL return a square JPEG crop of the face from the asset's preview, generated on request and not stored, with `Cache-Control: private, no-cache` and an `ETag` that changes with the picture and the place of the face. While face recognition is off it SHALL answer 404. It SHALL require `view` on the face's asset and `view` on `photos/person`; guests get 403 and link principals 404.
 
 #### Scenario: Thumbnail
 
 - **WHEN** Alice requests a thumbnail of a face on an asset she may view
-- **THEN** the response is 200 `image/webp`, 160 × 160 pixels
+- **THEN** the response is 200 `image/jpeg`, 160 × 160 pixels
+
+#### Scenario: Thumbnail the client has
+
+- **WHEN** Alice requests it again with its `ETag` in `If-None-Match`
+- **THEN** the response is 304 if she may still view the asset, and 404 if not
 
 #### Scenario: Asset not visible
 

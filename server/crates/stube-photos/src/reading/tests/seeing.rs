@@ -146,6 +146,17 @@ impl World {
         principal: &Principal,
         path: &str,
     ) -> (StatusCode, HeaderMap, serde_json::Value) {
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        let (status, headers, body) = self.send(routes, principal, request).await;
+        (status, headers, serde_json::from_slice(&body).unwrap())
+    }
+
+    pub(super) async fn send(
+        &self,
+        routes: Vec<RouteSpec>,
+        principal: &Principal,
+        request: Request<Body>,
+    ) -> (StatusCode, HeaderMap, Bytes) {
         let app = routes
             .into_iter()
             .fold(Router::new(), |app, route| {
@@ -153,12 +164,10 @@ impl World {
             })
             .layer(Extension(principal.clone()))
             .with_state(self.reading.store.ctx().unwrap().clone());
-        let request = Request::get(path).body(Body::empty()).unwrap();
         let response = app.oneshot(request).await.unwrap();
         let (status, headers) = (response.status(), response.headers().clone());
         let body = axum::body::to_bytes(response.into_body(), 1 << 20).await;
-        let body = serde_json::from_slice(&body.unwrap()).unwrap();
-        (status, headers, body)
+        (status, headers, body.unwrap())
     }
 }
 

@@ -147,7 +147,7 @@ Requires: api-gateway group 11 ("Sealed cursors (scope `server`)").
 
 - [x] 16.1 Add `GET /persons` (cursor, `include_hidden`, `q`) and `GET /persons/{id}`; prove with failing tests `reading::tests::listing::list_orders_by_visible_photo_count_then_id`, `pages_of_people_follow_each_other`, `order_ignores_faces_on_hidden_assets`, `only_photos_that_are_listed_count_and_copies_are_one`, `guest_list_is_403`, `persons_404_for_link_principal`, `invisible_person_is_404`, `faces_off_lists_nothing` and, through the server, `stube/tests/photos_people.rs::members_open_a_persons_photos_and_see_only_their_own_and_shared_ones`
 - [x] 16.2 Add `GET /persons/{id}/faces` and `GET /assets/{id}/faces` (asset `view` and `photos/person` `view`); prove with failing tests `reading::tests::listing::faces_limited_to_viewable_assets`, `asset_faces_name_their_people`, `asset_faces_are_refused_to_those_who_may_not_see_them`
-- [ ] 16.3 Add `GET /faces/{id}/thumbnail` (crop of `PhotosStore::preview`, resize, WebP, LRU, `Cache-Control: private`; asset `view` and `photos/person` `view`); prove with failing tests `tests/persons_api.rs::thumbnail_is_160px_webp`, `tests/persons_api.rs::thumbnail_of_private_asset_is_404`, `tests/persons_api.rs::thumbnail_403_for_guest`, `tests/persons_api.rs::thumbnail_404_for_link_principal`
+- [x] 16.3 Add `GET /faces/{id}/thumbnail` (crop of `PhotosStore::preview`, resize, JPEG, `ETag`; asset `view` and `photos/person` `view`); prove with failing tests `reading::tests::listing::thumbnail_is_a_square_around_the_face`, `thumbnail_is_refused_to_those_who_may_not_see_the_face`, `reading::crop::tests::the_square_stays_inside_the_picture` and, through the server, `stube/tests/photos_people.rs`
 
 ## 17. Person mutations (`photos`)
 
