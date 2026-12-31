@@ -185,6 +185,10 @@ have their own words, and they do not speak of Private and Household.
   task as deleted and can bring back what they had. When it is deleted there too, each list
   shows its own. Added again to the same list, the version before is shown, because its text can
   differ. Several tasks deleted together stay one row until all of them live elsewhere.
+- A deletion in an added list keeps the accounts that saw the list then (`deletion_seen_by`).
+  Only they and the owner see it. The core's share events take out who lost access, or got it
+  again after a share expired. Until such an event arrives, somebody whose access is given back
+  can see what was deleted while they had access before, never what was deleted without them.
 - A moved task is a new file with a new UID, its notes and its alarms. Its `RELATED-TO` lines
   go, so that no link in a shared list names a private task. A parent or child that stays keeps
   its line, which then names nothing, and phones show it as a task of its own.

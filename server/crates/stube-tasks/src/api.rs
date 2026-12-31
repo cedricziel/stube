@@ -6,7 +6,7 @@ use crate::moves::{self, Move};
 use crate::recent;
 use crate::search::{self, Indexed};
 use crate::shopping::{self, Item};
-use crate::store::{Store, Target};
+use crate::store::{ADDED, Hold, Store, Target};
 use axum::{
     Extension,
     extract::{Path, Query, State, rejection::QueryRejection},
@@ -160,6 +160,16 @@ impl Write {
         })
     }
 
+    /// Adding, deleting and restoring a list changes who has access. Only the list itself says
+    /// whether it is the household's, whose access stays, so those are held alone too.
+    fn hold(&self) -> Hold {
+        match self {
+            Self::Create(input) if input.kind.as_deref() == Some(ADDED.name()) => Hold::Alone,
+            Self::DeleteList(..) | Self::RestoreList(_) => Hold::Alone,
+            _ => Hold::Together,
+        }
+    }
+
     /// What it is about, to check again before a stored answer is repeated.
     fn target(&self) -> Target {
         match self {
@@ -192,7 +202,7 @@ impl Write {
                 json!(list)
             }
             Self::Rename(id, input) => {
-                let list = lists::rename(store, id, &input.name, input.revision).await?;
+                let list = lists::rename(ctx, store, id, &input.name, input.revision).await?;
                 search::sync(ctx, &mut store.tx, Indexed::List, id).await?;
                 json!(list)
             }
@@ -254,12 +264,13 @@ impl Write {
                 json!(deleted)
             }
             Self::Delete(Kind::Item, id, input) => {
-                let deleted = deletions::delete(store, Kind::Item, id, input.revision).await?;
+                let deleted =
+                    deletions::delete(ctx, store, (Kind::Item, id), input.revision).await?;
                 search::sync(ctx, &mut store.tx, Indexed::Item, id).await?;
                 json!(deleted)
             }
             Self::Clear(input) => {
-                let cleared = deletions::clear_completed(store, input.list_id).await?;
+                let cleared = deletions::clear_completed(ctx, store, input.list_id).await?;
                 search::sync_deletion(ctx, &mut store.tx, cleared.deletion_id).await?;
                 json!(cleared)
             }
@@ -338,7 +349,7 @@ pub(super) async fn write(
     saved: Option<Extension<StoredResponse>>,
     input: Write,
 ) -> Result<Response, Problem> {
-    let mut store = Store::open(&ctx, &p).await?;
+    let mut store = Store::holding(&ctx, &p, input.hold()).await?;
     if let Some(Extension(stored)) = saved {
         // A body that is no JSON names no list.
         let answer = serde_json::from_slice(&stored.body).unwrap_or_default();
@@ -415,7 +426,7 @@ pub(super) async fn call(
         | "clear_completed" | "undo_delete" | "delete_list" | "restore_list" | "move_item"
         | "move_chore" => {
             let input = Write::from_tool(action, args)?;
-            let mut store = Store::open(ctx, p).await?;
+            let mut store = Store::holding(ctx, p, input.hold()).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
                 store.replay(ctx, p, input.target(), value).await?;
                 store.into_transaction().commit().await?;
@@ -696,7 +707,11 @@ pub(super) fn list_schema() -> Value {
         "revision":{"type":"integer","format":"int64"},"legacy":{"type":["string","null"]},
         // Optional: older servers send none of these.
         "deletable":{"type":"boolean"},
-        "kind":{"type":"string","description":"shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: the caller added it, and only they use it. Treat others as unknown."},
+        "kind":{"type":"string","description":"shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: a person added it, and seen_by says who sees it. Treat others as unknown."},
+        "can_change":{"type":"boolean","description":"Whether the caller can change the tasks in it."},
+        "seen_by":{"type":"string","description":"Who sees the list now. you: only the caller. household: everyone in the household except guests, also who joins later. people: the caller and others that its owner chose."},
+        "owner":{"type":"string","description":"Only for an added list: the account whose it is. Missing once that is gone."},
+        "people":{"type":"array","items":{"type":"string"},"description":"The other accounts that see it. Only when seen_by is people, and only for a caller who can change it."},
         "tasks":{"type":"integer","format":"int64","description":"Number of tasks in the list, completed ones too."},
         "restorable_until":{"type":"string","format":"date-time","description":"Only for a deleted list: until when it can be restored."}}})
 }
@@ -722,7 +737,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
     query["properties"]["deleted"] = deleted.clone();
     let list = list_schema();
     let create = json!({"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name,
-        "kind":{"type":"string","enum":["shared","added"],"description":"added: only the caller sees the list. shared, also when left out: everyone in the household except guests reads and changes it."}}});
+        "kind":{"type":"string","enum":["shared","added"],"description":"added: only the caller sees the list, until they share it. shared, also when left out: everyone in the household except guests reads and changes it."}}});
     let mut rename = json!({"type":"object","additionalProperties":false,"required":["name","revision"],"properties":{"name":name,"revision":revision}});
     let mut page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/TaskList"}},"next_cursor":{"type":["string","null"]}}});
     let (made, kind) = with_named_kind(create.clone());
@@ -746,7 +761,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
         ToolSpec::builder(
             "list_lists",
             "Task lists",
-            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones; nobody else sees the private and the added ones. With deleted true it lists those that tasks_restore_list brings back. Pass next_cursor as cursor to continue.",
+            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones, and nobody else sees the private one. For an added one, seen_by says who sees it and can_change whether the person can change its tasks. Its owner shares it with core_share, as stube:tasks:added:ID. With deleted true it lists those that tasks_restore_list brings back. Pass next_cursor as cursor to continue.",
         )
         .input_schema(query)
         .output_schema(page)
@@ -780,7 +795,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
             "RenameTaskList",
             "200",
             "rename_list",
-            "Rename a task list using its current revision",
+            "Rename a task list using its current revision. An added one is renamed only by its owner",
             rename,
         ),
     ] {

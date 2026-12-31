@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::{
     deletions::Kind,
     phone::on_one_line,
-    store::{Store, failed},
+    store::{Hold, Store, failed},
 };
 
 const HOME: &str = "/dav/tasks/";
@@ -58,7 +58,7 @@ struct Folder {
     /// Which tasks name no list and belong to this one: `shopping` or `chores`.
     legacy: Option<String>,
     path: String,
-    /// Whether the phone's password allows changes. Whoever finds a list can change it.
+    /// Whether this person and the phone's password may change it.
     writes: bool,
 }
 
@@ -157,7 +157,7 @@ impl Store {
             id,
             name,
             legacy,
-            writes,
+            writes: writes && self.changes(Some(id)),
         };
         Ok(rows.into_iter().map(folder).collect())
     }
@@ -301,7 +301,14 @@ async fn answer(
         .await
         .map_err(|_| Status::PAYLOAD_TOO_LARGE)?;
     let refused = |problem: Problem| problem.status();
-    let mut store = Store::open(ctx, principal).await.map_err(refused)?;
+    let hold = if matches!(method, "PUT" | "DELETE") {
+        Hold::Together
+    } else {
+        Hold::Nothing
+    };
+    let mut store = Store::holding(ctx, principal, hold)
+        .await
+        .map_err(refused)?;
     // Lists are added in Stube, which says who sees them. The answer comes before the
     // address, so that it does not tell which ones are taken.
     if matches!(method, "MKCALENDAR" | "MKCOL") {
@@ -326,6 +333,10 @@ async fn answer(
             .position(|folder| path.starts_with(&folder.path));
         Some(folders.swap_remove(at.ok_or(Status::NOT_FOUND)?))
     };
+    let only_seen = folder.as_ref().is_some_and(|folder| !folder.writes);
+    if matches!(method, "PUT" | "DELETE") && only_seen {
+        return Err(Status::FORBIDDEN);
+    }
     let response = match (method, &folder) {
         ("OPTIONS", _) => options(),
         ("PROPFIND", None) => above_lists(&mut store, &request, &folders, &body).await?,

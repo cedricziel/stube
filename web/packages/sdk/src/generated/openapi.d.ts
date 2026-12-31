@@ -6197,7 +6197,7 @@ export interface components {
             };
         };
         /**
-         * @description added: only the caller sees the list. shared, also when left out: everyone in the household except guests reads and changes it.
+         * @description added: only the caller sees the list, until they share it. shared, also when left out: everyone in the household except guests reads and changes it.
          * @enum {string}
          */
         NewTaskListKind: "shared" | "added";
@@ -7481,14 +7481,20 @@ export interface components {
             deletion_id: string;
         };
         TaskList: {
+            /** @description Whether the caller can change the tasks in it. */
+            can_change?: boolean;
             deletable?: boolean;
             /** Format: uuid */
             id: string;
-            /** @description shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: the caller added it, and only they use it. Treat others as unknown. */
+            /** @description shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: a person added it, and seen_by says who sees it. Treat others as unknown. */
             kind?: string;
             legacy: string | null;
             /** @description 1 to 80 characters after trimming whitespace. */
             name: string;
+            /** @description Only for an added list: the account whose it is. Missing once that is gone. */
+            owner?: string;
+            /** @description The other accounts that see it. Only when seen_by is people, and only for a caller who can change it. */
+            people?: string[];
             /**
              * Format: date-time
              * @description Only for a deleted list: until when it can be restored.
@@ -7496,6 +7502,8 @@ export interface components {
             restorable_until?: string;
             /** Format: int64 */
             revision: number;
+            /** @description Who sees the list now. you: only the caller. household: everyone in the household except guests, also who joins later. people: the caller and others that its owner chose. */
+            seen_by?: string;
             /**
              * Format: int64
              * @description Number of tasks in the list, completed ones too.

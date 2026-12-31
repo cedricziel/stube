@@ -108,7 +108,7 @@ Two pull requests, Contacts and Tasks, about 300 lines each. A chosen member can
 Requires: several-calendars group 8 ("Share a calendar over the API and through an assistant")
 
 - [x] 11.1 For books, start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `private_and_household_cannot_be_shared`, `viewer_changes_nothing`, `ended_share_answers_like_an_unknown_one`, `share_parity`, `share_question_says_how_much_becomes_visible` and `guest_export_leaves_out_what_is_shared`. Give `Added` the share roles, `seen_by` and the people.
-- [ ] 11.2 The same for lists.
+- [x] 11.2 The same for lists.
 
 ## 12. Share on web and in Hub
 

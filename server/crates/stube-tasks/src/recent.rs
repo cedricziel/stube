@@ -43,7 +43,8 @@ pub(super) struct Recent {
 
 /// The deletions of a list, the newest first. A phone moves a task by deleting it here and
 /// adding it there, so one is left out while its tasks live in lists that the caller can use.
-/// Lists of others are not looked at: that would tell what is in them.
+/// Lists of others are not looked at: that would tell what is in them. Who can only see a list
+/// brings nothing back, and nobody but its owner learns what was deleted before they saw it.
 pub(super) async fn page(
     ctx: &ModuleCtx,
     p: &Principal,
@@ -52,8 +53,8 @@ pub(super) async fn page(
 ) -> Result<Page<Recent>, Problem> {
     const OP: &str = "tasks_list_deletions";
     let mut store = Store::open(ctx, p).await?;
-    let items = store.list(Some(list), Kind::Item).await?;
-    let chores = store.list(Some(list), Kind::Chore).await?;
+    let items = store.list_to_change(Some(list), Kind::Item).await?;
+    let chores = store.list_to_change(Some(list), Kind::Chore).await?;
     let fingerprint = query_fingerprint(&json!({"list": list}))?;
     let before: Option<Uuid> = match &request.cursor {
         None => None,
@@ -62,6 +63,7 @@ pub(super) async fn page(
     };
     let limit = request.limit();
     let lists = store.lists().to_vec();
+    let all = !store.is_others(Some(list));
     let mut rows: Vec<(Uuid, Vec<String>, i64, OffsetDateTime)> = sqlx::query_as(
         "WITH live AS (
              SELECT coalesce(p.uid,t.id::text) AS uid
@@ -74,10 +76,10 @@ pub(super) async fn page(
              SELECT t.id,t.deletion_id,t.deleted_at,t.label AS task,
                  coalesce(p.uid,t.id::text) AS uid
              FROM shopping_items AS t LEFT JOIN phone_tasks AS p ON p.item_id=t.id
-             WHERE t.list_id IS NOT DISTINCT FROM $3
+             WHERE t.list_id IS NOT DISTINCT FROM $3 AND ($7 OR $8=ANY(t.deletion_seen_by))
              UNION ALL SELECT t.id,t.deletion_id,t.deleted_at,t.title,coalesce(p.uid,t.id::text)
              FROM chores AS t LEFT JOIN phone_tasks AS p ON p.chore_id=t.id
-             WHERE t.list_id IS NOT DISTINCT FROM $4
+             WHERE t.list_id IS NOT DISTINCT FROM $4 AND ($7 OR $8=ANY(t.deletion_seen_by))
          )
          SELECT deletion_id,(array_agg(task ORDER BY id))[1:3],count(*),
              min(deleted_at)+interval '30 days'
@@ -92,6 +94,8 @@ pub(super) async fn page(
     .bind(chores)
     .bind(before)
     .bind(i64::from(limit) + 1)
+    .bind(all)
+    .bind(store.caller)
     .fetch_all(store.tx.conn())
     .await
     .map_err(failed)?;
