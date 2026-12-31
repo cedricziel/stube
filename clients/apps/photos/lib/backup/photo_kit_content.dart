@@ -87,8 +87,6 @@ class PhotoKit {
 ///   write that and hands out another file instead, the item waits.
 /// * An edited item with no rendition to copy says so, and its untouched resource can then be
 ///   asked for with [uneditedResource].
-/// * With [otherRouteResource] an unedited photo comes from PhotoKit's image manager, whose
-///   answer is the same bytes, instead of from its resource.
 /// * The plugin always lets PhotoKit download an iCloud original and cannot cancel a download,
 ///   so the caller checks the network rule before it opens.
 final class PhotoKitContent implements LibraryContent {
@@ -146,11 +144,8 @@ final class PhotoKitContent implements LibraryContent {
     void Function(double fraction) onProgress,
   ) async {
     final unedited = resource.startsWith(uneditedResource);
-    final otherRoute = resource.startsWith(otherRouteResource);
     final paired = switch (unedited
         ? resource.substring(uneditedResource.length)
-        : otherRoute
-        ? resource.substring(otherRouteResource.length)
         : resource) {
       'photo' || 'video' => false,
       'paired_video' => true,
@@ -179,7 +174,7 @@ final class PhotoKitContent implements LibraryContent {
       if (edited && namesNoRendition(expected!)) {
         failure = const LibraryOriginalUnavailable.noRender();
       } else {
-        file = paired || edited || otherRoute
+        file = paired || edited
             ? await kit.currentFile(
                 entity,
                 pairedVideo: paired,

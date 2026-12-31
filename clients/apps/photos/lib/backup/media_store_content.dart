@@ -51,10 +51,6 @@ enum OriginalWait {
 /// Put before a resource's name to ask for the untouched resource of an edited item.
 const uneditedResource = 'unedited:';
 
-/// Put before a shared photo's resource name to have it read by the phone's other route, after
-/// the first one gave another item's file.
-const otherRouteResource = 'other-route:';
-
 /// The store would not give the item's original bytes, so backing it up would
 /// store something other than what the person took (an image without its
 /// location metadata). Nothing was read.

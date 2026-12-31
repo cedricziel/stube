@@ -571,6 +571,7 @@ class PhotosBackupStatusController {
       ],
       sentCount: sent,
       unreadSharedCount: snapshot.unreadShared,
+      mixedUpCount: snapshot.mixedUpShared,
       withoutEditCount: snapshot.withoutEdit,
       withoutEdit: [
         for (final row in snapshot.withoutEditRows)
@@ -604,7 +605,7 @@ class PhotosBackupStatusController {
         : DateTime.fromMillisecondsSinceEpoch(until, isUtc: true);
     // A wait whose time has come is no wait: the item is ready for the next run.
     final active = wait != null && now.isBefore(wait);
-    final hold = row.lastProblem == BackupLedger.sharedUnreadable
+    final hold = BackupLedger.isSharedWait(row.lastProblem)
         // A shared item's wait is for iCloud, not for the server.
         ? PhotosBackupHold.unreadableShared
         : active
