@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { EmptyState, GridView, Icon, ListView, type Point } from "@stube/ui";
+  import { EmptyState, GridView, Icon, LineHeights, ListView, type Point } from "@stube/ui";
   import type { FileNode } from "./api.ts";
   import type { More } from "./listing.ts";
   import type { Previews } from "./previews.ts";
@@ -114,17 +114,25 @@
     });
   });
 
-  const ROW = 48;
+  let height = $state(0);
+  let width = $state(0);
+  /** What a line of text needs now; more when the text is large. */
+  let body = $state(0);
+  let meta = $state(0);
+  /** The name and the line under it. */
+  const rowHeight = $derived(Math.max(48, body + meta + 8));
   /** A grid row; a note takes up to three more lines, and every row is as tall. */
-  const TILE = 120;
-  const NOTED_TILE = 192;
   const tall = $derived(items.some((item) => note?.(item) !== undefined));
+  /** Its picture and up to two lines of its name. */
+  const tileHeight = $derived(
+    tall ? Math.max(192, 2 * body + 3 * meta + 80) : Math.max(120, 2 * body + 72),
+  );
+  /** Wider for large text, but two still fit beside each other. */
+  const cellWidth = $derived(Math.max(128, Math.min(5.8 * body, width / 2)));
   /** Rows asked about beyond those in view, so a short scroll finds them known. */
   const AHEAD = 10;
   /** The list's own width under which it has one column, as the container query below. */
   const NARROW = 560;
-  let height = $state(0);
-  let width = $state(0);
   $effect(() => {
     if (!onvisible) return;
     const order = items.map((item) => item.id);
@@ -133,8 +141,8 @@
       onvisible([], order);
       return;
     }
-    const first = Math.max(0, Math.floor(scrollTop / ROW) - AHEAD);
-    const last = Math.ceil((scrollTop + height) / ROW) + AHEAD;
+    const first = Math.max(0, Math.floor(scrollTop / rowHeight) - AHEAD);
+    const last = Math.ceil((scrollTop + height) / rowHeight) + AHEAD;
     onvisible(order.slice(first, last), order);
   });
 
@@ -265,6 +273,7 @@
   onpointercancel={lift}
   onpointermove={wander}
 >
+  <LineHeights bind:body bind:meta />
   {#if view === "list"}
     {#if items.length > 0}
       <div class="header" role="presentation">
@@ -297,7 +306,7 @@
         {...common}
         bind:selected
         bind:scrollTop
-        rowHeight={ROW}
+        {rowHeight}
         {empty}
       >
         {#snippet row(item: FileNode)}
@@ -340,8 +349,8 @@
         {...common}
         bind:selected
         bind:scrollTop
-        cellWidth={128}
-        rowHeight={tall ? NOTED_TILE : TILE}
+        {cellWidth}
+        rowHeight={tileHeight}
         {empty}
       >
         {#snippet row(item: FileNode)}

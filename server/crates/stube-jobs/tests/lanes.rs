@@ -8,6 +8,8 @@
 #[path = "lanes/automation.rs"]
 mod automation;
 pub mod common;
+#[path = "lanes/record_matches.rs"]
+mod record_matches;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

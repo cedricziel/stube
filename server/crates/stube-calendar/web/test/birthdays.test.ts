@@ -93,7 +93,8 @@ test.each([
   fake.last = last;
   const view = fake.open();
   const [first] = await view.findAllByRole("button", { name: /^Robin/ });
-  if (last === "month") {
+  // A week on a phone is a strip with the list of one day, like the month.
+  if (last === "month" || (last === "week" && width < 560)) {
     await userEvent.click(view.getByRole("button", { name: /17 March 2027/ }));
     expect(text(first?.closest("li"))).toContain("Birthday, turns 40");
   } else {
@@ -232,8 +233,7 @@ test("offers nothing to write into with Birthdays alone", async () => {
   fake.days = fake.days.slice(0, 2);
   const view = fake.open();
   await view.findByRole("button", { name: "Robin" });
-  for (const name of ["New event", "Import"])
-    expect((view.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  expect((view.getByRole("button", { name: "New event" }) as HTMLButtonElement).disabled).toBe(true);
   const free = document.querySelector('[data-day="2027-03-24"]');
   if (!free) throw new Error("no day");
   await rightClick(free);
@@ -243,6 +243,7 @@ test("offers nothing to write into with Birthdays alone", async () => {
   await userEvent.keyboard("{Escape}");
   await userEvent.click(view.getByRole("button", { name: "More actions" }));
   expect(offered().filter((item) => item?.startsWith("Save"))).toEqual([]);
+  expect(menu()?.querySelector<HTMLButtonElement>("[role=menuitem]:disabled")?.textContent.trim()).toBe("Import");
 });
 
 test("a new calendar does not start in the colour of Birthdays", async () => {

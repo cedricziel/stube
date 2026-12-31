@@ -172,6 +172,7 @@ Requires: photos group 16 ("Search source, facade and status")
 - [x] 18.2b The rule of the notice: when it is scheduled, taken back and not repeated, and what counts as waiting. Failing tests in `clients/apps/photos/test/backup/stuck_notice_test.dart`: `a_day_of_waiting_schedules_one_notice`, `a_saved_item_starts_the_day_again`, `nothing_waiting_takes_the_notice_back`, `no_notification_for_wifi_wait`, `a_told_period_is_not_told_twice`, `a_run_that_saves_the_last_item_leaves_no_notice`.
 - [ ] 18.2c The reading and the phone's side. What waits and why is read from the ledger and the library (`a_ledger_that_holds_unsent_items_is_waiting`, `items_the_ledger_never_saw_count_as_waiting`, `a_wait_for_the_phone_is_said_apart` in the same file); `StuckNotice.kt` (delayed WorkManager work) and `StuckNotice.swift` (a time-triggered local notification). Failing test `the_channel_carries_the_delay_and_the_words` in `backup/stuck_notice_test.dart`; the native code is proved only by an Android build and a build on a Mac (CI builds neither, both still open), and delivery by the check on real phones in `clients/TESTING.md`.
 - [x] 18.2d The switch on the Backup screen, off by default, and what keeps the notice in step: a run, the app coming and going, sign-out and account switch, and the headless run. Failing tests `off_by_default_and_asks_only_when_turned_on`, `a_refused_permission_leaves_the_switch_off` in `stuck_notice_tile_test.dart`, `is offered only while automatic backup is on` in `photos_backup_page_run_test.dart`, `sign_out_takes_the_notice_back`, `switching_account_takes_the_notice_back` in `app_root_backup_test.dart`, `a_headless_run_schedules_the_notice`, `a_headless_run_that_saves_everything_leaves_no_notice`, `the_app_is_told_when_nothing_is_left_waiting` in `background_backup_test.dart`.
+- [ ] 18.2e A tap on the notice opens the Backup screen; a sign-in or setup page wins. Failing tests in the group `a tap on the stuck notice` of `app_root_backup_test.dart`: `opens_backup_when_the_app_was_closed`, `opens_backup_over_what_the_app_shows`, `opens_backup_on_return_from_the_background`, `gives_way_to_the_setup_step`, `gives_way_to_the_first_sign_in`, and `the_channel_carries_the_delay_and_the_words` in `backup/stuck_notice_test.dart`. Open until the Android and iOS code is built and the tap is seen on both (`clients/TESTING.md`).
 - [x] 18.2a Keep the in-app overdue warning accurate across partial handoffs and switch changes (#1599). Failing tests in `backup/overdue_backup_test.dart` are `partial_handoffs_do_not_reset_the_day_since_completion` and `an_old_wifi_wait_cannot_hide_a_new_overdue_backup`. Check the 24-hour boundary and recovery on physical phones separately.
 
 ## 19. stube_photos: timeline and search (scope `app-photos`)
@@ -722,6 +723,10 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 70. Photos app: albums under an arch (scope `app-photos`)
 
 - [x] 70.1 On a phone, an open album shows its cover as a centred arch below the bar, with the name and dates under it, and says that only the owner sees an album shared with nobody. Failing tests in `clients/apps/photos/test/album_cover_header_test.dart` and `album_page_german_test.dart`.
+
+## 71. Photos app: never "Backed up" with something left (scope `app-photos`)
+
+- [x] 71.1 The pill and the Settings row look through the phone before they say "Backed up", and count what no run has seen as waiting; the library is read again only once it or the record changed. Failing test `keeps the pill from saying backed up, also offline` in `clients/apps/photos/test/backup_pill_test.dart`.
 
 ## 72. Photos app: a refused schedule is asked for again (scope `app-photos`)
 

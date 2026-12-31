@@ -1335,6 +1335,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _stuckPhone?.listen(() => unawaited(_takeStuckTap()));
+    unawaited(_takeStuckTap());
     WidgetsBinding.instance.addObserver(this);
     _backupNews = BackupNews((accountKey) {
       _newPhotosFor.add(accountKey);
@@ -1404,6 +1406,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_imports?.dispose());
     _imports = null;
     _retireBackup();
+    _stuckPhone?.listen(null);
     _openRunChanges.dispose();
     _importsOffer.dispose();
     _recoveryOffer.dispose();
@@ -1442,6 +1445,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _reevaluateShareImport(poll: true);
       _publishShareSnapshot();
       _lookAgainAtOwedImport();
+      unawaited(_takeStuckTap());
       if (_page case _SignedIn(:final session)) _backUpOnOpen(session);
       unawaited(_foregroundReturn());
       unawaited(_retrySchedule());
@@ -1719,6 +1723,42 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       now: (widget.now ?? DateTime.now)(),
     );
   });
+
+  // A tap on the notice that no page has answered yet.
+  var _stuckTapped = false;
+
+  Future<void> _takeStuckTap() async {
+    final phone = _stuckPhone;
+    if (phone == null || !await phone.takeTap() || !mounted) return;
+    _stuckTapped = true;
+    _openTappedBackup();
+  }
+
+  /// Opens the Backup page the tap asked for. A sign-in or setup page that comes first wins.
+  void _openTappedBackup() {
+    if (!_stuckTapped || !mounted) return;
+    switch (_page) {
+      case _Connect() || _SignIn():
+        _stuckTapped = false;
+      case _SignedIn(:final session):
+        final step = _backupStep;
+        if (step != null && step.account == session.record.accountKey) {
+          // Not yet known whether setup is offered: the next build says.
+          if (step.offered) _stuckTapped = false;
+          return;
+        }
+        _stuckTapped = false;
+        final route = _backupRoute;
+        if (route == null) {
+          _openBackup(session);
+        } else {
+          _backupNavigator?.popUntil((shown) => identical(shown, route));
+        }
+      case _Opening() || _NotPrivate() || _TryAgain():
+        // No account to show yet: the next page decides.
+        break;
+    }
+  }
 
   AccountSession? _stuckFor;
 
@@ -3961,6 +4001,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           openExistingBackupLedger,
       now: (widget.now ?? DateTime.now)(),
       running: _backupRunning(session),
+      countUnrecorded: (ledger, deviceId, {required record}) async {
+        if (!_isActiveSession(session)) return null;
+        return _backupFor(
+          session,
+          services.directories,
+        ).unrecorded(ledger, deviceId, record: record);
+      },
     );
   }
 
@@ -4604,6 +4651,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     _keepSchedule(page);
     _keepStuckNotice(page);
+    if (_stuckTapped) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openTappedBackup());
+    }
     _backUpAfterFirstFrame(page);
     return switch (page) {
       _Opening() => Scaffold(body: StubeLoading(label: _says.opening)),

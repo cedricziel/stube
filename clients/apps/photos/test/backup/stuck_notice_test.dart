@@ -256,6 +256,22 @@ void main() {
     expect(await platform.ask(), isTrue);
 
     expect(calls.map((c) => c.method), ['schedule', 'cancel', 'ask']);
+    var taps = 0;
+    platform.listen(() => taps++);
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          MethodChannelStuckNotice.channelName,
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('tapped'),
+          ),
+          (_) {},
+        );
+    expect(taps, 1);
+    platform.listen(null);
+    expect(await platform.takeTap(), isTrue);
+    expect(calls.last.method, 'takeTap');
+    calls.removeLast();
+
     expect(calls.first.arguments, {
       'delaySeconds': 86400,
       'channel': 'c',

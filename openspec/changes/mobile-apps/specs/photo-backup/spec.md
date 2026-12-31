@@ -328,6 +328,18 @@ With automatic backup on, the app on an iPhone SHALL start the run an automatic 
 
 The Photos app SHALL show the backup state (up to date, backing up with item and byte progress, waiting with the reason, paused with the reason, or failed items), the time of the last completed run, the number of items waiting, and a list of failed items with their problem titles and a retry action that names how many it retries. When backup has been paused for `auth`, `access`, quota or a deleted folder for 24 hours, the app SHALL post one local notification.
 
+#### Scenario: A new photo while the server is away
+
+- **WHEN** a photo is added after a completed backup and the server cannot be reached, so that no run records it
+- **THEN** the pill says "1 to back up" ("1 noch zu sichern"), never "Backed up"
+- **AND** with photo access taken away it says only "Backup"
+
+#### Scenario: Backed up only after the phone was looked through
+
+- **WHEN** the Library's backup pill or the Settings row would say "Backed up"
+- **THEN** it says so only if the phone itself was looked through and holds nothing left to send, offline as online, and an item no run has seen counts as waiting
+- **AND** while the phone cannot be looked through (no access to the library, or a shared album that cannot be listed with nothing else waiting) it claims nothing
+
 #### Scenario: Status while uploading
 
 - **WHEN** a run is uploading the 12th of 40 items

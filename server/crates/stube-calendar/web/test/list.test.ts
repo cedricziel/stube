@@ -303,7 +303,8 @@ test.each([360, 600, 860, 1100])("no view scrolls sideways at %i pixels", async 
   await waitFor(() => {
     expect((button(view, "New event") as HTMLButtonElement).disabled).toBe(false);
   });
-  for (const name of ["Day", "Work week", "Week", "Month"]) {
+  // A phone has no work week.
+  for (const name of ["Day", ...(width < 560 ? [] : ["Work week"]), "Week", "Month"]) {
     await fireEvent.click(view.getByRole("radio", { name }));
     for (const part of view.container.querySelectorAll("section, .main, aside"))
       expect(part.scrollWidth).toBeLessThanOrEqual(part.clientWidth);

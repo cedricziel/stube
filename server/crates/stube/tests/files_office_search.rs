@@ -66,6 +66,7 @@ impl World {
         env.push(("STUBE_MODULES__FILES__SANDBOX_RUNNER_PATH", launcher));
         let files = Box::new(stube_files::Files::default());
         let f = Fixture::with_modules_and_env(vec![files], &env).await;
+        stop_scheduled_reading(&f).await;
         let owner = f.token("user", SCOPES, "/api", f.home);
         let root = root_of(&f, &owner);
         Self {
@@ -158,7 +159,44 @@ fn letter(words: &str) -> Vec<u8> {
     format!("PK\u{3}\u{4}{words}\n").into_bytes()
 }
 
-/// Asks for one run of the job that reads documents, as its schedule does each minute.
+/// Turns off the schedule of the job that reads documents: each full minute it reads the files of
+/// every household, also in the middle of a test. A run that it started before is over when this
+/// returns, so from then on only [`read`] has documents read.
+async fn stop_scheduled_reading(f: &Fixture) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let stopped =
+        sqlx::query("UPDATE core.job_schedules SET enabled = false WHERE kind = 'files.pdf-text'")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(stopped.rows_affected(), 1, "one schedule reads documents");
+    jobs_done(f, &["files.pdf-text"]).await;
+}
+
+/// Waits until no job of these kinds waits or runs, in any household.
+async fn jobs_done(f: &Fixture, kinds: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut tx = f.db().instance_tx().await.unwrap();
+        let open: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.jobs \
+             WHERE kind = ANY($1) AND state IN ('scheduled', 'pending', 'running')",
+        )
+        .bind(kinds)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if open == 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{open} of {kinds:?} stay");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Asks for one run of the job that reads documents, as its schedule would each minute.
 async fn read(f: &Fixture, home: HouseholdId) {
     let mut tx = f.db().instance_tx().await.unwrap();
     sqlx::query(
@@ -206,11 +244,13 @@ async fn another_households_copy_of_the_same_letter_is_not_found() {
     let mine = w.letter("Vertrag.docx", SENTENCE);
     let blob = w.blob(&theirs, &letter(SENTENCE));
     let body = json!({"parent": root_of(&w.f, &theirs), "name": "Gleich.docx", "blob": blob});
-    w.create(&theirs, "/api/files/v1/files", body);
+    let copy = w.create(&theirs, "/api/files/v1/files", body);
+    wait_for_hit(&w.f, &theirs, "Gleich", copy).await;
 
     w.read_until_found(&w.owner, "Zaunpfosten", mine).await;
+    jobs_done(&w.f, &["files.index", "core.search-index"]).await;
 
-    // Their server job did not run: nothing of this household's reading helps them.
+    // Nobody read their copy: nothing of this household's reading helps them.
     assert_eq!(find(&w.f, &theirs, "Zaunpfosten"), none());
     w.f.stop().await;
 }

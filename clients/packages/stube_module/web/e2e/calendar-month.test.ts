@@ -165,10 +165,12 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.clock.setFixedTime("2027-03-17T10:00:00+01:00");
       await page.reload();
       const wide = width > 600;
-      // The first time: a week in a wide window, a day in a narrow one.
-      await page.getByRole("button", { name: /^Football practice/ }).waitFor();
+      // The first time: a week in a wide window, a day in a narrow one, where the list below
+      // names each event a second time.
+      await page.getByRole("button", { name: /Football practice/ }).first().waitFor();
       await page.getByText("Week", { exact: true }).click();
-      await page.getByRole("button", { name: /^Mika's birthday/ }).waitFor();
+      // A phone has no hours in a week, only the list of the chosen day.
+      await page.getByRole("button", { name: wide ? /^Mika's birthday/ : /Football practice/ }).waitFor();
       const shoot = async (name: string) => {
         // Icons load after the page. One is there once its outline has a size.
         await page.waitForFunction(() => {
@@ -185,14 +187,14 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       };
       await shoot("week");
       await page.getByText("Day", { exact: true }).click();
-      await page.getByRole("button", { name: /^Football practice/ }).waitFor();
+      await page.getByRole("button", { name: /Football practice/ }).first().waitFor();
       await shoot("day");
       await page.getByText("Month", { exact: true }).click();
       await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
       await shoot("month");
       const refresh = async () => {
-        if (!wide) await page.getByRole("button", { name: "More actions" }).click();
-        await page.getByRole(wide ? "button" : "menuitem", { name: "Refresh" }).click();
+        await page.getByRole("button", { name: "More actions" }).click();
+        await page.getByRole("menuitem", { name: "Refresh" }).click();
       };
       contacts = true;
       await refresh();
@@ -205,7 +207,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
         await page.getByRole("button", { name: "Close" }).last().click();
       }
       await page.getByText("Week", { exact: true }).click();
-      await page.getByRole("button", { name: /^Robin Example, Birthday/ }).waitFor();
+      await page.getByRole("button", { name: /Robin Example/ }).waitFor();
       await shoot("birthdays-week");
       await page.getByText("Month", { exact: true }).click();
       contacts = false;

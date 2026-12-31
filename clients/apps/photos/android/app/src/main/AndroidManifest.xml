@@ -127,6 +127,16 @@
                 <data android:scheme="dev.stube.photos.auth"/>
             </intent-filter>
         </activity>
+        <!-- A tap on the stuck notice (mobile-apps A42): notes it and starts MainActivity as the
+             launcher does. Nothing outside the app can start it. -->
+        <activity
+            android:name=".StuckNoticeTapActivity"
+            android:exported="false"
+            android:taskAffinity="dev.stube.photos.stuck"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@style/ShareReceiverTheme">
+        </activity>
         <!-- The watch of the photo library for automatic backup (BackgroundBackup): a job of
              the app's own, which only Android may start. -->
         <service
