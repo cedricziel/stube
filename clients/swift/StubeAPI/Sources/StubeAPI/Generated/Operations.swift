@@ -7,6 +7,25 @@ import Foundation
 #endif
 
 extension StubeClient {
+    /// The request `batchStatNodes` sends.
+    public func batchStatNodesRequest(body: FilesNodeIds) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "nodes", "stat"],
+            query: [], posting: body)
+    }
+
+    /// Up to 100 files and folders by ID. A PDF without a text layer carries `scan_text`, and a file with supplier, date or amount `paperwork`, as in a folder listing. An ID the caller may not view is in `not_found`, like one that does not exist.
+    public func batchStatNodes(body: FilesNodeIds) async throws -> FilesNodesFound {
+        try await read(batchStatNodesRequest(body: body))
+    }
+
+    /// The content of a file, with its own media type. A file of a mount is not served.
+    public func downloadFileRequest(id: String, disposition: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "files", id, "content"],
+            query: [("disposition", disposition)])
+    }
+
     /// The request `getArtist` sends.
     public func getArtistRequest(id: String) throws -> URLRequest {
         try request(
@@ -83,6 +102,18 @@ extension StubeClient {
         try await read(listArtistsRequest(cursor: cursor, limit: limit))
     }
 
+    /// The request `listFolderChildren` sends.
+    public func listFolderChildrenRequest(id: String, cursor: String? = nil, limit: Int? = nil, sort: String? = nil, order: String? = nil, name: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "folders", id, "children"],
+            query: [("cursor", cursor), ("limit", limit.map { String($0) }), ("sort", sort), ("order", order), ("name", name)])
+    }
+
+    /// The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`. `name` finds only the child with that name, whatever its case.
+    public func listFolderChildren(id: String, cursor: String? = nil, limit: Int? = nil, sort: String? = nil, order: String? = nil, name: String? = nil) async throws -> FilesChildren {
+        try await read(listFolderChildrenRequest(id: id, cursor: cursor, limit: limit, sort: sort, order: order, name: name))
+    }
+
     /// The request `listMusicAlbums` sends.
     public func listMusicAlbumsRequest(cursor: String? = nil, limit: Int? = nil, sort: String? = nil) throws -> URLRequest {
         try request(
@@ -92,6 +123,30 @@ extension StubeClient {
 
     public func listMusicAlbums(cursor: String? = nil, limit: Int? = nil, sort: String? = nil) async throws -> AlbumPage {
         try await read(listMusicAlbumsRequest(cursor: cursor, limit: limit, sort: sort))
+    }
+
+    /// The request `listSpaceChanges` sends.
+    public func listSpaceChangesRequest(id: String, since: String, maxChanges: Int? = nil) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "spaces", id, "changes"],
+            query: [("since", since), ("max_changes", maxChanges.map { String($0) })])
+    }
+
+    /// What changed in a space since a `state` that a listing or an earlier answer gave.
+    public func listSpaceChanges(id: String, since: String, maxChanges: Int? = nil) async throws -> FilesChanges {
+        try await read(listSpaceChangesRequest(id: id, since: since, maxChanges: maxChanges))
+    }
+
+    /// The request `listSpaces` sends.
+    public func listSpacesRequest() throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "spaces"],
+            query: [])
+    }
+
+    /// The caller's Home, made on first use, the shared spaces the caller may view, and the homes of former members that were handed over.
+    public func listSpaces() async throws -> FilesSpaces {
+        try await read(listSpacesRequest())
     }
 
     /// The request `listTracks` sends.

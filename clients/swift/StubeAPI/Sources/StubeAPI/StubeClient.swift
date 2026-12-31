@@ -40,6 +40,14 @@ public struct StubeClient: Sendable {
         return request
     }
 
+    func request(_ path: [String], query: [(String, String?)], posting body: some Encodable) throws -> URLRequest {
+        var request = try request(path, query: query)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        return request
+    }
+
     /// Escapes all but unreserved characters: a server reads a bare `+` in a query as a space.
     private static func encode(_ text: String, keeping kept: String = "") throws -> String {
         let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
