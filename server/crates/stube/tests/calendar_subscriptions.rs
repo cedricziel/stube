@@ -9,6 +9,8 @@
 mod household;
 #[path = "common/inprocess.rs"]
 mod inprocess;
+#[path = "common/log.rs"]
+mod log;
 #[path = "common/net.rs"]
 mod net;
 #[path = "parity/mod.rs"]
@@ -20,6 +22,7 @@ mod people;
 mod phone;
 
 use household::enable;
+use log::Log;
 use parity::{Fixture, Reply};
 use people::{Person, count, publish, reaches, set_role};
 use phone::Phone;
@@ -2704,6 +2707,377 @@ async fn same_uid_elsewhere_stays() {
     f.stop().await;
 }
 
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_events_are_never_stored() {
+    let log = Log::start();
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let secret = "theraPysecret";
+    let secret_uid = "secret-uid-7741@example";
+    let feed_text = feed(&format!(
+        "{}{}{}{}",
+        school("public-1@example", "Visible", SPORTS, SPORTS_END, ""),
+        school(
+            secret_uid,
+            secret,
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\nDESCRIPTION:secret body text\r\n",
+        ),
+        school(
+            "secret-2@example",
+            "Confidential club",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:CONFIDENTIAL\r\n",
+        ),
+        school(
+            "secret-3@example",
+            "Unknown class",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:X-SECRET\r\n",
+        ),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &feed_text).await;
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1, "{days:?}");
+    assert_eq!(days[0]["title"], "Visible");
+    let listed = sub_item(&f, &anna, &id);
+    assert_eq!(listed["subscription"]["private"], 3, "{listed}");
+    assert_eq!(listed["subscription"]["skipped"], 0, "{listed}");
+    let export = anna.rest(
+        &f,
+        "GET",
+        &format!("/calendars/{calendar}/export"),
+        "",
+        &Value::Null,
+    );
+    for hidden in [
+        secret,
+        "secret body text",
+        secret_uid,
+        "Confidential club",
+        "Unknown class",
+    ] {
+        assert!(!export.text.contains(hidden), "{hidden}: {}", export.text);
+        assert!(!listed.to_string().contains(hidden));
+    }
+    assert_nowhere(
+        &f,
+        &[
+            secret,
+            "secret body text",
+            secret_uid,
+            "Confidential club",
+            "Unknown class",
+        ],
+    )
+    .await;
+    f.stop().await;
+    log.holds_none_of(&[
+        secret.to_lowercase().as_str(),
+        "secret body text",
+        secret_uid,
+        "confidential club",
+        "unknown class",
+    ]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_private_day_leaves_out_the_series_and_counts_once() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let feed_text = feed(&format!(
+        "{}{}{}",
+        school("other@example", "Other", SPORTS, SPORTS_END, ""),
+        vevent(
+            "series@example",
+            "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\
+             RRULE:FREQ=WEEKLY;COUNT=2\r\nSUMMARY:Club\r\n"
+        ),
+        vevent(
+            "series@example",
+            "RECURRENCE-ID:20270330T090000Z\r\nDTSTART:20270330T110000Z\r\n\
+             DTEND:20270330T120000Z\r\nSUMMARY:Club trip\r\nCLASS:PRIVATE\r\n"
+        ),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &feed_text).await;
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1, "{days:?}");
+    assert_eq!(days[0]["title"], "Other");
+    let listed = sub_item(&f, &anna, &id);
+    assert_eq!(listed["subscription"]["private"], 1, "{listed}");
+    assert_eq!(listed["subscription"]["skipped"], 0, "{listed}");
+    assert_nowhere(&f, &["Club trip", "series@example"]).await;
+    assert_eq!(calendar, Uuid::parse_str(last(&id)).unwrap());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_and_skipped_are_counted_apart() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let feed_text = feed(&format!(
+        "{}{}{}",
+        school("good@example", "Good", SPORTS, SPORTS_END, ""),
+        school(
+            "private@example",
+            "Private",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+        vevent(
+            "broken@example",
+            "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\
+             \u{feff}SUMMARY:Broken\r\n"
+        ),
+    ));
+    let (id, _) = subscribe_feeding(&f, &anna, &outbound, &feed_text).await;
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1, "{days:?}");
+    assert_eq!(days[0]["title"], "Good");
+    let listed = sub_item(&f, &anna, &id);
+    assert_eq!(listed["subscription"]["private"], 1, "{listed}");
+    assert_eq!(listed["subscription"]["skipped"], 1, "{listed}");
+    assert_nowhere(
+        &f,
+        &["Private", "private@example", "Broken", "broken@example"],
+    )
+    .await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_owner_learns_the_private_count() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let feed_text = feed(&format!(
+        "{}{}{}",
+        school("public@example", "Public", SPORTS, SPORTS_END, ""),
+        school(
+            "private-1@example",
+            "One",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+        school(
+            "private-2@example",
+            "Two",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:CONFIDENTIAL\r\n"
+        ),
+    ));
+    let (id, _) = subscribe_feeding(&f, &anna, &outbound, &feed_text).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let owner = sub_item(&f, &anna, &id);
+    assert_eq!(owner["subscription"]["private"], 2, "{owner}");
+    assert_eq!(owner["subscription"]["skipped"], 0, "{owner}");
+    let viewer = sub_item(&f, &ben, &id);
+    assert_eq!(viewer["subscription"]["state"], "current", "{viewer}");
+    assert_eq!(
+        viewer["subscription"]["refreshed_at"],
+        owner["subscription"]["refreshed_at"]
+    );
+    for hidden in ["server", "answered_by", "problem", "skipped", "private"] {
+        assert!(
+            viewer["subscription"].get(hidden).is_none(),
+            "{hidden}: {viewer}"
+        );
+    }
+    let tool = f.mcp_call(&ben.callers.1, "calendar_list_calendars", &json!({}));
+    let item = tool.structured()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap();
+    assert_eq!(&item["subscription"], &viewer["subscription"]);
+    assert!(!tool.text.contains("private-1") && !tool.text.contains("private-2"));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn event_that_becomes_private_leaves_every_surface() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let feed_text = feed(&format!(
+        "{}{}",
+        school("school-1@example", "Sports day", SPORTS, SPORTS_END, ""),
+        school("other@example", "Other", SPORTS, SPORTS_END, ""),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &feed_text).await;
+    let days = shown(&f, &anna, &id);
+    let sports = days
+        .iter()
+        .find(|item| item["title"] == "Sports day")
+        .unwrap();
+    let event = event_uuid(sports);
+    let tag = sports["etag"].as_str().unwrap().to_owned();
+    finds(&f, &anna, "sports", "Sports day").await;
+    let dav = caldav_get(&anna, calendar, &event);
+    assert_eq!(dav.status, 200, "{}", dav.text);
+    assert_eq!(dav.headers["etag"], tag);
+    let export = anna.rest(
+        &f,
+        "GET",
+        &format!("/calendars/{calendar}/export"),
+        "",
+        &Value::Null,
+    );
+    assert!(export.text.contains("Sports day"));
+
+    outbound.ok(feed(&format!(
+        "{}{}",
+        school(
+            "school-1@example",
+            "Sports day",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+        school("other@example", "Other", SPORTS, SPORTS_END, ""),
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1, "{days:?}");
+    assert_eq!(days[0]["title"], "Other");
+    assert_eq!(caldav_get(&anna, calendar, &event).status, 404);
+    assert!(!search(&f, &anna, "sports").text.contains("Sports day"));
+    let export = anna.rest(
+        &f,
+        "GET",
+        &format!("/calendars/{calendar}/export"),
+        "",
+        &Value::Null,
+    );
+    assert!(!export.text.contains("Sports day"));
+    let listed = sub_item(&f, &anna, &id);
+    assert_eq!(listed["subscription"]["private"], 1, "{listed}");
+    assert_eq!(listed["subscription"]["skipped"], 0, "{listed}");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_and_damaged_event_is_removed() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let two = feed(&format!(
+        "{}{}",
+        school("school-1@example", "Sports day", SPORTS, SPORTS_END, ""),
+        school("other@example", "Other", SPORTS, SPORTS_END, ""),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &two).await;
+    assert_eq!(shown(&f, &anna, &id).len(), 2);
+
+    let huge = "x".repeat(1_100_000);
+    outbound.ok(feed(&format!(
+        "{}{}",
+        school(
+            "school-1@example",
+            "Sports day",
+            SPORTS,
+            SPORTS_END,
+            &format!("CLASS:PRIVATE\r\nX-BIG:{huge}\r\n")
+        ),
+        school("other@example", "Other", SPORTS, SPORTS_END, ""),
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1, "{days:?}");
+    assert_eq!(days[0]["title"], "Other");
+    let listed = sub_item(&f, &anna, &id);
+    assert_eq!(listed["subscription"]["private"], 1, "{listed}");
+    assert_eq!(listed["subscription"]["skipped"], 0, "{listed}");
+    assert_nowhere(&f, &["Sports day"]).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_private_events_left_is_a_success() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    assert_eq!(shown(&f, &anna, &id).len(), 1);
+    let before = sub_item(&f, &anna, &id);
+    assert_eq!(before["subscription"]["state"], "current");
+
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Sports day",
+        SPORTS,
+        SPORTS_END,
+        "CLASS:PRIVATE\r\n",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(shown(&f, &anna, &id).len(), 0);
+    let after = sub_item(&f, &anna, &id);
+    assert_eq!(after["subscription"]["state"], "current", "{after}");
+    assert_eq!(after["subscription"]["private"], 1, "{after}");
+    assert_eq!(after["subscription"]["skipped"], 0, "{after}");
+    assert_ne!(
+        after["subscription"]["refreshed_at"],
+        before["subscription"]["refreshed_at"]
+    );
+    assert!(after["subscription"].get("problem").is_none(), "{after}");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_again_is_there_once() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    assert_eq!(shown(&f, &anna, &id).len(), 1);
+
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Sports day",
+        SPORTS,
+        SPORTS_END,
+        "CLASS:PRIVATE\r\n",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(shown(&f, &anna, &id).len(), 0);
+
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1, "{days:?}");
+    assert_eq!(days[0]["title"], "Sports day");
+    assert_eq!(sub_item(&f, &anna, &id)["subscription"]["private"], 0);
+    f.stop().await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guest_owner_feed_rests_until_member_again() {
