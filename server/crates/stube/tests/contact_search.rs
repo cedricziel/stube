@@ -212,7 +212,11 @@ async fn a_contact_is_found_by_name_company_number_and_note() {
     let shared = hit(&bert, "ada");
     assert_eq!(shared["type"], "contacts/card");
     assert_eq!(shared["subtitle"], "Dental Practice · Household");
-    assert_eq!(hit(&anna, "clinic")["subtitle"], "0177 · Private");
+    let line = json!({"about": "Dental Practice", "place": "household"});
+    assert_eq!(shared["line"], line);
+    let clinic = hit(&anna, "clinic");
+    assert_eq!(clinic["subtitle"], "0177 · Private");
+    assert_eq!(clinic["line"], json!({"about": "0177", "place": "private"}));
     let id = shared["id"].as_str().unwrap();
     assert_eq!(shared["deep_link"], format!("/contacts/contact/{id}"));
 
@@ -227,6 +231,47 @@ async fn a_contact_is_found_by_name_company_number_and_note() {
     assert_eq!(opened.body["revision"], saved.revision);
     let tool = f.mcp_call(&bert.callers.1, "contacts_get_card", &json!({"card": id}));
     assert_eq!(tool.structured(), &opened.body, "{}", tool.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_parts_of_a_line_reach_only_people_with_access() {
+    let f = enabled().await;
+    let [anna, bert] = two(&f).await;
+    let long = "Harbour Road Dental Practice ".repeat(8);
+    let words = json!({"company": long.trim()});
+    anna.create(&f, &anna.private, "Clinic", words);
+    anna.create(&f, &anna.shared, "Clinic Desk", json!({}));
+    anna.finds(&f, "clinic", &["Clinic", "Clinic Desk"]).await;
+    let asked = json!({"query": "clinic", "mode": "lexical"});
+    let both = |who: &Person| {
+        let rest = search(&f, &who.callers.0, "clinic");
+        let tool = f.mcp_call(&who.callers.1, "core_search", &asked);
+        [rest.body, tool.structured().clone()]
+    };
+    let place = json!({"place": "household"});
+    for body in both(&anna) {
+        for item in body["items"].as_array().unwrap() {
+            if item["title"] == "Clinic" {
+                let line = json!({"about": long.trim(), "place": "private"});
+                assert_eq!(item["line"], line);
+                assert_eq!(item["subtitle"], format!("{} · Private", long.trim()));
+            } else {
+                assert_eq!(item["line"], place);
+                assert_eq!(item["subtitle"], "Household");
+            }
+        }
+    }
+    for body in both(&bert) {
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{body}");
+        assert_eq!(items[0]["line"], place);
+        let text = body.to_string();
+        assert!(
+            !text.contains("Dental") && !text.contains("rivate"),
+            "{text}"
+        );
+    }
     f.stop().await;
 }
 

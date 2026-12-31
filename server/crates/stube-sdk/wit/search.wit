@@ -43,6 +43,17 @@ interface search-types {
     // each object has an access rule of its own. Needs `has-summaries`.
     audience: list<string>,
   }
+  // What the English `subtitle` is made of, for a client that says it in the reader's language.
+  // `day` is `2027-01-05` and `time` is `14:00`; a day without a time means all day.
+  variant line-place { private, household, named(string) }
+  record summary-line {
+    day: option<string>,
+    time: option<string>,
+    zone: option<string>,
+    about: option<string>,
+    place: option<line-place>,
+    untitled: bool,
+  }
   // One hit as search renders it; `updated-at` is RFC 3339 and `icon` a name of the
   // shared icon set.
   record object-summary {
@@ -50,6 +61,7 @@ interface search-types {
     type-name: string,
     title: string,
     subtitle: option<string>,
+    line: option<summary-line>,
     icon: string,
     mime: option<string>,
     updated-at: string,

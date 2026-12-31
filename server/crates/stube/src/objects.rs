@@ -22,9 +22,9 @@ use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
-    Contributions, CoreProblem, FieldError, GlobalId, IdempotencyMode, ModuleCtx, ModuleError,
-    ObjectResolver, ObjectSummary, Principal, Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope,
-    TxSource,
+    Contributions, CoreProblem, FieldError, GlobalId, IdempotencyMode, LinePlace, ModuleCtx,
+    ModuleError, ObjectResolver, ObjectSummary, Principal, Problem, RouteMeta, RouteSpec,
+    ScopeLevel, SummaryLine, TxScope, TxSource,
 };
 
 /// The most IDs one resolve request accepts.
@@ -301,6 +301,10 @@ pub struct SummaryDto {
     /// part can be shown in the caller's language. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_own_space: Option<bool>,
+    /// The parts of `subtitle`, so that a client can say them in the reader's language. Absent
+    /// when the module does not send them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<SummaryLineDto>,
     /// An icon name from the shared set.
     pub icon: String,
     /// The media type, when the object has content.
@@ -323,11 +327,61 @@ impl From<ObjectSummary> for SummaryDto {
             title: summary.title,
             subtitle: summary.subtitle,
             in_own_space: summary.in_own_space.then_some(true),
+            line: summary.line.map(SummaryLineDto::from),
             icon: summary.icon,
             mime: summary.mime,
             updated_at: summary.updated_at.format(&Rfc3339).unwrap_or_default(),
             deep_link: summary.deep_link,
             web_url: summary.web_url,
+        }
+    }
+}
+
+/// What an English subtitle is made of. Each part is left out when the subtitle does not
+/// show it.
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+pub struct SummaryLineDto {
+    /// The day, as `2027-01-05`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<String>,
+    /// The time on that day, as `14:00`. A day without a time means all day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    /// The time zone, where the subtitle names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// What a person wrote, such as a company or a phone number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// The collection that holds the object: `private` for the caller's own one, `household`
+    /// for the one of the household, or `named`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// The name that a person gave the collection, with `named` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place_name: Option<String>,
+    /// `true` when the object has no title, so `title` is a word of the server. Absent
+    /// otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untitled: Option<bool>,
+}
+
+impl From<SummaryLine> for SummaryLineDto {
+    fn from(line: SummaryLine) -> Self {
+        let (place, place_name) = match line.place {
+            Some(LinePlace::Private) => (Some("private"), None),
+            Some(LinePlace::Household) => (Some("household"), None),
+            Some(LinePlace::Named(name)) => (Some("named"), Some(name)),
+            _ => (None, None),
+        };
+        Self {
+            day: line.day,
+            time: line.time,
+            zone: line.zone,
+            about: line.about,
+            place: place.map(str::to_owned),
+            place_name,
+            untitled: line.untitled.then_some(true),
         }
     }
 }
@@ -476,6 +530,7 @@ fn components() -> Components {
         ("ResolveRequest", ResolveRequest::schema()),
         ("ResolveResult", ResolveResult::schema()),
         ("SummaryDto", SummaryDto::schema()),
+        ("SummaryLineDto", SummaryLineDto::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }

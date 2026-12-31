@@ -1375,20 +1375,29 @@ class _TasksState extends State<_Tasks> {
     if (picked != null && mounted) setState(() => use(picked));
   }
 
+  bool get wide => StubeScaffold.isWide(context);
+
+  /// [button] as wide as the page on a phone, and as its words beside the rail.
+  Widget ownWidth(Widget button) => wide
+      ? Align(alignment: AlignmentDirectional.centerStart, child: button)
+      : button;
+
   Widget dateButton(
     DateTime? value,
     VoidCallback? onPressed, {
     bool first = false,
   }) => inDeviceLocale(
-    Builder(
-      builder: (context) => OutlinedButton(
-        onPressed: onPressed,
-        child: Text(
-          says.dueDate(
-            value == null
-                ? null
-                : MaterialLocalizations.of(context).formatFullDate(value),
-            first: first,
+    ownWidth(
+      Builder(
+        builder: (context) => OutlinedButton(
+          onPressed: onPressed,
+          child: Text(
+            says.dueDate(
+              value == null
+                  ? null
+                  : MaterialLocalizations.of(context).formatFullDate(value),
+              first: first,
+            ),
           ),
         ),
       ),
@@ -1598,7 +1607,9 @@ class _TasksState extends State<_Tasks> {
         ],
       )
     else
-      FilledButton(onPressed: idle ? add : null, child: Text(says.add())),
+      ownWidth(
+        FilledButton(onPressed: idle ? add : null, child: Text(says.add())),
+      ),
   ];
 
   Widget conflictNote() => Semantics(liveRegion: true, child: Text(changed!));
@@ -1720,8 +1731,11 @@ class _TasksState extends State<_Tasks> {
             ),
           );
 
-    final list = ListView(
-      padding: EdgeInsets.all(tokens.space4),
+    Widget list(double gutter) => ListView(
+      padding: EdgeInsets.symmetric(
+        horizontal: gutter,
+        vertical: tokens.space4,
+      ),
       children: [
         if (items != null && !originalApi && editing == null)
           listMenu(
@@ -1745,7 +1759,8 @@ class _TasksState extends State<_Tasks> {
             ),
           ),
         Wrap(
-          alignment: WrapAlignment.spaceBetween,
+          alignment: wide ? WrapAlignment.start : WrapAlignment.spaceBetween,
+          spacing: wide ? tokens.space2 : 0,
           children: [
             if (items != null && !originalApi && editing == null) ...[
               // A guest makes no list for the household.
@@ -1916,56 +1931,68 @@ class _TasksState extends State<_Tasks> {
       ],
     );
     // Status sits outside the scroll view, so it shows at any scroll position.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: tokens.space1,
-          child: busy
-              ? LinearProgressIndicator(semanticsLabel: says.updating)
-              : null,
-        ),
-        if (stale || notice != null || retry != null || undoable != null)
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (stale)
-                  Semantics(
-                    liveRegion: true,
-                    child: StubeMessageBlock.error(message: says.stale),
-                  ),
-                if (notice != null)
-                  Semantics(liveRegion: true, child: Text(notice!)),
-                if (undoable != null)
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: tokens.space2,
-                    children: [
-                      Semantics(liveRegion: true, child: Text(undoable.text)),
-                      TextButton(
-                        onPressed: idle
-                            ? () => write(
-                                'deletions/${undoable.deletion}/restore',
-                                null,
-                                gone: says.undoGone,
-                              )
-                            : null,
-                        child: Text(undoable.label),
-                      ),
-                    ],
-                  ),
-                if (stale || retry != null)
-                  FilledButton(
-                    onPressed: retry ?? (busy ? null : refresh),
-                    child: Text(says.retry),
-                  ),
-              ],
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final gutter = StubeReadable.gutter(
+          context,
+          bounds.maxWidth,
+          least: tokens.space4,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: tokens.space1,
+              child: busy
+                  ? LinearProgressIndicator(semanticsLabel: says.updating)
+                  : null,
             ),
-          ),
-        Expanded(child: list),
-      ],
+            if (stale || notice != null || retry != null || undoable != null)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: gutter),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (stale)
+                      Semantics(
+                        liveRegion: true,
+                        child: StubeMessageBlock.error(message: says.stale),
+                      ),
+                    if (notice != null)
+                      Semantics(liveRegion: true, child: Text(notice!)),
+                    if (undoable != null)
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: tokens.space2,
+                        children: [
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(undoable.text),
+                          ),
+                          TextButton(
+                            onPressed: idle
+                                ? () => write(
+                                    'deletions/${undoable.deletion}/restore',
+                                    null,
+                                    gone: says.undoGone,
+                                  )
+                                : null,
+                            child: Text(undoable.label),
+                          ),
+                        ],
+                      ),
+                    if (stale || retry != null)
+                      FilledButton(
+                        onPressed: retry ?? (busy ? null : refresh),
+                        child: Text(says.retry),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(child: list(gutter)),
+          ],
+        );
+      },
     );
   }
 }

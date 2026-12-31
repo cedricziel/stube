@@ -61,10 +61,19 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
     var elapsed: Double { progress.elapsed }
     var duration: Double? { progress.duration }
     var ended: Bool { progress.ended }
+    var track: Entry? { queue?.current }
+    var hasNext: Bool { queue?.hasNext ?? false }
+    var hasPrevious: Bool { queue?.hasPrevious ?? false }
+    /// Where the current track stands among several, such as "2 of 9".
+    var position: String? {
+        guard let queue, queue.tracks.count > 1 else { return nil }
+        return "\(queue.index + 1) of \(queue.tracks.count)"
+    }
 
     private var jobs: [ObjectIdentifier: Task<Void, Never>] = [:]
     private let api: Media
-    private let route: Route
+    private let single: Route?
+    @Published private var queue: TrackQueue?
     private let connection: Connection
     private var generation = 0
     private var seekGeneration = 0
@@ -75,6 +84,8 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
     private var endObserver: NSObjectProtocol?
     private var durationTask: Task<Void, Never>?
 
+    private var route: Route? { queue?.current.map { .track($0.id) } ?? single }
+
     private var isAudio: Bool {
         if case .track = route { return true }
         return false
@@ -82,9 +93,18 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
 
     init(api: Media, route: Route, connection: Connection) {
         self.api = api
-        self.route = route
+        single = route
         self.connection = connection
         super.init()
+        prepare()
+    }
+
+    init(api: Media, queue: TrackQueue, connection: Connection) {
+        self.api = api
+        single = nil
+        self.connection = connection
+        super.init()
+        self.queue = queue
         prepare()
     }
 
@@ -92,7 +112,7 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
         generation += 1
         let generation = generation
         clearObservers()
-        let asset = AVURLAsset(url: URL(string: "stube-media://local/item")!)
+        let asset = AVURLAsset(url: URL(string: "stube-media://local/item/\(generation)")!)
         asset.resourceLoader.setDelegate(self, queue: .main)
         let item = AVPlayerItem(asset: asset)
         observation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
@@ -187,6 +207,7 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
     }
 
     private func reachedEnd() {
+        if hasNext { return next() }
         progress.markEnded()
         player.pause()
         isPlaying = false
@@ -214,6 +235,7 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
 
     func skip(seconds: Double) {
         guard isAudio, connection.api === api, let target = progress.seek(by: seconds) else { return }
+        if progress.ended, hasNext { return next() }
         seek(to: target)
         if progress.ended {
             player.pause()
@@ -221,14 +243,37 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
         }
     }
 
+    func next() {
+        guard connection.api === api, queue?.goForward() == true else { return }
+        startCurrent()
+    }
+
+    func previous() {
+        guard connection.api === api, queue != nil else { return }
+        if queue?.goBack(after: elapsed) == true { return startCurrent() }
+        progress.restart()
+        seek(to: 0)
+    }
+
+    private func startCurrent() {
+        unload()
+        failed = false
+        prepare()
+        startPlayback()
+    }
+
     func stop() {
+        unload()
+        player.replaceCurrentItem(with: nil)
+        if connection.playing === self { connection.playing = nil }
+    }
+
+    private func unload() {
         generation += 1
         seekGeneration += 1
         seeking = false
         clearObservers()
         player.pause()
-        player.replaceCurrentItem(with: nil)
-        if connection.playing === self { connection.playing = nil }
         for job in jobs.values { job.cancel() }
         jobs.removeAll()
         isPlaying = false
@@ -243,13 +288,14 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
         _: AVAssetResourceLoader,
         shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
     ) -> Bool {
-        guard player.currentItem != nil else { return false }
+        guard let route, let asset = player.currentItem?.asset as? AVURLAsset, asset.url == request.request.url
+        else { return false }
         let key = ObjectIdentifier(request)
         jobs[key] = Task {
             defer { jobs[key] = nil }
             do {
                 try Task.checkCancellation()
-                try await serve(request)
+                try await serve(request, from: route)
                 try Task.checkCancellation()
                 request.finishLoading()
             } catch {
@@ -265,7 +311,7 @@ final class Stream: NSObject, ObservableObject, @preconcurrency AVAssetResourceL
         return true
     }
 
-    private func serve(_ request: AVAssetResourceLoadingRequest) async throws {
+    private func serve(_ request: AVAssetResourceLoadingRequest, from route: Route) async throws {
         let bytes = request.dataRequest
         var offset = bytes?.currentOffset ?? 0
         var end: Int64 = 2

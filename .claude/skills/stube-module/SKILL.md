@@ -37,6 +37,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Emit or react to changes      | `EventType`, `EventSubscriber` (with `backfill: true` to see existing objects; a handler that must wait for older open transactions answers `ErrorCode::NOT_SETTLED`) | jobs-and-events              |
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
    | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
+   | A result's date and names in the reader's language | `ObjectSummary::with_line`: the parts of the English subtitle, from the same values (contract 1.61) | interface-language |
    | Something computed later for an unchanged object, such as a vector | `Search::refresh` (module contract 1.49): replaces the document at the same revision, so no client loads the object again | photo-intelligence D1 |
    | New words in indexed documents | `SearchSource::version`: raise it and the core rebuilds that type once per household, after what people change | search-source-versions       |
    | Search of objects without an access rule of their own | `SearchSource::audience` and `IndexDocument::audience` (see private collections below) | search-everywhere |

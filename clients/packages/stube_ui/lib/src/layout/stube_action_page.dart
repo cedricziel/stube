@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
+import 'stube_readable.dart';
 
 /// Whether the text is large enough that pinned buttons would crowd out the words.
 bool stubeLargeText(BuildContext context) =>
@@ -28,6 +29,7 @@ class StubeActionPage extends StatefulWidget {
     required this.body,
     required this.actions,
     this.follows = false,
+    this.divided = false,
     super.key,
   });
 
@@ -41,6 +43,10 @@ class StubeActionPage extends StatefulWidget {
   /// at the far edge of a tall screen. They stay there while the keyboard is open if there is
   /// room, and otherwise stay above the keyboard.
   final bool follows;
+
+  /// Whether a line sets the pinned actions apart from the words that scroll under them, for a
+  /// long list that would otherwise look cut off there.
+  final bool divided;
 
   @override
   State<StubeActionPage> createState() => _StubeActionPageState();
@@ -58,15 +64,9 @@ class _StubeActionPageState extends State<StubeActionPage> {
       minimumSize: WidgetStatePropertyAll(Size.fromHeight(tokens.controlLg)),
       tapTargetSize: MaterialTapTargetSize.padded,
     );
-    Widget column(Widget child) => Center(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
-        child: child,
-      ),
-    );
     final words = Padding(
       padding: EdgeInsets.all(tokens.space6),
-      child: column(widget.body),
+      child: StubeReadable(child: widget.body),
     );
     final buttons = Padding(
       key: _buttons,
@@ -76,8 +76,8 @@ class _StubeActionPageState extends State<StubeActionPage> {
         tokens.space6,
         tokens.space4,
       ),
-      child: column(
-        Theme(
+      child: StubeReadable(
+        child: Theme(
           data: theme.copyWith(
             filledButtonTheme: FilledButtonThemeData(
               style: size.merge(theme.filledButtonTheme.style),
@@ -131,6 +131,7 @@ class _StubeActionPageState extends State<StubeActionPage> {
                   ),
                 ),
               ),
+              if (!follow && widget.divided) const Divider(height: 1),
               if (!follow)
                 ConstrainedBox(
                   constraints: BoxConstraints(maxHeight: page.maxHeight / 2),
