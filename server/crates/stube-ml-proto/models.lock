@@ -59,7 +59,6 @@ licence = "MIT AND Apache-2.0"
 memory_estimate_mib = 60
 profiles = ["default"]
 source = "https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7"
-index_name = "ml_faces_hnsw_sface"
 files = [
   { name = "detector.onnx",         url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 232589, sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4" },
   { name = "recognizer.onnx",       url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx", size = 38696353, sha256 = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79" },
@@ -84,7 +83,6 @@ licence = "MIT AND Apache-2.0"
 memory_estimate_mib = 220
 profiles = ["quality"]
 source = "https://huggingface.co/fal/AuraFace-v1/tree/af6d057c9b0ec4071d4c49c80e3539258798b609"
-index_name = "ml_faces_hnsw_auraface"
 files = [
   { name = "detector.onnx",      url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 232589, sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4" },
   { name = "recognizer.onnx",    url = "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx", size = 260694151, sha256 = "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60" },
@@ -129,7 +127,6 @@ licence = "MIT"
 memory_estimate_mib = 1
 profiles = ["test"]
 source = "generated in-repo (photo-intelligence D17)"
-index_name = "ml_faces_hnsw_test_tiny"
 files = [
   { name = "detector.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-detector.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
   { name = "recognizer.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-recognizer.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },

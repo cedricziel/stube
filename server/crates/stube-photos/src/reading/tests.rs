@@ -1,4 +1,5 @@
 mod faces;
+mod grouping;
 
 use std::sync::{Mutex, OnceLock};
 
@@ -15,7 +16,8 @@ use stube_sdk::scope::TxScope;
 
 use super::*;
 use crate::extract::tests::{
-    JobControl, JobsRecorder, MemoryBlobs, StoredSettings, configured_context, insert_asset,
+    EventRecorder, JobControl, JobsRecorder, MemoryBlobs, StoredSettings, configured_context,
+    insert_asset,
 };
 use crate::search::tests::Queue;
 use crate::test_support::{begin, household, migrated};
@@ -35,6 +37,7 @@ struct World {
     blobs: Arc<MemoryBlobs>,
     jobs: Arc<JobsRecorder>,
     search: Arc<Queue>,
+    events: Arc<EventRecorder>,
     settings: Arc<StoredSettings>,
     worker: FakeWorker,
     configuration: PhotosConfig,
@@ -75,6 +78,7 @@ impl World {
         let service: Arc<dyn Blobs> = blobs.clone();
         let jobs = Arc::new(JobsRecorder::default());
         let search = Arc::new(Queue::default());
+        let events = Arc::new(EventRecorder::default());
         let settings = Arc::new(StoredSettings(Mutex::new(settings)));
         let ctx = configured_context(
             config,
@@ -82,7 +86,7 @@ impl World {
             Vec::new(),
             service,
             Some(Arc::clone(&settings)),
-            Arc::clone(&jobs),
+            (Arc::clone(&jobs), Arc::clone(&events)),
             Arc::clone(&search),
         );
         let reading = Reading::new(PhotosStore::new(Arc::new(OnceLock::from(ctx))));
@@ -93,6 +97,7 @@ impl World {
             blobs,
             jobs,
             search,
+            events,
             settings,
             worker,
             configuration,

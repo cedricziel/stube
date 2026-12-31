@@ -488,7 +488,11 @@ impl Batch {
 }
 
 /// Whether the setting of the household is still on.
-async fn is_wanted(ctx: &ModuleCtx, scope: &TxScope, work: Work) -> Result<bool, JobOutcome> {
+pub(super) async fn is_wanted(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    work: Work,
+) -> Result<bool, JobOutcome> {
     let wants = crate::settings::wants(ctx, scope).await;
     Ok(work.is_wanted(wants.map_err(|_| retry("settings"))?))
 }

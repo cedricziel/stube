@@ -1934,7 +1934,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug, Default)]
-    pub(crate) struct EventRecorder(Mutex<Vec<NewEvent>>);
+    pub(crate) struct EventRecorder(pub(crate) Mutex<Vec<NewEvent>>);
 
     impl Events for EventRecorder {
         fn publish<'a>(
@@ -2108,7 +2108,15 @@ pub(crate) mod tests {
         let config = crate::test_support::pairing_off();
         let (jobs, search) = (Arc::default(), Arc::default());
         let settings = settings.map(|settings| Arc::new(StoredSettings(Mutex::new(settings))));
-        configured_context(config, db, content, blobs, settings, jobs, search)
+        configured_context(
+            config,
+            db,
+            content,
+            blobs,
+            settings,
+            (jobs, Arc::default()),
+            search,
+        )
     }
 
     /// [`intelligence_context`] with `config` for the module, and `jobs` and `search` to note
@@ -2119,7 +2127,7 @@ pub(crate) mod tests {
         content: Vec<u8>,
         blobs: Arc<dyn Blobs>,
         settings: Option<Arc<StoredSettings>>,
-        jobs: Arc<JobsRecorder>,
+        (jobs, events): (Arc<JobsRecorder>, Arc<EventRecorder>),
         search: Arc<crate::search::tests::Queue>,
     ) -> ModuleCtx {
         let builder = context_builder(
@@ -2134,7 +2142,7 @@ pub(crate) mod tests {
             }),
             Arc::new(stube_testkit::fakes::AllModulesOn),
             jobs,
-            Arc::default(),
+            events,
             blobs,
         )
         .search(search);

@@ -797,7 +797,7 @@ pub(crate) mod tests {
             Vec::new(),
             Arc::new(crate::extract::tests::MemoryBlobs::default()),
             None,
-            Arc::default(),
+            Default::default(),
             Arc::clone(&queue),
         );
         let model = active_model(&ctx).unwrap();
