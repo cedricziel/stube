@@ -301,3 +301,66 @@ async fn an_enqueue_that_waited_for_a_claim_a_cancel_or_a_finish_adds_a_new_job(
         set_state(&fx, second, "succeeded").await;
     }
 }
+
+async fn parent(fx: &Fixture, id: stube_sdk::jobs::JobId) -> Option<uuid::Uuid> {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let parent = sqlx::query_scalar("SELECT automation_parent FROM core.jobs WHERE id = $1")
+        .bind(id.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    parent
+}
+
+async fn enqueue_marked(
+    fx: &Fixture,
+    household: stube_sdk::HouseholdId,
+    parent: uuid::Uuid,
+) -> stube_sdk::jobs::JobId {
+    let mut tx = fx.tx("files", household).await;
+    stube_jobs::automation::set_parent(&mut tx, Some(parent));
+    let id = fx
+        .jobs("files")
+        .enqueue(&mut tx, thumbnail().dedup_key("photo:123"))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn mixed_lineage_never_deduplicates() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let (p, q) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+
+    let marked = enqueue_marked(&fx, a, p).await;
+    assert_eq!(parent(&fx, marked).await, Some(p));
+    let ordinary = enqueue_key(&fx, a).await;
+    assert_ne!(ordinary, marked, "marked first deduplicated ordinary work");
+    assert_eq!(parent(&fx, ordinary).await, None);
+    assert_eq!(enqueue_key(&fx, a).await, ordinary, "same parent dedups");
+    assert_eq!(
+        enqueue_marked(&fx, a, p).await,
+        marked,
+        "same marked parent dedups"
+    );
+
+    // Ordinary first, then marked: both coexist and only equal lineages deduplicate.
+    let b = fx.household("B").await;
+    let plain = enqueue_key(&fx, b).await;
+    let marked_p = enqueue_marked(&fx, b, p).await;
+    assert_ne!(marked_p, plain);
+    assert_eq!(parent(&fx, marked_p).await, Some(p));
+    assert_eq!(enqueue_key(&fx, b).await, plain, "ordinary joined marked");
+    assert_eq!(
+        enqueue_marked(&fx, b, p).await,
+        marked_p,
+        "same parent duplicated"
+    );
+    let marked_q = enqueue_marked(&fx, b, q).await;
+    assert_ne!(marked_q, marked_p);
+    assert_eq!(parent(&fx, marked_q).await, Some(q));
+    assert_eq!(fx.jobs_in_db().await.len(), 5);
+}
