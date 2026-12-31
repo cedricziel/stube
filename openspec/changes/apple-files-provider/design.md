@@ -83,7 +83,7 @@ The scope opens uploading and attaching a blob. `core:write` includes it, so no 
 
 Opening a file changes when it was last used, and the system hands that over as a change. It is answered on the device, from the version, because a change that waits counts as a draft.
 
-The system needs about three seconds to notice an edit, so a place goes only after nothing waited there for eight.
+The system needs about three seconds to notice an edit, so a place goes only after nothing waited there for eight. In the iOS 27.2 simulator it took 1.4 to 2.3 seconds, also while the Mac was building.
 
 After `invalid_grant` or a 401 that a renewal does not fix, the extension reports that it is not signed in and stops asking. What follows depends on unsent drafts:
 

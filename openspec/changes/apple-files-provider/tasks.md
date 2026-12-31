@@ -62,7 +62,7 @@ Requires group 5.
 
 - [x] 7.1 Generate `POST`, `PUT`, `PATCH` and `DELETE` for the Files operations into `StubeAPI`, sharing the work of group 2 of `hub-watch-direct-connection`. Prove with failing tests in `swift_test.dart`.
 - [x] 7.2 Upload in resumable parts and create or replace the file. Prove with failing Swift tests: `resumesAfterADrop`, `lostReplyAddsOneVersion`, `takenNameLeavesTheOtherFileAlone`, `equalBytesAreAdopted` and `helperFilesStayLocal`.
-- [ ] 7.3 Keep both drafts. First prove on a device that the system reports a waiting edit as pending, because the place is only kept while it does; in the simulator an overwritten read-only file was not reported. Prove with failing Swift tests: `staleDraftIsSavedBeside`, `refusedDraftIsKept` and `conflictTwiceMakesTwoCopies`.
+- [ ] 7.3 Keep both drafts. First prove on a device that the system reports a waiting edit as pending, because the place is only kept while it does; in the simulator an overwritten read-only file was not reported. The simulator does report a saved edit (iOS 27.2). Measure on the device how long that takes while it is busy; if eight seconds are not ample, ask `waitForChanges(below:)` first, and prove that it answers after the sign-in ended. Prove with failing Swift tests: `staleDraftIsSavedBeside`, `refusedDraftIsKept` and `conflictTwiceMakesTwoCopies`.
 - [x] 7.4 Rename, move, create folders and trash. Prove with failing Swift tests: `renameKeepsTheItem`, `lostRenameShowsTheServersName`, `trashNeverDeletes` and `spacesCannotBeChanged`.
 - [ ] 7.5 Run the proof from the proposal against a throwaway server with two members, then on a real Mac, and record both.
 
