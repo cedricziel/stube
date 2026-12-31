@@ -5,6 +5,8 @@ slug: join
 
 # Join a household
 
+[Auf Deutsch](de/join-a-household.md)
+
 Stube is a home server. Someone you know runs it and has invited you. You get files, photos, calendar and contacts there.
 
 ## What you need
