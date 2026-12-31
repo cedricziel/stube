@@ -55,7 +55,7 @@ The Photos app SHALL make Library the default `StubeScaffold` destination, place
 
 ### Requirement: Library shows one continuous chronological list
 
-The Library SHALL show every month in one list, newest first, each with its month heading and its days under localized day headings in the existing timeline order. It SHALL NOT make the person switch months. It SHALL use a lazy shared media grid or additive variant and SHALL NOT truncate a month.
+The Library SHALL show every month in one list, newest first, each with its month heading and its photos in the existing timeline order, the days of a month following each other in the same rows. It SHALL NOT make the person switch months. It SHALL use a lazy shared media grid or additive variant and SHALL NOT truncate a month.
 
 #### Scenario: Scroll from one month into the next
 
@@ -163,10 +163,16 @@ The Library SHALL keep the bucket list, the month bodies in view with the neares
 - **WHEN** the server cannot be reached and a month in view has no saved copy
 - **THEN** the list keeps that month's place and says its photos need the server, and saved months show as usual
 
-#### Scenario: Show localized day headings
+#### Scenario: Date the first photo of each day
 
 - **WHEN** a loaded month contains items from multiple local capture dates
-- **THEN** the grid groups them under day headings formatted for the device locale, with items retaining the server's timeline order
+- **THEN** the first tile of each day carries a short date chip at its top left, formatted for the device locale, with no day heading between the days and items retaining the server's timeline order
+- **AND** while that tile is selected, the check mark takes the chip's place
+
+#### Scenario: A screen reader moves by day
+
+- **WHEN** a screen reader reads a loaded month or moves by headings
+- **THEN** each day has one heading with its full local date, read before the first photo of that day, and the chip is not read as well
 
 #### Scenario: 390dp three-column grid
 
@@ -176,7 +182,7 @@ The Library SHALL keep the bucket list, the month bodies in view with the neares
 #### Scenario: 320dp compact layout remains reachable
 
 - **WHEN** Library is laid out at 320dp width and short available height
-- **THEN** it uses two square columns, compacts the month heading to fit available height, keeps day headings in content flow, leaves navigation reachable, and keeps the final tile row above the navigation bar and system insets
+- **THEN** it uses two square columns, compacts the month heading to fit available height, keeps each date chip inside its tile, leaves navigation reachable, and keeps the final tile row above the navigation bar and system insets
 
 ### Requirement: Library reports disabled, denied, empty, loading, and retryable states
 

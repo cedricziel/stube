@@ -101,6 +101,13 @@ TextStyle? _monthStyle(TextTheme text, {required bool compact}) => compact
     ? text.titleMedium
     : text.headlineSmall?.copyWith(fontWeight: text.titleLarge?.fontWeight);
 
+/// A picture in its month's order, and whether it is the first of its day.
+typedef _PhotosLibraryPicture = ({
+  PhotosTimelineBucketItem item,
+  DateTime day,
+  bool first,
+});
+
 class _PhotosLibraryDayGroup {
   _PhotosLibraryDayGroup(this.day);
 
@@ -175,6 +182,7 @@ class _PhotosLibraryTile extends StatefulWidget {
     required this.item,
     this.selected,
     required this.dayLabel,
+    this.dateChip,
     this.thumb,
     this.onThumbnailDemand,
     this.onThumbnailRelease,
@@ -194,6 +202,9 @@ class _PhotosLibraryTile extends StatefulWidget {
   final PhotosTimelineBucketItem item;
   final bool? selected;
   final String dayLabel;
+
+  /// The short date on the first picture of a day.
+  final String? dateChip;
   final ImageProvider? thumb;
   final ValueChanged<PhotosTimelineBucketItem>? onThumbnailDemand;
   final ValueChanged<PhotosTimelineBucketItem>? onThumbnailRelease;
@@ -361,6 +372,7 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
               child: StubeMediaTile(
                 item: mediaItem,
                 selected: widget.selected ?? false,
+                dateChip: widget.dateChip,
               ),
             ),
           ),

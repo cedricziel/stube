@@ -1,16 +1,17 @@
-/// The one list as rows of known height: month headings, day headings and rows
-/// of tiles.
+/// The one list as rows of known height: month headings and rows of tiles.
 ///
 /// Knowing every height, a place in the list can be named by a photo and found
 /// again after months above it have loaded or the columns have changed.
 library;
 
+import 'dart:math' as math;
+
 import 'photos_timeline_layout.dart';
 
 /// One month as far as it is known.
 class PhotosTimelineMonthRows {
-  /// A month by its bucket key, with its photo ids by day once loaded.
-  const PhotosTimelineMonthRows(this.key, {required this.count, this.days});
+  /// A month by its bucket key, with its photo ids once loaded.
+  const PhotosTimelineMonthRows(this.key, {required this.count, this.ids});
 
   /// The bucket key.
   final String key;
@@ -18,17 +19,14 @@ class PhotosTimelineMonthRows {
   /// How many photos the bucket list counts.
   final int count;
 
-  /// The ids under each day heading in the order shown, once loaded.
-  final List<List<String>>? days;
+  /// The ids in the order shown, once loaded.
+  final List<String>? ids;
 }
 
 /// What a row shows.
 enum PhotosTimelineRowKind {
   /// A month heading.
   month,
-
-  /// A day heading, or the room for one in a month that is not loaded.
-  day,
 
   /// Up to one tile per column.
   tiles,
@@ -41,7 +39,6 @@ class PhotosTimelineRow {
     required this.month,
     required this.offset,
     required this.extent,
-    this.day,
     this.first = 0,
     this.count = 0,
   });
@@ -58,10 +55,7 @@ class PhotosTimelineRow {
   /// Its height, with the gap below a row of tiles.
   final double extent;
 
-  /// Position of its day in the month; null in a month not loaded.
-  final int? day;
-
-  /// The position in the day, or month, of its first tile.
+  /// The position in the month of its first tile.
   final int first;
 
   /// How many tiles it holds.
@@ -94,7 +88,6 @@ class PhotosTimelineRows {
       PhotosTimelineRowKind kind,
       int month,
       double extent, {
-      int? day,
       int first = 0,
       int count = 0,
     }) {
@@ -104,7 +97,6 @@ class PhotosTimelineRows {
           month: month,
           offset: offset,
           extent: extent,
-          day: day,
           first: first,
           count: count,
         ),
@@ -115,34 +107,23 @@ class PhotosTimelineRows {
     for (var m = 0; m < months.length; m++) {
       _start.add(offset);
       add(PhotosTimelineRowKind.month, m, metrics.monthHeadingExtent);
-      final days = months[m].days;
-      final sizes = days == null
-          ? [months[m].count]
-          : [for (final day in days) day.length];
-      for (var d = 0; d < sizes.length; d++) {
-        if (sizes[d] == 0) continue;
-        final day = days == null ? null : d;
-        add(PhotosTimelineRowKind.day, m, metrics.dayHeadingExtent, day: day);
-        for (var first = 0; first < sizes[d]; first += metrics.columns) {
-          final count = sizes[d] - first < metrics.columns
-              ? sizes[d] - first
-              : metrics.columns;
-          final last = first + count == sizes[d];
-          if (days != null) {
-            for (var i = first; i < first + count; i++) {
-              _rowOf[(months[m].key, days[d][i])] = rows.length;
-              _anyRowOf.putIfAbsent(days[d][i], () => rows.length);
-            }
+      final ids = months[m].ids;
+      final size = ids?.length ?? months[m].count;
+      for (var first = 0; first < size; first += metrics.columns) {
+        final count = math.min(metrics.columns, size - first);
+        if (ids != null) {
+          for (var i = first; i < first + count; i++) {
+            _rowOf[(months[m].key, ids[i])] = rows.length;
+            _anyRowOf.putIfAbsent(ids[i], () => rows.length);
           }
-          add(
-            PhotosTimelineRowKind.tiles,
-            m,
-            metrics.tileExtent + (last ? 0 : metrics.rowSpacing),
-            day: day,
-            first: first,
-            count: count,
-          );
         }
+        add(
+          PhotosTimelineRowKind.tiles,
+          m,
+          metrics.tileExtent + (first + count == size ? 0 : metrics.rowSpacing),
+          first: first,
+          count: count,
+        );
       }
     }
     extent = offset;
@@ -183,7 +164,7 @@ class PhotosTimelineRows {
   bool awaits(PhotosTimelineAnchor anchor) =>
       anchor.id != null &&
       !_anyRowOf.containsKey(anchor.id) &&
-      months.any((month) => month.key == anchor.month && month.days == null);
+      months.any((month) => month.key == anchor.month && month.ids == null);
 
   double _monthExtent(int month) =>
       (month + 1 < _start.length ? _start[month + 1] : extent) - _start[month];
@@ -219,27 +200,25 @@ class PhotosTimelineRows {
     var row = rows[index];
     final month = months[row.month];
     final share = (offset - _start[row.month]) / _monthExtent(row.month);
-    // Under a day heading, or with only a strip of a row left, the next row of
-    // tiles is what fills the screen. A month heading at the top stays put.
+    final ids = month.ids;
+    // With only a strip of a row left, the next row of tiles is what fills the
+    // screen. A month heading at the top stays put.
     final strip = row.offset + row.extent - offset < metrics.tileExtent / 2;
-    if (month.days != null &&
-        row.kind != PhotosTimelineRowKind.month &&
-        (row.kind == PhotosTimelineRowKind.day || strip)) {
+    if (ids != null && row.kind == PhotosTimelineRowKind.tiles && strip) {
       final next = rows.indexWhere(
         (other) => other.kind == PhotosTimelineRowKind.tiles,
         index + 1,
       );
       if (next >= 0 && rows[next].month == row.month) row = rows[next];
     }
-    final days = month.days;
-    if (days == null || row.kind != PhotosTimelineRowKind.tiles) {
+    if (ids == null || row.kind != PhotosTimelineRowKind.tiles) {
       return PhotosTimelineAnchor._(month.key, share, null, 0);
     }
-    final ids = days[row.day!].sublist(row.first, row.first + row.count);
+    final led = ids.sublist(row.first, row.first + row.count);
     return PhotosTimelineAnchor._(
       month.key,
       share,
-      keep != null && ids.contains(keep) ? keep : ids.first,
+      keep != null && led.contains(keep) ? keep : led.first,
       offset - row.offset,
     );
   }

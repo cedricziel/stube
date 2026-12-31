@@ -89,3 +89,9 @@ Requires: photos-online-library group 8
 Requires: photos-online-library group 8
 
 - [x] 12.1 Let Previous, Next and swipe go on into the neighboring month, loading it when needed. Amend `photos-library-still-navigation` (now "Previous and Next follow the list's order across months"). Prove with `next_on_the_last_photo_opens_the_older_month` and `previous_on_the_first_photo_opens_the_newer_month` in `photos_library_still_navigation_test.dart`.
+
+## 13. Date chips instead of day headings (scope `app-photos`)
+
+Requires: photos-online-library group 8
+
+- [x] 13.1 Run a month's days through the same rows and date the first tile of each day with a chip; keep one screen reader heading per day with the full date, before that day's photos; leave month headings and **Go to month** as they are. Prove with `photos_library_grid_dates_the_first_photo_of_each_day`, `photos_library_grid_reads_each_day_as_a_heading_before_it`, `photos_library_grid_chosen_first_photo_keeps_its_day_heading` and `photos_library_grid_date_chip_fits_its_tile_at_2x_text` in `photos_library_month_grid_test.dart`, `an_unloaded_month_is_as_high_as_it_is_loaded` in `photos_timeline_rows_test.dart`, and `shows_the_month_and_announces_it_once` in `photos_library_go_to_month_test.dart`.
