@@ -157,12 +157,14 @@ write("compatibility/index.html", page({
 const list = (up, current) =>
   groups
     .map(({ title, guides, lang }) => {
+      // On a page in another language, the groups without one of their own are still English.
+      const marked = lang ?? (current && current.lang !== "en" ? "en" : undefined);
       const items = guides.map((g) => {
         const here = g === current ? ' aria-current="page"' : "";
         const summary = current ? "" : `<p>${escape(g.summary)}</p>`;
         return `<li><a href="${up}${g.slug}/"${here}>${escape(g.title)}</a>${summary}</li>`;
       });
-      return `<section${lang ? ` lang="${lang}"` : ""}><h2>${title}</h2><ul>${items.join("")}</ul></section>`;
+      return `<section${marked ? ` lang="${marked}"` : ""}><h2>${title}</h2><ul>${items.join("")}</ul></section>`;
     })
     .join("");
 

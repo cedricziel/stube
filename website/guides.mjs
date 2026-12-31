@@ -16,7 +16,7 @@ export const groups = [
   {
     title: "Auf Deutsch",
     lang: "de",
-    guides: ["de/join-a-household.md", "de/app-permissions.md"],
+    guides: ["de/join-a-household.md", "de/app-permissions.md", "de/first-backup.md"],
   },
   {
     title: "Run your server",
