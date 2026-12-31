@@ -16,6 +16,100 @@ public struct AlbumCredit: Decodable, Sendable {
     }
 }
 
+/// A caller-visible album with tracks grouped by disc.
+public struct AlbumDetail: Decodable, Sendable {
+    /// The cover for `GET /artwork/{id}`, when there is one this caller may see.
+    public let artwork: String?
+    /// Whether tracks were assembled as a compilation.
+    public let compilation: Bool
+    /// Visible tracks grouped by disc number.
+    public let discs: [Disc]
+    /// Total duration of this caller's visible tracks.
+    public let durationMs: Int64
+    /// The stable global album ID.
+    public let id: String
+    /// Album title.
+    public let title: String
+    /// Number of this caller's visible tracks.
+    public let trackCount: Int
+    /// Release year when known.
+    public let year: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case artwork = "artwork"
+        case compilation = "compilation"
+        case discs = "discs"
+        case durationMs = "duration_ms"
+        case id = "id"
+        case title = "title"
+        case trackCount = "track_count"
+        case year = "year"
+    }
+}
+
+/// A page of caller-visible album summaries.
+public struct AlbumPage: Decodable, Sendable {
+    /// This page's albums.
+    public let items: [AlbumSummary]
+    /// Sealed cursor for the next page, when more visible albums remain.
+    public let nextCursor: String?
+
+    enum CodingKeys: String, CodingKey {
+        case items = "items"
+        case nextCursor = "next_cursor"
+    }
+}
+
+/// One album in a paginated album response.
+public struct AlbumSummary: Decodable, Sendable {
+    /// The cover for `GET /artwork/{id}`, when there is one this caller may see.
+    public let artwork: String?
+    /// Whether tracks were assembled as a compilation.
+    public let compilation: Bool
+    /// Total duration of this caller's visible tracks.
+    public let durationMs: Int64
+    /// The stable global album ID.
+    public let id: String
+    /// Album title.
+    public let title: String
+    /// Number of this caller's visible tracks.
+    public let trackCount: Int
+    /// Release year when known.
+    public let year: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case artwork = "artwork"
+        case compilation = "compilation"
+        case durationMs = "duration_ms"
+        case id = "id"
+        case title = "title"
+        case trackCount = "track_count"
+        case year = "year"
+    }
+}
+
+/// A track in an album detail response.
+public struct AlbumTrack: Decodable, Sendable {
+    /// Ordered artist credits.
+    public let artists: [ArtistCredit]
+    /// Track duration when known.
+    public let durationMs: Int?
+    /// The stable global track ID.
+    public let id: String
+    /// Track title.
+    public let title: String
+    /// Track number when known.
+    public let trackNumber: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case artists = "artists"
+        case durationMs = "duration_ms"
+        case id = "id"
+        case title = "title"
+        case trackNumber = "track_number"
+    }
+}
+
 /// An artist credit attached to an album track.
 public struct ArtistCredit: Decodable, Sendable {
     /// The stable global artist ID.
@@ -26,6 +120,22 @@ public struct ArtistCredit: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case name = "name"
+    }
+}
+
+/// One disc in an album.
+public struct Disc: Decodable, Sendable {
+    /// Disc number, defaulting to one when tags omit it.
+    public let number: Int
+    /// Optional disc subtitle.
+    public let subtitle: String?
+    /// The caller-visible tracks on this disc.
+    public let tracks: [AlbumTrack]
+
+    enum CodingKeys: String, CodingKey {
+        case number = "number"
+        case subtitle = "subtitle"
+        case tracks = "tracks"
     }
 }
 

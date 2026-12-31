@@ -10,6 +10,8 @@ const swiftOperations = {
   'listTracks',
   'streamTrack',
   'getMusicArtwork',
+  'listMusicAlbums',
+  'getMusicAlbum',
 };
 
 /// Emits the Swift client of the [operations] in [document], by file name.
