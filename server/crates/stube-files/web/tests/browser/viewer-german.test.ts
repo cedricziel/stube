@@ -4,6 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import "../../../../../../web/packages/tokens/dist/fonts.css";
 import { pathId } from "../../src/api.ts";
 import { texts } from "../../src/texts/de.ts";
 import Viewer from "../../src/Viewer.svelte";
@@ -71,12 +72,12 @@ it.each([
     const bar = shown.closest<HTMLElement>(".bar");
     if (!bar) throw new Error("No bar");
     await within(bar).findByRole("button", { name: "Herunterladen" });
-    // Wider letters than this font has, as on other devices.
-    shown.style.letterSpacing = "0.05em";
+    await document.fonts.ready;
+    expect(document.fonts.check(getComputedStyle(shown).font)).toBe(true);
     const letters = document.createRange();
     letters.selectNodeContents(shown);
     const each = letters.getBoundingClientRect().width / name.length;
-    expect(shown.clientWidth / each).toBeGreaterThanOrEqual(8);
+    expect(shown.clientWidth / each).toBeGreaterThanOrEqual(10);
     expect(bar.scrollWidth).toBe(bar.clientWidth);
     expect(screen.getByText("482 kB").checkVisibility()).toBe(false);
     await page.viewport(800, 640);
