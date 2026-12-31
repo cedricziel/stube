@@ -1907,6 +1907,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('hub_numbers_get_a_keyboard_with_signs', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester, size: const Size(390, 1600));
+    await openGrid(tester, seed);
+    const signs = TextInputType.numberWithOptions(signed: true, decimal: true);
+    TextInputType keyboard(String label) =>
+        tester.widget<TextField>(field(label)).keyboardType;
+    await tapText(tester, 'Filter');
+    for (final (column, expected) in [
+      ('Price', signs),
+      ('Purchased', TextInputType.datetime),
+      ('Location', TextInputType.text),
+    ]) {
+      await tapText(tester, column);
+      expect(keyboard('Value'), expected, reason: column);
+      // The keyboard of the column before has closed.
+      expect(tester.testTextInput.isVisible, isFalse, reason: column);
+      await tapShown(tester, field('Value'));
+      expect(tester.testTextInput.isVisible, isTrue, reason: column);
+    }
+    await tapText(tester, 'Cancel');
+    await openRowEditor(tester, 'Drill');
+    expect(keyboard('Price'), signs);
+    expect(keyboard('Purchased'), TextInputType.datetime);
+  });
+
   testWidgets('hub_the_bar_holds_what_is_done_with_a_table', (tester) async {
     final seed = await _seedInventory(server);
     await openHub(tester, language: StubeLanguage.german);

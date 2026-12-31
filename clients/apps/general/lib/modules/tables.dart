@@ -204,6 +204,17 @@ enum _RouteKind { discovery, table, app }
   return (kind: _RouteKind.discovery, appId: null, tableId: null);
 }
 
+/// The keyboard for a value. The plain number pad of an iPhone has no minus, and only the decimal
+/// sign of the phone's region, which need not be the one of the person's language.
+TextInputType _keyboardFor(TableFieldKind kind) => switch (kind) {
+  TableFieldKind.decimal => const TextInputType.numberWithOptions(
+    signed: true,
+    decimal: true,
+  ),
+  TableFieldKind.date => TextInputType.datetime,
+  _ => TextInputType.text,
+};
+
 String _cellText(TableCell? cell) => switch (cell) {
   null => '',
   TableCellText(:final value) => value,
@@ -1837,7 +1848,12 @@ class _TablesState extends State<_Tables> {
                 ),
               ] else
                 TextField(
+                  // An open keyboard does not change with the kind; a new field asks for its own.
+                  key: ValueKey(_fieldOf(_filterFieldId)?.kind),
                   controller: _filterController,
+                  keyboardType: _keyboardFor(
+                    _fieldOf(_filterFieldId)?.kind ?? TableFieldKind.text,
+                  ),
                   enabled: _filterFieldId.isNotEmpty,
                   decoration: InputDecoration(
                     labelText: copy.filterValue,
@@ -3064,11 +3080,7 @@ class _RowEditorState extends State<_RowEditor> {
                     child: TextField(
                       controller: _controllers[field.id],
                       enabled: enabled,
-                      keyboardType: field.kind == TableFieldKind.decimal
-                          ? const TextInputType.numberWithOptions(decimal: true)
-                          : field.kind == TableFieldKind.date
-                          ? TextInputType.datetime
-                          : TextInputType.text,
+                      keyboardType: _keyboardFor(field.kind),
                       decoration: InputDecoration(
                         labelText: field.name,
                         errorText: switch (_mistyped[field.id]) {
