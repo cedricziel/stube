@@ -1,6 +1,6 @@
 /** Notes with the browser's real storage: what is on the device while somebody writes, and after. */
 import { fireEvent, within } from "@testing-library/dom";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forget, unsaved } from "@stube/kept";
 import { INSUFFICIENT_STORAGE } from "@stube/upload";
@@ -8,6 +8,7 @@ import { Desk } from "../../src/notes/desk.ts";
 import { hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
 import { Shelf } from "../../src/notes/shelf.ts";
 import { note as texts } from "../../src/texts/note-en.ts";
+import { window as notes } from "../../src/texts/notes-en.ts";
 import { fileId, problem } from "../../test/fixtures.ts";
 import { BOOK, filled, notePath, type NotesServer, openNotes } from "../../test/notes-server.ts";
 import { saveNow, textOf, write } from "../../test/writing.ts";
@@ -42,6 +43,15 @@ async function device(): Promise<KeptText[]> {
   const texts = (await kept?.take())?.map((one) => one.text) ?? [];
   await kept?.close();
   return texts;
+}
+function warnings(app: ReturnType<typeof open>): string {
+  return [
+    ...app.calls.toast.map(({ message }) => message),
+    ...app.ui.queryAllByRole("alert").map((one) => one.textContent),
+    app.el.querySelector(".said")?.textContent ?? "",
+  ]
+    .filter(Boolean)
+    .join(" | ");
 }
 const count = async (): Promise<number> => (await unsaved(who)).here;
 const isKept = (many: number): Promise<void> =>
@@ -94,7 +104,8 @@ const attempt = async (text: string) => ({
 });
 
 let said: ReturnType<typeof vi.spyOn>[] = [];
-beforeEach(() => {
+beforeEach(async () => {
+  await page.viewport(1280, 900);
   said = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
     vi.spyOn(console, level),
   );
@@ -449,25 +460,576 @@ it("a_text_is_deleted_only_when_the_server_took_what_the_page_shows", async () =
   await unmount();
   who = ctx.session;
   const desk = new Desk(server.api, texts, new Shelf(ctx, () => undefined));
-  const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
-  const draft = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
-  expect((await desk.save(GARDEN, draft)).unsure).toBe(true);
-  desk.typed(GARDEN, { ...draft, text: "Beans in May" });
-  desk.release(GARDEN, base);
-  lose = false;
-  // The window saves everything: the server takes June, while the page shows May.
-  expect(await desk.saveAll()).toBe(true);
-  expect(garden(server)?.text).toBe("Beans in June");
-  desk.typed(GARDEN, { ...draft, text: "Beans in May" });
-  desk.release(GARDEN, base);
-  await new Promise((done) => setTimeout(done, 600));
-  expect(await count()).toBe(1);
-  // The undone text is saved, and the page goes on from it.
-  const { written } = await desk.save(GARDEN, { ...draft, text: "Beans in May" });
-  expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
-  desk.release(GARDEN, written?.base);
+  try {
+    const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
+    const draft = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
+    expect((await desk.save(GARDEN, draft)).unsure).toBe(true);
+    desk.typed(GARDEN, { ...draft, text: "Beans in May" });
+    desk.release(GARDEN, base);
+    await vi.waitFor(async () => {
+      expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+      expect(await count()).toBe(1);
+    }, WAIT);
+    lose = false;
+    // The window saves everything: June is replayed, then the undo takes over.
+    expect(await desk.saveAll()).toBe(true);
+    expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+    expect(
+      [...server.files.values()]
+        .filter(({ name }) => name.startsWith("Garden"))
+        .map(({ name }) => name),
+    ).toEqual(["Garden.md"]);
+    await isKept(0);
+  } finally {
+    await desk.close();
+  }
+});
+
+it.each(
+  ([403, 404] as const).flatMap((status) =>
+    (["stay", "leave"] as const).map((mode) => [status, mode] as const),
+  ),
+)("a_refused_undo_while_open_is_dropped_from_the_device: %i %s", async (status, mode) => {
+  const server = filled();
+  const { api } = server;
+  const fetch = api.fetch.bind(api);
+  let puts = 0;
+  api.fetch = async (path, init) => {
+    if (init?.method === "PUT") {
+      puts += 1;
+      if (puts === 1) {
+        await fetch(path, init);
+        throw new TypeError("no answer");
+      }
+      if (puts === 3)
+        return problem(
+          status,
+          status === 403
+            ? "urn:stube:problem:forbidden"
+            : "urn:stube:problem:not-found",
+          "Refused",
+        );
+    }
+    return fetch(path, init);
+  };
+  const app = open(server);
+  const note = await app.area();
+  write(note, "Beans in June");
+  saveNow(note);
+  await vi.waitFor(() => {
+    expect(app.said()).toBe("Not saved: no connection");
+  }, WAIT);
+  expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+  write(note, "Beans in May");
+  await isKept(1);
+  if (mode === "stay") saveNow(note);
+  else await userEvent.click(app.ui.getByRole("treeitem", { name: "Backpack repair" }));
+  const why =
+    status === 403
+      ? "You can view this note but not change it."
+      : "You can no longer open this note.";
+  await vi.waitFor(() => {
+    expect(puts).toBe(3);
+    if (mode === "stay") expect(textOf(note)).toBe("Beans in June");
+    const said = warnings(app);
+    expect(said.split(why).length - 1).toBe(1);
+    expect(said).toMatch(/undo/i);
+  }, WAIT);
   await isKept(0);
-  await desk.close();
+  expect(await device()).toEqual([]);
+  if (mode === "leave") {
+    fireEvent.click(app.ui.getByRole("treeitem", { name: "Garden" }));
+    expect(textOf(await app.area())).toBe("Beans in June");
+  }
+  const sent = puts;
+  await end();
+  const again = open(server);
+  const reopened = await again.area();
+  expect(textOf(reopened)).toBe("Beans in June");
+  await new Promise((done) => setTimeout(done, 600));
+  expect(puts).toBe(sent);
+  expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+  await isKept(0);
+});
+
+it.each([
+  [403, "next open"],
+  [404, "next open"],
+  [403, "left"],
+  [403, "gone"],
+  [403, "no storage"],
+] as const)(
+  "a_refused_undo_during_close_keeps_the_text_on_the_device: %i %s",
+  async (status, mode) => {
+    if (mode === "no storage")
+      vi.spyOn(indexedDB, "open").mockImplementation(() => {
+        throw new DOMException("refused", "SecurityError");
+      });
+    const server = filled();
+    const { api } = server;
+    const fetch = api.fetch.bind(api);
+    let puts = 0;
+    let refuse = true;
+    let reached = (): void => undefined;
+    let release = (): void => undefined;
+    const third = new Promise<void>((done) => {
+      reached = done;
+    });
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    api.fetch = async (path, init) => {
+      if (init?.method === "PUT") {
+        puts += 1;
+        if (puts === 1) {
+          await fetch(path, init);
+          throw new TypeError("no answer");
+        }
+        if (puts >= 3 && refuse) {
+          if (mode === "left" && puts === 3) {
+            reached();
+            await gate;
+          }
+          return problem(
+            status,
+            status === 403
+              ? "urn:stube:problem:forbidden"
+              : "urn:stube:problem:not-found",
+            "Refused",
+          );
+        }
+      }
+      return fetch(path, init);
+    };
+    const app = open(server);
+    const note = await app.area();
+    write(note, "Beans in June");
+    saveNow(note);
+    await vi.waitFor(() => {
+      expect(app.said()).toBe("Not saved: no connection");
+    }, WAIT);
+    write(note, "Beans in May");
+    await isKept(mode === "no storage" ? 0 : 1);
+    if (mode === "left") {
+      await userEvent.click(app.ui.getByRole("treeitem", { name: "Backpack repair" }));
+      await third;
+      const closing = app.close();
+      release();
+      expect(await closing).toBe(false);
+    } else {
+      expect(await app.close()).toBe(false);
+    }
+    expect(app.calls.toast.at(-1)).toMatchObject({
+      message: notes.unsaved,
+      opts: { kind: "error" },
+    });
+    if (mode !== "left") expect(textOf(await app.area())).toBe("Beans in May");
+    await isKept(mode === "no storage" ? 0 : 1);
+    expect(await app.close()).toBe(true);
+    await end();
+    if (mode === "no storage") {
+      expect(await device()).toEqual([]);
+      refuse = false;
+      const again = open(server);
+      expect(textOf(await again.area())).toBe("Beans in June");
+      expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+      await isKept(0);
+      return;
+    }
+    expect((await device())[0]?.text).toBe("Beans in May");
+    await isKept(1);
+    if (mode === "gone") {
+      server.files.delete(GARDEN);
+      server.fail = (_, path) =>
+        path.includes(GARDEN.split(":").at(-1) ?? "")
+          ? problem(404, "urn:stube:problem:not-found", "Not found")
+          : undefined;
+      const again = open(server, "/");
+      await userEvent.click(await again.ui.findByRole("button", { name: "Show my text" }, WAIT));
+      const dialog = within(await again.ui.findByRole("dialog", undefined, WAIT));
+      expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe("Beans in May");
+      expect(await count()).toBe(1);
+      return;
+    }
+    refuse = false;
+    const again = open(server);
+    const reopened = await again.area();
+    await vi.waitFor(() => {
+      expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+    }, WAIT);
+    expect(textOf(reopened)).toBe("Beans in May");
+    expect(
+      [...server.files.values()]
+        .filter(({ name }) => name.startsWith("Garden"))
+        .map(({ name }) => name),
+    ).toEqual(["Garden.md"]);
+    await isKept(0);
+  },
+);
+
+it.each(["retry", "typing", "rescue", "hidden"] as const)(
+  "a_refused_undo_after_blocked_close_does_not_retry_by_itself: %s",
+  async (mode) => {
+    const server = filled();
+    const { api } = server;
+    const fetch = api.fetch.bind(api);
+    let puts = 0;
+    let refuse = true;
+    api.fetch = async (path, init) => {
+      if (init?.method === "PUT") {
+        puts += 1;
+        if (puts === 1) {
+          await fetch(path, init);
+          throw new TypeError("no answer");
+        }
+        if (puts >= 3 && refuse)
+          return problem(403, "urn:stube:problem:forbidden", "Refused");
+      }
+      return fetch(path, init);
+    };
+    const app = open(server);
+    const note = await app.area();
+    write(note, "Beans in June");
+    saveNow(note);
+    await vi.waitFor(() => {
+      expect(app.said()).toBe("Not saved: no connection");
+    }, WAIT);
+    write(note, "Beans in May");
+    await isKept(1);
+    expect(await app.close()).toBe(false);
+    const sent = puts;
+    if (mode === "hidden") {
+      await app.ui.findByRole("button", { name: "Save note" }, WAIT);
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      try {
+        document.dispatchEvent(new Event("visibilitychange"));
+      } finally {
+        hidden.mockRestore();
+      }
+    }
+    await new Promise((done) => setTimeout(done, 5500));
+    expect(puts).toBe(sent);
+    await isKept(1);
+    if (mode === "hidden") {
+      expect(await app.close()).toBe(true);
+      expect(puts).toBe(sent);
+      await end();
+      expect((await device())[0]?.text).toBe("Beans in May");
+      await isKept(1);
+      return;
+    }
+    if (mode === "rescue") {
+      expect(await app.close()).toBe(true);
+      expect(puts).toBe(sent);
+      await end();
+      expect((await device())[0]?.text).toBe("Beans in May");
+      await isKept(1);
+      server.files.delete(GARDEN);
+      server.fail = (_, path) =>
+        path.includes(GARDEN.split(":").at(-1) ?? "")
+          ? problem(404, "urn:stube:problem:not-found", "Not found")
+          : undefined;
+      const again = open(server, "/");
+      await userEvent.click(await again.ui.findByRole("button", { name: "Show my text" }, WAIT));
+      const dialog = within(await again.ui.findByRole("dialog", undefined, WAIT));
+      expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe("Beans in May");
+      expect(await count()).toBe(1);
+      return;
+    }
+    refuse = false;
+    if (mode === "retry") {
+      await userEvent.click(app.ui.getByRole("button", { name: "Save note" }));
+      await vi.waitFor(() => {
+        expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+      }, WAIT);
+      expect(textOf(await app.area())).toBe("Beans in May");
+      await isKept(0);
+      return;
+    }
+    const typed = await app.area();
+    write(typed, "Beans in May and peas");
+    await vi.waitFor(() => {
+      expect(garden(server)).toMatchObject({
+        text: "Beans in May and peas",
+        version: 3,
+      });
+    }, { timeout: 9000 });
+    expect(textOf(typed)).toBe("Beans in May and peas");
+    await isKept(0);
+  },
+);
+
+it("a_refused_lost_undo_during_close_keeps_the_undo_without_its_withdrawn_attempt", async () => {
+  const server = filled();
+  const { api } = server;
+  const fetch = api.fetch.bind(api);
+  let puts = 0;
+  api.fetch = async (path, init) => {
+    if (init?.method === "PUT") {
+      puts += 1;
+      if (puts === 1) throw new TypeError("no connection");
+      if (puts >= 2) return problem(403, "urn:stube:problem:forbidden", "Refused");
+    }
+    return fetch(path, init);
+  };
+  const app = open(server);
+  const note = await app.area();
+  write(note, "Beans in June");
+  saveNow(note);
+  await vi.waitFor(() => {
+    expect(app.said()).toBe("Not saved: no connection");
+  }, WAIT);
+  write(note, "Beans in May");
+  await isKept(1);
+  expect(await app.close()).toBe(false);
+  expect(puts).toBe(2);
+  await isKept(1);
+  expect(await app.close()).toBe(true);
+  expect(puts).toBe(2);
+  await end();
+  const [kept] = await device();
+  expect(kept).toMatchObject({ text: "Beans in May", undo: true });
+  expect(kept?.attempt).toBeUndefined();
+  expect(JSON.stringify(kept)).not.toContain("June");
+  await isKept(1);
+  const again = open(server);
+  const reopened = await again.area();
+  const why = "You can view this note but not change it.";
+  await vi.waitFor(() => {
+    expect(puts).toBe(3);
+    expect(textOf(reopened)).toBe("Beans in May");
+    const said = warnings(again);
+    expect(said.split(why).length - 1).toBe(1);
+    expect(said).toMatch(/undo/i);
+  }, WAIT);
+  await isKept(0);
+  expect(await device()).toEqual([]);
+});
+
+it("a_refused_lost_undo_then_newer_typing_reopens_without_withdrawn_words", async () => {
+  const server = filled();
+  const { api } = server;
+  const fetch = api.fetch.bind(api);
+  let puts = 0;
+  let offline = false;
+  api.fetch = async (path, init) => {
+    if (init?.method === "PUT") {
+      puts += 1;
+      if (puts === 1 || offline) throw new TypeError("no connection");
+      if (puts === 2) return problem(403, "urn:stube:problem:forbidden", "Refused");
+    }
+    return fetch(path, init);
+  };
+  const app = open(server);
+  const note = await app.area();
+  write(note, "Beans in June");
+  saveNow(note);
+  await vi.waitFor(() => {
+    expect(app.said()).toBe("Not saved: no connection");
+  }, WAIT);
+  write(note, "Beans in May");
+  await isKept(1);
+  expect(await app.close()).toBe(false);
+  const again = await app.area();
+  await app.ui.findByRole("button", { name: "Save note" }, WAIT);
+  const newer = "Beans in May and peas";
+  offline = true;
+  write(again, newer);
+  await end();
+  const [kept] = await device();
+  expect(kept?.text).toBe(newer);
+  expect(JSON.stringify(kept)).not.toContain("June");
+  offline = false;
+  const reopened = open(server);
+  expect(textOf(await reopened.area())).toBe(newer);
+  await vi.waitFor(() => {
+    expect(garden(server)).toMatchObject({ text: newer, version: 2 });
+  }, WAIT);
+  expect(
+    [...server.files.values()]
+      .filter(({ name }) => name.startsWith("Garden"))
+      .map(({ name }) => name),
+  ).toEqual(["Garden.md"]);
+  expect(server.writes.filter(({ text }) => text.includes("June"))).toEqual([]);
+  expect(server.writes.map(({ text }) => text)).toEqual([newer]);
+  expect(puts).toBe(4);
+  await isKept(0);
+});
+
+async function landedLostClose() {
+  const server = filled();
+  const { api } = server;
+  const fetch = api.fetch.bind(api);
+  let puts = 0;
+  let refuse = true;
+  let failRead = false;
+  api.fetch = async (path, init = {}) => {
+    const method = (init.method ?? "GET").toUpperCase();
+    if (method === "PUT") {
+      puts += 1;
+      if (puts === 1) {
+        await fetch(path, init);
+        throw new TypeError("no answer");
+      }
+      if (refuse) return problem(403, "urn:stube:problem:forbidden", "Refused");
+    }
+    if (failRead && method === "GET" && path.endsWith("/content"))
+      throw new TypeError("Failed to fetch");
+    return fetch(path, init);
+  };
+  const app = open(server);
+  const note = await app.area();
+  write(note, "Beans in June");
+  saveNow(note);
+  await vi.waitFor(() => {
+    expect(app.said()).toBe("Not saved: no connection");
+  }, WAIT);
+  write(note, "Beans in May");
+  await isKept(1);
+  return {
+    server,
+    app,
+    puts: () => puts,
+    allow: () => {
+      refuse = false;
+      failRead = false;
+    },
+    failRead: () => {
+      failRead = true;
+    },
+    refuse: () => {
+      refuse = true;
+    },
+  };
+}
+
+it("landed_lost_replay_refused_403_during_close_reopens_and_undos_when_permission_returns", async () => {
+  const { server, app, puts, allow } = await landedLostClose();
+  expect(await app.close()).toBe(false);
+  expect(puts()).toBe(2);
+  await isKept(1);
+  await end();
+  const kept = (await device())[0];
+  expect(kept).toMatchObject({ text: "Beans in May", undo: true });
+  expect(kept?.base).toMatchObject({ etag: '"2"' });
+  allow();
+  const again = open(server);
+  const reopened = await again.area();
+  await vi.waitFor(() => {
+    expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+    expect(textOf(reopened)).toBe("Beans in May");
+  }, WAIT);
+  expect(puts()).toBeGreaterThanOrEqual(3);
+  await isKept(0);
+  expect(await device()).toEqual([]);
+});
+
+it("landed_lost_replay_refused_403_during_close_reopens_unsaved_when_still_refused", async () => {
+  const { server, app, puts } = await landedLostClose();
+  expect(await app.close()).toBe(false);
+  expect(puts()).toBe(2);
+  await isKept(1);
+  await end();
+  const again = open(server);
+  const reopened = await again.area();
+  const why = "You can view this note but not change it.";
+  await vi.waitFor(() => {
+    expect(puts()).toBeGreaterThanOrEqual(3);
+    expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+    expect(textOf(reopened)).toBe("Beans in June");
+    const said = warnings(again);
+    expect(said.split(why).length - 1).toBe(1);
+    expect(said).toMatch(/undo/i);
+    expect(said).not.toMatch(/saved now/i);
+  }, WAIT);
+  await isKept(0);
+  expect(await device()).toEqual([]);
+});
+
+it.each(["failed read", "remote diverged"] as const)(
+  "unverified_equal_base_undo_after_close_does_not_report_saved: %s",
+  async (mode) => {
+    const { server, app, allow, failRead } = await landedLostClose();
+    if (mode === "failed read") failRead();
+    else {
+      const file = garden(server);
+      if (!file) throw new Error("no Garden");
+      file.text = "Beans in June and peas";
+      file.version = 3;
+    }
+    expect(await app.close()).toBe(false);
+    await isKept(1);
+    await end();
+    allow();
+    const again = open(server);
+    const reopened = await again.area();
+    const remote = mode === "failed read" ? "Beans in June" : "Beans in June and peas";
+    const version = mode === "failed read" ? 2 : 3;
+    await vi.waitFor(() => {
+      expect(garden(server)).toMatchObject({ text: remote, version });
+      expect(textOf(reopened)).toBe(remote);
+      const said = warnings(again);
+      expect(said).not.toMatch(/saved now/i);
+      expect(said).not.toMatch(/\bSaved\b/);
+      expect(said).toMatch(/undo/i);
+    }, WAIT);
+    await isKept(0);
+    expect(await device()).toEqual([]);
+  },
+);
+
+it("a_refused_undo_reopened_while_still_refused_warns_once_and_drops_it", async () => {
+  const server = filled();
+  const { api } = server;
+  const fetch = api.fetch.bind(api);
+  let puts = 0;
+  api.fetch = async (path, init) => {
+    if (init?.method === "PUT") {
+      puts += 1;
+      if (puts === 1) {
+        await fetch(path, init);
+        throw new TypeError("no answer");
+      }
+      if (puts >= 3)
+        return problem(403, "urn:stube:problem:forbidden", "Refused");
+    }
+    return fetch(path, init);
+  };
+  const app = open(server);
+  const note = await app.area();
+  write(note, "Beans in June");
+  saveNow(note);
+  await vi.waitFor(() => {
+    expect(app.said()).toBe("Not saved: no connection");
+  }, WAIT);
+  write(note, "Beans in May");
+  await isKept(1);
+  expect(await app.close()).toBe(false);
+  expect(await app.close()).toBe(true);
+  await end();
+  expect((await device())[0]?.text).toBe("Beans in May");
+  await isKept(1);
+  const before = puts;
+  const again = open(server);
+  const reopened = await again.area();
+  const why = "You can view this note but not change it.";
+  await vi.waitFor(() => {
+    expect(puts).toBe(before + 1);
+    expect(textOf(reopened)).toBe("Beans in June");
+    const said = warnings(again);
+    expect(said.split(why).length - 1).toBe(1);
+    expect(said).toMatch(/undo/i);
+  }, WAIT);
+  await isKept(0);
+  expect(await device()).toEqual([]);
+  const sent = puts;
+  await end();
+  const third = open(server);
+  expect(textOf(await third.area())).toBe("Beans in June");
+  await new Promise((done) => setTimeout(done, 600));
+  expect(puts).toBe(sent);
+  expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+  await isKept(0);
 });
 
 describe("the desk behind an open page", () => {
@@ -486,6 +1048,44 @@ describe("the desk behind an open page", () => {
     await Promise.all(desks.splice(0).map((desk) => desk.close()));
   };
   afterEach(close);
+
+  it("a_second_release_after_a_stale_save_keeps_the_newest_text", async () => {
+    const server = filled();
+    const { api } = server;
+    const fetch = api.fetch.bind(api);
+    let held = false;
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    api.fetch = async (path, init) => {
+      if (init?.method === "PUT" && !held) {
+        held = true;
+        await gate;
+      }
+      return fetch(path, init);
+    };
+    const desk = await deskOf(server);
+    const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
+    const june = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
+    const saving = desk.save(GARDEN, june);
+    await vi.waitFor(() => {
+      expect(held).toBe(true);
+    }, WAIT);
+    desk.typed(GARDEN, { ...june, text: "Beans in May" });
+    desk.release(GARDEN, base);
+    free();
+    expect((await saving).written?.base?.text).toBe("Beans in June");
+    desk.typed(GARDEN, { ...june, text: "Beans in May" });
+    desk.release(GARDEN, base);
+    await new Promise((done) => setTimeout(done, 600));
+    expect([garden(server)?.text, await count()]).toEqual(["Beans in June", 1]);
+    const { written, unsure } = await desk.save(GARDEN, { ...june, text: "Beans in May" });
+    expect(unsure).toBeUndefined();
+    expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+    desk.release(GARDEN, written?.base);
+    await isKept(0);
+  });
 
   it("an_undo_without_room_waits_after_its_lost_save_was_settled", async () => {
     const server = filled();

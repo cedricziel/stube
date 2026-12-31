@@ -61,7 +61,7 @@ async fn home() -> Fixture {
         &[("STUBE_SERVER__PUBLIC_URL", HOME)],
     )
     .await;
-    household::enable(&f, f.home).await;
+    household::enable_as(&f, f.home, &f.web_token(HOME, "core:read")).await;
     f
 }
 

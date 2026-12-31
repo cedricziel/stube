@@ -117,8 +117,8 @@ async fn create_needs_a_calendar() {
     let f = enabled().await;
     let who = callers(&f);
     let calendar = shared(&f, &who);
-    enable(&f, f.other).await;
     f.join_other().await;
+    enable(&f, f.other).await;
     let scopes = "core:read calendar:read calendar:write";
     let away = f.token("user", scopes, "/api", f.other);
     let foreign = f.rest(&away, "GET", CALENDARS, None).body["items"][0]["id"].clone();
@@ -532,8 +532,8 @@ async fn foreign_household_event_is_not_found() {
     let who = callers(&f);
     let [(one, tag), _] = twice(&f, &who.0);
     let before = text(&f, &who.0, &one);
-    enable(&f, f.other).await;
     f.join_other().await;
+    enable(&f, f.other).await;
     f.approve_client_in(f.account, parity::CLIENT, f.other)
         .await;
     let scopes = "core:read calendar:read calendar:write";

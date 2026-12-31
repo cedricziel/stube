@@ -56,7 +56,7 @@ void main() {
     expect(readme, contains('../../../docs/photos-online-library.md'));
   });
 
-  test('photos_library_guide_describes_title_count_and_day_headings', () {
+  test('photos_library_guide_describes_title_count_and_date_chips', () {
     final text = File('../../../docs/photos-online-library.md')
         .readAsStringSync();
     final start = text.indexOf('## Browse by month and day');
@@ -79,7 +79,8 @@ void main() {
     expect(section, contains('as you scroll'));
     expect(section, isNot(contains('tiles on screen')));
     expect(section, isNot(contains('never includes')));
-    expect(section, contains('**Sun, Jul 5**'));
+    expect(section, contains('**Jul 5**'));
+    expect(section, contains('names the year too'));
     expect(section, contains('full date'));
     expect(section, contains('once for each day'));
   });

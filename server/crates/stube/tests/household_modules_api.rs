@@ -385,6 +385,17 @@ async fn insert_job_with_dedup(
     id
 }
 
+async fn set_automation_parent(db: &stube_db::Db, id: Uuid, parent: Uuid) {
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET automation_parent = $2 WHERE id = $1")
+        .bind(id)
+        .bind(parent)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 async fn account(db: &stube_db::Db, username: &str) -> AccountId {
     let id = AccountId::new();
     let mut tx = db.instance_tx().await.unwrap();
@@ -440,6 +451,18 @@ async fn send(
     body: Option<String>,
 ) -> Answer {
     send_api(&fx.api, method, path, token, headers, body).await
+}
+
+async fn retry_job(fx: &Fixture, token: &str, base: &str, id: Uuid, key: &str) -> Answer {
+    send(
+        fx,
+        Method::POST,
+        &format!("{base}/{id}/retry"),
+        token,
+        &[("idempotency-key", key)],
+        None,
+    )
+    .await
 }
 
 async fn send_api(
@@ -1278,6 +1301,38 @@ async fn retry_deduplication_conflict_is_409_and_keeps_jobs_unchanged() {
         states,
         [(dead, "dead".to_owned()), (pending, "pending".to_owned())]
     );
+}
+
+#[tokio::test]
+async fn retry_separates_host_stamped_parents_for_household_and_instance_admin() {
+    for (token, base) in [
+        ("alice", "/api/v1/jobs"),
+        ("instance-admin", "/api/v1/admin/jobs"),
+    ] {
+        let fx = fixture().await;
+        let parent = Uuid::now_v7();
+        let live_other = insert_job_with_dedup(&fx.db, fx.household, "pending", Some("k")).await;
+        set_automation_parent(&fx.db, live_other, Uuid::now_v7()).await;
+        let dead = insert_job_with_dedup(&fx.db, fx.household, "dead", Some("k")).await;
+        set_automation_parent(&fx.db, dead, parent).await;
+        let answer = retry_job(&fx, token, base, dead, "\"other-parent\"").await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        assert_eq!(answer.json()["state"], "scheduled");
+        let conflicting = insert_job_with_dedup(&fx.db, fx.household, "dead", Some("k")).await;
+        set_automation_parent(&fx.db, conflicting, parent).await;
+        let answer = retry_job(&fx, token, base, conflicting, "\"same-parent\"").await;
+        assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+        assert_eq!(answer.problem(), "urn:stube:problem:conflict");
+        let mut tx = fx.db.instance_tx().await.unwrap();
+        let states: Vec<String> =
+            sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE id = ANY($1) ORDER BY id")
+                .bind(vec![dead, conflicting])
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(states, ["scheduled", "dead"]);
+    }
 }
 
 #[tokio::test]

@@ -21,6 +21,8 @@ export interface Sent {
 export interface Held {
   readonly draft: Based;
   readonly sent?: Sent | undefined;
+  /** The text is an undo of an accepted version. */
+  readonly undo?: true | undefined;
 }
 interface Back {
   readonly held: Held;
@@ -144,7 +146,7 @@ export class Shelf {
     this.#told(await kept.put(record, await this.#text(held)));
   }
 
-  async #text({ draft, sent }: Held): Promise<KeptText> {
+  async #text({ draft, sent, undo }: Held): Promise<KeptText> {
     const { book, parent, name, text, base } = draft;
     return {
       note: base.file,
@@ -152,6 +154,7 @@ export class Shelf {
       parent,
       name,
       text,
+      ...(undo && { undo: true }),
       base: await this.#began(base),
       ...(sent && {
         attempt: {
@@ -179,7 +182,7 @@ export class Shelf {
     const began = attempt?.base ?? kept.base;
     if (!began) return undefined;
     const found = await find(this.#ctx.api, text, began, this.#ctx.signal);
-    if (found.kind === "saved" && !attempt) {
+    if (found.kind === "saved" && !attempt && !kept.undo) {
       await (await this.#kept)?.drop(record);
       return undefined;
     }
@@ -187,8 +190,9 @@ export class Shelf {
     // Without an answer the version it began from is still safe to name: a newer one refuses it.
     const base = found.kind === "goes-on" ? found.base : { file, etag };
     const draft = { base, book, parent, name, text };
-    if (found.kind === "no-access") return { record, held: { draft }, gone: true };
-    if (!attempt) return { record, held: { draft } };
+    const undo = kept.undo && { undo: true as const };
+    if (found.kind === "no-access") return { record, held: { draft, ...undo }, gone: true };
+    if (!attempt) return { record, held: { draft, ...undo } };
     // The server knows this very request by its key, so its version stays as it was sent.
     const sent: Sent = {
       draft: {
@@ -202,6 +206,9 @@ export class Shelf {
       reconcile: attempt.reconcile,
     };
     keysOf({ ...sent.draft, reconcile: sent.reconcile }, sent.keys);
-    return { record, held: { draft: { ...draft, base: sent.draft.base }, sent } };
+    return {
+      record,
+      held: { draft: { ...draft, base: sent.draft.base }, sent, ...undo },
+    };
   }
 }

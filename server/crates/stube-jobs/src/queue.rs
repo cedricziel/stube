@@ -137,6 +137,8 @@ pub struct Claimed {
     pub attempt: i32,
     /// The attempt limit.
     pub max_attempts: i32,
+    /// The host-stamped automation parent, if this job carries one.
+    pub automation_parent: Option<Uuid>,
     /// Fences every later write of this attempt.
     pub claim_token: Uuid,
     /// How long the job waited between being due and this claim.
@@ -151,6 +153,7 @@ type ClaimedRow = (
     Option<String>,
     i32,
     i32,
+    Option<Uuid>,
     Uuid,
     f64,
 );
@@ -198,7 +201,7 @@ pub async fn claim(
                   WHERE l.kind = j.kind)) \
          FROM c WHERE j.id = c.id \
          RETURNING j.id, j.household_id, j.kind, j.payload::text, j.dedup_key, j.attempt, \
-                   j.max_attempts, j.claim_token, \
+                   j.max_attempts, j.automation_parent, j.claim_token, \
                    greatest(extract(epoch FROM now() - j.run_at), 0)::float8",
     )
     .bind(queue)
@@ -219,6 +222,7 @@ pub async fn claim(
                 dedup_key,
                 attempt,
                 max_attempts,
+                automation_parent,
                 claim_token,
                 waited,
             )| Claimed {
@@ -229,6 +233,7 @@ pub async fn claim(
                 dedup_key,
                 attempt,
                 max_attempts,
+                automation_parent,
                 claim_token,
                 waited: Duration::from_secs_f64(waited),
             },

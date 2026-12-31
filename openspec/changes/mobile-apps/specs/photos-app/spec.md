@@ -526,14 +526,14 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 #### Scenario: Widen the Library month grid
 
 - **WHEN** a member widens the Library content area from 390 to 600 to 840 logical pixels and back
-- **THEN** each day's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
+- **THEN** each month's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
 - **AND** a narrow 320 logical pixel pane retains two columns even in a wide window
 
 #### Scenario: Resize partway through a month
 
 - **WHEN** a member scrolls partway through a day and resizes the visible Library pane, even if the number of columns stays the same
 - **THEN** the first photo of the top visible row stays in the top row as far as the scroll limits allow
-- **AND** when a day heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
+- **AND** when a month heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
 - **AND** if access to that photo ends during the resize, it disappears and the grid skips its repositioning
 
 #### Scenario: Jump within a Library month
@@ -847,12 +847,11 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 #### Scenario: An open album on a phone starts with its cover
 
 - **WHEN** a person opens an album in Photos or Hub in a window narrower than 600
-- **THEN** its cover, read as the preview, reaches from the top of the window under the status bar to about 250 down, with the album's name and, once all items are loaded, the days they were taken and their number on a shade that keeps white words readable over a white picture
-- **AND** Back, Share where the person owns the album, and More actions lie on the cover, each on its own dark disc that keeps its icon at 3:1 over a white picture, with only a short shade behind the status bar; every other action of the album is in More actions
-- **AND** scrolling shrinks the cover into a bar with Back, the name, Share and More actions
-- **AND** a row below the cover says who the album is shared with, or Shared by with the owner's name, or Not shared with anyone at home, with up to three initials, and offers Add where the person may add; Add is then not in More actions
-- **AND** the line under the name of the person's own shared album ends with Shared; where the audience cannot be read, that follows what the list said until sharing was opened, and the row says nothing; the app never says an album is not shared unless the server's audience says so
-- **AND** an album without a chosen or automatic cover shows its first photo, a cover that cannot be read leaves the accent surface, an empty album has a header no higher than its name and count, and large text makes the header taller instead of cutting words
+- **THEN** a bar holds Back, Share where the person owns the album, and More actions, and below it stand the cover, read as the preview, under a round arch in the middle, then the album's name and, once all items are loaded, the days they were taken and their number, both centred; every other action of the album is in More actions
+- **AND** scrolling moves the cover and the words away under the bar, which takes the name
+- **AND** a row below says who the album is shared with, or Shared by with the owner's name, with up to three initials, and offers Add where the person may add; Add is then not in More actions
+- **AND** an owner's album that the server's audience names nobody for says Only you can see this album; an album takes no link and no guest, so the audience of people is all there is; the line under the name of the person's own shared album ends with Shared; where the audience cannot be read, that follows what the list said until sharing was opened, and the row says nothing
+- **AND** an album without a chosen or automatic cover shows its first photo, a cover that cannot be read leaves the photo icon, an empty album without a cover has no arch, and large text makes the arch smaller, and leaves it out where only a stamp would be left, instead of cutting words or pushing every picture off the screen
 
 #### Scenario: The bar follows its own tab
 
