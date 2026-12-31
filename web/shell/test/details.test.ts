@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Details, type Hit } from "../src/launcher/details.ts";
+import { folderOf } from "../src/place.ts";
+import { loadTexts } from "../src/texts/index.ts";
 
 const uuid = (n: number) => `0190aa00-0000-7000-8000-00000000000${String(n)}`;
 const hit = (type: string, n = 1, extra: Partial<Hit> = {}): Hit => ({
@@ -92,6 +94,28 @@ describe("what a search row can say more", () => {
     // A file with nothing above it that this person may view stays plain.
     expect(await lineOf(details, hit("files/file", 2))).toBeUndefined();
     expect(asked).toEqual([]);
+  });
+
+  it("names_the_own_space_in_the_language_of_the_person", async () => {
+    const { api } = server({});
+    const details = new Details(api, "de");
+    const path = "Home › Home › Docs";
+    const mine = hit("files/file", 1, { subtitle: path, in_own_space: true });
+    const root = { subtitle: "Home", in_own_space: true };
+    // Another person's space, or a shared one that is called so.
+    const other = hit("files/file", 2, { subtitle: path });
+    expect(details.of(mine).line).toBe(path);
+    await loadTexts("de");
+    try {
+      expect(details.of(mine).line).toBe("Eigene Dateien › Home › Docs");
+      expect(details.of(other).line).toBe(path);
+      expect(folderOf(root)).toBe("Eigene Dateien");
+      expect(folderOf(mine)).toBe("Docs");
+      expect(folderOf({ subtitle: "Home" })).toBe("Home");
+      expect(folderOf({})).toBeUndefined();
+    } finally {
+      await loadTexts("en");
+    }
   });
 
   it("leaves_a_refused_or_unknown_row_plain_and_asks_once", async () => {

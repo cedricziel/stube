@@ -667,6 +667,8 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
 
 Run `python3 scripts/tests/test_fastlane_config.py` with Ruby on PATH. From `clients` on a signing Mac with the watchOS SDK, use `bundle exec fastlane ios general` to export a signed Hub IPA without uploading. The lane verifies the embedded Watch app, companion ID, team and versions. In GitHub Actions use **Apple signed archives** on main with **general** selected and **TestFlight** off. Keep the paired-device shopping test separate from archive verification.
 
+For Hub Tasks, register `dev.stube.general.watchkitapp.hubtasks` and associate `group.dev.stube.general.watch` with that ID and `dev.stube.general.watchkitapp`. Regenerate the Watch App Store profile and create the extension profile in Match before signing. With Flutter configured, build from `clients/apps/general/ios` using `xcodebuild -project Runner.xcodeproj -target HubWatch -configuration Release -sdk watchos CODE_SIGNING_ALLOWED=NO build`. Check for `HubWatch.app/PlugIns/HubComplication.appex` and matching versions. On a synthetic pair check tap, privacy redaction, expiry and sign-out.
+
 ## Apple TV client
 
 At the last of two or more photos, check that Play/Pause and the VoiceOver action Replay slideshow restart at the first photo and wait for its preview.
@@ -718,6 +720,18 @@ STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=3 python3 scripts/live-server.py ta
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.
+
+## The proof of the interface language
+
+Run it when joining, the start page, Settings → Language or Hub's account page change their words. CI skips both. The web test draws `joining/language.png` and `joining/de/language.png` with `GUIDE_SHOTS="$PWD/docs/images"`.
+
+```bash
+make web && cargo build -p stube
+STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e interface-language-live
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/apps/general && STUBE_LIVE_HOST=localhost python3 ../../../scripts/live-server.py "$server" -- flutter test test/interface_language_live_test.dart)
+```
 
 ## Language choice
 

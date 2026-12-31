@@ -2330,6 +2330,10 @@
             "description": "The global ID of its calendar.",
             "type": "string"
           },
+          "cancelled": {
+            "description": "Whether this day is cancelled. Only when true.",
+            "type": "boolean"
+          },
           "changed": {
             "description": "Whether this day differs from its series.",
             "type": "boolean"
@@ -9999,6 +10003,13 @@
             "description": "The object's global ID.",
             "type": "string"
           },
+          "in_own_space": {
+            "description": "`true` when `subtitle` is a path that starts in the caller's own space, so its first\npart can be shown in the caller's language. Absent otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "mime": {
             "description": "The media type, when present.",
             "type": [
@@ -10517,6 +10528,13 @@
           "id": {
             "description": "The object's global ID.",
             "type": "string"
+          },
+          "in_own_space": {
+            "description": "`true` when `subtitle` is a path that starts in the caller's own space, so its first\npart can be shown in the caller's language. Absent otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "mime": {
             "description": "The media type, when the object has content.",
@@ -13306,7 +13324,7 @@
     },
     "/api/calendar/v1/occurrences": {
       "get": {
-        "description": "Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well",
+        "description": "Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well. A cancelled day has cancelled true",
         "operationId": "listCalendarOccurrences",
         "parameters": [
           {

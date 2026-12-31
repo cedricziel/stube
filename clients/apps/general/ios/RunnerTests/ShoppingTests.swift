@@ -65,6 +65,7 @@ struct ShoppingTests {
     reader.receive(["status": status], for: request, at: now)
     reader.receive(response, for: superseded, at: now)
     #expect(reader.page == nil)
+    #expect(reader.face == nil)
     let recovery = reader.begin()
     if status == "denied" || status == "unavailable" {
       #expect(recovery.arguments == ["context": "session"])
@@ -193,6 +194,21 @@ extension ShoppingTests {
     #expect(reader.showsEmpty)
   }
 
+  @Test func weekOfAnotherApp() throws {
+    var value = response
+    value["chores"] = [
+      ["id": "c", "title": "Bins", "due_on": "2026-12-31", "repeats_on_phone": true],
+      ["id": "d", "title": "Wash", "due_on": "2027-01-03"],
+    ]
+    let bridge = ShoppingBridge()
+    let reply = bridge.reply(value, generation: bridge.generation, paired: true)
+    var reader = Shopping()
+    let request = reader.begin()
+    reader.receive(reply, for: request, at: now)
+    let weekly = try #require(reader.page?.weekly)
+    #expect(weekly.map(\.repeatsOnPhone) == [true, nil])
+  }
+
   @Test func wristResume() {
     var reader = Shopping()
     let first = reader.begin()
@@ -264,6 +280,7 @@ extension ShoppingTests {
     var saved = response
     saved["items"] = [["id": "i", "label": "Milk", "checked": true, "revision": 3]]
     reader.receive(saved, for: retry, at: now)
+    #expect(reader.face?.count == 0)
     let done = try #require(reader.page?.completed.first)
     let undoRequest = reader.toggle(done, list: "l")
     let undo = try #require(undoRequest)
@@ -292,6 +309,7 @@ extension ShoppingTests {
     reader.receive(response, for: first, at: now)
     let fetch = reader.begin(list: "assigned")
     reader.receive(reply, for: fetch, at: now)
+    #expect(reader.face == nil)
     let row = try #require(reader.page?.weekly.first)
     let intent = reader.complete(row, list: "assigned")
     let edit = try #require(intent)
@@ -331,6 +349,24 @@ extension ShoppingTests {
 }
 
 extension ShoppingTests {
+  @Test func faceCountExpires() throws {
+    var reader = Shopping()
+    let request = reader.begin()
+    var mixed = response
+    mixed["chores"] = [["id": "c", "title": "Sweep", "due_on": "2026-01-01"]]
+    reader.receive(mixed, for: request, at: now)
+    reader.close()
+    let face = try #require(reader.face)
+    #expect(face.value(at: now) == 1)
+    #expect(face.value(at: now.addingTimeInterval(300)) == nil)
+    #expect(face.value(at: now.addingTimeInterval(-1)) == nil)
+    let fields =
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(face)) as? [String: Any]
+    #expect(Set(fields?.keys.map { $0 } ?? []) == ["count", "deadline"])
+    reader.disconnect(at: now)
+    #expect(reader.face == nil)
+  }
+
   @Test func nextVisibleOccurrenceToday() throws {
     let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
     let instant = try Date("2027-03-27T23:30:00Z", strategy: .iso8601)
@@ -359,6 +395,7 @@ extension ShoppingTests {
     let nearMidnight = try Date("2027-03-28T21:59:30Z", strategy: .iso8601)
     let reply = bridge.reply(day, generation: bridge.generation, paired: true)
     reader.receive(reply, for: first, at: nearMidnight)
+    #expect(reader.face == nil)
     #expect(reader.deadline == nearMidnight.addingTimeInterval(30))
     #expect(reader.page?.weekly.first?.list == "l")
     let stale = reader.begin(list: "today")

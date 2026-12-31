@@ -1,0 +1,15 @@
+#include "../Flutter/Generated.xcconfig"
+WATCHOS_DEPLOYMENT_TARGET = 10.0
+TARGETED_DEVICE_FAMILY = 4
+SWIFT_VERSION = 5.0
+SKIP_INSTALL = YES
+PRODUCT_BUNDLE_IDENTIFIER = dev.stube.general.watchkitapp.hubtasks
+PRODUCT_NAME = HubComplication
+APPLICATION_EXTENSION_API_ONLY = YES
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = Complication/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = Hub Tasks
+CURRENT_PROJECT_VERSION = $(FLUTTER_BUILD_NUMBER)
+MARKETING_VERSION = $(FLUTTER_BUILD_NAME)
+CODE_SIGN_ENTITLEMENTS = Watch/Shared.entitlements
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks

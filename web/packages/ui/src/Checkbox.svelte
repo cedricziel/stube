@@ -97,7 +97,14 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-xs);
     background: var(--surface-raised);
+    /* For the height of a line of the label, which `1lh` is below. */
+    font: inherit;
     cursor: pointer;
+  }
+  /* In the middle of the first line of the label; at the normal size, 1px above it. */
+  .row:not(.alone) .box {
+    --beside: max(0px, calc((1lh - var(--space-5)) / 2 - 1px));
+    margin-block-start: var(--beside);
   }
   .box:checked,
   .box:indeterminate {
@@ -132,7 +139,7 @@
       padding-block: var(--space-3);
     }
     .swatch:not(.alone) .box {
-      margin-block-start: var(--space-3);
+      margin-block-start: calc(var(--space-3) + var(--beside));
     }
   }
   .box:focus-visible {

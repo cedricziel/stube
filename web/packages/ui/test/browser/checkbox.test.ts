@@ -4,11 +4,13 @@ import "../../../tokens/dist/tokens.css";
 import Checkbox from "../../src/Checkbox.svelte";
 import { swatches } from "../../src/types.ts";
 import { axeViolations } from "../axe.ts";
+import { largeText } from "../large-text.ts";
 import { session } from "./touch.ts";
 
 const root = document.documentElement;
 afterEach(() => {
   delete root.dataset["theme"];
+  root.style.removeProperty("--text-scale");
 });
 
 /** How light a colour is, as WCAG measures contrast. */
@@ -93,4 +95,38 @@ describe("Checkbox with a colour", () => {
       await touch(false);
     }
   });
+});
+
+describe("Checkbox with large text", () => {
+  it.each([undefined, "red"] as const)(
+    "the_box_is_beside_the_first_line_of_its_label: %s",
+    (swatch) => {
+      const { container } = render(Checkbox, {
+        label: "Everyone in the household can see and change this",
+        swatch,
+      });
+      container.style.width = "240px";
+      const box = screen.getByRole("checkbox").getBoundingClientRect();
+      const label = container.querySelector("label");
+      if (!label) throw new Error("No label");
+      const text = document.createRange();
+      text.selectNodeContents(label);
+      const away = () => {
+        const box = screen.getByRole("checkbox").getBoundingClientRect();
+        const [line] = text.getClientRects();
+        return (
+          (box.top + box.bottom - (line?.top ?? 0) - (line?.bottom ?? 0)) / 2
+        );
+      };
+      const normal = away();
+      expect(Math.abs(normal)).toBeLessThanOrEqual(1);
+      expect(box.top).toBe(
+        screen.getByRole("checkbox").parentElement?.getBoundingClientRect().top,
+      );
+      for (const scale of [1.3, 2]) {
+        largeText(scale);
+        expect(Math.abs(away()), String(scale)).toBeLessThanOrEqual(1.5);
+      }
+    },
+  );
 });

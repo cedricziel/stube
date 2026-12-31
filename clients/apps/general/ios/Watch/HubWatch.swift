@@ -1,5 +1,6 @@
 import SwiftUI
 import WatchConnectivity
+import WidgetKit
 
 @main
 struct HubWatch: App {
@@ -19,7 +20,17 @@ struct HubWatch: App {
 }
 
 final class Phone: NSObject, ObservableObject, WCSessionDelegate {
-  @Published private(set) var shopping = Shopping()
+  @Published private(set) var shopping = Shopping() {
+    didSet {
+      if shopping.face != oldValue.face { publishCount() }
+    }
+  }
+
+  private func publishCount() {
+    FaceCount.publish(shopping.face)
+    WidgetCenter.shared.reloadTimelines(ofKind: FaceCount.kind)
+  }
+
   @Published var path: [String] = [] {
     didSet { if path != oldValue { shopping.draft = nil } }
   }
@@ -33,6 +44,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   override init() {
     super.init()
+    publishCount()
     session.delegate = self
     session.activate()
   }
@@ -172,7 +184,7 @@ struct ShoppingView: View {
             ForEach(page.lists) { list in
               NavigationLink(value: list.id) {
                 Label {
-                  Text(list.name).font(.headline)
+                  list.title.font(.headline)
                 } icon: {
                   switch list.legacy {
                   case "shopping": Image(systemName: "cart.fill").foregroundStyle(.mint)
@@ -226,11 +238,7 @@ struct ShoppingView: View {
             ProgressView("Loading")
           }
         }
-        .navigationTitle(
-          id == Shopping.todayRoute ? "Today" :
-            id == Shopping.assigned ? "My due tasks" :
-              shopping.page?.lists.first { $0.id == id }?.name ?? "List"
-        )
+        .navigationTitle(title(id))
         .modifier(WatchControls(phone: phone, list: id))
         .onAppear {
           if id != Shopping.todayRoute && shopping.pageForList(id) == nil { phone.refresh(list: id) }
@@ -264,10 +272,18 @@ struct ShoppingView: View {
     }
   }
 
+  private func title(_ id: String) -> Text {
+    switch id {
+    case Shopping.todayRoute: Text("Today")
+    case Shopping.assigned: Text("My due tasks")
+    default: shopping.page?.lists.first { $0.id == id }?.title ?? Text("List")
+    }
+  }
+
   @ViewBuilder private var status: some View {
     if let message = shopping.message {
       VStack(alignment: .leading) {
-        Text(message)
+        Text(LocalizedStringKey(message))
         if shopping.completion != nil { Text("Completion unconfirmed. Refresh to check.") }
         if let updated = shopping.updated {
           Text("Updated \(updated, style: .time)").font(.footnote)
@@ -275,6 +291,17 @@ struct ShoppingView: View {
       }
     } else if shopping.page == nil {
       ProgressView("Loading")
+    }
+  }
+}
+
+extension Shopping.Page.ListInfo {
+  /// The first two lists have English names on the server until someone renames them.
+  var title: Text {
+    switch (legacy, name) {
+    case ("shopping", "Shopping"): Text("Shopping")
+    case ("chores", "Chores"): Text("Chores")
+    default: Text(verbatim: name)
     }
   }
 }
@@ -425,7 +452,7 @@ private struct TodayRows: View {
         ChoreRows(page: page, phone: phone)
       }
     } else if let message = phone.shopping.message {
-      Text(message)
+      Text(LocalizedStringKey(message))
     } else {
       ProgressView("Loading")
     }

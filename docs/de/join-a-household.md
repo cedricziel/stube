@@ -58,6 +58,18 @@ Du kannst auch **Später** wählen und die Codes ein andermal erstellen, in den 
 
    ![Start auf einem Handy mit einem Gruß und einer Kachel für jede App, etwa Kontakte, Dateien und Fotos](../images/joining/de/apps-phone.png)
 
+## Sprache wählen
+
+Stube verwendet die Sprache deines Browsers oder Handys, Deutsch oder Englisch. Du kannst sie auch selbst wählen:
+
+1. Öffne im Web die **Einstellungen** und dann **Sprache**.
+
+   ![Die Seite Sprache mit Wie auf diesem Gerät, English, Deutsch (du) und Deutsch (Sie)](../images/joining/de/language.png)
+
+2. Wähle eine Sprache und dann **Speichern**.
+
+Mit **Deutsch (du)** wirst du geduzt, mit **Deutsch (Sie)** gesiezt. Die Wahl gehört zu deinem Konto und gilt deshalb auf allen deinen Geräten. Auch in den Apps gibt es **Sprache**: in Hub unter **Konto**, in Photos in den Einstellungen hinter deinem Profilbild.
+
 ## Die Apps auf dem Handy einrichten
 
 Es gibt zwei Apps: **Stube Hub** für die Apps deines Haushalts und **Stube Photos** für Fotos und ihre Sicherung. Frag die Person, die dich eingeladen hat, wo du sie bekommst.

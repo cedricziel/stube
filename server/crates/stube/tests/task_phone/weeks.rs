@@ -199,7 +199,7 @@ async fn a_week_that_differs_keeps_the_task_and_its_person() {
     let task = shows("05", &ben, true);
 
     // Only the phone knows what comes next.
-    let tick = "Tick it off on your phone.";
+    let tick = "Tick it off in your reminders or calendar app.";
     let refused = complete(&f, &anna, &task);
     assert_eq!(
         (refused.status, &refused.body["title"]),
@@ -208,7 +208,7 @@ async fn a_week_that_differs_keeps_the_task_and_its_person() {
     let args = json!({"id": id, "due_on": "2027-01-05", "take_over": false});
     let told = anna.tool(&f, "complete_chore", &args);
     assert!(told.text.contains(tick), "{}", told.text);
-    let change = "Change its name and date on your phone.";
+    let change = "Change its name and date in your reminders or calendar app.";
     let edit = |title: &str, due: &str, who: &Person| json!({"title": title, "due_on": due, "assignee": who.account, "revision": task["revision"]});
     let at_task = format!("/chores/{id}");
     for body in [

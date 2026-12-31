@@ -12,6 +12,7 @@ export const de: Texts = {
     home: "Start",
     search: "Suchen",
     apps: "Apps",
+    ownFiles: "Eigene Dateien",
   },
   systemApps: {
     search: "Suche",

@@ -222,10 +222,12 @@ final class ModuleBridge {
     required String scheme,
     required String contrast,
     required bool reducedMotion,
+    required double textScale,
   }) => _push('theme', {
     'scheme': scheme,
     'contrast': contrast,
     'reducedMotion': reducedMotion,
+    'textScale': textScale,
   });
 
   /// The route changed outside the module (the back gesture); [path] is

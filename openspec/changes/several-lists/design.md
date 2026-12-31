@@ -227,7 +227,8 @@ have their own words, and they do not speak of Private and Household.
   of an assistant says so too, and comes every time, because a phone would ring for others.
 - Other repeating tasks from a phone are kept and shown as a task to tick off. Only the phone
   can tick them off, because a tick by Stube would end the series: 409 `only-on-phone`. A done
-  one says that it is reopened on the phone.
+  one says that it is reopened there. The texts name "your reminders or calendar app", because
+  such a task can also come from a computer.
 - A name that no list can hold is shown shorter, on one line, or as "(No name)". The phone
   keeps its own until somebody changes it on the web.
 - Names, rename, `MKCALENDAR` and deleting a list are refused as for calendars.
