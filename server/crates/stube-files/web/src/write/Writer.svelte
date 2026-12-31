@@ -953,6 +953,8 @@
     z-index: 1;
     display: flex;
     justify-content: space-around;
+    /* From edge to edge: seven buttons do not fit beside the padding of a small phone. */
+    margin-inline: calc(-1 * var(--space-4));
     border-block-start: 1px solid var(--line);
     background: var(--surface);
   }
@@ -962,6 +964,7 @@
   .bar.over {
     position: absolute;
     inset-block-end: auto;
+    margin-inline: 0;
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
     background: var(--surface-raised);
