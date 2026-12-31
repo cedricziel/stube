@@ -138,6 +138,29 @@ pub(crate) fn open_server(
     String::from_utf8(plain).map_err(|_| SealError::Invalid)
 }
 
+/// Deletes the stored address, the server that answered and the problem, and ends a read
+/// under way. The events stay; the calendar is stopped until an address is entered again.
+///
+/// # Errors
+/// Propagates database failures.
+pub(crate) async fn forget_address(
+    tx: &mut stube_sdk::HouseholdTx,
+    calendar: Uuid,
+) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query(
+        "UPDATE subscriptions
+         SET address=NULL,attempt=NULL,answered_by=NULL,problem=NULL
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(household)
+    .bind(calendar)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
 /// Ends a read under way, after the calendar row is already locked.
 ///
 /// # Errors

@@ -6,6 +6,7 @@ use crate::{
     deleted::{Named, calendar_id},
     fields::invalid,
     manage::{answer, describe, open, replayed, still_theirs},
+    subscriptions,
 };
 use axum::{
     Extension,
@@ -49,6 +50,7 @@ async fn take_over(
         ),
         _ => problem,
     })?;
+    subscriptions::forget_address(&mut store.tx, place.id()).await?;
     let caller = store.caller;
     for row in &mut store.added {
         if row.id == place.id() {

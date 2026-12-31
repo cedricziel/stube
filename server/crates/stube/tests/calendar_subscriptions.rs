@@ -6588,3 +6588,349 @@ async fn delete_and_restore_end_a_read_under_way() {
         f.stop().await;
     }
 }
+
+async fn set_address(f: &Fixture, calendar: Uuid, address: &str) {
+    use stube_sdk::db::sqlx;
+    use stube_sdk::sealer::Sealer as _;
+    let ring = stube_db::master_key::open_key_ring(f.db(), &f.data_dir().join("master.key"))
+        .await
+        .unwrap();
+    let vault = stube_db::sealer::PgSealer::new(ring);
+    let mut context = [0_u8; 32];
+    context[..16].copy_from_slice(f.home.uuid().as_bytes());
+    context[16..].copy_from_slice(calendar.as_bytes());
+    let sealed = vault
+        .seal(
+            "stube/calendar/feed-address/v1",
+            &context,
+            address.as_bytes(),
+        )
+        .unwrap();
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "UPDATE m_calendar.subscriptions
+         SET address=$3,answered_by=NULL,problem=NULL,attempt=NULL,asked_at=now()
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(f.home)
+    .bind(calendar)
+    .bind(sealed)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+async fn run_added(f: &Fixture) {
+    use stube_sdk::db::sqlx;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id,household_id,queue,kind,module,payload,state)
+         VALUES ($1,$2,'default','calendar.added','calendar','{}'::jsonb,'pending')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(f.home)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('core_jobs','default')")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    wait_kind_jobs(f, "calendar.added", 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn taking_over_deletes_the_address() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "editor");
+    set_answered_by(&f, calendar, "files.example.net").await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert!(before.sub.address.is_some());
+    assert!(before.sub.answered_by.is_some());
+    f.leave_home(anna.account).await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+        1,
+    )
+    .await;
+    assert_eq!(
+        snapshot(&f, f.home, &ben, &id, calendar)
+            .await
+            .sub
+            .answered_by,
+        before.sub.answered_by,
+        "the old answer stayed until take-over"
+    );
+    assert_eq!(sub_item(&f, &ben, &id)["can_take_over"], true);
+    let taken = ben.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{calendar}/take-over"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(taken.status, 200, "{}", taken.text);
+    assert_eq!(taken.body["owner"], subject);
+    let after = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(after.events, before.events);
+    assert_eq!(after.sub.address, None);
+    assert_eq!(after.sub.answered_by, None);
+    assert_eq!(after.sub.attempt, None);
+    assert_eq!(after.sub.problem, None);
+    let listed = sub_item(&f, &ben, &id);
+    assert_eq!(listed["subscription"]["state"], "stopped", "{listed}");
+    for hidden in ["server", "answered_by", "problem"] {
+        assert!(
+            listed["subscription"].get(hidden).is_none(),
+            "{hidden}: {listed}"
+        );
+    }
+    assert_eq!(tool_sub_item(&f, &ben, &id), listed["subscription"]);
+    assert_eq!(outbound.requests(), 1);
+    assert_eq!(shown(&f, &ben, &id)[0]["title"], "Sports day");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn calendar_without_owner_keeps_no_address() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "viewer");
+    set_answered_by(&f, calendar, "files.example.net").await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    f.leave_home(anna.account).await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+        1,
+    )
+    .await;
+    assert_eq!(
+        snapshot(&f, f.home, &ben, &id, calendar).await.sub.address,
+        before.sub.address
+    );
+    let jobs = feed_job_count(&f).await;
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 1).await;
+    let after = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(after.events, before.events);
+    assert_eq!(after.sub.address, None);
+    assert_eq!(after.sub.answered_by, None);
+    assert_eq!(after.sub.attempt, None);
+    assert_eq!(after.sub.problem, None);
+    assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(outbound.requests(), 1);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    let listed = sub_item(&f, &ben, &id);
+    assert_eq!(listed["subscription"]["state"], "stopped", "{listed}");
+    for hidden in ["server", "answered_by", "problem"] {
+        assert!(
+            listed["subscription"].get(hidden).is_none(),
+            "{hidden}: {listed}"
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn address_is_gone_after_30_days() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    let (ended_id, ended) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    assert_eq!(anna.step(&f, "DELETE", &ended_id).status, 204);
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    let (kept_id, kept) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 2).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &kept_id, &subject, "viewer");
+    let aged = format!(
+        "UPDATE m_calendar.calendars
+         SET deleted_at=CASE WHEN id='{ended}' THEN now()-interval '31 days' ELSE deleted_at END
+         WHERE id IN ('{ended}','{kept}')"
+    );
+    admin_run(&f, aged).await;
+    f.leave_home(anna.account).await;
+    publish(&f, "membership.removed", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND left_at IS NOT NULL",
+        2,
+    )
+    .await;
+    admin_run(
+        &f,
+        "UPDATE m_calendar.calendars SET left_at=now()-interval '31 days' WHERE left_at IS NOT NULL"
+            .to_owned(),
+    )
+    .await;
+    run_added(&f).await;
+    let pool = f.admin_pool().await;
+    let rows: Vec<(Uuid, Option<Uuid>)> = stube_sdk::db::sqlx::query_as(
+        "SELECT id,account_id FROM m_calendar.calendars WHERE id IN ($1,$2) ORDER BY id",
+    )
+    .bind(ended)
+    .bind(kept)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let left: i64 = stube_sdk::db::sqlx::query_scalar(
+        "SELECT count(*) FROM m_calendar.subscriptions WHERE calendar_id=$1",
+    )
+    .bind(ended)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(rows, vec![(kept, None)]);
+    assert_eq!(left, 0, "the deleted subscription kept its address");
+    let before_hourly = snapshot(&f, f.home, &ben, &kept_id, kept).await;
+    assert!(before_hourly.sub.address.is_some());
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 1).await;
+    let after = snapshot(&f, f.home, &ben, &kept_id, kept).await;
+    assert_eq!(after.sub.address, None);
+    assert_eq!(after.sub.answered_by, None);
+    assert_eq!(after.sub.attempt, None);
+    assert_eq!(after.sub.problem, None);
+    assert_eq!(after.events, before_hourly.events);
+    assert_eq!(
+        sub_item(&f, &ben, &kept_id)["subscription"]["state"],
+        "stopped"
+    );
+    f.stop().await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "both the new address and the hourly deletion are raced by a late read"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn taking_over_ends_a_read_under_way() {
+    for old_fails in [false, true] {
+        let outbound = Outbound::default();
+        let f = feeding(&outbound).await;
+        let anna = Person::new(&f, f.new_member().await).await;
+        let ben = Person::new(&f, f.new_member().await).await;
+        let (id, calendar) =
+            subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+        let subject = format!("stube:core:account:{}", ben.account.uuid());
+        share_calendar(&f, &anna, &id, &subject, "editor");
+        set_answered_by(&f, calendar, "files.example.net").await;
+        let old_hold = if old_fails {
+            outbound.hold_fail(EgressError::UpstreamFailed)
+        } else {
+            outbound.hold_ok(feed(&school(
+                "school-1@example",
+                "Old late",
+                SPORTS,
+                SPORTS_END,
+                "",
+            )))
+        };
+        read_again(&f, calendar).await;
+        old_hold.entered().await;
+        f.leave_home(anna.account).await;
+        publish(&f, "account.deleted", anna.account).await;
+        reaches(
+            &f,
+            "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+            1,
+        )
+        .await;
+        let taken = ben.rest(
+            &f,
+            "POST",
+            &format!("/calendars/{calendar}/take-over"),
+            "",
+            &Value::Null,
+        );
+        assert_eq!(taken.status, 200, "{}", taken.text);
+        set_address(&f, calendar, FEED_URL).await;
+        let before = snapshot(&f, f.home, &ben, &id, calendar).await;
+        old_hold.release();
+        wait_feed_jobs(&f, 2).await;
+        let after = snapshot(&f, f.home, &ben, &id, calendar).await;
+        assert_eq!(
+            after, before,
+            "old_fails={old_fails}: a late read changed the calendar"
+        );
+        assert_eq!(after.events.len(), 1, "old_fails={old_fails}");
+        assert!(
+            after.events[0].4.contains("SUMMARY:Sports day"),
+            "old_fails={old_fails}"
+        );
+        assert_eq!(after.sub.answered_by, None, "old_fails={old_fails}");
+        assert_eq!(after.sub.problem, None, "old_fails={old_fails}");
+        f.stop().await;
+    }
+    for old_fails in [false, true] {
+        let outbound = Outbound::default();
+        let f = feeding(&outbound).await;
+        let anna = Person::new(&f, f.new_member().await).await;
+        let ben = Person::new(&f, f.new_member().await).await;
+        let (id, calendar) =
+            subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+        let subject = format!("stube:core:account:{}", ben.account.uuid());
+        share_calendar(&f, &anna, &id, &subject, "viewer");
+        set_answered_by(&f, calendar, "files.example.net").await;
+        let old_hold = if old_fails {
+            outbound.hold_fail(EgressError::UpstreamFailed)
+        } else {
+            outbound.hold_ok(feed(&school(
+                "school-1@example",
+                "Old late",
+                SPORTS,
+                SPORTS_END,
+                "",
+            )))
+        };
+        read_again(&f, calendar).await;
+        old_hold.entered().await;
+        f.leave_home(anna.account).await;
+        publish(&f, "account.deleted", anna.account).await;
+        reaches(
+            &f,
+            "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+            1,
+        )
+        .await;
+        run_hourly(&f).await;
+        wait_kind_jobs(&f, "calendar.feeds", 1).await;
+        let before = snapshot(&f, f.home, &ben, &id, calendar).await;
+        old_hold.release();
+        wait_feed_jobs(&f, 2).await;
+        let after = snapshot(&f, f.home, &ben, &id, calendar).await;
+        assert_eq!(
+            after, before,
+            "old_fails={old_fails}: a late read changed the hourly-deleted address"
+        );
+        assert_eq!(after.sub.address, None);
+        assert_eq!(after.sub.answered_by, None);
+        assert_eq!(after.sub.attempt, None);
+        assert_eq!(after.sub.problem, None);
+        assert_eq!(after.events.len(), 1);
+        assert!(after.events[0].4.contains("SUMMARY:Sports day"));
+        assert_eq!(outbound.requests(), 2, "old_fails={old_fails}");
+        f.stop().await;
+    }
+}

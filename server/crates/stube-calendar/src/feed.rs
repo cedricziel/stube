@@ -721,6 +721,20 @@ impl JobHandler for Feeds {
 async fn ask_due(ctx: &ModuleCtx, job: &JobCtx, scope: &TxScope) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
     let household = tx.household().uuid();
+    // Lock each calendar row before its subscription row, as every access change does.
+    let ownerless: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT c.id FROM calendars c
+         JOIN subscriptions s ON s.household_id=c.household_id AND s.calendar_id=c.id
+         WHERE c.household_id=$1 AND c.added AND c.account_id IS NULL AND s.address IS NOT NULL
+         ORDER BY c.id FOR UPDATE OF c",
+    )
+    .bind(household)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(database_error)?;
+    for calendar in ownerless {
+        subscriptions::forget_address(&mut tx, calendar).await?;
+    }
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT s.calendar_id
          FROM subscriptions s
