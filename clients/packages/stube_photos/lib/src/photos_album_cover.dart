@@ -85,12 +85,16 @@ class PhotosAlbumCover extends StatelessWidget {
                     fit: BoxFit.cover,
                     width: extent,
                     height: extent,
+                    // An arch shows the grid's thumbnail until its preview is decoded.
+                    gaplessPlayback: arch != null,
                     // Until the first frame the sunken surface alone, so a cover that loads
-                    // never flashes the icon.
-                    frameBuilder: (context, child, frame, synchronous) =>
-                        synchronous || frame != null
-                        ? child
-                        : const SizedBox.expand(),
+                    // never flashes the icon. An arch draws nothing by itself until then.
+                    frameBuilder: arch != null
+                        ? null
+                        : (context, child, frame, synchronous) =>
+                              synchronous || frame != null
+                              ? child
+                              : const SizedBox.expand(),
                     errorBuilder: (context, error, stack) => icon(),
                   ),
           ),

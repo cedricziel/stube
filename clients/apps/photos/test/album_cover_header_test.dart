@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChrome;
 
@@ -56,6 +58,7 @@ void main() {
     bool shared = false,
     bool Function()? audienceFails,
     Brightness brightness = Brightness.light,
+    Future<void>? previewHeld,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -73,6 +76,7 @@ void main() {
       final path = request.url.path;
       if (path.contains('/thumbnail/')) {
         variants.add(path.split('/').last);
+        if (path.endsWith('/preview')) await previewHeld;
         if (coverRefused) {
           return http.Response(
             jsonEncode({
@@ -84,7 +88,8 @@ void main() {
             headers: {'content-type': 'application/problem+json'},
           );
         }
-        return http.Response.bytes(jpegBaseline420, 200);
+        // Its own bytes, as from a server: one list would make the preview the thumbnail.
+        return http.Response.bytes(Uint8List.fromList(jpegBaseline420), 200);
       }
       if (path.endsWith('/assets')) {
         return json({
@@ -259,6 +264,32 @@ void main() {
       lessThan(640 - 80),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the_cover_stays_while_its_larger_picture_is_decoded', (
+    tester,
+  ) async {
+    final preview = Completer<void>();
+    await open(tester, days: july28, previewHeld: preview.future);
+    ImageProvider asked() => tester.widget<Image>(picture).image;
+    bool drawn() => tester
+        .widgetList<RawImage>(
+          find.descendant(of: picture, matching: find.byType(RawImage)),
+        )
+        .any((raw) => raw.image != null);
+    await settleOrFail(tester, done: drawn, what: 'the thumbnail in the arch');
+    final thumbnail = asked();
+
+    preview.complete();
+    // Stop at the first frame that asks for the preview, before it is decoded.
+    await settleOrFail(
+      tester,
+      done: () => asked() != thumbnail,
+      what: 'the preview in the arch',
+    );
+
+    expect(asked(), isNot(thumbnail), reason: 'the preview took its place');
+    expect(drawn(), isTrue, reason: 'the arch does not blank meanwhile');
   });
 
   testWidgets('the_bar_title_fades_in_as_the_cover_shrinks', (tester) async {
