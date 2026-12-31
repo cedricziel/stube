@@ -1160,6 +1160,73 @@ void main() {
       expect(ended.stopReason, isNot('sign-in-refused'));
     });
 
+    test('a_refused_background_chunk_stops_the_third_wake', () async {
+      await AutomaticBackupSwitch(durable, scopeOf(_account)).write(on: true);
+      final native = FakeNativeUploads(
+        Directory('${dir.path}/chunks')..createSync(),
+      );
+      library.assetList = [photo(1)];
+      Future<RunEnded> wake() async =>
+          await assemble(nativeUploads: native).run(origin: RunOrigin.scheduled)
+              as RunEnded;
+      Future<void> refuseChunks() async {
+        for (final chunk in native.chunks.where((c) => c.running)) {
+          await native.finish(chunk, const NativeAuthStale());
+        }
+      }
+
+      await wake();
+      await refuseChunks();
+      await wake();
+      expect((refreshes, native.resubmits), (1, 1));
+      await refuseChunks();
+      final third = await wake();
+
+      expect(third.stopReason, 'sign-in-refused');
+      expect(native.chunks, isEmpty);
+      expect(signedOut, 0);
+      await expectUntouched();
+
+      await wake();
+      expect(native.chunks, hasLength(1), reason: 'the next run tries again');
+    });
+
+    test(
+      'a_background_refresh_that_could_not_happen_resends_nothing',
+      () async {
+        await AutomaticBackupSwitch(durable, scopeOf(_account)).write(on: true);
+        final native = FakeNativeUploads(
+          Directory('${dir.path}/chunks')..createSync(),
+        );
+        library.assetList = [photo(1)];
+        Future<RunEnded> wake() async =>
+            await assemble(nativeUploads: native)
+                    .run(origin: RunOrigin.scheduled)
+                as RunEnded;
+
+        await wake();
+        endpointStatus = 503;
+        await native.finish(native.chunks.single, const NativeAuthStale());
+        for (var i = 0; i < 2; i++) {
+          final ended = await wake();
+
+          expect(ended.stopReason, isNot('sign-in-refused'));
+          expect(native.resubmits, 0, reason: 'only the refused token is left');
+          expect(
+            native.chunks.where((c) => c.running),
+            isEmpty,
+            reason: 'no answer to come, so nothing wakes the app',
+          );
+        }
+        expect(signedOut, 0);
+        await expectUntouched();
+
+        endpointStatus = 200;
+        await wake();
+        expect(native.resubmits, 1);
+      },
+    );
+
     test('the_next_run_tries_again_and_goes_through', () async {
       refused = (r) => r.method == 'PATCH';
       await refusing().run();

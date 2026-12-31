@@ -11,6 +11,7 @@ import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/ledger_upload_state_store.dart';
 import 'package:photos/backup/native_chunk_handoff.dart';
+import 'package:photos/backup/native_resends.dart';
 import 'package:photos/backup/native_uploads.dart';
 import 'package:stube_core/upload.dart';
 
@@ -584,6 +585,96 @@ void main() {
       await limited.finish(chunk, const NativeAccepted(null));
     }
     expect(limited.chunks.where((c) => c.itemKey == video), hasLength(1));
+  });
+
+  group('a chunk the server refused as unauthenticated', () {
+    late NativeResends resends;
+    var forced = 0;
+    late DateTime until;
+
+    // One wake of the app: what it learned of the last one is in [resends].
+    NativeChunkHandoff wake() => NativeChunkHandoff(
+      uploads: uploads,
+      accountKey: 'https://home.example.org|acct',
+      server: Uri.parse('https://home.example.org'),
+      accessToken: () async => tokenNow(),
+      freshToken: () async => (token: 'fresh-${++forced}', until: until),
+      resends: resends,
+      policy: () async => policy,
+    );
+
+    setUp(() {
+      resends = NativeResends(File('${dir.path}/resends.json'));
+      forced = 0;
+      until = DateTime.now().add(const Duration(hours: 1));
+      uploads.clock = DateTime.now;
+    });
+
+    Future<void> refuse() async {
+      for (final chunk in uploads.chunks.where((c) => c.running)) {
+        await uploads.finish(chunk, const NativeAuthStale());
+      }
+    }
+
+    test('a_refused_fresh_chunk_stops_the_handing_over', () async {
+      await wake().call(request());
+      await refuse();
+      await wake().call(request());
+      await refuse();
+
+      final handoff = wake();
+      final answer = await handoff.call(request()) as UploadFailed;
+
+      expect(answer.handoffStop, 'sign-in-refused');
+      expect((forced, uploads.resubmits), (1, 1));
+      expect(uploads.chunks, isEmpty, reason: 'nothing left to wake the app');
+      final other = await handoff.call(request(item: video)) as UploadFailed;
+      expect(other.handoffStop, 'sign-in-refused');
+      expect(uploads.submitted, hasLength(1));
+
+      final next = await wake().call(request()) as UploadFailed;
+      expect((next.handoffStop, uploads.submitted.length), (null, 2));
+    });
+
+    test('one_wake_forces_one_refresh_for_all_its_chunks', () async {
+      await wake().call(request());
+      await wake().call(request(item: video));
+      await refuse();
+
+      final handoff = wake();
+      await handoff.call(request());
+      await handoff.call(request(item: video));
+
+      expect((forced, uploads.resubmits), (1, 2));
+      expect(uploads.authorizations.skip(2), everyElement('Bearer fresh-1'));
+    });
+
+    test('a_fresh_token_that_expired_in_the_queue_is_not_a_refusal', () async {
+      until = DateTime.now().subtract(const Duration(seconds: 1));
+      await wake().call(request());
+      await refuse();
+      await wake().call(request());
+      await refuse();
+
+      final answer = await wake().call(request()) as UploadFailed;
+
+      expect((answer.handoffStop, uploads.resubmits), (null, 2));
+    });
+
+    test('refused_sends_do_not_stall_an_upload', () async {
+      until = DateTime.now().subtract(const Duration(seconds: 1));
+      await wake().call(request());
+      for (var i = 0; i < maxChunkAttempts + 2; i++) {
+        await refuse();
+        await wake().call(request());
+      }
+      await uploads.finish(uploads.chunks.single, const NativeNetwork(-1005));
+
+      final kind = await wake().call(request());
+
+      expect(kind.kind, UploadFailureKind.handedOver);
+      expect(uploads.chunks.single.running, isTrue);
+    });
   });
 
   group('a run in motion', () {
