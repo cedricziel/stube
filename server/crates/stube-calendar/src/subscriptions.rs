@@ -19,7 +19,7 @@ use axum::{
     response::Response,
     routing::{post, put},
 };
-use http::Method;
+use http::{HeaderValue, Method, header::RETRY_AFTER};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use stube_sdk::{
     CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, PrincipalKind, Problem,
@@ -45,6 +45,7 @@ pub(crate) const SERVER_PURPOSE: &str = "stube/calendar/feed-server/v1";
 const PATH: &str = "/subscriptions";
 const ADDRESS_PATH: &str = "/calendars/{id}/address";
 const ADDRESS_DETAIL: &str = "Give the HTTPS address of a public calendar. It must not need a user name or password, and it must not be in the home network.";
+const REQUESTS_PER_HOUR: i64 = 10;
 const BODY_DETAIL: &str = "Send a JSON object with an address, a name and an optional colour.";
 const NEW_ADDRESS_BODY_DETAIL: &str = "Send a JSON object with an address.";
 
@@ -510,6 +511,7 @@ async fn create(
 ) -> Result<CalendarInfo, Problem> {
     let address = readable_address(ctx, &draft.address)?;
     let new = manage::check_new(store, &draft.name, draft.colour.as_deref()).await?;
+    charge_request(store).await?;
     let row = manage::create_row(ctx, principal, store, new).await?;
     let household = store.tx.household().uuid();
     let sealed = seal_address(ctx, household, row.id, &address)?;
@@ -564,6 +566,70 @@ async fn add(
     };
     store.commit().await?;
     respond(stored)
+}
+
+/// Counts one request that makes Stube read a feed, for the person in this household.
+/// Called after access and input are checked and before the caller changes or queues
+/// anything. The transaction already holds the household lock.
+///
+/// # Errors
+/// [`Problem::core`] `rate-limited` with `Retry-After` when the person made 10 requests in
+/// the last 60 minutes.
+pub(crate) async fn charge_request(store: &mut Store) -> Result<(), Problem> {
+    let household = store.tx.household().uuid();
+    let private = store
+        .own
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    sqlx::query(
+        "DELETE FROM subscription_requests
+         WHERE household_id=$1 AND private_id=$2
+           AND asked_at <= clock_timestamp() - interval '60 minutes'",
+    )
+    .bind(household)
+    .bind(private)
+    .execute(store.tx.conn())
+    .await
+    .map_err(database_error)?;
+    let (count, oldest): (i64, Option<OffsetDateTime>) = sqlx::query_as(
+        "SELECT count(*)::bigint,min(asked_at) FROM subscription_requests
+         WHERE household_id=$1 AND private_id=$2",
+    )
+    .bind(household)
+    .bind(private)
+    .fetch_one(store.tx.conn())
+    .await
+    .map_err(database_error)?;
+    if count >= REQUESTS_PER_HOUR {
+        let oldest = oldest.ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+        let wait: i64 = sqlx::query_scalar(
+            "SELECT ceil(extract(epoch from ($1::timestamptz + interval '60 minutes'
+                                            - clock_timestamp())))::bigint",
+        )
+        .bind(oldest)
+        .fetch_one(store.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let seconds = wait.max(1);
+        let retry = HeaderValue::from_str(&seconds.to_string())
+            .map_err(|error| Problem::internal(&error))?;
+        return Err(Problem::core(CoreProblem::RateLimited)
+            .with_detail(format!(
+                "Stube already asked for {REQUESTS_PER_HOUR} calendar reads for this person in the last hour. Try again in {seconds} seconds."
+            ))
+            .with_header(RETRY_AFTER, retry)
+            .not_replayable());
+    }
+    sqlx::query(
+        "INSERT INTO subscription_requests(household_id,id,private_id,asked_at)
+         VALUES ($1,$2,$3,clock_timestamp())",
+    )
+    .bind(household)
+    .bind(Uuid::now_v7())
+    .bind(private)
+    .execute(store.tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(())
 }
 
 /// Replaces the address after the calendar row is locked, and asks for a read.
@@ -626,6 +692,7 @@ async fn set_address(
         }
         let draft: AddressDraft = read_body(&body, NEW_ADDRESS_BODY_DETAIL)?;
         let address = readable_address(&ctx, &draft.address)?;
+        charge_request(&mut store).await?;
         let response = answer(
             200,
             &change_address(&ctx, &mut store, place, &address).await?,

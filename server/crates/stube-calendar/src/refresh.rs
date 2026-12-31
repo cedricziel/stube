@@ -6,6 +6,7 @@ use crate::{
     database_error, feed,
     fields::invalid,
     manage::{answer, describe, open, replayed, still_theirs},
+    subscriptions,
 };
 use axum::{
     Extension,
@@ -49,6 +50,7 @@ async fn refresh(
     .await
     .map_err(database_error)?;
     if let Some((Some(_), false)) = row {
+        subscriptions::charge_request(store).await?;
         feed::ask(ctx, &mut store.tx, place.id()).await?;
     }
     describe(ctx, store, place).await

@@ -83,6 +83,9 @@ async fn restore(
     calendar: Named<'_>,
 ) -> Result<CalendarInfo, Problem> {
     let place = calendar.find(store)?;
+    if place.is_subscribed() {
+        subscriptions::charge_request(store).await?;
+    }
     ADDED
         .restore(ctx, &mut store.tx, principal, place.id())
         .await?;

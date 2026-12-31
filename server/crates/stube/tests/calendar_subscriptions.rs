@@ -2983,11 +2983,14 @@ async fn reads_are_spread_over_the_hour() {
     let outbound = Outbound::default();
     let f = feeding(&outbound).await;
     let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carol = Person::new(&f, f.new_member().await).await;
     let blockers = block_feed_queue(&f, &anna, &outbound).await;
+    let people = [&anna, &ben, &carol];
 
     let mut calendars = Vec::new();
-    for _ in 0..12 {
-        let (_, calendar) = start_subscription_job(&f, &anna);
+    for n in 0..12 {
+        let (_, calendar) = start_subscription_job(&f, people[n % people.len()]);
         calendars.push(calendar);
     }
     run_hourly(&f).await;
@@ -7866,6 +7869,7 @@ async fn only_the_owner_sets_an_address() {
     let before = snapshot(&f, f.home, &anna, &id, calendar).await;
     let jobs = feed_job_count(&f).await;
     let requests = outbound.requests();
+    let counted = count(&f, "SELECT count(*) FROM m_calendar.subscription_requests").await;
     let secret = "https://secret.example/private-path";
     let malformed = r#"{"address":"https://secret.example/private-path"#.to_owned();
     let tokens = [
@@ -7890,7 +7894,7 @@ async fn only_the_owner_sets_an_address() {
     assert_eq!(feed_job_count(&f).await, jobs);
     assert_eq!(
         count(&f, "SELECT count(*) FROM m_calendar.subscription_requests").await,
-        0
+        counted
     );
     f.stop().await;
 }
@@ -8286,4 +8290,279 @@ async fn asked_at(f: &Fixture, calendar: Uuid) -> OffsetDateTime {
     .unwrap();
     pool.close().await;
     time
+}
+
+const RATE_LIMITED: &str = "urn:stube:problem:rate-limited";
+
+async fn private_calendar(
+    f: &Fixture,
+    household: stube_sdk::HouseholdId,
+    account: AccountId,
+) -> Uuid {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    let id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM m_calendar.calendars
+         WHERE household_id=$1 AND account_id=$2 AND NOT added",
+    )
+    .bind(household)
+    .bind(account)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    id
+}
+
+async fn request_count(f: &Fixture, household: stube_sdk::HouseholdId, account: AccountId) -> i64 {
+    use stube_sdk::db::sqlx;
+    let private = private_calendar(f, household, account).await;
+    let pool = f.admin_pool().await;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM m_calendar.subscription_requests
+         WHERE household_id=$1 AND private_id=$2",
+    )
+    .bind(household)
+    .bind(private)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    count
+}
+
+async fn oldest_wait(f: &Fixture, household: stube_sdk::HouseholdId, account: AccountId) -> i64 {
+    use stube_sdk::db::sqlx;
+    let private = private_calendar(f, household, account).await;
+    let pool = f.admin_pool().await;
+    let wait: Option<i64> = sqlx::query_scalar(
+        "SELECT ceil(extract(epoch from (min(asked_at) + interval '60 minutes'
+                                          - clock_timestamp())))::bigint
+         FROM m_calendar.subscription_requests
+         WHERE household_id=$1 AND private_id=$2",
+    )
+    .bind(household)
+    .bind(private)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    wait.unwrap_or(0)
+}
+
+fn rest_limited(reply: &Reply, label: &str) -> i64 {
+    assert_eq!(
+        (reply.status, reply.problem()),
+        (429, RATE_LIMITED),
+        "{label}: {}",
+        reply.text
+    );
+    assert!(
+        reply.headers.contains_key("retry-after"),
+        "no Retry-After for {label}: {}",
+        reply.text
+    );
+    let seconds: i64 = reply.headers["retry-after"].parse().unwrap();
+    assert!((1..=3600).contains(&seconds), "{label}: {seconds}");
+    assert!(
+        reply.body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&format!("Try again in {seconds} seconds")),
+        "{label}: {}",
+        reply.text
+    );
+    seconds
+}
+
+fn tool_limited(reply: &Reply, label: &str) -> i64 {
+    check_tool(reply, 429, RATE_LIMITED, label);
+    let detail = reply.tool_problem()["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("Try again in "),
+        "{label}: no wait in {detail}"
+    );
+    let seconds: i64 = detail
+        .split("Try again in ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|number| number.parse().ok())
+        .unwrap();
+    assert!((1..=3600).contains(&seconds), "{label}: {seconds}");
+    seconds
+}
+
+fn wait_near(wait: i64, expected: i64, label: &str) {
+    assert!(
+        (wait - expected).abs() <= 3,
+        "{label}: wait {wait}, expected about {expected}"
+    );
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the four requests over several calendars and both surfaces are one table"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eleventh_request_changes_and_queues_nothing() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+
+    let (id_a, cal_a) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let changed = put_address(&f, &anna, cal_a, "https://a2.example/feed.ics");
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    wait_feed_jobs(&f, 2).await;
+    age_attempt(&f, cal_a).await;
+    let refreshed = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_a}/refresh"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(refreshed.status, 202, "{}", refreshed.text);
+    wait_feed_jobs(&f, 3).await;
+
+    let (_id_b, cal_b) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 4).await;
+    assert_eq!(
+        put_address(&f, &anna, cal_b, "https://b2.example/feed.ics").status,
+        200
+    );
+    wait_feed_jobs(&f, 5).await;
+    age_attempt(&f, cal_b).await;
+    let refreshed = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_b}/refresh"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(refreshed.status, 202, "{}", refreshed.text);
+    wait_feed_jobs(&f, 6).await;
+
+    let (id_c, cal_c) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 7).await;
+    assert_eq!(
+        put_address(&f, &anna, cal_c, "https://c2.example/feed.ics").status,
+        200
+    );
+    wait_feed_jobs(&f, 8).await;
+    age_attempt(&f, cal_c).await;
+    let refreshed = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_c}/refresh"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(refreshed.status, 202, "{}", refreshed.text);
+    wait_feed_jobs(&f, 9).await;
+    assert_eq!(anna.step(&f, "DELETE", &id_c).status, 204);
+    let restored = anna.step(&f, "POST", &id_c);
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    wait_feed_jobs(&f, 10).await;
+    assert_eq!(anna.step(&f, "DELETE", &id_c).status, 204);
+
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    let before_a = snapshot(&f, f.home, &anna, &id_a, cal_a).await;
+    let before_added = count(&f, ADDED).await;
+    let jobs = feed_job_count(&f).await;
+    assert_eq!(jobs, 10);
+    let requests = outbound.requests();
+    assert_eq!(requests, 10);
+
+    let extra = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://extra.example/feed.ics", "name": "Extra"}),
+        &keyed().0,
+    );
+    let wait = rest_limited(&extra, "subscribe");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "subscribe",
+    );
+
+    let changed = put_address_with(
+        &f,
+        &token,
+        cal_a,
+        "https://changed.example/feed.ics",
+        &keyed().0,
+    );
+    let wait = rest_limited(&changed, "new address");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "new address",
+    );
+
+    let restored = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_c}/restore"),
+        "",
+        &Value::Null,
+    );
+    let wait = rest_limited(&restored, "restore rest");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "restore rest",
+    );
+    let restored = anna.tool(&f, "restore_calendar", &json!({"calendar": id_c}));
+    let wait = tool_limited(&restored, "restore tool");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "restore tool",
+    );
+
+    age_attempt(&f, cal_a).await;
+    let refreshed = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_a}/refresh"),
+        "",
+        &Value::Null,
+    );
+    let wait = rest_limited(&refreshed, "refresh rest");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "refresh rest",
+    );
+    let refreshed = anna.tool(&f, "refresh_calendar", &json!({"calendar": id_a}));
+    let wait = tool_limited(&refreshed, "refresh tool");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "refresh tool",
+    );
+
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    assert_eq!(count(&f, ADDED).await, before_added);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    assert_eq!(outbound.requests(), requests);
+    let after_a = snapshot(&f, f.home, &anna, &id_a, cal_a).await;
+    assert_eq!(after_a.sub.address, before_a.sub.address);
+    assert_eq!(after_a.sub.refreshed_at, before_a.sub.refreshed_at);
+    assert_eq!(after_a.sub.attempt, before_a.sub.attempt);
+    let deleted = anna.rest(&f, "GET", "/calendars?deleted=true", "", &Value::Null);
+    assert!(
+        deleted.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == id_c),
+        "{}",
+        deleted.text
+    );
+    assert!(!anna.listed(&f).iter().any(|item| item["id"] == id_c));
+    f.stop().await;
 }
