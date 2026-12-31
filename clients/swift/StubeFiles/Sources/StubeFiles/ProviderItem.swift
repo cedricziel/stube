@@ -22,8 +22,10 @@
         var capabilities: NSFileProviderItemCapabilities {
             var allowed: NSFileProviderItemCapabilities = .allowsReading
             if item.isTrashed {
-                // The server lists nothing in a folder there, and takes no change but out of it.
-                return item.canEdit ? [.allowsReading, .allowsReparenting, .allowsDeleting] : allowed
+                // The server lists nothing in a folder there, and takes no change but out of it. The
+                // system offers to recover only what may be trashed.
+                return item.canEdit
+                    ? [.allowsReading, .allowsReparenting, .allowsTrashing, .allowsDeleting] : allowed
             }
             if item.kind == .folder { allowed.insert(.allowsContentEnumerating) }
             if item.canEdit {
