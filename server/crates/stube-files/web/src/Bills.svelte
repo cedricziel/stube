@@ -4,17 +4,17 @@
   import { Button, Dialog, TextField } from "@stube/ui";
   import { saveBlob } from "./save.ts";
   import ImportBill from "./ImportBill.svelte";
+  import { billsTexts } from "./texts/bills.ts";
   import { canExportCopy, findBills, exportBill, type Match } from "./bills.ts";
 
   let { ctx, onclose }: { ctx: ModuleContext; onclose: () => void } = $props();
+  const t = billsTexts();
   let open = $state(true);
   let key = $state<File>();
   let importing = $state(false);
   let creating = $state(false);
   let notice = $state("");
-  const exportLabel = $derived(
-    ctx.objects.save ? "Save encrypted original" : "Export original",
-  );
+  const exportLabel = $derived(ctx.objects.save ? t.save : t.download);
   let saved = $state("");
   let phrase = $state("");
   let result = $state.raw<Awaited<ReturnType<typeof findBills>>>();
@@ -42,9 +42,9 @@
       const secret = await generateIdentity();
       signal.throwIfAborted();
       saveBlob(new Blob([secret + "\n"]), "stube-bills.key");
-      notice = "Choose the downloaded key to use it.";
+      notice = t.keyMade;
     } catch {
-      error = "Could not create a bill key on this device.";
+      error = t.keyFailed;
     } finally {
       busy = false;
     }
@@ -62,7 +62,7 @@
       notice = "";
       if (match && ctx.objects.save && !decrypted) {
         const { saved } = await ctx.objects.save(match.original.id);
-        notice = saved ? "Encrypted original saved." : "Save cancelled.";
+        notice = saved ? t.saved : t.notSaved;
       } else if (match) {
         const image = await exportBill(ctx, key, match, signal);
         signal.throwIfAborted();
@@ -74,8 +74,8 @@
           } catch (reason) {
             notice =
               reason instanceof DOMException && reason.name === "AbortError"
-                ? "Export cancelled."
-                : "Could not open the system share sheet. Try again.";
+                ? t.notShared
+                : t.shareFailed;
           }
         } else saveBlob(image, image.name);
       } else {
@@ -84,19 +84,18 @@
       }
     } catch {
       result = undefined;
-      error = "Could not read the bill. Check your key and Home access.";
+      error = t.unread;
     } finally {
       busy = false;
     }
   }
 </script>
 
-<Dialog bind:open title="Private bills" {onclose}>
+<Dialog bind:open title={t.title} {onclose}>
   <div class="bills">
-    Keep bill text on this device. Only choose a dedicated age key if you trust
-    this Stube installation.
+    {t.about}
     <label>
-      Bill key
+      {t.key}
       <input
         type="file"
         disabled={busy || importing}
@@ -120,10 +119,9 @@
     {:else}
       {#if !ctx.objects.save && !key}
         {#if creating}
-          Only download to a private, unsynced location. Anyone with this key
-          and your files can read your bills. Back it up separately.
+          {t.keyAbout}
           <Button onclick={() => void createKey()} disabled={busy}>
-            Download new private key
+            {t.downloadKey}
           </Button>
         {:else}
           <Button
@@ -133,12 +131,12 @@
               creating = true;
             }}
           >
-            Create a bill key
+            {t.makeKey}
           </Button>
         {/if}
       {/if}
       {#if notice}<div role="status">{notice}</div>{/if}
-      {#if saved}<div role="status">Saved in Home/{saved}</div>{/if}
+      {#if saved}<div role="status">{t.savedIn(saved)}</div>{/if}
       <Button
         disabled={!key || busy}
         onclick={() => {
@@ -147,10 +145,10 @@
           importing = true;
         }}
       >
-        Import scan
+        {t.importScan}
       </Button>
       <TextField
-        label="Printed phrase"
+        label={t.phrase}
         bind:value={phrase}
         autocomplete="off"
         spellcheck={false}
@@ -163,35 +161,33 @@
         loading={busy}
         onclick={() => void run()}
       >
-        Find on this device
+        {t.find}
       </Button>
       {#if error}<div role="alert">{error}</div>{/if}
       {#if result}
         <div role="status">
-          {#if result.incomplete}Search incomplete. Some bills could not be
-            read.{/if}
-          {#if !result.matches.length}No matches in readable bills.{/if}
+          {#if result.incomplete}{t.incomplete}{/if}
+          {#if !result.matches.length}{t.none}{/if}
         </div>
         {#each result.matches as match (match.folder)}
           <div>{match.supplier} · {match.folder.slice(0, 13)}…</div>
           <Button
             disabled={busy}
-            aria-label="{exportLabel} for {match.supplier}"
+            aria-label={t.of(exportLabel, match.supplier)}
             onclick={() => void run(match)}
           >
             {exportLabel}
           </Button>
           {#if ctx.objects.save && canExportCopy(match)}
             <div>
-              The decrypted photo may include your location. Choose a private
-              destination in the share sheet.
+              {t.shareAbout}
             </div>
             <Button
               disabled={busy}
-              aria-label="Export decrypted original for {match.supplier}"
+              aria-label={t.of(t.share, match.supplier)}
               onclick={() => void run(match, true)}
             >
-              Export decrypted original
+              {t.share}
             </Button>
           {/if}
         {/each}
@@ -204,7 +200,7 @@
         open = false;
       }}
     >
-      Close
+      {t.close}
     </Button>
   {/snippet}
 </Dialog>
@@ -213,6 +209,7 @@
   .bills,
   label {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
     overflow-wrap: anywhere;
   }

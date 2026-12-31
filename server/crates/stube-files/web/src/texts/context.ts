@@ -1,4 +1,5 @@
 import { getContext, setContext } from "svelte";
+import type { BillsTexts } from "./bills-en.ts";
 import type { DialogTexts } from "./dialogs-en.ts";
 import type { EditorTexts } from "./editor-en.ts";
 import type { FilesTexts } from "./files-en.ts";
@@ -9,6 +10,7 @@ import type { NoteTexts } from "./note-en.ts";
 import type { NotesTexts } from "./notes-en.ts";
 import type { PaperTexts } from "./paper-en.ts";
 import type { PaperworkTexts } from "./paperwork-en.ts";
+import type { RequestsTexts } from "./requests-en.ts";
 import type { TrashTexts } from "./trash-en.ts";
 import type { VersionsTexts } from "./versions-en.ts";
 import type { ViewerTexts } from "./viewer-en.ts";
@@ -18,6 +20,7 @@ export interface WindowTexts {
   readonly note: NoteTexts;
   readonly notes: NotesTexts;
   readonly versions: VersionsTexts;
+  readonly bills: BillsTexts;
   readonly dialogs: DialogTexts;
   readonly editor: EditorTexts;
   readonly files: FilesTexts;
@@ -26,6 +29,7 @@ export interface WindowTexts {
   readonly letters: LettersTexts;
   readonly paper: PaperTexts;
   readonly paperwork: PaperworkTexts;
+  readonly requests: RequestsTexts;
   readonly trash: TrashTexts;
   readonly viewer: ViewerTexts;
 }

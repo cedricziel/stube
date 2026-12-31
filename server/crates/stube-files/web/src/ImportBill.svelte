@@ -3,6 +3,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
   import { fileBill } from "./file-bill.ts";
+  import { billsTexts } from "./texts/bills.ts";
   let {
     ctx,
     signal,
@@ -14,6 +15,7 @@
     identityFile: File;
     finish: (name: string) => void;
   } = $props();
+  const t = billsTexts().scan;
   let photo = $state<File>();
   let text = $state("");
   let supplier = $state("");
@@ -33,15 +35,14 @@
   onDestroy(stop);
   function failed() {
     stop();
-    error =
-      "No text recognized. Try a clearer image or enter the words yourself.";
+    error = t.nothing;
   }
   function recognize() {
     if (!photo || reading || busy) return;
     error = "";
     reviewing = false;
     if (photo.size > 20 * 1024 * 1024) {
-      error = "Choose a photo up to 20 MiB.";
+      error = t.tooLarge;
       return;
     }
     reading = true;
@@ -84,9 +85,7 @@
       );
       if (!signal.aborted) finish(saved);
     } catch {
-      error = folder
-        ? `Check Home/${folder} for an incomplete upload. Saving again creates a new folder.`
-        : "Check the image, key and access to a private Home.";
+      error = folder ? t.part(folder) : t.failed;
     } finally {
       busy = false;
     }
@@ -94,7 +93,7 @@
 </script>
 
 <label>
-  Bill photo
+  {t.photo}
   <input
     type="file"
     accept="image/jpeg,image/png"
@@ -107,16 +106,16 @@
     }}
   />
 </label>
-Use a JPEG or PNG up to 20 MiB. Read English text locally or enter it below.
+{t.about}
 {#if reading}
-  <Button onclick={stop}>Cancel recognition</Button>
+  <Button onclick={stop}>{t.stop}</Button>
 {:else if !text}
   <Button disabled={!photo || busy} onclick={recognize}>
-    Recognize on this device
+    {t.recognize}
   </Button>
 {/if}
 <TextField
-  label="Recognized text"
+  label={t.text}
   rows={5}
   autocomplete="off"
   spellcheck={false}
@@ -129,20 +128,20 @@ Use a JPEG or PNG up to 20 MiB. Read English text locally or enter it below.
 />
 {#if reviewing}
   <TextField
-    label="Supplier"
+    label={t.supplier}
     bind:value={supplier}
     autocomplete="off"
     spellcheck={false}
     disabled={busy}
   />
-  Only the encrypted photo and text go to Home. Keep a backup of your key.
+  {t.encrypted}
   <Button
     variant="primary"
     loading={busy}
     disabled={!supplier.trim()}
     onclick={() => void save()}
   >
-    Confirm and save encrypted bill
+    {t.save}
   </Button>
 {:else}
   <Button
@@ -152,7 +151,7 @@ Use a JPEG or PNG up to 20 MiB. Read English text locally or enter it below.
       reviewing = true;
     }}
   >
-    Review on this device
+    {t.review}
   </Button>
 {/if}
 {#if error}<div role="alert">{error}</div>{/if}
@@ -163,12 +162,13 @@ Use a JPEG or PNG up to 20 MiB. Read English text locally or enter it below.
     finish("");
   }}
 >
-  Back
+  {t.back}
 </Button>
 
 <style>
   label {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
   input {
