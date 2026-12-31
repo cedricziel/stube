@@ -22,6 +22,9 @@ class MainActivity : FlutterActivity() {
         // the account's import once its upload has stopped, and only then can the app open it.
         BackupWorker.yieldShares()
         ShareNotice.listen(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        StuckNotice.listen(applicationContext, flutterEngine.dartExecutor.binaryMessenger) {
+            askForStuckNotice(it)
+        }
         flutterEngine.plugins.add(MediaStoreBridgePlugin())
         flutterEngine.plugins.add(PhotoSavePlugin())
         flutterEngine.plugins.add(StagingSpacePlugin())
@@ -130,6 +133,34 @@ class MainActivity : FlutterActivity() {
         }
 
         private const val ANSWER_MILLIS = 5_000L
+        private const val STUCK_REQUEST = 4102
+    }
+
+    // Waits for the person's answer to the prompt, so that the switch can say it.
+    private var stuckAnswer: MethodChannel.Result? = null
+
+    private fun askForStuckNotice(result: MethodChannel.Result) {
+        val permission = Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(StuckNotice.allowed(this))
+            return
+        }
+        stuckAnswer?.success(false)
+        stuckAnswer = result
+        requestPermissions(arrayOf(permission), STUCK_REQUEST)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != STUCK_REQUEST) return
+        stuckAnswer?.success(StuckNotice.allowed(this))
+        stuckAnswer = null
     }
 
     // The run goes on without the answer; Android then shows its notification only in the

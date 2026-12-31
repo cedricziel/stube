@@ -4,6 +4,13 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'account_scope.dart';
+import 'automatic_backup.dart';
+import 'backup_enrollment.dart';
+import 'backup_registration.dart';
+import 'backup_status_reader.dart';
+import 'covered_library.dart';
+import 'library_scan.dart';
+import 'library_source.dart';
 import 'overdue_backup.dart';
 
 /// How long items wait with nothing saved before the phone says so (mobile-apps A42).
@@ -108,8 +115,73 @@ final class StuckReading {
   /// Whether a photo or video waits to be sent.
   final bool waiting;
 
-  /// Whether the last try stopped only for the phone itself.
+  /// Whether the last try stopped only for the phone itself ([waitsForPhoneReasons]).
   final bool phoneWait;
+}
+
+/// Reads the account's [StuckReading] from its files in [durable] and, where the ledger holds
+/// nothing unsent, from the phone's library in [source]. It asks the server nothing and writes
+/// nothing. Null when it cannot be told.
+Future<StuckReading?> readStuck({
+  required Directory durable,
+  required AccountScope scope,
+  required OpenBackupLedger openLedger,
+  LibrarySource? source,
+  bool Function()? cancelled,
+}) async {
+  try {
+    final since = await AutomaticBackupSwitch(durable, scope).onSince();
+    if (since == null) return StuckReading.nothing;
+    final setup = await readBackupSetup(durable, scope);
+    if (setup == null || setup.off) return StuckReading.nothing;
+    final enrollment = await resolveBackupEnrollment(
+      durable: durable,
+      scope: scope,
+      openLedger: openLedger,
+    );
+    if (enrollment is BackupNotEnrolled) return StuckReading.nothing;
+    if (enrollment is! BackupEnrolled) return null;
+    final BackupEnrolled(:ledger, :deviceId) = enrollment;
+    try {
+      final includeVideos = setup.policy.includeVideos;
+      final status = await ledger.readStatus(
+        deviceId,
+        listLimit: 0,
+        includeVideos: includeVideos,
+      );
+      var waiting = status.queued > 0;
+      if (!waiting && source != null) {
+        final access = await source.access();
+        if (access != LibraryAccess.full && access != LibraryAccess.limited) {
+          return null;
+        }
+        final unseen = await countNotRecorded(
+          coveredLibrary(
+            source,
+            since: setup.since,
+            albums: setup.albums,
+            sharedAlbums: setup.coveredShared,
+          ),
+          ledger,
+          deviceId,
+          includeVideos: includeVideos,
+          cancelled: cancelled,
+        );
+        if (unseen == null) return null;
+        waiting = unseen > 0;
+      }
+      final (success: _, :stopReason) = await ledger.lastOutcome(since: since);
+      return StuckReading(
+        saved: status.done,
+        waiting: waiting,
+        phoneWait: waitsForPhoneReasons.contains(stopReason),
+      );
+    } finally {
+      await ledger.close();
+    }
+  } on Object {
+    return null;
+  }
 }
 
 /// The account's notice. Its file in [durable], `stuck-notice.json`, is the switch: without it the
