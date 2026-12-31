@@ -161,6 +161,8 @@ export const frame = {
     other: (why: string) => why,
     started: "Your browser is downloading this file.",
     saved: "ZIP saved.",
+    /** A file on a mounted folder, whose content a link cannot read. */
+    notFromLink: "Can't be downloaded from this link",
   },
   /** Who else sees an item. The numbers say how far: 1 household members, 2 guests too. */
   sharing: {

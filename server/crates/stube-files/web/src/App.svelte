@@ -58,6 +58,7 @@
     sortNodes,
   } from "./format.ts";
   import { filesTexts } from "./texts/files.ts";
+  import { windowTexts } from "./texts/context.ts";
   import { frameTexts } from "./texts/frame.ts";
   import Items from "./Items.svelte";
   import {
@@ -116,6 +117,7 @@
   // A window's context never changes while it is mounted.
   const t = filesTexts();
   const w = frameTexts();
+  const uploadTexts = windowTexts()?.note.upload;
   const formats = untrack(
     () => new Formats(ctx.session.locale, ctx.session.timeZone),
   );
@@ -151,6 +153,7 @@
   untrack(() => {
     uploads.attach({
       api: ctx.api,
+      ...(uploadTexts ? { texts: uploadTexts } : {}),
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },

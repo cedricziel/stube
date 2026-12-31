@@ -146,7 +146,8 @@ export const frame: FrameTexts = {
     to: (name) => `Link zu „${name}“`,
   },
   download: {
-    folder: "Ordner herunterladen",
+    // Short: it stands beside the name of the folder, also on a small phone.
+    folder: "Herunterladen",
     failed: (name) => `„${name}“ konnte nicht heruntergeladen werden.`,
     signedOut:
       "Du bist abgemeldet. Melde dich wieder an, um den Ordner herunterzuladen.",
@@ -155,6 +156,7 @@ export const frame: FrameTexts = {
     other: (why) => `Der Server meldet: „${why}“`,
     started: "Dein Browser lädt diese Datei herunter.",
     saved: "ZIP gespeichert.",
+    notFromLink: "Lässt sich über diesen Link nicht herunterladen",
   },
   sharing: {
     loading: "Wird geladen: wer Zugriff hat",
