@@ -5610,6 +5610,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-egress"
+version = "0.1.0"
+dependencies = [
+ "if-addrs",
+ "ipnet",
+ "stube-sdk",
+ "thiserror 2.0.27",
+ "url",
+]
+
+[[package]]
 name = "stube-files"
 version = "0.1.0"
 dependencies = [
