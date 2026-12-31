@@ -179,7 +179,7 @@
     <img
       class="thumbnail"
       src={thumbnail}
-      alt={assetLabel(asset, locale)}
+      alt={assetLabel(asset, locale, texts)}
       loading="lazy"
       onload={() => {
         arrived = thumbnail;

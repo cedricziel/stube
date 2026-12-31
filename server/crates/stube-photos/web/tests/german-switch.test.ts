@@ -18,6 +18,13 @@ describe("Photos for a German account", () => {
     expect(ctx.calls.window).toContainEqual(["setTitle", "Fotos"]);
   });
 
+  it("names_the_picture_of_a_tile_in_german", async () => {
+    open("/", { session: { kind: "user", role: "member", locale: "de" } });
+
+    const tile = await screen.findByRole("option", { name: /^Foto vom/ });
+    expect(within(tile).getByRole("img").getAttribute("alt")).toMatch(/^Foto vom/);
+  });
+
   it("asks_a_formal_account_with_sie", async () => {
     open("/", { session: { kind: "user", role: "member", locale: "de-x-formal" }, timeline: () => new Response("no", { status: 502 }) });
 
