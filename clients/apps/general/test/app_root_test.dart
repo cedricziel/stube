@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/files_place.dart' show filesPlaceChannel;
 import 'package:general/general_storage.dart';
 import 'package:general/main.dart';
 import 'package:jose_plus/jose.dart';
@@ -290,6 +291,41 @@ void main() {
     expect(find.text('Sign in again to continue.'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
     expect(phone.files(), before, reason: 'the record and folder are kept');
+  });
+
+  testWidgets('only_a_sign_out_takes_stube_out_of_the_files_app', (
+    tester,
+  ) async {
+    runner(() => true, targetPlatform: TargetPlatform.iOS);
+    final calls = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(filesPlaceChannel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(filesPlaceChannel, null),
+    );
+    await real(tester, phone.seed);
+    phone.secrets.failReads = true;
+    await launch(
+      tester,
+      waitFor: find.textContaining("can't be used right now"),
+      what: 'the unavailable-account page',
+    );
+    expect(calls, isEmpty);
+
+    phone.secrets
+      ..failReads = false
+      ..values.clear();
+    await tester.tap(find.text('Try again'));
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Sign in to home.example.org').evaluate().isNotEmpty,
+      what: 'the sign-in page',
+    );
+    expect(calls, ['turnOff']);
   });
 
   testWidgets('a_signed_out_account_without_its_server_sees_no_welcome', (

@@ -12,6 +12,7 @@ import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'copy_address_button.dart';
+import 'files_place.dart' show endFilesPlace;
 import 'guest_page.dart';
 import 'incoming_links.dart';
 import 'modules/module_shell.dart';
@@ -268,6 +269,8 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       widget.incomingLinks?.clear();
     }
     if (Platform.isIOS && page is! _SignedIn) watchSignedOut();
+    // An account that cannot be read right now is still signed in.
+    if (page is _SignIn || page is _Connect) unawaited(endFilesPlace());
     _choice++;
     StubeLanguageHost.maybeOf(context)?.follow(
       page is _SignedIn

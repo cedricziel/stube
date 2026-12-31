@@ -35,6 +35,8 @@ import '../connect_phone_page.dart';
 import '../dynamic_apps.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
+import '../files_place.dart';
+import '../files_place_page.dart';
 import '../home/home_page.dart';
 import '../household_members_page.dart';
 import '../household_search_page.dart';
@@ -337,6 +339,58 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     );
   }
 
+  FilesPlace? _place;
+
+  /// Reads whether the Files app shows this household. A place of another one goes.
+  void _readPlace() {
+    final session = widget.session;
+    final home = session.tokens.household;
+    if (!_ios || home == null) return;
+    final account = session.record.accountKey;
+    var place = _place;
+    if (place == null || place.household != home || place.account != account) {
+      place?.dispose();
+      bool current() =>
+          identical(widget.session, session) &&
+          !_ended &&
+          _isCurrentHousehold(home);
+      _place = place = FilesPlace(
+        household: home,
+        account: account,
+        server: session.server.origin,
+        api: () => sessionApiClient(
+          session,
+          httpClient: widget.httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: _endSession,
+        ),
+        isCurrent: current,
+      );
+    }
+    unawaited(place.read());
+  }
+
+  /// The setting, where the Files app can show this household.
+  Widget _placeTile(List<ModuleItem> items) {
+    final place = _place;
+    if (place == null) return const SizedBox.shrink();
+    final says = HubTexts.of(context).devices;
+    final offered = items.any((m) => m.id == _filesId && m.enabled);
+    return ListenableBuilder(
+      listenable: place,
+      builder: (context, _) => switch (place.status) {
+        FilesPlaceStatus.unknown => const SizedBox.shrink(),
+        FilesPlaceStatus.off when !offered => const SizedBox.shrink(),
+        final status => StubeValueTile(
+          icon: 'folder',
+          title: says.filesPlace,
+          value: says.filesPlaceState(status),
+          onTap: () => _openAccountPage(place: place),
+        ),
+      },
+    );
+  }
+
   void _forgetWatch() {
     if (_shopping == null) return;
     _shopping!.end();
@@ -414,6 +468,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _paired = null;
       _modulesFresh = false;
       _dropDynamicApps(notify: false);
+      _readPlace();
     }
   }
 
@@ -422,6 +477,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (_ios) watchChannel.setMethodCallHandler(_watchRequest);
+    _readPlace();
     if (_mac) {
       _network.setMethodCallHandler((call) async {
         if (call.method != 'online') return;
@@ -607,6 +663,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _offerPage(null);
     _copyLifetime?.stop();
     _stopChecks();
+    _place?.dispose();
     if (_ios) {
       watchSignedOut();
     }
@@ -1212,6 +1269,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     MyHousehold? household,
     bool offline = false,
     bool copy = false,
+    FilesPlace? place,
     String? paired,
   }) {
     final confirmed = widget.session.tokens.household;
@@ -1266,6 +1324,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 unconfirmed: confirmed == null,
               ),
             )
+          : place != null
+          ? StubeTranslated(child: FilesPlacePage(place: place))
           : phone != null
           ? StubeTranslated(
               child: ConnectPhonePage(
@@ -2165,6 +2225,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (_open == 'music') unawaited(_mounts[_open]?.refreshRoute());
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
+      _readPlace();
       // On Home the card must not outlive the access behind it, so the count is read anew.
       _countPhotos(throttled: _open != _homeId);
       // Read apart from the app list: a file no longer shared must leave even if that fails.
@@ -2301,6 +2362,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           _problem = null;
           _open = _homeId;
         });
+        _readPlace();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -2603,6 +2665,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             value: says.sessionsMeaning,
             onTap: _openAccountPage,
           ),
+          _placeTile(items),
           if (defaultTargetPlatform == TargetPlatform.macOS &&
               widget.session.tokens.household != null)
             StubeValueTile(
