@@ -107,6 +107,8 @@ pub struct Loaded {
     search: stube_search::ApiHandle,
     /// The notification inbox's handle, filled once the core started.
     notify: stube_notify::http::ApiHandle,
+    /// The shared guarded outbound HTTP client.
+    egress: Arc<stube_egress::Egress>,
     /// Every contributed MCP tool, by its full name.
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
@@ -188,6 +190,7 @@ impl Loaded {
             contributions,
             household_jobs,
             module_purge,
+            egress,
             ..
         } = self;
         let order = registry.resolve(&modules_config)?;
@@ -235,6 +238,7 @@ impl Loaded {
             schemas,
             &search_config,
             server_folders,
+            egress,
         );
         // The default queue carries the hourly prune.
         household_jobs.set(services.db.clone());
@@ -399,6 +403,9 @@ pub enum LoadError {
     /// The embedded web shell is unusable.
     #[error("{0}")]
     Shell(#[from] stube_web::ShellError),
+    /// The guarded outbound HTTP client could not be built.
+    #[error("{0}")]
+    Egress(#[from] stube_egress::BuildError),
     /// The declared embedding spaces cannot be indexed.
     #[error("search: {0}")]
     Search(#[from] stube_search::SpacesError),
@@ -470,6 +477,11 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let core = CoreConfig::from_config(&config)?;
     let identity: stube_identity::IdentityConfig =
         config.section(stube_identity::IdentityConfig::SECTION)?;
+    let http_outbound: stube_egress::HttpOutboundConfig =
+        config.section(stube_egress::HttpOutboundConfig::SECTION)?;
+    let mut deny = http_outbound.deny;
+    deny.extend(identity.egress_deny.iter().copied());
+    let egress = Arc::new(stube_egress::Egress::new(deny)?);
     let cors_policy: stube_gateway::CorsConfig =
         config.section(stube_gateway::CorsConfig::SECTION)?;
     let limits = rate_limits(
@@ -628,6 +640,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         source_types,
         search,
         notify,
+        egress,
         mcp_catalog,
         openapi,
         schemas,
@@ -826,6 +839,7 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Mcp);
     registry.provide(Capability::Notify);
+    registry.provide(Capability::HttpOutbound(stube_sdk::Hosts::Any));
     registry.provide(Capability::Search);
     registry.provide(Capability::Activity);
     registry.provide(Capability::Scratch);
@@ -1144,6 +1158,7 @@ pub async fn serve(
         source_types,
         search,
         notify,
+        egress,
         mcp_catalog,
         schemas,
         ..
@@ -1253,6 +1268,7 @@ pub async fn serve(
         schemas,
         &search_config,
         server_folders,
+        egress,
     );
     blobs_api.set(services.blobs.clone());
     crate::thumbnails::start(&thumbnails, &services, &sections).await;
@@ -2250,5 +2266,110 @@ async fn stop_modules(started: &[(&'static str, &dyn Module)]) {
     for (id, module) in started.iter().rev() {
         module.stop().await;
         tracing::info!(module = id, "module stopped");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use stube_sdk::HttpOutbound as _;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn sources(dir: &TempDir, toml: &str) -> Sources {
+        std::fs::write(dir.path().join("stube.toml"), toml).unwrap();
+        Sources {
+            config_arg: None,
+            env: BTreeMap::from([(
+                "STUBE_DATABASE__URL".into(),
+                "postgres://stube@localhost/stube".into(),
+            )]),
+            cwd: dir.path().to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn malformed_deny_range_stops_the_start() {
+        let dir = TempDir::new().unwrap();
+        let error = load(
+            &sources(&dir, "[http_outbound]\ndeny = [\"not-a-network\"]\n"),
+            Vec::new(),
+        )
+        .unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("http_outbound.deny"), "{text}");
+    }
+
+    #[test]
+    fn malformed_deny_range_in_environment_stops_the_start() {
+        let value = "do-not-repeat-this-network";
+        for (key, field) in [
+            ("STUBE_HTTP_OUTBOUND__DENY", "http_outbound.deny"),
+            ("STUBE_IDENTITY__EGRESS_DENY", "identity.egress_deny"),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let mut env = BTreeMap::from([(
+                "STUBE_DATABASE__URL".into(),
+                "postgres://stube@localhost/stube".into(),
+            )]);
+            env.insert(key.into(), value.into());
+            let sources = Sources {
+                config_arg: None,
+                env,
+                cwd: dir.path().to_path_buf(),
+            };
+            let text = load(&sources, Vec::new()).unwrap_err().to_string();
+            assert!(text.contains(field), "{key}: {text}");
+            assert!(
+                text.contains("expected a JSON array of networks"),
+                "{key}: {text}"
+            );
+            assert!(!text.contains(value), "{key}: {text}");
+        }
+    }
+
+    #[test]
+    fn no_deny_variables_still_refuse_builtin_ranges() {
+        let dir = TempDir::new().unwrap();
+        let loaded = load(&sources(&dir, ""), Vec::new()).unwrap();
+        let urls = [
+            "https://10.0.0.1/",
+            "https://127.0.0.1/",
+            "https://169.254.169.254/",
+            "https://100.64.0.1/",
+            "https://192.168.1.1/",
+            "https://[::1]/",
+            "https://[fe80::1]/",
+        ];
+        for url in urls {
+            assert_eq!(
+                loaded.egress.check(url),
+                Err(stube_sdk::EgressError::DestinationNotAllowed(
+                    stube_sdk::Reason::Address
+                )),
+                "{url}"
+            );
+        }
+        // The own-interface rule is proved with fixed addresses in
+        // `stube_egress::address::tests::own_global_ipv6_64_neighbour_is_refused`.
+    }
+
+    #[test]
+    fn identity_deny_list_counts_too() {
+        let dir = TempDir::new().unwrap();
+        let loaded = load(
+            &sources(&dir, "[identity]\negress_deny = [\"8.8.8.0/24\"]\n"),
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            loaded.egress.check("https://8.8.8.8/"),
+            Err(stube_sdk::EgressError::DestinationNotAllowed(
+                stube_sdk::Reason::Address
+            ))
+        );
+        assert!(loaded.egress.check("https://9.9.9.9/").is_ok());
     }
 }

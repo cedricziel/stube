@@ -41,6 +41,7 @@ stube-blobs.workspace = true
 stube-calendar = { workspace = true, optional = true }
 stube-contacts = { workspace = true, optional = true }
 stube-db.workspace = true
+stube-egress.workspace = true
 stube-ops.workspace = true
 stube-files = { workspace = true, optional = true }
 stube-gateway.workspace = true
