@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/mac_enrollment.dart';
 import 'package:general/mac_folder.dart';
 import 'package:general/mac_stop.dart';
+import 'package:general/texts/mac_texts.dart';
+import 'package:general/texts/mac_texts_de.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:stube_core/desktop_folder.dart';
@@ -80,7 +82,11 @@ void main() {
   ];
 
   /// A new process with only durable state.
-  Future<void> restart({AccountSession? as}) => MacReconnect(
+  Future<void> restart({
+    AccountSession? as,
+    MacTexts says = const EnglishMacTexts(),
+  }) => MacReconnect(
+    says: () => says,
     session: as ?? session,
     household: (as ?? session).tokens.household!,
     storage: phone.sessions().durableFor(as ?? session),
@@ -696,6 +702,24 @@ void main() {
     );
     expect(await elsewhere.unreadable(), isEmpty);
   });
+
+  for (final (formal, look) in [
+    (false, 'Sieh dort zuerst nach deiner Änderung.'),
+    (true, 'Sehen Sie dort zuerst nach Ihrer Änderung.'),
+  ]) {
+    test('the_note_beside_an_unreadable_edit_is_in_german $formal', () async {
+      await enroll();
+      await stage('Unsent');
+      intent().writeAsBytesSync(intent().readAsBytesSync().sublist(0, 200));
+      stops().begin(native!);
+      await restart(says: GermanMacTexts(formal: formal));
+      final note = File('${unreadable().single.path}/Read me.txt')
+          .readAsStringSync();
+      expect(note, startsWith('Beim Beenden des Ordners „Stube-old“'));
+      expect(note, contains('„Unreadable edit.data“'));
+      expect(note, contains(look));
+    });
+  }
 
   test('missing_draft_data_never_blocks_the_stop', () async {
     await enroll();

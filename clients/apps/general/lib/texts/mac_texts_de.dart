@@ -287,4 +287,10 @@ class GermanMacTexts extends MacTexts {
       'Ihre Änderung bleibt auf diesem Mac. Hub weiß nicht, ob sie in Dateien angekommen ist. Sehen Sie sich beide Fassungen an, bevor Sie noch einmal senden.',
     ),
   };
+  @override
+  String unreadableNote(String name) =>
+      'Beim Beenden des Ordners „$name“ konnte Hub eine nicht gesendete Änderung nicht lesen.\n\n'
+      'Was Hub davon gespeichert hatte, liegt unverändert in „Unreadable edit.data“. Ist diese Datei leer, war nichts mehr davon da. '
+      'Das Beenden ändert die Dokumente in „$name“ nicht. ${_say('Sieh dort zuerst nach deiner Änderung.', 'Sehen Sie dort zuerst nach Ihrer Änderung.')}\n\n'
+      '${_say('Lösche diesen Ordner, wenn du ihn nicht mehr brauchst.', 'Löschen Sie diesen Ordner, wenn Sie ihn nicht mehr brauchen.')}\n';
 }

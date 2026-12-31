@@ -275,14 +275,15 @@ extension MainFlutterWindow {
     let channel = FlutterMethodChannel(
       name: "dev.stube.general/photosArchive", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "save", let path = call.arguments as? String, let window = self
+      guard call.method == "save", let arguments = call.arguments as? [String: String],
+        let path = arguments["path"], let window = self
       else {
         result(FlutterMethodNotImplemented)
         return
       }
       let panel = NSSavePanel()
       panel.allowedContentTypes = [.zip]
-      panel.message = "Choose a new ZIP filename. Hub keeps existing files."
+      panel.message = arguments["message"] ?? ""
       panel.nameFieldStringValue = URL(fileURLWithPath: path).lastPathComponent
       panel.canCreateDirectories = true
       panel.beginSheetModal(for: window) { response in

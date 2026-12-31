@@ -370,6 +370,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       isCurrent: () =>
           _isCurrentHousehold(home) && identical(widget.session, session),
       onAuthenticationFailure: _endSession,
+      says: () => HubTexts.of(context).mac,
     );
     _checking = true;
     unawaited(

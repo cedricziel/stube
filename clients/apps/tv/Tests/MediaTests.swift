@@ -116,27 +116,185 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     }
 }
 
-@MainActor @Test func playback() async throws {
-    let config = URLSessionConfiguration.ephemeral
-    config.protocolClasses = [Fixture.self]
-    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
-    defer { api.close() }
+@MainActor
+private func makeConnection(_ api: Media) -> Connection {
     let connection = Connection(
         server: "https://home.invalid", read: { _ in nil }, save: { _, _ in }, oauth: OAuth()
     )
     connection.api = api
-    let stream = Stream(api: api, route: .track("stube:music:track:\(uuid)"), connection: connection)
-    defer { stream.stop() }
+    return connection
+}
+
+@MainActor
+private func makeTrackStream() throws -> (Media, Connection, TVMedia.Stream) {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    let connection = makeConnection(api)
+    let stream = TVMedia.Stream(
+        api: api, route: .track("stube:music:track:\(uuid)"), connection: connection
+    )
+    return (api, connection, stream)
+}
+
+@MainActor
+private func wait(_ condition: @MainActor () -> Bool) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(10)
+    while !condition() {
+        if clock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return true
+}
+
+@Test func unavailableDurationDisablesSeeking() {
+    for value in [nil, Double.nan, .infinity, -.infinity, 0, -1] as [Double?] {
+        var progress = TrackProgress(duration: value)
+        #expect(progress.duration == nil)
+        #expect(progress.seek(by: 10) == nil)
+        #expect(progress.elapsed == 0)
+        progress.update(elapsed: .nan)
+        #expect(progress.elapsed == 0 && progress.elapsed.isFinite)
+    }
+}
+
+@MainActor @Test func finiteProgressTracksPlaybackAndPause() async throws {
+    let (api, _, stream) = try makeTrackStream()
+    defer {
+        stream.stop()
+        api.close()
+    }
+    try #require(await wait { stream.duration == 1 })
+    #expect(stream.elapsed == 0)
+    #expect(!stream.isPlaying && !stream.ended)
+
+    stream.play()
+    #expect(stream.isPlaying)
+    #expect(await wait { stream.elapsed > 0.05 })
+    #expect(stream.elapsed.isFinite && stream.elapsed >= 0 && stream.elapsed <= 1)
+
+    stream.togglePlayback()
+    #expect(!stream.isPlaying)
+    #expect(await wait { stream.player.timeControlStatus == .paused })
+    let paused = stream.elapsed
+
+    stream.togglePlayback()
+    #expect(stream.isPlaying)
+    #expect(await wait { stream.elapsed > paused })
+    #expect(stream.elapsed <= 1)
+}
+
+@MainActor @Test func seekingIsBoundedAndIgnoresInvalidDuration() async throws {
+    let (api, _, stream) = try makeTrackStream()
+    defer {
+        stream.stop()
+        api.close()
+    }
+    try #require(await wait { stream.duration == 1 })
+
+    stream.skip(seconds: 10)
+    #expect(stream.elapsed == 1)
+    #expect(stream.ended && !stream.isPlaying)
+    stream.skip(seconds: -10)
+    let item = try #require(stream.player.currentItem)
+    NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: item)
+    #expect(stream.elapsed == 0)
+    #expect(!stream.ended)
+    stream.skip(seconds: 0.25)
+    #expect(stream.elapsed == 0.25)
+    stream.skip(seconds: .nan)
+    #expect(stream.elapsed == 0.25)
+
+    var progress = TrackProgress(duration: 1)
+    progress.update(elapsed: 0.5)
+    #expect(progress.seek(by: 10) == 1)
+    #expect(progress.seek(by: -10) == 0)
+    #expect(progress.seek(by: .infinity) == nil)
+}
+
+@MainActor @Test func endAndReplayRestartFromBeginning() async throws {
+    let (api, _, stream) = try makeTrackStream()
+    defer {
+        stream.stop()
+        api.close()
+    }
+    try #require(await wait { stream.duration == 1 })
+    stream.play()
+    try #require(await wait { stream.ended })
+    #expect(!stream.isPlaying)
+    #expect(stream.elapsed == 1)
+
+    stream.togglePlayback()
+    #expect(!stream.ended && stream.isPlaying)
+    #expect(stream.elapsed == 0)
+    #expect(await wait { stream.elapsed > 0.05 })
+    #expect(stream.elapsed <= 1)
+}
+
+@MainActor @Test func stoppingCleansEveryObservation() async throws {
+    let (api, connection, stream) = try makeTrackStream()
+    defer { api.close() }
+    try #require(await wait { stream.duration == 1 })
+    stream.play()
+    #expect(await wait { stream.elapsed > 0.05 })
+    let item = try #require(stream.player.currentItem)
+
+    stream.stop()
+    #expect(stream.player.currentItem == nil)
+    #expect(!stream.isPlaying && !stream.ended)
+    #expect(stream.elapsed == 0 && stream.duration == nil)
+    #expect(connection.playing == nil)
+
+    NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: item)
+    await Task.yield()
+    #expect(!stream.ended && stream.elapsed == 0)
+}
+
+@MainActor @Test func backgroundAndSignOutStopPlayback() async throws {
+    let (api, connection, stream) = try makeTrackStream()
+    defer { api.close() }
+    try #require(await wait { stream.duration == 1 })
+    stream.play()
+    #expect(await wait { stream.elapsed > 0.05 })
+    connection.suspend()
+    #expect(connection.api == nil)
+    #expect(stream.player.currentItem == nil && !stream.isPlaying)
+    #expect(stream.elapsed == 0 && stream.duration == nil)
+
+    let (secondAPI, secondConnection, second) = try makeTrackStream()
+    defer { secondAPI.close() }
+    try #require(await wait { second.duration == 1 })
+    second.play()
+    #expect(await wait { second.elapsed > 0.05 })
+    await secondConnection.signOut()
+    #expect(secondConnection.api == nil)
+    #expect(second.player.currentItem == nil && !second.isPlaying)
+    #expect(second.elapsed == 0 && second.duration == nil)
+}
+
+@MainActor @Test func playback() async throws {
+    let (api, connection, stream) = try makeTrackStream()
+    defer {
+        stream.stop()
+        api.close()
+    }
     let asset = try #require(stream.player.currentItem?.asset)
     let duration = try await asset.load(.duration)
     #expect(duration.seconds == 1)
-    connection.playing = stream
+    stream.play()
     let denied = Stream(api: api, route: .video("stube:photos:asset:\(uuid)"), connection: connection)
     defer { denied.stop() }
+    denied.togglePlayback()
+    denied.skip(seconds: 10)
+    #expect(connection.playing === stream)
+    #expect(denied.duration == nil && denied.elapsed == 0 && !denied.isPlaying)
     let video = try #require(denied.player.currentItem?.asset)
     _ = try? await video.load(.duration)
     #expect(connection.api == nil)
     #expect(stream.player.currentItem == nil)
+    #expect(!stream.isPlaying && stream.elapsed == 0 && stream.duration == nil)
+    #expect(connection.playing == nil)
 }
 
 @Test func libraryPages() async throws {

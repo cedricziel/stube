@@ -113,6 +113,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   @override
   Future<Directory> Function() get _documents => widget.documents;
   @override
+  MacTexts get _words => HubTexts.ofScreen(context).mac;
+  @override
   void _describe(DateTime? checked, DraftCounts counts) =>
       _summary = (checked: checked?.toLocal(), counts: counts);
 
@@ -812,7 +814,11 @@ mixin _MacReceive {
     storage: _storage,
     scope: _scope,
     documents: _documents,
+    says: () => _words,
   );
+
+  /// The texts for what is written now.
+  MacTexts get _words;
   void _describe(DateTime? checked, DraftCounts counts) {}
 
   late final _journalKey = '${_storage.absolute.path}/$_scope';
@@ -1060,6 +1066,7 @@ final class MacReconnect with _MacReceive {
     required this._httpClient,
     required bool Function() isCurrent,
     required Future<void> Function(AccountSession) onAuthenticationFailure,
+    this._says = MacStop.english,
   }) : _current = isCurrent,
        _failure = onAuthenticationFailure;
 
@@ -1072,6 +1079,9 @@ final class MacReconnect with _MacReceive {
   @override
   final Future<Directory> Function() _documents;
   final bool Function() _current;
+  final MacTexts Function() _says;
+  @override
+  MacTexts get _words => _says();
   @override
   final http.Client _httpClient;
   @override
