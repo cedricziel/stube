@@ -9,7 +9,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use parity::Fixture;
 use serde_json::{Value, json};
@@ -54,10 +54,10 @@ fn principal(account: AccountId, household: HouseholdId) -> Principal {
 }
 
 async fn harness() -> Harness {
-    let f = Fixture::with_modules(vec![Box::new(Workflows::default())]).await;
-    let manifest = Workflows::default().manifest();
+    let f = Fixture::with_modules(vec![Box::new(Workflows)]).await;
+    let manifest = Workflows.manifest();
     let contributions =
-        Arc::new(stube::server::contributions_for(vec![Box::new(Workflows::default())]).unwrap());
+        Arc::new(stube::server::contributions_for(vec![Box::new(Workflows)]).unwrap());
     let schema = Arc::new(stube_authz::validator::compile(&contributions).unwrap());
     let engine = Arc::new(stube_authz::engine::Engine::new(schema));
     let authz = stube_authz::ModuleAuthz::new(Arc::clone(&engine), manifest.id);
@@ -166,22 +166,31 @@ impl Harness {
     }
 }
 
-async fn export_text(h: &Harness, household: HouseholdId, account: AccountId) -> String {
+async fn export_archive(h: &Harness, household: HouseholdId, target: ExportTarget) -> Archive {
     let (_, exporter) = h
         .contributions
         .get::<Box<dyn Exporter>>()
         .find(|(owner, _)| *owner == MODULE)
         .unwrap();
     let scope = TxScope::for_job(household, "core.export");
-    let target = ExportTarget::Account(account);
     let mut archive = Archive(BTreeMap::new());
     let export = exporter.export(&h.ctx, &scope, target, &mut archive);
     export.await.unwrap();
+    archive
+}
+
+async fn export_text(h: &Harness, household: HouseholdId, account: AccountId) -> String {
+    let archive = export_archive(h, household, ExportTarget::Account(account)).await;
     let mut all = String::new();
     for (path, bytes) in archive.0 {
         let text = String::from_utf8(bytes).unwrap();
         assert!(path.starts_with("workflows/"), "{path}");
-        assert!(path.ends_with(".json"), "{path}");
+        assert!(
+            Path::new(&path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json")),
+            "{path}"
+        );
         let _: Value = serde_json::from_str(&text).unwrap();
         all.push_str(&text);
     }
@@ -224,6 +233,21 @@ async fn only_owner_can_manage_rule() {
     assert_eq!(hidden.items.len(), 0);
     assert_eq!(hidden.not_found, ids.map(|id| id.to_string()));
 
+    let no_read = Principal::mint(
+        User,
+        Jti::new("workflows"),
+        Scopes::from_iter(["core:read", SCOPE]),
+    )
+    .with_account_id(h.principals[0].account_id().unwrap())
+    .with_household_id(h.f.home)
+    .with_membership_role(Role::Member);
+    let denied = api
+        .resolve(&no_read, &[owner.global.clone()])
+        .await
+        .unwrap();
+    assert_eq!(denied.items.len(), 0);
+    assert_eq!(denied.not_found, [owner.global.to_string()]);
+
     assert_eq!(h.manage(&h.principals[0], &owner).await, Access::Allowed);
     assert_eq!(h.manage(&h.principals[0], &member).await, Access::NotFound);
     assert_eq!(h.manage(&h.principals[1], &owner).await, Access::NotFound);
@@ -248,6 +272,29 @@ async fn workflow_export_and_purge_isolated() {
     assert!(!all.contains(&member.id.to_string()) && !all.contains(&member.label));
     assert!(!all.contains(&foreign.id.to_string()) && !all.contains(&foreign.label));
 
+    let household = export_archive(&h, h.f.home, ExportTarget::Household).await;
+    let household_text: String = household
+        .0
+        .values()
+        .map(|bytes| String::from_utf8(bytes.clone()).unwrap())
+        .collect();
+    for bad in [
+        owner.label.clone(),
+        member.label.clone(),
+        owner.binding.clone(),
+        member.binding.clone(),
+        owner.id.to_string(),
+        member.id.to_string(),
+        "core:read".to_owned(),
+        "workflows:read".to_owned(),
+        SCOPE.to_owned(),
+    ] {
+        assert!(
+            !household_text.contains(&bad),
+            "{bad} leaked in household export: {household_text}"
+        );
+    }
+
     let text = export_text(&h, h.f.home, h.principals[1].account_id().unwrap()).await;
     assert!(text.contains(&member.id.to_string()) && text.contains(&member.label));
     assert!(!text.contains(&owner.id.to_string()) && !text.contains(&foreign.id.to_string()));
@@ -260,4 +307,34 @@ async fn workflow_export_and_purge_isolated() {
     tx.commit().await.unwrap();
 
     assert_eq!((h.count(h.f.home).await, h.count(h.f.other).await), (0, 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workflow_export_pages_past_max_batch() {
+    let h = harness().await;
+    let owner = h.seed_rule(&h.principals[0], "Real owner rule").await;
+    let filler = "Filler pantry";
+    let scope = TxScope::from_principal(&h.principals[0]).unwrap();
+    let mut tx = h.begin(&scope).await;
+    let insert = concat!(
+        "INSERT INTO m_workflows.rules ",
+        "(household_id, id, owner_account_id, binding_id, generation, label, list_id, ",
+        "approved_scopes, enabled, revision) ",
+        "SELECT $1, ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, $2, ",
+        "gen_random_uuid(), 1, $3, 'stube:tasks:list:' || gen_random_uuid(), ARRAY[$4], true, 1 ",
+        "FROM generate_series(1, 1000) AS n"
+    );
+    sqlx::query(insert)
+        .bind(h.f.home)
+        .bind(h.principals[0].account_id().unwrap())
+        .bind(filler)
+        .bind(SCOPE)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let text = export_text(&h, h.f.home, h.f.account).await;
+    assert!(text.contains(&owner.id.to_string()) && text.contains(&owner.label));
+    assert!(!text.contains(filler), "filler label leaked: {text}");
 }
