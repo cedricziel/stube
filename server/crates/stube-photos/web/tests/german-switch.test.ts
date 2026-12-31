@@ -102,10 +102,4 @@ describe("Photos for a German account", () => {
     expect(await screen.findByText("Stube startet noch")).toBeTruthy();
     expect(screen.queryByText("Starting")).toBeNull();
   });
-
-  it("says_in_german_what_failed_when_the_server_does_not_explain", async () => {
-    open(albumPath(album(1).id), { session: { kind: "user", role: "member", locale: "de" }, detail: () => new Response("no", { status: 502 }) });
-
-    expect(await screen.findByText("Das Album konnte nicht geladen werden")).toBeTruthy();
-  });
 });

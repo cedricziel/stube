@@ -2,7 +2,7 @@ import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { createApiClient, type ApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
 import { inPageLanguage } from "@stube/ui";
-import { pageTexts } from "./texts/index.ts";
+import { translated } from "./texts/index.ts";
 
 /** The answers and requests of the API document. */
 export type Schemas = components["schemas"];
@@ -13,7 +13,7 @@ export const clientOf = (api: ApiAccess): ApiClient<paths> =>
     fetch: async (path, init) => {
       const response = await api.fetch(path, init);
       // An English page leaves every answer to the client as it is.
-      if (!response.ok && pageTexts().failures) {
+      if (!response.ok && translated()) {
         const refusal = await ProblemError.fromResponse(response);
         // A refusal without a title stays with the client, which names the request.
         if (refusal?.title.trim()) throw inPageLanguage(refusal);

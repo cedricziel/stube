@@ -26,18 +26,18 @@ export type PhotosTexts = typeof en & { albums?: AlbumsTexts; albumPage?: AlbumP
 /** Under which a window hands its texts to the components inside it. */
 export const PHOTOS_TEXTS = Symbol("photos-texts");
 
-const page = catalogue<PhotosTexts>(
+/** `loadTexts` runs before a window is shown; `pageTexts` is for code outside a component. */
+export const { texts: pageTexts, load: loadTexts } = catalogue<PhotosTexts>(
   en,
   () => import("./de.ts").then((m) => m.de),
   () => import("./de-formal.ts").then((m) => m.deFormal),
 );
-/** Loads the language of the page; `translateWindow` calls it before the window is shown. */
-export const loadTexts = page.load;
-/** The texts of the page, for code that runs outside a component. */
-export const pageTexts = page.texts;
+
+/** Whether the page speaks another language than the one the code is written in. */
+export const translated = (): boolean => pageTexts().failures !== undefined;
 
 /** A failure title written in English beside the request it belongs to, as the page says it. */
-export const said = (title: string): string => page.texts().failures?.[title] ?? title;
+export const said = (title: string): string => pageTexts().failures?.[title] ?? title;
 
 /** The texts of the window a component is in; English unless the window provides others. */
 export const photosTexts = (): PhotosTexts => getContext<PhotosTexts | undefined>(PHOTOS_TEXTS) ?? en;

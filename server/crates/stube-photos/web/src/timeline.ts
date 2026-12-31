@@ -1,6 +1,6 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { en } from "./texts/en.ts";
-import { pageTexts, said, type PhotosTexts } from "./texts/index.ts";
+import { said, translated, type PhotosTexts } from "./texts/index.ts";
 import { clientOf, type Schemas } from "./client.ts";
 import { thumbHashToDataURL } from "thumbhash";
 import { inPageLanguage } from "@stube/ui";
@@ -33,7 +33,7 @@ export const throwProblem = async (
       type: "about:blank",
       title: said(title),
       status: response.status,
-      detail: pageTexts().failures ? undefined : response.statusText || undefined,
+      detail: translated() ? undefined : response.statusText || undefined,
     },
     response,
   );
