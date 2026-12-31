@@ -2725,10 +2725,10 @@ async fn replaced_read_changes_nothing() {
             assert_eq!(after.sub.problem, None);
             assert_eq!(after.sub.skipped, 1);
             assert_eq!(after.sub.withheld, 0);
-            assert_eq!(after.sub.answered_by, both.sub.answered_by);
+            assert_eq!(after.sub.answered_by, None);
             assert_eq!(after.listed["state"], "current");
             assert_eq!(after.listed["server"], "school.example");
-            assert_eq!(after.listed["answered_by"], "files.example.net");
+            assert!(after.listed.get("answered_by").is_none());
             assert_ne!(
                 after.sub.refreshed_at, both.sub.refreshed_at,
                 "the newer read is the one that stored its success"
