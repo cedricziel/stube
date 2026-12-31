@@ -1056,3 +1056,304 @@ async fn tools_name_the_fixed_form() {
     }
     f.stop().await;
 }
+
+const PICKUP: &str = include_str!("../../../../docs/calendar/pickup.ics");
+
+async fn seed_event(f: &Fixture, calendar: Uuid) -> (Uuid, Uuid) {
+    use stube_sdk::db::sqlx;
+    let id = Uuid::now_v7();
+    let tag = Uuid::now_v7();
+    let ical = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:seeded@example\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270323T100000Z\r\nDTEND:20270323T110000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Seeded\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "INSERT INTO m_calendar.events
+         (household_id,id,href,uid,etag,payload,indexed,calendar_id)
+         VALUES ($1,$2,'seeded.ics','seeded@example',$3,$4,true,$5)",
+    )
+    .bind(f.home)
+    .bind(id)
+    .bind(tag)
+    .bind(ical)
+    .bind(calendar)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    (id, tag)
+}
+
+fn check_rest(reply: &Reply, status: u16, problem: &str, label: &str) {
+    assert_eq!(
+        (reply.status, reply.problem()),
+        (status, problem),
+        "{label}: {}",
+        reply.text
+    );
+}
+
+fn check_tool(reply: &Reply, status: u16, problem: &str, label: &str) {
+    assert_eq!(
+        reply.tool_problem()["status"],
+        status,
+        "{label}: {}",
+        reply.text
+    );
+    assert_eq!(
+        reply.tool_problem()["type"],
+        problem,
+        "{label}: {}",
+        reply.text
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_may_only_read_a_subscription() {
+    use stube_sdk::db::sqlx;
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_uuid = Uuid::parse_str(last(made.body["id"].as_str().unwrap())).unwrap();
+    let (event_id, tag) = seed_event(&f, sub_uuid).await;
+    let folder = format!("/dav/calendar/{sub_uuid}/");
+    let properties = anna.phone.send("PROPFIND", &folder, &[("Depth", "0")], "");
+    assert_eq!(properties.status, 207, "{}", properties.text);
+    assert!(
+        properties
+            .text
+            .contains("<D:privilege><D:read/></D:privilege>"),
+        "{}",
+        properties.text
+    );
+    for write in ["write-content", "write-properties", "bind", "unbind"] {
+        assert!(
+            !properties
+                .text
+                .contains(&format!("<D:privilege><D:{write}/></D:privilege>")),
+            "{write}: {}",
+            properties.text
+        );
+    }
+    let file = format!("{folder}seeded.ics");
+    let got = anna.phone.send("GET", &file, &[], "");
+    assert_eq!(got.status, 200, "{}", got.text);
+    assert!(got.text.contains("SUMMARY:Seeded"), "{}", got.text);
+
+    let new = format!("{folder}new.ics");
+    let saved = anna.phone.send(
+        "PUT",
+        &new,
+        &[("Content-Type", "text/calendar"), ("If-None-Match", "*")],
+        PICKUP,
+    );
+    assert_eq!(saved.status, 403, "{}", saved.text);
+    assert!(saved.text.contains("<D:need-privileges>"), "{}", saved.text);
+    let tag_header = format!("\"{tag}\"");
+    let replaced = anna.phone.send(
+        "PUT",
+        &file,
+        &[("Content-Type", "text/calendar"), ("If-Match", &tag_header)],
+        PICKUP,
+    );
+    assert_eq!(replaced.status, 403, "{}", replaced.text);
+    assert!(
+        replaced.text.contains("<D:need-privileges>"),
+        "{}",
+        replaced.text
+    );
+    let deleted = anna
+        .phone
+        .send("DELETE", &file, &[("If-Match", &tag_header)], "");
+    assert_eq!(deleted.status, 403, "{}", deleted.text);
+    assert!(
+        deleted.text.contains("<D:need-privileges>"),
+        "{}",
+        deleted.text
+    );
+
+    let pool = f.admin_pool().await;
+    let rows: Vec<(Uuid, String, Uuid)> = sqlx::query_as(
+        "SELECT id,href,etag FROM m_calendar.events
+         WHERE household_id=$1 AND calendar_id=$2 ORDER BY id",
+    )
+    .bind(f.home)
+    .bind(sub_uuid)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(rows, vec![(event_id, "seeded.ics".to_owned(), tag)]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_sees_who_a_subscription_is_shared_with() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": sub_id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let listed = anna.listed(&f);
+    let item = listed.iter().find(|item| item["id"] == sub_id).unwrap();
+    assert_eq!(item["seen_by"], "people", "{item}");
+    assert_eq!(
+        item["people"],
+        json!([format!("stube:core:account:{}", ben.account.uuid())]),
+        "{item}"
+    );
+    assert_eq!(item["can_change"], false, "{item}");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscription_stays_read_only_after_rename_and_restore() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let (event_id, tag) = seed_event(&f, sub_uuid).await;
+    let tag_header = format!("\"{tag}\"");
+    let path = format!("/calendars/{}", last(&sub_id));
+    let renamed = anna.rest(&f, "PATCH", &path, "", &json!({"name": "Renamed"}));
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    check_rest(
+        &anna.rest(&f, "POST", "/events", "", &people::event(&sub_id, "New")),
+        403,
+        FORBIDDEN,
+        "after rename create",
+    );
+    check_rest(
+        &anna.rest(
+            &f,
+            "PATCH",
+            &format!("/events/{event_id}"),
+            &tag_header,
+            &json!({"title": "Changed"}),
+        ),
+        403,
+        FORBIDDEN,
+        "after rename change",
+    );
+    assert_eq!(anna.step(&f, "DELETE", &sub_id).status, 204);
+    let restored = anna.step(&f, "POST", &sub_id);
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    assert_eq!(restored.body["subscription"]["state"], "waiting");
+    assert_eq!(restored.body["can_change"], false);
+    check_rest(
+        &anna.rest(&f, "POST", "/events", "", &people::event(&sub_id, "New")),
+        403,
+        FORBIDDEN,
+        "after restore create",
+    );
+    check_rest(
+        &anna.rest(
+            &f,
+            "PATCH",
+            &format!("/events/{event_id}"),
+            &tag_header,
+            &json!({"title": "Changed"}),
+        ),
+        403,
+        FORBIDDEN,
+        "after restore change",
+    );
+    check_tool(
+        &anna.tool(&f, "create_event", &people::event(&sub_id, "New")),
+        403,
+        FORBIDDEN,
+        "after restore create_event",
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscription_stays_read_only_after_take_over() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let (_event_id, _tag) = seed_event(&f, sub_uuid).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": sub_id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "editor",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    f.leave_home(anna.account).await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+        1,
+    )
+    .await;
+    let path = format!("/calendars/{}/take-over", last(&sub_id));
+    let taken = ben.rest(&f, "POST", &path, "", &Value::Null);
+    assert_eq!(taken.status, 200, "{}", taken.text);
+    assert_eq!(taken.body["can_change"], false, "{}", taken.text);
+    check_rest(
+        &ben.rest(&f, "POST", "/events", "", &people::event(&sub_id, "New")),
+        403,
+        FORBIDDEN,
+        "after take-over create",
+    );
+    let renamed = ben.rest(
+        &f,
+        "PATCH",
+        &format!("/calendars/{}", last(&sub_id)),
+        "",
+        &json!({"name": "Mine now"}),
+    );
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    check_rest(
+        &ben.rest(
+            &f,
+            "POST",
+            &format!("/events/{}/move", Uuid::now_v7()),
+            &format!("\"{}\"", Uuid::new_v4()),
+            &json!({"calendar": sub_id}),
+        ),
+        403,
+        FORBIDDEN,
+        "after take-over move",
+    );
+    f.stop().await;
+}

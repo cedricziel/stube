@@ -53,25 +53,45 @@ pub(crate) struct Place {
     id: Uuid,
     kind: CalendarKind,
     edits: bool,
+    subscribed: bool,
 }
 
 impl Place {
     pub(crate) const fn new(id: Uuid, kind: CalendarKind, edits: bool) -> Self {
-        Self { id, kind, edits }
+        Self {
+            id,
+            kind,
+            edits,
+            subscribed: false,
+        }
+    }
+
+    /// A subscribed calendar, which nobody can write to.
+    pub(crate) const fn subscribed(id: Uuid, kind: CalendarKind, edits: bool) -> Self {
+        Self {
+            id,
+            kind,
+            edits,
+            subscribed: true,
+        }
     }
 
     /// Whether the caller can change what is in it, with this token.
     pub(crate) const fn edits(self) -> bool {
-        self.edits
+        self.edits && !self.subscribed
     }
 
     /// Refuses who can only see it.
     pub(crate) fn editable(self) -> Result<Self, Problem> {
-        if self.edits {
+        if self.edits() {
             Ok(self)
         } else {
             Err(Problem::core(CoreProblem::Forbidden))
         }
+    }
+
+    pub(crate) const fn is_subscribed(self) -> bool {
+        self.subscribed
     }
 
     pub(crate) const fn id(self) -> Uuid {
@@ -293,7 +313,13 @@ impl Store {
         self.shared
             .into_iter()
             .chain(self.private)
-            .chain(added.map(|row| Place::new(row.id, CalendarKind::Added, row.edits)))
+            .chain(added.map(|row| {
+                if self.subscribed.contains(&row.id) {
+                    Place::subscribed(row.id, CalendarKind::Added, row.edits)
+                } else {
+                    Place::new(row.id, CalendarKind::Added, row.edits)
+                }
+            }))
     }
 
     /// The calendar with this global ID. An unknown one and somebody else's get the same
@@ -468,7 +494,7 @@ impl Store {
                 calendar_colour: display.and_then(|display| display.calendar_colour),
                 hidden: display.is_some_and(|display| display.hidden),
                 events: count.map_or(0, |(_, count)| *count),
-                can_change: place.edits,
+                can_change: place.edits(),
                 seen_by,
                 owner: self.row(place).and_then(|row| row.owner).map(person),
                 can_take_over: takes.then_some(true),

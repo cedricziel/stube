@@ -20,7 +20,10 @@ mod take_over;
 mod target;
 mod transfer;
 use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::HashSet,
+    sync::{Arc, OnceLock},
+};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
     Capability, CoreProblem, Hosts, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
@@ -221,6 +224,8 @@ pub struct Store {
     own: Option<Uuid>,
     /// Those that a person added, the oldest first.
     added: Vec<Row>,
+    /// The added calendars that follow an address and cannot be written to.
+    subscribed: HashSet<Uuid>,
     caller: Uuid,
     read: bool,
     write: bool,
@@ -304,7 +309,18 @@ impl Store {
         // Who sees these two can change them too.
         let edits = p.scopes().has("calendar:write");
         let place = |kind| move |id| Place::new(id, kind, edits);
-        let added = ADDED.open(ctx, &mut tx, p, (read, edits)).await?;
+        let mut added = ADDED.open(ctx, &mut tx, p, (read, edits)).await?;
+        let subscribed: HashSet<Uuid> =
+            sqlx::query_scalar("SELECT calendar_id FROM subscriptions WHERE household_id=$1")
+                .bind(tx.household().uuid())
+                .fetch_all(tx.conn())
+                .await
+                .map_err(database_error)?
+                .into_iter()
+                .collect();
+        if !read {
+            added.retain(|row| row.edits && !subscribed.contains(&row.id));
+        }
         Ok(Self {
             ctx: ctx.clone(),
             tx,
@@ -312,6 +328,7 @@ impl Store {
             own: opened.private,
             private: opened.private.map(place(CalendarKind::Private)),
             added,
+            subscribed,
             caller,
             read,
             write,

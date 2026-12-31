@@ -67,7 +67,7 @@ About 480 lines. Unblocks group 5.
   - Start with `no_delegated_client_enters_an_address`, a table of an API grant of a registered client and of one with a metadata document, both after a token exchange, a personal access token, a service account, a share link, `stube-app`, `stube-tv`, and a token that is not `User` but names `stube-web`. Each gets 403, also with a malformed body and with headers that claim the web, and leaves no row, job or request.
   - Start with `gateway_refuses_other_credentials_as_before`, with 401 for a token for `/mcp`, an expired one and an app password.
   - Start with `no_tool_takes_an_address`, which reads the input of every Calendar tool in `tools/list`, and `tools_name_the_fixed_form`, which finds `/calendar/subscribe` without a query in the two descriptions.
-- [ ] 4.4 Start with `no_write_reaches_a_subscription`, which tries every route, tool and CalDAV address that takes a calendar or an event, as owner, as a person who "can change", as a stranger and from another household, and `phone_may_only_read_a_subscription`. Make the place read-only.
+- [x] 4.4 Start with `no_write_reaches_a_subscription`, which tries every route, tool and CalDAV address that takes a calendar or an event, as owner, as a person who "can change", as a stranger and from another household, and `phone_may_only_read_a_subscription`. Make the place read-only.
 - [ ] 4.5 Start with `nobody_else_finds_a_subscription` for the household owner, an admin, a member, a guest and another household, on REST, MCP, CalDAV, search and `objects/resolve`, and `only_the_owner_learns_the_server`.
 
 ## 5. Read the feed

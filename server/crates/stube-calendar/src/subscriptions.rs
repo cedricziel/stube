@@ -252,7 +252,7 @@ pub(crate) async fn info(
     store: &mut Store,
     place: Place,
 ) -> Result<Option<SubscriptionInfo>, Problem> {
-    if place.kind() != CalendarKind::Added {
+    if place.kind() != CalendarKind::Added || !place.is_subscribed() {
         return Ok(None);
     }
     let household = store.tx.household().uuid();
@@ -367,8 +367,11 @@ async fn create(
         .execute(store.tx.conn())
         .await
         .map_err(database_error)?;
-    let place = Place::new(row.id, CalendarKind::Added, row.edits);
+    let id = row.id;
+    let edits = row.edits;
     store.added.push(row);
+    store.subscribed.insert(id);
+    let place = Place::subscribed(id, CalendarKind::Added, edits);
     manage::describe(ctx, store, place).await
 }
 
