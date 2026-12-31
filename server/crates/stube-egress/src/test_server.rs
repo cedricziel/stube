@@ -57,6 +57,11 @@ pub(crate) enum Body {
     Chunked(Vec<Vec<u8>>),
     /// Writes `Content-Length` but closes without sending a body.
     Declared(usize),
+    /// Writes `Content-Length` and fewer bytes, then closes.
+    Truncated {
+        declared: usize,
+        bytes: Vec<u8>,
+    },
 }
 
 /// One reply from the test server.
@@ -85,6 +90,20 @@ impl Reply {
             body: Body::Fixed(body.into()),
             delay: Duration::ZERO,
         }
+    }
+
+    pub(crate) fn redirect(location: &str) -> Self {
+        Self {
+            status: 302,
+            headers: vec![("Location".into(), location.into())],
+            body: Body::Fixed(Vec::new()),
+            delay: Duration::ZERO,
+        }
+    }
+
+    pub(crate) fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
     }
 
     pub(crate) fn body(mut self, body: Body) -> Self {
@@ -225,6 +244,12 @@ fn read_request(
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
         404 => "Not Found",
         500 => "Internal Server Error",
         _ => "Status",
@@ -248,6 +273,7 @@ fn write_reply(
         let len = match &reply.body {
             Body::Fixed(bytes) => bytes.len(),
             Body::Declared(len) => *len,
+            Body::Truncated { declared, .. } => *declared,
             Body::Chunked(_) => unreachable!(),
         };
         let _ = writeln!(head, "Content-Length: {len}");
@@ -256,7 +282,7 @@ fn write_reply(
     stream.write_all(head.as_bytes())?;
     stream.flush()?;
     match &reply.body {
-        Body::Fixed(bytes) => {
+        Body::Fixed(bytes) | Body::Truncated { bytes, .. } => {
             let _ = stream.write_all(bytes);
         }
         Body::Declared(_) => {}

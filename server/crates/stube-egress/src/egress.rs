@@ -18,6 +18,8 @@ use crate::resolver::{CheckedResolver, Lookup, LookupTimeout, NoAllowedAddress, 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Largest accepted response body, in bytes.
 pub const MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024;
+/// Most redirects a call follows.
+pub const MAX_REDIRECTS: u8 = 3;
 /// Most bytes a module-supplied `Accept` value may have.
 pub const MAX_ACCEPT_BYTES: usize = 1024;
 
@@ -42,6 +44,7 @@ pub struct Egress {
     policy: Arc<AddressPolicy>,
     timeout: Duration,
     max_response_bytes: u64,
+    max_redirects: u8,
 }
 
 /// One complete bounded answer, with the server that sent it.
@@ -78,6 +81,7 @@ impl Egress {
             Arc::new(SystemLookup),
             TIMEOUT,
             MAX_RESPONSE_BYTES,
+            MAX_REDIRECTS,
         )
     }
 
@@ -87,6 +91,7 @@ impl Egress {
         lookup: Arc<dyn Lookup>,
         timeout: Duration,
         max_response_bytes: u64,
+        max_redirects: u8,
     ) -> Result<Self, BuildError> {
         #[expect(
             deprecated,
@@ -118,6 +123,7 @@ impl Egress {
             policy,
             timeout,
             max_response_bytes,
+            max_redirects,
         })
     }
 
@@ -133,31 +139,55 @@ impl Egress {
                 asked.min(self.max_response_bytes)
             });
         let accept = req.accept;
-        tokio::time::timeout(timeout, self.fetch_once(req.url, accept, max_bytes))
+        tokio::time::timeout(timeout, self.fetch_loop(req.url, accept, max_bytes))
             .await
             .map_err(|_| EgressError::UpstreamTimeout)?
     }
 
-    async fn fetch_once(
+    async fn fetch_loop(
         &self,
         url: String,
         accept: Cow<'static, str>,
         max_bytes: u64,
     ) -> Result<Answer, EgressError> {
-        let current = parse_initial(&url)?;
-        check_url(&self.policy, &current, false)?;
-        let response = self
-            .client
-            .get(current.clone())
-            .header(reqwest::header::ACCEPT, accept.as_ref())
-            .header(reqwest::header::ACCEPT_ENCODING, "identity")
-            .send()
-            .await
-            .map_err(|error| classify(&error))?;
-        let status = response.status().as_u16();
-        let host = host_of(&current);
-        let body = read_body(response, max_bytes).await?;
-        Ok(Answer { status, body, host })
+        let mut current = parse_initial(&url)?;
+        let mut redirects: u8 = 0;
+        loop {
+            check_url(&self.policy, &current, redirects > 0)?;
+            let response = self
+                .client
+                .get(current.clone())
+                .header(reqwest::header::ACCEPT, accept.as_ref())
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
+                .send()
+                .await
+                .map_err(|error| classify(&error))?;
+            let status = response.status().as_u16();
+            let host = host_of(&current);
+            if is_redirect(status) {
+                if redirects >= self.max_redirects {
+                    return Err(EgressError::TooManyRedirects);
+                }
+                let location = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .ok_or(EgressError::DestinationNotAllowed(Reason::Redirect))?
+                    .to_str()
+                    .map_err(|_| EgressError::DestinationNotAllowed(Reason::Redirect))?;
+                if location.trim().is_empty() {
+                    return Err(EgressError::DestinationNotAllowed(Reason::Redirect));
+                }
+                let mut next = current
+                    .join(location)
+                    .map_err(|_| EgressError::DestinationNotAllowed(Reason::Redirect))?;
+                next.set_fragment(None);
+                current = next;
+                redirects += 1;
+                continue;
+            }
+            let body = read_body(response, max_bytes).await?;
+            return Ok(Answer { status, body, host });
+        }
     }
 }
 
@@ -236,6 +266,10 @@ fn check_url(policy: &AddressPolicy, url: &Url, redirect: bool) -> Result<(), Eg
     Ok(())
 }
 
+fn is_redirect(status: u16) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
+}
+
 fn host_of(url: &Url) -> String {
     match url.host() {
         Some(Host::Domain(domain)) => domain.to_owned(),
@@ -306,8 +340,15 @@ mod tests {
         timeout: Duration,
         max_response_bytes: u64,
     ) -> Egress {
-        Egress::with_policy(roots(), policy, lookup, timeout, max_response_bytes)
-            .expect("test egress")
+        Egress::with_policy(
+            roots(),
+            policy,
+            lookup,
+            timeout,
+            max_response_bytes,
+            MAX_REDIRECTS,
+        )
+        .expect("test egress")
     }
 
     #[test]
@@ -635,6 +676,319 @@ mod tests {
         request.max_response_bytes = Some(8);
         let error = large.send(request).await.expect_err("lowered size");
         assert_eq!(error, EgressError::ResponseTooLarge);
+    }
+
+    #[tokio::test]
+    async fn each_redirect_is_checked() {
+        let first = TestServer::start(loopback_ip(3), |request| match request.target.as_str() {
+            "/ok" => Reply::redirect("https://second.example/ok"),
+            "/private" => Reply::redirect("https://10.0.0.5/admin"),
+            "/http" => Reply::redirect("http://second.example/ok"),
+            "/inward" => Reply::redirect("https://inward.example/feed"),
+            "/malformed" => Reply::redirect("https://[::1"),
+            "/missing" => Reply {
+                status: 302,
+                headers: Vec::new(),
+                body: Body::Fixed(Vec::new()),
+                delay: Duration::ZERO,
+            },
+            _ => Reply::status(404, "no route"),
+        });
+        let second = TestServer::start(loopback_ip(4), |_| Reply::ok("second"));
+        let lookup = TestLookup::new()
+            .answer("first.example", [first.addr().to_string()])
+            .answer("second.example", [second.addr().to_string()])
+            .answer("inward.example", ["10.0.0.5:443"]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let ok = egress
+            .fetch(OutboundRequest::get(
+                "https://first.example/ok",
+                "text/calendar",
+            ))
+            .await
+            .expect("public redirect");
+        assert_eq!(ok.body, Bytes::from_static(b"second"));
+        assert_eq!(second.requests().len(), 1);
+        for (path, reason) in [
+            ("/private", Reason::Address),
+            ("/http", Reason::Scheme),
+            ("/inward", Reason::Address),
+            ("/malformed", Reason::Redirect),
+            ("/missing", Reason::Redirect),
+        ] {
+            let url = format!("https://first.example{path}");
+            let error = egress
+                .fetch(OutboundRequest::get(url, "text/calendar"))
+                .await
+                .expect_err("redirect refused");
+            assert_eq!(error, EgressError::DestinationNotAllowed(reason), "{path}");
+        }
+        assert_eq!(first.requests().len(), 6);
+    }
+
+    #[tokio::test]
+    async fn fourth_redirect_is_refused() {
+        let server = TestServer::start(loopback_ip(5), |request| {
+            let number: u32 = request
+                .target
+                .trim_start_matches('/')
+                .parse()
+                .expect("step");
+            if number == 4 {
+                Reply::ok("end")
+            } else {
+                Reply::redirect(&format!("/{}", number + 1))
+            }
+        });
+        let lookup = TestLookup::new().answer("first.example", [server.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let error = egress
+            .fetch(OutboundRequest::get(
+                "https://first.example/0",
+                "text/calendar",
+            ))
+            .await
+            .expect_err("fourth redirect");
+        assert_eq!(error, EgressError::TooManyRedirects);
+        let three = egress
+            .fetch(OutboundRequest::get(
+                "https://first.example/1",
+                "text/calendar",
+            ))
+            .await
+            .expect("three redirects");
+        assert_eq!(three.body, Bytes::from_static(b"end"));
+        assert_eq!(server.requests().len(), 8);
+    }
+
+    #[tokio::test]
+    async fn redirect_to_a_private_address_reaches_nobody() {
+        let target = TestServer::start(loopback_ip(6), |_| Reply::ok("private target"));
+        let first = TestServer::start(loopback_ip(7), |_| {
+            Reply::redirect("https://denied.example/secret")
+        });
+        let lookup = TestLookup::new()
+            .answer("first.example", [first.addr().to_string()])
+            .answer("denied.example", [target.addr().to_string()]);
+        let egress = make_egress(
+            lookup.clone(),
+            policy(true, vec!["127.0.1.6/32".parse().expect("private target")]),
+        );
+        let error = egress
+            .fetch(OutboundRequest::get(
+                "https://first.example/",
+                "text/calendar",
+            ))
+            .await
+            .expect_err("private redirect");
+        assert_eq!(error, EgressError::DestinationNotAllowed(Reason::Address));
+        assert_eq!(first.requests().len(), 1);
+        assert_eq!(lookup.calls("denied.example"), 1);
+        assert_eq!(target.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn mixed_answers_are_rechecked_on_every_hop() {
+        let first = TestServer::start(loopback_ip(21), |_| {
+            Reply::redirect("https://second.example/landing")
+        });
+        let second = TestServer::start(loopback_ip(22), |_| Reply::ok("public"));
+        let lookup = TestLookup::new()
+            .answer(
+                "first.example",
+                ["10.0.0.5:443".to_owned(), first.addr().to_string()],
+            )
+            .answer(
+                "second.example",
+                [second.addr().to_string(), "10.0.0.6:443".to_owned()],
+            );
+        let egress = make_egress(lookup.clone(), policy(true, Vec::new()));
+        let answer = egress
+            .fetch(OutboundRequest::get(
+                "https://first.example/start",
+                "text/calendar",
+            ))
+            .await
+            .expect("mixed answers");
+        assert_eq!(answer.body, Bytes::from_static(b"public"));
+        assert_eq!(lookup.calls("first.example"), 1);
+        assert_eq!(lookup.calls("second.example"), 1);
+        assert_eq!(first.requests().len(), 1);
+        assert_eq!(second.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn redirect_carries_nothing_of_the_first_address() {
+        let first = TestServer::start(loopback_ip(8), |request| match request.target.as_str() {
+            "/secret/path?token=first-secret" => {
+                Reply::redirect("https://second.example/landing?x=1#frag")
+            }
+            "/relative" => Reply::redirect("/moved?token=two#frag"),
+            "/fragment" => Reply::redirect("https://second.example/frag?z=9#secret-frag"),
+            "/moved?token=two" => Reply::ok("done"),
+            _ => Reply::redirect("https://second.example/landing?x=2"),
+        });
+        let second = TestServer::start(loopback_ip(9), |_| Reply::ok("done"));
+        let lookup = TestLookup::new()
+            .answer("first.example", [first.addr().to_string()])
+            .answer("second.example", [second.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+
+        let absolute = egress
+            .fetch(OutboundRequest::get(
+                "https://first.example/secret/path?token=first-secret",
+                "text/calendar",
+            ))
+            .await
+            .expect("absolute redirect");
+        assert_eq!(absolute.body, Bytes::from_static(b"done"));
+        let relative = egress
+            .fetch(OutboundRequest::get(
+                "https://first.example/relative",
+                "text/calendar",
+            ))
+            .await
+            .expect("relative redirect");
+        assert_eq!(relative.body, Bytes::from_static(b"done"));
+        let fragment = egress
+            .fetch(OutboundRequest::get(
+                "https://first.example/fragment",
+                "text/calendar",
+            ))
+            .await
+            .expect("fragment redirect");
+        assert_eq!(fragment.body, Bytes::from_static(b"done"));
+
+        let second_requests = second.requests();
+        let targets: Vec<&str> = second_requests.iter().map(|r| r.target.as_str()).collect();
+        assert_eq!(targets, ["/landing?x=1", "/frag?z=9"]);
+        let first_requests = first.requests();
+        assert_eq!(first_requests[2].target, "/moved?token=two");
+        for request in second_requests
+            .iter()
+            .chain(std::iter::once(&first_requests[2]))
+        {
+            let mut keys: Vec<&str> = request.headers.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["accept", "accept-encoding", "host", "user-agent"]);
+            assert_eq!(request.headers["accept"], "text/calendar");
+            assert_eq!(request.headers["accept-encoding"], "identity");
+            assert!(request.headers["user-agent"].starts_with("Stube/"));
+            assert_eq!(request.method, "GET");
+            let rendered = format!("{request:?}");
+            assert!(!rendered.contains("first-secret"), "{rendered}");
+            assert!(!rendered.contains("secret/path"), "{rendered}");
+            assert!(!request.target.contains('#'), "{rendered}");
+        }
+        assert_eq!(first_requests[0].target, "/secret/path?token=first-secret");
+    }
+
+    #[tokio::test]
+    async fn answer_names_the_last_server() {
+        let first = TestServer::start(loopback_ip(10), |request| match request.target.as_str() {
+            "/direct" => Reply::ok("direct"),
+            "/ok" => Reply::redirect("https://SECOND.example/answer"),
+            "/404" => Reply::redirect("https://second.example/not-found"),
+            "/500" => Reply::redirect("https://second.example/error"),
+            "/truncated" => Reply::redirect("https://second.example/truncated"),
+            "/slow" => Reply::redirect("https://second.example/slow"),
+            "/large" => Reply::redirect("https://second.example/large"),
+            _ => Reply::status(404, "no route"),
+        });
+        let second = TestServer::start(loopback_ip(11), |request| match request.target.as_str() {
+            "/answer" => Reply::ok("ok")
+                .header("X-Forwarded-Host", "evil.example")
+                .header("Content-Location", "https://evil.example/answer")
+                .header("Location", "https://evil.example/answer"),
+            "/not-found" => Reply::status(404, "missing"),
+            "/error" => Reply::status(500, "broken"),
+            "/truncated" => Reply::status(200, "x").body(Body::Truncated {
+                declared: 100,
+                bytes: vec![b'x'; 10],
+            }),
+            "/slow" => Reply::ok("slow").delay(Duration::from_secs(3)),
+            "/large" => Reply::ok(vec![b'x'; 100]),
+            _ => Reply::status(404, "no route"),
+        });
+        let lookup = TestLookup::new()
+            .answer("first.example", [first.addr().to_string()])
+            .answer("second.example", [second.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let direct = egress
+            .send(OutboundRequest::get(
+                "https://first.example/direct",
+                "text/calendar",
+            ))
+            .await
+            .expect("direct");
+        assert_eq!(direct.host, "first.example");
+
+        let ok = egress
+            .send(OutboundRequest::get(
+                "https://first.example/ok",
+                "text/calendar",
+            ))
+            .await
+            .expect("redirected");
+        assert_eq!(
+            (ok.status, ok.body.as_ref(), ok.host.as_str()),
+            (200, b"ok".as_slice(), "second.example")
+        );
+        assert_eq!(
+            host_of(&Url::parse("https://BÜCHER.example/Path").unwrap()),
+            "xn--bcher-kva.example"
+        );
+        for (path, status, body) in [("/404", 404, "missing"), ("/500", 500, "broken")] {
+            let answer = egress
+                .send(OutboundRequest::get(
+                    format!("https://first.example{path}"),
+                    "text/calendar",
+                ))
+                .await
+                .expect("complete error answer");
+            assert_eq!(
+                (answer.status, answer.body.as_ref(), answer.host.as_str()),
+                (status, body.as_bytes(), "second.example")
+            );
+        }
+        let truncated = egress
+            .send(OutboundRequest::get(
+                "https://first.example/truncated",
+                "text/calendar",
+            ))
+            .await;
+        assert!(truncated.is_err(), "{truncated:?}");
+        let mut large_request =
+            OutboundRequest::get("https://first.example/large", "text/calendar");
+        large_request.max_response_bytes = Some(16);
+        let large = egress.send(large_request).await;
+        assert_eq!(large, Err(EgressError::ResponseTooLarge));
+        // The slow reply is left out of the exact request count: it times out while the
+        // local server sleeps, so whether its request was recorded is timing-dependent.
+        assert_eq!(first.requests().len(), 6);
+        assert_eq!(second.requests().len(), 5);
+        let mut slow_request = OutboundRequest::get("https://first.example/slow", "text/calendar");
+        slow_request.timeout = Some(Duration::from_secs(1));
+        let slow = egress.send(slow_request).await;
+        assert_eq!(slow, Err(EgressError::UpstreamTimeout));
+    }
+
+    #[tokio::test]
+    async fn slow_answer_ends_in_time_over_all_redirects() {
+        let first = TestServer::start(loopback_ip(13), |_| {
+            Reply::redirect("https://second.example/end").delay(Duration::from_millis(500))
+        });
+        let second = TestServer::start(loopback_ip(14), |_| {
+            Reply::ok("late").delay(Duration::from_millis(500))
+        });
+        let lookup = TestLookup::new()
+            .answer("first.example", [first.addr().to_string()])
+            .answer("second.example", [second.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let mut request = OutboundRequest::get("https://first.example/start", "text/calendar");
+        request.timeout = Some(Duration::from_millis(750));
+        let error = egress.send(request).await.expect_err("timed out");
+        assert_eq!(error, EgressError::UpstreamTimeout);
     }
 
     #[tokio::test]
