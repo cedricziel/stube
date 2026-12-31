@@ -45,6 +45,7 @@ import '../modules_index.dart';
 import '../notifications/notifications_controller.dart';
 import '../notifications/notifications_page.dart';
 import '../open_link_page.dart';
+import '../page_handoff.dart';
 import '../private_link.dart';
 import '../search_line.dart';
 import '../sessions_page.dart';
@@ -100,6 +101,7 @@ class ModuleShell extends StatefulWidget {
     this.discovery,
     this.notifications,
     this.now = DateTime.now,
+    this.offerPage = offerPageThroughHandoff,
     super.key,
   });
 
@@ -171,6 +173,9 @@ class ModuleShell extends StatefulWidget {
 
   /// The clock the once-a-minute reads are measured on.
   final DateTime Function() now;
+
+  /// Offers the open page to the person's other devices, or withdraws it when null.
+  final Future<void> Function(Uri? page) offerPage;
 
   @override
   State<ModuleShell> createState() => _ModuleShellState();
@@ -599,6 +604,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _offerPage(null);
     _copyLifetime?.stop();
     _stopChecks();
     if (_ios) {
@@ -1787,6 +1793,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Stop work tied to the departing household or account.
   void _dropAccountWork() {
+    // No frame may come while the window is hidden.
+    _offerPage(null);
     _accountWork++;
     _modulesFresh = false;
     _dropDynamicApps();
@@ -2149,6 +2157,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // The system may have stopped offering the page while Hub was away.
+      if (_offered case final page?) unawaited(widget.offerPage(page));
       // The greeting and the ages on Home follow the clock, whatever the reads below say.
       setState(() {});
       _checkFolder();
@@ -2435,8 +2445,34 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
   }
 
+  /// The page last offered to the person's other devices.
+  Uri? _offered;
+
+  /// The address of the open page, or null when there is none to continue elsewhere.
+  Uri? _openPage() {
+    if (_ended || _signingOut || _switching != null || _problem != null) {
+      return null;
+    }
+    for (final module in _modules.value ?? const <ModuleItem>[]) {
+      if (module.id != _open || moduleDestination(module) == null) continue;
+      final route = _mounts[_open]?.route ?? '/';
+      return handoffAddress(widget.session.server.origin, module, route);
+    }
+    return null;
+  }
+
+  void _offerPage(Uri? page) {
+    if (page == _offered) return;
+    _offered = page;
+    unawaited(widget.offerPage(page));
+  }
+
   @override
   Widget build(BuildContext context) {
+    // Every change of tab, route, household or sign-in rebuilds the shell.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _offerPage(_openPage());
+    });
     final problem = _problem;
     if (problem != null) {
       final says = HubTexts.of(context);

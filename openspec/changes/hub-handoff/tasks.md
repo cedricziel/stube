@@ -5,8 +5,8 @@
 
 ## 2. Handoff on iPhone and iPad
 
-- [ ] 2.1 Offer the open page from the shell. Prove with `page_handoff_test.dart` cases `the_open_page_is_offered_without_its_query`, `undeclared_routes_offer_the_start_page`, `home_and_settings_offer_nothing` and `switching_household_and_signing_out_withdraw_the_page`.
-- [ ] 2.2 Publish and accept the activity in the iOS runner. Prove on a Mac with `PageHandoffTests` cases `anOfferedPageCarriesOnlyItsAddress`, `anotherAddressIsNotOffered`, `aContinuedPageWaitsForDart` and `otherActivitiesAreNotClaimed`. Describe Handoff in `docs/general-links.md`.
+- [x] 2.1 Offer the open page from the shell. Prove with the `handoff` group of `scheme_link_test.dart`: `the_open_page_is_offered_without_its_query`, `undeclared_routes_offer_the_start_page`, `home_and_settings_offer_nothing`, `leaving_the_shell_withdraws_the_page` and `switching_household_never_offers_the_old_page`.
+- [ ] 2.2 Publish and accept the activity in the iOS runner. Prove on a Mac with `PageHandoffTests` cases `anOfferedPageCarriesOnlyItsAddress`, `anotherAddressIsNotOffered`, `theAppListsTheActivityType`, `aContinuedPageWaitsForDart` and `otherActivitiesAreNotClaimed`. Describe Handoff in `docs/general-links.md`.
 
 ## 3. The exact page of Photos, Tasks and Tables
 
