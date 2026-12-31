@@ -1,6 +1,7 @@
 //! The routes that read people and faces.
 
-use http::{HeaderMap, StatusCode, header};
+use axum::body::Body;
+use http::{HeaderMap, Request, StatusCode, header};
 use serde_json::Value;
 
 use super::seeing::{global, link};
@@ -324,4 +325,177 @@ async fn asset_faces_are_refused_to_those_who_may_not_see_them() {
     }
     let refused = world.refused(&guest, &path).await;
     assert_eq!(refused, (403, FORBIDDEN.to_owned()));
+}
+
+/// Whether nearly all of `jpeg` is of one colour: 0 is red, 1 green and 2 blue.
+fn is_all(jpeg: &[u8], colour: usize) -> bool {
+    let picture = image::load_from_memory(jpeg).unwrap().into_rgb8();
+    picture.pixels().all(|pixel| {
+        (0..3).all(|at| {
+            if at == colour {
+                pixel[at] > 200
+            } else {
+                pixel[at] < 50
+            }
+        })
+    })
+}
+
+/// A picture that is blue on the right, and red above green on the left.
+fn picture() -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(400, 200, |x, y| {
+        image::Rgb(match (x < 200, y < 100) {
+            (true, true) => [250, 0, 0],
+            (true, false) => [0, 250, 0],
+            (false, _) => [0, 0, 250],
+        })
+    });
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    jpeg.into_inner()
+}
+
+impl World {
+    async fn thumbnail(
+        &self,
+        principal: &Principal,
+        path: &str,
+        has: Option<&str>,
+    ) -> (StatusCode, HeaderMap, Bytes) {
+        let mut request = Request::get(path);
+        if let Some(tag) = has {
+            request = request.header(header::IF_NONE_MATCH, tag);
+        }
+        let routes = people_api::routes(&self.reading.store);
+        let request = request.body(Body::empty()).unwrap();
+        self.send(routes, principal, request).await
+    }
+}
+
+#[tokio::test]
+async fn thumbnail_is_a_square_around_the_face() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let photo = world.library_photo_of(picture()).await;
+    world.belongs(photo, &alice).await;
+    let face = world.add_face_like(photo, None, 1.0).await;
+    let below = "UPDATE m_photos.ml_faces SET box = '{0.1,0.55,0.1,0.2}' WHERE id = $1";
+    world.run(below, face).await;
+
+    let path = format!("/faces/{face}/thumbnail");
+    let (status, headers, body) = world.thumbnail(&alice, &path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-cache");
+    let small = image::load_from_memory(&body).unwrap();
+    assert_eq!((small.width(), small.height()), (160, 160));
+    assert!(is_all(&body, 1));
+
+    let tag = headers[header::ETAG].to_str().unwrap();
+    let (status, headers, body) = world.thumbnail(&alice, &path, Some(tag)).await;
+    assert_eq!((status, body.len()), (StatusCode::NOT_MODIFIED, 0));
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-cache");
+
+    let large = format!("{path}?size=320");
+    let (status, _, body) = world.thumbnail(&alice, &large, Some(tag)).await;
+    assert_eq!(status, StatusCode::OK);
+    let large = image::load_from_memory(&body).unwrap();
+    assert_eq!((large.width(), large.height()), (320, 320));
+    let other = format!("{path}?size=161");
+    assert_eq!(world.refused(&alice, &other).await.0, 400);
+
+    // A face that is found elsewhere in the photo is another picture.
+    let to_the_right = "UPDATE m_photos.ml_faces SET box = '{0.7,0.1,0.1,0.2}' WHERE id = $1";
+    world.run(to_the_right, face).await;
+    let (status, _, body) = world.thumbnail(&alice, &path, Some(tag)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(is_all(&body, 2));
+}
+
+#[tokio::test]
+async fn thumbnail_is_refused_to_those_who_may_not_see_the_face() {
+    let world = World::with_faces_on().await;
+    let (alice, bob) = (world.member("owner").await, world.member("member").await);
+    let (guest, stranger) = (world.member("guest").await, world.another_member().await);
+    let photo = world.library_photo_of(picture()).await;
+    world.belongs(photo, &alice).await;
+    world.belongs(photo, &guest).await;
+    let face = world.add_face_like(photo, None, 1.0).await;
+    let path = format!("/faces/{face}/thumbnail");
+    let (_, headers, _) = world.thumbnail(&alice, &path, None).await;
+    let tag = headers[header::ETAG].to_str().unwrap();
+
+    let not_found = (404, NOT_FOUND.to_owned());
+    for principal in [&bob, &stranger, &link(&world)] {
+        assert_eq!(world.refused(principal, &path).await, not_found);
+        // Knowing the tag does not help.
+        let (status, _, _) = world.thumbnail(principal, &path, Some(tag)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let refused = world.refused(&guest, &path).await;
+    assert_eq!(refused, (403, FORBIDDEN.to_owned()));
+    let (status, _, _) = world.thumbnail(&guest, &path, Some(tag)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let nobody = format!("/faces/{}/thumbnail", Uuid::now_v7());
+    assert_eq!(world.refused(&alice, &nobody).await, not_found);
+    world.switch_off();
+    assert_eq!(world.refused(&alice, &path).await, not_found);
+    let (status, _, _) = world.thumbnail(&alice, &path, Some(tag)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn there_is_no_thumbnail_of_a_photo_that_is_hidden_or_in_the_trash() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    for hide in [true, false] {
+        let photo = world.library_photo_of(picture()).await;
+        world.belongs(photo, &alice).await;
+        let face = world.add_face_like(photo, None, 1.0).await;
+        let path = format!("/faces/{face}/thumbnail");
+        let (status, headers, _) = world.thumbnail(&alice, &path, None).await;
+        assert_eq!(status, StatusCode::OK);
+        if hide {
+            world.hide(photo, &alice).await;
+        } else {
+            let trash = "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1";
+            world.run(trash, photo).await;
+        }
+        for tag in [None, headers[header::ETAG].to_str().ok()] {
+            let (status, _, _) = world.thumbnail(&alice, &path, tag).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+    }
+}
+
+#[tokio::test]
+async fn there_is_no_thumbnail_until_a_changed_photo_is_read_again() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let photo = world.library_photo_of(picture()).await;
+    world.belongs(photo, &alice).await;
+    let face = world.add_face_like(photo, None, 1.0).await;
+    let path = format!("/faces/{face}/thumbnail");
+    let changed = "UPDATE m_photos.assets SET revision = revision + 1 WHERE id = $1";
+    world.run(changed, photo).await;
+    let (status, headers, _) = world.thumbnail(&alice, &path, None).await;
+    assert_eq!(status, StatusCode::OK, "only its details changed");
+
+    // Its face may be elsewhere now, and somebody else's where it was.
+    world.ready(photo, AssetKind::Photo).await;
+    for tag in [None, headers[header::ETAG].to_str().ok()] {
+        let (status, _, _) = world.thumbnail(&alice, &path, tag).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    // Nor once Stube has given up on it.
+    let given_up = "UPDATE m_photos.ml_face_asset_state SET needed = false WHERE asset_id = $1";
+    world.run(given_up, photo).await;
+    assert_eq!(world.refused(&alice, &path).await.0, 404);
+
+    let read = "UPDATE m_photos.ml_faces SET asset_revision = 2 WHERE asset_id = $1";
+    world.run(read, photo).await;
+    let (status, _, _) = world.thumbnail(&alice, &path, None).await;
+    assert_eq!(status, StatusCode::OK);
 }

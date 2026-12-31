@@ -219,10 +219,21 @@ impl PhotosStore {
         .await
         .map_err(|_| internal())?;
         tx.commit().await.map_err(|_| internal())?;
-        let hash: BlobHash = hash
-            .ok_or_else(not_found)?
-            .parse()
-            .map_err(|_| internal())?;
+        self.preview_at(scope, asset, &hash.ok_or_else(not_found)?)
+            .await
+    }
+
+    /// The preview of `asset` that is stored under `hash`, or `not-found` when it is gone.
+    /// Like [`Self::preview`], this checks no person's access.
+    pub(crate) async fn preview_at(
+        &self,
+        scope: &TxScope,
+        asset: Uuid,
+        hash: &str,
+    ) -> Result<Bytes, Problem> {
+        let internal = || Problem::core(CoreProblem::Internal);
+        let ctx = self.ctx()?;
+        let hash: BlobHash = hash.parse().map_err(|_| internal())?;
         let owner =
             GlobalId::from_parts(crate::MODULE_ID, "asset", asset).map_err(|_| internal())?;
         let mut body = match ctx
@@ -232,7 +243,7 @@ impl PhotosStore {
             .await
         {
             Ok(blob) => blob.body,
-            Err(BlobError::NotFound) => return Err(not_found()),
+            Err(BlobError::NotFound) => return Err(Problem::core(CoreProblem::NotFound)),
             Err(_) => return Err(internal()),
         };
         let mut preview = BytesMut::new();

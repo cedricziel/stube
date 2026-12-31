@@ -15,6 +15,7 @@
 
 mod batch;
 mod cluster;
+mod crop;
 mod faces;
 mod forget;
 mod library;
