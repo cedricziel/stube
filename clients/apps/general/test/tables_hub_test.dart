@@ -22,6 +22,7 @@ import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_module/stube_module.dart' show SaveDialog, StubeClient;
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/chip_labels.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/german_screen.dart';
@@ -1693,6 +1694,34 @@ void main() {
     expect(retry.every((call) => call.method == 'GET'), isTrue);
     expect(server.memberWrites, hasLength(writes));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_choices_are_whole_with_large_text', (tester) async {
+    final seed = await _seedInventory(server);
+    final api = _api(server);
+    final current = await api.getTable(id: seed.tableId);
+    await api.addTableField(
+      id: seed.tableId,
+      ifMatch: current.etag,
+      body: const NewTableField(
+        kind: TableFieldKind.text,
+        name: 'Where the spare parts and the manual are kept',
+      ),
+    );
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openHub(
+      tester,
+      // Tall, so that the grid builds its rows.
+      size: const Size(320, 3000),
+      language: StubeLanguage.german,
+    );
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    for (final panel in ['Filtern', 'Sortieren', 'Teilen']) {
+      await tapText(tester, panel);
+      expectWholeChips(tester);
+      expect(tester.takeException(), isNull, reason: panel);
+    }
   });
 
   testWidgets('hub_filter_errors_follow_language', (tester) async {

@@ -602,7 +602,7 @@ class _PublishDialogState extends State<_PublishDialog> {
                 for (final icon in _publishIcons)
                   ChoiceChip(
                     avatar: StubeIcon(icon),
-                    label: Text(copy.publishIconName(icon)),
+                    label: ChipLabel(copy.publishIconName(icon)),
                     selected: _icon == icon,
                     onSelected: locked
                         ? null
