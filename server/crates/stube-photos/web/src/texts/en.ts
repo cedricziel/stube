@@ -87,6 +87,8 @@ export const en = {
     select: "Select",
     open: "Open",
     addToAlbum: "Add to album",
+    /** On the page of a person, for photos that show somebody else. */
+    notThisPerson: "Not this person",
     actions: { Favourite: "Favourite", Unfavourite: "Unfavourite", Archive: "Archive", Unarchive: "Unarchive" },
     photoActions: "Photo actions",
     actionsFor: (count: number): string => `Actions for ${String(count)} ${photos(count)}`,

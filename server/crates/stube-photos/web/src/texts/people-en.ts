@@ -21,6 +21,36 @@ export const peopleEn = {
   back: "Back to People",
   addName: "Add name",
   rename: "Rename",
+  more: "More actions",
+  notThem: {
+    title: (photos: number): string => (photos === 1 ? "Is this somebody else?" : `Do these ${String(photos)} photos show somebody else?`),
+    about: (photos: number): string =>
+      photos === 1
+        ? "Stube takes this photo off the page for everyone in the household and does not put it back. It stays in the library."
+        : "Stube takes these photos off the page for everyone in the household and does not put them back. They stay in the library.",
+    confirm: "Take off this page",
+    again: "Try again",
+    cancel: "Cancel",
+    done: (photos: number): string => (photos === 1 ? "1 photo is no longer on this page" : `${String(photos)} photos are no longer on this page`),
+    failed: "That did not work. Try again.",
+  },
+  same: {
+    action: "Same person as…",
+    title: "Who is the same person?",
+    about: "Choose somebody who is the same person. Stube then shows all their photos on one page.",
+    nobody: "There is nobody else yet.",
+    question: "Are they the same person?",
+    /** Who stays keeps the name, or takes the other one's. */
+    detail: (name: string | null, other: string | null): string => {
+      const who = name ?? other;
+      const lost = name !== null && other !== null && name !== other ? ` The name ${other} goes away.` : "";
+      return `All photos are then shown ${who === null ? "on one page" : `as ${who}`}, for everyone in the household.${lost} This cannot be undone.`;
+    },
+    back: "Back",
+    confirm: "Make one person",
+    gone: "One of them isn't here any more.",
+    failed: "That did not work. Try again.",
+  },
   name: {
     label: "Name",
     audience: "Everyone in the household who sees a photo of this person sees the name too.",

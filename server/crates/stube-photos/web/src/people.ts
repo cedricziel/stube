@@ -79,6 +79,37 @@ export async function namePerson(
   return data;
 }
 
+/** Gives all faces of `other` to `person`; `other` is gone afterwards. */
+export async function mergePeople(
+  api: ApiAccess,
+  person: Person,
+  other: Person,
+  key: string,
+  signal: AbortSignal,
+): Promise<Person> {
+  const { data } = await clientOf(api).POST("/api/photos/v1/persons/{id}/merge", {
+    params: { path: { id: localId(person.id) }, header: idempotent(key) },
+    body: { sources: [other.id] },
+    signal,
+  });
+  return data;
+}
+
+/** Takes `person` off the photos `assets`, and every copy of them that the member sees, for good. */
+export async function takeOff(
+  api: ApiAccess,
+  person: string,
+  assets: readonly string[],
+  key: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await clientOf(api).POST("/api/photos/v1/persons/{id}/assets/remove", {
+    params: { path: { id: localId(person) }, header: idempotent(key) },
+    body: { assets: [...assets] },
+    signal,
+  });
+}
+
 export const isProblem = (error: unknown, status: number): boolean =>
   error instanceof ProblemError && error.status === status;
 

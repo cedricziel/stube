@@ -208,6 +208,13 @@ Stube can also find the people in your photos. This is off until somebody who ma
 2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
 3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**.
 
+Stube is sometimes wrong. You can correct that on the page of the person:
+
+- **Somebody else is in a photo.** Choose **Select**, then the photos, then **Not this person**.
+- **Somebody is there twice.** Open **More actions → Same person as…**, choose the other one and confirm. This cannot be undone.
+
+Every change is for the whole household.
+
 Stube stores the place of each face in the photo, a list of numbers that describes how it looks, and the names you give. All of this stays in Stube's database. Members see a person only in photos that they may see anyway. Guests and people with a link see nobody.
 
 When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. To delete that too, choose **Delete all face data** at the same place. This removes all faces, people and names of the household and cannot be undone.
