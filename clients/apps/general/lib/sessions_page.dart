@@ -94,7 +94,7 @@ class _SessionsPageState extends State<SessionsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(_says.sessions)),
+    appBar: StubeAppBar(title: _says.sessions),
     body: _busy && _sessions.isEmpty
         ? StubeLoading(label: _says.checkingSessions)
         : StubeActionPage(

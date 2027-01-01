@@ -116,6 +116,12 @@ PY
 for _ in $(seq 300); do curl -sf "http://127.0.0.1:$port/readyz" >/dev/null && break; sleep 0.1; done
 curl -sf "http://127.0.0.1:$port/readyz" | grep -q '"status":"ready"' || { cat "$work/server.log"; exit 1; }
 curl -sf "http://127.0.0.1:$port/healthz" | grep -q '"status":"ok"'
+# An approved version whose files changed: the next process leaves it out and starts anyway.
+admin_db_psql "$name" "INSERT INTO core.module_packages
+  (id, repository, repository_id, version, state, module_id, module_name, manifest, component,
+   sha256, actions, job_id, requested_by, approved_by, approved_at)
+  VALUES (gen_random_uuid(), 'ada/pantry', 7, '1.0.0', 'approved', 'pantry', 'Pantry', '', '',
+   '', '[]', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), now())"
 # A worker opens contexts for owners of its selected queues and starts no public API.
 worker_admin_port=$(free_port)
 cd "$work"
@@ -134,6 +140,7 @@ worker_pid=$!
 cd - >/dev/null
 for _ in $(seq 100); do curl -sf "http://127.0.0.1:$worker_admin_port/healthz" >/dev/null && break; sleep 0.1; done
 curl -sf "http://127.0.0.1:$worker_admin_port/healthz" | grep -q '"status":"ok"' || { cat "$work/worker.log"; exit 1; }
+grep 'left an installed module out' "$work/worker.log" | grep -q pantry
 curl -sf -D "$work/discovery-headers" "http://127.0.0.1:$port/.well-known/stube" | python3 -c '
 import json, sys
 doc = json.load(sys.stdin)
@@ -196,6 +203,8 @@ assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTask
 assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
 assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
 assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
+assert doc["paths"]["/api/photos/v1/map/clusters"]["get"]["operationId"] == "listMapClusters", doc
+assert doc["paths"]["/api/photos/v1/map/basemap"]["get"]["operationId"] == "getMapBasemap", doc
 # An answer says whether pictures were compared too; older servers did not, so it is optional.
 answer = doc["components"]["schemas"]["SearchResponse"]
 assert answer["properties"]["semantic"]["type"] == "boolean" and "semantic" not in answer["required"], answer

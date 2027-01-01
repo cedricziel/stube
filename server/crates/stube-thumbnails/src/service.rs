@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::TryStreamExt as _;
@@ -11,6 +12,7 @@ use stube_sdk::{
     BlobError, BlobHash, Blobs, BoxFuture, ByteRange, CORE_ID, ContentGrant, GlobalId, Problem,
     QuotaScope, Thumbnail, ThumbnailSize, Thumbnails,
 };
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use uuid::Uuid;
 
 use crate::decode::output_limit;
@@ -26,6 +28,13 @@ const WITHOUT_ACCOUNT: i64 = 50;
 /// How many of those may be small ones, so that a long list leaves room for an opened photo.
 const SMALL_WITHOUT_ACCOUNT: i64 = 30;
 const ON_SERVER: i64 = 1000;
+
+/// One request at a time counts the waiting previews and queues another, so that the caps
+/// above hold under a burst. Exact for one server process. Nothing waits for its turn while
+/// it holds a database connection.
+static QUEUEING: LazyLock<Arc<Mutex<()>>> = LazyLock::new(Arc::default);
+/// How long a request waits for its turn before it is told to ask again.
+const TURN_WAIT: Duration = Duration::from_secs(5);
 
 /// The files previews are made of: pictures, the first page of a PDF, and a frame of a video.
 const MEDIA_TYPES: [&str; 14] = [
@@ -53,6 +62,8 @@ pub struct ModuleThumbnails {
     jobs: Arc<ModuleJobs>,
     /// The core's own blobs, under which offered previews are stored.
     blobs: Arc<dyn Blobs>,
+    /// [`QUEUEING`].
+    pub(crate) queueing: Arc<Mutex<()>>,
 }
 
 impl std::fmt::Debug for ModuleThumbnails {
@@ -102,6 +113,8 @@ enum Queued {
     Capped,
     /// Its job ended without a preview; the row is marked failed.
     GivenUp,
+    /// The caps decide, and they have not been counted in this request's turn.
+    Uncounted,
 }
 
 impl ModuleThumbnails {
@@ -120,6 +133,7 @@ impl ModuleThumbnails {
             module,
             jobs,
             blobs,
+            queueing: Arc::clone(&QUEUEING),
         }
     }
 
@@ -145,51 +159,67 @@ impl ModuleThumbnails {
         if guest && !self.for_guests(scope, owner, hash, size).await? {
             return Err(BlobError::NotFound);
         }
-        let mut tx = self.store.begin(scope).await?;
-        if !self.store.referenced(&mut tx, hash, owner).await? {
-            return Err(BlobError::NotFound);
-        }
-        if !MEDIA_TYPES.contains(&media_type) {
-            return Ok(Thumbnail::Unavailable);
-        }
-        let full = self.full(account, size).await?;
-        // A failure with a time is the server's, and is forgotten once that time passed.
-        let row: Row = sqlx::query_as(
-            "INSERT INTO core.thumbnails AS t \
-               (household_id, id, owner_module, owner_type, owner_id, source_hash, size, state, \
-                requested_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8) \
-             ON CONFLICT (household_id, owner_module, owner_type, owner_id, source_hash, size) \
-             DO UPDATE SET asked_at = now(), \
-               state = CASE WHEN t.state = 'failed' AND t.retry_at <= now() THEN 'pending' \
-                       ELSE t.state END, \
-               job_id = CASE WHEN t.state = 'failed' AND t.retry_at <= now() THEN NULL \
-                        ELSE t.job_id END \
-             RETURNING id, state, thumb_hash, width, height, job_id",
-        )
-        .bind(tx.household())
-        .bind(Uuid::now_v7())
-        .bind(owner.module())
-        .bind(owner.type_name())
-        .bind(owner.uuid())
-        .bind(hash.as_bytes().as_slice())
-        .bind(column(size))
-        .bind(account)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(backend)?;
-        if row.state == "pending" {
-            match self.queue(&mut tx, &row, (account, guest), full).await? {
-                Queued::Waiting => {}
-                // Over a cap: the transaction is dropped, so nothing is left behind.
-                Queued::Capped => return Ok(Thumbnail::Pending),
-                Queued::GivenUp => {
-                    tx.commit().await.map_err(problem)?;
-                    return Ok(Thumbnail::Unavailable);
+        // Whether the caps are reached, and this request's turn to queue.
+        let mut counted: Option<(bool, OwnedMutexGuard<()>)> = None;
+        let (tx, row) = loop {
+            let mut tx = self.store.begin(scope).await?;
+            if !self.store.referenced(&mut tx, hash, owner).await? {
+                return Err(BlobError::NotFound);
+            }
+            if !MEDIA_TYPES.contains(&media_type) {
+                return Ok(Thumbnail::Unavailable);
+            }
+            // A failure with a time is the server's, and is forgotten once that time passed.
+            let row: Row = sqlx::query_as(
+                "INSERT INTO core.thumbnails AS t \
+                   (household_id, id, owner_module, owner_type, owner_id, source_hash, size, state, \
+                    requested_by) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8) \
+                 ON CONFLICT (household_id, owner_module, owner_type, owner_id, source_hash, size) \
+                 DO UPDATE SET asked_at = now(), \
+                   state = CASE WHEN t.state = 'failed' AND t.retry_at <= now() THEN 'pending' \
+                           ELSE t.state END, \
+                   job_id = CASE WHEN t.state = 'failed' AND t.retry_at <= now() THEN NULL \
+                            ELSE t.job_id END \
+                 RETURNING id, state, thumb_hash, width, height, job_id",
+            )
+            .bind(tx.household())
+            .bind(Uuid::now_v7())
+            .bind(owner.module())
+            .bind(owner.type_name())
+            .bind(owner.uuid())
+            .bind(hash.as_bytes().as_slice())
+            .bind(column(size))
+            .bind(account)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(backend)?;
+            if row.state == "pending" {
+                let full = counted.as_ref().map(|(full, _)| *full);
+                match self.queue(&mut tx, &row, (account, guest), full).await? {
+                    Queued::Waiting => {}
+                    // Over a cap: the transaction is dropped, so nothing is left behind.
+                    Queued::Capped => return Ok(Thumbnail::Pending),
+                    Queued::GivenUp => {
+                        tx.commit().await.map_err(problem)?;
+                        return Ok(Thumbnail::Unavailable);
+                    }
+                    // Starts over, so that no connection is held while waiting.
+                    Queued::Uncounted => {
+                        drop(tx);
+                        let turn = Arc::clone(&self.queueing).lock_owned();
+                        let Ok(turn) = tokio::time::timeout(TURN_WAIT, turn).await else {
+                            return Ok(Thumbnail::Pending);
+                        };
+                        counted = Some((self.full(account, size).await?, turn));
+                        continue;
+                    }
                 }
             }
-        }
+            break (tx, row);
+        };
         tx.commit().await.map_err(problem)?;
+        drop(counted);
         match row.state.as_str() {
             "ready" => self.ready(scope, &row).await,
             "failed" => Ok(Thumbnail::Unavailable),
@@ -346,25 +376,31 @@ impl ModuleThumbnails {
         tx: &mut HouseholdTx,
         row: &Row,
         (account, guest): (Option<Uuid>, bool),
-        full: bool,
+        full: Option<bool>,
     ) -> Result<Queued, BlobError> {
         // `None` for a row never queued, and for a job cleaned up since.
-        let ended: Option<bool> = sqlx::query_scalar(
-            "SELECT state IN ('dead', 'cancelled') FROM core.jobs \
+        let job: Option<(bool, bool)> = sqlx::query_as(
+            "SELECT state IN ('dead', 'cancelled'), \
+                    kind = $2 AND state IN ('scheduled', 'pending') FROM core.jobs \
              WHERE id = $1 AND state IN ('scheduled', 'pending', 'running', 'dead', 'cancelled')",
         )
         .bind(row.job_id)
+        .bind(RENDER_GUEST_JOB)
         .fetch_optional(tx.conn())
         .await
         .map_err(backend)?;
-        match ended {
-            Some(false) => {
-                if account.is_some() && !full {
-                    self.take_over(tx, row, account).await?;
+        match job {
+            Some((false, for_a_guest)) => {
+                if account.is_some() && for_a_guest {
+                    match full {
+                        None => return Ok(Queued::Uncounted),
+                        Some(false) => self.take_over(tx, row, account).await?,
+                        Some(true) => {}
+                    }
                 }
                 return Ok(Queued::Waiting);
             }
-            Some(true) => {
+            Some((true, _)) => {
                 sqlx::query(
                     "UPDATE core.thumbnails SET state = 'failed', failure = 'job-ended', \
                        retry_at = now() + interval '24 hours', requested_by = NULL \
@@ -385,8 +421,10 @@ impl ModuleThumbnails {
                 scope: QuotaScope::Instance,
             });
         }
-        if full {
-            return Ok(Queued::Capped);
+        match full {
+            None => return Ok(Queued::Uncounted),
+            Some(true) => return Ok(Queued::Capped),
+            Some(false) => {}
         }
         let payload = serde_json::to_string(&Payload { thumbnail: row.id }).map_err(backend)?;
         let kind = if guest { RENDER_GUEST_JOB } else { RENDER_JOB };

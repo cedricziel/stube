@@ -1704,6 +1704,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/v1/map/basemap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getMapBasemap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photos/v1/map/clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMapClusters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/v1/persons": {
         parameters: {
             query?: never;
@@ -2606,6 +2638,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["coreAdminDiscardModulePackage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/module-packages/{id}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["coreAdminApproveModulePackage"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6366,6 +6414,11 @@ export interface components {
             module_id?: string | null;
             /** @description The module's name, once it was checked. */
             module_name?: string | null;
+            /**
+             * @description Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,
+             *     `damaged`, `replaced-by-folder`, `folder-unreadable` or `cannot-run`.
+             */
+            not_running?: string | null;
             /** @description The repository, as `owner/name`. */
             repository: string;
             /**
@@ -6373,6 +6426,8 @@ export interface components {
              * @description When somebody asked for it.
              */
             requested_at: string;
+            /** @description Whether the server runs it now. */
+            running: boolean;
             /** @description The SHA-256 over both files in hexadecimal, once they were checked. */
             sha256?: string | null;
             /** @description `fetching`, `checking`, `failed`, `ready`, `approved` or `retired`. */
@@ -6392,6 +6447,11 @@ export interface components {
             effect: string;
             /** @description Its title. */
             title: string;
+        };
+        /** @description Approves the version that was shown. */
+        ModulePackageApproval: {
+            /** @description The version's `sha256` as it was shown. */
+            sha256: string;
         };
         /** @description Asks for one version of a module. */
         ModulePackageRequest: {
@@ -7319,6 +7379,38 @@ export interface components {
             own: {
                 [key: string]: string;
             };
+        };
+        /** @description Photos that were taken near each other. */
+        PhotosMapCluster: {
+            /**
+             * @description The smallest box around the photos, `west,south,east,north`, as `bbox` takes it. No photo
+             *     of another cluster lies in it.
+             */
+            area: string;
+            /** Format: int64 */
+            count: number;
+            cover: components["schemas"]["PhotosMapCover"];
+            /**
+             * Format: double
+             * @description The mean position of the photos.
+             */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+            /** @description The place that all the photos share: a city, or else only a region or a country. */
+            place?: components["schemas"]["PhotosAssetPlace"];
+        };
+        /** @description The photos in a box of the map, grouped by where they were taken. */
+        PhotosMapClusters: {
+            /** @description The biggest first. */
+            clusters: components["schemas"]["PhotosMapCluster"][];
+        };
+        /** @description The newest photo of a cluster. */
+        PhotosMapCover: {
+            /** @description The global asset id. */
+            id: string;
+            /** @description The `v` of its thumbnail's address. */
+            thumb_v: string;
         };
         /** @description Who is the same person. */
         PhotosMergePersons: {
@@ -17709,6 +17801,130 @@ export interface operations {
             };
         };
     };
+    getMapBasemap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A GeoJSON FeatureCollection with the features land, lakes, borders and places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/geo+json": string;
+                };
+            };
+            /** @description The map has not changed */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMapClusters: {
+        parameters: {
+            query: {
+                /** @description The box of the map in degrees: west,south,east,north. West is greater than east when it crosses the 180th meridian */
+                bbox: string;
+                /** @description 0 to 20. The world is 2^(zoom + 2) cells wide, and photos in one cell are one cluster. The cells are larger when the box holds more than 2000 of them */
+                zoom: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photos of the caller's library in the box, by where they were taken */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosMapClusters"];
+                };
+            };
+            /** @description The box or the zoom is invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Share links cannot see where photos were taken */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The visible library exceeds the configured limit */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPersons: {
         parameters: {
             query?: {
@@ -18623,6 +18839,8 @@ export interface operations {
     listTimelineBuckets: {
         parameters: {
             query?: {
+                /** @description A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person */
+                bbox?: string;
                 /** @description photo or video */
                 kind?: string;
                 /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
@@ -18652,7 +18870,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The view, kind or person is invalid */
+            /** @description The view, kind, person or box is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -18703,6 +18921,8 @@ export interface operations {
     getTimelineBucket: {
         parameters: {
             query?: {
+                /** @description A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person */
+                bbox?: string;
                 /** @description photo or video */
                 kind?: string;
                 /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
@@ -18735,7 +18955,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The month, view, kind or person is invalid */
+            /** @description The month, view, kind, person or box is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -23170,6 +23390,90 @@ export interface operations {
                 };
             };
             /** @description The version was approved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminApproveModulePackage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The version's UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModulePackageApproval"];
+            };
+        };
+        responses: {
+            /** @description The version, which runs after a restart */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModulePackage"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not the version that was shown, or its ID belongs to another module */
             409: {
                 headers: {
                     [name: string]: unknown;

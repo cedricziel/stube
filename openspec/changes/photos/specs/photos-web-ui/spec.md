@@ -397,6 +397,20 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 - **WHEN** the video cannot be played, such as an unsupported codec or an `/original` response that is not a success
 - **THEN** the viewer shows the poster, the "Video" label with its duration and the message "This video can't be played here" as a status, and no link of its own to the video (the viewer's "Download original" action stays); if the player had focus, focus moves to the dialog and not to the page, and the next and previous controls still work
 
+### Requirement: The viewer's controls stay in one row
+
+The viewer SHALL show its controls in one row. Where the viewer is too narrow for all of them as icons, it SHALL keep Info, "Favourite", "Share link", "More", Previous and Next, and "More" SHALL hold the others in this order: download, "Add to album", "Zoom", "Archive", then the album's own actions. A Live Photo SHALL keep its play button in place of Info, which goes behind "More". No control SHALL be missing at any width, and the keyboard SHALL work as on a wide viewer.
+
+#### Scenario: A photo on a phone
+
+- **WHEN** the owner opens a photo in a window 320 pixels wide
+- **THEN** the controls take one row, and "More" opens the rest at least 8 pixels from the window's edge
+
+#### Scenario: Back from the album picker
+
+- **WHEN** a member opens "Add to album" from "More" and closes it
+- **THEN** the focus is on "More"
+
 ### Requirement: Photo zoom in the viewer
 
 The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose preview shows. Zooming SHALL request `GET /api/photos/v1/assets/{id}/original?v=<thumb_v>` once per content version, keep the fitted preview until it loads, then show it at actual size in a scrolling stage that Tab reaches and the arrow keys pan. Only the current request's result SHALL count, a real failure SHALL be remembered per content, and a revalidation SHALL leave the original alone unless the content changed.
@@ -773,16 +787,16 @@ An open album and the choice of photos for an album SHALL read their next photos
 
 ### Requirement: Map runs under the shell's content security policy
 
-The map view SHALL use MapLibre GL's CSP build with its worker served as a same-origin file of the Photos bundle and its stylesheet as a bundle CSS file, so it works under the shell's `worker-src 'self'` and `style-src 'self'` without `blob:` workers or inline styles, and SHALL request tiles only from Photos' own routes or the admin-configured tile URL.
+The map view SHALL draw without a worker, `blob:` URLs or a stylesheet of its own, and SHALL request nothing but Photos' own routes.
 
 #### Scenario: Map under the shell CSP
 
 - **WHEN** the map view opens in the shell with its production CSP
-- **THEN** the map renders, the console reports no CSP violation, and no worker is created from a `blob:` URL
+- **THEN** the map renders and the console reports no CSP violation
 
-#### Scenario: No third-party requests by default
+#### Scenario: No third-party requests
 
-- **WHEN** no tile URL is configured and a member pans the map
+- **WHEN** a member pans the map
 - **THEN** every request goes to the Stube origin
 
 ### Requirement: Phone grid

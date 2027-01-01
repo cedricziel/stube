@@ -2,7 +2,9 @@
  * Keeps what open Photos windows show up to date: each registered check runs when the page comes
  * to the front and, while it is visible, about every `every` milliseconds. One queue for the
  * module, so two windows never ask at the same time. A check answers `false`, or throws, when it
- * failed; the next one then waits twice as long, up to `MAX_WAIT_MS`.
+ * failed; the next one then waits twice as long, up to `MAX_WAIT_MS`. A computer that wakes up shows
+ * the page before it has a connection, so a first failure on coming back is tried again after
+ * `RETURN_RETRY_MS`, and every check runs once the browser says it is online.
  *
  * A check is told whether the page just came back, where it may read more than on a timed run.
  */
@@ -12,6 +14,7 @@ export const ALBUM_MS = 30_000;
 /** The timeline and the album lists. */
 export const LIST_MS = 60_000;
 const MAX_WAIT_MS = 300_000;
+const RETURN_RETRY_MS = 5_000;
 
 type Check = (returned: boolean) => Promise<boolean>;
 
@@ -58,7 +61,10 @@ async function settle(entry: Entry): Promise<void> {
   }
   entry.failures = ok ? 0 : entry.failures + 1;
   entry.due =
-    Date.now() + Math.min(MAX_WAIT_MS, entry.every * 2 ** entry.failures);
+    Date.now() +
+    (entry.returned && entry.failures === 1
+      ? RETURN_RETRY_MS
+      : Math.min(MAX_WAIT_MS, entry.every * 2 ** entry.failures));
   entry.busy = false;
   if (entry.again && ok && entries.has(entry)) run(entry, true);
   entry.again = false;
@@ -93,6 +99,11 @@ function back(): void {
   schedule();
 }
 
+function online(): void {
+  for (const entry of entries) entry.failures = 0;
+  back();
+}
+
 /** Registers a check; the answer takes it away again. */
 export function keepFresh(check: Check, every: number): () => void {
   // Started a little early, by chance, so that several tabs do not ask together.
@@ -107,6 +118,7 @@ export function keepFresh(check: Check, every: number): () => void {
   };
   if (entries.size === 0) {
     window.addEventListener("focus", back);
+    window.addEventListener("online", online);
     document.addEventListener("visibilitychange", back);
   }
   entries.add(entry);
@@ -116,6 +128,7 @@ export function keepFresh(check: Check, every: number): () => void {
     if (entries.size > 0) return;
     clearTimeout(timer);
     window.removeEventListener("focus", back);
+    window.removeEventListener("online", online);
     document.removeEventListener("visibilitychange", back);
     queue = null;
   };

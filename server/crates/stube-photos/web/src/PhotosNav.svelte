@@ -14,6 +14,7 @@
     changes,
     current,
     people,
+    map,
     onselect,
     onshown,
     news = $bindable(0),
@@ -26,6 +27,8 @@
     current: Section;
     /** Whether the People screen is offered. */
     people: boolean;
+    /** Whether the Map screen is offered. */
+    map: boolean;
     onselect: (section: Section) => void;
     /** The tabs are on the screen. */
     onshown?: () => void;
@@ -38,6 +41,7 @@
     { id: "timeline", label: texts.nav.timeline },
     { id: "albums", label: texts.nav.albums },
     ...(people ? [{ id: "people" as const, label: texts.nav.people }] : []),
+    ...(map ? [{ id: "map" as const, label: texts.nav.map }] : []),
   ]);
 
   let reads = 0;

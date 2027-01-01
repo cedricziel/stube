@@ -405,3 +405,36 @@ fn a_synthetic_border_names_the_town_and_no_country() {
         Some("AA")
     );
 }
+
+#[test]
+fn the_world_map_has_its_layers_and_the_names_of_the_big_towns() {
+    let map: serde_json::Value = serde_json::from_slice(world().unwrap()).unwrap();
+
+    let features = map["features"].as_array().unwrap();
+    let kinds: Vec<_> = features
+        .iter()
+        .map(|feature| (&feature["id"], &feature["geometry"]["type"]))
+        .map(|(id, kind)| (id.as_str().unwrap(), kind.as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("land", "MultiPolygon"),
+            ("lakes", "MultiPolygon"),
+            ("borders", "MultiLineString"),
+            ("places", "MultiPoint"),
+        ]
+    );
+    let towns = &features[3];
+    let names = |language: &str| towns["properties"][language].as_array().unwrap().clone();
+    let english = names("en");
+    let munich = english.iter().position(|name| name == "Munich").unwrap();
+    assert_eq!(names("de")[munich], "München");
+    assert_eq!(
+        towns["geometry"]["coordinates"][munich],
+        serde_json::json!([11.57, 48.14])
+    );
+    for column in [names("de"), names("population")] {
+        assert_eq!(column.len(), english.len());
+    }
+}

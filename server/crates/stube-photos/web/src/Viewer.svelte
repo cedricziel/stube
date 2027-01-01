@@ -334,6 +334,7 @@
       String(sourceFile !== undefined),
       String(canChangeState),
       String(archivedNow),
+      String(narrow),
     ].join("|");
     if (!open || !root) {
       lastShape = undefined;
@@ -738,7 +739,85 @@
     onsetcover(asset.id);
   }
 
-  /** The album's actions: labelled buttons, or behind "More" on a narrow viewer so the tools keep to two rows. */
+  /** How wide the row of actions is; 0 until it is drawn. */
+  let rowWidth = $state(0);
+  /** A control and the space after it, in pixels: `--control-md` and `--space-2`. */
+  const STEP = 36 + 8;
+  /** Whether the actions do not fit in one row as icons, so that the lesser ones go behind "More". */
+  const narrow = $derived.by(() => {
+    const icons = [
+      true,
+      liveShown,
+      canZoom,
+      canChangeState && asset,
+      canChangeState && asset && archivedNow !== undefined,
+      canAddToAlbum && asset,
+      shareable === asset?.id,
+      albumItems.length > 0,
+      canDownload && asset,
+    ].filter(Boolean).length;
+    return rowWidth > 0 && (icons + 2) * STEP - 8 > rowWidth;
+  });
+  const downloadLabel = $derived(
+    asset?.kind === "photo" && asset.has_motion === true
+      ? texts.viewer.downloadBoth
+      : texts.viewer.download,
+  );
+  const archiveLabel = $derived(
+    archivedNow ? texts.viewer.unarchive : texts.viewer.archive,
+  );
+  const toggleInfo = (): void => void (infoOpen = !infoOpen);
+  const toggleZoom = (): void => {
+    zoomTo(!zoomed);
+  };
+  const toggleArchived = (): void => void change("archived", !archivedNow);
+
+  /** What is behind "More": the album's actions, and on a narrow viewer the lesser tools before them. */
+  const moreItems = $derived.by((): MenuItem[] => {
+    if (!narrow || !asset) return albumItems;
+    const list: MenuItem[] = [];
+    if (canDownload)
+      list.push({
+        id: "download",
+        label: downloadLabel,
+        icon: "download",
+        disabled: downloadBusy,
+        onselect: () => void download(),
+      });
+    // A Live Photo has one button more, so its info makes room.
+    if (liveShown)
+      list.push({
+        id: "info",
+        label: texts.viewer.info,
+        icon: "info",
+        onselect: toggleInfo,
+      });
+    if (canAddToAlbum)
+      list.push({
+        id: "add",
+        label: texts.viewer.addToAlbum,
+        icon: "photos",
+        onselect: openAdd,
+      });
+    if (canZoom)
+      list.push({
+        id: "zoom",
+        label: zoomed ? texts.viewer.zoomOut : texts.viewer.zoom,
+        icon: zoomed ? "zoom-out" : "zoom-in",
+        onselect: toggleZoom,
+      });
+    if (canChangeState && archivedNow !== undefined)
+      list.push({
+        id: "archive",
+        label: archiveLabel,
+        icon: "archive",
+        disabled: writeBusy,
+        onselect: toggleArchived,
+      });
+    return [...list, ...albumItems];
+  });
+
+  /** The album's actions: labelled buttons, or behind "More" on a narrow viewer. */
   const albumItems = $derived.by((): MenuItem[] => {
     const list: MenuItem[] = [];
     if (canSetCover && onsetcover && asset)
@@ -1041,15 +1120,17 @@
     <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap on
          their own and keep their size; Previous and Next stay together. The DOM order is the tab
          order. A wrapping variant of the shared `actions` row is for the second consumer. -->
-    <div class="viewer-actions">
+    <div class={["viewer-actions", { narrow }]} bind:clientWidth={rowWidth}>
       <div class="tools">
-        <IconButton
-          label={texts.viewer.info}
-          icon="info"
-          aria-expanded={infoOpen}
-          aria-controls={panelId}
-          onclick={() => (infoOpen = !infoOpen)}
-        />
+        {#if !narrow || !liveShown}
+          <IconButton
+            label={texts.viewer.info}
+            icon="info"
+            aria-expanded={infoOpen}
+            aria-controls={panelId}
+            onclick={toggleInfo}
+          />
+        {/if}
         {#if liveShown}
           <IconButton
             label={texts.viewer.play}
@@ -1060,14 +1141,12 @@
             }}
           />
         {/if}
-        {#if canZoom}
+        {#if canZoom && !narrow}
           <IconButton
             label={texts.viewer.zoom}
-            icon={zoomed ? "minimize" : "maximize"}
+            icon={zoomed ? "zoom-out" : "zoom-in"}
             aria-pressed={zoomed}
-            onclick={() => {
-              zoomTo(!zoomed);
-            }}
+            onclick={toggleZoom}
           />
         {/if}
         {#if canChangeState && asset}
@@ -1081,16 +1160,16 @@
             onclick={() => void change("favourite", !pressed)}
           />
         {/if}
-        {#if canChangeState && asset && archivedNow !== undefined}
+        {#if canChangeState && asset && archivedNow !== undefined && !narrow}
           <IconButton
-            label={archivedNow ? texts.viewer.unarchive : texts.viewer.archive}
+            label={archiveLabel}
             icon="archive"
             aria-busy={writeBusy || undefined}
             aria-disabled={writeBusy || undefined}
-            onclick={() => void change("archived", !archivedNow)}
+            onclick={toggleArchived}
           />
         {/if}
-        {#if canAddToAlbum && asset}
+        {#if canAddToAlbum && asset && !narrow}
           <IconButton
             label={texts.viewer.addToAlbum}
             icon="photos"
@@ -1104,12 +1183,12 @@
             onclick={openLink}
           />
         {/if}
-        {#if albumItems.length > 0}
+        {#if moreItems.length > 0}
           <span class="behind-more">
             <MenuButton
               label={texts.selection.more}
               icon="more"
-              items={albumItems}
+              items={moreItems}
             />
           </span>
         {/if}
@@ -1123,12 +1202,10 @@
             {item.label}
           </Button>
         {/each}
-        {#if canDownload && asset}
+        {#if canDownload && asset && !narrow}
           <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
           <IconButton
-            label={asset.kind === "photo" && asset.has_motion === true
-              ? texts.viewer.downloadBoth
-              : texts.viewer.download}
+            label={downloadLabel}
             icon="download"
             aria-busy={downloadBusy || undefined}
             onclick={() => void download()}
@@ -1299,6 +1376,12 @@
     .tools :global(.beside) {
       display: none;
     }
+  }
+  .narrow .behind-more {
+    display: contents;
+  }
+  .narrow .tools :global(.beside) {
+    display: none;
   }
   .viewer-actions {
     container-type: inline-size;

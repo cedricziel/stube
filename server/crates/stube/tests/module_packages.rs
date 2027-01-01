@@ -12,6 +12,7 @@ use std::time::Duration;
 use github::{API, COMPONENT, FILES, GitHub, hex, manifest};
 use serde_json::{Value, json};
 use stube::module_packages::{ATTEMPTS, ApiHandle, Beside, FETCH_JOB, Installer, contribute};
+use stube::wasm_modules::AtStart;
 use stube_db::module_packages;
 use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx;
@@ -82,7 +83,7 @@ impl Fixture {
             outbound: github.clone(),
             beside: Arc::new(beside),
         };
-        handle.set(test.db().clone(), Some(installer));
+        handle.set(test.db().clone(), Some(installer), AtStart::default());
         let mut registry = Registry::default();
         registry.register_core(Box::new(Core(handle))).unwrap();
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
@@ -271,6 +272,44 @@ async fn taken_id_is_refused() {
             .publishes("v1.0.0", &manifest(id, "1.0.0"), COMPONENT);
         f.fails("id-taken").await;
     }
+}
+
+#[tokio::test]
+async fn id_of_another_publisher_is_refused() {
+    let f = Fixture::new().await;
+    f.github
+        .publishes("v1.0.0", &manifest("shelf", "1.0.0"), COMPONENT);
+    let db = f.test.db();
+    let mut tx = db.instance_tx().await.unwrap();
+    let (theirs, account) = (Uuid::now_v7(), AccountId::new());
+    module_packages::request(
+        &mut tx,
+        theirs,
+        "bo/shelf",
+        "3.0.0",
+        Uuid::now_v7(),
+        account,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    module_packages::checking(db, theirs).await.unwrap();
+    let checked = module_packages::Checked {
+        repository_id: 8,
+        module_id: "shelf",
+        module_name: "Shelf",
+        manifest: b"",
+        component: b"",
+        sha256: [0; 32],
+        actions: json!([]),
+    };
+    module_packages::ready(db, theirs, &checked).await.unwrap();
+    let mut tx = db.instance_tx().await.unwrap();
+    module_packages::approve(&mut tx, theirs, &"00".repeat(32), account)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    f.fails("other-publisher").await;
 }
 
 #[tokio::test]

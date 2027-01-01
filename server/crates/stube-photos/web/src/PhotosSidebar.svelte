@@ -23,6 +23,7 @@
     changes,
     onview,
     onpeople,
+    onmap,
     onallalbums,
     onalbum,
     onnew,
@@ -31,9 +32,9 @@
   }: {
     api: ApiAccess;
     signal: AbortSignal;
-    /** "timeline", "favourites", "archive", "people", "albums" or the open album's id. */
+    /** "timeline", "favourites", "archive", "people", "map", "albums" or the open album's id. */
     current: string;
-    /** Whether the session may use albums. */
+    /** Whether the session may use albums, and with them the map. */
     albums: boolean;
     /** Whether the People screen is offered. */
     people: boolean;
@@ -41,6 +42,7 @@
     changes: number;
     onview: (view: "timeline" | "favourites" | "archive") => void;
     onpeople: () => void;
+    onmap: () => void;
     onallalbums: () => void;
     onalbum: (id: string) => void;
     onnew: () => void;
@@ -98,7 +100,7 @@
 
   /** An open album with no row here is marked at "All albums". */
   const unlisted = $derived(
-    !["timeline", "favourites", "archive", "people", "albums"].includes(
+    !["timeline", "favourites", "archive", "people", "map", "albums"].includes(
       current,
     ) &&
       !own.some((item) => item.id === current) &&
@@ -180,6 +182,7 @@
         onpeople,
       )}{/if}
     {#if albums}
+      {@render place("map", texts.nav.map, "map", onmap)}
       <div class="albums-head">
         <h2>{texts.nav.albums}</h2>
         <button

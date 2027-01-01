@@ -31,8 +31,9 @@
   import { type Listed, Listing } from "./listing.ts";
   import FolderDownload from "./FolderDownload.svelte";
   import { mounted } from "./open.ts";
+  import { PHOTOS, createPreviews } from "./previews.ts";
   import { visitorLabel } from "./shared-space.ts";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
 
   /**
@@ -72,6 +73,11 @@
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
   );
+
+  const previews = untrack(() => createPreviews(ctx.api, PHOTOS));
+  onDestroy(() => {
+    previews.destroy();
+  });
 
   type Shown =
     | { readonly kind: "loading" }
@@ -318,6 +324,7 @@
     {:else}
       <Items
         {items}
+        {previews}
         label={labelOf(shown.self)}
         view={mode}
         bind:selected

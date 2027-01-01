@@ -67,7 +67,8 @@ actor WatchSignIn {
     case server
   }
 
-  /// The request did not leave the Watch, so the server cannot have used up the token.
+  /// The request did not leave the Watch, so the server cannot have used up the token or changed
+  /// anything.
   struct Unsent: Error { let cause: URLError }
 
   private struct Access {
@@ -178,6 +179,12 @@ actor WatchSignIn {
     unsaved = nil
     try store.save(nil)
   }
+
+  /// Hub turned it off or it ended. A locked Keychain does not say so.
+  func isGone() -> Bool { (try? store.read() == nil) ?? false }
+
+  /// Sends a change and returns the status. Throws `Unsent` only if nothing left the Watch.
+  func change(_ request: URLRequest) async throws -> Int { try await send(request).1 }
 
   func stored() throws -> StoredWatchSignIn? { try store.read() }
 
@@ -293,8 +300,8 @@ actor WatchSignIn {
   }
 }
 
-/// One request to the token endpoint. It keeps the app running until the answer is there, because
-/// the wrist often goes down first, and a lost answer can end the sign-in.
+/// A change or a request to the token endpoint. It keeps the app running until the answer is there,
+/// because the wrist often goes down first, and a lost answer can end the sign-in.
 private final class Sending: @unchecked Sendable {
   private let lock = NSLock()
   private let done = DispatchSemaphore(value: 0)
@@ -306,7 +313,7 @@ private final class Sending: @unchecked Sendable {
   }
 
   init() {
-    ProcessInfo.processInfo.performExpiringActivity(withReason: "sign-in") { [done] expired in
+    ProcessInfo.processInfo.performExpiringActivity(withReason: "request") { [done] expired in
       // The system calls a second time when the time is up.
       if expired { done.signal() } else { done.wait() }
     }

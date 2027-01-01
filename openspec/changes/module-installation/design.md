@@ -28,9 +28,10 @@ Before it builds its modules, the server reads the approved versions and the kno
 
 - **No table yet:** nothing is installed. The migration runs later in the same start.
 - **Database not reachable:** the server starts without installed modules, so `/healthz` answers as today. Once the database is there and has approved versions, the server ends with an error before it is ready, and the service manager starts it again. Compose starts the database first, so this is rare.
-- **`install = false`:** the server reads only the known IDs.
+- **`install = false`:** the server reads only the known IDs. A late database then ends no start, because the next one would load nothing either.
+- **The operator's folder cannot be read:** no approved version is loaded, because the folder may have a module with the same ID and the folder wins.
 
-A `[modules.<id>]` section stops the server today if no module has that ID. The known IDs are accepted too, so a stopped module or `install = false` does not block a start. The check stays where it is, before anything listens, and a typing mistake is still refused. If the database is not reachable, the section of an installed module counts as unknown and the start is refused until it is.
+A `[modules.<id>]` section stops the server today if no module has that ID. The known IDs are accepted too, so a stopped module or `install = false` does not block a start. The check stays where it is, before anything listens, and a typing mistake is still refused. If the database is not reachable, the section of an installed module counts as unknown and the start is refused until it is. The message names both reasons.
 
 `stube worker` reads the same way. `stube admin` loads no installed module and needs only the known IDs, so nothing here stands in the way of a recovery link.
 
@@ -50,7 +51,7 @@ Every version that was never approved can be discarded, in any state. At most fi
 
 A job that starts and finds `checking` marks the version `failed`: the server ended while it checked that version, and trying again could end it again. A row whose job is dead counts as `failed` too.
 
-Whether a version *runs* is not a state. The list compares it with the packages that this process loaded and gives the reason when they differ: waiting for a restart, left out, replaced by the folder, or switched off.
+Whether a version *runs* is not a state. The list compares it with the packages that this process loaded and gives the reason when they differ: waiting for a restart, left out, replaced by the folder, or switched off in the configuration.
 
 ### D3. Fetch
 
@@ -74,7 +75,7 @@ Approve and stop change the row and write the audit entry in one transaction. On
 
 A household that turned the module on is not asked again for an update.
 
-An assistant needs a stricter rule. A member's approval of an assistant lists tools by name and can allow changes without a question, deletions included. An action that only changed things, and deletes in the new version, would then run unasked. So the host sets `always_confirm` on every deleting action of a module from outside, from a release or from the folder. No standing approval covers such a tool, whatever an update or a consent page says. Members lose the choice to let an assistant delete unasked in these modules. Tools with a new name need a new approval already.
+An assistant needs a stricter rule. A member's approval of an assistant lists tools by name and can allow changes without a question, deletions included. An action that only changed things, and deletes in the new version, would then run unasked. So the host sets `always_confirm` on every deleting action of a module from outside, from a release or from the folder. No standing approval covers such a tool, whatever an update or a consent page says. Members lose the choice to let an assistant delete unasked in these modules, and an app that cannot ask can no longer call these actions. Tools with a new name need a new approval already.
 
 *Alternative: remove changed tools from the approvals.* A consent given between the approval and the restart would put them back.
 

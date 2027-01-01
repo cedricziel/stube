@@ -17,6 +17,11 @@
             try? await manager.signalEnumerator(for: .workingSet)
         }
 
+        public func checkForChanges(_ identifier: String) async throws {
+            // The system ignores a signal for any other folder.
+            try await NSFileProviderManager(for: Self.domain(identifier))?.signalEnumerator(for: .workingSet)
+        }
+
         public func remove(_ identifier: String) async throws {
             try await NSFileProviderManager.remove(Self.domain(identifier))
         }

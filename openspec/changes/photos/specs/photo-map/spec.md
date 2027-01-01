@@ -8,7 +8,7 @@ Shows where photos were taken on a map that works without any external service, 
 
 ### Requirement: Map clusters over the caller's library
 
-`GET /api/photos/v1/map/clusters` and `photos_map_clusters` SHALL take a bounding box, a zoom 0–20 and optional `from`, `to`, `view`, and SHALL return at most 2 000 clusters (mean position, count, cover) of the caller's visible geotagged assets, never the caller's hidden ones. Single assets SHALL be clusters of count 1; boxes crossing the antimeridian SHALL work.
+`GET /api/photos/v1/map/clusters` and `photos_map_clusters` SHALL take a bounding box and a zoom 0–20, and SHALL return at most 2 000 clusters (mean position, count, area, cover and the place its photos share) of the geotagged assets in the caller's library, the archive included, never the caller's hidden ones. The area of a cluster SHALL hold its assets and no others, so that it can be asked for as a box. Boxes crossing the antimeridian SHALL work.
 
 #### Scenario: World view
 
@@ -17,8 +17,13 @@ Shows where photos were taken on a map that works without any external service, 
 
 #### Scenario: Street level
 
-- **WHEN** the member requests zoom 18 around one address
-- **THEN** each asset there is a cluster of count 1 with its own position
+- **WHEN** the member requests zoom 18 over the area of a cluster whose photos were taken in two streets
+- **THEN** each street is a cluster of its own and their counts sum to that of the first
+
+#### Scenario: What a cluster is called
+
+- **WHEN** a cluster holds photos of Munich and Nuremberg
+- **THEN** its place has the region `Bavaria` and the country but no city, in the language of the reader
 
 #### Scenario: Antimeridian
 
@@ -27,7 +32,7 @@ Shows where photos were taken on a map that works without any external service, 
 
 #### Scenario: Another member's private location
 
-- **WHEN** another member's private geotagged photo lies inside the box
+- **WHEN** another member's private geotagged photo, or one the caller sees only through an album, lies inside the box
 - **THEN** it is in no cluster and no count
 
 #### Scenario: Invalid box
@@ -69,26 +74,54 @@ Photos SHALL name an asset's place (nearest place within 50 km, region, country 
 - **WHEN** 1 000 geotagged photos are indexed
 - **THEN** the server opens no outbound connection for geocoding
 
-### Requirement: Basemap works offline, external tiles are opt-in
+### Requirement: The photos of an area are a timeline
 
-`GET /api/photos/v1/map/basemap` SHALL serve the public-domain GeoJSON basemap that distribution's geo-data fetch places in `/data/photos/basemap/`, with immutable caching, and SHALL answer 404 `urn:stube:problem:not-found` while it is absent. `GET /api/photos/v1/map/config` SHALL return the basemap URL and, only when the instance configures `[modules.photos.map] tile_url`, that tile source with its attribution. Share-link principals SHALL always get the offline basemap only.
+`GET /api/photos/v1/timeline/buckets` and `/{key}` SHALL take `bbox`, in the form of a cluster's area, instead of `view` and `person`, and SHALL list the assets of the caller's library taken in that box, the archive included and the caller's hidden ones left out.
 
-#### Scenario: Default instance
+#### Scenario: Open a cluster
 
-- **WHEN** no tile URL is configured
-- **THEN** the map config names only the offline basemap and the web UI fetches nothing from other hosts
+- **WHEN** a member asks for the timeline with the area of a cluster of 12 photos
+- **THEN** its months hold those 12 photos
 
-#### Scenario: Configured tiles
+#### Scenario: Somebody else's photo in the area
 
-- **WHEN** an admin configures `tile_url` and `attribution`
-- **THEN** members' map config includes them and the UI shows the attribution
+- **WHEN** another member's private photo was taken in the same box
+- **THEN** it is in no month and no count
+
+#### Scenario: Box and view together
+
+- **WHEN** a request names `bbox` and `view` or `person`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
+
+### Requirement: The world map ships with the server
+
+`GET /api/photos/v1/map/basemap` SHALL serve a GeoJSON world map (RFC 7946) with land, lakes, borders and big towns named in English and German, compiled into the server, with an ETag. The map SHALL need no download, no setting and no other host, on the web and in the apps, and SHALL credit GeoNames.
+
+#### Scenario: After a normal update
+
+- **WHEN** a household's server is updated and a member opens the map
+- **THEN** they see the world with their photos, and every request goes to the Stube origin
 
 #### Scenario: Unauthenticated
 
-- **WHEN** a request without credentials asks for the map config
+- **WHEN** a request without credentials asks for the basemap
 - **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
 
-#### Scenario: Basemap not fetched yet
+### Requirement: Members see where photos were taken
 
-- **WHEN** the geo-data fetch has not run and a member requests the basemap
-- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and the map view shows clusters on a plain background
+The Photos window on the web, Hub and the Photos app SHALL show a member the world with the clusters of their photos, each with its newest photo and its count and named by place and count for assistive technology. The map SHALL move by drag, pinch and wheel, by buttons and, on the web, by keyboard. Choosing a cluster SHALL zoom to it, or open its photos when it cannot be split further. A guest and a share link SHALL NOT be offered the map.
+
+#### Scenario: From the world to a photo
+
+- **WHEN** a member chooses the cluster `Munich, 12 photos` until it cannot be split
+- **THEN** they see those photos by month and can open one
+
+#### Scenario: No photo has a place
+
+- **WHEN** no photo in the library has a location
+- **THEN** the map says so and why
+
+#### Scenario: Guest
+
+- **WHEN** a guest opens the address of the map
+- **THEN** they are sent to their photos

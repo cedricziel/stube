@@ -58,7 +58,19 @@ An anchor is a small JSON document: a format number and the change state of ever
 
 An anchor holds IDs and states, never names.
 
-The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens, after its own changes, and from the event stream while it is open. There is no push through Apple, because that would tell Apple when a household changes files.
+The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens or comes back to the front, and once a minute while it runs, also behind other windows on the Mac. The server has no event stream yet; once it has one, Hub can signal from it instead of by the clock. There is no push through Apple, because that would tell Apple when a household changes files.
+
+### Open in Hub
+
+On the Mac the extension adds **Open in Hub** to the context menu as an action of its own (`NSFileProviderCustomAction`). It hands Hub the documented link `dev.stube.general:/open?url=<web address>`, so Hub checks it like any other link and says when the file is not available. The extension opens the Hub that contains it by its path, so no other app that claims the same scheme gets the link.
+
+iPhone and iPad do not get the entry. There an action would need a second extension with a screen of its own, and Apple documents opening the containing app only for Today widgets and iMessage apps.
+
+### Keep Downloaded
+
+On the Mac the extension adds **Keep Downloaded** and **Stop Keeping Downloaded** to the context menu. It stores the IDs of the chosen items in a file of its own on the device, and gives each the policy `downloadEagerlyAndKeepDownloaded`. Everything else has `inherited`, so the system passes the choice of a folder on to all it holds, also to what is added later. After **Stop Keeping Downloaded** the copies stay until the Mac needs the room.
+
+The anchor holds which items the system knows to keep. A change request reports those that differ, so the system hears of every choice once, also after a restart. The choice belongs to one device and is not sent to the server. An item that is gone is forgotten.
 
 ### Saving
 

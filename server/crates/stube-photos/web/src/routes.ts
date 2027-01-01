@@ -5,7 +5,7 @@
  */
 
 /** The screens that a narrow window reaches by its tabs. */
-export type Section = "timeline" | "albums" | "people";
+export type Section = "timeline" | "albums" | "map" | "people";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ASSET_ID = new RegExp(`^stube:photos:asset:${UUID}$`);
@@ -48,3 +48,22 @@ export function parseAssetRoute(path: string): AssetRoute | null {
   if (id === null) return null;
   return id === undefined ? { kind: "unavailable" } : { kind: "detail", id };
 }
+
+/** The module-relative route of the Map screen. */
+export const MAP_PATH = "/map";
+
+const AREA_PATH = "/map/area";
+const NUMBER = "-?\\d+(?:\\.\\d+)?";
+const AREA = new RegExp(`^${NUMBER}(?:,${NUMBER}){3}$`);
+
+/** The route of the photos taken in an area: `west,south,east,north`. */
+export const areaPath = (area: string): string =>
+  `${AREA_PATH}/${encodeURIComponent(area)}`;
+
+/** The area whose photos `path` shows; `null` for every other path, `undefined` for no area. */
+export const parseAreaRoute = (path: string): string | null | undefined =>
+  idUnder(path, AREA_PATH, AREA);
+
+/** Whether `path` is the map or the photos of one of its areas. */
+export const isMapRoute = (path: string): boolean =>
+  path === MAP_PATH || parseAreaRoute(path) !== null;

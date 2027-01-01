@@ -88,6 +88,9 @@ public actor SignIn {
         }
     }
 
+    /// The address of the server, while somebody is signed in.
+    func server() throws -> String? { try store.read()?.server }
+
     public func isSignedIn() throws -> Bool { try store.read() != nil }
 
     /// Forgets the sign-in, then asks the server to end it. Without the server it still ends

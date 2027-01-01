@@ -36,6 +36,7 @@ mod library;
 mod lifecycle;
 mod lookup;
 pub mod manifest;
+mod map;
 mod members;
 pub mod meta;
 pub mod migrations;
@@ -126,6 +127,10 @@ impl Module for Photos {
         contributions.add(assets::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(phone_backups::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(lookup::tool().map_err(|error| ModuleError(error.to_string()))?);
+        for route in map::routes() {
+            contributions.add(route);
+        }
+        contributions.add(map::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
         pairing_job::contribute(contributions, self.0.clone());
         pairing_sweep::contribute(contributions, self.0.clone());
@@ -181,6 +186,7 @@ impl Module for Photos {
                 "list_phone_backups" => phone_backups::call_tool(module, ctx).await,
                 "status" => status::call_tool(module, ctx, &self.2).await,
                 "lookup" => lookup::call_tool(module, ctx, args).await,
+                "map_clusters" => map::call_tool(module, ctx, args).await,
                 "set_state" => state::call_tool(module, ctx, args).await,
                 "create_album" | "list_albums" | "get_album" | "list_album_assets"
                 | "add_to_album" | "remove_from_album" | "update_album" => {

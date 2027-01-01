@@ -684,13 +684,24 @@ impl Fixture {
 
     /// Stops the server and starts one with `modules` on the same data.
     pub async fn restart_with(&mut self, modules: Vec<Box<dyn stube_sdk::Module>>) {
-        if let Some(running) = self.running.take() {
-            running.shutdown().await.unwrap();
-        }
+        let loaded = server::load(&self.sources(&[]), modules).unwrap();
+        self.restart(loaded).await;
+    }
+
+    /// The configuration of this server, with `more`.
+    pub fn sources(&self, more: &[(&'static str, String)]) -> stube::config::Sources {
         let mut env = self.env();
         env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{}", self.addr)));
         env.push(("STUBE_MCP__ENABLED", "true".to_owned()));
-        let loaded = server::load(&sources(&env, &self.dir), modules).unwrap();
+        env.extend_from_slice(more);
+        sources(&env, &self.dir)
+    }
+
+    /// Stops the server and starts `loaded` in its place.
+    pub async fn restart(&mut self, loaded: server::Loaded) {
+        if let Some(running) = self.running.take() {
+            running.shutdown().await.unwrap();
+        }
         let running = serve(loaded, Router::new());
         running.wait_ready(&self.addr).await;
         self.running = Some(running);
@@ -905,6 +916,7 @@ impl Fixture {
                     "photos_remove_from_album".to_owned(),
                     "photos_get_asset".to_owned(),
                     "photos_lookup".to_owned(),
+                    "photos_map_clusters".to_owned(),
                     "photos_status".to_owned(),
                     "photos_list_persons".to_owned(),
                     "photos_get_person".to_owned(),

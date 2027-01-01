@@ -426,4 +426,57 @@ void main() {
     expect(page.remove('member'), {'household': 'home', 'account': 'me'});
     expect(jsonDecode(jsonEncode(page)), example['page']);
   });
+
+  /// The Watch makes the same changes directly (`DirectChangesTests.swift`).
+  test('checks the shared changes as the Watch does', () async {
+    final example = jsonDecode(
+      File('../../fixtures/watch/shared-list.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final answers = example['answers'] as Map<String, dynamic>;
+    for (final change in example['changes'] as List<dynamic>) {
+      var changed = false;
+      final api = StubeClient(
+        baseUrl: Uri.https('example.test'),
+        httpClient: MockClient((request) async {
+          if (request.method != 'GET') {
+            changed = true;
+            return http.Response(
+              '{"id":"milk","label":"","revision":3,"checked":true}',
+              200,
+            );
+          }
+          final list = request.url.queryParameters['list_id'];
+          final answer = switch (request.url.path) {
+            '/api/v1/ui/manifest' => {
+              'household': {'id': 'home', 'name': 'Home'},
+            },
+            final path when list != null => answers['$path?list_id=$list'],
+            final path => answers[path],
+          } as Map<String, dynamic>;
+          final more = request.url.queryParameters['cursor'];
+          return http.Response(
+            jsonEncode(
+              more == null
+                  ? answer
+                  : request.url.path.endsWith('lists')
+                  ? answers['/api/tasks/v1/lists?cursor=more']
+                  : {'items': <Object>[]},
+            ),
+            200,
+          );
+        }),
+      );
+      final watch = WatchShopping(api, 'home', 'me');
+      final context = (await watch.read({}))['context'];
+      final command = {...change as Map<String, dynamic>};
+      final status = command.remove('status');
+      final reply = await watch.read({
+        'context': context,
+        'key': '0cb5adfe-4d3a-4fd7-bde0-4f6d0a4b0c11',
+        for (final MapEntry(:key, :value) in command.entries) key: '$value',
+      });
+      expect(reply['status'], status, reason: '$command');
+      expect(changed, status == 'ok', reason: '$command');
+    }
+  });
 }

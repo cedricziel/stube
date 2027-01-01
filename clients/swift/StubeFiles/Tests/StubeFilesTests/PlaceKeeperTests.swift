@@ -14,6 +14,7 @@ private actor System: SystemPlaces {
     private var allowed = true
     private var overtaken = false
     private var whileAsked: (@Sendable () async throws -> Void)?
+    private(set) var checked: [String] = []
 
     func identifiers() -> [String] { names.keys.sorted() }
     func add(_ identifier: String, name: String) throws {
@@ -47,6 +48,7 @@ private actor System: SystemPlaces {
     func refuse() { refuses = true }
     func isAllowed(_ identifier: String) -> Bool { allowed }
     func allow(_ value: Bool) { allowed = value }
+    func checkForChanges(_ identifier: String) { checked.append(identifier) }
 }
 
 private struct Rig {
@@ -102,6 +104,18 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     #expect(try await rig.keeper.state() == .on(flat))
     #expect(await rig.system.names == [flat.identifier: "Flat"])
     #expect(rig.token(flat) == "r1")
+}
+
+@Test func onlyASignedInPlaceLooksForChanges() async throws {
+    let rig = Rig()
+    try await rig.keeper.checkForChanges()
+    #expect(await rig.system.checked.isEmpty)
+    try await turnOn(rig)
+    try await rig.keeper.checkForChanges()
+    #expect(await rig.system.checked == [flat.identifier])
+    try rig.lose(flat)
+    try await rig.keeper.checkForChanges()
+    #expect(await rig.system.checked == [flat.identifier])
 }
 
 @Test func aPlaceCanBeTurnedOffInTheSettings() async throws {

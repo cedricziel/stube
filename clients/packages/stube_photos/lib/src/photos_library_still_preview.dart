@@ -1717,8 +1717,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       child: PhotosLibraryPreviewPaintGate(
         revocation: _paintRevocation,
         child: Scaffold(
-          appBar: AppBar(
-            title: Text(title),
+          appBar: StubeAppBar(
+            title: title,
             leading: BackButton(onPressed: back),
           ),
           body: SafeArea(child: SingleChildScrollView(child: child)),

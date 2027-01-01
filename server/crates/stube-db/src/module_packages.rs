@@ -1,13 +1,18 @@
 //! `core.module_packages`: the versions of modules that an instance administrator asked for,
 //! with their files (module-installation design D1 and D2).
 
-use serde_json::Value;
+use std::str::FromStr as _;
+use std::time::Duration;
+
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use sqlx::Connection as _;
+use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::types::time::OffsetDateTime;
-use stube_sdk::AccountId;
+use stube_sdk::{AccountId, CORE_ID, InstanceAuditEntry};
 use uuid::Uuid;
 
-use crate::{Db, DbError, InstanceTx};
+use crate::{Db, DbError, InstanceTx, instance_audit};
 
 /// Where a version is on its way to running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, serde::Serialize)]
@@ -275,4 +280,248 @@ pub async fn ready(db: &Db, id: Uuid, checked: &Checked<'_>) -> Result<bool, DbE
     .await?;
     tx.commit().await?;
     Ok(moved.rows_affected() == 1)
+}
+
+/// What became of an approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approval {
+    /// The version runs from the next start on.
+    Done,
+    /// There is no such version.
+    Unknown,
+    /// It is neither ready nor retired, or its files are not the ones that were shown.
+    Changed,
+    /// Versions from another repository were approved for the module.
+    OtherPublisher,
+}
+
+/// Whether a version of `module` from another repository than `repository` was ever approved.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn other_publisher(
+    tx: &mut InstanceTx,
+    module: &str,
+    repository: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.module_packages \
+         WHERE module_id = $1 AND approved_at IS NOT NULL AND repository_id <> $2)",
+    )
+    .bind(module)
+    .bind(repository)
+    .fetch_one(tx.conn())
+    .await
+}
+
+/// Approves `id` for `account` if its [`digest`] is still `sha256`, in place of the version
+/// that is approved now, and notes it in the audit log. Approvals of one module wait for each
+/// other until `tx` ends; roll it back unless the answer is [`Approval::Done`].
+///
+/// The first approval of a module turns it off in every household: nobody knows who published
+/// the code that it was turned on for.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn approve(
+    tx: &mut InstanceTx,
+    id: Uuid,
+    sha256: &str,
+    account: AccountId,
+) -> Result<Approval, sqlx::Error> {
+    let module: Option<Option<String>> =
+        sqlx::query_scalar("SELECT module_id FROM core.module_packages WHERE id = $1")
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await?;
+    let module = match module {
+        None => return Ok(Approval::Unknown),
+        Some(None) => return Ok(Approval::Changed),
+        Some(Some(module)) => module,
+    };
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('core.module_packages:' || $1, 0))")
+        .bind(&module)
+        .execute(tx.conn())
+        .await?;
+    let shown: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT repository_id, repository, version FROM core.module_packages \
+         WHERE id = $1 AND state IN ('ready', 'retired') AND encode(sha256, 'hex') = $2 \
+         FOR UPDATE",
+    )
+    .bind(id)
+    .bind(sha256)
+    .fetch_optional(tx.conn())
+    .await?;
+    let Some((publisher, repository, version)) = shown else {
+        return Ok(Approval::Changed);
+    };
+    if other_publisher(tx, &module, publisher).await? {
+        return Ok(Approval::OtherPublisher);
+    }
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.module_packages \
+         WHERE module_id = $1 AND approved_at IS NOT NULL)",
+    )
+    .bind(&module)
+    .fetch_one(tx.conn())
+    .await?;
+    let turned_off = if known {
+        0
+    } else {
+        turn_off(tx, &module, account).await?
+    };
+    sqlx::query(
+        "UPDATE core.module_packages SET state = 'retired' \
+         WHERE module_id = $1 AND state = 'approved'",
+    )
+    .bind(&module)
+    .execute(tx.conn())
+    .await?;
+    sqlx::query(
+        "UPDATE core.module_packages \
+         SET state = 'approved', approved_by = $2, approved_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .bind(account)
+    .execute(tx.conn())
+    .await?;
+    let details = json!({
+        "module": module,
+        "repository": repository,
+        "version": version,
+        "sha256": sha256,
+        "households_turned_off": turned_off,
+    });
+    let entry = InstanceAuditEntry::new("module.approved", id.to_string(), &details)
+        .map_err(|_| sqlx::Error::Encode("the audit entry is no JSON object".into()))?;
+    instance_audit::record(tx.conn(), CORE_ID, account, &entry).await?;
+    Ok(Approval::Done)
+}
+
+/// Turns `module` off in every household that has it on, and returns how many. Instance scope
+/// only reads their choices, so `tx` acts in one household after the other.
+async fn turn_off(
+    tx: &mut InstanceTx,
+    module: &str,
+    account: AccountId,
+) -> Result<usize, sqlx::Error> {
+    const SCOPE: &str = "SELECT set_config('stube.household_id', $1, true), \
+                                set_config('stube.scope', $2, true)";
+    let households: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT household_id FROM core.household_modules \
+         WHERE module_id = $1 AND enabled ORDER BY household_id",
+    )
+    .bind(module)
+    .fetch_all(tx.conn())
+    .await?;
+    for household in &households {
+        sqlx::query(SCOPE)
+            .bind(household.to_string())
+            .bind("")
+            .execute(tx.conn())
+            .await?;
+        sqlx::query(
+            "UPDATE core.household_modules \
+             SET enabled = false, updated_at = now(), updated_by = $2 WHERE module_id = $1",
+        )
+        .bind(module)
+        .bind(account)
+        .execute(tx.conn())
+        .await?;
+    }
+    sqlx::query(SCOPE)
+        .bind("")
+        .bind("instance")
+        .execute(tx.conn())
+        .await?;
+    Ok(households.len())
+}
+
+/// An approved version with its files.
+#[derive(Debug, sqlx::FromRow)]
+pub struct Approved {
+    /// The version.
+    pub id: Uuid,
+    /// The module's ID.
+    pub module_id: String,
+    /// `module.toml`.
+    pub manifest: Vec<u8>,
+    /// `module.wasm`.
+    pub component: Vec<u8>,
+    /// [`digest`] of both when they were checked.
+    pub sha256: Vec<u8>,
+}
+
+/// What an administrator installed.
+#[derive(Debug, Default)]
+pub struct Installed {
+    /// The IDs of the modules that ever had an approved version.
+    pub known: Vec<String>,
+    /// The versions that are approved now.
+    pub approved: Vec<Approved>,
+}
+
+/// Reads what is installed over a connection of its own, for a process that has to know its
+/// modules before it starts anything. Without `files`, only the IDs are read. Before the
+/// first migration nothing is installed.
+///
+/// # Errors
+///
+/// [`DbError`] when `url` is not valid, or the database does not answer within `patience` or
+/// fails.
+pub async fn installed(url: &str, patience: Duration, files: bool) -> Result<Installed, DbError> {
+    let options = PgConnectOptions::from_str(url)
+        .map_err(|_| DbError::InvalidUrl)?
+        .options([("statement_timeout", "30s")]);
+    let connecting = PgConnection::connect_with(&options);
+    let mut conn = tokio::time::timeout(patience, connecting)
+        .await
+        .map_err(|_| sqlx::Error::PoolTimedOut)??;
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT set_config('stube.scope', 'instance', true)")
+        .execute(&mut *tx)
+        .await?;
+    let migrated: bool =
+        sqlx::query_scalar("SELECT to_regclass('core.module_packages') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+    if !migrated {
+        return Ok(Installed::default());
+    }
+    let known = sqlx::query_scalar(
+        "SELECT DISTINCT module_id FROM core.module_packages WHERE approved_at IS NOT NULL",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let approved = if files {
+        sqlx::query_as(
+            "SELECT id, module_id, manifest, component, sha256 FROM core.module_packages \
+             WHERE state = 'approved' ORDER BY module_id",
+        )
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        Vec::new()
+    };
+    tx.commit().await?;
+    conn.close().await?;
+    Ok(Installed { known, approved })
+}
+
+/// Whether any version is approved.
+///
+/// # Errors
+///
+/// [`DbError`] when the database fails.
+pub async fn any_approved(db: &Db) -> Result<bool, DbError> {
+    let mut tx = db.instance_tx().await?;
+    let any = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.module_packages WHERE state = 'approved')",
+    )
+    .fetch_one(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(any)
 }

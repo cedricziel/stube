@@ -15,9 +15,9 @@ Unblocks the administrator, who today needs the server's files to get a module o
 
 Ends with a household using a module that came from a release.
 
-- [ ] 2.1 Fail `approval_of_another_digest_is_refused`, `repeated_approval_is_recorded_once`, `two_approvals_leave_one_version`, `another_repository_cannot_take_over_an_id` (also with both versions ready) and `first_approval_turns_old_choices_off` (two households, and a rollback) before adding approval and the audit entries. Regenerate the API clients.
-- [ ] 2.2 Fail `deletion_asks_although_changes_are_allowed` before setting `always_confirm` on every deleting action in `stube-wasm`. Correct the guide.
-- [ ] 2.3 Fail `approved_version_runs_after_a_restart_without_github`, `damaged_package_is_left_out`, `folder_wins_over_an_approved_version`, `install_off_loads_none`, `restored_database_decides_what_runs`, `late_database_restarts_the_server`, `known_section_is_accepted_and_a_typo_refused` and `recovery_link_works_while_an_approval_waits` before reading the approved versions at startup. Update the `stube-core-extension` and `verify` skills.
+- [x] 2.1 Fail `approval_of_another_digest_is_refused`, `repeated_approval_is_recorded_once`, `two_approvals_leave_one_version`, `another_repository_cannot_take_over_an_id` (also with both versions ready) and `first_approval_turns_old_choices_off` (two households, and a rollback) before adding approval and the audit entries. Regenerate the API clients.
+- [x] 2.2 Fail `deletion_asks_although_changes_are_allowed` before setting `always_confirm` on every deleting action in `stube-wasm`. Correct the guide.
+- [x] 2.3 Fail `approved_version_runs_after_a_restart_without_github`, `damaged_package_is_left_out`, `folder_wins_over_an_approved_version`, `install_off_loads_none`, `restored_database_decides_what_runs`, `late_database_restarts_the_server`, `known_section_is_accepted_and_a_typo_refused` and `recovery_link_works_while_an_approval_waits` before reading the approved versions at startup. Update the `stube-core-extension` and `verify` skills.
 - [ ] 2.4 Fail `previous_version_runs_again`, `stopped_module_keeps_its_records`, `stopping_an_update_keeps_the_version_before` and `only_the_last_two_approved_versions_stay` before adding stop and the way back. Regenerate the API clients.
 
 ## 3. Do it in the browser

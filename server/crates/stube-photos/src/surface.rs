@@ -16,6 +16,8 @@ pub fn surface() -> ClientSurface {
         .route("/photos/album/{id}")
         .route("/photos/people")
         .route("/photos/person/{id}")
+        .route("/photos/map")
+        .route("/photos/map/area/{bbox}")
 }
 
 #[cfg(test)]
@@ -36,7 +38,9 @@ mod tests {
                 "/photos/albums",
                 "/photos/album/{id}",
                 "/photos/people",
-                "/photos/person/{id}"
+                "/photos/person/{id}",
+                "/photos/map",
+                "/photos/map/area/{bbox}"
             ]
         );
     }

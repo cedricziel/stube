@@ -6679,6 +6679,13 @@
               "null"
             ]
           },
+          "not_running": {
+            "description": "Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,\n`damaged`, `replaced-by-folder`, `folder-unreadable` or `cannot-run`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "repository": {
             "description": "The repository, as `owner/name`.",
             "type": "string"
@@ -6687,6 +6694,10 @@
             "description": "When somebody asked for it.",
             "format": "date-time",
             "type": "string"
+          },
+          "running": {
+            "description": "Whether the server runs it now.",
+            "type": "boolean"
           },
           "sha256": {
             "description": "The SHA-256 over both files in hexadecimal, once they were checked.",
@@ -6710,6 +6721,7 @@
           "version",
           "state",
           "actions",
+          "running",
           "requested_at"
         ],
         "type": "object"
@@ -6744,6 +6756,20 @@
           "description",
           "effect",
           "asks"
+        ],
+        "type": "object"
+      },
+      "ModulePackageApproval": {
+        "additionalProperties": false,
+        "description": "Approves the version that was shown.",
+        "properties": {
+          "sha256": {
+            "description": "The version's `sha256` as it was shown.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256"
         ],
         "type": "object"
       },
@@ -9199,6 +9225,78 @@
         "required": [
           "found",
           "own"
+        ],
+        "type": "object"
+      },
+      "PhotosMapCluster": {
+        "description": "Photos that were taken near each other.",
+        "properties": {
+          "area": {
+            "description": "The smallest box around the photos, `west,south,east,north`, as `bbox` takes it. No photo\nof another cluster lies in it.",
+            "type": "string"
+          },
+          "count": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "cover": {
+            "$ref": "#/components/schemas/PhotosMapCover"
+          },
+          "latitude": {
+            "description": "The mean position of the photos.",
+            "format": "double",
+            "type": "number"
+          },
+          "longitude": {
+            "format": "double",
+            "type": "number"
+          },
+          "place": {
+            "$ref": "#/components/schemas/PhotosAssetPlace",
+            "description": "The place that all the photos share: a city, or else only a region or a country."
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude",
+          "count",
+          "area",
+          "cover"
+        ],
+        "type": "object"
+      },
+      "PhotosMapClusters": {
+        "description": "The photos in a box of the map, grouped by where they were taken.",
+        "properties": {
+          "clusters": {
+            "description": "The biggest first.",
+            "items": {
+              "$ref": "#/components/schemas/PhotosMapCluster"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "clusters"
+        ],
+        "type": "object"
+      },
+      "PhotosMapCover": {
+        "description": "The newest photo of a cluster.",
+        "properties": {
+          "id": {
+            "description": "The global asset id.",
+            "type": "string"
+          },
+          "thumb_v": {
+            "description": "The `v` of its thumbnail's address.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "thumb_v"
         ],
         "type": "object"
       },
@@ -25839,6 +25937,166 @@
         ]
       }
     },
+    "/api/photos/v1/map/basemap": {
+      "get": {
+        "operationId": "getMapBasemap",
+        "responses": {
+          "200": {
+            "content": {
+              "application/geo+json": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A GeoJSON FeatureCollection with the features land, lakes, borders and places"
+          },
+          "304": {
+            "description": "The map has not changed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/map/clusters": {
+      "get": {
+        "operationId": "listMapClusters",
+        "parameters": [
+          {
+            "description": "The box of the map in degrees: west,south,east,north. West is greater than east when it crosses the 180th meridian",
+            "in": "query",
+            "name": "bbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "0 to 20. The world is 2^(zoom + 2) cells wide, and photos in one cell are one cluster. The cells are larger when the box holds more than 2000 of them",
+            "in": "query",
+            "name": "zoom",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosMapClusters"
+                }
+              }
+            },
+            "description": "The photos of the caller's library in the box, by where they were taken"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The box or the zoom is invalid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Share links cannot see where photos were taken"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The visible library exceeds the configured limit"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
     "/api/photos/v1/persons": {
       "get": {
         "description": "The people whose faces are in photos the caller sees, those in the most of these photos first. Empty while the household does not let faces be recognised.",
@@ -27117,6 +27375,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person",
+            "in": "query",
+            "name": "bbox",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -27134,7 +27401,7 @@
             "description": "The bucket list has not changed"
           },
           "400": {
-            "description": "The view, kind or person is invalid"
+            "description": "The view, kind, person or box is invalid"
           },
           "401": {
             "description": "Recent authentication is required"
@@ -27217,6 +27484,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person",
+            "in": "query",
+            "name": "bbox",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -27234,7 +27510,7 @@
             "description": "The month has not changed"
           },
           "400": {
-            "description": "The month, view, kind or person is invalid"
+            "description": "The month, view, kind, person or box is invalid"
           },
           "401": {
             "description": "Recent authentication is required"
@@ -33443,6 +33719,124 @@
               }
             },
             "description": "The version was approved"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/module-packages/{id}/approval": {
+      "post": {
+        "operationId": "coreAdminApproveModulePackage",
+        "parameters": [
+          {
+            "description": "The version's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModulePackageApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModulePackage"
+                }
+              }
+            },
+            "description": "The version, which runs after a restart"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a server admin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such version"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not the version that was shown, or its ID belongs to another module"
           },
           "422": {
             "content": {

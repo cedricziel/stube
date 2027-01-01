@@ -14,11 +14,17 @@ const WAIT = 3;
 const RETRY_WAIT = 30;
 /** The most failed requests for a picture while it stays in view. */
 const TRIES = 3;
-/** The types the server makes previews of. */
-const TYPES = new Set([
-  ...["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map(
+/** How long, in milliseconds, a row stays in view before its picture is asked for. */
+const STAY = 150;
+/** The types of photos, the only ones a share link gets previews of. */
+export const PHOTOS: ReadonlySet<string> = new Set(
+  ["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map(
     (type) => `image/${type}`,
   ),
+);
+/** The types the server makes previews of. */
+const TYPES: ReadonlySet<string> = new Set([
+  ...PHOTOS,
   "application/pdf",
   ...["mp4", "quicktime", "x-m4v", "3gpp", "webm", "x-matroska"].map(
     (type) => `video/${type}`,
@@ -41,16 +47,18 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | undefined;
   /** The requests that failed; a picture that comes into view again starts over. */
   failed: number;
+  /** Set once its row has not just flown past. */
+  stayed: boolean;
 }
 
 /** A new version of a file is another picture. */
 const keyOf = (item: FileNode): string =>
   `${item.id}@${item.blake3 ?? String(item.version)}`;
 
-const previewed = (item: FileNode): boolean =>
+const previewed = (item: FileNode, types: ReadonlySet<string>): boolean =>
   item.kind === "file" &&
   item.origin === "managed" &&
-  TYPES.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
+  types.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
 
 /** A new version of a file is another address, so a cached picture is never an old one. */
 const pathOf = (
@@ -110,7 +118,7 @@ const pause = (wait: number, signal: AbortSignal): Promise<void> =>
     );
   });
 
-export function createPreviews(api: ApiAccess) {
+export function createPreviews(api: ApiAccess, types = TYPES) {
   const urls = new SvelteMap<string, string>();
   const entries = new Map<string, Entry>();
   /** Pictures that answered there is nothing to show, or no room to make it. */
@@ -133,13 +141,17 @@ export function createPreviews(api: ApiAccess) {
         });
 
   let scheduled = false;
-  /** Asks once everything reported in this turn is known, so the top of the view is first. */
+  /** Asks once the rows reported in this turn have stayed for {@link STAY}, top of the view first. */
   function schedule(): void {
     if (scheduled) return;
     scheduled = true;
     queueMicrotask(() => {
       scheduled = false;
-      pump();
+      const shown = [...entries.values()];
+      setTimeout(() => {
+        for (const entry of shown) entry.stayed = true;
+        pump();
+      }, STAY);
     });
   }
 
@@ -153,6 +165,7 @@ export function createPreviews(api: ApiAccess) {
       request: undefined,
       timer: undefined,
       failed: 0,
+      stayed: false,
     };
     entry.shown.add(el);
     entries.set(key, entry);
@@ -188,6 +201,7 @@ export function createPreviews(api: ApiAccess) {
       MOST - [...entries.values()].filter((entry) => entry.request).length;
     if (free <= 0) return;
     const wanted = ([key, entry]: [string, Entry]): boolean =>
+      entry.stayed &&
       !entry.request &&
       entry.shown.size > 0 &&
       entry.failed < TRIES &&
@@ -255,7 +269,7 @@ export function createPreviews(api: ApiAccess) {
     watch:
       (item: FileNode) =>
       (el: Element): (() => void) | undefined => {
-        if (!previewed(item)) return undefined;
+        if (!previewed(item, types)) return undefined;
         const found = {
           key: keyOf(item),
           path: pathOf(item),

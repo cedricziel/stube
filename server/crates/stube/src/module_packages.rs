@@ -23,6 +23,7 @@ pub use github::HOSTS;
 use github::{Release, release};
 
 use crate::server::{self, LoadError};
+use crate::wasm_modules::AtStart;
 
 /// The instance job that fetches and checks one version.
 pub const FETCH_JOB: &str = "core.modules.fetch";
@@ -41,6 +42,16 @@ pub struct Beside {
     pub modules: Box<dyn Fn() -> Vec<Box<dyn Module>> + Send + Sync>,
     /// The IDs of modules that the operator installed and that cannot run.
     pub claimed: Vec<String>,
+}
+
+impl Beside {
+    /// Whether one of these modules has `id`.
+    fn has(&self, id: &str) -> bool {
+        self.claimed.iter().any(|claimed| claimed == id)
+            || (self.modules)()
+                .iter()
+                .any(|module| module.manifest().id == id)
+    }
 }
 
 impl std::fmt::Debug for Beside {
@@ -72,6 +83,8 @@ enum Failure {
     OtherVersion,
     /// The module's ID is not a valid one.
     Id,
+    /// Versions from another repository were approved for the module.
+    OtherPublisher,
     /// Another module of this server has the ID.
     Taken,
     /// The server ended while it checked the version.
@@ -96,6 +109,7 @@ impl Failure {
             Self::OtherVersion => "version-mismatch",
             Self::Id => "id-invalid",
             Self::Taken => "id-taken",
+            Self::OtherPublisher => "other-publisher",
             Self::Interrupted => "check-interrupted",
             Self::Off => "installing-off",
             Self::Unfit(_) => "cannot-run",
@@ -137,6 +151,7 @@ impl std::fmt::Debug for Installer {
 struct Services {
     db: Db,
     installer: Option<Installer>,
+    at_start: AtStart,
 }
 
 /// What the routes and the job work with, filled once the database is there.
@@ -150,9 +165,14 @@ impl std::fmt::Debug for ApiHandle {
 }
 
 impl ApiHandle {
-    /// Opens the routes. Without an installer they only list and discard.
-    pub fn set(&self, db: Db, installer: Option<Installer>) {
-        let _ = self.0.set(Services { db, installer });
+    /// Opens the routes. Without an installer they only list and discard. `at_start` is what
+    /// this process did with the approved versions.
+    pub fn set(&self, db: Db, installer: Option<Installer>, at_start: AtStart) {
+        let _ = self.0.set(Services {
+            db,
+            installer,
+            at_start,
+        });
     }
 
     fn get(&self) -> Result<&Services, Problem> {
@@ -274,6 +294,12 @@ impl Services {
             Ok(checked) => checked,
             Err(failure) => return self.fail(id, &failure).await,
         };
+        let mut tx = self.db.instance_tx().await?;
+        let other = packages::other_publisher(&mut tx, package.id(), release.repository_id).await?;
+        tx.commit().await?;
+        if other {
+            return self.fail(id, &Failure::OtherPublisher).await;
+        }
         let actions = match serde_json::to_value(package.offers().collect::<Vec<_>>()) {
             Ok(actions) => actions,
             Err(error) => return self.fail(id, &Failure::unfit(error)).await,
@@ -318,7 +344,7 @@ async fn check(
         if package.version() != version {
             return Err(Failure::OtherVersion);
         }
-        if beside.claimed.iter().any(|id| id == package.id()) {
+        if beside.has(package.id()) {
             return Err(Failure::Taken);
         }
         let mut modules = (beside.modules)();

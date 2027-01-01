@@ -60,17 +60,18 @@ public actor FilesPlace {
     /// How many bytes one request sends. The system gives an extension little memory.
     let part: Int
     private var spaces: [FilesSpace] = []
+    private let kept: KeptItems?
 
     #if canImport(CryptoKit)
         /// `client` is asked before every request, and for a `fresh` one after the server refused
         /// its token. Pass `SignIn.client(fresh:)`. `draftLabel` names a draft that is saved beside
         /// its file, such as "edited on Anna's Mac".
         public init(
-            homeName: String, draftLabel: String,
+            homeName: String, draftLabel: String, kept: KeptItems,
             client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient
         ) {
             self.init(
-                homeName: homeName, draftLabel: draftLabel, client: client,
+                homeName: homeName, draftLabel: draftLabel, kept: kept, client: client,
                 fetch: { try await $0.download($1, started: $2) }, digest: sha256)
         }
     #endif
@@ -78,12 +79,13 @@ public actor FilesPlace {
     /// Tests replace `fetch` and `digest`, because Foundation on Linux cannot download from a
     /// `URLProtocol` and has no SHA-256.
     init(
-        homeName: String, draftLabel: String = "",
+        homeName: String, draftLabel: String = "", kept: KeptItems? = nil,
         client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient,
         fetch: @escaping Fetch = { try await $0.download($1, started: $2) },
         digest: @escaping Digest = { _ in throw CocoaError(.featureUnsupported) }, part: Int = 4 << 20,
         wait: Duration = .seconds(3)
     ) {
+        self.kept = kept
         self.wait = wait
         self.draftLabel = draftLabel
         self.digest = digest
@@ -94,7 +96,27 @@ public actor FilesPlace {
     }
 
     public func topLevel() async throws -> [PlaceItem] {
-        try await readSpaces().map { PlaceItem($0, homeName: homeName) }
+        shown(try await readSpaces())
+    }
+
+    /// Keeps the items downloaded on this device, or no longer. The system learns of it from
+    /// `changes(since:)`.
+    func keep(_ ids: [String], _ keep: Bool) throws {
+        guard let kept else { throw CocoaError(.featureUnsupported) }
+        try kept.save(keep ? kept.ids.union(ids) : kept.ids.subtracting(ids))
+    }
+
+    private func shown(_ spaces: [FilesSpace]) -> [PlaceItem] {
+        marked(spaces.map { PlaceItem($0, homeName: homeName) })
+    }
+
+    private func marked(_ items: [PlaceItem]) -> [PlaceItem] {
+        guard let ids = kept?.ids, !ids.isEmpty else { return items }
+        return items.map { item in
+            var item = item
+            item.isKept = ids.contains(item.id)
+            return item
+        }
     }
 
     public func children(of folder: String, after cursor: String?) async throws -> PlacePage {
@@ -133,16 +155,17 @@ public actor FilesPlace {
 
     /// Where the place stands now. Changes from here on come from `changes(since:)`.
     public func anchor() async throws -> PlaceAnchor {
-        PlaceAnchor(try await readSpaces())
+        PlaceAnchor(try await readSpaces(), kept: kept?.ids ?? [])
     }
 
     /// Reads one page of changes of every space.
     public func changes(since anchor: PlaceAnchor) async throws -> PlaceChanges {
         let current = try await readSpaces()
         // A new space starts at its current state, because the system lists it when it is opened.
-        var next = PlaceAnchor(current)
+        let keptNow = kept?.ids ?? []
+        var next = PlaceAnchor(current, kept: keptNow)
         let lost = anchor.spaces.filter { next.spaces[$0.key] == nil }.map(\.value.root)
-        var changed: Set<String> = []
+        var changed = anchor.kept.symmetricDifference(keptNow)
         var destroyed: [(FilesSpace, Set<String>)] = []
         var more = false
         // Each is asked: the server writes a state differently every time, so two that differ
@@ -162,10 +185,13 @@ public actor FilesPlace {
         var found = try await find(ids)
         let missing = Set(ids).subtracting(found.map(\.id))
         for (space, ids) in destroyed { found += try await latest(ids.intersection(missing), inTrashOf: space) }
+        let deleted = lost + missing.subtracting(found.map(\.id)).sorted()
+        if !keptNow.isDisjoint(with: deleted) {
+            next.kept.subtract(deleted)
+            try keep(deleted, false)
+        }
         // Always all spaces, because no change state tells of a new name.
-        return PlaceChanges(
-            updated: current.map { PlaceItem($0, homeName: homeName) } + found,
-            deleted: lost + missing.subtracting(found.map(\.id)).sorted(), anchor: next, more: more)
+        return PlaceChanges(updated: shown(current) + found, deleted: deleted, anchor: next, more: more)
     }
 
     private func changes(of space: String, since state: String) async throws -> FilesChanges {
@@ -194,11 +220,11 @@ public actor FilesPlace {
     func items(_ nodes: [FilesNode]) async throws -> [PlaceItem] {
         let nodes = nodes.filter { $0.origin == "managed" }
         if nodes.contains(where: { node in !spaces.contains { $0.id == node.space } }) { _ = try await readSpaces() }
-        return nodes.compactMap { node in
+        return marked(nodes.compactMap { node in
             guard let space = spaces.first(where: { $0.id == node.space }) else { return nil }
             if node.id == space.root { return PlaceItem(space, homeName: homeName) }
             return node.parent.map { PlaceItem(node, parent: $0, canEdit: space.mayEdit) }
-        }
+        })
     }
 
     func readSpaces() async throws -> [FilesSpace] {

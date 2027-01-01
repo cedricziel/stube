@@ -389,8 +389,8 @@ describe("Photos tabs at phone width", () => {
       expect(document.body.textContent).toContain("Album 4");
     });
     expect(albumRequests(requests)).toHaveLength(2);
-    // The sidebar on a wide window, the two tabs on a phone.
-    const narrow = () => navEl().querySelectorAll("button").length === 2;
+    // The sidebar on a wide window, the three tabs on a phone.
+    const narrow = () => navEl().querySelectorAll("button").length === 3;
 
     // Focus on the navigation moves to the same item in the other variant.
     navButton("All albums")?.focus();

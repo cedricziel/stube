@@ -55,6 +55,7 @@ Requires group 5.
 - [x] 6.2 Add **Show in Finder** to Hub, with the state for a place that is turned off in System Settings. Prove with failing widget tests `showsTheWayToSystemSettings` and `turnsOffWithoutAServer`.
 - [x] 6.3 Keep unsent drafts when the place is removed, and name their folder. Prove with the failing test `namesTheFolderOfUnsentDrafts`.
 - [ ] 6.3a Put the extension into the signed Mac build, with Hub's own Keychain group first. Prove with failing tests for `verify_mac.py` and `test_fastlane_config.py`, then update an installed Hub and see that it stays signed in. The owner creates the Mac profile. Remove the place with nothing waiting, with an edit waiting and right after a save, and note each time what the kept folder holds and whether Hub can open it after a restart.
+- [x] 6.3b Let the system look for changes of other people while Hub runs. Prove with the failing tests `onlyASignedInPlaceLooksForChanges` and `looks_for_changes_while_hub_is_open`.
 - [ ] 6.4 Open a document from Finder on a real Mac and record it. Extend the guide.
 
 A member opens shared documents from Finder.
@@ -77,7 +78,8 @@ Requires group 7.
 
 - [x] 8.1 Show previews. Prove with failing Swift tests: `previewsComeFromTheServer` and `noPreviewIsNoError`.
 - [x] 8.2 Show the trash and restore from it. Prove with failing Swift tests: `trashShowsWhatTheServerHolds`, `restoreReturnsToItsFolder` and `aRepeatedDeletionStaysInTheTrash`.
-- [ ] 8.3 Offer **Keep Downloaded** on the Mac, after group 6. Prove with the failing Swift test `keptFolderDownloadsItsFiles`.
+- [x] 8.3 Offer **Keep Downloaded** and **Stop Keeping Downloaded** in Finder's context menu. Prove with the failing Swift tests `keptFolderDownloadsItsFiles` and `aKeptFileIsToldOnceAlsoAfterARestart`, and with `test_finder_gets_its_own_menu_entries`.
+- [ ] 8.3a Keep a folder on a real Mac, go offline and open every file in it, also one that somebody added later. Restart the Mac, then stop keeping it. Check that Finder shows no second entry of its own. Record it in #3437.
 
 A member prepares a folder for a flight.
 
@@ -87,7 +89,8 @@ Requires group 7.
 
 - [ ] 9.1 Read parts of a file on the Mac. Prove with failing Swift tests: `readsOnlyThePartAskedFor` and `changedFileStartsAgain`.
 - [ ] 9.2 Search the place on macOS 26 and later. Prove with failing Swift tests: `searchMatchesTheApi` and `searchShowsNothingHidden`.
-- [ ] 9.3 Add **Open in Hub**. Prove with a failing widget test for a file that is gone.
+- [x] 9.3 Add **Open in Hub** to Finder's context menu. Prove with the failing tests `aFileOpensInHubByItsAddress` and `test_finder_gets_its_own_menu_entries`; `a_link_for_another_household_object_is_not_found` in `scheme_link_test.dart` covers a file that is gone.
+- [ ] 9.3a Use **Open in Hub** on a real Mac, with Hub closed and open, and in German. Record it in #3437.
 
 A member finds a file in Finder and opens its versions in Hub.
 

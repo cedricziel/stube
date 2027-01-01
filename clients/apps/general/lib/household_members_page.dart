@@ -693,7 +693,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   Widget build(BuildContext context) {
     final members = _members;
     return Scaffold(
-      appBar: AppBar(title: Text(_says.title)),
+      appBar: StubeAppBar(title: _says.title),
       body: _loading && members == null
           ? StubeLoading(label: _says.loading)
           : StubeActionPage(

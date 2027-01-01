@@ -48,6 +48,17 @@
         var documentSize: NSNumber? { item.size.map { NSNumber(value: $0) } }
         var creationDate: Date? { item.created }
         var contentModificationDate: Date? { item.modified }
+        /// Read by the rules for Finder's menu in the Mac extension's `Info.plist`.
+        var userInfo: [AnyHashable: Any]? {
+            ["opensInHub": !item.isTrashed, "canKeep": !item.isTrashed && !item.isKept, "isKept": item.isKept]
+        }
+        #if os(macOS)
+            /// The system passes a folder's policy on to everything in it.
+            @available(macOS 13, *)
+            var contentPolicy: NSFileProviderContentPolicy {
+                item.isKept ? .downloadEagerlyAndKeepDownloaded : .inherited
+            }
+        #endif
     }
 
     /// The answer to a change that stays on the device, such as a tag. `changed` holds only what

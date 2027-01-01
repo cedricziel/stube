@@ -195,24 +195,47 @@
   .menu {
     inset: auto;
     top: anchor(bottom);
-    left: anchor(left);
-    /* Both flips together for a button in a corner, where one flip alone still overflows. */
+    /* The margin keeps the menu off the window's edge; it still lines up with its button. */
+    left: calc(anchor(left) - var(--space-2));
+    /* Both flips together for a button in a corner, where one flip alone still overflows.
+       Five at most: Chromium ignores the rest. */
     position-try-fallbacks:
       flip-block,
       flip-inline,
       flip-block flip-inline,
       --low,
       --low-end;
-    min-width: 10rem;
+    /* With very large text 10rem is wider than a phone, and no side of the button fits it. */
+    box-sizing: border-box;
+    --room: calc(100vw - 2 * var(--space-2));
+    min-width: min(10rem, var(--room));
+    max-width: var(--room);
+    overflow-wrap: anywhere;
     /* A long menu scrolls instead of leaving the window. */
     max-height: min(24rem, 70vh);
     overflow-y: auto;
-    margin: var(--space-1) 0;
+    margin: var(--space-1) var(--space-2);
     padding: var(--space-1);
     border: 1px solid var(--edge);
     border-radius: var(--radius-md);
     background: var(--surface-raised);
     box-shadow: var(--shadow-overlay);
+  }
+  /* A phone can be too narrow for the menu on either side of its button. */
+  @media (max-width: 480px) and (min-height: 400px) {
+    .menu {
+      position-try-fallbacks:
+        flip-block,
+        flip-inline,
+        flip-block flip-inline,
+        --edge,
+        flip-block --edge;
+    }
+  }
+  /* Along the window's edge. */
+  @position-try --edge {
+    left: auto;
+    right: 0;
   }
   /* A window too low for the menu above or below its button: along the bottom, over the button. */
   @position-try --low {
@@ -220,7 +243,7 @@
     bottom: 0;
   }
   @position-try --low-end {
-    inset: auto anchor(right) 0 auto;
+    inset: auto 0 0 auto;
   }
   .menu:focus {
     outline: none;

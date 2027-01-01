@@ -57,7 +57,7 @@ Each action declares what it does. The server holds it to that:
 | neither | also create and change |
 | `destructive` | also delete records and remove grants |
 
-An action cannot be both. Clearing a cell and lowering an editor to a reader are changes, not deletions. An assistant asks the member before it runs a destructive action.
+An action cannot be both. Clearing a cell and lowering an editor to a reader are changes, not deletions. An assistant asks the member before every call of a destructive action, also if the member lets it make changes without asking. An assistant that cannot ask cannot call these actions.
 
 Input and output schemas describe an object. The server checks the input against your schema before your code runs, and the result after it. A schema can have 16 KiB, at most 100 entries in `required` or `enum`, and these keywords:
 

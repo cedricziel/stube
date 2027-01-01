@@ -1,5 +1,5 @@
 {
-  "about": "What the server answers, and the page the Watch shows, read directly (DirectListsTests.swift) or through Hub (watch_shopping_test.dart).",
+  "about": "What the server answers, and the page the Watch shows, read directly (DirectListsTests.swift) or through Hub (watch_shopping_test.dart). Then changes, and what comes of them by either path. Only those with the status ok reach the server.",
   "today": "2027-01-03",
   "account": "me",
   "answers": {
@@ -63,5 +63,17 @@
       { "id": "wash", "title": "Wash", "due_on": "2026-12-31" },
       { "id": "plants", "title": "Plants", "due_on": "2027-01-02", "repeats_on_phone": true }
     ]
-  }
+  },
+  "changes": [
+    { "list": "market", "item": "milk", "revision": 2, "checked": true, "status": "ok" },
+    { "list": "market", "label": "Bread", "status": "ok" },
+    { "list": "market", "item": "milk", "revision": 1, "checked": true, "status": "conflict" },
+    { "list": "market", "item": "milk", "revision": 2, "checked": false, "status": "conflict" },
+    { "list": "market", "item": "gone", "revision": 2, "checked": true, "status": "denied" },
+    { "list": "secret", "item": "milk", "revision": 2, "checked": true, "status": "denied" },
+    { "list": "secret", "label": "Bread", "status": "denied" },
+    { "list": "market", "label": " ", "status": "denied" },
+    { "list": "market", "label": "Bre\u0000ad", "status": "denied" },
+    { "list": "market", "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "denied" }
+  ]
 }

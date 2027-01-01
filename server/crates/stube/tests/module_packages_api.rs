@@ -311,6 +311,103 @@ async fn switched_off_server_takes_no_requests() {
     let answer = ask(&f, &admin(&f), "ada/shelf", "1.0.0");
     assert_eq!(answer.status, 409, "{}", answer.text);
     assert_eq!(items(&f), [Value::Null; 0]);
+    let (id, shown) = ready(&f, "shelf", 1).await;
+    let answer = approve(&f, &admin(&f), &id, &shown);
+    assert_eq!(answer.status, 409, "{}", answer.text);
+    assert_eq!(items(&f)[0]["state"], "ready");
+    f.stop().await;
+}
+
+/// A version of `module` that waits for an approval, and the SHA-256 that is shown.
+async fn ready(f: &Fixture, module: &str, files: u8) -> (Value, String) {
+    let (id, db) = (Uuid::now_v7(), f.db());
+    let mut tx = db.instance_tx().await.unwrap();
+    module_packages::request(&mut tx, id, "ada/shelf", "1.0.0", Uuid::now_v7(), f.account)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(module_packages::checking(db, id).await.unwrap());
+    let checked = Checked {
+        repository_id: 7,
+        module_id: module,
+        module_name: "Shelf",
+        manifest: b"",
+        component: b"",
+        sha256: [files; 32],
+        actions: json!([]),
+    };
+    assert!(module_packages::ready(db, id, &checked).await.unwrap());
+    (json!(id), format!("{files:02x}").repeat(32))
+}
+
+fn approval(id: &Value) -> String {
+    format!("{PATH}/{}/approval", id.as_str().unwrap())
+}
+
+fn approve(f: &Fixture, token: &str, id: &Value, sha256: &str) -> Reply {
+    let body = json!({"sha256": sha256});
+    f.rest(token, "POST", &approval(id), Some(body))
+}
+
+fn audited(f: &Fixture) -> Vec<Value> {
+    let log = f.rest(&admin(f), "GET", "/api/v1/admin/audit", None);
+    assert_eq!(log.status, 200, "{}", log.text);
+    let entries = log.body["items"].as_array().unwrap().clone();
+    entries
+        .into_iter()
+        .filter(|entry| entry["action"] == "module.approved")
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approval_of_another_digest_is_refused() {
+    let f = started(&silent()).await;
+    let (id, shown) = ready(&f, "shelf", 1).await;
+    let refused = |id: &Value, sha256: &str, status: u16| {
+        let answer = approve(&f, &admin(&f), id, sha256);
+        assert_eq!(answer.status, status, "{}", answer.text);
+        answer
+    };
+    let other = refused(&id, &"02".repeat(32), 409);
+    assert_eq!(other.problem(), "urn:stube:problem:conflict");
+    refused(&json!(Uuid::now_v7()), &shown, 404);
+    refused(&asked(&f)["id"], &shown, 409);
+    // The operator added a module with this ID after the check.
+    let (taken, shown_too) = ready(&f, "tables", 3).await;
+    refused(&taken, &shown_too, 409);
+
+    f.own_home().await;
+    let owner = f.token("user", "core:read core:write core:admin", "/api", f.home);
+    assert_eq!(approve(&f, &owner, &id, &shown).status, 403);
+    let old = f.instance_admin_token(Duration::from_mins(11));
+    assert_eq!(approve(&f, &old, &id, &shown).status, 401);
+    assert!(items(&f).iter().all(|item| item["state"] != "approved"));
+    assert_eq!(audited(&f), [Value::Null; 0]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repeated_approval_is_recorded_once() {
+    let f = started(&silent()).await;
+    let (id, sha256) = ready(&f, "shelf", 1).await;
+    let (body, key) = (json!({"sha256": sha256}), Uuid::now_v7().to_string());
+    let send = || {
+        let body = Some(body.clone());
+        f.rest_with_idempotency(&admin(&f), "POST", &approval(&id), body, &key)
+    };
+    let (first, again) = (send(), send());
+    assert_eq!((first.status, again.status), (200, 200), "{}", again.text);
+    assert_eq!(first.body["state"], "approved");
+    assert_eq!(first.body, again.body);
+    assert!(again.idempotency_replayed());
+
+    let log = audited(&f);
+    assert_eq!(log.len(), 1, "{log:?}");
+    let details = &log[0]["details"];
+    assert_eq!(details["module"], "shelf");
+    assert_eq!(details["repository"], "ada/shelf");
+    assert_eq!(details["version"], "1.0.0");
+    assert_eq!(details["sha256"], sha256);
     f.stop().await;
 }
 
