@@ -285,11 +285,11 @@ If some photos could not be added, the ZIP ends with a file `_stube-skipped.txt`
 
 If the connection breaks while the file is saved, the download ends with an error in your browser instead of looking finished. Start it again.
 
-## See your photos on a map on the web
+## See your photos on a map
 
-Current `main`, unreleased: Photos on the web can show where your photos were taken. Choose **Map** in the sidebar (in a narrow window, the **Map** tab). A small picture on the world map marks a spot with photos, and its number says how many it stands for.
+Current `main`, unreleased: Photos can show where your photos were taken, on the web and in the apps. On the web, choose **Map** in the sidebar (in a narrow window, the **Map** tab). In the Photos app and in Hub, open **Albums** and choose **Map** above your albums. A small picture on the world map marks a spot with photos, and its number says how many it stands for.
 
-Choose a picture to move closer. When it is a single photo or one spot, its photos open as a timeline, newest first; the back arrow returns you to the map where you left it. Drag or use the arrow keys to move. Zoom with the mouse wheel, two fingers, or the plus and minus buttons or keys. The map button shows the whole world again.
+Choose a picture to move closer. When it is a single photo or one spot, its photos open as a timeline, newest first; the back arrow returns you to the map where you left it. Drag to move, and zoom with two fingers, the mouse wheel, or the plus and minus buttons. On the web, the arrow keys and the plus and minus keys do the same. The map button shows the whole world again.
 
 The map shows your library, including archived photos but not hidden ones. A photo appears only if its file says where it was taken, which cameras and phones save only with location turned on. If no photo has a place, the screen says so. You see countries, lakes and towns but no streets, and you can zoom in to about the size of a town.
 

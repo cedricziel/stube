@@ -298,5 +298,5 @@ Requires: photos group 9 ("Offline geocoding and map").
 
 A person sees on their phone where their photos were taken, and opens the photos of a place.
 
-- [ ] 25.1 Draw the shipped world map with the clusters in `stube_photos`, moved by drag and pinch and by buttons; prove with `photos_map_page_test.dart` `shows a cluster with its place and count`, `zooms to a cluster and opens one that cannot be split`, `says that no photo has a place` and `offers another try after a failure`.
-- [ ] 25.2 Open it from the Photos library in Hub and in the Photos app, and show the photos of an area; prove with `photos_library_map_test.dart` `opens the map and the photos of a place` and `is not offered by a server without it`.
+- [x] 25.1 Draw the shipped world map with the clusters in `stube_photos`, moved by drag and pinch and by buttons; prove with `photos_map_page_test.dart` `shows a cluster with its place and count`, `zooms to a cluster and opens one that cannot be split`, `says that no photo has a place` and `offers another try after a failure`.
+- [x] 25.2 Open it from a row above the albums in Hub and in the Photos app, and show the photos of an area; prove with `photos_library_map_test.dart` `opens the map and the photos of a place` and `is not offered by a server without it`.
