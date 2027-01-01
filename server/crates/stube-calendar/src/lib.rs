@@ -11,6 +11,7 @@ mod feed;
 mod fields;
 mod import;
 mod index;
+mod kept;
 mod manage;
 mod occurrences;
 mod refresh;
@@ -22,6 +23,7 @@ mod take_over;
 mod target;
 mod transfer;
 use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
+use kept::{DeletedEvent, Reason};
 use std::{
     collections::HashSet,
     sync::{Arc, OnceLock},
@@ -96,6 +98,7 @@ impl Module for Calendar {
         display::contribute(c, self.0.clone());
         feed::contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
+        kept::contribute(c, self.0.clone());
         search::contribute(c, &self.0);
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);
@@ -213,6 +216,11 @@ impl Module for Calendar {
                 name: "subscriptions",
                 sql: include_str!("../migrations/0011_subscriptions.sql"),
             },
+            Migration {
+                version: 12,
+                name: "kept events",
+                sql: include_str!("../migrations/0012_kept_events.sql"),
+            },
         ]
     }
 }
@@ -244,6 +252,16 @@ struct Event {
     calendar_id: Option<Uuid>,
     etag: Uuid,
     payload: String,
+}
+
+/// The event as it was when this transaction deleted it, with the next revision.
+#[derive(sqlx::FromRow)]
+struct DeletedRow {
+    id: Uuid,
+    href: String,
+    uid: String,
+    payload: String,
+    revision: i64,
 }
 
 // A database diagnostic can contain the submitted event.
@@ -554,22 +572,36 @@ impl Store {
         })
     }
 
-    /// Delete exactly the revision seen by the client, with all its days.
+    /// Delete exactly the revision seen by the client, with all its days. The event is kept
+    /// for 30 days so that a person can bring it back.
     ///
     /// # Errors
     /// Rejects missing permissions, unknown events and stale revisions.
     pub async fn delete(&mut self, id: Uuid, expected: Uuid) -> Result<(), Problem> {
+        self.remove_event(id, expected, true).await
+    }
+
+    /// Removes the old calendar's copy of an event that a move just created in another
+    /// calendar. Nothing is kept, because the event is still there.
+    ///
+    /// # Errors
+    /// Rejects missing permissions, unknown events and stale revisions.
+    pub(crate) async fn delete_moved(&mut self, id: Uuid, expected: Uuid) -> Result<(), Problem> {
+        self.remove_event(id, expected, false).await
+    }
+
+    async fn remove_event(&mut self, id: Uuid, expected: Uuid, keep: bool) -> Result<(), Problem> {
         if !self.write {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
         let Some(event) = self.stored(id).await? else {
             return Err(self.refusal(Problem::core(CoreProblem::NotFound)));
         };
-        self.place(event.calendar_id)?.editable()?;
-        let deleted: Option<i64> = sqlx::query_scalar(
+        let place = self.place(event.calendar_id)?.editable()?;
+        let deleted: Option<DeletedRow> = sqlx::query_as(
             "DELETE FROM events WHERE household_id=$1 AND id=$2 AND etag=$3
                AND calendar_id IS NOT DISTINCT FROM $4
-             RETURNING core.next_version(revision)",
+             RETURNING id,href,uid,payload,core.next_version(revision) AS revision",
         )
         .bind(self.tx.household().uuid())
         .bind(id)
@@ -578,7 +610,24 @@ impl Store {
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;
-        if let Some(revision) = deleted {
+        if let Some(deleted) = deleted {
+            let revision = deleted.revision;
+            if keep {
+                kept::keep(
+                    &self.ctx,
+                    &mut self.tx,
+                    place,
+                    Reason::Deleted,
+                    DeletedEvent {
+                        event_id: Some(deleted.id),
+                        href: deleted.href,
+                        uid: deleted.uid,
+                        payload: deleted.payload,
+                        revision,
+                    },
+                )
+                .await?;
+            }
             return self.unfound(id, revision).await;
         }
         Err(Problem::core(CoreProblem::PreconditionFailed))

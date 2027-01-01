@@ -236,10 +236,13 @@ fn budget() -> Budget {
 }
 
 /// The title and start of the first day of an event, also when [`details`] cannot read its
-/// fields. `None` when that cannot be worked out, or when the event goes on for ever.
+/// fields. `None` when that cannot be worked out.
 #[must_use]
 pub fn first_day(source: &str) -> Option<(String, Point)> {
-    let day = guarded(|| Ok(all_days(source))).ok()??.into_iter().next()?;
+    let day = guarded(|| Ok(days_until(source, |first| first.checked_add(ENOUGH).ok())))
+        .ok()??
+        .into_iter()
+        .next()?;
     let start = match day.start {
         Moment::Day(date) => Point::Day(date),
         Moment::Time(at) => {
@@ -255,13 +258,28 @@ fn has_days(source: &str) -> bool {
     all_days(source).is_none_or(|days| !days.is_empty())
 }
 
+/// How far to look for the first day of an event that goes on for ever. Its span begins at
+/// most days before, unless somebody moved a day by years.
+const ENOUGH: SignedDuration = SignedDuration::from_hours(2 * 366 * 24);
+
 fn all_days(source: &str) -> Option<Vec<Occurrence>> {
+    days_until(source, |_| None)
+}
+
+/// All days of an event. `endless` tells from its first second when to stop if nothing tells
+/// its last.
+fn days_until(
+    source: &str,
+    endless: impl Fn(Timestamp) -> Option<Timestamp>,
+) -> Option<Vec<Occurrence>> {
     let window = || {
         let span = crate::span::followed(&crate::read(source)?)?;
-        Window::around(
-            Timestamp::from_second(span.first).ok()?,
-            Timestamp::from_second(span.last?).ok()?,
-        )
+        let first = Timestamp::from_second(span.first).ok()?;
+        let last = match span.last {
+            Some(last) => Timestamp::from_second(last).ok()?,
+            None => endless(first)?,
+        };
+        Window::around(first, last)
     };
     occurrences(source, &window()?, &budget())
 }

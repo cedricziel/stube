@@ -63,7 +63,7 @@ async fn transfer(
     }
     let new = Uuid::now_v7();
     let tag = store.put(target, new, None, &source).await?;
-    store.delete(id, expected).await?;
+    store.delete_moved(id, expected).await?;
     Ok(CalendarMovedEvent {
         id: format!("stube:calendar:event:{new}"),
         etag: format!("\"{tag}\""),
