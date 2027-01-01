@@ -723,7 +723,8 @@
     align-items: end;
   }
   form > :global(:first-child) {
-    flex: 1;
+    /* Too narrow for the button beside it, the field takes the line. */
+    flex: 1 1 min(100%, 12em);
     min-width: 0;
   }
   .row {
@@ -745,5 +746,15 @@
   h2,
   h3 {
     margin: 0;
+  }
+  /* Only a few words fit on a line: the text is large for the window. */
+  @container (max-width: 14em) {
+    .view {
+      hyphens: auto;
+    }
+    /* The words need the width of a row more than its picture does. */
+    .small {
+      display: none;
+    }
   }
 </style>

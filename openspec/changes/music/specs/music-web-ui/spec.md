@@ -48,6 +48,11 @@ The Music window SHALL offer albums (artwork grid), artists (grouped by initial)
 - **THEN** the bundle requests the detail again under the active account and household and clears prior metadata on denial (404 `urn:stube:problem:not-found` or 403 `urn:stube:problem:forbidden`)
 - **AND** a different origin cannot select a track in this session
 
+#### Scenario: Browse with large text
+
+- **WHEN** a member browses on a 320 px phone or in a desktop window with text at twice the usual size
+- **THEN** album names show whole, no page scrolls sideways, a track's row gives the room of its small picture to the words, and the title filter takes a line of its own
+
 #### Scenario: Large library
 
 - **WHEN** a member opens the tracks view of a 50000-track library
@@ -128,7 +133,7 @@ The mini-player SHALL show artwork, title and artist and offer play/pause, previ
 
 ### Requirement: Player in the Music window
 
-Until the background surface exists, the Music window SHALL open as wide as the other apps' windows and show a player of its own, built from tokens rather than the browser's media controls: one play or pause control, previous and next, a position that pointer and keyboard can set, elapsed time and length, and, where the window is at least 40rem wide, volume with a button that mutes and unmutes. Every control SHALL have an accessible name, and the position SHALL be spoken as a time.
+Until the background surface exists, the Music window SHALL open as wide as the other apps' windows and show a player of its own, built from tokens rather than the browser's media controls: one play or pause control, previous and next, a position that pointer and keyboard can set, elapsed time and length, and, where the window is at least 640 px wide, volume with a button that mutes and unmutes. Every control SHALL have an accessible name, and the position SHALL be spoken as a time.
 
 #### Scenario: Position by keyboard
 
@@ -142,8 +147,13 @@ Until the background surface exists, the Music window SHALL open as wide as the 
 
 #### Scenario: A phone
 
-- **WHEN** the window is narrower than 40rem
+- **WHEN** the window is narrower than 640 px
 - **THEN** the player offers no volume of its own
+
+#### Scenario: Large text
+
+- **WHEN** only a few words fit on a line, for example with text at twice the usual size on a phone
+- **THEN** the player shows its buttons and position first, takes at most 60% of the window, and the title and artists are a scroll away inside it
 
 #### Scenario: Still loading
 
