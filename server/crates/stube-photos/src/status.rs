@@ -213,7 +213,8 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
          mounted folders there are (`total`), how many are not read yet (`waiting`), and whether \
          they wait until the server has more room \
          (`waits_for_room`).",
-    ).title_in("de", "Prüfen, wie Fotos ausgewertet werden")
+    )
+    .title_in("de", "Prüfen, wie Fotos ausgewertet werden")
     .input_schema(json!({"type": "object", "properties": {}, "additionalProperties": false}))
     .output_schema(json!({
         "type": "object",
