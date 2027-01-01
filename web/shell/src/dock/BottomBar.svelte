@@ -55,32 +55,33 @@
     });
   });
 
+  /** The width of `--touch-target`, the least a button takes. */
+  const TARGET = 44;
   let bar: HTMLElement | undefined = $state();
   /** The names do not fit side by side: only what is in front shows its own. */
   let crowded = $state(false);
 
   $effect(() => {
     const row = bar?.querySelector<HTMLElement>("[role=toolbar]");
-    if (!bar || !row) return;
-    const nav = bar;
+    if (!row) return;
+    const names = () => row.querySelectorAll<HTMLElement>(".caption");
     const measure = () => {
-      // With all names showing, for what they need.
-      nav.classList.remove("crowded");
       let needed = 0;
-      for (const button of row.querySelectorAll(".captioned"))
-        needed += button.getBoundingClientRect().width;
-      crowded = needed > row.clientWidth;
-      nav.classList.toggle("crowded", crowded);
+      for (const name of names())
+        needed += Math.max(TARGET, name.getBoundingClientRect().width);
+      crowded = needed > row.getBoundingClientRect().width;
     };
-    // The height follows the size of the text.
+    // The names as well: a font that arrives late changes only them. A hidden one keeps its width.
     const resized = new ResizeObserver(measure);
-    resized.observe(row);
+    const watch = () => {
+      resized.disconnect();
+      for (const each of [row, ...names()]) resized.observe(each);
+    };
+    watch();
     // Such as the button of a running task.
-    const changed = new MutationObserver(measure);
+    const changed = new MutationObserver(watch);
     changed.observe(row, { childList: true, subtree: true });
-    document.fonts.addEventListener("loadingdone", measure);
     return () => {
-      document.fonts.removeEventListener("loadingdone", measure);
       resized.disconnect();
       changed.disconnect();
     };
@@ -137,6 +138,8 @@
     display: flex;
     justify-content: center;
     box-sizing: border-box;
+    /* Or the names would widen the bar, and always fit. */
+    min-inline-size: 0;
     padding: var(--space-1);
     padding-block-end: max(var(--space-1), env(safe-area-inset-bottom));
     border-block-start: 1px solid var(--edge);
@@ -154,10 +157,13 @@
   .bottom-bar :global(.captioned) {
     flex: none;
   }
-  /* The line stays, so that all icons are level. */
+  /* The line stays, so that all icons are level, and so does the width, to be measured. */
   .crowded :global(.captioned:not([aria-current="true"]) .caption) {
-    inline-size: 0;
+    margin-inline: -100vw;
     visibility: hidden;
+  }
+  .crowded {
+    overflow-x: clip;
   }
 
   /* Touch targets (design D14); `lg` controls are already `--touch-target` tall. */
