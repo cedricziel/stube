@@ -333,11 +333,6 @@
     if (shown === at) mediaFailed = lost ? "lost" : "unplayable";
   }
 
-  /**
-   * Saves the file. A host with its own save dialog gets the id and nothing else, and no bytes
-   * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
-   * file, reusing the bytes a preview already holds.
-   */
   /** What a guest can open from the links of this note; until it is known, and without it, nothing. */
   let guest = $state.raw<{ readonly keyOf: (link: NoteLink | PathLink) => string; readonly ways: Ways }>();
   $effect(() => {
@@ -387,6 +382,11 @@
     }
   }
 
+  /**
+   * Saves the file. A host with its own save dialog gets the id and nothing else, and no bytes
+   * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
+   * file, reusing the bytes a preview already holds.
+   */
   async function download(
     node: FileNode,
     preview: Preview | null,

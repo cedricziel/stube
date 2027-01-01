@@ -43,6 +43,11 @@ Files SHALL show a Markdown note of up to 1 MiB formatted, on the web, in Hub an
 - **THEN** the first two open on the share page, with the way back to their folder, and the other two are plain text that does not say which of them exists
 - **AND** in a note shared on its own every link to another file is plain text
 
+#### Scenario: A guest opens a note with very many links
+
+- **WHEN** a guest opens a note whose links need more than 100 requests to look up, or the server answers one of them with 429
+- **THEN** the page asks for no further link, the links it found work, and the others are plain text
+
 ### Requirement: Edit and share from the note
 
 A note's page SHALL let people who may edit it write in it directly, and SHALL offer **Share** to people who may share it. Saving SHALL follow the requirement *Save while writing*, also for a note shared without its folder. A download SHALL hold what was typed before it, or Files SHALL say that it does not.

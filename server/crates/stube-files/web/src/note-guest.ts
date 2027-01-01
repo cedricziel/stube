@@ -12,7 +12,7 @@ export type Link = NoteLink | PathLink;
 /** The address in Files that a link opens, by `keyOf`. */
 export type Ways = ReadonlyMap<string, string>;
 
-/** Each is a request or more, and everybody with the link shares one allowance. */
+/** Requests for one note: everybody with the link shares one allowance, pictures and downloads too. */
 const MOST = 100;
 const AT_ONCE = 4;
 
@@ -29,6 +29,24 @@ function linksIn(parts: readonly NotePart[], found = new Map<string, Link>()): R
   return found;
 }
 
+/** `api` for at most `MOST` requests, and none after the server asked to wait. */
+function sparing(api: ApiAccess): { readonly api: ApiAccess; readonly spent: () => boolean } {
+  let left = MOST;
+  return {
+    spent: () => left <= 0,
+    api: {
+      mediaUrl: (path) => api.mediaUrl(path),
+      fetch: async (path, init) => {
+        if (left <= 0) throw new Error("no more requests for this note");
+        left -= 1;
+        const response = await api.fetch(path, init);
+        if (response.status === 429) left = 0;
+        return response;
+      },
+    },
+  };
+}
+
 /** The ways out of `note`; what is missing, hidden or not looked up has none, and nobody is told which. */
 export async function waysFrom(
   api: ApiAccess,
@@ -37,19 +55,20 @@ export async function waysFrom(
   signal: AbortSignal,
 ): Promise<Ways> {
   const ways = new Map<string, string>();
-  const links = [...linksIn(parts)].slice(0, MOST);
+  const links = [...linksIn(parts)];
   // A note shared on its own has no folder the guest may see.
   if (links.length === 0 || !note.parent) return ways;
   const above = (await getPath(api, note.id, signal)).map(({ id }) => id).reverse();
   const folder = above[0];
   if (folder === undefined) return ways;
 
+  const few = sparing(api);
   const look = async (link: Link): Promise<{ id: string; parent: string } | undefined> => {
     if ("path" in link) {
-      const found = await fileAt(api, link.path, above, signal);
+      const found = await fileAt(few.api, link.path, above, signal);
       return typeof found === "object" ? { id: found.id, parent: found.parent ?? folder } : undefined;
     }
-    const entries = (await named(api, folder, link.name, signal)).map(({ id, name, kind, modified_at }) => ({
+    const entries = (await named(few.api, folder, link.name, signal)).map(({ id, name, kind, modified_at }) => ({
       id, name, kind, modified_at, parent: folder,
     }));
     const found = new Tree(folder, entries).resolve(link.name, folder);
@@ -59,7 +78,12 @@ export async function waysFrom(
   await Promise.all(
     Array.from({ length: AT_ONCE }, async () => {
       for (const [key, link] of next) {
-        const found = await look(link);
+        if (few.spent()) return;
+        // One that could not be asked for is only its words, as one that is missing.
+        const found = await look(link).catch((error: unknown) => {
+          if (!signal.aborted) console.error(error);
+          return undefined;
+        });
         if (found) ways.set(key, `/file/${found.id}?from=${encodeURIComponent(found.parent)}`);
       }
     }),

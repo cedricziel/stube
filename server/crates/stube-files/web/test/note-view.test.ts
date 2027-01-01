@@ -398,6 +398,57 @@ describe("A note's page", () => {
     });
   });
 
+  /** A note with links to the files `names` beside it, each answered by `answer`. */
+  const openLinking = (names: readonly string[], answer: (name: string, asked: number) => Response) => {
+    let asked = 0;
+    const { el } = open(
+      {
+        [nodePath(NOTE.id)]: PLAN,
+        [pathPath(NOTE.id)]: { items: [ROOT, FRANCE] },
+        [content]: () => new Response(names.map((name) => `[${name}](${name}.txt)`).join("\n\n")),
+        ...Object.fromEntries(
+          names.map((name) => [byName(FRANCE.id, `${name}.txt`), () => answer(name, ++asked)]),
+        ),
+      },
+      true,
+    );
+    return { el, asked: () => asked };
+  };
+  const numbered = (count: number) => Array.from({ length: count }, (_, i) => `n${String(i)}`);
+  const foundOne = (name: string) =>
+    Response.json({ ...nothing, items: [node(fileId(100 + Number(name.slice(1))), `${name}.txt`, { parent: FRANCE.id })] });
+
+  it("a_lost_lookup_costs_a_guest_one_link", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { el } = openLinking(numbered(10), (name) => {
+      if (name === "n1") throw new TypeError("Failed to fetch");
+      return foundOne(name);
+    });
+    await waitFor(() => {
+      expect(links(el)).toEqual(numbered(10).filter((name) => name !== "n1"));
+    });
+  });
+
+  it("a_busy_server_is_asked_no_more_and_found_links_stay", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { el, asked } = openLinking(numbered(60), (name) =>
+      Number(name.slice(1)) < 8 ? foundOne(name) : problem(429, "urn:stube:problem:rate-limited"),
+    );
+    await waitFor(() => {
+      expect(links(el)).toEqual(numbered(8));
+    });
+    // Four are asked for at a time, so a few more were on their way.
+    expect(asked()).toBeLessThanOrEqual(12);
+  });
+
+  it("a_note_of_many_links_asks_for_a_hundred", async () => {
+    const { el, asked } = openLinking(numbered(150), foundOne);
+    await waitFor(() => {
+      expect(links(el)).toEqual(numbered(100));
+    });
+    expect(asked()).toBe(100);
+  });
+
   it("a_note_shared_alone_leads_to_no_other_file", async () => {
     const { el } = open({ [content]: () => new Response(LINKS) }, true);
     await waitFor(() => {

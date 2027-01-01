@@ -111,4 +111,4 @@ Requires: notes-daily-use group 13
 
 Requires: notes-daily-use group 1
 
-- [x] 16.1 Show a note formatted on the share page, with **Source**, nothing to tick or change and nothing loaded that it names, and let its links open files of the shared folder only; prove with `note-view.test.ts` `a_guest_reads_a_note_formatted_and_changes_nothing_in_it`, `a_guest_loads_no_picture_of_a_note`, `a_guest_follows_links_inside_the_shared_folder_only` and `a_note_shared_alone_leads_to_no_other_file`.
+- [x] 16.1 Show a note formatted on the share page, with **Source**, nothing to tick or change and nothing loaded that it names, and let its links open files of the shared folder only; prove with `note-view.test.ts` `a_guest_reads_a_note_formatted_and_changes_nothing_in_it`, `a_guest_loads_no_picture_of_a_note`, `a_guest_follows_links_inside_the_shared_folder_only`, `a_lost_lookup_costs_a_guest_one_link`, `a_busy_server_is_asked_no_more_and_found_links_stay`, `a_note_of_many_links_asks_for_a_hundred` and `a_note_shared_alone_leads_to_no_other_file`.
