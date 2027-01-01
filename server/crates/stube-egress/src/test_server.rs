@@ -1,4 +1,12 @@
 //! Synthetic local HTTPS server and scripted lookup for the egress tests.
+#![expect(
+    missing_docs,
+    clippy::expect_used,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    reason = "test-only helpers mirror the unit tests of the guarded client"
+)]
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read as _, Write as _};
@@ -16,7 +24,7 @@ const CA_PEM: &str = include_str!("../tests/fixtures/ca.pem");
 const CERT_PEM: &str = include_str!("../tests/fixtures/cert.pem");
 const KEY_PEM: &str = include_str!("../tests/fixtures/key.pem");
 
-pub(crate) fn roots() -> rustls::RootCertStore {
+pub fn roots() -> rustls::RootCertStore {
     let mut roots = rustls::RootCertStore::empty();
     roots
         .add(CertificateDer::from_pem_slice(CA_PEM.as_bytes()).expect("CA certificate"))
@@ -44,15 +52,15 @@ fn server_config() -> Arc<rustls::ServerConfig> {
 
 /// A request the server received.
 #[derive(Debug, Clone)]
-pub(crate) struct Recorded {
-    pub(crate) method: String,
-    pub(crate) target: String,
-    pub(crate) headers: BTreeMap<String, String>,
+pub struct Recorded {
+    pub method: String,
+    pub target: String,
+    pub headers: BTreeMap<String, String>,
 }
 
 /// The body a test server writes.
 #[derive(Debug, Clone)]
-pub(crate) enum Body {
+pub enum Body {
     Fixed(Vec<u8>),
     Chunked(Vec<Vec<u8>>),
     /// Writes `Content-Length` but closes without sending a body.
@@ -66,15 +74,15 @@ pub(crate) enum Body {
 
 /// One reply from the test server.
 #[derive(Debug, Clone)]
-pub(crate) struct Reply {
-    pub(crate) status: u16,
-    pub(crate) headers: Vec<(String, String)>,
-    pub(crate) body: Body,
-    pub(crate) delay: Duration,
+pub struct Reply {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Body,
+    pub delay: Duration,
 }
 
 impl Reply {
-    pub(crate) fn ok(body: impl Into<Vec<u8>>) -> Self {
+    pub fn ok(body: impl Into<Vec<u8>>) -> Self {
         Self {
             status: 200,
             headers: Vec::new(),
@@ -83,7 +91,7 @@ impl Reply {
         }
     }
 
-    pub(crate) fn status(status: u16, body: impl Into<Vec<u8>>) -> Self {
+    pub fn status(status: u16, body: impl Into<Vec<u8>>) -> Self {
         Self {
             status,
             headers: Vec::new(),
@@ -92,7 +100,7 @@ impl Reply {
         }
     }
 
-    pub(crate) fn redirect(location: &str) -> Self {
+    pub fn redirect(location: &str) -> Self {
         Self {
             status: 302,
             headers: vec![("Location".into(), location.into())],
@@ -101,17 +109,17 @@ impl Reply {
         }
     }
 
-    pub(crate) fn header(mut self, name: &str, value: &str) -> Self {
+    pub fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.into(), value.into()));
         self
     }
 
-    pub(crate) fn body(mut self, body: Body) -> Self {
+    pub fn body(mut self, body: Body) -> Self {
         self.body = body;
         self
     }
 
-    pub(crate) fn delay(mut self, delay: Duration) -> Self {
+    pub fn delay(mut self, delay: Duration) -> Self {
         self.delay = delay;
         self
     }
@@ -120,14 +128,15 @@ impl Reply {
 type Handler = dyn Fn(&Recorded) -> Reply + Send + Sync;
 
 /// A local HTTPS server on an ephemeral port of `ip`.
-pub(crate) struct TestServer {
+#[derive(Debug)]
+pub struct TestServer {
     addr: SocketAddr,
     requests: Arc<Mutex<Vec<Recorded>>>,
     connections: Arc<AtomicUsize>,
 }
 
 impl TestServer {
-    pub(crate) fn start(
+    pub fn start(
         ip: Ipv4Addr,
         handler: impl Fn(&Recorded) -> Reply + Send + Sync + 'static,
     ) -> Self {
@@ -157,18 +166,18 @@ impl TestServer {
         }
     }
 
-    pub(crate) fn addr(&self) -> SocketAddr {
+    pub fn addr(&self) -> SocketAddr {
         self.addr
     }
 
-    pub(crate) fn requests(&self) -> Vec<Recorded> {
+    pub fn requests(&self) -> Vec<Recorded> {
         self.requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    pub(crate) fn connections(&self) -> usize {
+    pub fn connections(&self) -> usize {
         self.connections.load(Ordering::SeqCst)
     }
 }
@@ -307,17 +316,17 @@ fn write_reply(
 
 /// A scripted host lookup for egress tests.
 #[derive(Debug, Default)]
-pub(crate) struct TestLookup {
+pub struct TestLookup {
     answers: Mutex<BTreeMap<String, VecDeque<Vec<SocketAddr>>>>,
     calls: Mutex<BTreeMap<String, usize>>,
 }
 
 impl TestLookup {
-    pub(crate) fn new() -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
 
-    pub(crate) fn answer<I, S>(self: &Arc<Self>, host: &str, addresses: I) -> Arc<Self>
+    pub fn answer<I, S>(self: &Arc<Self>, host: &str, addresses: I) -> Arc<Self>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
@@ -335,7 +344,7 @@ impl TestLookup {
         Arc::clone(self)
     }
 
-    pub(crate) fn calls(&self, host: &str) -> usize {
+    pub fn calls(&self, host: &str) -> usize {
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -372,6 +381,6 @@ impl Lookup for TestLookup {
     }
 }
 
-pub(crate) fn loopback_ip(last: u8) -> Ipv4Addr {
+pub fn loopback_ip(last: u8) -> Ipv4Addr {
     Ipv4Addr::new(127, 0, 1, last)
 }

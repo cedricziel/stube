@@ -629,6 +629,157 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: ap
   "http://127.0.0.1:$port/api/shelf/v1/actions/new_list" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 grep 'left a module out' "$work/server.log" | grep -q 'modules/broken'
+# An address may make 60 requests without a sign-in in 12 seconds. Start a new budget.
+sleep 12
+# With a real web session, a feed address on loopback is refused at once, localhost is
+# refused by the job, and a personal access token is refused before anything is stored.
+python3 - "$port" "$work/data/setup-token" <<'PY'
+import base64, hashlib, hmac, html, json, re, secrets, struct, sys, time
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+port, token_file = sys.argv[1], sys.argv[2]
+origin = f"http://127.0.0.1:{port}"
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+class Browser:
+    def __init__(self):
+        self.cookies, self.location, self.opener = {}, None, build_opener(NoRedirect)
+
+    def request(self, path, body=None, headers=None, method=None):
+        if path.startswith(origin + "/"):
+            path = path[len(origin):]
+        sent = {"Origin": origin, "Sec-Fetch-Site": "same-origin", **(headers or {})}
+        if self.cookies:
+            sent["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        request = Request(origin + path, body, sent, method=method)
+        try:
+            response = self.opener.open(request, timeout=30)
+        except HTTPError as error:
+            response = error
+        data = response.read().decode()
+        for value in response.headers.get_all("Set-Cookie") or []:
+            name, token = value.split(";")[0].split("=", 1)
+            self.cookies[name] = token
+        self.location = response.headers.get("Location")
+        return response.status, data
+
+    def form(self, path, **fields):
+        return self.request(path, urlencode(fields).encode(),
+                            {"Content-Type": "application/x-www-form-urlencoded"})
+
+    def send_json(self, method, path, body, csrf=None, token=None, key=None):
+        headers = {"Content-Type": "application/json"}
+        if csrf:
+            headers["X-Stube-CSRF"] = csrf
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        if key:
+            headers["Idempotency-Key"] = '"' + key + '"'
+        return self.request(path, json.dumps(body).encode(), headers, method)
+
+def field(page, name):
+    return html.unescape(re.search(f'name="{name}" value="([^"]+)"', page).group(1))
+
+def totp(secret):
+    digest = hmac.digest(base64.b32decode(secret), struct.pack(">Q", int(time.time()) // 30), "sha1")
+    offset = digest[-1] & 15
+    value = int.from_bytes(digest[offset:offset + 4], "big") & 0x7FFFFFFF
+    return f"{value % 1000000:06d}"
+
+def sign_in(browser):
+    status, _ = browser.request("/bff/login")
+    assert status < 400, status
+    status, page = browser.request(browser.location)
+    assert status < 400, status
+    if not browser.location:
+        status, _ = browser.form("/oauth/authorize", request=field(page, "request"),
+                                 csrf=field(page, "csrf"), household=field(page, "household"),
+                                 decision="allow")
+        assert status < 400, status
+    assert browser.location and "/bff/callback" in browser.location, browser.location
+    status, _ = browser.request(browser.location)
+    assert status < 400, status
+
+def calendars(browser):
+    status, body = browser.request("/api/calendar/v1/calendars")
+    assert status == 200, (status, body)
+    return json.loads(body)["items"]
+
+browser = Browser()
+token = open(token_file).read().strip()
+status, _ = browser.form("/setup", token=token, username="verify", display_name="Verify",
+                         household="Verify home")
+assert status < 400, status
+status, page = browser.request("/account/security")
+assert status == 200, status
+status, page = browser.form("/account/security/authenticator",
+                            csrf=field(page.split('data-form="authenticator"')[1], "csrf"))
+assert status < 400, status
+secret = re.search(r'id="totp-secret">([^<]+)', page).group(1)
+status, _ = browser.form("/account/security/password", password=secrets.token_urlsafe(24),
+                         code=totp(secret), enrolment=field(page, "enrolment"),
+                         csrf=field(page.split('data-form="password"')[1], "csrf"))
+assert status < 400, status
+sign_in(browser)
+status, body = browser.request("/bff/session")
+assert status == 200, status
+csrf = json.loads(body)["csrf_token"]
+assert "__Host-stube_web" in browser.cookies
+status, _ = browser.send_json("PUT", "/api/v1/household/modules/calendar", {"enabled": True},
+                              csrf=csrf, key=secrets.token_hex(16))
+assert status == 200, status
+sign_in(browser)
+status, body = browser.request("/bff/session")
+assert status == 200, status
+csrf = json.loads(body)["csrf_token"]
+
+before = calendars(browser)
+status, body = browser.send_json("POST", "/api/calendar/v1/subscriptions",
+                                 {"address": "https://127.0.0.1/feed.ics", "name": "Loopback"},
+                                 csrf=csrf, key=secrets.token_hex(16))
+assert status == 400, (status, body)
+assert json.loads(body)["type"] == "urn:stube:problem:validation", body
+assert len(calendars(browser)) == len(before), "a refused address stored a calendar"
+
+status, body = browser.send_json("POST", "/api/calendar/v1/subscriptions",
+                                 {"address": "https://localhost/feed.ics", "name": "Local feed"},
+                                 csrf=csrf, key=secrets.token_hex(16))
+assert status == 201, (status, body)
+local = json.loads(body)
+assert local["subscription"]["state"] == "waiting", body
+assert "server" not in local["subscription"], body
+calendar_id = local["id"]
+deadline = time.time() + 30
+while True:
+    item = next(item for item in calendars(browser) if item["id"] == calendar_id)
+    subscription = item["subscription"]
+    if subscription.get("state") == "failing":
+        break
+    assert time.time() < deadline, subscription
+    time.sleep(0.1)
+assert subscription.get("problem") == "address", subscription
+assert subscription.get("refreshed_at") is None, subscription
+assert subscription.get("server") == "localhost", subscription
+
+status, body = browser.send_json("POST", "/api/v1/me/tokens",
+    {"name": "verify", "scopes": ["calendar:read", "calendar:write"]}, csrf=csrf)
+assert status == 201, (status, body)
+pat = json.loads(body)["token"]
+assert pat.startswith("stube_pat_"), body
+delegated = Browser()
+status, body = delegated.send_json("POST", "/api/calendar/v1/subscriptions",
+    {"address": "https://school.example/feed.ics", "name": "Delegated"}, token=pat,
+    key=secrets.token_hex(16))
+assert status == 403, (status, body)
+assert json.loads(body)["type"] == "urn:stube:problem:forbidden", body
+assert len(calendars(browser)) == len(before) + 1, "a personal access token stored a calendar"
+print("calendar subscriptions: ok")
+PY
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```

@@ -134,9 +134,9 @@ About 380 lines and pictures. A person pastes an address and sees the school eve
 
 About 260 lines. Everyone can check the claim of step 2 of #2635.
 
-- [ ] 11.1 Start with `synthetic_feed_from_end_to_end` in `server/crates/stube/tests/calendar_feed.rs`: a real HTTPS server with a test certificate, reached through the real client with a test resolver, that redirects once to a second server, shows a school event, moves it, cancels it, fails, is empty, sends an event without a `UID` and makes one event private. The subscription is made with a web session. REST, MCP and CalDAV agree after each step. The same test without the test resolver shows that the server is refused.
-- [ ] 11.2 Set the row "iCalendar subscriptions" in `docs/compatibility.yaml` to Implemented with that test, leave the results of named apps as U, and run the compatibility, test and build commands of `website/`.
-- [ ] 11.3 Add to the `verify` skill that a throwaway server refuses `https://127.0.0.1/` at once and `https://localhost/` in the job, with a web session, and answers 403 to a personal access token. Run it, `make spec-check` and every applicable required CI check.
+- [x] 11.1 Start with `synthetic_feed_from_end_to_end` in `server/crates/stube/tests/calendar_feed.rs`: a real HTTPS server with a test certificate, reached through the real client with a test resolver, that redirects once to a second server, shows a school event, moves it, cancels it, fails, is empty, sends an event without a `UID` and makes one event private. The subscription is made with a web session. REST, MCP and CalDAV agree after each step. The same test without the test resolver shows that the server is refused.
+- [x] 11.2 Set the row "iCalendar subscriptions" in `docs/compatibility.yaml` to Implemented with that test, leave the results of named apps as U, and run the compatibility, test and build commands of `website/`.
+- [x] 11.3 Add to the `verify` skill that a throwaway server refuses `https://127.0.0.1/` at once and `https://localhost/` in the job, with a web session, and answers 403 to a personal access token. Run it, `make spec-check` and every applicable required CI check.
 - [ ] 11.4 Try the shipped `deploy/compose/compose.yaml` with both deny lists in a real container, with the bare variables unset and then set in `.env`. Docker is needed; this has not been done.
 
 ## Workflow follow-up

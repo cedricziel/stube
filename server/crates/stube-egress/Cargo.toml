@@ -10,6 +10,11 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "core"
 
+[features]
+# Test-only helpers: the local HTTPS server, scripted lookup and a guarded
+# client that trusts the test certificate.
+testing = []
+
 [dependencies]
 bytes.workspace = true
 if-addrs.workspace = true
