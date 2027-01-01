@@ -30,7 +30,8 @@ it.each([
   [768, 1, "de", 0],
   [768, 2, "de", 0],
   [1280, 1, "de", 0],
-  // A fallback font about a fifth wider, then one wider than any.
+  // Wider letters, the last wider than any font. The fallback font differs between computers,
+  // so it may be wide already: only with normal letters the picture has its full height.
   [320, 1, "de", 0.1],
   [320, 2, "en", 0.1],
   [320, 2, "de", 0.1],
@@ -83,7 +84,7 @@ it.each([
     for (const tile of el.querySelectorAll(".tile")) {
       const row = tile.closest("[role=option]")?.getBoundingClientRect();
       if (!row) throw new Error("tile outside a row");
-      // Both lines of the name always show. The picture gives way, and only to text wider than any.
+      // Both lines of the name always show. The picture gives way, and only to wider letters.
       const name = tile.querySelector(".name");
       if (!name) throw new Error("tile without a name");
       const line = parseFloat(getComputedStyle(name).lineHeight);
@@ -93,7 +94,9 @@ it.each([
       const picture = tile.querySelector(".glyph")?.getBoundingClientRect();
       if (!picture) throw new Error("tile without a picture");
       if (apart < 0.2)
-        expect(picture.height).toBeGreaterThanOrEqual(0.75 * picture.width - 1);
+        expect(picture.height).toBeGreaterThanOrEqual(
+          apart === 0 ? 0.75 * picture.width - 1 : 48,
+        );
       expect(picture.width).toBeCloseTo(name.getBoundingClientRect().width, 0);
       for (const part of tile.children) {
         const box = part.getBoundingClientRect();
