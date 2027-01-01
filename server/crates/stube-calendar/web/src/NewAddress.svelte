@@ -1,9 +1,10 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, Dialog, tooOldToRepeat, unanswered } from "@stube/ui";
+  import { Button, Dialog } from "@stube/ui";
   import { tick, untrack } from "svelte";
-  import { signedOut, type Calendar } from "./api.ts";
-  import { clientOf, local, newKey, retryAfter } from "./client.ts";
+  import type { Calendar } from "./api.ts";
+  import { attempt, KeyedSave } from "./attempt.svelte.ts";
+  import { clientOf, local, newKey } from "./client.ts";
   import AddressField from "./AddressField.svelte";
   import { texts } from "./texts/index.ts";
 
@@ -23,13 +24,10 @@
   const id = untrack(() => local(calendar.id));
   const name = untrack(() => calendar.name);
   let address = $state("");
-  let busy = $state(false);
+  const save = new KeyedSave<Calendar>();
   let invalid = $state<string>();
-  let failed = $state<string>();
-  /** A request that may have arrived. It is only sent again as it was. */
-  let unconfirmed = $state.raw<ReturnType<typeof prepare>>();
   let form = $state<HTMLFormElement>();
-  const locked = $derived(busy || unconfirmed !== undefined);
+  const locked = $derived(save.locked);
 
   function prepare() {
     const header = newKey();
@@ -49,49 +47,43 @@
     done();
   }
 
-  async function save() {
-    if (busy) return;
-    failed = undefined;
-    invalid = undefined;
-    if (unconfirmed && tooOldToRepeat(unconfirmed.started)) {
-      unconfirmed = undefined;
-      failed = w.tooOld;
-      return;
-    }
-    const sent = (unconfirmed ??= prepare());
-    busy = true;
-    try {
-      const saved = await sent.send();
-      address = "";
-      done(saved);
-    } catch (error) {
-      if (ctx.signal.aborted) return;
-      const problem = error instanceof ProblemError ? error : undefined;
-      if (signedOut(error)) {
-        failed = w.signedOut;
-      } else if (problem && [401, 403, 404].includes(problem.status)) {
+  async function submit() {
+    await attempt(save, {
+      aborted: () => ctx.signal.aborted,
+      before: () => {
+        invalid = undefined;
+      },
+      prepare,
+      done: (saved) => {
         address = "";
-        done(undefined, problem);
-        return;
-      } else if (problem?.status === 400) {
-        unconfirmed = undefined;
+        done(saved);
+      },
+      invalid: () => {
         invalid = w.invalid;
-      } else if (problem?.status === 429) {
-        unconfirmed = undefined;
-        const wait = retryAfter(problem);
-        failed =
+      },
+      limited: (wait, problem) => {
+        save.failed =
           wait !== undefined
             ? t.rateLimited(wait)
             : (problem.detail ?? problem.title);
-      } else if (problem && !unanswered(problem)) {
-        unconfirmed = undefined;
-        failed = problem.errors[0]?.detail ?? problem.detail ?? problem.title;
-      } else {
-        failed = w.unknown;
-      }
-    } finally {
-      busy = false;
-    }
+      },
+      refused: (detail) => {
+        save.failed = detail;
+      },
+      signedOut: () => {
+        save.failed = w.signedOut;
+      },
+      denied: (problem) => {
+        address = "";
+        done(undefined, problem);
+      },
+      lost: () => {
+        save.failed = w.unknown;
+      },
+      tooOld: () => {
+        save.failed = w.tooOld;
+      },
+    });
     await showInvalid();
   }
 
@@ -102,7 +94,7 @@
 </script>
 
 <Dialog
-  locked={busy}
+  locked={save.busy}
   bind:open={
     () => true,
     (open) => {
@@ -117,20 +109,20 @@
     novalidate
     onsubmit={(event) => {
       event.preventDefault();
-      void save();
+      void submit();
     }}
   >
     <fieldset disabled={locked}>
       <AddressField bind:value={address} error={invalid} disabled={locked} />
     </fieldset>
-    {#if failed}<p role="alert">{failed}</p>{/if}
+    {#if save.failed}<p role="alert">{save.failed}</p>{/if}
   </form>
   {#snippet actions()}
-    <Button disabled={busy} onclick={close}>
-      {unconfirmed && !busy ? all.close : all.cancel}
+    <Button disabled={save.busy} onclick={close}>
+      {save.unconfirmed && !save.busy ? all.close : all.cancel}
     </Button>
-    <Button variant="primary" loading={busy} onclick={() => void save()}>
-      {unconfirmed && !busy ? all.tryAgain : w.save}
+    <Button variant="primary" loading={save.busy} onclick={() => void submit()}>
+      {save.unconfirmed && !save.busy ? all.tryAgain : w.save}
     </Button>
   {/snippet}
 </Dialog>
