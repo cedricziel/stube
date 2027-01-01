@@ -1098,3 +1098,12 @@ Hub SHALL keep the last member, invitation and session lists while reading them 
 #### Scenario: Ending a session gets no clear answer
 - **WHEN** ending another session fails without a refusal
 - **THEN** the list stays and says that the sessions could not be verified
+
+### Requirement: Table rows survive a failed read
+
+When reading a table's rows again fails other than by a refusal, Hub SHALL keep the rows it read with the same filter and sort, marked as possibly out of date with a retry. Rows read with another filter or sort MUST NOT stand in. A refused read removes the table as before.
+
+#### Scenario: A reload of the rows fails
+- **WHEN** a member refreshes an open table and reading the rows fails
+- **THEN** the rows stay with a notice and "Retry"
+
