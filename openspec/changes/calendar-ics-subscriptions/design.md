@@ -269,9 +269,9 @@ nothing about an ID, and nothing is stored, counted or queued. It is one functio
 routes name it.
 
 **What an assistant does instead.** The descriptions of `calendar_create_calendar` and
-`calendar_list_calendars` say: to subscribe, send the person to `/calendar/subscribe`, and for
-a new address to the calendar's menu in Calendar. They also say to add no name, address or
-query and not to ask for the address. The route is fixed. The form ignores a query, a fragment and anything a
+`calendar_list_calendars` say: to subscribe, send the person to `/app/calendar/subscribe` on
+their own Stube server, and for a new address to the calendar's menu in Calendar. They also say
+to add no name, address or query and not to ask for the address. The route is fixed. The form ignores a query, a fragment and anything a
 window was opened with, and replaces the address bar with the bare route. A link that filled it
 in would let an assistant choose the address and leave only a press to the person. All other
 tools work on a subscription as on any calendar, and `calendar_refresh_calendar` reads only an

@@ -1257,11 +1257,15 @@ async fn tools_name_the_fixed_form() {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         let description = tool["description"].as_str().unwrap();
         assert!(
-            description.contains("/calendar/subscribe"),
+            description.contains("/app/calendar/subscribe"),
             "{name}: {description}"
         );
         assert!(
-            !description.contains("/calendar/subscribe?"),
+            !description.contains("/app/calendar/subscribe?"),
+            "{name}: {description}"
+        );
+        assert!(
+            description.contains("own Stube server"),
             "{name}: {description}"
         );
         assert!(
