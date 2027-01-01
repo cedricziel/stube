@@ -500,10 +500,11 @@ struct Shopping {
       stored.delete()
       return
     }
-    if opened, incoming.name != nil {
+    let last = stored.read(at: now)?.page.selected
+    if incoming.name != nil, opened || incoming.selected == last {
       stored.save(incoming, at: now)
-    } else if incoming.selected != Self.todayRoute, let list = stored.read(at: now)?.page,
-      !incoming.lists.contains(where: { $0.id == list.selected })
+    } else if incoming.selected != Self.todayRoute, let last,
+      !incoming.lists.contains(where: { $0.id == last })
     {
       stored.delete()
     }

@@ -184,6 +184,16 @@ struct StoredListTests {
     #expect(!watch.text.contains("List l"))
   }
 
+  @Test func staysAsNewAsTheStartScreen() {
+    let watch = Watch()
+    watch.read("b")
+    // Hub reads the same list by itself for the start screen.
+    watch.read(nil, watch.page("b"), after: 600)
+    watch.offline(after: 660)
+    #expect(watch.shopping.updated == watch.after(600))
+    #expect(watch.shopping.deadline == watch.after(600 + 4 * 3600))
+  }
+
   @Test func storesNoChores() throws {
     let watch = Watch()
     watch.read("l")
