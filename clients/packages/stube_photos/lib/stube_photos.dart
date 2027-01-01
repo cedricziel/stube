@@ -16,6 +16,7 @@ export 'src/photos_album_feature_card.dart';
 export 'src/photos_album_row.dart';
 export 'src/photos_archive_save.dart' show PhotosArchivePanel;
 export 'src/photos_jpeg_strip.dart';
+export 'src/photos_kept_notice.dart' show PhotosSignInElsewhere;
 export 'src/photos_library_failure.dart';
 export 'src/photos_library_filter.dart' show PhotosLibraryFilter;
 export 'src/photos_library_go_to_month.dart' show PhotosLibraryGoToMonthAction;

@@ -803,7 +803,6 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             },
       onToast: _toast,
       onAuthenticationFailure: _endSession,
-      onSignInAgain: widget.onSignInAgain,
       openProgress: _openProgress,
       onBadge: id == _photosId ? _photosCount.report : null,
       // An older server has the module, but nothing a phone can sync.

@@ -26,8 +26,14 @@ void main() {
   });
   tearDown(() => phone.dispose());
 
+  /// The reads behind these waits write and read real files, which takes long on a busy runner.
   Future<void> until(WidgetTester tester, bool Function() done, String what) =>
-      settleOrFail(tester, done: done, what: what);
+      settleOrFail(
+        tester,
+        done: done,
+        what: what,
+        timeout: const Duration(minutes: 1),
+      );
 
   /// Lets a refused request refresh its token, which reads and writes real files, and ask again.
   Future<void> answered(WidgetTester tester) async {
@@ -73,12 +79,14 @@ void main() {
     await until(tester, () => pictures(tester) == 2, 'the Library');
   }
 
+  Future<void> drag(WidgetTester tester) => tester.fling(
+    find.byType(StubeMediaTile).first,
+    const Offset(0, 400),
+    1000,
+  );
+
   Future<void> pull(WidgetTester tester) async {
-    await tester.fling(
-      find.byType(StubeMediaTile).first,
-      const Offset(0, 400),
-      1000,
-    );
+    await drag(tester);
     await answered(tester);
   }
 
@@ -87,7 +95,14 @@ void main() {
   ) async {
     await open(tester);
     server.refuses = (url) => url.path.contains('/timeline/');
-    await pull(tester);
+    // Waits for the notice itself: the fixed rounds of [answered] move the clock ahead of the real
+    // reads on a busy runner, where the app then takes itself for offline.
+    await drag(tester);
+    await until(
+      tester,
+      () => find.text(_goOn).evaluate().isNotEmpty,
+      'the notice',
+    );
 
     expectKept(tester);
     expect(find.text(_goOn), findsOneWidget);
@@ -96,7 +111,11 @@ void main() {
 
     server.refuses = (_) => false;
     await tester.tap(button(_tryAgain));
-    await answered(tester);
+    await until(
+      tester,
+      () => find.text(_goOn).evaluate().isEmpty,
+      'the notice to go',
+    );
     expectKept(tester);
     expect(find.text(_goOn), findsNothing);
   });

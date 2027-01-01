@@ -34,7 +34,8 @@ import 'texts/library_words.dart';
 final class PhotosNativeModule implements NativeModule {
   /// Creates the module for [session], reading through [httpClient].
   ///
-  /// [onSignInAgain] starts sign-in again when the library says the token no longer reads photos.
+  /// [onSignInAgain] is told when a read is refused or the sign-in ended; the host then offers
+  /// to sign in, and what is shown stays.
   PhotosNativeModule({
     required this.session,
     required this.httpClient,
@@ -54,7 +55,7 @@ final class PhotosNativeModule implements NativeModule {
   /// The transport every read uses.
   final http.Client httpClient;
 
-  /// Asked for when the person has to sign in again to read the library.
+  /// Told when the person has to sign in again to read.
   final VoidCallback? onSignInAgain;
 
   /// Enables the shared viewer's copy actions when supplied by the app.
@@ -117,6 +118,21 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
       _module._belongsTo(widget.ctx) &&
       _session.tokens.household == _module.householdId;
 
+  /// Whether a read may still say that it was refused. An ended sign-in names no household any
+  /// more, and still has to be reported.
+  bool get _reports =>
+      mounted &&
+      !_ended &&
+      (_live || _session.tokens.serverConfirmedRevocation);
+
+  Future<void> _refused([AccountSession? _]) async {
+    if (_reports) _module.onSignInAgain?.call();
+  }
+
+  /// [_refused] for a view that keeps what it shows only when it can offer to sign in.
+  Future<void> Function(AccountSession session)? get _signInAgain =>
+      _module.onSignInAgain == null ? null : _refused;
+
   @override
   void initState() {
     super.initState();
@@ -175,9 +191,10 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   }) => OwnerAlbumContentsClient(
     session: session,
     httpClient: _module.httpClient,
-    isCurrent: () => _live && isCurrent(),
+    isCurrent: () => _reports && isCurrent(),
     onAuthenticationFailure: (_) async {},
     endSessionOnAuthenticationFailure: false,
+    onReauthenticationRequired: _refused,
   );
 
   Future<void> _openPhoto(String assetId) async {
@@ -193,7 +210,10 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
           isSessionActive: (account) =>
               _live && identical(account, session) && identical(_route, route),
           createClient: _previewClient,
-          onReauthenticationRequired: () => _module.onSignInAgain?.call(),
+          onReauthenticationRequired: () => unawaited(_refused()),
+          onSignInAgain: _signInAgain == null
+              ? null
+              : () => unawaited(_refused()),
           openSourceFile: _module.openSourceFile,
           sendCopy: _module.sendCopy,
         ),
@@ -222,8 +242,9 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     final client = PhotosLibraryClient(
       session: session,
       httpClient: _module.httpClient,
-      isCurrent: () => _live,
+      isCurrent: () => _reports,
       refreshGeneration: () => _generation,
+      onReauthenticationRequired: _refused,
     );
     final library = PhotosLibraryScreen(
       pages: _pages,
@@ -259,6 +280,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         if (!visible) _generation++;
       },
       onReauthenticate: _module.onSignInAgain,
+      keepsContent: _module.onSignInAgain != null,
     );
     final offer = _offer;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -420,8 +442,10 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
               httpClient: _module.httpClient,
               isSessionActive: active,
               onAuthenticationFailure: (account) async {
-                if (active(account)) _module.onSignInAgain?.call();
+                if (active(account)) await _refused();
               },
+              onReauthenticate: _module.onSignInAgain,
+              onSignInAgain: _signInAgain,
               retryDeadline: (_) => _albumRetryAfter,
               onRetryAfter: (account, deadline) {
                 if (active(account) &&
@@ -465,10 +489,9 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
             httpClient: _module.httpClient,
             isSessionActive: (account) => _live && identical(account, _session),
             onAuthenticationFailure: (account) async {
-              if (_live && identical(account, _session)) {
-                _module.onSignInAgain?.call();
-              }
+              if (identical(account, _session)) await _refused();
             },
+            onSignInAgain: _signInAgain,
             retryDeadline: (_) => _albumRetryAfter,
             onRetryAfter: (account, deadline) {
               if (_live &&
@@ -488,9 +511,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
             snapshot: () => discovery.snapshot,
           ),
           onRetryAvailability: () => _refresh(DiscoveryTrigger.manualRetry),
-          onReauthenticate: () {
-            if (_live) _module.onSignInAgain?.call();
-          },
+          onReauthenticate: () => unawaited(_refused()),
         ),
       ),
     );

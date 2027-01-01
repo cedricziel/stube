@@ -67,7 +67,6 @@ final class NativeModuleMount extends ChangeNotifier {
     required this.factories,
     required this.onToast,
     required this.onAuthenticationFailure,
-    required this.onSignInAgain,
     this.openSourceFile,
     this.openProgress,
     this.onBadge,
@@ -97,9 +96,6 @@ final class NativeModuleMount extends ChangeNotifier {
 
   /// Ends the account once the server confirms its sign-in was revoked.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
-
-  /// Starts sign-in again.
-  final VoidCallback onSignInAgain;
 
   /// A new progress sink for this module and household, or null.
   final ModuleProgressSink? Function(String moduleId, String householdId)?
@@ -215,7 +211,10 @@ final class NativeModuleMount extends ChangeNotifier {
           make(
             session: session,
             httpClient: httpClient,
-            onSignInAgain: onSignInAgain,
+            // The shell offers to sign in, or signs out an ended sign-in.
+            onSignInAgain: () {
+              if (_open(run)) unawaited(onAuthenticationFailure(session));
+            },
             openSourceFile: openSourceFile == null
                 ? null
                 : (id, current) =>

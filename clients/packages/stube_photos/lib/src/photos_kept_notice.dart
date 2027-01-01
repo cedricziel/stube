@@ -11,6 +11,27 @@ bool photosSignInEnded(AccountSession session) =>
     session.tokens.serverConfirmedRevocation ||
     session.tokens.lastRefreshFailure == RefreshFailure.noToken;
 
+/// Set over an app that offers to sign in again itself, in one place over every page: notices
+/// below it say what happened and offer no sign-in of their own.
+class PhotosSignInElsewhere extends InheritedWidget {
+  /// Creates it over [child].
+  const PhotosSignInElsewhere({required super.child, super.key});
+
+  /// Whether the app offers sign-in elsewhere.
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PhotosSignInElsewhere>() !=
+      null;
+
+  /// What a notice says of a refused sign-in there; what to do is said by the app.
+  static String whatHappened(BuildContext context) =>
+      StubeTexts.ofScreen(context)
+          .problem('urn:stube:problem:unauthenticated', title: '')
+          .detail!;
+
+  @override
+  bool updateShouldNotify(PhotosSignInElsewhere oldWidget) => false;
+}
+
 /// A button of a [PhotosKeptNotice]; a null [onPressed] disables it.
 typedef PhotosNoticeAction = ({String label, VoidCallback? onPressed});
 
@@ -41,6 +62,12 @@ class PhotosKeptNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    var signIn = this.signIn;
+    var message = this.message;
+    if (signIn != null && PhotosSignInElsewhere.of(context)) {
+      signIn = null;
+      message = PhotosSignInElsewhere.whatHappened(context);
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,

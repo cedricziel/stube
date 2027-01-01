@@ -38,7 +38,6 @@ void main() {
   late List<host.NativeModuleContext> built;
   late List<String> toasts;
   late List<AccountSession> ended;
-  var signInAgain = 0;
 
   setUp(() async {
     phone = await Phone.create();
@@ -48,7 +47,6 @@ void main() {
     built = [];
     toasts = [];
     ended = [];
-    signInAgain = 0;
   });
   tearDown(() => phone.dispose());
 
@@ -68,7 +66,6 @@ void main() {
         factories: factories ?? [fake()],
         onToast: (message, kind) => toasts.add(message),
         onAuthenticationFailure: (s) async => ended.add(s),
-        onSignInAgain: () => signInAgain++,
       );
 
   Future<NativeModuleMount> started({

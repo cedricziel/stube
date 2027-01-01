@@ -498,7 +498,6 @@ void main() {
       factories: const [],
       onToast: (_, _) {},
       onAuthenticationFailure: (_) async {},
-      onSignInAgain: () {},
     );
     addTearDown(mount.dispose);
     const path = '/table/0190aa00-0000-7000-8000-000000000001';

@@ -1960,6 +1960,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             )
           : PhotosKeptNotice(
               message: _says.signInToView,
+              // Where the app offers sign-in elsewhere, this screen still needs a way on.
+              tryAgain: PhotosSignInElsewhere.of(context)
+                  ? (
+                      label: AlbumWords.of(context).tryAgain,
+                      onPressed: () => unawaited(
+                        _loadLatest(resetMissingMonthRetries: true),
+                      ),
+                    )
+                  : null,
               signIn: (
                 label: _says.signInAgain,
                 onPressed: _isDestinationVisible

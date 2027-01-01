@@ -62,9 +62,12 @@ class _Server extends http.BaseClient {
       }
     }
     // Like a real server, the app list wants a token: a restored sign-in renews it at once.
-    if (path == '/api/v1/household/modules' &&
-        (refuses || !request.headers.containsKey('authorization'))) {
-      if (refuses) onRefused?.call();
+    // A refused token is refused by the whole core: another core read that got through would
+    // count the core as accepted again and take the banner away.
+    final appList = path == '/api/v1/household/modules';
+    if (refuses && path.startsWith('/api/v1/') ||
+        appList && !request.headers.containsKey('authorization')) {
+      if (refuses && appList) onRefused?.call();
       return _json(401, {
         'type': 'urn:stube:problem:unauthenticated',
         'title': 'Unauthenticated',
