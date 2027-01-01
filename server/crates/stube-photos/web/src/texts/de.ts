@@ -204,6 +204,7 @@ export const de: PhotosTexts = {
     close: "Foto schließen",
     info: "Fotoinfos",
     faces: "Gesichter zeigen",
+    hideFaces: "Gesichter ausblenden",
     facesFailed: "Die Personen auf diesem Foto konnten nicht geladen werden.",
     play: "Bewegung abspielen",
     zoom: "Vergrößern",

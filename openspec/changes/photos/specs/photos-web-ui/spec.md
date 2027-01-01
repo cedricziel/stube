@@ -406,6 +406,11 @@ The viewer SHALL show its controls in one row. Where the viewer is too narrow fo
 - **WHEN** the owner opens a photo in a window 320 pixels wide
 - **THEN** the controls take one row, and "More" opens the rest at least 8 pixels from the window's edge
 
+#### Scenario: A photo with faces on a phone
+
+- **WHEN** a member opens a photo with faces in a window 320 pixels wide
+- **THEN** "Show faces" takes the place of Info, which goes behind "More", and on a Live Photo "Show faces" is behind "More" too
+
 #### Scenario: Back from the album picker
 
 - **WHEN** a member opens "Add to album" from "More" and closes it

@@ -162,6 +162,7 @@ export const en = {
     close: "Close",
     info: "Info",
     faces: "Show faces",
+    hideFaces: "Hide faces",
     facesFailed: "The people in this photo could not be loaded.",
     play: "Play Live Photo",
     zoom: "Zoom",

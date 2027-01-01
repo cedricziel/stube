@@ -42,7 +42,7 @@ function picture(): string {
   return canvas.toDataURL("image/png");
 }
 
-async function openPhoto() {
+async function openPhoto(motion = false) {
   const shown = picture();
   const element = document.createElement("div");
   element.style.height = "100vh";
@@ -55,6 +55,7 @@ async function openPhoto() {
     w: SIZE[0],
     h: SIZE[1],
     kind: "photo",
+    has_motion: motion,
     favourite: false,
     thumbhash: null,
     thumb_v: "v1",
@@ -184,6 +185,66 @@ function focused(): Element | null {
   return at;
 }
 
+/** The names of the buttons in the viewer's row, which must be one row. */
+function row(dialog: HTMLElement): (string | null)[] {
+  const buttons = [
+    ...dialog.querySelectorAll<HTMLElement>(
+      ".viewer-actions button:not([role='menuitem'])",
+    ),
+  ];
+  const tops = buttons.map((one) =>
+    Math.round(one.getBoundingClientRect().top),
+  );
+  expect(new Set(tops).size).toBe(1);
+  return buttons.map((one) => one.getAttribute("aria-label"));
+}
+
+describe("The faces button on a phone", () => {
+  it.each([320, 390])("takes_the_place_of_info_at_%i", async (width) => {
+    await page.viewport(width, 700);
+    const dialog = await openPhoto();
+    await waitFor(() => {
+      expect(row(dialog)).toEqual([
+        "Show faces",
+        "Favourite",
+        "More",
+        "Previous photo",
+        "Next photo",
+      ]);
+    });
+    await userEvent.click(screen.getByRole("button", { name: "More" }));
+    screen.getByRole("menuitem", { name: "Info" });
+  });
+
+  it("goes_behind_more_with_a_live_photo_and_says_what_it_does", async () => {
+    await page.viewport(320, 700);
+    const dialog = await openPhoto(true);
+    await waitFor(() => {
+      expect(row(dialog)).toEqual([
+        "Play Live Photo",
+        "Favourite",
+        "More",
+        "Previous photo",
+        "Next photo",
+      ]);
+    });
+    const choose = async (name: string) => {
+      await userEvent.click(screen.getByRole("button", { name: "More" }));
+      await userEvent.click(screen.getByRole("menuitem", { name }));
+    };
+    const [anna] = frames(dialog);
+    if (!anna) throw new Error("no frame");
+    await choose("Show faces");
+    await waitFor(() => {
+      expect(getComputedStyle(anna).opacity).toBe("1");
+    });
+    await choose("Hide faces");
+    await waitFor(() => {
+      expect(getComputedStyle(anna).opacity).toBe("0");
+    });
+  });
+});
+
 describe("Frames in the viewer", () => {
   it("the_question_keeps_the_keyboard", async () => {
     await page.viewport(1000, 800);
@@ -222,7 +283,8 @@ describe("Frames in the viewer", () => {
     await waitFor(() => {
       expectOnFaces(dialog);
     });
-    await userEvent.click(screen.getByRole("button", { name: "Info" }));
+    await userEvent.click(screen.getByRole("button", { name: "More" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Info" }));
     await waitFor(() => {
       expectOnFaces(dialog);
     });

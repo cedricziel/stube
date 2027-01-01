@@ -401,6 +401,7 @@
       String(canChangeState),
       String(archivedNow),
       String(narrow),
+      String(faces.length > 0),
     ].join("|");
     if (!open || !root) {
       lastShape = undefined;
@@ -815,6 +816,7 @@
   const narrow = $derived.by(() => {
     const icons = [
       true,
+      faces.length > 0,
       liveShown,
       canZoom,
       canChangeState && asset,
@@ -834,6 +836,10 @@
   const archiveLabel = $derived(
     archivedNow ? texts.viewer.unarchive : texts.viewer.archive,
   );
+  /** On a narrow viewer the faces or the play button take the place of Info, and the play button goes first. */
+  const infoBehind = $derived(narrow && (liveShown || faces.length > 0));
+  const facesBehind = $derived(narrow && liveShown);
+  const toggleFaces = (): void => void (framesOn = !framesOn);
   const toggleInfo = (): void => void (infoOpen = !infoOpen);
   const toggleZoom = (): void => {
     zoomTo(!zoomed);
@@ -852,8 +858,14 @@
         disabled: downloadBusy,
         onselect: () => void download(),
       });
-    // A Live Photo has one button more, so its info makes room.
-    if (liveShown)
+    if (facesBehind && faces.length > 0)
+      list.push({
+        id: "faces",
+        label: framesOn ? texts.viewer.hideFaces : texts.viewer.faces,
+        icon: "people",
+        onselect: toggleFaces,
+      });
+    if (infoBehind)
       list.push({
         id: "info",
         label: texts.viewer.info,
@@ -1214,7 +1226,7 @@
          order. A wrapping variant of the shared `actions` row is for the second consumer. -->
     <div class={["viewer-actions", { narrow }]} bind:clientWidth={rowWidth}>
       <div class="tools">
-        {#if !narrow || !liveShown}
+        {#if !infoBehind}
           <IconButton
             label={texts.viewer.info}
             icon="info"
@@ -1223,12 +1235,12 @@
             onclick={toggleInfo}
           />
         {/if}
-        {#if faces.length > 0}
+        {#if faces.length > 0 && !facesBehind}
           <IconButton
             label={texts.viewer.faces}
             icon="people"
             aria-pressed={framesOn}
-            onclick={() => (framesOn = !framesOn)}
+            onclick={toggleFaces}
           />
         {/if}
         {#if liveShown}
