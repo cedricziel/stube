@@ -3,7 +3,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { fireEvent, render, waitFor, within } from "@testing-library/svelte";
 import axe from "axe-core";
 import { expect } from "vitest";
-import type { Address, Book, Card, Fields, Row } from "../src/api.ts";
+import type { Address, Book, Card, Fields, Row, Schemas } from "../src/api.ts";
 import { follows } from "../src/form.ts";
 import Root from "../src/Root.svelte";
 
@@ -104,6 +104,9 @@ export const route = (href: string, end = "") => `/contact/0000/${href}${end}`;
 export type Shelf = Omit<Book, "can_change" | "seen_by"> &
   Partial<Pick<Book, "can_change" | "seen_by">>;
 
+/** A kept contact, with what the fake puts back when it is restored. */
+export type Kept = Schemas["ContactDeletion"] & { card?: Card };
+
 /** The address books as the server keeps them. The keys are names, unique across both here. */
 export class Fake {
   readonly cards = new Map<string, Card>();
@@ -119,6 +122,10 @@ export class Fake {
   ];
   /** The address books that can be restored. */
   readonly deleted: Shelf[] = [];
+  /** The contacts and earlier versions that can be restored, by address book. */
+  readonly deletions = new Map<string, Kept[]>();
+  /** How many kept rows one page of the fake answers. */
+  deletionPageSize = 50;
   /** Answers for the core, whose shares and members are none otherwise. */
   core?: (path: string, method: string, body: unknown) => Response | undefined;
   /** Answers the next requests in its place. */
@@ -131,14 +138,26 @@ export class Fake {
   private revisions = 0;
   readonly ctx;
 
-  constructor(people: Record<string, Fields>, route = "/", locale?: string) {
+  constructor(
+    people: Record<string, Fields>,
+    route = "/",
+    locale?: string,
+    timeZone?: string,
+  ) {
     // Another person in a new browser, where nothing is hidden yet.
     localStorage.clear();
     for (const [href, contact] of Object.entries(people))
       this.put(href, contact);
     const context = createTestContext({
       route,
-      ...(locale ? { session: { locale } } : {}),
+      ...(locale || timeZone
+        ? {
+            session: {
+              ...(locale ? { locale } : {}),
+              ...(timeZone ? { timeZone } : {}),
+            },
+          }
+        : {}),
       module: { id: "contacts", version: "0" },
     });
     this.ctx = Object.create(context, {
@@ -214,6 +233,12 @@ export class Fake {
     const answer = this.next.shift();
     if (answer) return answer();
     if (this.refuses) return problem(this.refuses);
+    const kept =
+      /^\/api\/contacts\/v1\/books\/([^/]+)\/deletions(?:\/([^/]+)\/restore)?$/.exec(
+        url.pathname,
+      );
+    if (kept)
+      return this.kept(method, kept[1] ?? "", kept[2], url.searchParams);
     const place = /\/books(?:\/([^/]+))?(\/restore|\/take-over)?$/.exec(
       url.pathname,
     );
@@ -243,6 +268,45 @@ export class Fake {
       new Headers(init.headers).get("If-Match"),
     );
   };
+
+  private kept(
+    method: string,
+    id: string,
+    deletion: string | undefined,
+    query: URLSearchParams,
+  ) {
+    const book = this.books.find((one) => one.id.endsWith(":" + id));
+    if (!book) return problem(404);
+    if (book.can_change === false) return problem(403);
+    const list = this.deletions.get(book.id) ?? [];
+    if (deletion) {
+      if (method !== "POST") return problem(404);
+      const at = list.findIndex((row) => row.id === deletion);
+      if (at < 0) return problem(404);
+      const [row] = list.splice(at, 1);
+      this.deletions.set(book.id, list);
+      if (row?.card) this.cards.set(row.card.href, row.card);
+      return Response.json(row?.card ?? {});
+    }
+    if (method !== "GET") return problem(404);
+    const from = Number(query.get("cursor") ?? 0);
+    const limit = Math.min(
+      Number(query.get("limit") ?? 50),
+      this.deletionPageSize,
+    );
+    const end = from + limit;
+    const items = list.slice(from, end).map((row) => ({
+      id: row.id,
+      name: row.name,
+      reason: row.reason,
+      kept_at: row.kept_at,
+      restorable_until: row.restorable_until,
+    }));
+    return Response.json({
+      items,
+      next_cursor: end < list.length ? String(end) : null,
+    });
+  }
 
   private changeBook(
     method: string,

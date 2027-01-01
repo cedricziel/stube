@@ -159,6 +159,14 @@ export const deFormal: Texts = {
     signedOut: `Sie sind abgemeldet. ${signIn}`,
     unknown: again(de.deleted.unknown),
   },
+  recent: {
+    ...de.recent,
+    full: (book) =>
+      `In ${book} ist kein Platz mehr. Löschen Sie dort einen Kontakt, bevor Sie einen wiederherstellen.`,
+    signedOut: `Sie sind abgemeldet. ${signIn}`,
+    unknown:
+      "Der Server hat nicht geantwortet. Deshalb ist nicht klar, ob der Kontakt wiederhergestellt wurde. Versuchen Sie es noch einmal: Wiederhergestellt wird nur einmal.",
+  },
   share: {
     ...de.share,
     about:

@@ -90,6 +90,7 @@ export const en = {
   did: {
     saved: "Contact saved",
     deleted: "Contact deleted",
+    restored: "Contact restored",
     moved: (to: string) => `Contact moved to ${to}`,
     bookAdded: (name: string) => `${name} added`,
     bookRenamed: (name: string) => `${name} renamed`,
@@ -376,6 +377,31 @@ export const en = {
     none: "You have no deleted address books.",
     loadFailed: "Could not load the deleted address books.",
     tooLate: (name: string) => `“${name}” cannot be restored any more.`,
+    signedOut: `You are signed out. ${signIn}`,
+    unknown:
+      "The server did not answer, so it is not known whether it was restored. Try again: it is restored only once.",
+  },
+  /** What was deleted from or replaced in one address book. */
+  recent: {
+    title: "Recently deleted",
+    in: (book: string) => `Recently deleted in ${book}`,
+    description: (book: string) =>
+      `Contacts deleted or replaced in ${book} can be restored for 30 days.`,
+    deleted: (day: string, until: string) =>
+      `Deleted on ${day}. Until ${until}.`,
+    replaced: (day: string, time: string, until: string) =>
+      `Version before the change on ${day}, ${time}. Until ${until}.`,
+    none: "Nothing was deleted or replaced in this address book in the last 30 days.",
+    loadFailed: "Could not load what was deleted from this address book.",
+    question: (name: string) => `Restore the earlier version of “${name}”?`,
+    replaces:
+      "If the contact is still there, this replaces its current version. The current version is kept in Recently deleted.",
+    confirm: "Restore earlier version",
+    tooLate: (name: string) => `“${name}” cannot be restored any more.`,
+    full: (book: string) =>
+      `${book} is full. Delete a contact there before you restore one.`,
+    unreadable: (name: string) =>
+      `“${name}” cannot be read, so it cannot be restored.`,
     signedOut: `You are signed out. ${signIn}`,
     unknown:
       "The server did not answer, so it is not known whether it was restored. Try again: it is restored only once.",
