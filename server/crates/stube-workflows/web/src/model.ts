@@ -1,5 +1,5 @@
 import type { ProblemError } from "@stube/sdk";
-import type { Row, RuleInput, Table, TaskList } from "./client.ts";
+import type { Field, Row, RuleInput, Table, TaskList } from "./client.ts";
 import type { Texts } from "./texts/index.ts";
 
 export const decimalValue = (row: Row, fieldId: string): string | undefined => {
@@ -133,3 +133,26 @@ export function reviewView(
     minimumValue: values.minimumValue,
   };
 }
+
+export type Screen = "list" | "editor";
+
+export function routeOf(path: string): Screen | undefined {
+  if (path === "/" || path === "") return "list";
+  if (path === "/new") return "editor";
+  return undefined;
+}
+
+export const decimalFields = (table: Table): Field[] =>
+  table.fields.filter((field) => field.kind === "decimal");
+
+export const usableTable = (table: Table): boolean =>
+  decimalFields(table).length >= 2;
+
+export const firstTextField = (table: Table): Field | undefined =>
+  table.fields.find((field) => field.kind === "text");
+
+export const fieldError = (
+  problem: ProblemError | undefined,
+  pointer: string,
+): string | undefined =>
+  problem?.errors.find((error) => error.pointer === pointer)?.detail;

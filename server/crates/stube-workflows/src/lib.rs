@@ -170,7 +170,8 @@ impl Module for Workflows {
         out.add(
             ClientSurface::new()
                 .nav_entry(NavEntry::new("Workflows", "play").named("de", "Abläufe"))
-                .route("/workflows"),
+                .route("/workflows")
+                .route("/workflows/new"),
         );
         rules::contribute(out)?;
         runs::contribute(out)?;

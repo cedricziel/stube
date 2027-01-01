@@ -45,13 +45,13 @@ export async function pickTable(view: View, name = "Pantry") {
   await fireEvent.click(await view.findByRole("radio", { name }));
 }
 
-export async function pickRow(view: View, name = "Milk") {
-  await fireEvent.click(await view.findByRole("radio", { name }));
-}
-
 export async function chooseField(view: View, label: string, option: string) {
   await fireEvent.click(await view.findByRole("combobox", { name: label }));
   await fireEvent.click(await view.findByRole("option", { name: option }));
+}
+
+export async function pickRow(view: View, name = "Milk") {
+  await chooseField(view, "Row", name);
 }
 
 export async function fillRule(
