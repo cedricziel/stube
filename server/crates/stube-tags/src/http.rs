@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use axum::Extension;
 use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
+use axum::response::{IntoResponse as _, Response as HttpResponse};
 use axum::routing::{MethodRouter, delete, get, patch, post};
 use stube_sdk::http::{HouseholdPrincipal, Json};
 use stube_sdk::openapi::PartialSchema;
@@ -14,7 +15,8 @@ use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
-use stube_sdk::{IdempotencyCompletion, ModuleCtx, Problem, RouteMeta, RouteSpec};
+use stube_sdk::route::IdempotencyMode;
+use stube_sdk::{IdempotencyCompletion, ModuleCtx, Problem, RouteMeta, RouteSpec, StoredResponse};
 
 use crate::items::{self, ApiHandle, TagAssignmentChange, TagAssignments, TaggedObject};
 use crate::service::{Colour, NewTag, Replay, Tag, TagChange, TagList, Tags};
@@ -90,12 +92,32 @@ async fn change_on(
     Extension(handle): Extension<ApiHandle>,
     principal: HouseholdPrincipal,
     completion: Completion,
+    stored: Option<Extension<StoredResponse>>,
     Json(change): Json<TagAssignmentChange>,
-) -> Result<Json<TagAssignments>, Problem> {
+) -> Result<HttpResponse, Problem> {
+    if let Some(Extension(stored)) = stored {
+        // A refusal names no object, so it is repeated as it is.
+        if stored.status != 200 {
+            return refusal(stored);
+        }
+        let stored =
+            serde_json::from_slice(&stored.body).map_err(|error| Problem::internal(&error))?;
+        let answer = items::again(&handle, &principal, stored).await?;
+        return Ok(Json(answer).into_response());
+    }
     let replay = replay(&completion);
-    Ok(Json(
-        items::change(&ctx, &handle, &principal, change, replay).await?,
-    ))
+    let answer = items::change(&ctx, &handle, &principal, change, replay).await?;
+    Ok(Json(answer).into_response())
+}
+
+fn refusal(stored: StoredResponse) -> Result<HttpResponse, Problem> {
+    let mut refusal = HttpResponse::builder().status(stored.status);
+    for (name, value) in stored.headers {
+        refusal = refusal.header(name, value);
+    }
+    refusal
+        .body(stored.body.into())
+        .map_err(|error| Problem::internal(&error))
 }
 
 fn content(schema: &str) -> Content {
@@ -236,6 +258,10 @@ pub(crate) fn routes(handle: &ApiHandle) -> [RouteSpec; 6] {
                 .response("403", problem("A guest uses private tags only"))
                 .response("404", problem("A tag does not exist for the caller"))
                 .response("507", problem("The caller has 5,000 items under one tag")),
+        )
+        // A retry may come after the caller lost an object, so the route looks again.
+        .with_meta(
+            RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
         ),
     ]
 }

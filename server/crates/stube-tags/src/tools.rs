@@ -63,11 +63,7 @@ pub async fn call(
     if action == PUT {
         if let ToolReplay::Stored(value) = replay {
             let stored: TagAssignments = arguments(value.clone())?;
-            return if items::still_open(handle, principal, &stored).await? {
-                Ok(value.clone())
-            } else {
-                Err(Problem::core(CoreProblem::NotFound))
-            };
+            return answer(&items::again(handle, principal, stored).await?);
         }
         let change = arguments(args)?;
         let replay = Replay::Tool(replay);

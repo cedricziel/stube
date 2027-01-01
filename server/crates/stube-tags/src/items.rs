@@ -160,18 +160,22 @@ pub(crate) async fn change(
     Ok(answer)
 }
 
-/// Whether the caller can still open every object of a stored answer.
-pub(crate) async fn still_open(
+/// The stored answer to a retry, while the caller can still open every object in it.
+pub(crate) async fn again(
     handle: &ApiHandle,
     principal: &Principal,
-    answer: &TagAssignments,
-) -> Result<bool, Problem> {
+    answer: TagAssignments,
+) -> Result<TagAssignments, Problem> {
     let ids: Vec<GlobalId> = answer
         .items
         .iter()
         .filter_map(|item| item.object.parse().ok())
         .collect();
-    Ok(handle.openable(principal, &ids).await?.len() == answer.items.len())
+    if handle.openable(principal, &ids).await?.len() == ids.len() {
+        Ok(answer)
+    } else {
+        Err(Problem::core(CoreProblem::NotFound))
+    }
 }
 
 impl Tags {

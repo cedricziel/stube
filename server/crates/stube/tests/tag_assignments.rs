@@ -220,6 +220,31 @@ async fn view_is_enough_to_tag() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_retry_after_the_share_ended_tells_nothing() {
+    let f = server().await;
+    let (anna, ben) = (Person::owner(&f), Person::member(&f).await);
+    let folder = anna.folder(&f, "Papers");
+    let share = anna.let_see(&f, &folder, &ben);
+    let change = json!({"objects": [folder], "add": [ben.tag(&f, "Mine", false)]});
+    let send = || f.rest_with_idempotency(&ben.rest, "POST", ON, Some(change.clone()), "one");
+    let first = send();
+    assert_eq!(first.status, 200, "{}", first.text);
+    assert_eq!(send().body, first.body);
+
+    let share = format!("/api/v1/shares/{}", share.as_str().unwrap());
+    assert_eq!(f.rest(&anna.rest, "DELETE", &share, None).status, 204);
+
+    assert_eq!(send().problem(), NOT_FOUND);
+
+    let unknown = json!({"objects": [folder], "add": [unknown("core:tag")]});
+    let send = || f.rest_with_idempotency(&ben.rest, "POST", ON, Some(unknown.clone()), "two");
+    let refused = send();
+    assert_eq!(refused.problem(), NOT_FOUND);
+    assert_eq!((send().status, send().body), (404, refused.body));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_people_do_not_see_each_others_tags() {
     let f = server().await;
     let (anna, ben) = (Person::owner(&f), Person::member(&f).await);
