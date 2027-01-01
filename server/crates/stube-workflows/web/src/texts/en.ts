@@ -32,9 +32,14 @@ export const en = {
     unknownTable: "a table you cannot see",
     unknownList: "a shopping list you cannot see",
     unnamed: "Rule without a name",
+    moreActions: (rule: string) => `More actions for ${rule}`,
+    change: "Change",
+    delete: "Delete",
+    deleted: "Rule deleted.",
   },
   editor: {
     title: "Set up a rule",
+    titleEdit: "Change rule",
     loading: "Loading tables and lists",
     loadFailed: "Could not load tables and lists",
     table: "Table",
@@ -64,8 +69,15 @@ export const en = {
     reviewPending:
       "Choose a table, row, two fields and a shopping list to see what will happen.",
     confirm: "Turn on rule",
+    saveAndTurnOn: "Save and turn on",
+    saveOff: "Save and leave off",
     cancel: "Cancel",
     savedOff: "The rule is saved but off.",
+    savedOffEdit: "Rule saved. It is off.",
+    changedElsewhere: "This rule was changed somewhere else.",
+    useMine: "Use my version",
+    loadNewer: "Load the newer rule",
+    nowOn: "This rule is now on. Its new state is shown.",
     savedNotConfirmed:
       "The rule is saved. Turning it on could not be confirmed, so check whether it is on.",
     notConfirmed: "Could not confirm. Try again: it happens only once.",
@@ -78,6 +90,21 @@ export const en = {
   confirm: {
     title: "Turn on rule",
     action: "Turn on rule",
+    cancel: "Cancel",
+  },
+  change: {
+    title: "Change rule",
+    offFirst:
+      "To change this rule, it is turned off first. Additions that are still waiting are cancelled.",
+    action: "Turn off and change",
+    cancel: "Cancel",
+  },
+  remove: {
+    title: "Delete rule?",
+    warning:
+      "Additions that are still waiting are cancelled. Items already on the list stay. This cannot be undone.",
+    history: "Its history is deleted too.",
+    action: "Delete rule",
     cancel: "Cancel",
   },
   review: {

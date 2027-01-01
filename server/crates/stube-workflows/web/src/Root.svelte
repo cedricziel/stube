@@ -4,29 +4,37 @@
   import {
     Button,
     EmptyState,
+    MenuButton,
     ProblemView,
     provideUiTexts,
     Spinner,
     tooOldToRepeat,
-    unanswered,
+    type MenuItem,
     type UiTexts,
   } from "@stube/ui";
   import {
     clientOf,
-    ifMatch,
-    isConflict,
     isDenied,
     local,
     newKey,
     problemFrom,
     readChoices,
+    sendDisable,
     settle,
-    type Key,
+    type DisableRequest,
     type Rule,
     type Table,
     type TaskList,
   } from "./client.ts";
-  import { problemWords, routeOf, type Screen } from "./model.ts";
+  import {
+    problemWords,
+    routeOf,
+    sameScreen,
+    validRuleId,
+    type Screen,
+  } from "./model.ts";
+  import ChangeRule from "./ChangeRule.svelte";
+  import DeleteRule from "./DeleteRule.svelte";
   import Editor from "./Editor.svelte";
   import TurnOn from "./TurnOn.svelte";
   import { texts } from "./texts/index.ts";
@@ -43,23 +51,18 @@
   });
   const client = untrack(() => clientOf(ctx));
   const t = texts();
-  interface Pending {
-    key: Key;
-    ruleId: string;
-    revision: number;
-    started: number;
-  }
   interface Off {
     id: string;
     busy: boolean;
-    pending?: Pending;
+    pending?: DisableRequest;
     failed: string;
   }
   let route = $state.raw<Screen>(
-    untrack(() => routeOf(ctx.route.path) ?? "list"),
+    untrack(() => routeOf(ctx.route.path) ?? { name: "list" }),
   );
   let returning = false;
   let heading = $state<HTMLElement>();
+  let page = $state<HTMLElement>();
   let newButton = $state<HTMLElement>();
   let rules = $state.raw<Rule[]>();
   let nextCursor = $state.raw<string | null>(null);
@@ -71,11 +74,18 @@
   let problem = $state.raw<ProblemError>();
   let notice = $state("");
   let turningOn = $state.raw<Rule>();
+  let changing = $state.raw<Rule>();
+  let deleting = $state.raw<Rule>();
+  let changeBusy = $state(false);
+  let editReread = false;
+  let editRule = $state.raw<Rule>();
+  let editProblem = $state.raw<ProblemError>();
   let refreshSignal = $state(0);
   let off = $state.raw<Off>();
   let alive = false;
   let listRun = 0;
   let offRun = 0;
+  let editRun = 0;
   let pagesLoaded = 0;
 
   const still = () => alive && !ctx.signal.aborted;
@@ -83,6 +93,7 @@
   function clearAll() {
     listRun++;
     offRun++;
+    editRun++;
     rules = undefined;
     nextCursor = null;
     tables = [];
@@ -94,6 +105,9 @@
     notice = "";
     turningOn = undefined;
     off = undefined;
+    changing = deleting = undefined;
+    changeBusy = editReread = false;
+    editRule = editProblem = undefined;
     pagesLoaded = 0;
   }
 
@@ -159,6 +173,20 @@
       deny(choices.lists.problem);
       return;
     } else lists = [];
+    const fresh = (id: string) => (rules ?? []).find((one) => one.id === id);
+    if (changing && !fresh(changing.id)?.available) {
+      changing = undefined;
+      changeBusy = editReread = false;
+      notice = t.list.stopped;
+    }
+    if (
+      deleting &&
+      (!fresh(deleting.id) ||
+        (!fresh(deleting.id)?.available && deleting.available))
+    ) {
+      deleting = undefined;
+      notice = t.list.stopped;
+    }
   }
 
   async function moreRules() {
@@ -192,33 +220,46 @@
 
   function reread() {
     if (!still()) return;
+    if (route.name === "edit" && changeBusy) {
+      editReread = true;
+      return;
+    }
     refreshSignal++;
-    if (route === "list") void loadList(true);
+    if (route.name === "list") void loadList(true);
+    else if (route.name === "edit") void loadEdit(route.id, true);
   }
 
   function follow(path: string) {
     const next = routeOf(path);
     if (next === undefined) {
-      route = "list";
+      route = { name: "list" };
       ctx.navigate("/", { replace: true });
       void loadList(false);
       return;
     }
-    if (next === route) return;
+    if (sameScreen(next, route)) return;
     route = next;
-    if (next === "editor") {
-      turningOn = undefined;
-      notice = "";
-      return;
+    changing = deleting = undefined;
+    changeBusy = editReread = false;
+    turningOn = undefined;
+    if (next.name !== "list") notice = "";
+    if (next.name === "list") {
+      void loadList(false);
+      void tick().then(() => {
+        if (!alive || route.name !== "list") return;
+        if (returning) {
+          returning = false;
+          newButton?.querySelector<HTMLElement>("button")?.focus();
+        } else heading?.focus();
+      });
+    } else if (next.name === "edit") {
+      editRule = undefined;
+      editProblem = undefined;
+      void loadEdit(next.id, false);
+    } else {
+      editRule = undefined;
+      editProblem = undefined;
     }
-    void loadList(false);
-    void tick().then(() => {
-      if (!alive || route !== "list") return;
-      if (returning) {
-        returning = false;
-        newButton?.querySelector<HTMLElement>("button")?.focus();
-      } else heading?.focus();
-    });
   }
 
   function closeEditor() {
@@ -229,6 +270,66 @@
   function finishedEditor(message: string) {
     notice = message;
     closeEditor();
+  }
+
+  function stopEdit() {
+    changing = deleting = undefined;
+    changeBusy = editReread = false;
+    editRun++;
+    editRule = editProblem = undefined;
+    notice = t.list.stopped;
+    returning = false;
+    if (route.name === "edit") ctx.navigate("/", { replace: true });
+    else {
+      route = { name: "list" };
+      void loadList(false);
+    }
+  }
+
+  async function loadEdit(id: string, quiet: boolean) {
+    if (!validRuleId(id)) {
+      stopEdit();
+      return;
+    }
+    const run = ++editRun;
+    if (!quiet) {
+      editProblem = undefined;
+    }
+    try {
+      const { data } = await client.GET("/api/workflows/v1/rules/{id}", {
+        params: { path: { id } },
+        signal: ctx.signal,
+      });
+      if (!still() || run !== editRun) return;
+      if (!data.available) {
+        stopEdit();
+        return;
+      }
+      if (quiet && editRule !== undefined) {
+        return;
+      }
+      if (data.enabled) {
+        editRule = undefined;
+        if (quiet && changing !== undefined) return;
+        changing = data;
+        return;
+      }
+      changing = undefined;
+      editRule = data;
+      editProblem = undefined;
+    } catch (error) {
+      if (!still() || run !== editRun) return;
+      const next = problemFrom(error, t.list.loadFailed);
+      if (isDenied(next)) {
+        stopEdit();
+        return;
+      }
+      if (quiet && editRule !== undefined) {
+        ctx.toast(problemWords(next, t), { kind: "error" });
+        return;
+      }
+      editProblem = next;
+    }
   }
 
   function updateRule(next: Rule) {
@@ -278,44 +379,116 @@
     };
     const run = ++offRun;
     off = { id: rule.id, busy: true, pending: request, failed: "" };
-    try {
-      const { data } = await client.POST(
-        "/api/workflows/v1/rules/{id}/disable",
-        {
-          params: {
-            path: { id: local(request.ruleId) },
-            header: { ...request.key, "If-Match": ifMatch(request.revision) },
-          },
-          signal: ctx.signal,
-        },
-      );
-      if (!still() || run !== offRun) return;
+    const result = await sendDisable(
+      client,
+      request,
+      ctx.signal,
+      t.list.loadFailed,
+    );
+    if (!still() || run !== offRun || result.kind === "late") return;
+    if (result.kind === "ok") {
       off = undefined;
-      updateRule(data);
+      updateRule(result.rule);
       notice = t.list.turnedOff;
-    } catch (error) {
-      if (!still() || run !== offRun) return;
-      const next = problemFrom(error, t.list.loadFailed);
-      if (isConflict(next)) {
-        off = undefined;
-        notice = t.list.changed;
-        void loadList(true);
-      } else if (unanswered(error)) {
-        off = {
-          id: rule.id,
-          busy: false,
-          pending: request,
-          failed: t.list.notConfirmed,
-        };
-      } else {
-        off = { id: rule.id, busy: false, failed: problemWords(next, t) };
-        if (isDenied(next)) void loadList(true);
-      }
-    } finally {
-      if (still() && run === offRun && off?.id === rule.id && off.busy)
-        off = { ...off, busy: false };
+    } else if (result.kind === "conflict") {
+      off = undefined;
+      notice = t.list.changed;
+      void loadList(true);
+    } else if (result.kind === "unanswered") {
+      off = {
+        id: rule.id,
+        busy: false,
+        pending: request,
+        failed: t.list.notConfirmed,
+      };
+    } else {
+      off = {
+        id: rule.id,
+        busy: false,
+        failed: problemWords(result.problem, t),
+      };
+      if (result.kind === "denied") void loadList(true);
     }
   }
+
+  function startChange(rule: Rule) {
+    if (!rule.available) return;
+    if (!rule.enabled) {
+      ctx.navigate(`/rule/${local(rule.id)}/edit`);
+      return;
+    }
+    changing = rule;
+  }
+  function changeBusyChanged(busy: boolean) {
+    changeBusy = busy;
+    if (busy || !editReread) return;
+    editReread = false;
+    if (!still()) return;
+    if (route.name === "edit") {
+      refreshSignal++;
+      void loadEdit(route.id, true);
+    } else if (route.name === "list") void loadList(true);
+  }
+
+  function finishChange(text: string, next?: Rule) {
+    const edit = route.name === "edit";
+    changing = undefined;
+    changeBusy = false;
+    if (!next) {
+      notice = text;
+      if (edit) ctx.navigate("/", { replace: true });
+      else void loadList(true);
+      return;
+    }
+    updateRule(next);
+    if (edit) {
+      editRule = next;
+      editProblem = undefined;
+    } else ctx.navigate(`/rule/${local(next.id)}/edit`);
+  }
+
+  function finishDelete(text: string, ruleId?: string) {
+    deleting = undefined;
+    if (ruleId === undefined) {
+      notice = text;
+      void loadList(true);
+      return;
+    }
+    const current = rules ?? [];
+    const index = current.findIndex((one) => one.id === ruleId);
+    const next = index >= 0 ? current[index + 1] : undefined;
+    notice = t.list.deleted;
+    if (index >= 0) rules = current.filter((one) => one.id !== ruleId);
+    void loadList(true);
+    void tick().then(() => {
+      if (!alive || route.name !== "list") return;
+      (next
+        ? page?.querySelector<HTMLElement>(
+            `[data-rule-menu="${local(next.id)}"] button`,
+          )
+        : newButton?.querySelector<HTMLElement>("button")
+      )?.focus();
+    });
+  }
+
+  const ruleMenu = (rule: Rule): MenuItem[] => [
+    {
+      id: "change",
+      label: t.list.change,
+      disabled: !rule.available,
+      onselect: () => {
+        startChange(rule);
+      },
+    },
+    {
+      id: "delete",
+      label: t.list.delete,
+      danger: true,
+      onselect: () => {
+        deleting = rule;
+      },
+    },
+  ];
 
   onMount(() => {
     alive = true;
@@ -345,16 +518,17 @@
     }
     const initial = routeOf(ctx.route.path);
     if (initial === undefined) {
-      route = "list";
+      route = { name: "list" };
       ctx.navigate("/", { replace: true });
       void loadList(false);
     } else {
       route = initial;
-      if (initial === "list") void loadList(false);
+      if (initial.name === "list") void loadList(false);
+      else if (initial.name === "edit") void loadEdit(initial.id, false);
     }
-    if (route === "list")
+    if (route.name === "list")
       void tick().then(() => {
-        if (alive && route === "list") heading?.focus();
+        if (alive && route.name === "list") heading?.focus();
       });
     return () => {
       alive = false;
@@ -367,15 +541,34 @@
   });
 </script>
 
-{#if route === "editor"}
+{#if route.name === "new"}
   <Editor
     {ctx}
     {refreshSignal}
     onfinished={finishedEditor}
     onclose={closeEditor}
+    onstopped={stopEdit}
   />
+{:else if route.name === "edit"}
+  {#if editRule}
+    <Editor
+      {ctx}
+      {refreshSignal}
+      rule={editRule}
+      onfinished={finishedEditor}
+      onclose={closeEditor}
+      onstopped={stopEdit}
+    />
+  {:else if editProblem}
+    <ProblemView
+      problem={editProblem}
+      onretry={() => route.name === "edit" && void loadEdit(route.id, false)}
+    />
+  {:else}
+    <div class="center"><Spinner label={t.editor.loading} /></div>
+  {/if}
 {:else}
-  <section class="page" aria-label={t.list.title}>
+  <section class="page" aria-label={t.list.title} bind:this={page}>
     <header class="head">
       <h1 bind:this={heading} tabindex="-1">{t.list.title}</h1>
       <span class="new" bind:this={newButton}>
@@ -436,6 +629,18 @@
                   {t.list.turnOn}
                 </Button>
               {/if}
+              <span data-rule-menu={local(rule.id)}>
+                <MenuButton
+                  label={t.list.moreActions(
+                    rule.available
+                      ? (rule.label ?? t.list.unnamed)
+                      : t.list.unnamed,
+                  )}
+                  icon="more"
+                  variant="quiet"
+                  items={ruleMenu(rule)}
+                />
+              </span>
             </div>
             {#if off?.id === rule.id && off.failed}<p role="alert">
                 {off.failed}
@@ -466,6 +671,36 @@
     {refreshSignal}
     onclose={closeTurnOn}
     ondone={finishTurnOn}
+  />
+{/if}
+
+{#if changing}
+  <ChangeRule
+    {ctx}
+    rule={changing}
+    onclose={() => {
+      if (!changing) return;
+      changing = undefined;
+      changeBusy = editReread = false;
+      if (route.name === "edit") ctx.navigate("/", { replace: true });
+      else void loadList(true);
+    }}
+    ondone={finishChange}
+    onbusy={changeBusyChanged}
+  />
+{/if}
+
+{#if deleting}
+  <DeleteRule
+    {ctx}
+    rule={deleting}
+    listName={listNameOf(deleting)}
+    onclose={() => {
+      if (!deleting) return;
+      deleting = undefined;
+      void loadList(true);
+    }}
+    ondone={finishDelete}
   />
 {/if}
 
@@ -547,11 +782,13 @@
     min-width: 0;
     flex: 1 1 12rem;
   }
+  :global(.dialog-copy .label),
   .label {
     font: var(--type-body-strong);
     letter-spacing: var(--type-body-strong-tracking);
     overflow-wrap: anywhere;
   }
+  :global(.dialog-copy .meta),
   .meta,
   .state {
     color: var(--ink-muted);
@@ -575,5 +812,16 @@
     margin: 0;
     color: var(--danger);
     overflow-wrap: anywhere;
+  }
+  :global(.dialog-copy) {
+    display: grid;
+    gap: var(--space-2);
+  }
+  :global(.dialog-copy p) {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  :global(.dialog-copy [role="alert"]) {
+    color: var(--danger);
   }
 </style>

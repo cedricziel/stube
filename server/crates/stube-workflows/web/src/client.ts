@@ -1,7 +1,7 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { createApiClient, type ApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
-import { inPageLanguage } from "@stube/ui";
+import { inPageLanguage, unanswered } from "@stube/ui";
 
 export type Schemas = components["schemas"];
 export type Table = Schemas["HouseholdTable"];
@@ -81,6 +81,45 @@ export function definitionOf(rule: Rule): RuleInput | undefined {
   };
 }
 
+export interface DisableRequest {
+  key: Key;
+  ruleId: string;
+  revision: number;
+  started: number;
+}
+export type DisableResult =
+  | { kind: "ok"; rule: Rule }
+  | { kind: "late" }
+  | { kind: "unanswered" }
+  | { kind: "conflict" }
+  | { kind: "denied"; problem: ProblemError }
+  | { kind: "failed"; problem: ProblemError };
+export async function sendDisable(
+  client: ApiClient<paths>,
+  pending: DisableRequest,
+  signal: AbortSignal,
+  fallback: string,
+): Promise<DisableResult> {
+  try {
+    const { data } = await client.POST("/api/workflows/v1/rules/{id}/disable", {
+      params: {
+        path: { id: local(pending.ruleId) },
+        header: { ...pending.key, "If-Match": ifMatch(pending.revision) },
+      },
+      signal,
+    });
+    return signal.aborted ? { kind: "late" } : { kind: "ok", rule: data };
+  } catch (error) {
+    if (signal.aborted) return { kind: "late" };
+    const next = problemFrom(error, fallback);
+    if (isConflict(next)) return { kind: "conflict" };
+    if (unanswered(error)) return { kind: "unanswered" };
+    return {
+      kind: isDenied(next) ? "denied" : "failed",
+      problem: next,
+    };
+  }
+}
 export type Settled<T> =
   { ok: true; value: T } | { ok: false; problem: ProblemError };
 
