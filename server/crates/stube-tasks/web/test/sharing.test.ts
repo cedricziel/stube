@@ -231,7 +231,9 @@ test("names the people of a list, and what they lose with it", async () => {
     element?.querySelector("use")?.getAttribute("href");
   const people = drawn(view.getByRole("button", { name: "Move house" }));
   expect(people).toMatch(/people$/);
-  expect(drawn(view.getByText(/^You, Anna and Bert/))).toBe(people);
+  expect(drawn(view.getByText(/^You, Anna and Bert/).closest("p"))).toBe(
+    people,
+  );
   expect(drawn(view.getByRole("button", { name: "Shopping" }))).not.toBe(
     people,
   );
@@ -272,9 +274,8 @@ test("opens without Save when I can only see it", async () => {
 
 test("changes tasks of others, and does not rename their list", async () => {
   const { view, press, dialog } = start({ ...others, people: [ANNA] });
-  await view.findByText(
-    /You and Anna can see the tasks.*Anna can share it with more people/s,
-  );
+  await view.findByText("You and Anna can see the tasks in this list.");
+  view.getByText(/Anna can share it with more people/);
   view.getByRole("button", { name: "Complete Boxes" });
   view.getByText("Tick it off in your reminders or calendar app.");
   const icon = view
