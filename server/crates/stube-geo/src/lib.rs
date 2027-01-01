@@ -24,6 +24,8 @@ use std::sync::OnceLock;
 
 /// The compressed data, built by `scripts/geodata/generate.py`.
 const DATA: &[u8] = include_bytes!("../data/places.bin.gz");
+/// The compressed world map, built by `scripts/geodata/basemap.py`.
+const WORLD_DATA: &[u8] = include_bytes!("../data/world.geojson.gz");
 /// The largest decoded size accepted, a guard against a damaged file.
 const MAX_DECODED: u64 = 64 << 20;
 /// A place this near gives a city.
@@ -131,6 +133,25 @@ pub fn shared() -> Option<&'static Gazetteer> {
     SHARED
         .get_or_init(|| Gazetteer::from_gzip(DATA).ok())
         .as_ref()
+}
+
+/// The world map: a `GeoJSON` `FeatureCollection` (RFC 7946) of land, lakes, borders and big
+/// towns, built by `scripts/geodata/basemap.py` from Natural Earth (public domain) and the
+/// `GeoNames` places. Unpacked on first use; `None` only if the compiled-in data is damaged.
+#[must_use]
+pub fn world() -> Option<&'static [u8]> {
+    static WORLD: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    WORLD
+        .get_or_init(|| {
+            let mut text = Vec::new();
+            flate2::read::GzDecoder::new(WORLD_DATA)
+                .take(MAX_DECODED)
+                .read_to_end(&mut text)
+                .ok()?;
+            text.shrink_to_fit();
+            Some(text)
+        })
+        .as_deref()
 }
 
 struct Reader<'a> {

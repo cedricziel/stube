@@ -3,24 +3,28 @@
 //!
 //! The photos in a box of the map are grouped by the cells of a grid, and each cell with a
 //! photo answers one cluster. They are those of the caller's library that they have not hidden.
+//! `GET /map/basemap` is the world to draw them on. It ships with the server and has no tool.
 
 use std::fmt;
+use std::sync::LazyLock;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, Method};
+use axum::http::{HeaderMap, Method, header};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
+use stube_sdk::conditional::{ETag, IfNoneMatch};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::language::VARY_BY_LANGUAGE;
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
-use stube_sdk::openapi::openapi::{Components, Required};
+use stube_sdk::openapi::openapi::{Components, Content, Required, Response as ApiResponse};
 use stube_sdk::principal::Principal;
-use stube_sdk::problem::{FieldError, Problem};
+use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{Language, ModuleCtx};
@@ -29,7 +33,9 @@ use uuid::Uuid;
 
 use crate::assets::{PhotosAssetPlace, place_of, self_contained};
 use crate::copies::{self, Listed};
-use crate::http::{config, global_asset_id, json_response, problem_response, query_parameter};
+use crate::http::{
+    binary, config, global_asset_id, json_response, problem_response, query_parameter,
+};
 use crate::library::library_ids;
 use crate::lookup::ensure_member;
 use crate::place::Stored;
@@ -172,16 +178,65 @@ pub(crate) fn components() -> Components {
     components
 }
 
-pub(crate) fn route() -> RouteSpec {
-    RouteSpec::new(
-        1,
-        Method::GET,
-        "/map/clusters",
-        get(clusters_route),
-        clusters_operation(),
-    )
-    .with_components(components())
-    .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read))
+pub(crate) fn routes() -> [RouteSpec; 2] {
+    let meta = RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read);
+    [
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/map/clusters",
+            get(clusters_route),
+            clusters_operation(),
+        )
+        .with_components(components())
+        .with_meta(meta.clone()),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/map/basemap",
+            get(basemap_route),
+            basemap_operation(),
+        )
+        .with_meta(meta),
+    ]
+}
+
+/// The world map, which changes only with the server.
+static BASEMAP: LazyLock<Option<(ETag, &'static [u8])>> = LazyLock::new(|| {
+    let world = stube_geo::world()?;
+    let hash = blake3::hash(world).to_hex();
+    Some((ETag::new(&hash[..16])?, world))
+});
+
+fn basemap_operation() -> Operation {
+    let mut map = ApiResponse::new(
+        "A GeoJSON FeatureCollection with the features land, lakes, borders and places",
+    );
+    map.content.insert(
+        "application/geo+json".to_owned(),
+        Content::new(Some(binary())).into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("getMapBasemap"))
+        .tag("photos")
+        .response("200", map)
+        .response("304", ApiResponse::new("The map has not changed"))
+        .build()
+}
+
+async fn basemap_route(
+    _: HouseholdPrincipal,
+    if_none_match: IfNoneMatch,
+) -> Result<Response, Problem> {
+    let (tag, world) = BASEMAP
+        .as_ref()
+        .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+    let kept = [(header::CACHE_CONTROL, "private, max-age=86400")];
+    if let Err(failure) = if_none_match.check(tag) {
+        return Ok((kept, failure).into_response());
+    }
+    let kind = [(header::CONTENT_TYPE, "application/geo+json")];
+    Ok((tag.clone(), kept, kind, Bytes::from_static(world)).into_response())
 }
 
 fn clusters_operation() -> Operation {
@@ -769,6 +824,44 @@ mod tests {
 
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert_eq!(body["type"], "urn:stube:problem:forbidden");
+    }
+
+    #[tokio::test]
+    async fn basemap_is_served_and_revalidated() {
+        let db = migrated().await;
+        let home = household(db.db(), "World").await;
+        let app = gateway_app(db.db(), member(db.db(), home, "owner").await);
+        let uri = "/api/photos/v1/map/basemap";
+        let bearer = Some("timeline-test");
+
+        let request = http::Request::get(uri).header("authorization", "Bearer timeline-test");
+        let request = request.body(axum::body::Body::empty()).unwrap();
+        let response = tower::ServiceExt::oneshot(app.clone(), request)
+            .await
+            .unwrap();
+        let tag = response.headers()["etag"].to_str().unwrap().to_owned();
+        let (again, headers, _) = get_with_auth(&app, uri, Some(&tag), bearer).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "application/geo+json");
+        let map = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(map.starts_with(b"{\"type\":\"FeatureCollection\""));
+        assert_eq!(again, StatusCode::NOT_MODIFIED);
+        assert_eq!(headers["etag"], tag);
+    }
+
+    #[tokio::test]
+    async fn basemap_needs_a_sign_in() {
+        let db = migrated().await;
+        let home = household(db.db(), "Nobody's world").await;
+        let app = gateway_app(db.db(), member(db.db(), home, "owner").await);
+
+        let (status, _, body) = get_with_auth(&app, "/api/photos/v1/map/basemap", None, None).await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["type"], "urn:stube:problem:unauthenticated");
     }
 
     #[tokio::test]

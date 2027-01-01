@@ -13,3 +13,13 @@ python3 scripts/geodata/generate.py <directory with the four GeoNames files>
 ```
 
 No coordinate and no place name leaves the server.
+
+The world map of Photos names the places with at least 50 000 inhabitants from the same file.
+
+## Natural Earth
+
+The land, lakes and borders of the world map come from [Natural Earth](https://www.naturalearthdata.com/) at 1:50m, which is in the public domain. We changed them: coordinates are rounded to two decimals and the attributes are left out. `server/crates/stube-geo/data/world.lock.json` lists the source files and their SHA-256. To build the map, `server/crates/stube-geo/data/world.geojson.gz`, again:
+
+```sh
+python3 scripts/geodata/basemap.py <directory with the three Natural Earth files>
+```
