@@ -47,11 +47,14 @@ export async function discover(
   }
 }
 
+const isTimeout = (error: unknown): boolean =>
+  error instanceof DOMException && error.name === "TimeoutError";
+
 /** Any thrown value as a problem `ProblemView` can show. */
 export function asProblem(error: unknown): ProblemError {
   if (error instanceof ProblemError) return error;
   return problem(
-    error instanceof TypeError
+    error instanceof TypeError || isTimeout(error)
       ? texts().problems.unreachable
       : texts().problems.unknown,
     Response.error(),
@@ -118,6 +121,13 @@ export function sectionSignal(windowSignal: AbortSignal): AbortSignal {
   });
   return AbortSignal.any([windowSignal, closed.signal]);
 }
+
+/**
+ * `signal` for one request, which then also ends after two minutes: for a `locked` dialog. Who
+ * takes longer to confirm a sign-in has to send it once more.
+ */
+export const bounded = (signal: AbortSignal): AbortSignal =>
+  AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
 
 /** Resolves after `ms`, or rejects with the abort reason once `signal` aborts. */
 export function pause(ms: number, signal: AbortSignal): Promise<void> {

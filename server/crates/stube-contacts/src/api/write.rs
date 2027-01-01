@@ -278,7 +278,7 @@ pub(crate) type Repeat = (
 );
 
 /// Keeps the answer for a repeated request and ends the transaction.
-pub(super) async fn answer(
+pub(crate) async fn answer(
     mut books: Books,
     completion: Option<Extension<IdempotencyCompletion>>,
     status: u16,

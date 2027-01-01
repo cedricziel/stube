@@ -11,6 +11,8 @@ export type Cell = Schemas["TableCell"];
 export type TaskList = Schemas["TaskList"];
 export type Rule =
   paths["/api/workflows/v1/rules"]["get"]["responses"][200]["content"]["application/json"]["items"][number];
+export type Run =
+  paths["/api/workflows/v1/rules/{id}/runs"]["get"]["responses"][200]["content"]["application/json"]["items"][number];
 export type RuleInput =
   paths["/api/workflows/v1/rules"]["post"]["requestBody"]["content"]["application/json"];
 export interface Key {
@@ -119,6 +121,38 @@ export async function sendDisable(
       problem: next,
     };
   }
+}
+export interface RetryRequest {
+  key: Key;
+  runId: string;
+  started: number;
+}
+export type RetryResult =
+  | { kind: "ok"; run: Run }
+  | { kind: "late" }
+  | { kind: "unanswered" }
+  | { kind: "conflict" }
+  | { kind: "denied"; problem: ProblemError }
+  | { kind: "failed"; problem: ProblemError };
+export async function sendRetry(
+  client: ApiClient<paths>,
+  pending: RetryRequest,
+  signal: AbortSignal,
+  fallback: string,
+): Promise<RetryResult> {
+  const answer = await settle(
+    client.POST("/api/workflows/v1/runs/{id}/retry", {
+      params: { path: { id: local(pending.runId) }, header: pending.key },
+      signal,
+    }),
+    fallback,
+  );
+  if (signal.aborted) return { kind: "late" };
+  if (answer.ok) return { kind: "ok", run: answer.value.data };
+  const next = answer.problem;
+  if (isConflict(next)) return { kind: "conflict" };
+  if (unanswered(next)) return { kind: "unanswered" };
+  return { kind: isDenied(next) ? "denied" : "failed", problem: next };
 }
 export type Settled<T> =
   { ok: true; value: T } | { ok: false; problem: ProblemError };

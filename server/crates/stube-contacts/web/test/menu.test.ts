@@ -151,7 +151,11 @@ test("an address book is hidden and shown from its menu", async () => {
   const { view, container } = await start();
   await rightClick(view.getByRole("checkbox", { name: "Private" }));
   expect(menu()?.getAttribute("aria-label")).toBe("Actions for Private");
-  expect(offered()).toEqual(["Hide", "Save Private as a file"]);
+  expect(offered()).toEqual([
+    "Hide",
+    "Recently deleted",
+    "Save Private as a file",
+  ]);
   await choose("Hide");
   await waitFor(() => {
     expect(view.queryByRole("option", { name: /Zoe/ })).toBeNull();

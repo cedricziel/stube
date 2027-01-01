@@ -178,7 +178,7 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
         Offer {
             name: "delete_card",
             title: "Delete a contact",
-            description: "Delete a contact for everyone who sees its address book, and on their phones. Ask the person first.",
+            description: "Delete a contact for everyone who sees its address book, and on their phones. It stays in Recently deleted for 30 days and contacts_restore_card brings it back. Ask the person first.",
             destructive: true,
             arguments: of_one(
                 json!({"type":"object","additionalProperties":false,"properties":{}}),
@@ -188,6 +188,7 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
             path: details::PATH,
             handler: delete(delete_card),
             operation: json!({"operationId":"deleteContact","tags":["contacts"],"parameters":one,
+                "description":"Delete a contact for everyone who sees its address book, and on their phones. It can be restored for 30 days",
                 "responses":{"204":{"description":"The contact is gone"}}}),
             deprecated: false,
         },

@@ -12,7 +12,7 @@ use axum::http::{Method, StatusCode};
 use axum::routing::{delete, get, post};
 use serde::{Deserialize, Serialize};
 use stube_db::InstanceTx;
-use stube_db::module_packages::{self, Approval, Discarded, Entry, State};
+use stube_db::module_packages::{self, Approval, Discarded, Entry, State, Stopped};
 use stube_gateway::IdempotencyCompletion;
 use stube_jobs::{KindRegistry, enqueue_instance};
 use stube_sdk::jobs::EnqueueRequest;
@@ -21,7 +21,7 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required, Response};
 use stube_sdk::{
-    CoreProblem, FieldError, Principal, Problem, RouteMeta, RouteSpec, StoredResponse, semver,
+    CoreProblem, FieldError, Principal, Problem, RouteMeta, RouteSpec, StoredResponse,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -90,6 +90,13 @@ pub(super) struct ModulePackage {
     sha256: Option<String>,
     /// What the module can do; empty until it was checked.
     actions: Vec<ModulePackageAction>,
+    /// Whether a household chose to use a module with this ID or not, before any version of it
+    /// was approved here. The first approval turns the module off there, and the module can
+    /// then use the records that are kept under its ID.
+    used_before: bool,
+    /// Whether it is the version of its module that was approved last, also if it was stopped
+    /// since. Only this one is kept when another version is approved.
+    last_approved: bool,
     /// Whether the server runs it now.
     running: bool,
     /// Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,
@@ -142,6 +149,8 @@ impl ModulePackage {
             module_name: entry.module_name,
             sha256: entry.sha256,
             actions: actions.map_err(internal)?,
+            used_before: entry.used_before,
+            last_approved: entry.last_approved,
             running,
             not_running,
             requested_at: entry.requested_at,
@@ -186,8 +195,11 @@ fn repository(given: &str) -> Option<&str> {
         .then_some(path)
 }
 
+/// Another change can lift each of these, so a repeat asks again.
 fn conflict(detail: impl Into<String>) -> Problem {
-    Problem::core(CoreProblem::Conflict).with_detail(detail)
+    Problem::core(CoreProblem::Conflict)
+        .with_detail(detail)
+        .not_replayable()
 }
 
 async fn list(
@@ -222,8 +234,7 @@ async fn request(
             "must be `owner/name` of a repository on GitHub",
         )
     })?;
-    let exact = asked.version.len() <= 64 && semver::Version::parse(&asked.version).is_ok();
-    if !exact {
+    if !super::exact(&asked.version) {
         return Err(invalid(
             "/version",
             "must be one exact version, such as 1.2.0",
@@ -313,6 +324,29 @@ async fn approve(
     answer(services, tx, id, StatusCode::OK, completion).await
 }
 
+/// Works with installing off too: it only takes something away.
+async fn stop(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, Problem> {
+    require_instance_admin(&principal)?;
+    let account = principal
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let mut tx = handle.get()?.db.instance_tx().await.map_err(internal)?;
+    match module_packages::stop(&mut tx, id, account)
+        .await
+        .map_err(internal)?
+    {
+        Stopped::Done => {}
+        Stopped::Unknown => return Err(Problem::core(CoreProblem::NotFound)),
+        Stopped::NotApproved => return Err(conflict("This version is not approved.")),
+    }
+    tx.commit().await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn switched_off() -> Problem {
     conflict("The operator switched off installing modules.")
 }
@@ -339,7 +373,7 @@ async fn discard(
 }
 
 /// The routes, which enqueue by `kinds`.
-pub(super) fn routes(handle: &ApiHandle, kinds: KindRegistry) -> [RouteSpec; 4] {
+pub(super) fn routes(handle: &ApiHandle, kinds: KindRegistry) -> [RouteSpec; 5] {
     let mut components = Components::new();
     for (name, schema) in [
         ("ModulePackageRequest", ModulePackageRequest::schema()),
@@ -415,6 +449,19 @@ pub(super) fn routes(handle: &ApiHandle, kinds: KindRegistry) -> [RouteSpec; 4] 
                         "Not the version that was shown, or its ID belongs to another module",
                     ),
                 ),
+        ),
+        route(
+            Method::DELETE,
+            "/module-packages/{id}/approval",
+            delete(stop).layer(Extension(handle.clone())),
+            operation("coreAdminStopModulePackage")
+                .parameter(id_parameter("The version's UUID"))
+                .response(
+                    "204",
+                    Response::new("The version does not run after a restart; records stay"),
+                )
+                .response("404", problem_response("No such version"))
+                .response("409", problem_response("The version is not approved")),
         ),
         route(
             Method::DELETE,

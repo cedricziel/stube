@@ -4,7 +4,7 @@
 
 use stube_db::ModuleTxSource;
 use stube_db::households::Households;
-use stube_db::module_packages::{self, Approval, Checked, Discarded, State};
+use stube_db::module_packages::{self, Approval, Checked, Discarded, State, Stopped};
 use stube_db::testing::TestDb;
 use stube_sdk::AccountId;
 use stube_sdk::scope::{TxScope, TxSource};
@@ -124,6 +124,89 @@ async fn two_approvals_leave_one_version() {
     let mut states = [state(&test, one).await, state(&test, two).await];
     states.sort_by_key(|state| *state == State::Retired);
     assert_eq!(states, [State::Approved, State::Retired]);
+}
+
+async fn stop(test: &TestDb, id: Uuid) -> Stopped {
+    let mut tx = test.db().instance_tx().await.unwrap();
+    let stopped = module_packages::stop(&mut tx, id, AccountId::new()).await;
+    tx.commit().await.unwrap();
+    stopped.unwrap()
+}
+
+#[tokio::test]
+async fn stopping_an_update_keeps_the_version_before() {
+    let test = TestDb::migrated().await.unwrap();
+    let (before, update) = (waiting(&test, 7).await, waiting(&test, 7).await);
+    for id in [before, update] {
+        assert_eq!(approve(&test, id).await, Approval::Done);
+    }
+    assert_eq!(stop(&test, before).await, Stopped::NotApproved);
+    assert_eq!(stop(&test, update).await, Stopped::Done);
+    assert_eq!(stop(&test, update).await, Stopped::NotApproved);
+    assert_eq!(stop(&test, Uuid::now_v7()).await, Stopped::Unknown);
+    for id in [before, update] {
+        assert_eq!(state(&test, id).await, State::Retired);
+    }
+    assert_eq!(approve(&test, before).await, Approval::Done);
+    assert_eq!(state(&test, update).await, State::Retired);
+}
+
+#[tokio::test]
+async fn only_the_last_two_approved_versions_stay() {
+    let test = TestDb::migrated().await.unwrap();
+    let mut versions = Vec::new();
+    for _ in 0..4 {
+        versions.push(waiting(&test, 7).await);
+    }
+    let [first, second, third, unapproved] = versions[..] else {
+        unreachable!()
+    };
+    // Going back makes the first one newer than the second.
+    for id in [first, second, first, third] {
+        assert_eq!(approve(&test, id).await, Approval::Done);
+    }
+    assert_eq!(stop(&test, third).await, Stopped::Done);
+    let gone = module_packages::asked(test.db(), second).await.unwrap();
+    assert!(gone.is_none());
+    for (id, expected) in [
+        (first, State::Retired),
+        (third, State::Retired),
+        (unapproved, State::Ready),
+    ] {
+        assert_eq!(state(&test, id).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn clock_that_went_back_does_not_change_what_stays() {
+    let test = TestDb::migrated().await.unwrap();
+    let mut versions = Vec::new();
+    for _ in 0..3 {
+        versions.push(waiting(&test, 7).await);
+    }
+    let [first, second, third] = versions[..] else {
+        unreachable!()
+    };
+    for id in [first, second] {
+        assert_eq!(approve(&test, id).await, Approval::Done);
+    }
+    let mut tx = test.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.module_packages SET approved_at = approved_at + interval '7 hours' \
+         WHERE approved_at IS NOT NULL",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    for id in [first, third] {
+        assert_eq!(approve(&test, id).await, Approval::Done);
+    }
+    assert_eq!(state(&test, first).await, State::Retired);
+    assert_eq!(state(&test, third).await, State::Approved);
+    let gone = module_packages::asked(test.db(), second).await.unwrap();
+    assert!(gone.is_none());
 }
 
 #[tokio::test]

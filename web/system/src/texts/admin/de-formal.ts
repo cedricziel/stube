@@ -85,6 +85,45 @@ export const deFormal: AdminTexts = {
       "Kopieren ging nicht. Markieren Sie stattdessen die Weiterleitungs-URL.",
     keepSecret: "Lassen Sie das Feld leer, um das bisherige zu behalten.",
   },
+  modules: {
+    ...de.modules,
+    restart:
+      "Starten Sie Stube neu, um die Änderung abzuschließen. Bis dahin bleibt alles, wie es war.",
+    states: {
+      ...de.modules.states,
+      kept: "Läuft nicht. Bleibt hier, damit Sie zu dieser Version zurückkehren können.",
+    },
+    notRunning: {
+      ...de.modules.notRunning,
+      damaged:
+        "Läuft nicht, weil die gespeicherten Dateien beschädigt sind. Fügen Sie dieselbe Version noch einmal hinzu oder geben Sie eine andere frei.",
+      "folder-unreadable":
+        "Läuft nicht, weil Stube den Modulordner des Servers nicht lesen konnte. Prüfen Sie den Ordner und starten Sie dann neu.",
+      "cannot-run":
+        "Läuft nicht, weil es nicht zu dieser Version von Stube passt. Suchen Sie nach einer neueren Version.",
+    },
+    failures: {
+      ...de.modules.failures,
+      "github-unreachable":
+        "GitHub hat nicht geantwortet. Prüfen Sie die Internetverbindung des Servers, verwerfen Sie diesen Eintrag und versuchen Sie es noch einmal.",
+      "github-busy":
+        "GitHub möchte gerade weniger Anfragen. Verwerfen Sie diesen Eintrag und versuchen Sie es in einer Stunde noch einmal.",
+      "release-changeable":
+        "Der Autor könnte dieses Release noch ändern. Bitten Sie ihn, im Repository unveränderliche Releases einzuschalten und die Version noch einmal zu veröffentlichen.",
+      "check-interrupted":
+        "Stube wurde beendet, während es diese Version prüfte. Verwerfen Sie diesen Eintrag, bevor Sie es noch einmal versuchen.",
+    },
+    addAdvice:
+      "Stube holt die Version und prüft sie. Sie läuft erst, wenn Sie sie freigeben.",
+    trust:
+      "Installieren Sie ein Modul nur, wenn Sie seinem Autor vertrauen. Stube begrenzt, was es erreicht. Alle Einträge unter seiner ID kann es aber verwenden.",
+    lost: (running, approved) =>
+      `Version ${running} läuft noch, und ${approved} ist noch nicht gestartet. Wenn Sie diese Version jetzt freigeben, können Sie nur noch zu ${approved} zurückkehren. Um erst zu sehen, ob ${approved} funktioniert, brechen Sie ab und starten Sie Stube neu.`,
+    lostAfterStop: (running, stopped) =>
+      `Version ${running} läuft noch, wird mit dieser Freigabe aber gelöscht. Zurückkehren können Sie dann nur noch zu ${stopped}, die beendet wurde. Um ${running} zu behalten, brechen Sie ab und kehren Sie zuerst zu ihr zurück.`,
+    stopEffect:
+      "Es endet beim nächsten Neustart. Die Einträge bleiben, aber niemand kann sie lesen oder exportieren, bis das Modul wieder läuft. Sie können es hier ohne Download wieder starten.",
+  },
   serverFolders: {
     ...de.serverFolders,
     intro:

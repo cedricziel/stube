@@ -52,7 +52,7 @@ pub(crate) fn components(schemas: Vec<Named>) -> Components {
     components
 }
 
-fn schemas() -> Vec<Named> {
+pub(crate) fn schemas() -> Vec<Named> {
     vec![
         ("ContactCard", ContactCard::schema()),
         ("ContactFields", ContactFields::schema()),

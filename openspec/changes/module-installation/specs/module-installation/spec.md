@@ -44,7 +44,7 @@ An administrator SHALL name a public GitHub repository and one exact version. Th
 
 #### Scenario: Too many at once
 - **WHEN** five versions wait that were not approved, and another is requested
-- **THEN** the response is 409 `urn:stube:problem:conflict`, and discarding one makes room
+- **THEN** the response is 409 `urn:stube:problem:conflict`, and discarding one makes room, also for a repeat of the refused request with its `Idempotency-Key`
 
 #### Scenario: GitHub cannot be reached
 - **WHEN** GitHub does not answer, or refuses because of too many requests
@@ -95,8 +95,12 @@ The administrator SHALL see what a version can do before approving it, and SHALL
 - **THEN** the page shows its name, repository, version and SHA-256, and each action with its title, its description, whether it reads, changes or deletes, and whether it asks every time
 
 #### Scenario: Later version
-- **WHEN** another version of the module is approved already
-- **THEN** the page marks actions that are new, gone, or may do more than in the approved version
+- **WHEN** another version of the module was approved before, also if it was stopped since
+- **THEN** the page marks actions that are new, gone, or may do more than in the version approved last
+
+#### Scenario: The version that runs would be deleted
+- **WHEN** approving this version deletes the one that runs now, because another one was approved after that
+- **THEN** the page says so, and how to avoid it
 
 #### Scenario: Data exists already
 - **WHEN** a household has already made a choice for a module with this ID, and no version was ever approved here
@@ -185,3 +189,22 @@ The administrator SHALL be able to return to the version approved before, or sto
 #### Scenario: Start again
 - **WHEN** the administrator approves the stopped version again and restarts
 - **THEN** the households that had it on can use and export their records
+
+### Requirement: Authors check and publish with Stube's actions
+Stube SHALL offer authors GitHub actions that decide with the check of the server whether a module can run, and that publish only what a server accepts. The author's build SHALL NOT need a token that can change the repository.
+
+#### Scenario: Module that cannot run
+- **WHEN** the actions run for a module that the current server would refuse
+- **THEN** the workflow fails with the server's reason, and nothing is published
+
+#### Scenario: Version tag
+- **WHEN** they run for the tag `v` with the version in `module.toml`, in a repository with immutable releases
+- **THEN** they publish both files under the names that a server fetches
+
+#### Scenario: Releases that can change
+- **WHEN** the repository does not have immutable releases
+- **THEN** they delete the release again and say which setting to turn on
+
+#### Scenario: No answer about the release
+- **WHEN** GitHub does not say whether the release is locked
+- **THEN** the release stays, the workflow fails, and it says what to check

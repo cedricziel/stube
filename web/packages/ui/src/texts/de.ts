@@ -19,6 +19,8 @@ export const de: UiTexts = {
     action: "Wiederherstellen",
     item: (name) => `${name} wiederherstellen`,
     close: "Schließen",
+    cancel: "Abbrechen",
+    more: "Mehr anzeigen",
   },
   share: {
     title: (name) => `„${name}“ teilen`,

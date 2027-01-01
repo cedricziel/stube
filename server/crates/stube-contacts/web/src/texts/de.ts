@@ -90,6 +90,7 @@ export const de: Texts = {
   did: {
     saved: "Kontakt gespeichert",
     deleted: "Kontakt gelöscht",
+    restored: "Kontakt wiederhergestellt",
     moved: (to) => `Kontakt nach ${to} verschoben`,
     bookAdded: (name) => `${name} hinzugefügt`,
     bookRenamed: (name) => `${name} umbenannt`,
@@ -279,11 +280,11 @@ export const de: Texts = {
   },
   deleteContact: {
     title: (name) => `„${name}“ löschen?`,
-    you: "Der Kontakt wird in Stube und auf deinen Handys gelöscht. Nur du siehst ihn.",
+    you: "Der Kontakt wird in Stube und auf deinen Handys gelöscht. Nur du siehst ihn. Der Kontakt lässt sich 30 Tage lang zurückholen.",
     people:
-      "Der Kontakt wird für alle, die dieses Adressbuch sehen, und auf ihren Handys gelöscht.",
+      "Der Kontakt wird für alle, die dieses Adressbuch sehen, und auf ihren Handys gelöscht. Der Kontakt lässt sich 30 Tage lang zurückholen.",
     household:
-      "Der Kontakt wird für alle im Haushalt und auf ihren Handys gelöscht.",
+      "Der Kontakt wird für alle im Haushalt und auf ihren Handys gelöscht. Der Kontakt lässt sich 30 Tage lang zurückholen.",
     action: "Kontakt löschen",
     lost: lost("löschen", "gelöscht wurde", "Gelöscht wird nur einmal"),
   },
@@ -381,6 +382,30 @@ export const de: Texts = {
     signedOut: `Du bist abgemeldet. ${signIn}`,
     unknown:
       "Der Server hat nicht geantwortet. Deshalb ist nicht klar, ob das Adressbuch wiederhergestellt wurde. Versuche es noch einmal: Das passiert nur einmal.",
+  },
+  /** Was aus einem Adressbuch gelöscht oder dort ersetzt wurde. */
+  recent: {
+    title: "Zuletzt gelöscht",
+    in: (book) => `Zuletzt gelöscht in ${book}`,
+    description: (book) =>
+      `In ${book} gelöschte oder ersetzte Kontakte lassen sich 30 Tage lang wiederherstellen.`,
+    deleted: (day, until) => `Gelöscht am ${day}. Bis ${until}.`,
+    replaced: (day, time, until) =>
+      `Fassung vor der Änderung am ${day}, ${time}. Bis ${until}.`,
+    none: "In den letzten 30 Tagen wurde aus diesem Adressbuch nichts gelöscht oder ersetzt.",
+    loadFailed: "Die gelöschten Kontakte konnten nicht geladen werden.",
+    question: (name) => `Frühere Fassung von „${name}“ wiederherstellen?`,
+    replaces:
+      "Falls es den Kontakt noch gibt, wird seine aktuelle Fassung ersetzt. Die aktuelle Fassung bleibt unter „Zuletzt gelöscht“ erhalten.",
+    confirm: "Frühere Fassung wiederherstellen",
+    tooLate: (name) => `„${name}“ lässt sich nicht mehr wiederherstellen.`,
+    full: (book) =>
+      `In ${book} ist kein Platz mehr. Lösche dort einen Kontakt, bevor du einen wiederherstellst.`,
+    unreadable: (name) =>
+      `„${name}“ lässt sich nicht lesen und deshalb nicht wiederherstellen.`,
+    signedOut: `Du bist abgemeldet. ${signIn}`,
+    unknown:
+      "Der Server hat nicht geantwortet. Deshalb ist nicht klar, ob der Kontakt wiederhergestellt wurde. Versuche es noch einmal: Wiederhergestellt wird nur einmal.",
   },
   share: {
     about:

@@ -3,19 +3,40 @@
 use crate::{
     Card, birthdays,
     books::{ADDED, COLLECTIONS, ContactBookKind, Place},
+    kept::{self, DeletedCard, Reason},
     search::Words,
     summaries,
 };
 use stube_sdk::{
     AccountId, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
     collections::{added::Row, hold_access},
-    db::sqlx,
+    db::sqlx::{self, types::Json},
     scope::{HouseholdTx, TxScope},
 };
 use uuid::Uuid;
 
 /// How many contacts a book holds.
 pub(crate) const MOST_CARDS: i64 = 10_000;
+
+type DeletedRow = (
+    String,
+    String,
+    String,
+    Option<Json<serde_json::Value>>,
+    Option<Uuid>,
+    i64,
+);
+
+/// The card at an address, locked for an unconditional write.
+#[derive(Debug, sqlx::FromRow)]
+pub(crate) struct LockedCard {
+    pub(crate) id: Option<Uuid>,
+    pub(crate) etag: Uuid,
+    pub(crate) uid: String,
+    pub(crate) payload: String,
+    pub(crate) summary: Option<Json<serde_json::Value>>,
+    pub(crate) revision: i64,
+}
 
 /// A request transaction with household membership and token scopes checked, and the address
 /// books that the caller may use. Every query names one of them.
@@ -234,6 +255,69 @@ impl Books {
         }
     }
 
+    /// Lock the book and the card at `href` for an unconditional write.
+    ///
+    /// # Errors
+    /// Returns an internal problem on database failure.
+    pub(crate) async fn lock_card(
+        &mut self,
+        place: Place,
+        href: &str,
+    ) -> Result<Option<LockedCard>, Problem> {
+        self.lock(place).await?;
+        sqlx::query_as(
+            "SELECT id,etag,uid,payload,summary,revision FROM cards
+             WHERE household_id=$1 AND href=$2 AND book_id IS NOT DISTINCT FROM $3
+             FOR UPDATE",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)
+    }
+
+    /// Replace the locked card, keeping the version that was there as a replaced version.
+    ///
+    /// # Errors
+    /// Refuses a changed UID, or fails on a database or keeping error.
+    pub(crate) async fn replace_over(
+        &mut self,
+        place: Place,
+        href: &str,
+        current: LockedCard,
+        card: &Card<'_>,
+    ) -> Result<Uuid, Problem> {
+        if current.uid != card.uid() {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        let LockedCard {
+            id,
+            etag,
+            uid,
+            payload,
+            summary,
+            revision,
+        } = current;
+        kept::keep(
+            &self.ctx,
+            &mut self.tx,
+            place,
+            Reason::Replaced,
+            DeletedCard {
+                id,
+                href: href.to_owned(),
+                uid,
+                payload,
+                summary,
+                revision,
+            },
+        )
+        .await?;
+        self.replace(place, href, etag, card).await
+    }
+
     /// Replace the current representation while retaining its identity.
     ///
     /// # Errors
@@ -281,20 +365,82 @@ impl Books {
         }
     }
 
-    /// Remove exactly the version the caller saw.
+    /// Remove exactly the version the caller saw and keep it for 30 days.
     ///
     /// # Errors
-    /// Fails on an absent or stale card or database error.
+    /// Fails on an absent or stale card, a database error, or a failure to keep the contact.
     pub async fn delete(
         &mut self,
         place: Place,
         href: &str,
         expected: Uuid,
     ) -> Result<(), Problem> {
-        let deleted: Option<(Option<Uuid>, i64)> = sqlx::query_as(
+        let deleted = self
+            .remove_card(place, href, expected)
+            .await?
+            .ok_or_else(failed)?;
+        let (id, revision) =
+            kept::keep(&self.ctx, &mut self.tx, place, Reason::Deleted, deleted).await?;
+        self.lost_card(id, revision).await
+    }
+
+    /// Delete what is at `href` without a condition, keeping it as deleted.
+    /// Returns `false` when nothing was there.
+    ///
+    /// # Errors
+    /// Fails on a database error or a failure to keep the contact.
+    pub(crate) async fn delete_without_condition(
+        &mut self,
+        place: Place,
+        href: &str,
+    ) -> Result<bool, Problem> {
+        self.lock(place).await?;
+        let etag: Option<Uuid> = sqlx::query_scalar(
+            "SELECT etag FROM cards
+             WHERE household_id=$1 AND href=$2 AND book_id IS NOT DISTINCT FROM $3
+             FOR UPDATE",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let Some(etag) = etag else {
+            return Ok(false);
+        };
+        self.delete(place, href, etag).await?;
+        Ok(true)
+    }
+
+    /// Remove the old book's copy of a contact that a move just created in another book.
+    /// Nothing is kept, because the contact is still there.
+    ///
+    /// # Errors
+    /// Fails on an absent or stale card or database error.
+    pub(crate) async fn delete_moved(
+        &mut self,
+        place: Place,
+        href: &str,
+        expected: Uuid,
+    ) -> Result<(), Problem> {
+        let deleted = self
+            .remove_card(place, href, expected)
+            .await?
+            .ok_or_else(failed)?;
+        self.lost_card(deleted.id, deleted.revision).await
+    }
+
+    async fn remove_card(
+        &mut self,
+        place: Place,
+        href: &str,
+        expected: Uuid,
+    ) -> Result<Option<DeletedCard>, Problem> {
+        let deleted: Option<DeletedRow> = sqlx::query_as(
             "DELETE FROM cards WHERE household_id=$1 AND href=$2 AND etag=$3
-               AND book_id IS NOT DISTINCT FROM $4
-             RETURNING id,core.next_version(revision)",
+                   AND book_id IS NOT DISTINCT FROM $4
+                 RETURNING href,uid,payload,summary,id,core.next_version(revision)",
         )
         .bind(self.tx.household().uuid())
         .bind(href)
@@ -303,10 +449,23 @@ impl Books {
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;
-        match deleted.ok_or_else(failed)? {
-            (Some(id), revision) => self.lost(id, revision).await,
+        Ok(
+            deleted.map(|(href, uid, payload, summary, id, revision)| DeletedCard {
+                id,
+                href,
+                uid,
+                payload,
+                summary,
+                revision,
+            }),
+        )
+    }
+
+    async fn lost_card(&mut self, id: Option<Uuid>, revision: i64) -> Result<(), Problem> {
+        match id {
+            Some(id) => self.lost(id, revision).await,
             // Search has never seen it.
-            (None, _) => Ok(()),
+            None => Ok(()),
         }
     }
 

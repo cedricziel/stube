@@ -1,5 +1,8 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test } from "vitest";
+import { de } from "../src/texts/de.ts";
+import { deFormal } from "../src/texts/de-formal.ts";
+import { en } from "../src/texts/en.ts";
 import { ada, Fake, problem, route, shop, show, sound } from "./fake.ts";
 
 afterEach(() => {
@@ -85,4 +88,23 @@ test("back does not hide a running deletion", async () => {
   expect(view.getByRole("dialog")).toBeTruthy();
   answer(problem(403, "Access revoked"));
   await view.findByText("Access revoked");
+});
+
+test("says that a deleted contact can come back for 30 days", async () => {
+  const { view } = await ask();
+  expect(view.getByRole("dialog").textContent).toContain(
+    "It can be brought back for 30 days.",
+  );
+  const english = "It can be brought back for 30 days.";
+  const german = "Der Kontakt lässt sich 30 Tage lang zurückholen.";
+  const languages = [
+    [en.deleteContact, english],
+    [de.deleteContact, german],
+    [deFormal.deleteContact, german],
+  ] as const;
+  for (const [said, sentence] of languages) {
+    for (const description of [said.you, said.people, said.household]) {
+      expect(description).toContain(sentence);
+    }
+  }
 });

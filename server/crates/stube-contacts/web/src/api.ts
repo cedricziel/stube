@@ -216,6 +216,13 @@ export const signedOut = (error: unknown) =>
   error instanceof ProblemError &&
   (error.status === 401 || error.type === "urn:stube:problem:web:csrf-failed");
 
+/** How the list of one address book's deleted contacts ended. */
+export type RecentOutcome =
+  | { result: "closed" }
+  | { result: "restored" }
+  | { result: "gone" }
+  | { result: "denied"; problem: ProblemError };
+
 /** How a question before a move or a deletion ends. */
 export type Outcome =
   | { result: "cancelled" }

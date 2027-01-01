@@ -174,4 +174,77 @@ describe("the screens the server guides show", () => {
     expect(await screen.findByRole("button", { name: "2019" })).toBeTruthy();
     await save("mount-add.png");
   });
+
+  it("build-a-module.md: reviewing a later version", async () => {
+    const action = (
+      name: string,
+      title: string,
+      description: string,
+      effect: string,
+    ) => ({
+      action: name,
+      title,
+      description,
+      effect,
+      asks: effect === "delete",
+    });
+    const before = [
+      action(
+        "list_items",
+        "List items",
+        "Lists what an inventory holds.",
+        "read",
+      ),
+      action("add_item", "Add an item", "Adds a thing and its place.", "write"),
+    ];
+    const version = (number: string, more: object) => ({
+      id: number,
+      repository: "example/inventory",
+      version: number,
+      module_id: "inventory",
+      module_name: "Inventory",
+      sha256:
+        "5f0c3d1be0a94c7a8d2f6b1e97c4a3d05b8e2f7196ac4d3b0e5f8a72c1d96b34",
+      actions: before,
+      failure: null,
+      failure_detail: null,
+      used_before: false,
+      last_approved: false,
+      running: false,
+      not_running: null,
+      requested_at: "2027-01-01T00:00:00Z",
+      ...more,
+    });
+    await page.viewport(1000, 760);
+    open("/modules", {
+      "GET /api/v1/admin/module-packages": {
+        items: [
+          version("1.1.0", {
+            state: "ready",
+            actions: [
+              ...before,
+              action(
+                "remove_item",
+                "Remove an item",
+                "Deletes a thing from an inventory.",
+                "delete",
+              ),
+            ],
+          }),
+          version("1.0.0", {
+            state: "approved",
+            running: true,
+            last_approved: true,
+          }),
+        ],
+      },
+    }).style.height = "760px";
+    await press("Show modules");
+    await press("Review Inventory 1.1.0");
+    const review = await screen.findByRole("dialog", {
+      name: "Let Inventory 1.1.0 run?",
+    });
+    expect(within(review).getAllByText("New")).toHaveLength(1);
+    await save("module-review.png");
+  });
 });

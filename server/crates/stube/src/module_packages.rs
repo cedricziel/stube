@@ -2,11 +2,13 @@
 //! `module-installation`). A job fetches and checks the version that was asked for.
 
 mod api;
+pub mod command;
 mod github;
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use stube_db::module_packages::{self as packages, Checked, State};
 use stube_db::{Db, DbError};
@@ -15,6 +17,7 @@ use stube_sdk::http_outbound::HttpOutbound;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
 use stube_sdk::{
     BoxFuture, CORE_ID, Contributions, CoreProblem, Module, ModuleError, Problem, RegistryError,
+    semver,
 };
 use stube_wasm::{Host, Limits, Package};
 use uuid::Uuid;
@@ -258,7 +261,7 @@ impl Services {
                 match fetched {
                     Ok(release) => {
                         return self
-                            .check(id, release, asked.version, &installer.beside)
+                            .check(id, release, &asked.version, &installer.beside)
                             .await;
                     }
                     Err(failure) => failure,
@@ -281,16 +284,18 @@ impl Services {
         &self,
         id: Uuid,
         release: Release,
-        version: String,
+        version: &str,
         beside: &Arc<Beside>,
     ) -> Result<JobOutcome, DbError> {
         // From here on the version's own code could end the server.
         if !packages::checking(&self.db, id).await? {
             return Ok(JobOutcome::Done);
         }
-        let release = Arc::new(release);
-        let (package, sha256) = match check(Arc::clone(&release), version, Arc::clone(beside)).await
-        {
+        let (manifest, component) = (release.manifest.clone(), release.component.clone());
+        let (package, sha256) = match check(manifest, component, Arc::clone(beside)).await {
+            Ok((package, _)) if package.version() != version => {
+                return self.fail(id, &Failure::OtherVersion).await;
+            }
             Ok(checked) => checked,
             Err(failure) => return self.fail(id, &failure).await,
         };
@@ -324,36 +329,31 @@ impl Services {
     }
 }
 
+/// Whether `version` is one that an administrator can ask for.
+fn exact(version: &str) -> bool {
+    version.len() <= 64 && semver::Version::parse(version).is_ok()
+}
+
 /// Builds the package and the `OpenAPI` document beside the other modules, as a start does.
 /// Both take processor time, so neither runs where requests are answered.
 async fn check(
-    release: Arc<Release>,
-    version: String,
+    manifest: Bytes,
+    component: Bytes,
     beside: Arc<Beside>,
 ) -> Result<(Package, [u8; 32]), Failure> {
     let runtime = tokio::runtime::Handle::current();
     let checked = tokio::task::spawn_blocking(move || {
         let host = Host::new(Limits::default()).map_err(Failure::unfit)?;
         let package = runtime
-            .block_on(Package::from_files(
-                &host,
-                &release.manifest,
-                &release.component,
-            ))
+            .block_on(Package::from_files(&host, &manifest, &component))
             .map_err(Failure::unfit)?;
-        if package.version() != version {
-            return Err(Failure::OtherVersion);
-        }
         if beside.has(package.id()) {
             return Err(Failure::Taken);
         }
         let mut modules = (beside.modules)();
         modules.push(Box::new(package.clone()));
         match server::openapi_document(modules, "0.0.0") {
-            Ok(_) => Ok((
-                package,
-                packages::digest(&release.manifest, &release.component),
-            )),
+            Ok(_) => Ok((package, packages::digest(&manifest, &component))),
             Err(LoadError::Registry(RegistryError::InvalidId { .. })) => Err(Failure::Id),
             Err(LoadError::Registry(RegistryError::Duplicate(_))) => Err(Failure::Taken),
             Err(error) => Err(Failure::unfit(error)),

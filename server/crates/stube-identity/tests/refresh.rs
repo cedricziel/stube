@@ -194,3 +194,18 @@ async fn unregistered_grant_is_unauthorized_client_before_its_parameters() {
     assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{:?}", answer.body);
     assert_eq!(answer.error(), Some("unauthorized_client"));
 }
+
+#[tokio::test]
+async fn refresh_and_reuse_need_one_database_connection() {
+    let mut s = setup().await;
+    s.fx.narrow();
+    let router = s.fx.token_endpoint().await;
+    let next = refresh(&router, TOOL, &s.refresh_token).await;
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.body);
+    // Later than a retry after a lost reply is taken as one.
+    s.fx.clock.advance_secs(60);
+    let reused = refresh(&router, TOOL, &s.refresh_token).await;
+    assert_eq!(reused.error(), Some("invalid_grant"), "{:?}", reused.body);
+    let after = refresh(&router, TOOL, &next.str("refresh_token")).await;
+    assert_eq!(after.error(), Some("invalid_grant"), "{:?}", after.body);
+}

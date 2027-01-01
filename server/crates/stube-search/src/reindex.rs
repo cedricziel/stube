@@ -70,6 +70,15 @@ impl SearchService {
         let requester = principal
             .account_id()
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        // Asked first: a miss of its cache takes a connection of its own.
+        let module_off = match kind {
+            Some(kind) => {
+                let module = kind.split_once('/').map_or(kind, |(module, _)| module);
+                let modules = &self.household_modules;
+                !modules.is_enabled(scope.household(), module).await?
+            }
+            None => false,
+        };
         let mut tx = self.tx_source.begin(&scope).await?;
         if !self
             .permission(&mut tx, principal, "manage", scope.household())
@@ -85,15 +94,8 @@ impl SearchService {
                 "must name a declared search source",
             )]));
         }
-        if let Some(kind) = kind {
-            let module = kind.split_once('/').map_or(kind, |(module, _)| module);
-            if !self
-                .household_modules
-                .is_enabled(scope.household(), module)
-                .await?
-            {
-                return Err(Problem::core(CoreProblem::NotFound));
-            }
+        if module_off {
+            return Err(Problem::core(CoreProblem::NotFound));
         }
         let generation = next_generation(&mut tx).await?;
         let run = self
@@ -1328,6 +1330,26 @@ mod tests {
         .await
         .expect("the runs never finished");
         assert!(matches!(finished, (JobOutcome::Done, JobOutcome::Done)));
+    }
+
+    #[tokio::test]
+    async fn starting_a_run_takes_one_connection_at_a_time() {
+        let fixture = Fixture::new().await;
+        let db = fixture.db.db().clone();
+        fixture.enabled.read_from(db.clone());
+        let admin = fixture.admin();
+        let mut busy = Vec::new();
+        while let Ok(tx) =
+            tokio::time::timeout(std::time::Duration::from_secs(1), db.instance_tx()).await
+        {
+            busy.push(tx.unwrap());
+        }
+        busy.pop();
+
+        let kind = Some("notes/note");
+        let run = fixture.service.start_reindex(&admin, kind).await.unwrap();
+
+        assert_eq!(run.state, "queued");
     }
 
     #[tokio::test]

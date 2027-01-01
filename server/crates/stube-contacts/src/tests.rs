@@ -306,12 +306,12 @@ async fn conditional_card_transfer() {
             .status(),
         304
     );
-    for condition in [None, Some((IF_MATCH, "*"))] {
-        assert_eq!(
-            send(&phone, "DELETE", SHOP, condition, "").await.status(),
-            428
-        );
-    }
+    assert_eq!(
+        send(&phone, "DELETE", SHOP, Some((IF_MATCH, "*")), "")
+            .await
+            .status(),
+        428
+    );
     let edited = send(
         &phone,
         "PUT",
@@ -339,6 +339,14 @@ async fn conditional_card_transfer() {
         .status(),
         204
     );
+    assert_eq!(send(&phone, "GET", SHOP, None, "").await.status(), 404);
+    assert_eq!(
+        send(&phone, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD)
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(send(&phone, "DELETE", SHOP, None, "").await.status(), 204);
     assert_eq!(send(&phone, "GET", SHOP, None, "").await.status(), 404);
 }
 

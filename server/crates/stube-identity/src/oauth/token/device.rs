@@ -594,7 +594,7 @@ impl TokenEndpoint {
         let issued = grant
             .begin(&mut tx, client, Uuid::now_v7(), standing, now)
             .await?;
-        let granted = self.sign_tokens(client, issued, true).await?;
+        let granted = self.sign_tokens(&mut tx, client, issued, true).await?;
         tx.commit().await?;
         tracing::info!(client = %client.id, sid = %granted.issued.family, "a device signed in");
         Ok(granted)

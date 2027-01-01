@@ -4,6 +4,12 @@
   import Spinner from "./Spinner.svelte";
   import { uiTexts } from "./texts/index.ts";
 
+  interface Question {
+    readonly title: string;
+    readonly description: string;
+    readonly action?: string;
+  }
+
   let {
     title,
     description,
@@ -13,7 +19,12 @@
     failed,
     restoring,
     disabled = false,
+    more = false,
+    loadingMore = false,
+    moreFailed = false,
+    confirm,
     onrestore,
+    onmore,
     onretry,
     onclose,
   }: {
@@ -32,13 +43,30 @@
     restoring?: string | undefined;
     /** Another change is not finished. */
     disabled?: boolean;
+    /** More items can be fetched after these. */
+    more?: boolean;
+    /** The next page is on its way. */
+    loadingMore?: boolean;
+    /** The next page could not be loaded. */
+    moreFailed?: boolean;
+    /** Asks before an item is restored, when the answer is a question. */
+    confirm?: (item: T) => Question | undefined;
     onrestore: (item: T) => void;
+    /** Loads the next page. */
+    onmore?: () => void;
     /** Loads the items again after a failure. */
     onretry?: () => void;
     onclose: () => void;
   } = $props();
   const texts = uiTexts();
   const busy = $derived(restoring !== undefined);
+  let asking = $state.raw<{ item: T; question: Question }>();
+
+  function restore(item: T) {
+    const question = confirm?.(item);
+    if (question) asking = { item, question };
+    else onrestore(item);
+  }
 </script>
 
 <Dialog
@@ -64,7 +92,7 @@
             disabled={disabled || busy}
             loading={restoring === item.id}
             onclick={() => {
-              onrestore(item);
+              restore(item);
             }}
           >
             {texts.restore.action}
@@ -72,6 +100,25 @@
         </li>
       {/each}
     </ul>
+    {#if moreFailed}
+      <p class="more-failed" role="alert">{texts.list.moreFailed}</p>
+    {/if}
+    {#if more || loadingMore || moreFailed}
+      <div class="more">
+        <Button
+          size="sm"
+          disabled={disabled || loadingMore}
+          loading={loadingMore}
+          onclick={() => onmore?.()}
+        >
+          {loadingMore
+            ? texts.list.loadingMore
+            : moreFailed
+              ? texts.problem.retry
+              : texts.restore.more}
+        </Button>
+      </div>
+    {/if}
   {:else if items}
     <p>{none}</p>
   {:else if !failed}
@@ -84,6 +131,37 @@
     <Button disabled={busy} onclick={onclose}>{texts.restore.close}</Button>
   {/snippet}
 </Dialog>
+
+{#if asking}
+  {const { question } = $derived(asking)}
+  <Dialog
+    bind:open={
+      () => true,
+      (open) => {
+        if (!open) asking = undefined;
+      }
+    }
+    title={question.title}
+    description={question.description}
+  >
+    {#snippet actions()}
+      <Button disabled={busy} onclick={() => (asking = undefined)}>
+        {texts.restore.cancel}
+      </Button>
+      <Button
+        variant="primary"
+        disabled={busy}
+        onclick={() => {
+          const item = asking?.item;
+          asking = undefined;
+          if (item) onrestore(item);
+        }}
+      >
+        {question.action ?? texts.restore.action}
+      </Button>
+    {/snippet}
+  </Dialog>
+{/if}
 
 <style>
   ul {
@@ -114,8 +192,15 @@
   p {
     margin: 0;
   }
-  .failed {
+  .failed,
+  .more-failed {
     margin-block-end: var(--space-3);
     color: var(--danger);
+  }
+  .more-failed {
+    margin-block: var(--space-3) 0;
+  }
+  .more {
+    margin-block-start: var(--space-3);
   }
 </style>

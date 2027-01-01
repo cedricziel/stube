@@ -22,23 +22,23 @@ About 300 lines. Overwrites nothing and needs no migration.
 Two pull requests, about 450 lines each. An assistant or a script can bring a deleted contact back.
 
 - [x] 2.1 Start with the Tasks tests of `deletion_seen_by`, which pass unchanged, and `the_owner_and_viewers_are_stored`, `access_that_ended_hides_older_deletions`, `who_left_finds_nothing_older`, `a_later_owner_sees_only_what_they_saw`, `an_unknown_or_deleted_collection_is_refused` and `a_default_collection_stores_nobody` in `stube-sdk`. Move the handlers to `collections::added`, raise the contract's minor version, run `make semver` and update the `stube-module` skill.
-- [ ] 2.2 Start with `every_way_to_delete_is_kept`, `a_move_is_not_a_deletion`, `a_phone_that_moves_did_not_delete`, `limits_drop_the_oldest`, `kept_contacts_are_nowhere_else` (search, sync, export, resolve, birthdays, log), `30_days_end` and `kept_contacts_go_with_book_account_and_household`. Add migration 0008, keeping and the daily job.
-- [ ] 2.3 Start with "says that a deleted contact can come back for 30 days" on web and in Hub. Say it in the question before deleting, in English, German and formal German, and in the contacts guide. It is in the pull request of 2.2 or 2.4, whichever makes it true first.
-- [ ] 2.4 Start with `deletions_parity`, `deletions_are_denied`, `deleted_before_the_share_stays_unknown`, `restored_contact_is_on_every_surface`, `restoring_keeps_the_current_version`, `restoring_into_a_full_book`, `repeated_restore`, `restoring_always_asks` and `old_version_stays_apart_from_a_moved_contact`: after a contact with a kept version moves from Household to Private, others see at most what they saw before, nothing of the new place or of later changes, and restoring in Household leaves the private contact alone. Add the two routes and tools.
+- [x] 2.2 Start with `every_way_to_delete_is_kept`, `a_move_is_not_a_deletion`, `who_saw_it_is_stored`, `limits_drop_the_oldest`, `purge_passes_over_locked_rows`, `kept_contacts_are_nowhere_else` (search, sync, export, resolve, birthdays, log), `kept_contacts_end_after_30_days` and `kept_contacts_go_with_book_account_and_household`. Add migration 0008, keeping and the daily job.
+- [x] 2.3 Start with "says that a deleted contact can come back for 30 days" on web and in Hub. Say it in the question before deleting, in English, German and formal German, and in the contacts guide. It is in the pull request of 2.4, which is merged together with that of 2.2.
+- [x] 2.4 Start with `deletions_parity`, `deletions_are_denied`, `nobody_in_the_list_means_nobody` (an empty `seen_by`, over REST and MCP), `a_phone_that_moves_did_not_delete`, `earlier_versions_of_one_contact_are_limited`, `deleted_before_the_share_stays_unknown`, `restored_contact_is_on_every_surface`, `restoring_keeps_the_current_version`, `an_older_version_can_be_found_and_the_last_one_stays`, `restoring_into_a_full_book`, `repeated_restore`, `restoring_always_asks` and `old_version_stays_apart_from_a_moved_contact`: after a contact with a kept version moves from Household to Private, others see at most what they saw before, nothing of the new place or of later changes, and restoring in Household leaves the private contact alone. Add the two routes and tools.
 
 ## 3. Thunderbird changes and deletes contacts
 
 About 350 lines. Closes the loss of A in #3681 together with group 4.
 
-- [ ] 3.1 Start with `thunderbird_changes_a_contact`, which sends the recorded 3.0 edit and compares every line, `unknown_lines_survive_a_4_0_edit`, `old_offline_edit_keeps_the_newer_version`, `same_edit_twice_keeps_one`, `semicolon_in_a_note_stays`, also with an escaped semicolon in a name and an address and a comma in the note, where the parts of `N` and `ADR` stay the same parts, `delete_without_a_condition`, `delete_of_nothing_is_404`, `write_only_caller_learns_nothing` and `an_edit_at_the_same_time`. Accept both, and amend `shared-address-book` and `member-address-books`.
+- [x] 3.1 Start with `thunderbird_changes_a_contact`, which sends the recorded 3.0 edit and compares every line, `unknown_lines_survive_a_4_0_edit`, `old_offline_edit_keeps_the_newer_version`, `same_edit_twice_keeps_one`, `semicolon_in_a_note_stays`, also with an escaped semicolon in a name and an address and a comma in the note, where the parts of `N` and `ADR` stay the same parts, `delete_without_a_condition`, `delete_of_nothing_is_404`, `write_only_caller_learns_nothing` and `an_edit_at_the_same_time`. Accept both, and amend `shared-address-book` and `member-address-books`.
 
 ## 4. Recently deleted contacts on web and in Hub
 
 About 400 lines. A person finds and restores what Thunderbird replaced. Groups 3 and 4 are merged together.
 
-- [ ] 4.1 Start with "restores a deleted contact", "says which version a row is", "asks before it replaces the current version", "says when it is too late" and "offers nothing where you can only see", on web at 360 pixels with an axe check, and the Hub test that opens the page. Add **Recently deleted** to the menu of each book, in English, German and formal German.
-- [ ] 4.2 Update the contacts guide, with pictures at desktop and phone width and their command. Remove the warning.
-- [ ] 4.3 Repeat the Thunderbird check of 1 January 2027 on the same set-up: add, change, delete, online and offline, and a note with a semicolon. Record the result and its limits in #2635 and update the contacts row.
+- [x] 4.1 Start with "restores a deleted contact", "says which version a row is", "asks before it replaces the current version", "says when it is too late" and "offers nothing where you can only see", on web at 360 pixels with an axe check, and the Hub test that opens the page. Add **Recently deleted** to the menu of each book, in English, German and formal German.
+- [x] 4.2 Update the contacts guide, with pictures at desktop and phone width and their command. Remove the warning.
+- [x] 4.3 Repeat the Thunderbird check of 1 January 2027 on the same set-up: add, change, delete, online and offline, and a note with a semicolon. Record the result and its limits in #2635 and update the contacts row.
 
 ## 5. The same for events
 

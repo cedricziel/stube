@@ -88,7 +88,7 @@ export const deFormal: Texts = {
   },
   deleteContact: {
     ...de.deleteContact,
-    you: "Der Kontakt wird in Stube und auf Ihren Handys gelöscht. Nur Sie sehen ihn.",
+    you: "Der Kontakt wird in Stube und auf Ihren Handys gelöscht. Nur Sie sehen ihn. Der Kontakt lässt sich 30 Tage lang zurückholen.",
     lost: formal(de.deleteContact.lost),
   },
   move: {
@@ -158,6 +158,14 @@ export const deFormal: Texts = {
     none: "Sie haben keine gelöschten Adressbücher.",
     signedOut: `Sie sind abgemeldet. ${signIn}`,
     unknown: again(de.deleted.unknown),
+  },
+  recent: {
+    ...de.recent,
+    full: (book) =>
+      `In ${book} ist kein Platz mehr. Löschen Sie dort einen Kontakt, bevor Sie einen wiederherstellen.`,
+    signedOut: `Sie sind abgemeldet. ${signIn}`,
+    unknown:
+      "Der Server hat nicht geantwortet. Deshalb ist nicht klar, ob der Kontakt wiederhergestellt wurde. Versuchen Sie es noch einmal: Wiederhergestellt wird nur einmal.",
   },
   share: {
     ...de.share,

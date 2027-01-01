@@ -64,7 +64,7 @@ updates:
       - dependency-name: typescript
       - dependency-name: vite
   - package-ecosystem: github-actions
-    directory: "/"
+    directories: ["/", "/actions/module", "/actions/module-publish"]
     schedule:
       interval: daily
     assignees: [cedricziel]

@@ -150,6 +150,7 @@ impl TokenEndpoint {
         let refresh = insert_refresh(tx, family, now, parent.absolute_expires_at).await?;
         mark_used(tx, &client.id, now).await?;
         self.sign_tokens(
+            tx,
             client,
             Issued {
                 account,

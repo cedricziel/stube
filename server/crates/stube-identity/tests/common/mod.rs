@@ -53,6 +53,8 @@ pub struct Fixture {
     /// The consent extensions of `/mcp` the authorization pages and the token
     /// endpoint of this fixture consult; none until a test attaches one.
     pub consent: stube_identity::oauth::consent::ConsentExtensions,
+    /// What [`Self::db`] answers after [`Self::narrow`].
+    narrow: Option<stube_db::Db>,
 }
 
 impl std::fmt::Debug for Fixture {
@@ -115,6 +117,7 @@ impl Fixture {
                 time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
             )),
             consent: stube_identity::oauth::consent::ConsentExtensions::default(),
+            narrow: None,
         }
     }
 
@@ -347,7 +350,20 @@ impl Fixture {
     /// The pool, as the test role.
     #[must_use]
     pub fn db(&self) -> &stube_db::Db {
-        self.test_db.db()
+        self.narrow.as_ref().unwrap_or_else(|| self.test_db.db())
+    }
+
+    /// Gives everything built from here on a pool of one connection, so that
+    /// a transaction that waits for a second one never gets it.
+    pub fn narrow(&mut self) {
+        self.narrow = Some(
+            stube_db::Db::connect_lazy(&stube_db::DbSettings {
+                url: self.test_db.url().to_owned(),
+                max_connections: 1,
+                acquire_timeout: std::time::Duration::from_secs(5),
+            })
+            .unwrap(),
+        );
     }
 
     /// Household transactions on the core tables.

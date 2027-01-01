@@ -1,0 +1,46 @@
+# Builds a Stube module and asks the current server whether it can run. For a version tag it
+# keeps the two files for `module-publish`, which runs in a job of its own: what the author's
+# build runs then never gets a token that can publish. Authors use both from `main`, so a fix
+# reaches all of them. A change that would break their workflows goes into a folder beside
+# this one.
+name: Stube module
+description: Build a Stube module and check that a Stube server can run it.
+inputs:
+  build:
+    description: The command that builds the module.
+    default: ./build.sh
+  package:
+    description: The folder that then holds module.toml and module.wasm.
+    required: true
+  image:
+    description: The Stube server whose check decides.
+    default: ghcr.io/cedricziel/stube:edge
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+      with:
+        tool: wasm-tools@1.264.0
+    - name: Build
+      shell: bash
+      env:
+        BUILD: ${{ inputs.build }}
+      run: |
+        rustup target add wasm32-unknown-unknown
+        bash -euo pipefail -c "$BUILD"
+    - name: Check
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        PACKAGE: ${{ inputs.package }}
+      run: '"$GITHUB_ACTION_PATH/check.sh" "$PACKAGE"'
+    - name: Keep
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: stube-module
+        path: |
+          ${{ inputs.package }}/module.toml
+          ${{ inputs.package }}/module.wasm
+        if-no-files-found: error
+        overwrite: true

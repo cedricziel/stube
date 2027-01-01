@@ -236,6 +236,14 @@ impl stube_sdk::Cursors for TestCursors {
 
 /// The core's context over `fx`'s database, with `disabled` modules off.
 pub(crate) fn context(fx: &Fixture, disabled: &[&'static str]) -> stube_sdk::ModuleCtx {
+    context_over(fx, std::sync::Arc::new(Modules(disabled.to_vec())))
+}
+
+/// [`context`] with these module switches.
+pub(crate) fn context_over(
+    fx: &Fixture,
+    modules: std::sync::Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+) -> stube_sdk::ModuleCtx {
     use std::sync::Arc;
 
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
@@ -252,11 +260,37 @@ pub(crate) fn context(fx: &Fixture, disabled: &[&'static str]) -> stube_sdk::Mod
         ModuleMetrics::new(stube_sdk::CORE_ID, Arc::new(SharedMetrics::default())),
     )
     .sealer(Arc::new(NoSealer))
-    .household_modules(Arc::new(Modules(disabled.to_vec())))
+    .household_modules(modules)
     .cursors(Arc::new(TestCursors))
     .tx_source(source)
     .build()
     .unwrap()
+}
+
+/// The server's module switches as the pool sees them: every answer takes a connection.
+/// Every module is on.
+pub(crate) struct ReadingModules(pub(crate) stube_db::Db);
+
+impl stube_sdk::household_modules::HouseholdModules for ReadingModules {
+    fn is_enabled<'a>(
+        &'a self,
+        _: HouseholdId,
+        _: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<bool, stube_sdk::Problem>> {
+        unreachable!()
+    }
+
+    fn enabled_set(
+        &self,
+        _: HouseholdId,
+    ) -> stube_sdk::BoxFuture<'_, Result<std::collections::BTreeSet<String>, stube_sdk::Problem>>
+    {
+        Box::pin(async move {
+            let tx = self.0.instance_tx().await;
+            tx.map_err(|error| stube_sdk::Problem::internal(&error))?;
+            Ok(["files".to_owned()].into())
+        })
+    }
 }
 
 /// The household's modules: everything on unless listed.
