@@ -114,7 +114,7 @@ pub(crate) async fn wait_for(admin: &sqlx::PgPool, sql: &'static str) -> String 
             "UPDATE core.job_schedules SET next_run_at = now() WHERE name = 'photos.ml-kick'",
             "UPDATE core.jobs SET run_at = now() WHERE kind = 'photos.ml-forget'",
             "UPDATE core.jobs SET run_at = now() \
-             WHERE kind = 'photos.ml-process' AND state = 'scheduled' AND run_at > now()",
+             WHERE kind IN ('photos.ml-process', 'photos.faces-detect') AND state = 'scheduled' AND run_at > now()",
         ] {
             sqlx::query(soon).execute(admin).await.unwrap();
         }

@@ -61,6 +61,7 @@ pub struct SettingsSchemaError {
 /// A schema document compiled once at startup, with its defaults.
 pub struct CompiledSection {
     defaults: Value,
+    declared: BTreeSet<String>,
     validator: jsonschema::Validator,
 }
 
@@ -97,8 +98,14 @@ impl CompiledSection {
                 ),
             });
         }
+        let declared = schema["properties"]
+            .as_object()
+            .map_or_else(BTreeSet::new, |properties| {
+                properties.keys().cloned().collect()
+            });
         Ok(Self {
             defaults,
+            declared,
             validator,
         })
     }
@@ -107,6 +114,12 @@ impl CompiledSection {
     #[must_use]
     pub const fn defaults(&self) -> &Value {
         &self.defaults
+    }
+
+    /// Whether the schema names `key` among its properties. A schema may accept others too.
+    #[must_use]
+    pub fn declares(&self, key: &str) -> bool {
+        self.declared.contains(key)
     }
 
     /// The stored value merged over the defaults, or the defaults when the stored value

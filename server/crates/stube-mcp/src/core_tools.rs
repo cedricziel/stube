@@ -260,7 +260,7 @@ fn update_settings_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     ToolSpec::builder(
         UPDATE_SETTINGS,
         "Change an app's settings",
-        "Changes settings of one app. Read them with core_get_settings first and send only the ones to change; null sets one back to its default. Only a household admin changes settings for the household. Needs write access to that app, and the person confirms every change.",
+        "Changes settings of one app. Read them with core_get_settings first and send only the ones to change, few enough for one question; null sets one back to its default. A change can delete data for good, such as a shorter time in the trash. Only a household admin changes settings for the household. Needs write access to that app, and the person confirms every change.",
     )
     .title_in("de", "Einstellungen einer App ändern")
     .input_schema(serde_json::json!({
@@ -282,7 +282,7 @@ fn update_settings_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
         "additionalProperties": false
     }))
     .output_schema(settings_output())
-    .annotations(ToolAnnotations::new(false, false, true, false))
+    .annotations(ToolAnnotations::new(false, true, true, false))
     .always_confirm()
     .transactional_replay()
     .output_trust(OutputTrust::UserControlled)

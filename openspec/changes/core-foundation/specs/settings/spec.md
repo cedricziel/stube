@@ -70,13 +70,18 @@ A module SHALL be able to contribute a JSON Schema 2020-12 document for househol
 
 ### Requirement: An assistant changes settings only with access and agreement
 
-Besides `core:write`, `core_update_settings` SHALL need the module's own write scope. It SHALL run only after the person agreed to that change, whatever they allowed the assistant to do without asking.
+Besides `core:write`, `core_update_settings` SHALL need the module's own write scope, in the token and in the stored approval. It SHALL run only after the person agreed to that change, whatever they allowed the assistant to do without asking. It SHALL refuse a change that does not fit in the question whole, and keys that the module does not declare.
 
 #### Scenario: The person is asked first
 
 - **WHEN** an assistant of an admin calls `core_update_settings` for the household
 - **THEN** the question names the module, each changed setting with its new value and that it is for everyone in the household
 - **AND** nothing changes unless the person agrees
+
+#### Scenario: A change that hides in a long question
+
+- **WHEN** an assistant sends `face_recognition` together with a made-up key of 200 characters
+- **THEN** the result is the problem `urn:stube:problem:validation` and nothing changes, also after the person agreed
 
 #### Scenario: Assistant without access to the module
 

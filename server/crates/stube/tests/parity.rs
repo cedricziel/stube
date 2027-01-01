@@ -946,9 +946,12 @@ async fn core_update_settings_matches_rest() {
         Some(wrong.clone()),
     );
     let mcp = update(&agent, &change("household", &wrong));
-    for problem in [&rest.body, mcp.tool_problem()] {
+    for (problem, pointer) in [
+        (&rest.body, "/reminders"),
+        (mcp.tool_problem(), "/changes/reminders"),
+    ] {
         assert_eq!(problem["type"], "urn:stube:problem:validation");
-        assert_eq!(problem["errors"][0]["pointer"], "/reminders");
+        assert_eq!(problem["errors"][0]["pointer"], pointer);
     }
     f.stop().await;
 }
@@ -1010,8 +1013,13 @@ async fn settings_change_only_after_the_person_agreed() {
         &on,
         &json!({"elicitation": {}}),
     );
-    f.mcp_answered(&agent, "core_update_settings", &on, &no);
+    let declined = f.mcp_answered(&agent, "core_update_settings", &on, &no);
 
+    assert_eq!(declined.body["result"]["isError"], true);
+    assert_ne!(
+        declined.tool_problem()["type"],
+        "urn:stube:problem:forbidden"
+    );
     assert_eq!(
         cannot_ask.tool_problem()["type"],
         "urn:stube:problem:mcp:confirmation-required"
@@ -1022,6 +1030,75 @@ async fn settings_change_only_after_the_person_agreed() {
          reminders = true\""
     );
     assert_eq!(settings_of(&f, &user)["household"]["reminders"], false);
+    f.stop().await;
+}
+
+/// The host cuts a long question, so filler could push the real change out of sight.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_change_only_as_the_question_shows_them() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    f.own_home().await;
+    let [user, agent] = preference_tokens(&f, f.account);
+    let filler = "a harmless display option ".repeat(10);
+    let long = json!({filler: null, "reminders": true});
+    let unknown = json!({"a/harmless option": null, "reminders": true});
+
+    for (changes, pointer) in [(long, "/changes"), (unknown, "/changes/a~1harmless option")] {
+        let refused = f.mcp_agreed(
+            &agent,
+            "core_update_settings",
+            &change("household", &changes),
+        );
+        let problem = refused.tool_problem();
+        assert_eq!(problem["type"], "urn:stube:problem:validation");
+        assert_eq!(problem["errors"][0]["pointer"], pointer);
+    }
+    assert_eq!(settings_of(&f, &user)["household"]["reminders"], false);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_follow_the_approval_and_not_an_older_token() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    f.own_home().await;
+    let [user, agent] = preference_tokens(&f, f.account);
+    let on = change("household", &json!({"reminders": true}));
+    let _ = f
+        .mcp_agreed(&agent, "core_update_settings", &on)
+        .structured();
+    f.admin_sql(&["UPDATE core.mcp_approvals \
+         SET scopes = array_remove(array_remove(scopes, 'notes:write'), 'notes:read')"])
+        .await;
+
+    let again = f.mcp_agreed(&agent, "core_update_settings", &on);
+    let off = change("household", &json!({"reminders": false}));
+    let other = f.mcp_agreed(&agent, "core_update_settings", &off);
+    let read = f.mcp_call(&agent, "core_get_settings", &json!({"module": "notes"}));
+
+    for reply in [&again, &other, &read] {
+        assert_eq!(reply.tool_problem()["type"], "urn:stube:problem:forbidden");
+    }
+    assert_eq!(settings_of(&f, &user)["household"]["reminders"], true);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_change_needs_a_key_before_anybody_is_asked() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    f.own_home().await;
+    let [_, agent] = preference_tokens(&f, f.account);
+    let mut on = change("household", &json!({"reminders": true}));
+    on.as_object_mut().unwrap().remove("idempotency_key");
+
+    let refused = f.mcp_call_as(
+        &agent,
+        "core_update_settings",
+        &on,
+        &json!({"elicitation": {}}),
+    );
+
+    assert!(refused.body["result"]["inputRequests"].is_null());
+    assert!(refused.text.contains("idempotency_key"), "{}", refused.text);
     f.stop().await;
 }
 

@@ -191,14 +191,15 @@ struct Write<'a> {
     patch: &'a Value,
 }
 
-/// Changes the household settings. With `replay`, the result is saved in the same
-/// transaction, and a repeated call gets it back if the caller may still change them.
+/// Changes the household settings. A `call` of an assistant needs more than a request of the
+/// person ([`admit`]). Its result is saved in the same transaction, and a repeated call gets
+/// it back if the caller may still change them.
 async fn household_write(
     ctx: &ModuleCtx,
     handle: &ApiHandle,
     principal: &Principal,
     Write { module, patch }: Write<'_>,
-    replay: Option<&ToolReplay>,
+    call: Option<&dyn ToolCallCtx>,
 ) -> Result<SettingsDocument, Problem> {
     let api = handle.get()?;
     refuse_link(principal)?;
@@ -218,14 +219,17 @@ async fn household_write(
     if !allowed {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
-    if let Some(ToolReplay::Stored(value)) = replay {
-        return stored(value);
+    if let Some(call) = call {
+        let undeclared = api.store.undeclared(module, false, patch)?;
+        if let Some(document) = admit(&mut tx, call, module, &undeclared).await? {
+            return Ok(document);
+        }
     }
     let effective = api
         .store
         .patch_household(&mut tx, module, patch, principal.account_id())
         .await?;
-    finish(tx, effective.into(), replay).await
+    finish(tx, effective.into(), call.and_then(ToolCallCtx::replay)).await
 }
 
 /// `PATCH /settings/{module}/account`: merge-patches the caller's own account settings.
@@ -247,13 +251,13 @@ pub async fn patch_account(
     account_write(ctx, handle, principal, write, None).await
 }
 
-/// Changes the caller's own settings; `replay` as in [`household_write`].
+/// Changes the caller's own settings; `call` as in [`household_write`].
 async fn account_write(
     ctx: &ModuleCtx,
     handle: &ApiHandle,
     principal: &Principal,
     Write { module, patch }: Write<'_>,
-    replay: Option<&ToolReplay>,
+    call: Option<&dyn ToolCallCtx>,
 ) -> Result<SettingsDocument, Problem> {
     let api = handle.get()?;
     refuse_link(principal)?;
@@ -262,16 +266,19 @@ async fn account_write(
         .account_id()
         .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
     ensure_module(ctx, api, scope.household(), module).await?;
-    if let Some(ToolReplay::Stored(value)) = replay {
-        return stored(value);
-    }
     let mut tx = ctx.begin(&scope).await?;
     tx.guard_module_writes(module);
+    if let Some(call) = call {
+        let undeclared = api.store.undeclared(module, true, patch)?;
+        if let Some(document) = admit(&mut tx, call, module, &undeclared).await? {
+            return Ok(document);
+        }
+    }
     let effective = api
         .store
         .patch_account(&mut tx, module, account, patch, Some(account))
         .await?;
-    finish(tx, effective.into(), replay).await
+    finish(tx, effective.into(), call.and_then(ToolCallCtx::replay)).await
 }
 
 /// Commits a change together with the answer that a repeated call gets.
@@ -288,9 +295,29 @@ async fn finish(
     Ok(document)
 }
 
-/// The answer that an earlier call with the same key got.
-fn stored(value: &Value) -> Result<SettingsDocument, Problem> {
-    serde_json::from_value(value.clone()).map_err(|error| Problem::internal(&error))
+/// Lets an assistant's `call` change settings of `module`, or answers with what an earlier call
+/// with the same key got. `undeclared` are the keys that are no settings: the question would
+/// show them as if they were.
+async fn admit(
+    tx: &mut HouseholdTx,
+    call: &dyn ToolCallCtx,
+    module: &str,
+    undeclared: &[&str],
+) -> Result<Option<SettingsDocument>, Problem> {
+    ensure_approved(tx, call.principal(), module, "write").await?;
+    if !undeclared.is_empty() {
+        let unknown = |key: &&str| {
+            let key = key.replace('~', "~0").replace('/', "~1");
+            FieldError::new(format!("/{key}"), "this app has no such setting")
+        };
+        return Err(Problem::validation(undeclared.iter().map(unknown)));
+    }
+    match call.replay() {
+        Some(ToolReplay::Stored(value)) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|error| Problem::internal(&error)),
+        _ => Ok(None),
+    }
 }
 
 /// What `core_get_settings` takes.
@@ -320,10 +347,19 @@ fn arguments<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, Problem>
         .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
 }
 
-/// Refuses a token without `level` of the module: access to the core alone is no consent to
-/// read or change how another app works.
-fn ensure_scope(principal: &Principal, module: &str, level: &str) -> Result<(), Problem> {
-    if stube_mcp::catalog::satisfies(principal.scopes(), &format!("{module}:{level}")) {
+/// Refuses an assistant without `level` of the module: access to the core alone is no consent
+/// to read or change how another app works. The stored approval counts besides the token, which
+/// can be older than it.
+async fn ensure_approved(
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    module: &str,
+    level: &str,
+) -> Result<(), Problem> {
+    let needed = format!("{module}:{level}");
+    if stube_mcp::catalog::satisfies(principal.scopes(), &needed)
+        && stube_mcp::approvals::covers(tx, principal, &needed).await?
+    {
         return Ok(());
     }
     Err(Problem::core(CoreProblem::Forbidden))
@@ -337,7 +373,9 @@ pub(crate) async fn read_tool(
     args: &Value,
 ) -> Result<SettingsDocument, Problem> {
     let ReadArguments { module } = arguments(args)?;
-    ensure_scope(principal, &module, "read")?;
+    let mut tx = ctx.begin(&TxScope::from_principal(principal)?).await?;
+    ensure_approved(&mut tx, principal, &module, "read").await?;
+    tx.commit().await?;
     read(ctx, handle, principal, &module).await
 }
 
@@ -348,30 +386,50 @@ pub(crate) async fn update_tool(
     call: &dyn ToolCallCtx,
     args: &Value,
 ) -> Result<SettingsDocument, Problem> {
+    let asked = change_in_words(args).unwrap_or_default();
     let UpdateArguments {
         module,
         applies_to,
         changes,
     } = arguments(args)?;
-    let principal = call.principal();
-    ensure_scope(principal, &module, "write")?;
+    // The host cuts a longer question, and the person would agree to what they did not see.
+    if asked.chars().count() > stube_mcp::confirm::MAX_TARGET {
+        let detail = "too much for one question; change fewer settings at once";
+        return Err(Problem::validation([FieldError::new("/changes", detail)]));
+    }
     let patch = Value::Object(changes);
     let write = Write {
         module: &module,
         patch: &patch,
     };
-    let replay = Some(
-        call.replay()
-            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?,
-    );
+    let principal = call.principal();
     match applies_to {
-        AppliesTo::Household => household_write(ctx, handle, principal, write, replay).await,
-        AppliesTo::Account => account_write(ctx, handle, principal, write, replay).await,
+        AppliesTo::Household => household_write(ctx, handle, principal, write, Some(call)).await,
+        AppliesTo::Account => account_write(ctx, handle, principal, write, Some(call)).await,
     }
+    .map_err(below_changes)
+}
+
+/// The problem with its pointers into the input of the tool, where the settings are below
+/// `changes`.
+fn below_changes(problem: Problem) -> Problem {
+    let Some(errors) = problem.extensions().get("errors").and_then(Value::as_array) else {
+        return problem;
+    };
+    let text = |error: &Value, key: &str| error[key].as_str().unwrap_or_default().to_owned();
+    let errors: Vec<FieldError> = errors
+        .iter()
+        .map(|error| {
+            let pointer = format!("/changes{}", text(error, "pointer"));
+            FieldError::new(pointer, text(error, "detail"))
+        })
+        .collect();
+    Problem::validation(errors)
 }
 
 /// What a call of `core_update_settings` changes, for the question before it runs: who it is
-/// for first, then how many settings, because the host shortens a long text.
+/// for, how many settings, and each with its new value. [`update_tool`] refuses a text that the
+/// host would shorten.
 pub(crate) fn change_in_words(args: &Value) -> Option<String> {
     let UpdateArguments {
         module,
