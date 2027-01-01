@@ -69,6 +69,8 @@ public struct StubeClient: Sendable {
 
     /// Sends `request` and stores the answer in a file, which then belongs to the caller.
     /// `started` gets the task, to follow or cancel it.
+    /// From macOS 13, because before that the system does not say when the task starts.
+    @available(macOS 13, *)
     public func download(
         _ request: URLRequest, started: @escaping @Sendable (URLSessionTask) -> Void = { _ in }
     ) async throws -> URL {
