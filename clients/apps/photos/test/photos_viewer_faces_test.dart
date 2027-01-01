@@ -483,6 +483,8 @@ void main() {
     server.changing.addAll([0, 0]);
     await save(tester, 'Lena');
     expect(find.text('That did not work. Try again.'), findsOneWidget);
+    // It was done, and only the answer is lost.
+    server.names[9] = 'Lena';
     await save(tester);
     expect(find.text('Saved as Lena'), findsOneWidget);
     for (final request in server.changes) {

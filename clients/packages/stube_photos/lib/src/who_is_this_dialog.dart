@@ -180,7 +180,9 @@ class _WhoIsThisDialogState extends State<WhoIsThisDialog> {
     if (wanted.runes.length > PersonNameDialog.maxName) {
       return _refuse((says) => says.nameLong(PersonNameDialog.maxName));
     }
-    if (_warned != _fold(wanted)) {
+    // Sent again after a lost answer, somebody of this name may be the one it made.
+    final repeated = _unanswered?.wanted == 'new $wanted';
+    if (!repeated && _warned != _fold(wanted)) {
       _typing?.cancel();
       _searches++;
       setState(() {
