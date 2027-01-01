@@ -6,14 +6,17 @@ import { CSRF_TOKEN, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
 import { openFilesHost } from "./files-host.ts";
 import { hostScript, renderHostPage } from "./render-host-page.ts";
 
+// CALENDAR_SHOTS=<dir> saves the picture of the form for docs/calendar/README.md.
+const shots = process.env["CALENDAR_SHOTS"];
 const root = new URL("../../../../../", import.meta.url).pathname;
 const dist = join(root, "server/crates/stube-calendar/web/dist");
 const manifest = join(dist, "stube-bundle.json");
-const household = "stube:calendar:calendar:0190aa00-0000-7000-8000-000000000001";
+const household =
+  "stube:calendar:calendar:0190aa00-0000-7000-8000-000000000001";
 const own = "stube:calendar:calendar:0190aa00-0000-7000-8000-000000000002";
 const school = "stube:calendar:added:0190aa00-0000-7000-8000-000000000003";
 const event = "stube:calendar:event:0190aa00-0000-7000-8000-000000000010";
-const address = "https://school.example/calendar.ics?class=3b";
+const address = "https://school.example/calendar.ics";
 const waiting = {
   id: school,
   kind: "added",
@@ -109,9 +112,7 @@ test.skipIf(
         if (path === at(asset))
           return {
             body: readFileSync(join(dist, asset)),
-            type: asset.endsWith(".js")
-              ? "text/javascript"
-              : "text/css",
+            type: asset.endsWith(".js") ? "text/javascript" : "text/css",
           };
       const url = new URL(path, "http://stube.test");
       if (url.pathname === "/api/calendar/v1/calendars" && method === "GET") {
@@ -156,9 +157,7 @@ test.skipIf(
     });
     await page.clock.setFixedTime("2027-03-17T10:00:00+01:00");
     await page.reload();
-    await page
-      .getByRole("button", { name: "Calendars", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Calendars", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "Calendars" });
     await panel
       .getByRole("button", { name: "Subscribe to a calendar" })
@@ -168,6 +167,20 @@ test.skipIf(
     await form.getByLabel("Address").fill(address);
     await form.getByLabel("Name").fill("School");
     await form.getByText("Pink", { exact: true }).click();
+    if (shots) {
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await page.setViewportSize({ width: 480, height: 740 });
+      const box = await page.locator("[data-subscribe-page]").boundingBox();
+      await page.setViewportSize({
+        width: 480,
+        height: Math.ceil((box?.height ?? 700) + 48),
+      });
+      await page.screenshot({
+        path: join(shots, "subscribe-light.png"),
+        animations: "disabled",
+      });
+      await page.setViewportSize({ width: 360, height: 740 });
+    }
     expect(
       backend.requests.filter(
         ({ path }) => path === "/api/calendar/v1/subscriptions",
@@ -178,7 +191,10 @@ test.skipIf(
       .getByRole("alert")
       .filter({ hasText: "“School” was updated." })
       .waitFor({ timeout: 10_000 });
-    await page.getByRole("button", { name: /School trip/ }).first().waitFor();
+    await page
+      .getByRole("button", { name: /School trip/ })
+      .first()
+      .waitFor();
     expect(page.url()).toBe(`${backend.origin}/__host`);
     expect(posted.map(({ method, args }) => [method, args])).toContainEqual([
       "navigate",
