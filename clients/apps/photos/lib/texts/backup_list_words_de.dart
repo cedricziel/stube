@@ -1,4 +1,5 @@
 import '../byte_size.dart';
+import '../counts.dart';
 import 'backup_list_words.dart';
 
 /// German, with "du" or, when [formal], with "Sie". The phone's backup is "Sicherung", a copy
@@ -15,22 +16,22 @@ class GermanBackupListWords extends BackupListWords {
   // Android calls the device's kind "phone" or "tablet"; in German it is a "Gerät".
   String _noun(String device) => device.startsWith('i') ? device : 'Gerät';
 
-  String _items(int n) => n == 1 ? '1 Objekt' : '$n Objekte';
+  String _items(int n) => n == 1 ? '1 Objekt' : '${n.german} Objekte';
 
   String _gone(int n) =>
       '${_items(n)} ${n == 1 ? 'ist' : 'sind'} nicht mehr bei Stube';
 
   @override
   String more(int n) =>
-      'und ${n == 1 ? '1 weiteres Objekt' : '$n weitere Objekte'}';
+      'und ${n == 1 ? '1 weiteres Objekt' : '${n.german} weitere Objekte'}';
 
   @override
-  String couldNot(int n) => 'Nicht gesichert · $n';
+  String couldNot(int n) => 'Nicht gesichert · ${n.german}';
 
   @override
   String withoutEditTitle(int n) => n == 1
       ? '1 Objekt ist ohne ${_say('deine', 'Ihre')} Bearbeitung gesichert'
-      : '$n Objekte sind ohne ${_say('deine', 'Ihre')} Bearbeitungen gesichert';
+      : '${n.german} Objekte sind ohne ${_say('deine', 'Ihre')} Bearbeitungen gesichert';
 
   @override
   String withoutEditNote(int n, String device) =>
@@ -39,7 +40,7 @@ class GermanBackupListWords extends BackupListWords {
       'dabei.';
 
   @override
-  String tooLargeTitle(int n) => 'Zu groß für Stube · $n';
+  String tooLargeTitle(int n) => 'Zu groß für Stube · ${n.german}';
 
   @override
   String tooLargeNote(int n, String device) =>
@@ -48,10 +49,10 @@ class GermanBackupListWords extends BackupListWords {
       'nicht von diesem ${_noun(device)}.';
 
   @override
-  String notConfirmed(int n) => 'Noch nicht bestätigt · $n';
+  String notConfirmed(int n) => 'Noch nicht bestätigt · ${n.german}';
 
   @override
-  String waitingTitle(int n) => 'Ausstehend · $n';
+  String waitingTitle(int n) => 'Ausstehend · ${n.german}';
 
   @override
   String resent(int n, {required bool off}) =>
@@ -124,7 +125,7 @@ class GermanBackupListWords extends BackupListWords {
             'gesichert. ${_say('Behalte', 'Behalten Sie')} es überall dort, wo '
             'noch das richtige zu sehen ist. Stube prüft es bei späteren '
             'Sicherungen noch einmal.'
-      : 'Dieses ${_noun(device)} gibt für $n Objekte aus geteilten Alben '
+      : 'Dieses ${_noun(device)} gibt für ${n.german} Objekte aus geteilten Alben '
             'andere Fotos oder Videos heraus. Sie sind deshalb nicht '
             'gesichert. ${_say('Behalte', 'Behalten Sie')} sie überall dort, '
             'wo noch die richtigen zu sehen sind. Stube prüft sie bei späteren '
@@ -140,7 +141,7 @@ class GermanBackupListWords extends BackupListWords {
   String loadingFromCloud(int percent) => 'Wird aus iCloud geladen: $percent %';
 
   @override
-  String get leaveOut => 'Weglassen';
+  String get leaveOut => 'Auslassen';
 
   @override
   String get backUpOriginal => 'Original sichern';
@@ -149,20 +150,20 @@ class GermanBackupListWords extends BackupListWords {
   String get takeBack => 'Wieder mitsichern';
 
   @override
-  String leftOutTitle(int n) => 'Weggelassen · $n';
+  String leftOutTitle(int n) => 'Ausgelassen · ${n.german}';
 
   @override
   String leftOutNote(int n, String device) =>
-      '${_say('Du hast', 'Sie haben')} ${n == 1 ? 'es' : 'sie'} weggelassen. '
+      '${_say('Du hast', 'Sie haben')} ${n == 1 ? 'es' : 'sie'} ausgelassen. '
       '${n == 1 ? 'Es ist' : 'Sie sind'} nicht gesichert, also '
       '${_say('behalte', 'behalten Sie')} ${n == 1 ? 'es' : 'sie'} auf diesem '
       '${_noun(device)}.';
 
   @override
-  String failedCount(int n) => '$n fehlgeschlagen';
+  String failedCount(int n) => '${n.german} fehlgeschlagen';
 
   @override
-  String left(int n) => 'noch $n';
+  String left(int n) => 'noch ${n.german}';
 
   @override
   String progress(String? rest) => rest == null

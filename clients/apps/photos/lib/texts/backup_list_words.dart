@@ -1,4 +1,5 @@
 import '../byte_size.dart';
+import '../counts.dart';
 
 /// The words of the Backup screen below its top card, in one language: the lists of items,
 /// the check after a restore, the progress and the large view.
@@ -124,7 +125,7 @@ class EnglishBackupListWords extends BackupListWords {
   /// Creates the words.
   const EnglishBackupListWords();
 
-  String _items(int n) => n == 1 ? '1 item' : '$n items';
+  String _items(int n) => n == 1 ? '1 item' : '${n.english} items';
 
   String _gone(int n) =>
       '${_items(n)} ${n == 1 ? 'is' : 'are'} gone from Stube';
@@ -133,12 +134,12 @@ class EnglishBackupListWords extends BackupListWords {
   String more(int n) => 'and ${_items(n)} more';
 
   @override
-  String couldNot(int n) => 'Couldn’t back up · $n';
+  String couldNot(int n) => 'Couldn’t back up · ${n.english}';
 
   @override
   String withoutEditTitle(int n) => n == 1
       ? '1 item is backed up without your edit'
-      : '$n items are backed up without your edits';
+      : '${n.english} items are backed up without your edits';
 
   @override
   String withoutEditNote(int n, String device) =>
@@ -146,7 +147,7 @@ class EnglishBackupListWords extends BackupListWords {
       'or slow motion made on this $device are not included yet.';
 
   @override
-  String tooLargeTitle(int n) => 'Too large for Stube · $n';
+  String tooLargeTitle(int n) => 'Too large for Stube · ${n.english}';
 
   @override
   String tooLargeNote(int n, String device) =>
@@ -154,10 +155,10 @@ class EnglishBackupListWords extends BackupListWords {
       '${n == 1 ? 'it' : 'them'} from this $device.';
 
   @override
-  String notConfirmed(int n) => 'Not confirmed yet · $n';
+  String notConfirmed(int n) => 'Not confirmed yet · ${n.english}';
 
   @override
-  String waitingTitle(int n) => 'Waiting · $n';
+  String waitingTitle(int n) => 'Waiting · ${n.english}';
 
   @override
   String resent(int n, {required bool off}) =>
@@ -216,7 +217,7 @@ class EnglishBackupListWords extends BackupListWords {
       ? 'This $device hands out a different photo or video for 1 item in a '
             'shared album, so it is not backed up. Keep it wherever you still '
             'see the right one. Stube checks again with later backups.'
-      : 'This $device hands out different photos or videos for $n items in '
+      : 'This $device hands out different photos or videos for ${n.english} items in '
             'shared albums, so they are not backed up. Keep them wherever you '
             'still see the right ones. Stube checks again with later backups.';
 
@@ -239,7 +240,7 @@ class EnglishBackupListWords extends BackupListWords {
   String get takeBack => 'Include again';
 
   @override
-  String leftOutTitle(int n) => 'Left out · $n';
+  String leftOutTitle(int n) => 'Left out · ${n.english}';
 
   @override
   String leftOutNote(int n, String device) =>
@@ -248,10 +249,10 @@ class EnglishBackupListWords extends BackupListWords {
       '${n == 1 ? 'it' : 'them'} on this $device.';
 
   @override
-  String failedCount(int n) => '$n failed';
+  String failedCount(int n) => '${n.english} failed';
 
   @override
-  String left(int n) => '$n left';
+  String left(int n) => '${n.english} left';
 
   @override
   String progress(String? rest) =>

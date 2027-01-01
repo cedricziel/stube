@@ -1,6 +1,7 @@
 import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import '../account_selection.dart' show SignOutRecoveryStatus;
+import '../counts.dart';
 import '../device_word.dart';
 import 'backup_words.dart';
 import 'photos_texts.dart';
@@ -218,13 +219,14 @@ class EnglishPhotosTexts extends PhotosTexts {
   String get backupProblem => 'Backup problem';
 
   @override
-  String backingUp(int count) => count > 0 ? 'Backing up $count' : 'Backing up';
+  String backingUp(int count) =>
+      count > 0 ? 'Backing up ${count.english}' : 'Backing up';
 
   @override
   String get backupNeedsYou => 'Backup needs you';
 
   @override
-  String backupFailed(int count) => '$count failed';
+  String backupFailed(int count) => '${count.english} failed';
 
   @override
   String get checkBackup => 'Check backup';
@@ -233,7 +235,7 @@ class EnglishPhotosTexts extends PhotosTexts {
   String get backupOverdue => 'Backup overdue';
 
   @override
-  String toBackUp(int count) => '$count to back up';
+  String toBackUp(int count) => '${count.english} to back up';
 
   @override
   String backedUp(String when) => 'Backed up $when';
@@ -344,7 +346,7 @@ class EnglishPhotosTexts extends PhotosTexts {
   @override
   String signOutWaiting(int count) => count == 1
       ? '1 item isn’t backed up yet. Signing out doesn’t delete it, and nothing is backed up while you’re signed out.'
-      : '$count items aren’t backed up yet. Signing out doesn’t delete them, and nothing is backed up while you’re signed out.';
+      : '${count.english} items aren’t backed up yet. Signing out doesn’t delete them, and nothing is backed up while you’re signed out.';
 
   @override
   String signOutAtLeast(int count) => 'At least ${signOutWaiting(count)}';

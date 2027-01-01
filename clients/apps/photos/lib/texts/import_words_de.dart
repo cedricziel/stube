@@ -83,8 +83,8 @@ class GermanImportWords extends ImportWords {
   String shared(String when) => 'Geteilt $when';
   @override
   String get goesOn => _say(
-    'Das geht weiter, wenn du Stube Photos verlässt.',
-    'Das geht weiter, wenn Sie Stube Photos verlassen.',
+    'Das geht auch weiter, wenn du Stube Photos verlässt.',
+    'Das geht auch weiter, wenn Sie Stube Photos verlassen.',
   );
   @override
   String get goesOnLater => _say(
@@ -175,8 +175,8 @@ class GermanImportWords extends ImportWords {
     LibraryCheckOutcome.denied =>
       'Dieses Konto darf nicht in der Mediathek nachsehen.',
     LibraryCheckOutcome.rateLimited => _say(
-      'Stube ist beschäftigt. Versuche es gleich noch einmal.',
-      'Stube ist beschäftigt. Versuchen Sie es gleich noch einmal.',
+      'Stube ist ausgelastet. Versuche es gleich noch einmal.',
+      'Stube ist ausgelastet. Versuchen Sie es gleich noch einmal.',
     ),
     LibraryCheckOutcome.couldNotCheck => 'Die Mediathek ließ sich nicht prüfen. Das heißt nicht, dass die Dateien fehlen.',
   };
@@ -325,7 +325,7 @@ class GermanImportWords extends ImportWords {
     'timed_out' =>
       'Stube hat zu lange gebraucht. Es wird bald noch einmal versucht.',
     'server_busy' || 'busy' || 'rate_limited' =>
-      'Stube ist beschäftigt. Es wird bald noch einmal versucht.',
+      'Stube ist ausgelastet. Es wird bald noch einmal versucht.',
     'resuming' => 'Das Hochladen geht dort weiter, wo es aufgehört hat.',
     'unavailable' => 'Stube war nicht zu erreichen.',
     'auth_retry' => 'Die Anmeldung wird noch einmal geprüft.',

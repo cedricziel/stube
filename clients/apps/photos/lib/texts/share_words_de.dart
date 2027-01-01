@@ -54,14 +54,12 @@ class GermanShareWords extends ShareWords {
       'Für dieses Konto können keine Alben angezeigt werden.';
   @override
   String get audienceUnknown =>
-      'Stube Photos kann nicht prüfen, wer dieses Album sehen kann. Fotos, die '
-      '${_say('du hinzufügst', 'Sie hinzufügen')}, kommen hinein, mit ihrem '
-      'Standort, für alle, die es sehen können.';
+      'Stube Photos kann nicht prüfen, wer dieses Album sehen kann. $_join';
   String get _more =>
       ' Wem es gehört, kann es später mit mehr Personen teilen.';
   String get _join =>
-      'Fotos, die ${_say('du hinzufügst', 'Sie hinzufügen')}, kommen hinein, '
-      'mit ihrem Standort, für alle, die es sehen können.';
+      'Alle, die es sehen können, sehen dann auch die Fotos, die '
+      '${_say('du hinzufügst', 'Sie hinzufügen')}, und deren Standort.';
   @override
   String audienceShared({required bool theirs}) =>
       'Dieses Album ist geteilt. $_join${theirs ? _more : ''}';

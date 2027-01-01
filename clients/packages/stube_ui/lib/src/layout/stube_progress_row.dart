@@ -65,8 +65,10 @@ class StubeProgressRow extends StatelessWidget {
                   Row(
                     children: <Widget>[
                       Expanded(child: Text(label, style: style.bodyMedium)),
-                      if (percentage != null)
+                      if (percentage != null) ...<Widget>[
+                        SizedBox(width: tokens?.space2 ?? 0),
                         Text(percentage!, style: style.bodySmall),
+                      ],
                     ],
                   ),
                   SizedBox(height: tokens?.space1 ?? 0),

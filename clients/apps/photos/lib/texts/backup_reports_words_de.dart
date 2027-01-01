@@ -1,3 +1,4 @@
+import '../counts.dart';
 import 'backup_reports_words.dart';
 
 /// German, with "du" or, when [formal], with "Sie". The phone's backup is "Sicherung".
@@ -56,9 +57,9 @@ class GermanBackupReportsWords extends BackupReportsWords {
     required int skipped,
     required int unreadShared,
   }) =>
-      '$done gesichert · $failed fehlgeschlagen · '
-      '$queued ${queued == 1 ? 'wartet' : 'warten'} · '
-      '$skipped übersprungen · $unreadShared in geteilten Alben nicht lesbar';
+      '${done.german} gesichert · ${failed.german} fehlgeschlagen · '
+      '${queued.german} ${queued == 1 ? 'wartet' : 'warten'} · '
+      '${skipped.german} übersprungen · ${unreadShared.german} in geteilten Alben nicht lesbar';
 
   @override
   String get scope =>

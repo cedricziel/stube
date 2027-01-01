@@ -1,7 +1,7 @@
 import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 
 import 'device_word.dart';
 import 'texts/backup_words.dart';
@@ -24,6 +24,13 @@ String _naming(String reason, PhotosBackupButton button) =>
           .replaceAll('Back up now', 'Try again')
           .replaceAll('Jetzt sichern', 'Noch einmal versuchen')
     : reason;
+
+/// [text] with a capital first letter, unless it starts with a name: iCloud, iPhone or a file's.
+@visibleForTesting
+String sentenceStart(String text) =>
+    text.startsWith(RegExp(r'[a-zäöü]+([\s,:]|$)'))
+    ? '${text[0].toUpperCase()}${text.substring(1)}'
+    : text;
 
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
@@ -317,7 +324,7 @@ enum PhotosBackupHold {
       automatic: automatic,
       words: words,
     ).replaceFirst(RegExp(r'^(Paused|Waiting|Angehalten|Wartet): '), '');
-    return '${said[0].toUpperCase()}${said.substring(1)}';
+    return sentenceStart(said);
   }
 
   /// The short form for a row in the "Not backed up" list, where a long [message] repeated

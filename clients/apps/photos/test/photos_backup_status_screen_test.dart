@@ -67,7 +67,7 @@ void main() {
       expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
       expect(
         find.text(
-          '412 of 1327 items are saved on Stube. 915 are only on this phone '
+          '412 of 1,327 items are saved on Stube. 915 are only on this phone '
           'for now, so keep them until backup finishes.',
         ),
         findsOneWidget,
@@ -101,7 +101,7 @@ void main() {
     );
 
     expect(
-      find.textContaining('412 von 1327 Objekten sind bei Stube gesichert.'),
+      find.textContaining('412 von 1.327 Objekten sind bei Stube gesichert.'),
       findsOneWidget,
     );
     expect(find.textContaining('Element'), findsNothing);
@@ -505,7 +505,7 @@ void main() {
     );
     for (final (language, headline) in [
       (StubeLanguage.english, 'Backed up, 1 item left out'),
-      (StubeLanguage.german, 'Gesichert, 1 Objekt weggelassen'),
+      (StubeLanguage.german, 'Gesichert, 1 Objekt ausgelassen'),
     ]) {
       await tester.pumpWidget(
         MaterialApp(
@@ -1447,7 +1447,7 @@ void main() {
       );
 
       expect(find.text('Up next'), findsOneWidget);
-      expect(find.text('1041 to go'), findsOneWidget);
+      expect(find.text('1,041 to go'), findsOneWidget);
       expect(find.text('Just saved'), findsOneWidget);
       // The one being sent and three that wait; no pictures are given here, so plain tiles.
       expect(find.bySemanticsLabel('Being backed up'), findsOneWidget);
@@ -2836,13 +2836,13 @@ void main() {
         ),
       );
 
-      expect(find.text('Waiting · 4000'), findsOneWidget);
+      expect(find.text('Waiting · 4,000'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('photos-backup-waiting-more')),
         500,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('and 3950 items more'), findsOneWidget);
+      expect(find.text('and 3,950 items more'), findsOneWidget);
     });
 
     testWidgets('items that wait for different reasons each say theirs', (

@@ -150,6 +150,13 @@ void main() {
     }
   });
 
+  test('a_busy_server_is_called_the_same_as_in_the_backup', () {
+    for (final says in allForms) {
+      expect(says.reason('server_busy'), startsWith('Stube ist ausgelastet.'));
+      expect(says.goesOn, startsWith('Das geht auch weiter, wenn'));
+    }
+  });
+
   test(
     'what_the_files_the_library_and_the_tray_say_uses_sie_when_asked_to',
     () {
