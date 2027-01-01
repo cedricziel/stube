@@ -121,6 +121,46 @@ it("the_sentence_scrolls_away_with_the_list_when_it_is_tall", async () => {
   expect(header.textContent).toContain(SENTENCE);
 });
 
+it.each([
+  ["long", 3000],
+  ["short", 100],
+])("the_sentence_is_back_when_a_%s_list_takes_the_place", async (_, height) => {
+  const { list, header } = await open(2, 3000);
+  list.scrollTop = 600;
+  await settled();
+  expect(header.textContent).not.toContain(SENTENCE);
+
+  const next = list.cloneNode(true) as HTMLElement;
+  const rows = next.firstElementChild as HTMLElement;
+  rows.style.blockSize = `${String(height)}px`;
+  list.replaceWith(next);
+  await settled();
+  expect(next.scrollTop).toBe(0);
+  expect(header.textContent).toContain(SENTENCE);
+  if (height < 1000) return;
+
+  next.scrollTop = 600;
+  const at = rows.getBoundingClientRect().top;
+  await settled();
+  expect(header.textContent).not.toContain(SENTENCE);
+  expect(Math.abs(rows.getBoundingClientRect().top - at)).toBeLessThanOrEqual(
+    1,
+  );
+  next.scrollTop = 0;
+  await settled();
+  expect(header.textContent).toContain(SENTENCE);
+});
+
+it("the_sentence_is_back_when_the_list_gets_too_short_to_scroll", async () => {
+  const { list, header } = await open(2, 3000);
+  list.scrollTop = 600;
+  await settled();
+  expect(header.textContent).not.toContain(SENTENCE);
+  (list.firstElementChild as HTMLElement).style.blockSize = "100px";
+  await settled();
+  expect(header.textContent).toContain(SENTENCE);
+});
+
 it("the_end_of_a_short_list_can_be_reached", async () => {
   const { list, header } = await open(2, 400);
   // For every length between one that fits and one well past the sentence.

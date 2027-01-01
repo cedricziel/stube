@@ -62,6 +62,19 @@
     list.scrollTop = top - (before - header.offsetHeight);
   }
 
+  // Another list in its place, which may be too short to scroll, starts at its top.
+  $effect(() => {
+    const list = readPast;
+    if (!list) return;
+    const seen = new ResizeObserver(() => {
+      if (!list.isConnected) readPast = undefined;
+    });
+    seen.observe(list);
+    return () => {
+      seen.disconnect();
+    };
+  });
+
   const toasts = new Toasts();
   const progress = new Progress();
   const stopProgress = progress.subscribe(() => (tasks = progress.tasks));
