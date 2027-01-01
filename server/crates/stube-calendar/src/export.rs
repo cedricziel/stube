@@ -9,6 +9,7 @@ use stube_sdk::{
     collections::added::Row,
     db::sqlx,
     exports::{ExportFormat, ExportSink, ExportTarget, Exporter},
+    time::{OffsetDateTime, format_description::well_known::Rfc3339},
 };
 use uuid::Uuid;
 
@@ -52,7 +53,30 @@ async fn write_added(
             .fetch_one(tx.conn())
             .await
             .map_err(database_error)?;
-    let about = json!({"name": row.name, "colour": colour}).to_string();
+    let refreshed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
+        "SELECT refreshed_at FROM subscriptions WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(tx.household().uuid())
+    .bind(row.id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(database_error)?;
+    let about = match refreshed_at {
+        Some(refreshed_at) => {
+            let refreshed_at = refreshed_at
+                .map(|time| time.format(&Rfc3339))
+                .transpose()
+                .map_err(|error| Problem::internal(&error))?;
+            json!({
+                "name": row.name,
+                "colour": colour,
+                "subscribed": true,
+                "refreshed_at": refreshed_at,
+            })
+        }
+        None => json!({"name": row.name, "colour": colour}),
+    }
+    .to_string();
     let path = format!("{folder}/calendar.json");
     out.file(&path).await?.write_all(about.as_bytes())?;
     write_events(tx, &folder, Some(row.id), out).await

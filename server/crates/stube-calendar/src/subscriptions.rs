@@ -138,6 +138,72 @@ pub(crate) fn open_server(
     String::from_utf8(plain).map_err(|_| SealError::Invalid)
 }
 
+/// Deletes the stored address, the server that answered and the problem, and ends a read
+/// under way. The events stay; the calendar is stopped until an address is entered again.
+///
+/// # Errors
+/// Propagates database failures.
+pub(crate) async fn forget_address(
+    tx: &mut stube_sdk::HouseholdTx,
+    calendar: Uuid,
+) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query(
+        "UPDATE subscriptions
+         SET address=NULL,attempt=NULL,answered_by=NULL,problem=NULL,skipped=0,withheld=0
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(household)
+    .bind(calendar)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
+/// Ends a read under way, after the calendar row is already locked.
+///
+/// # Errors
+/// Propagates database failures.
+pub(crate) async fn end_read(
+    tx: &mut stube_sdk::HouseholdTx,
+    calendar: Uuid,
+) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query(
+        "UPDATE subscriptions SET attempt=NULL
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(household)
+    .bind(calendar)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
+/// Clears the read under way and marks the address asked again for a restore. Returns
+/// whether the calendar is a subscription.
+///
+/// # Errors
+/// Propagates database failures.
+pub(crate) async fn restore_read(
+    tx: &mut stube_sdk::HouseholdTx,
+    calendar: Uuid,
+) -> Result<bool, Problem> {
+    let household = tx.household().uuid();
+    let done = sqlx::query(
+        "UPDATE subscriptions SET attempt=NULL,asked_at=now()
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(household)
+    .bind(calendar)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(done.rows_affected() > 0)
+}
+
 fn host_of(address: &str) -> Option<String> {
     let url = Url::parse(address).ok()?;
     url.host_str().map(str::to_owned)
@@ -290,6 +356,7 @@ impl SubscriptionInfo {
 struct Stored {
     address: Option<Vec<u8>>,
     answered_by: Option<Vec<u8>>,
+    account_id: Option<Uuid>,
     asked_at: OffsetDateTime,
     refreshed_at: Option<OffsetDateTime>,
     problem: Option<String>,
@@ -308,9 +375,11 @@ pub(crate) async fn info(
     }
     let household = store.tx.household().uuid();
     let row: Option<Stored> = sqlx::query_as(
-        "SELECT address,answered_by,asked_at,refreshed_at,problem,
-                skipped::bigint AS skipped,withheld::bigint AS withheld
-         FROM subscriptions WHERE household_id=$1 AND calendar_id=$2",
+        "SELECT s.address,s.answered_by,c.account_id,s.asked_at,s.refreshed_at,s.problem,
+                s.skipped::bigint AS skipped,s.withheld::bigint AS withheld
+         FROM subscriptions s
+         JOIN calendars c ON c.household_id=s.household_id AND c.id=s.calendar_id
+         WHERE s.household_id=$1 AND s.calendar_id=$2",
     )
     .bind(household)
     .bind(place.id())
@@ -321,12 +390,29 @@ pub(crate) async fn info(
         return Ok(None);
     };
     let owner = store.owns(place);
-    let mut problem = row.problem.as_deref().and_then(SubscriptionProblem::parse);
+    let owner_may_read = match row
+        .account_id
+        .and_then(|id| stube_sdk::AccountId::from_uuid(id).ok())
+    {
+        Some(account) => {
+            let held = ctx
+                .authz()?
+                .check_batch_as(&mut store.tx, account, "view", &[place.object()])
+                .await?;
+            held == [true]
+        }
+        None => false,
+    };
     let address_open = row
         .address
         .as_deref()
         .map(|sealed| open_address(ctx, household, place.id(), sealed));
-    if address_open.as_ref().is_some_and(Result::is_err) {
+    let mut problem = if owner_may_read {
+        row.problem.as_deref().and_then(SubscriptionProblem::parse)
+    } else {
+        None
+    };
+    if owner_may_read && address_open.as_ref().is_some_and(Result::is_err) {
         problem = Some(SubscriptionProblem::Sealed);
     }
     // A read that keeps failing inside Stube stores no problem. Derive it while reading,
@@ -334,7 +420,8 @@ pub(crate) async fn info(
     let latest = row
         .refreshed_at
         .map_or(row.asked_at, |refreshed| refreshed.max(row.asked_at));
-    if row.address.is_some()
+    if owner_may_read
+        && row.address.is_some()
         && problem.is_none()
         && latest < OffsetDateTime::now_utc() - stube_sdk::time::Duration::hours(3)
     {
@@ -356,7 +443,7 @@ pub(crate) async fn info(
     } else {
         None
     };
-    let state = if row.address.is_none() {
+    let state = if row.address.is_none() || !owner_may_read {
         SubscriptionState::Stopped
     } else if problem.is_some() {
         SubscriptionState::Failing

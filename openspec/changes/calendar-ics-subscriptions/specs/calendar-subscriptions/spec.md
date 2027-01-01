@@ -499,9 +499,10 @@ on REST, MCP, web, Hub, CalDAV and in an export.
 ### Requirement: Follow a change of access
 
 Sharing, ending a share and hiding SHALL work as for every added calendar. A feed SHALL be
-read only while its owner is a member who can see the calendar. When the owner is gone for
-good or another person takes the calendar over, the address SHALL be deleted and the events
-SHALL stay.
+read only while its owner is a member who can see the calendar. When the calendar loses its
+owner, its subscription SHALL lose the address, the server that answered, the problem, the
+attempt and both counts at once, also while Calendar is switched off; the events SHALL stay.
+The same reset SHALL apply when another person takes the calendar over.
 
 #### Scenario: Share and stop sharing
 
@@ -523,6 +524,11 @@ SHALL stay.
 
 - **WHEN** the owner's account is deleted and another person takes the calendar over
 - **THEN** the old address is gone, that person learns neither it nor a server, and the calendar stays `stopped` until they enter an address
+
+#### Scenario: The owner's account is deleted while Calendar is off
+
+- **WHEN** the owner's account is deleted while the calendar is shared with somebody and Calendar is switched off
+- **THEN** the address, the server that answered, the problem, the attempt and both counts are gone at once, the events stay, and no hourly job runs
 
 #### Scenario: Calendar app switched off
 

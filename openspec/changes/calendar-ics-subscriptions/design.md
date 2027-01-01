@@ -194,7 +194,9 @@ state is `failing` for everyone and the owner sees `delayed`, meaning "Stube cou
 calendar for some time. It tries again every hour." A stored problem comes first, and a good
 read ends it. It is derived while reading, never stored, so a full disk that turns a read into
 a dead job cannot hide behind `current` or `waiting`. The same holds for a first read that never
-ended and while the owner is a guest.
+ended. While the owner may not read, because they are a guest, have left or have no owner, the
+state is `stopped` and the owner sees no stored reason and no `delayed`, even when either would
+otherwise apply; becoming a member again brings the usual state back.
 
 **Read-only.** `Place` gets `subscribed`. `edits()` and `editable()` are then false for
 everyone, and every write asks one of them. A caller who may write and not read finds no
@@ -309,13 +311,15 @@ An owner who becomes a guest changes no row of Calendar. Step 3 asks for their a
 they are a member again by then, the address and the events are still theirs, and the result is
 right. The lock order of `several-calendars` decision 5 holds: the job never takes the household lock.
 
-The hourly job also deletes the address of a calendar without an owner, and taking one over
-deletes it at once. A failed read is not repeated before the next hour. Only a failure of our
+When a calendar loses its owner, the same statement that clears `account_id` fires a trigger on
+`calendars` that deletes the address, the server that answered, the problem, the attempt and both
+counts of its subscription, also while Calendar is switched off. Taking a calendar over calls the
+same reset again. A failed read is not repeated before the next hour. Only a failure of our
 own database is. If that failure repeats until the job is dead, nothing is written: the reason
 `delayed` is derived when the list is read from `greatest(refreshed_at, asked_at)` older than
-three hours, for a first read that never ended too, and also while the owner is a guest. The
-owner sees "Stube could not read this calendar for some time. It tries again every hour."; the
-next good read ends it.
+three hours, for a first read that never ended too. While the owner may not read, the state is
+`stopped` and neither a stored reason nor `delayed` is shown. The owner sees "Stube could not
+read this calendar for some time. It tries again every hour."; the next good read ends it.
 
 **Ten requests in an hour.** Subscribing, a new address, a restore and **Refresh now** each make
 the server send a request to a place that a person chose. One rule covers the four, in one
@@ -333,7 +337,9 @@ A refused or failed request rolls back and counts nothing. A repeated one gets t
 before this rule is asked. The 429 itself is not kept, so the same key works later. **Refresh
 now** within a minute of the last attempt, or while an immediate read is waiting, asks for no
 read, so it answers as usual and counts nothing. The hourly job never counts and is never
-stopped by the limit. It also deletes old rows of people who did not come back.
+stopped by the limit. It also deletes old rows of people who did not come back. After a night
+without power, or when a guest becomes a member again, a calendar can show `failing` for up to
+two hours until its next read; that is true and accepted.
 
 The rows belong to the person and not to a calendar, so deleting and subscribing again resets
 nothing. The limit holds for a person in one household, because each transaction acts in one.

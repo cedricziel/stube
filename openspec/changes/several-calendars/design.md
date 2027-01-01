@@ -294,6 +294,9 @@ because someone who only sees a calendar cannot know whether anybody can change 
 tool asks each time. Without this
 such a calendar could never be renamed, shared or deleted. Household owners get no right
 of their own here, because it would show them the names of calendars they cannot see.
+Taking over a subscribed calendar deletes its feed address and the name of the server that
+answered last, and ends any read under way; the events stay and the calendar is stopped
+until its new owner enters an address.
 
 When 30 days have passed, the job takes the owner relation that the core keeps for a
 return away before it clears `account_id`, so a later return never makes two owners. If

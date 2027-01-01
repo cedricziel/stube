@@ -231,6 +231,13 @@ async fn read(
     scope: &TxScope,
     calendar: Uuid,
 ) -> Result<(), Problem> {
+    if !ctx
+        .household_modules()
+        .is_enabled(scope.household(), "calendar")
+        .await?
+    {
+        return Ok(());
+    }
     let mut tx = ctx.begin(scope).await?;
     let Some(start) = begin_read(ctx, &mut tx, calendar).await? else {
         tx.commit().await?;
@@ -502,8 +509,12 @@ async fn finish(
     attempt: Uuid,
     outcome: Outcome,
 ) -> Result<(), Problem> {
+    let module_on = ctx
+        .household_modules()
+        .is_enabled(scope.household(), "calendar")
+        .await?;
     let mut tx = ctx.begin(scope).await?;
-    if !still_current(ctx, &mut tx, calendar, attempt).await? {
+    if !still_current(ctx, &mut tx, calendar, attempt, module_on).await? {
         return Ok(());
     }
     let place = Place::new(calendar, CalendarKind::Added, false);
@@ -573,7 +584,11 @@ async fn still_current(
     tx: &mut HouseholdTx,
     calendar: Uuid,
     attempt: Uuid,
+    module_on: bool,
 ) -> Result<bool, Problem> {
+    if !module_on {
+        return Ok(false);
+    }
     let household = tx.household().uuid();
     let row: Option<CurrentRow> = sqlx::query_as(
         "SELECT s.attempt,s.address,c.account_id,c.deleted_at,c.left_at

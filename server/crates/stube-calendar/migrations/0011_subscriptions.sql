@@ -34,3 +34,17 @@ CREATE TABLE subscription_requests (
 CREATE INDEX subscription_requests_recent
     ON subscription_requests (household_id, private_id, asked_at);
 SELECT core.enable_tenant_isolation('subscription_requests');
+
+-- When a calendar loses its owner, its subscription forgets the old feed at once, also while
+-- Calendar is switched off. Taking a calendar over calls the same reset again.
+CREATE FUNCTION forget_ownerless_subscription() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE m_calendar.subscriptions
+    SET address=NULL,attempt=NULL,answered_by=NULL,problem=NULL,skipped=0,withheld=0
+    WHERE household_id=NEW.household_id AND calendar_id=NEW.id;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER calendars_forget_ownerless_subscription
+AFTER UPDATE OF account_id ON calendars
+FOR EACH ROW WHEN (OLD.account_id IS NOT NULL AND NEW.account_id IS NULL)
+EXECUTE FUNCTION forget_ownerless_subscription();

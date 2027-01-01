@@ -217,6 +217,11 @@ the account.
 - **WHEN** A is made a guest
 - **THEN** A reads Private and none of the added calendars, the others keep what they could see, nothing is deleted, and all is as before when A is a member again
 
+#### Scenario: A subscribed calendar
+
+- **WHEN** the owner is gone for good and another person takes over a calendar that follows a feed
+- **THEN** the old feed address is gone, the new owner sees neither it nor a server, the events stay, and the calendar is stopped until they enter an address
+
 #### Scenario: Before someone goes
 
 - **WHEN** the dialog for leaving a household, removing a member or deleting an account opens
