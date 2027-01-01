@@ -12,8 +12,10 @@ pub mod config;
 mod egress;
 mod resolver;
 
-#[cfg(test)]
-mod test_server;
+#[cfg(any(test, feature = "testing"))]
+pub mod test_server;
+#[cfg(feature = "testing")]
+pub mod testing;
 
 pub use address::{AddressPolicy, PolicyError, is_global, own_networks};
 pub use config::{HttpOutboundConfig, SECRET_KEYS, SECTION};

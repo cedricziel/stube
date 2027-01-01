@@ -15,7 +15,7 @@ pub enum PolicyError {
 #[derive(Debug, Clone)]
 enum InterfaceSource {
     System,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     Fixed(std::sync::Arc<[IpAddr]>),
 }
 
@@ -28,7 +28,7 @@ enum InterfaceSource {
 pub struct AddressPolicy {
     deny: Vec<IpNet>,
     interfaces: InterfaceSource,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) allow_loopback: bool,
 }
 
@@ -40,12 +40,12 @@ impl AddressPolicy {
         Self {
             deny,
             interfaces: InterfaceSource::System,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             allow_loopback: false,
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn for_test(deny: Vec<IpNet>, interfaces: &[IpAddr], allow_loopback: bool) -> Self {
         Self {
             deny,
@@ -65,7 +65,7 @@ impl AddressPolicy {
         if self.deny.iter().any(|net| net.contains(&ip)) {
             return Ok(false);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         if self.allow_loopback && ip.is_loopback() {
             return Ok(true);
         }
@@ -78,7 +78,7 @@ impl AddressPolicy {
                 .into_iter()
                 .map(|interface| interface.ip())
                 .collect(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             InterfaceSource::Fixed(addresses) => addresses.iter().copied().collect(),
         };
         Ok(!own_networks(local.into_iter()).any(|net| net.contains(&ip)))

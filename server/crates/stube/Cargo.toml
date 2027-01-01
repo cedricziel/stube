@@ -105,6 +105,7 @@ http-body-util = { workspace = true }
 opentelemetry-proto = { workspace = true, default-features = false, features = ["gen-tonic", "trace"] }
 opentelemetry_sdk = { workspace = true, default-features = false, features = ["trace", "testing"] }
 stube-db = { workspace = true, features = ["testing"] }
+stube-egress = { workspace = true, features = ["testing"] }
 stube-identity = { workspace = true, features = ["testing"] }
 stube-image-size.workspace = true
 stube-ml-proto = { workspace = true, features = ["testing"] }
