@@ -60,7 +60,9 @@ async fn transfer(books: &mut Books, from: &Target, to: &str) -> Result<Value, P
     let card = Card::parse(&source).ok_or_else(missing)?;
     let href = format!("{}.vcf", Uuid::now_v7());
     let revision = books.create(place, &href, &card).await?;
-    books.delete(from.place, &from.href, from.revision).await?;
+    books
+        .delete_moved(from.place, &from.href, from.revision)
+        .await?;
     Ok(json!(ContactMoved {
         href,
         revision: revision.to_string(),

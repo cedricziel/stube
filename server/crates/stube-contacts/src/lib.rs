@@ -10,6 +10,7 @@ mod dav;
 mod details;
 mod export;
 mod import;
+mod kept;
 mod manage;
 mod photo;
 mod save;
@@ -88,6 +89,7 @@ impl Module for Contacts {
         COLLECTIONS.contribute(contributions, self.0.clone());
         contributions.add(ADDED.authz_type());
         ADDED.contribute(contributions, self.0.clone());
+        kept::contribute(contributions, self.0.clone());
         api::contribute(contributions)?;
         contributions.add::<Box<dyn stube_sdk::DateSource>>(Box::new(birthdays::Birthdays));
         search::contribute(contributions, self.0.clone());
@@ -147,6 +149,11 @@ impl Module for Contacts {
                 version: 7,
                 name: "birthdays",
                 sql: include_str!("../migrations/0007_birthdays.sql"),
+            },
+            Migration {
+                version: 8,
+                name: "kept contacts",
+                sql: include_str!("../migrations/0008_kept_cards.sql"),
             },
         ]
     }
