@@ -95,6 +95,8 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 
 `@stube/ui` (client-architecture design D20) holds the shared Svelte components. Each one follows its WAI-ARIA Authoring Practices pattern and takes its looks only from tokens. Use them before writing your own; a test checks that this table matches the package's exports. For choosing between them, extending one with a variant, or the table/stats contracts, load the `ui-components` skill.
 
+Svelte deprecates `{@const}`, `class:` and `use:`, and ESLint rejects them. Write `{const x = $derived(y)}`, `class={["a", { b: condition }]}` and `{@attach fn(options)}`.
+
 | Component     | Use it for                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`, `danger-outline`; `loading` sets `aria-busy` and blocks clicks.         |

@@ -59,5 +59,25 @@ export default defineConfig(
     files: ["**/*.svelte", "**/*.svelte.ts"],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
   },
+  {
+    // Syntax that Svelte 5.63 deprecates.
+    files: ["**/*.svelte"],
+    rules: {
+      "svelte/no-at-const-tags": "error",
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: 'SvelteDirective[kind="Class"]',
+          message:
+            '`class:` is deprecated: use `class={["a", { b: condition }]}`.',
+        },
+        {
+          selector: 'SvelteDirective[kind="Action"]',
+          message:
+            "`use:` is deprecated: use an attachment, `{@attach fn(options)}`.",
+        },
+      ],
+    },
+  },
   ...stube.configs.styles,
 );
