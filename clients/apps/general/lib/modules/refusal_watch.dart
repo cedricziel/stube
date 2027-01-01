@@ -27,6 +27,7 @@ final class RefusalWatch extends http.BaseClient {
     final response = await inner().send(request);
     final path = request.url.path;
     final part = switch (request.url.pathSegments) {
+      // api-path: matched against outgoing requests, not a request this code makes
       _ when path == '/api/v1/ui/manifest' || path == '/bff/handoff' => path,
       ['api', final app, ...] => app,
       _ => null,
