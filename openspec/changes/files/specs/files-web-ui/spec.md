@@ -29,6 +29,11 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 - **WHEN** a user opens "Shared with me"
 - **THEN** the view lists files and folders shared with the user, with the sharer's name, and opening one shows its contents
 
+#### Scenario: The whole space of somebody else
+
+- **WHEN** Robin shares their whole space and the recipient opens it, a folder in it, a search result from it or "Shared with me"
+- **THEN** the space is called `Robin's files`, and a path starts with `Robin`; when the recipient may not see that name, both say `Shared files`
+
 #### Scenario: Place list fails to load
 
 - **WHEN** the Files window opens a place whose list module or data fails to load

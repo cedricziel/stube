@@ -19,8 +19,8 @@ import {
 const GRACE = "stube:core:account:0190aa00-0000-7000-8000-000000000009";
 const TRIPS = node(folderId(40), "Trips");
 const SHARED = "GET /api/v1/shares?subject=me&limit=200";
+const RESOLVE = "POST /api/v1/objects/resolve";
 const TITLES: Record<string, ObjectRef> = {
-  [TRIPS.id]: { id: TRIPS.id, type: "files/folder", title: "Trips" },
   [GRACE]: { id: GRACE, type: "core/account", title: "Grace" },
 };
 
@@ -106,6 +106,10 @@ describe("Files places", () => {
         ],
         next_cursor: null,
       },
+      [RESOLVE]: {
+        items: [objectDto(TRIPS.id, "files/folder", "Trips")],
+        not_found: [],
+      },
     });
     const row = await waitFor(() => rowWith(el, "Trips"));
     expect(row.textContent).toContain("Shared by Grace");
@@ -118,6 +122,33 @@ describe("Files places", () => {
     expect(ctx.calls.navigate).toEqual([
       { path: `/folder/${TRIPS.id}`, replace: false },
     ]);
+  });
+
+  it("shared_with_me_names_the_whole_space_of_somebody", async () => {
+    const found: object[] = [];
+    const item = (n: number, space: object) => {
+      const object = objectDto(folderId(70 + n), "files/folder", "not read");
+      found.push({ ...object, shared_space: { folders: [], ...space } });
+      return shareItem({
+        id: `stube:core:share:0190aa00-0000-7000-8000-00000000007${String(n)}`,
+        object,
+        subject: "stube:core:account:00000000-0000-7000-8000-000000000001",
+        role: "viewer",
+        created_by: null,
+      });
+    };
+    const { el } = open("/shared", {
+      [SHARED]: {
+        items: [
+          item(1, { owner_name: "Robin", itself: true }),
+          item(2, { itself: true }),
+        ],
+        next_cursor: null,
+      },
+      [RESOLVE]: { items: found, not_found: [] },
+    });
+    await waitFor(() => rowWith(el, "Robin's files"));
+    rowWith(el, "Shared files");
   });
 
   it("trash_lists_original_path", async () => {

@@ -457,6 +457,19 @@ describe("locationOf", () => {
     expect(locationOf([], SPACE_LIST, files.places)).toBe("Shared with me");
   });
 
+  it("names_whose_whole_space_it_is", () => {
+    const theirs = (owner?: string) => ({
+      ...node(folderId(5), "Home"),
+      shared_space: { owner },
+    });
+    expect(locationOf([theirs("Robin"), DOCS], SPACE_LIST, files.places)).toBe(
+      "Shared with me / Robin / Docs",
+    );
+    expect(locationOf([theirs()], SPACE_LIST, files.places)).toBe(
+      "Shared with me / Shared files",
+    );
+  });
+
   it("uses_only_the_names_it_is_given", () => {
     const names = locationOf([DOCS], SPACE_LIST, files.places);
     expect(names).not.toContain("Home");

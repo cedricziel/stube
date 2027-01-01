@@ -16,6 +16,7 @@ import {
   listSharedWithMe,
   trashPage,
 } from "./api.ts";
+import { resolveObjects } from "./shared-space.ts";
 import { type Formats, iconOf } from "./format.ts";
 import type { More } from "./listing.ts";
 import { Pages, type Rows } from "./pages.ts";
@@ -114,18 +115,18 @@ export interface PlaceView {
 /** The object resolver takes at most this many ids per call. */
 const RESOLVE_BATCH = 100;
 
-/** Global ids resolved through the shell's object resolvers; unresolvable ids are missing. */
-async function resolve(
-  ctx: ModuleContext,
+/** What `read` says about global ids, asked in batches; unresolvable ids are missing. */
+async function resolve<T extends { readonly id: string }>(
+  read: (ids: readonly string[]) => Promise<readonly T[]>,
   ids: readonly string[],
-): Promise<Map<string, ObjectRef>> {
+): Promise<Map<string, T>> {
   const unique = [...new Set(ids)];
   const batches = Array.from(
     { length: Math.ceil(unique.length / RESOLVE_BATCH) },
     (_, i) => unique.slice(i * RESOLVE_BATCH, (i + 1) * RESOLVE_BATCH),
   );
-  const refs = await Promise.all(batches.map((batch) => ctx.objects.resolve(batch)));
-  return new Map(refs.flat().map((ref) => [ref.id, ref]));
+  const answers = await Promise.all(batches.map(read));
+  return new Map(answers.flat().map((ref) => [ref.id, ref]));
 }
 
 const ACCOUNT_PREFIX = "stube:core:account:";
@@ -135,6 +136,7 @@ type Listing = Pick<PlaceView, "entries" | "more" | "onmore" | "empty">;
 async function shared(
   ctx: ModuleContext,
   t: FilesTexts["shared"],
+  filesOf: FilesTexts["places"]["filesOf"],
   signal: AbortSignal,
 ): Promise<Listing> {
   // One entry per object, with the strongest role; other modules' objects, such as albums, are
@@ -155,13 +157,14 @@ async function shared(
         ? share.created_by
         : ACCOUNT_PREFIX + share.created_by;
   const [refs, sharers] = await Promise.all([
+    // Asked here and not through the host, which hands on only the English title.
     resolve(
-      ctx,
+      (ids) => resolveObjects(ctx.api, ids, signal),
       shares.map((share) => share.object.id),
     ),
     // Names are a nicety; the list stands without them.
     resolve(
-      ctx,
+      (ids) => ctx.objects.resolve(ids),
       shares.flatMap((share) => sharerOf(share) ?? []),
     ).catch((error: unknown) => {
       console.error(error);
@@ -173,14 +176,15 @@ async function shared(
     entries: shares.flatMap((share) => {
       const ref = refs.get(share.object.id);
       if (!ref) return [];
+      const { id, type, title, mime, deep_link, shared_space: space } = ref;
       const sharer = sharers.get(sharerOf(share) ?? "")?.title;
       return {
         id: share.id,
-        name: ref.title ?? t.untitled,
-        icon: ref.type === "files/folder" ? "folder" : "file",
+        name: space?.itself ? filesOf(space.owner_name) : title || t.untitled,
+        icon: type === "files/folder" ? "folder" : "file",
         detail: sharer ? t.by(sharer) : t.withYou,
         meta: share.role === "editor" ? t.edit : t.view,
-        opens: ref,
+        opens: { id, type, title, deep_link, ...(mime && { mime }) },
       };
     }),
     empty: {
@@ -249,7 +253,7 @@ export async function loadPlace(
   });
   return view(
     target.key === "shared"
-      ? await shared(ctx, t.shared, signal)
+      ? await shared(ctx, t.shared, t.places.filesOf, signal)
       : target.key !== "trash"
         ? MANAGED
         : await trash(ctx, target.space, formats, t.trash, signal, (listing) => {

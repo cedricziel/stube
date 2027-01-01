@@ -10,6 +10,7 @@ export const files: FilesTexts = {
   places: {
     title: "Orte",
     home: "Eigene Dateien",
+    filesOf: (owner) => (owner ? `Dateien von ${owner}` : "Geteilte Dateien"),
     shared: "Mit mir geteilt",
     paperwork: "Unterlagen",
     trash: "Papierkorb",

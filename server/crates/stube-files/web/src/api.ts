@@ -23,6 +23,8 @@ export type FileNode = Readonly<
     Partial<Pick<Node, "parent" | "available">> & {
       kind: "file" | "folder";
       origin: "managed" | "external";
+      /** Set on the whole space of somebody else (`withOwner`), with their name when it is known. */
+      shared_space?: { readonly owner: string | undefined };
     }
 >;
 

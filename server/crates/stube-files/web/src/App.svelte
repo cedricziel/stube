@@ -57,6 +57,7 @@
     sortItems,
     sortNodes,
   } from "./format.ts";
+  import { withOwner } from "./shared-space.ts";
   import { filesTexts } from "./texts/files.ts";
   import { windowTexts } from "./texts/context.ts";
   import { frameTexts } from "./texts/frame.ts";
@@ -334,12 +335,19 @@
     read: Promise<void>,
     signal: AbortSignal,
   ): Promise<FolderView> {
-    const [self, ancestors] = await Promise.all([
-      getNode(ctx.api, id, signal),
-      getPath(ctx.api, id, signal),
-      read,
-    ]);
-    return { kind: "folder", folder: self, ancestors, ...pages.listed };
+    // Named beside the rows: a new order asked meanwhile must not find them waiting.
+    const named = async (): Promise<FileNode[]> => {
+      const [self, ancestors] = await Promise.all([
+        getNode(ctx.api, id, signal),
+        getPath(ctx.api, id, signal),
+      ]);
+      const path = [...ancestors, self];
+      const top = await withOwner(ctx.api, path.slice(0, 1), spaces);
+      return [...top, ...path.slice(1)];
+    };
+    const [path] = await Promise.all([named(), read]);
+    const folder = path.pop() as FileNode;
+    return { kind: "folder", folder, ancestors: path, ...pages.listed };
   }
 
   // Another order starts again from the first page, unless the rows here are all there are.
@@ -366,6 +374,7 @@
   function labelOf(node: FileNode): string {
     // The server calls the root of a person's own space "Home"; the space itself has no name.
     const space = spaces.find((s) => s.root === node.id);
+    if (node.shared_space) return t.places.filesOf(node.shared_space.owner);
     return space ? (space.name ?? t.places.home) : node.name || t.places.home;
   }
 
@@ -551,12 +560,21 @@
       return;
     }
     const leave = new AbortController();
-    getNode(ctx.api, id, AbortSignal.any([ctx.signal, leave.signal])).then(
-      (node) => {
-        originName = labelOf(node);
-      },
-      () => undefined,
-    );
+    const { signal } = leave;
+    const read = async (): Promise<void> => {
+      const node = await getNode(
+        ctx.api,
+        id,
+        AbortSignal.any([ctx.signal, signal]),
+      );
+      const [named = node] = await withOwner(
+        ctx.api,
+        [node],
+        await readSpaces(),
+      );
+      if (!signal.aborted) originName = labelOf(named);
+    };
+    read().catch(() => undefined);
     return () => {
       leave.abort();
     };

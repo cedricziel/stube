@@ -9,6 +9,7 @@ import { type FileNode, type Space, getPath } from "./api.ts";
 import { canonicalLink } from "./link.ts";
 import { type Paperwork, decimal, isEmpty, justNoted } from "./paperwork.ts";
 import { locationOf } from "./search.ts";
+import { withOwner } from "./shared-space.ts";
 import type { FilesTexts } from "./texts/files.ts";
 import type { LettersTexts } from "./texts/letters-en.ts";
 
@@ -218,7 +219,12 @@ async function foldersOf(
         if (error instanceof ProblemError && error.status === 404) return null;
         throw error;
       });
-      folders.set(folder, above ? locationOf(above, spaces, names) : "");
+      folders.set(
+        folder,
+        above
+          ? locationOf(await withOwner(api, above, spaces), spaces, names)
+          : "",
+      );
     }
   };
   await Promise.all(Array.from({ length: FOLDERS_AT_ONCE }, work));

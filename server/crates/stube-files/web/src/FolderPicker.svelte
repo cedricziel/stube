@@ -10,6 +10,7 @@
     listFolders,
     toProblem,
   } from "./api.ts";
+  import { pathLabels } from "./shared-space.ts";
   import { dialogTexts } from "./texts/dialogs.ts";
   import { frameTexts } from "./texts/frame.ts";
 
@@ -66,7 +67,9 @@
   });
 
   const destination = $derived(path?.at(-1));
-  const where = $derived(path?.map(labelOf).join(" / ") ?? t.spaces);
+  const where = $derived(
+    path ? pathLabels(path, labelOf).join(" / ") : t.spaces,
+  );
 
   $effect.pre(() => {
     listingFailed = listing.kind === "failed";
