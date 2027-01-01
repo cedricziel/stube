@@ -87,7 +87,8 @@ Requires group 7.
 
 - [ ] 9.1 Read parts of a file on the Mac. Prove with failing Swift tests: `readsOnlyThePartAskedFor` and `changedFileStartsAgain`.
 - [ ] 9.2 Search the place on macOS 26 and later. Prove with failing Swift tests: `searchMatchesTheApi` and `searchShowsNothingHidden`.
-- [ ] 9.3 Add **Open in Hub**. Prove with a failing widget test for a file that is gone.
+- [x] 9.3 Add **Open in Hub** to Finder's context menu. Prove with the failing tests `aFileOpensInHubByItsAddress` and `test_open_in_hub_is_offered_on_the_mac_only`; `a_link_for_another_household_object_is_not_found` in `scheme_link_test.dart` covers a file that is gone.
+- [ ] 9.3a Use **Open in Hub** on a real Mac, with Hub closed and open, and in German. Record it in #3437.
 
 A member finds a file in Finder and opens its versions in Hub.
 

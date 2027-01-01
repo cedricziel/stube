@@ -8,24 +8,31 @@
         private let domain: NSFileProviderDomain
         let place: FilesPlace
         private let shelf: AnchorShelf
+        /// The address of Stube, for links to it.
+        let server: @Sendable () async -> String?
 
         public required convenience init(domain: NSFileProviderDomain) {
             let group = Bundle.main.object(forInfoDictionaryKey: "StubeKeychainGroup") as? String ?? ""
-            let keeper = PlaceKeeper(places: FileProviderPlaces()) {
-                SignIn(store: KeychainStore(group: group, place: $0))
-            }
+            let signIn: @Sendable (String) -> SignIn = { SignIn(store: KeychainStore(group: group, place: $0)) }
+            let keeper = PlaceKeeper(places: FileProviderPlaces(), signIn: signIn)
+            let identifier = domain.identifier.rawValue
             let home = NSLocalizedString("Home", bundle: .main, comment: "The member's own space")
             let label = NSLocalizedString("edited on %@", bundle: .main, comment: "After a file's name: a device")
             self.init(
                 domain: domain,
                 place: FilesPlace(
                     homeName: home, draftLabel: String(format: label, Self.device),
-                    client: keeper.client(of: domain.identifier.rawValue)),
-                anchors: URL.applicationSupportDirectory.appending(path: "Anchors"))
+                    client: keeper.client(of: identifier)),
+                anchors: URL.applicationSupportDirectory.appending(path: "Anchors"),
+                server: { try? await signIn(identifier).server() })
         }
 
-        public init(domain: NSFileProviderDomain, place: FilesPlace, anchors: URL) {
+        init(
+            domain: NSFileProviderDomain, place: FilesPlace, anchors: URL,
+            server: @escaping @Sendable () async -> String?
+        ) {
             self.domain = domain
+            self.server = server
             self.place = place
             shelf = AnchorShelf(directory: anchors.appending(path: domain.identifier.rawValue))
             super.init()

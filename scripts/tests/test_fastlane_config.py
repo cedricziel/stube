@@ -361,12 +361,32 @@ class FastlaneConfigTest(unittest.TestCase):
             ["$(AppIdentifierPrefix)dev.stube.general", *extension["keychain-access-groups"]],
             hub["keychain-access-groups"],
         )
-        info = plistlib.loads((ROOT / "clients/apps/general/ios/FilesExtension/Info.plist").read_bytes())
+        info = plistlib.loads((folder / "FilesExtension/Info.plist").read_bytes())
         self.assertEqual(
             [info["NSExtension"]["NSExtensionFileProviderDocumentGroup"]],
             extension["com.apple.security.application-groups"],
         )
         self.assertNotIn("com.apple.security.application-groups", hub)
+
+    def test_open_in_hub_is_offered_on_the_mac_only(self):
+        # An extension on iOS cannot open its app, so the entry would do nothing there.
+        apps = ROOT / "clients/apps/general"
+        ios, mac = (
+            plistlib.loads((apps / f"{system}/FilesExtension/Info.plist").read_bytes()) for system in ("ios", "macos")
+        )
+        [action] = mac["NSExtension"].pop("NSExtensionFileProviderActions")
+        self.assertEqual(ios, mac)
+        self.assertIn(
+            f'"{action["NSExtensionFileProviderActionIdentifier"]}"',
+            (ROOT / "clients/swift/StubeFiles/Sources/StubeFiles/ProviderActions.swift").read_text(),
+        )
+        self.assertIn(
+            "INFOPLIST_FILE = FilesExtension/Info.plist\n",
+            (apps / "macos/FilesExtension/FilesExtension.xcconfig").read_text(),
+        )
+        # Hub takes the link only if it claims the scheme.
+        [kind] = plistlib.loads((apps / "macos/Runner/Info.plist").read_bytes())["CFBundleURLTypes"]
+        self.assertEqual(["dev.stube.general"], kind["CFBundleURLSchemes"])
 
     def test_mac_testflight_dispatch(self):
         step = signing_step("Build and upload the selected internal TestFlight build")
