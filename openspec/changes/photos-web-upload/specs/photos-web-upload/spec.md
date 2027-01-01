@@ -154,6 +154,14 @@ The client SHALL show progress per file and overall, let the person cancel one f
 - **WHEN** the member reloads while an upload runs, and again after all have finished
 - **THEN** the browser warns the first time only
 
+### Requirement: Names have room in a narrow upload panel
+In a narrow panel, whatever the window's width, only the cancel button SHALL share a file name's line: the bar, the message and Retry stand under it.
+
+#### Scenario: Narrow panel
+
+- **WHEN** the panel is 320 px wide
+- **THEN** each row's bar or message is under its name, and the cancel button keeps its size
+
 ### Requirement: Readable upload list
 
 The upload panel SHALL keep this in Photos and in Files. While a file is read before its first byte is sent, its row SHALL show "Preparing…" with the share read, SHALL announce this to a screen reader once and not at each step, and SHALL allow cancel, which stops the reading. When files failed, the overall line SHALL count them, and SHALL NOT read "0 of 0 uploaded", also when every file was cancelled. A file name SHALL stay readable at phone width, with a row's message below it.
