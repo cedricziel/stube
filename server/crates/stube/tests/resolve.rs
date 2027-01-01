@@ -952,10 +952,7 @@ async fn an_owner_who_is_no_member_stays_unnamed() {
                 .contains(&owner.to_string())
         );
 
-        assert_eq!(
-            read(&fixture, &elsewhere, &[space.root]).await,
-            [] as [serde_json::Value; 0]
-        );
+        assert_eq!(read(&fixture, &elsewhere, &[space.root]).await.len(), 0);
     }
 }
 
