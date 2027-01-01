@@ -173,7 +173,7 @@ final class SdkAlbums implements AlbumAdds, AlbumAudiences {
   }
 
   @override
-  Future<String?> audience(String albumId) async {
+  Future<AlbumViewers?> audience(String albumId) async {
     try {
       final List<String> subjects;
       final bool everyone;
@@ -187,28 +187,15 @@ final class SdkAlbums implements AlbumAdds, AlbumAudiences {
         subjects = [for (final share in shares) share.subject];
         everyone = subjects.any((s) => s.startsWith('stube:core:household:'));
       }
-      if (everyone) {
-        return 'everyone in the household, including people who join later';
-      }
+      if (everyone) return const AlbumViewers.everyone();
       if (subjects.isEmpty) return null;
       final members = await _run(_members.listMembers);
-      return _people(subjects, {for (final m in members) m.id: m.displayName});
+      final known = {for (final m in members) m.id: m.displayName};
+      final names = [for (final subject in subjects) ?known[subject]]..sort();
+      return AlbumViewers(names, others: subjects.length - names.length);
     } on Object {
       return null;
     }
-  }
-
-  static String _people(List<String> subjects, Map<String, String> names) {
-    final known = [for (final subject in subjects) ?names[subject]]..sort();
-    final unknown = subjects.length - known.length;
-    final all = [
-      ...known,
-      if (unknown == 1) known.isEmpty ? 'one person' : 'one other person',
-      if (unknown > 1)
-        known.isEmpty ? '$unknown people' : '$unknown other people',
-    ];
-    if (all.length == 1) return all.single;
-    return '${all.take(all.length - 1).join(', ')} and ${all.last}';
   }
 
   Future<OwnedAlbumsPage> _read(String? cursor) async {

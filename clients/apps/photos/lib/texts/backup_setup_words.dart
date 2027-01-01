@@ -2,6 +2,7 @@ import '../backup/backup_access.dart';
 import '../backup/device_folder_name.dart' show DeviceFolderNameFault;
 import '../backup/existing_device_folders.dart' show DeviceFoldersProblem;
 import '../backup/library_source.dart' show LibraryAccess;
+import '../counts.dart';
 
 /// Why a saved, unfinished setup cannot be continued now.
 enum SavedSetupProblem {
@@ -461,8 +462,8 @@ class EnglishBackupSetupWords extends BackupSetupWords {
     (0, final day) => 'Nothing to back up from $day yet.',
     (1, null) => '1 photo or video, all time',
     (1, final day) => '1 photo or video from $day',
-    (_, null) => '$n photos and videos, all time',
-    (_, final day) => '$n photos and videos from $day',
+    (_, null) => '${n.english} photos and videos, all time',
+    (_, final day) => '${n.english} photos and videos from $day',
   };
 
   @override
@@ -524,7 +525,7 @@ class EnglishBackupSetupWords extends BackupSetupWords {
 
   @override
   String withheld(int n, {required bool alone}) =>
-      '${n == 1 ? '1 other folder' : '$n other folders'}'
+      '${n == 1 ? '1 other folder' : '${n.english} other folders'}'
       '${alone ? ' in your Photos folder' : ''} cannot be continued: '
       '${n == 1 ? 'it is' : 'they are'} shared, or could not be checked.';
 

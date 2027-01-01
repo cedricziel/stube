@@ -90,6 +90,34 @@ void main() {
     );
   });
 
+  test('a_sentence_starts_large_unless_a_name_does', () {
+    for (final (said, shown) in [
+      ('your phone is full', 'Your phone is full'),
+      ('älter als erlaubt', 'Älter als erlaubt'),
+      ('wartet', 'Wartet'),
+      ('Dein iPhone ist voll', 'Dein iPhone ist voll'),
+      ('iCloud did not deliver it', 'iCloud did not deliver it'),
+      ('iPhone ist voll', 'iPhone ist voll'),
+      ('iOS, 18 and later', 'iOS, 18 and later'),
+      ('img_2041.heic is too large', 'img_2041.heic is too large'),
+      ('video.mov ist zu groß', 'video.mov ist zu groß'),
+    ]) {
+      expect(sentenceStart(said), shown);
+    }
+  });
+
+  test('a_reason_under_a_headline_keeps_the_small_letter_of_icloud', () {
+    for (final words in const [EnglishBackupWords(), GermanBackupWords()]) {
+      expect(
+        PhotosBackupHold.originalCloud.reasonOn(
+          TargetPlatform.iOS,
+          words: words,
+        ),
+        startsWith('iCloud '),
+      );
+    }
+  });
+
   test('every_failure_is_a_german_sentence_about_the_right_part', () {
     for (final formal in [false, true]) {
       final words = GermanBackupWords(formal: formal);

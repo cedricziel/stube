@@ -485,7 +485,7 @@ void main() {
         caller.countReplies.first.complete(5); // arrives late
         await tester.pump();
 
-        expect(find.text('4000 photos and videos, all time'), findsOneWidget);
+        expect(find.text('4,000 photos and videos, all time'), findsOneWidget);
         expect(find.textContaining('5 photos and videos'), findsNothing);
 
         await tester.tap(_fromToday);

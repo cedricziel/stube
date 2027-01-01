@@ -1,3 +1,5 @@
+import '../counts.dart';
+
 /// The words of the Backup screen's top card in one language.
 abstract class BackupHeadlineWords {
   /// For the languages.
@@ -215,7 +217,7 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
   /// Creates the words.
   const EnglishBackupHeadlineWords();
 
-  String _items(int n) => n == 1 ? '1 item' : '$n items';
+  String _items(int n) => n == 1 ? '1 item' : '${n.english} items';
 
   @override
   String get title => 'Backup';
@@ -275,7 +277,7 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
       null =>
         'The photos ${videos ? 'and videos ' : ''}you selected$since are '
             'backed up',
-      final n => 'The $n items you selected$since are backed up',
+      final n => 'The ${n.english} items you selected$since are backed up',
     };
   }
 
@@ -303,7 +305,7 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
     if (total != null) return 'Backing up ${_items(total)}';
     return done == 0
         ? 'Looking through your photos'
-        : 'Backing up, $done done so far';
+        : 'Backing up, ${done.english} done so far';
   }
 
   @override
@@ -337,28 +339,29 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
   @override
   String keepThem(int n, String device) => n == 1
       ? '1 item isn’t backed up yet, so keep it on this $device until it is.'
-      : '$n items aren’t backed up yet, so keep them on this $device until '
+      : '${n.english} items aren’t backed up yet, so keep them on this $device until '
             'they are.';
 
   @override
   String keepUnconfirmed(int n, String device) => n == 1
       ? 'Keep this item on this $device until Stube has confirmed it.'
-      : 'Keep these $n items on this $device until Stube has confirmed them.';
+      : 'Keep these ${n.english} items on this $device until Stube has confirmed them.';
 
   @override
   String sentConfirming(int n) => 'Sent, confirming: ${_items(n)}';
 
   @override
-  String sent(int n) => '$n sent';
+  String sent(int n) => '${n.english} sent';
 
   @override
-  String waiting(int n) => '$n waiting';
+  String waiting(int n) => '${n.english} waiting';
 
   @override
   String get backingUpNow => 'Backing up';
 
   @override
-  String inThisBackup(int done, int total) => '$done of $total in this backup';
+  String inThisBackup(int done, int total) =>
+      '${done.english} of ${total.english} in this backup';
 
   @override
   String startedAt(String time) => 'started $time';
@@ -367,7 +370,7 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
   String get upNext => 'Up next';
 
   @override
-  String toGo(int n) => '$n to go';
+  String toGo(int n) => '${n.english} to go';
 
   @override
   String get justSaved => 'Just saved';
@@ -408,12 +411,12 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String savedOnStube(int saved, int total, int waiting, String device) =>
-      '$saved of ${_items(total)} ${saved == 1 ? 'is' : 'are'} saved on Stube. '
-      '${waiting == 1 ? '1 is only on this $device for now, so keep it' : '$waiting are only on this $device for now, so keep them'} '
+      '${saved.english} of ${_items(total)} ${saved == 1 ? 'is' : 'are'} saved on Stube. '
+      '${waiting == 1 ? '1 is only on this $device for now, so keep it' : '${waiting.english} are only on this $device for now, so keep them'} '
       'until backup finishes.';
 
   @override
-  String saved(int n) => '$n saved';
+  String saved(int n) => '${n.english} saved';
 
   @override
   String get useMobileData => 'Use mobile data…';
@@ -430,7 +433,7 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
       '${switch (photos) {
         null => '${_items(items)} ${items == 1 ? 'is' : 'are'} waiting.',
         1 => '1 photo is waiting.',
-        _ => '$photos photos are waiting.',
+        _ => '${photos.english} photos are waiting.',
       }} '
       'Send photos over mobile data? This uses your data plan. Videos keep '
       'waiting for Wi-Fi. You can turn it off again on this page under '

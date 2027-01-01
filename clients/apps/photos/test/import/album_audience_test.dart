@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/album_guard.dart';
 import 'package:photos/import/album_picker.dart';
 import 'package:photos/import/destination_rules.dart';
+import 'package:photos/texts/share_words.dart';
+import 'package:photos/texts/share_words_de.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'albums_adapter_support.dart';
@@ -20,14 +22,14 @@ final class _Albums implements AlbumList, AlbumAudiences {
   _Albums(this.listed);
 
   final List<AlbumListing> listed;
-  final names = Completer<String?>();
+  final names = Completer<AlbumViewers?>();
   final asked = <String>[];
 
   @override
   Future<List<AlbumListing>> list() async => listed;
 
   @override
-  Future<String?> audience(String albumId) {
+  Future<AlbumViewers?> audience(String albumId) {
     asked.add(albumId);
     return names.future;
   }
@@ -84,19 +86,36 @@ void main() {
       };
     }
 
-    for (final (subjects, words) in [
-      ([_bea], 'Bea'),
-      ([_sam, _bea], 'Bea and Sam'),
-      ([_sam, _bea, 'stube:core:account:x'], 'Bea, Sam and one other person'),
-      (['stube:core:account:x', 'stube:core:account:y'], '2 people'),
+    for (final (subjects, words, german) in [
+      ([_bea], 'Bea', 'Bea geteilt'),
+      ([_sam, _bea], 'Bea and Sam', 'Bea und Sam geteilt'),
+      (
+        [_sam, _bea, 'stube:core:account:x'],
+        'Bea, Sam and one other person',
+        'Bea, Sam und einer weiteren Person geteilt',
+      ),
+      (
+        ['stube:core:account:x', 'stube:core:account:y'],
+        '2 people',
+        '2 Personen geteilt',
+      ),
       (
         [_bea, _household],
         'everyone in the household, including people who join later',
+        'allen im Haushalt geteilt, auch mit Personen, die später dazukommen',
       ),
     ]) {
       test('are "$words" for ${subjects.length} shares', () async {
         sharedWith(subjects);
-        expect(await w.albums().audience(albumGlobal), words);
+        final viewers = (await w.albums().audience(albumGlobal))!;
+        expect(
+          const EnglishShareWords().audienceNamed(viewers, theirs: false),
+          startsWith('This album is shared with $words. '),
+        );
+        expect(
+          const GermanShareWords().audienceNamed(viewers, theirs: false),
+          startsWith('Dieses Album ist mit $german. '),
+        );
         expect(w.wire.seen.first.url.queryParameters['object'], albumGlobal);
       });
     }
@@ -144,7 +163,7 @@ void main() {
       final albums = w.albums();
       await albums.list();
 
-      expect(await albums.audience(albumGlobal), 'Bea and Ola');
+      expect((await albums.audience(albumGlobal))!.names, ['Bea', 'Ola']);
       expect(
         w.wire.seen.map((r) => r.url.path),
         isNot(contains('/api/v1/shares')),
@@ -197,7 +216,7 @@ void main() {
       final albums = await show(tester, 'a');
       expect(find.textContaining('This album is shared.'), findsOneWidget);
 
-      albums.names.complete('Bea and Sam');
+      albums.names.complete(const AlbumViewers(['Bea', 'Sam']));
       await tester.pump();
       expect(
         find.textContaining('This album is shared with Bea and Sam.'),
@@ -223,7 +242,7 @@ void main() {
         findsOneWidget,
       );
 
-      albums.names.complete('Bea and Ola');
+      albums.names.complete(const AlbumViewers(['Bea', 'Ola']));
       await tester.pump();
       expect(
         find.textContaining('This album is shared with Bea and Ola.'),

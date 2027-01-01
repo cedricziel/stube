@@ -1,3 +1,4 @@
+import '../counts.dart';
 import '../photos_backup_status.dart';
 import 'backup_headline_words.dart';
 import 'backup_list_words.dart';
@@ -149,7 +150,7 @@ class EnglishBackupWords extends BackupWords {
   String get cardFinishing => 'Finishing';
 
   @override
-  String cardLeft(int count) => '$count left';
+  String cardLeft(int count) => '${count.english} left';
 
   @override
   String itemName(BackupItemKind kind, DateTime day) {

@@ -1,3 +1,5 @@
+import '../counts.dart';
+
 /// The words of "Phone backups", in one language: what each phone last reported.
 abstract class BackupReportsWords {
   /// For the languages.
@@ -91,8 +93,8 @@ class EnglishBackupReportsWords extends BackupReportsWords {
     required int skipped,
     required int unreadShared,
   }) =>
-      '$done backed up · $failed failed · $queued waiting · '
-      '$skipped skipped · $unreadShared unread in shared albums';
+      '${done.english} backed up · ${failed.english} failed · ${queued.english} waiting · '
+      '${skipped.english} skipped · ${unreadShared.english} unread in shared albums';
 
   @override
   String get scope =>

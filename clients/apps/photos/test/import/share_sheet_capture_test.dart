@@ -51,7 +51,8 @@ final class _Albums implements AlbumList, AlbumAudiences {
   ];
 
   @override
-  Future<String?> audience(String albumId) async => 'Robin and Kim';
+  Future<AlbumViewers?> audience(String albumId) async =>
+      const AlbumViewers(['Robin', 'Kim']);
 }
 
 ShareItem _item(String name, int size) =>
