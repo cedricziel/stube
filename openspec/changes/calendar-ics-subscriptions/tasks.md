@@ -127,7 +127,7 @@ About 450 lines. A person sees the state, refreshes, enters a new address and st
 About 380 lines and pictures. A person pastes an address and sees the school event. This completes the first release.
 
 - [x] 10.1 Start with "subscribes and shows the first events", "says at the address what is wrong", "keeps what was typed when the limit is reached", "says that a feed can lead to another server", "opens empty and with a bare route from a link with a query or a fragment", "sends nothing before the person does" and "offers it to no guest" in the tests of the calendar page, at 360 pixels, with an axe check. Add the form and the route `/calendar/subscribe`, with the address field of group 9.
-- [ ] 10.2 Start with the Hub test "subscribes and sees the event without leaving Hub", which opens the bundle in the module view. Fix what it finds.
+- [x] 10.2 Start with the Hub test "subscribes and sees the event without leaving Hub", which opens the bundle in the module view. Fix what it finds.
 - [ ] 10.3 Describe it in `docs/calendar/README.md`, with one picture and its command: where to find an address, that it is like a password, that only a person enters it and an assistant cannot, that a feed can lead to another server and what that one learns, what to do when an event has no ID, how to enter a new one, that a share includes events which the feed adds later, that private events are never stored and which old copies Stube cannot call back, what others see, what "last refreshed" means, the limit of 10 in an hour, a phone's own alerts, and how to stop.
 
 ## 11. Prove it from end to end
