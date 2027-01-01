@@ -278,8 +278,8 @@ transaction that deletes a collection, also when it can come back, and after
 them and tell search from a job, as Calendar does after an import (`Store::search_later`).
 GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP. `Store::delete` serves
-REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision and keeps a
-whole deleted event as `Deleted` for 30 days through `kept.rs`; deleting days through `Store::put`
+REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision. It keeps a
+whole deleted event for 30 days through `kept.rs`; deleting days through `Store::put`
 keeps nothing, and a move uses `delete_moved`. `deletions.rs` lists and restores what was kept
 over `/calendars/{id}/deletions` and the `calendar_list_deletions` and `calendar_restore_event`
 tools; a kept event that cannot be read answers 409 `urn:stube:problem:calendar:unreadable`. `Store::scan` serves

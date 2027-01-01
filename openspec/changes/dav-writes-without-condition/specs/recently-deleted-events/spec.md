@@ -34,7 +34,7 @@ of moves.
 ### Requirement: List what can come back
 
 `GET /api/calendar/v1/calendars/{id}/deletions` and `calendar_list_deletions` SHALL list the rows of
-one calendar, the newest first, with name, reason, time and the end of the 30 days, in pages.
+one calendar, the newest first, with name, first day, reason, time and the end of the 30 days, in pages.
 
 #### Scenario: Same on both surfaces
 

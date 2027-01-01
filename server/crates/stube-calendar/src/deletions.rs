@@ -160,7 +160,7 @@ fn unreadable_kept() -> Problem {
         "calendar",
         "unreadable",
         StatusCode::CONFLICT,
-        "This event cannot be read",
+        "Unreadable event",
     )
     .with_detail("This event cannot be read and so cannot be restored.")
 }

@@ -1634,6 +1634,25 @@ async fn an_older_version_can_be_found_and_the_last_one_stays() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_event_without_a_title_or_an_end_has_a_name_and_a_day() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let shared = calendar_of(&f, &anna, "shared");
+    let weekly = event_ical("weekly@test", "").replace("SUMMARY:\r\n", "RRULE:FREQ=WEEKLY\r\n");
+    let (id, tag) = save_ical(&f, &anna, &shared, &weekly);
+    let deleted = delete_event(&f, &anna, &id, &tag);
+    assert_eq!(deleted.status, 204, "{}", deleted.text);
+    let path = format!("{API}{}", deletions_path(&shared));
+    let german = [("Accept-Language", "de".to_owned())];
+    let listed = f.rest_with_headers(&anna.callers.0, "GET", &path, &german, None);
+    assert_eq!(listed.body["items"][0]["name"], "Ohne Titel");
+    assert_eq!(listed.body["items"][0]["starts_at"], "2027-03-23T09:00:00Z");
+    let listed = list_tool(&f, &anna, &shared, None, None);
+    assert_eq!(listed.structured()["items"][0]["name"], "Untitled");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unreadable_event_has_a_name_in_the_list() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;

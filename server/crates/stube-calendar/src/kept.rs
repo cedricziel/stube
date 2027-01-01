@@ -67,14 +67,16 @@ pub(crate) struct Summary {
 }
 
 impl Summary {
-    /// With the stand-in for an unreadable event in this language. The titles stay.
+    /// With the stand-in for an event that is unreadable or has no title in this language. The
+    /// titles stay.
     pub(crate) fn said_in(mut self, language: Language) -> Self {
-        if self.unreadable {
-            let name = if language.is_german() {
-                "Nicht lesbarer Termin"
-            } else {
-                "Unreadable event"
-            };
+        let name = match (self.unreadable, language.is_german()) {
+            (true, true) => "Nicht lesbarer Termin",
+            (true, false) => UNREADABLE,
+            (false, true) => "Ohne Titel",
+            (false, false) => "Untitled",
+        };
+        if self.unreadable || self.name.is_empty() {
             name.clone_into(&mut self.name);
         }
         self
