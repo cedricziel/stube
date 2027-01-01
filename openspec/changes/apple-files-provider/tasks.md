@@ -91,6 +91,7 @@ Requires group 7.
 - [ ] 9.2 Search the place on macOS 26 and later. Prove with failing Swift tests: `searchMatchesTheApi` and `searchShowsNothingHidden`.
 - [x] 9.3 Add **Open in Hub** to Finder's context menu. Prove with the failing tests `aFileOpensInHubByItsAddress` and `test_finder_gets_its_own_menu_entries`; `a_link_for_another_household_object_is_not_found` in `scheme_link_test.dart` covers a file that is gone.
 - [ ] 9.3a Use **Open in Hub** on a real Mac, with Hub closed and open, and in German. Record it in #3437.
+- [x] 9.3b Let a link open Files again when its page could not open before, such as right after Hub started. Prove with the failing test `a_link_opens_files_again_after_it_could_not_open` in `scheme_link_test.dart`.
 
 A member finds a file in Finder and opens its versions in Hub.
 

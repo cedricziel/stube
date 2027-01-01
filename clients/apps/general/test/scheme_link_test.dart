@@ -506,6 +506,30 @@ void main() {
     expect(launched, isEmpty, reason: 'nothing was sent to the browser');
   });
 
+  testWidgets('a_link_opens_files_again_after_it_could_not_open', (
+    tester,
+  ) async {
+    server.handoffStatus = 429;
+    await openShell(tester);
+    await settle(
+      tester,
+      done: () => find.text('Try again').evaluate().isNotEmpty,
+    );
+    expect(page().pages, isEmpty, reason: 'Files showed why, and no page');
+    server.handoffStatus = null;
+
+    links.offer(folderLink);
+    await settleOrFail(
+      tester,
+      done: () => page().pages.isNotEmpty,
+      what: 'the page of Files',
+    );
+    await mountFiles(tester);
+
+    expect(page().pages.single.html, contains('"route":"/folder/$folderId"'));
+    expect(find.text('Try again'), findsNothing);
+  });
+
   testWidgets('a_warm_link_closes_settings_screens_and_opens_the_folder', (
     tester,
   ) async {

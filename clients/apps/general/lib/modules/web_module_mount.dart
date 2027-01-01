@@ -256,13 +256,26 @@ final class WebModuleMount extends ChangeNotifier {
   /// to it.
   ///
   /// A page still opening receives the link once its verified bridge is ready. A new host
-  /// starts on the last recorded route. Does nothing for a retired mount.
+  /// starts on the last recorded route. A page that could not open tries again, because a person
+  /// asked for it anew. Does nothing for a retired mount.
   Future<void> openRoute(String path) async {
     if (_retired) return;
     if (_routes.last != path) _routes.add(path);
     notifyListeners();
     final host = _host;
-    if (host == null) return;
+    if (host == null) {
+      if (_phase == WebMountPhase.cleanupPending ||
+          _phase == WebMountPhase.unavailable) {
+        unawaited(restart());
+      }
+      return;
+    }
+    if (host.state == ModuleWebViewState.failed) {
+      // The next page starts on the host's route.
+      await _sendRoute(host, path);
+      unawaited(retry());
+      return;
+    }
     if (host.state != ModuleWebViewState.mounted) {
       _pendingRoute = path;
       return;
