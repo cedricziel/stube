@@ -39,6 +39,12 @@ use crate::http::Api;
 use crate::shares::ObjectDto;
 use crate::write;
 
+mod attempts;
+use attempts::TRIES;
+#[cfg(test)]
+use attempts::Tries;
+pub use attempts::{ATTEMPT_WINDOW, MAX_ATTEMPTS};
+
 /// The operation link cursors are sealed for (R30).
 const LINKS_OP: &str = "authz.share-links";
 
@@ -52,7 +58,8 @@ const TOKEN_BYTES: usize = 32;
 /// Link passwords run at most this many Argon2id hashes at once (RFC 9106 §4's second
 /// parameter set holds 64 MiB each).
 static PASSWORD_PERMITS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(2));
-/// How long a password hash waits for a permit before the request is rate-limited.
+/// How long the hash of a new password waits for a permit before the request is
+/// rate-limited.
 const PASSWORD_QUEUE: std::time::Duration = std::time::Duration::from_secs(2);
 /// The shortest link password, in characters.
 pub const MIN_PASSWORD_CHARS: usize = 12;
@@ -884,83 +891,45 @@ pub struct RedeemedToken {
     pub expires_at: String,
 }
 
-/// The most failed attempts one link gets per window.
-pub const MAX_ATTEMPTS: i32 = 5;
-/// How long an attempt window lasts.
-pub const ATTEMPT_WINDOW: Duration = Duration::minutes(15);
-
-/// One reserved redemption attempt.
+/// A live link that somebody opens.
 #[derive(Debug, sqlx::FromRow)]
-struct Reservation {
+struct Opened {
     id: Uuid,
     household_id: HouseholdId,
     object_type: String,
     object_id: Uuid,
     relation: String,
     expires_at: OffsetDateTime,
-    password_hash: Option<String>,
-    failed_attempts: i32,
-    window_started_at: Option<OffsetDateTime>,
+    has_password: bool,
 }
 
-/// Counts a redemption of the live link with `hash` and returns what it needs.
-async fn reserve_attempt(
-    db: &stube_db::Db,
-    hash: &[u8; 32],
-    without_password: bool,
-) -> Result<Reservation, Problem> {
-    // Reserve the attempt before any verification, so concurrent guesses cannot
-    // exceed the window's limit (D13). A link without a password has nothing to guess,
-    // so opening it counts nothing and a whole family can open it at once. A missing
-    // password is no guess either: the page asks for one after its first try. It still clears a window that has ended, or a
-    // locked link would stay locked for a page that only shows the password field
-    // when asked.
+/// The live link whose token has `hash`.
+async fn live_link(db: &stube_db::Db, hash: &[u8; 32]) -> Result<Opened, Problem> {
     let mut tx = db
         .instance_tx()
         .await
         .map_err(|error| Problem::internal(&error))?;
-    let reservation: Option<Reservation> = sqlx::query_as(
-        "UPDATE core.share_links \
-            SET failed_attempts = CASE \
-                   WHEN password_hash IS NULL THEN 0 \
-                   WHEN window_started_at IS NULL \
-                     OR window_started_at < now() - make_interval(secs => $2) \
-                   THEN CASE WHEN $3 THEN 0 ELSE 1 END \
-                   WHEN $3 THEN failed_attempts \
-                   ELSE failed_attempts + 1 END, \
-                window_started_at = CASE \
-                   WHEN password_hash IS NULL THEN NULL \
-                   WHEN window_started_at IS NULL \
-                     OR window_started_at < now() - make_interval(secs => $2) \
-                   THEN CASE WHEN $3 THEN NULL ELSE now() END \
-                   ELSE window_started_at END \
-          WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() \
-         RETURNING id, household_id, object_type, object_id, relation, expires_at, \
-                   password_hash, failed_attempts, window_started_at",
+    sqlx::query_as(
+        "SELECT id, household_id, object_type, object_id, relation, expires_at, \
+                password_hash IS NOT NULL AS has_password \
+           FROM core.share_links \
+          WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()",
     )
     .bind(&hash[..])
-    .bind(ATTEMPT_WINDOW.as_seconds_f64())
-    .bind(without_password)
     .fetch_optional(tx.conn())
     .await
-    .map_err(|error| Problem::internal(&error))?;
-    let Some(reservation) = reservation else {
-        return Err(Problem::core(CoreProblem::NotFound));
-    };
-    tx.commit()
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    Ok(reservation)
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(|| Problem::core(CoreProblem::NotFound))
 }
 
-/// `POST /share-links/redeem`: reserves an attempt and, with the right password,
-/// returns a scoped access token for the link.
+/// `POST /share-links/redeem`: with the right password, where the link has one, returns a
+/// scoped access token for the link.
 ///
 /// # Errors
 ///
 /// `not-found` for an unknown, expired or revoked token; `unauthenticated` with the
 /// link-password challenge for a missing or wrong password; `rate-limited` past
-/// [`MAX_ATTEMPTS`] in a window or when the password queue is full; and `internal`
+/// [`MAX_ATTEMPTS`] in a window or when too many others try at once; and `internal`
 /// when the database or the issuer fails.
 pub async fn redeem(
     ctx: &ModuleCtx,
@@ -970,78 +939,59 @@ pub async fn redeem(
     let issuer = Arc::clone(api.link_issuer()?);
     let db = api.db()?;
     let hash: [u8; 32] = Sha256::digest(request.token.as_bytes()).into();
-    let reservation = reserve_attempt(db, &hash, request.password.is_none()).await?;
-    if reservation.failed_attempts > MAX_ATTEMPTS {
-        return Err(too_many_attempts(reservation.window_started_at));
-    }
+    let opened = live_link(db, &hash).await?;
     // A link into a module the household turned off leads nowhere, password or not.
-    let target = ObjectRef::new(reservation.object_type.clone(), reservation.object_id);
-    if !crate::shares::module_enabled(ctx, reservation.household_id, &target).await? {
+    let target = ObjectRef::new(opened.object_type.clone(), opened.object_id);
+    if !crate::shares::module_enabled(ctx, opened.household_id, &target).await? {
         return Err(Problem::core(CoreProblem::NotFound));
     }
-    if let Some(stored) = &reservation.password_hash {
+    // A link without a password has nothing to guess, so a whole family can open it at once.
+    if opened.has_password {
         match request.password.as_deref() {
-            Some(password) if verify_password(password.to_owned(), stored.clone()).await? => {}
-            _ => return Err(password_required()),
+            Some(password) => TRIES.check(db, hash, password).await?,
+            None => return Err(TRIES.ask(db, hash).await),
         }
     }
-    let scopes = link_scopes(
-        api.engine().schema(),
-        &reservation.object_type,
-        &reservation.relation,
-    );
-    let link_id = GlobalId::from_parts("core", "link", reservation.id)
+    let scopes = link_scopes(api.engine().schema(), &opened.object_type, &opened.relation);
+    let link_id = GlobalId::from_parts("core", "link", opened.id)
         .map_err(|error| Problem::internal(&error))?;
     let principal = Principal::mint_link(
         link_id.clone(),
-        reservation.household_id,
+        opened.household_id,
         stube_sdk::principal::Jti::new("redeem"),
         scopes.clone(),
     );
     // Signed first: the issuer takes a connection of its own.
-    let token = issuer
-        .issue(reservation.household_id, &link_id, &scopes)
-        .await?;
+    let token = issuer.issue(opened.household_id, &link_id, &scopes).await?;
     let scope = TxScope::from_principal(&principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    sqlx::query(
-        "UPDATE core.share_links SET failed_attempts = 0, window_started_at = NULL \
-          WHERE id = $1",
-    )
-    .bind(reservation.id)
-    .execute(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
     let key = TupleKey::new(
-        ObjectRef::new(reservation.object_type.clone(), reservation.object_id),
-        reservation.relation.clone(),
-        SubjectRef::new("core/link", reservation.id),
+        ObjectRef::new(opened.object_type.clone(), opened.object_id),
+        opened.relation.clone(),
+        SubjectRef::new("core/link", opened.id),
     );
     write::audit(
         tx.conn(),
-        reservation.household_id,
+        opened.household_id,
         &write::AuditActor::of(&principal),
         &write::AuditEntry {
             action: "link.redeemed",
             key: &key,
-            expires_at: Some(reservation.expires_at),
+            expires_at: Some(opened.expires_at),
         },
     )
     .await?;
     tx.commit().await?;
-    let submission_url = reservation
-        .object_type
-        .split_once('/')
-        .and_then(|(module, _)| {
-            scopes
-                .has(&format!("{module}:submit"))
-                .then(|| format!("/api/{module}/v1/submissions/{}", reservation.object_id))
-        });
-    let (module, kind) = reservation
+    let submission_url = opened.object_type.split_once('/').and_then(|(module, _)| {
+        scopes
+            .has(&format!("{module}:submit"))
+            .then(|| format!("/api/{module}/v1/submissions/{}", opened.object_id))
+    });
+    let (module, kind) = opened
         .object_type
         .split_once('/')
         .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-    let object = GlobalId::from_parts(module, kind, reservation.object_id)
+    let object = GlobalId::from_parts(module, kind, opened.object_id)
         .map_err(|error| Problem::internal(&error))?;
     Ok(RedeemedToken {
         submission_url,
@@ -1051,7 +1001,7 @@ pub async fn redeem(
             .whole_seconds()
             .max(0),
         object: object.to_string(),
-        role: reservation.relation,
+        role: opened.relation,
         expires_at: crate::shares::format_time(token.expires_at)?,
     })
 }
@@ -1094,24 +1044,9 @@ fn password_required() -> Problem {
         .with_extension("password_required", true)
 }
 
-/// `429` until the attempt window resets.
-fn too_many_attempts(window_started_at: Option<OffsetDateTime>) -> Problem {
-    let retry = window_started_at
-        .map_or(1, |started| {
-            let remaining = (started + ATTEMPT_WINDOW - OffsetDateTime::now_utc()).whole_seconds();
-            remaining.clamp(1, ATTEMPT_WINDOW.whole_seconds())
-        })
-        .to_string();
-    let value = HeaderValue::from_str(&retry).unwrap_or_else(|_| HeaderValue::from_static("1"));
-    Problem::core(CoreProblem::RateLimited).with_header(header::RETRY_AFTER, value)
-}
-
-/// Argon2id verification under the password semaphore.
-async fn verify_password(password: String, stored: String) -> Result<bool, Problem> {
-    let _permit = tokio::time::timeout(PASSWORD_QUEUE, PASSWORD_PERMITS.acquire())
-        .await
-        .map_err(|_| Problem::core(CoreProblem::RateLimited))?
-        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+/// Whether `password` is the one of the Argon2id hash `stored`. The caller holds one of
+/// [`PASSWORD_PERMITS`].
+async fn password_matches(password: String, stored: String) -> Result<bool, Problem> {
     tokio::task::spawn_blocking(move || {
         use argon2::{Argon2, PasswordHash, PasswordVerifier};
 
@@ -1348,17 +1283,19 @@ fn components() -> Components {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-    use std::sync::Arc;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::{Arc, Mutex};
 
-    use std::sync::Mutex;
+    use axum::http::header;
+    use axum::response::IntoResponse as _;
+    use sha2::{Digest, Sha256};
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::principal::{Jti, Scopes};
     use stube_sdk::time::format_description::well_known::Rfc3339;
     use stube_sdk::time::{Duration, OffsetDateTime};
     use stube_sdk::{
-        AccountId, BoxFuture, CoreProblem, GlobalId, HouseholdId, ObjectSummary, Principal,
-        PrincipalKind, Problem, Role,
+        AccountId, BoxFuture, CoreProblem, GlobalId, HouseholdId, ModuleCtx, ObjectSummary,
+        Principal, PrincipalKind, Problem, Role,
     };
     use uuid::Uuid;
 
@@ -1368,7 +1305,8 @@ mod tests {
         std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
 
     use super::{
-        LinkQuery, LinkRequest, LinkStore, RedeemRequest, create, list, redeem, redeemable, revoke,
+        LinkQuery, LinkRequest, LinkStore, RedeemRequest, Tries, create, list, redeem, redeemable,
+        revoke,
     };
     use crate::engine::Engine;
     use crate::http::{Api, ApiHandle};
@@ -2919,6 +2857,280 @@ mod tests {
         let limited = redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
         drop((one, two));
         assert_eq!(limited.type_uri(), CoreProblem::RateLimited.type_uri());
+    }
+
+    const RIGHT: &str = "correct horse battery";
+    const WRONG: &str = "wrong password!!";
+
+    /// A link with the password [`RIGHT`], and a way to open it.
+    struct Locked {
+        fx: Fixture,
+        household: HouseholdId,
+        ctx: ModuleCtx,
+        api: ApiHandle,
+        token: String,
+    }
+
+    impl Locked {
+        async fn new(connections: u32) -> Self {
+            let fx = Fixture::with_max_connections(connections).await;
+            let household = fx.household("H").await;
+            let f = folder();
+            let owner = owner(&fx, household, &f).await;
+            let issuer = Arc::new(FakeIssuer::default());
+            let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+            let ctx = context(&fx, &[]);
+            let mut request = link_request(&f, "viewer");
+            request.password = Some(RIGHT.to_owned());
+            let token = create(&ctx, api.get().unwrap(), &owner, &request)
+                .await
+                .unwrap()
+                .token;
+            Self {
+                fx,
+                household,
+                ctx,
+                api,
+                token,
+            }
+        }
+
+        fn open(&self, password: &str) -> tokio::task::JoinHandle<u16> {
+            let (ctx, api) = (self.ctx.clone(), self.api.clone());
+            let mut request = redeem_request(&self.token);
+            request.password = Some(password.to_owned());
+            tokio::spawn(async move {
+                redeem(&ctx, api.get().unwrap(), &request)
+                    .await
+                    .map_or_else(|problem| problem.status().as_u16(), |_| 200)
+            })
+        }
+
+        /// How many of `passwords`, tried at once, got each status.
+        async fn open_all(&self, passwords: &[&str]) -> BTreeMap<u16, usize> {
+            let tries: Vec<_> = passwords.iter().map(|one| self.open(one)).collect();
+            let mut answers = BTreeMap::new();
+            for one in tries {
+                *answers.entry(one.await.unwrap()).or_default() += 1;
+            }
+            answers
+        }
+
+        async fn taken(&self) -> i32 {
+            let mut tx = self.fx.tx(self.household).await;
+            sqlx::query_scalar("SELECT failed_attempts FROM core.share_links")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap()
+        }
+
+        async fn until_taken(&self, places: i32) {
+            let reached = async {
+                while self.taken().await != places {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(10), reached)
+                .await
+                .unwrap_or_else(|_| panic!("never {places} places taken"));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ten_guests_open_a_link_with_the_right_password_at_once() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(5).await;
+
+        assert_eq!(link.open_all(&[RIGHT; 10]).await, [(200, 10)].into());
+        assert_eq!(link.taken().await, 0);
+    }
+
+    /// Whoever waits holds no connection, so the others and other work still get one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ten_guests_at_once_need_no_more_than_two_connections() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(2).await;
+        let one = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let two = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let tries: Vec<_> = (0..10).map(|_| link.open(RIGHT)).collect();
+        link.until_taken(super::MAX_ATTEMPTS).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+        // Five hold a place and five wait: both connections are free.
+        let held = async {
+            let a = link.fx.db().instance_tx().await.unwrap();
+            let b = link.fx.db().instance_tx().await.unwrap();
+            (a, b)
+        };
+        let held = tokio::time::timeout(std::time::Duration::from_secs(1), held).await;
+        assert!(held.is_ok(), "a waiting try holds a connection");
+
+        drop(held);
+        drop((one, two));
+        for one in tries {
+            assert_eq!(one.await.unwrap(), 200);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn three_right_passwords_at_once_open_after_four_wrong_ones() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(5).await;
+        for _ in 0..4 {
+            assert_eq!(link.open(WRONG).await.unwrap(), 401);
+        }
+
+        assert_eq!(link.open_all(&[RIGHT; 3]).await, [(200, 3)].into());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fifty_wrong_passwords_at_once_check_no_more_than_five() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(5).await;
+
+        let answers = link.open_all(&[WRONG; 50]).await;
+        assert_eq!(answers, [(401, 5), (429, 45)].into());
+
+        // Wrong tries alone hold every place, so nobody waits for one.
+        let started = std::time::Instant::now();
+        assert_eq!(link.open(RIGHT).await.unwrap(), 429);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    /// Without a right password in between, wrong ones never get more than their places,
+    /// whatever else is under way.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn wrong_and_right_passwords_at_once_keep_the_limit() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(5).await;
+        for _ in 0..3 {
+            assert_eq!(link.open(WRONG).await.unwrap(), 401);
+        }
+        // Two wrong ones take the last places, and only then does a right one ask.
+        let one = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let two = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let wrong = [link.open(WRONG), link.open(WRONG)];
+        link.until_taken(super::MAX_ATTEMPTS).await;
+        let right = link.open(RIGHT);
+        drop((one, two));
+
+        for one in wrong {
+            assert_eq!(one.await.unwrap(), 401);
+        }
+        assert_eq!(right.await.unwrap(), 429);
+    }
+
+    /// A right password clears what was wrong before it, not the checks still under way.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_right_password_leaves_running_checks_their_places() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(5).await;
+        let one = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let two = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        // The first in the queue is the first checked.
+        let right = link.open(RIGHT);
+        link.until_taken(1).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let wrong: Vec<_> = (0..4).map(|_| link.open(WRONG)).collect();
+        link.until_taken(super::MAX_ATTEMPTS).await;
+        drop(one);
+        assert_eq!(right.await.unwrap(), 200);
+        drop(two);
+
+        for one in wrong {
+            assert_eq!(one.await.unwrap(), 401);
+        }
+        assert_eq!(link.taken().await, 4);
+        assert_eq!(
+            link.open_all(&[WRONG; 5]).await,
+            [(401, 1), (429, 4)].into()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_guest_who_leaves_during_the_check_gives_the_place_back() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(5).await;
+        let one = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let two = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        // Five with a place, five that wait for one.
+        let tries: Vec<_> = (0..10).map(|_| link.open(RIGHT)).collect();
+        link.until_taken(super::MAX_ATTEMPTS).await;
+        for one in &tries {
+            one.abort();
+        }
+        drop((one, two));
+
+        link.until_taken(0).await;
+        assert_eq!(link.open_all(&[RIGHT; 10]).await, [(200, 10)].into());
+    }
+
+    /// Nobody learns what came of it, but it was checked.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wrong_password_counts_although_its_sender_left() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(5).await;
+        let one = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let two = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let tries: Vec<_> = (0..5).map(|_| link.open(WRONG)).collect();
+        link.until_taken(super::MAX_ATTEMPTS).await;
+        for one in &tries {
+            one.abort();
+        }
+        drop((one, two));
+
+        assert_eq!(link.open(RIGHT).await.unwrap(), 429);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_password_nobody_checked_in_time_is_no_attempt() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        let link = Locked::new(5).await;
+        let one = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let two = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let hash: [u8; 32] = Sha256::digest(link.token.as_bytes()).into();
+        let tries = Tries::new(1, 1, std::time::Duration::from_millis(300));
+
+        let busy = tries.check(link.fx.db(), hash, WRONG).await.unwrap_err();
+
+        drop((one, two));
+        assert_eq!(busy.type_uri(), CoreProblem::RateLimited.type_uri());
+        assert_eq!(busy.into_response().headers()[header::RETRY_AFTER], "5");
+        assert_eq!(link.taken().await, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_so_many_wait_for_a_link_and_for_all() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
+        for (here, anywhere) in [(2, 9), (9, 2)] {
+            let link = Locked::new(5).await;
+            let one = super::PASSWORD_PERMITS.acquire().await.unwrap();
+            let two = super::PASSWORD_PERMITS.acquire().await.unwrap();
+            let hash: [u8; 32] = Sha256::digest(link.token.as_bytes()).into();
+            let patience = std::time::Duration::from_secs(5);
+            let tries = Arc::new(Tries::new(here, anywhere, patience));
+            let open = || {
+                let (tries, db) = (Arc::clone(&tries), link.fx.db().clone());
+                tokio::spawn(async move { tries.check(&db, hash, RIGHT).await })
+            };
+            let mut waiting: Vec<_> = (0..7).map(|_| open()).collect();
+            link.until_taken(super::MAX_ATTEMPTS).await;
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+            let refused = open().await.unwrap().unwrap_err();
+            assert_eq!(refused.type_uri(), CoreProblem::RateLimited.type_uri());
+            assert_eq!(refused.into_response().headers()[header::RETRY_AFTER], "5");
+
+            // One who leaves makes room for another.
+            for one in waiting.drain(..) {
+                one.abort();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let next = open();
+            drop((one, two));
+            next.await.unwrap().unwrap();
+            assert!(tries.is_idle(), "an entry stays behind");
+        }
     }
 
     /// The expression clippy wants when a test only needs the engine's schema.
