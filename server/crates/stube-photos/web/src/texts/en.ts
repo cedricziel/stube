@@ -12,7 +12,7 @@ const verb = (flag: "favourite" | "archived", value: boolean): string =>
 export const en = {
   /** For dates that follow the texts; undefined is the browser's own. */
   locale: undefined as string | undefined,
-  nav: { sections: "Photos sections", timeline: "Timeline", albums: "Albums" },
+  nav: { sections: "Photos sections", timeline: "Timeline", albums: "Albums", people: "People" },
   sidebar: {
     favourites: "Favourites",
     archive: "Archive",
@@ -181,6 +181,8 @@ export const en = {
     back: "Back to Photos",
   },
   empty: {
+    /** A person whose last photo went, or who was merged into another or deleted. */
+    person: { title: "This person isn't here", description: "You see none of their photos at the moment." },
     timeline: (kind: Kind) => ({
       title: `No ${plural(kind)} yet`,
       description: `${capital(plural(kind))} will appear here when they are ready.`,

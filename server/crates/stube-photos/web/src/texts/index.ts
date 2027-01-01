@@ -7,6 +7,7 @@ import type { AlbumsTexts } from "./albums-en.ts";
 import { en } from "./en.ts";
 import type { ImportTexts } from "./import-en.ts";
 import type { LinksTexts } from "./links-en.ts";
+import type { PeopleTexts } from "./people-en.ts";
 import type { MountedTexts } from "./mounted-en.ts";
 import type { PhonesTexts } from "./phones-en.ts";
 import type { UploadTexts } from "./upload-en.ts";
@@ -19,6 +20,7 @@ export type PhotosTexts = typeof en & { albums?: AlbumsTexts; albumPage?: AlbumP
   upload?: UploadTexts;
   mounted?: MountedTexts;
   links?: LinksTexts;
+  people?: PeopleTexts;
   /** The titles of failures that the server does not explain, by their English. */
   failures?: Readonly<Record<string, string>>;
 };

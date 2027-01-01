@@ -9,14 +9,17 @@
   let {
     src,
     icon,
+    shape = "square",
   }: {
     src: string | null;
     /** What the placeholder shows. */
     icon: IconName;
+    /** `round` for the face of a person. */
+    shape?: "square" | "round";
   } = $props();
 </script>
 
-<span class="cover">
+<span class="cover" class:round={shape === "round"}>
   {#if src}
     <img {src} alt="" loading="lazy" />
   {:else}
@@ -31,6 +34,9 @@
     overflow: hidden;
     border-radius: var(--radius-md);
     background: var(--surface-sunken);
+  }
+  .round {
+    border-radius: var(--radius-full);
   }
   img {
     display: block;

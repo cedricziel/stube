@@ -3,10 +3,11 @@
   import { itemMenu, type Point } from "./item-menu.ts";
   import type { CoverItem, IconName } from "./types.ts";
 
-  /** Albums as tiles: cover, title and one line under them. */
+  /** Albums as tiles: cover, title and one line under them. People have a round cover. */
   let {
     items,
     icon,
+    shape = "square",
     onopen,
     onmenu,
     keyAttribute = "data-key",
@@ -14,6 +15,7 @@
     items: readonly CoverItem[];
     /** What a tile without a cover shows. */
     icon: IconName;
+    shape?: "square" | "round";
     onopen: (key: string) => void;
     /** Opens the menu of a tile; false when there is nothing to offer. */
     onmenu?: ((key: string, at: Point) => boolean) | undefined;
@@ -24,6 +26,7 @@
 
 <ul
   class="grid"
+  class:people={shape === "round"}
   use:itemMenu={{
     items: "li > button",
     ask: (tile, at) => {
@@ -37,15 +40,16 @@
       <button
         type="button"
         class="tile"
+        class:round={shape === "round"}
         {...{ [keyAttribute]: item.key }}
         onclick={() => {
           onopen(item.key);
         }}
       >
-        <Cover src={item.cover} {icon} />
+        <Cover src={item.cover} {icon} {shape} />
         <span class="title">{item.title}</span>
         {#if item.marker}<span class="new" data-new>{item.marker}</span>{/if}
-        <span class="count">{item.caption}</span>
+        {#if item.caption}<span class="count">{item.caption}</span>{/if}
       </button>
     </li>
   {/each}
@@ -68,6 +72,13 @@
     padding: 0;
     list-style: none;
   }
+  /* A face is known at a smaller size than an album: three stand side by side on a phone. */
+  .people {
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(calc(var(--space-16) + var(--space-8)), 1fr)
+    );
+  }
   .tile {
     position: relative;
     display: flex;
@@ -82,6 +93,9 @@
     font: inherit;
     text-align: start;
     cursor: pointer;
+  }
+  .round {
+    text-align: center;
   }
   .title {
     overflow: hidden;

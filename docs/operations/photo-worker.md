@@ -43,7 +43,7 @@ The worker used 966 MB of memory after the start and 1,033 MB at most. It keeps 
 
 ## Where the models come from
 
-The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube uses those two only for households that have switched face recognition on. So far it only saves the faces it finds: nothing shows them yet.
+The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube uses those two only for households that have switched face recognition on. The people it finds appear in Photos on the web under **People**, where members of the household can name them and open their photos. Everybody sees only people in photos that they may see anyway, and guests see nobody.
 
 The size and checksum of every file are built into the worker. It checks them after the download and at every start, and does not use a file that differs. The licences are saved beside the models.
 
