@@ -215,6 +215,11 @@ The upload page SHALL say what a guest can do, send several chosen files one aft
 - **THEN** the page says it is continuing, waits as long as Retry-After says and carries on
 - **AND** after five waits for one file it asks the guest to press Send again
 
+#### Scenario: Connection lost between files
+
+- **WHEN** the connection is lost after some of the chosen files arrived
+- **THEN** the page says so, says how many files arrived before that, and sends only the others when the guest presses Send again
+
 #### Scenario: While sending
 
 - **WHEN** a file is on the way

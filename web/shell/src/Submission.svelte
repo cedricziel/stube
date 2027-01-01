@@ -333,7 +333,8 @@
       </div>
     {/if}
     {#if message && phase === "password"}<p role="alert">{message}</p>
-    {:else if message}<p role="alert" tabindex="-1" use:land>{message}</p>{/if}
+    {:else if message}<p role="alert" tabindex="-1" use:land>{message}</p>
+      {#if sent > 0}<p>{t.sentBefore(sent)}</p>{/if}{/if}
   </section>
 </main>
 

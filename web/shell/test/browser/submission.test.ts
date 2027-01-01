@@ -256,6 +256,40 @@ it("an upload link speaks German in a German browser", async () => {
   }
 });
 
+it.each([
+  ["en-US", "Send 3 files", "2 files arrived before that.", "Send 1 file"],
+  ["de-DE", "3 Dateien senden", "2 Dateien sind vorher", "1 Datei senden"],
+])("says in %s what arrived before the connection was lost", async (...row) => {
+  const [locale, all, before, rest] = row;
+  const language = vi
+    .spyOn(navigator, "language", "get")
+    .mockReturnValue(locale);
+  let uploads = 0;
+  try {
+    await withPage(
+      (path) => {
+        if (path.endsWith("/redeem")) return Response.json(redeemed);
+        uploads += 1;
+        if (uploads === 3) throw new Error("offline");
+        return new Response(null, { status: 204 });
+      },
+      async (target) => {
+        const files = ["a.jpg", "b.jpg", "c.jpg"];
+        await pick(target, ...files.map((name) => new File(["a"], name)));
+        await press(target, all);
+        await says(target, before);
+        expect(document.activeElement?.textContent).toMatch(/lost|abgebrochen/);
+        await press(target, rest);
+        await says(target, locale === "en-US" ? "3 files" : "3 Dateien");
+        expect(target.textContent).not.toMatch(/before that|vorher/);
+      },
+    );
+  } finally {
+    language.mockRestore();
+    document.documentElement.lang = "en";
+  }
+});
+
 it("says there is no space without saying whose or how much", async () => {
   await withPage(
     (path) =>
