@@ -99,8 +99,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     shopping.expire(at: .now)
     let tapped = adding || chore != nil || item != nil
     let way = shopping.way(
-      to: list ?? path.last, tapped: tapped, completing: chore != nil, signedIn: signedIn,
-      serverGone: serverGone)
+      to: list ?? path.last, tapped: tapped, signedIn: signedIn, serverGone: serverGone)
     // Nothing was sent yet, so the same tap can still go out.
     let repeated = { (canRetry: Bool, serverGone: Bool) in
       let here = list == nil || self.path.last == list
@@ -114,7 +113,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
         if adding {
           edit = self.shopping.confirmAdd(list: list, way)
         } else if let chore {
-          edit = self.shopping.complete(chore, list: list)
+          edit = self.shopping.complete(chore, list: list, way)
         } else if let item {
           edit = self.shopping.toggle(item, list: list, way)
         }
@@ -232,7 +231,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   private func losePhone() {
     shopping.losePhone()
-    if Shopping.onPhoneOnly(path.last) { path = [] }
+    if path.last == Shopping.todayRoute { path = [] }
     if shopping.page == nil, !shopping.loading { refresh() }
   }
 
@@ -413,7 +412,7 @@ struct ShoppingView: View {
             NavigationLink(value: Shopping.assigned) {
               Label("My due tasks", systemImage: "checklist")
             }
-            .disabled(shopping.phoneAway || shopping.restored)
+            .disabled(shopping.restored)
             ForEach(page.lists) { list in
               NavigationLink(value: list.id) {
                 Label {
@@ -522,8 +521,7 @@ struct ShoppingView: View {
 
   @ViewBuilder private var alone: some View {
     if shopping.phoneAway && shopping.message == nil {
-      Text("Completing weekly tasks, My due tasks and Today need the iPhone nearby.")
-        .font(.footnote)
+      Text("Today needs the iPhone nearby.").font(.footnote)
       if shopping.changeNeedsPhone {
         Text("The last change went through the iPhone. Bring it nearby to check.").font(.footnote)
       }

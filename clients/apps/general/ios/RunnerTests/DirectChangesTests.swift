@@ -10,6 +10,7 @@ final class Market: @unchecked Sendable {
   private let lock = NSLock()
   private var rows: [[String: Any]] = [["id": "milk", "label": "Milk", "checked": false, "revision": 2]]
   private var done: Set<String> = []
+  private var weeks: [String: String] = [:]
   private var troubles: [Trouble] = []
   private var sent: [String] = []
   /// Runs while a change is under way.
@@ -19,6 +20,11 @@ final class Market: @unchecked Sendable {
   var keys: [String] { lock.withLock { sent } }
   var labels: [String] { lock.withLock { rows.map { $0["label"] as! String } } }
   func next(_ trouble: Trouble...) { lock.withLock { troubles = trouble } }
+  /// When each weekly task of Market is due. All of them are this member's.
+  var due: [String: String] {
+    get { lock.withLock { weeks } }
+    set { lock.withLock { weeks = newValue } }
+  }
   /// Another member ticks it off.
   func tick(_ id: String) { lock.withLock { set(id, true) } }
 
@@ -28,8 +34,26 @@ final class Market: @unchecked Sendable {
     rows[row]["revision"] = rows[row]["revision"] as! Int + 1
   }
 
+  /// Moves the date only if it is the one that was shown, as Stube does.
+  private func complete(_ id: String, _ body: [String: Any], _ key: String) throws -> (Int, Data) {
+    #expect(body["take_over"] as? Bool == false)
+    let day = Date.ISO8601FormatStyle().year().month().day()
+    let due = body["due_on"] as! String
+    let next = try day.parse(due).addingTimeInterval(7 * 86_400).formatted(day)
+    if !done.contains(key) {
+      guard weeks[id] ?? due == due else { return (409, Data()) }
+      done.insert(key)
+      if weeks[id] != nil { weeks[id] = next }
+    }
+    return (200, Data(#"{"id":"\#(id)","title":"","due_on":"\#(next)"}"#.utf8))
+  }
+
   func answer(_ request: URLRequest) throws -> (Int, Data)? {
     if request.httpMethod == "GET" {
+      if !due.isEmpty, request.url!.path.hasSuffix("/chores"), request.url!.query!.contains("market") {
+        let rows = due.map { ["id": $0, "title": $0, "due_on": $1, "assignee": "me"] }
+        return (200, try JSONSerialization.data(withJSONObject: ["items": rows]))
+      }
       guard request.url!.path.hasSuffix("/shopping"), request.url!.query!.contains("market")
       else { return nil }
       return (200, try JSONSerialization.data(withJSONObject: ["items": lock.withLock { rows }]))
@@ -46,6 +70,11 @@ final class Market: @unchecked Sendable {
       if case .lostRequest = trouble { throw URLError(.networkConnectionLost) }
       let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
       let path = request.url!.pathComponents
+      if path.last == "complete" {
+        let answer = try complete(path[path.count - 2], body, key)
+        if case .lostReply = trouble { throw URLError(.networkConnectionLost) }
+        return answer
+      }
       let id = request.httpMethod == "PUT" ? path[path.count - 2] : "new"
       if done.insert(key).inserted {
         if request.httpMethod == "PUT" {
@@ -62,7 +91,7 @@ final class Market: @unchecked Sendable {
 }
 
 /// A Watch with a sign-in of its own that does what `Phone` in `HubWatch.swift` does.
-private final class DirectWatch {
+final class DirectWatch {
   let market = Market()
   let store = WatchMemory()
   let tokens = WatchTokens(["r0"])
@@ -71,21 +100,30 @@ private final class DirectWatch {
   var ended = false
   /// What went to the phone.
   var phone: [Shopping.Request] = []
+  /// What the member looks at.
+  private var path = "market"
+  private let now: Date?
+  private let zone: TimeZone
 
-  init() throws {
-    lists = try Example().lists(store, tokens) { [market] in try market.answer($0) }
+  convenience init() throws { try self.init(Example(), at: nil, in: .current) }
+
+  init(_ example: Example, at now: Date?, in zone: TimeZone) throws {
+    (self.now, self.zone) = (now, zone)
+    lists = try example.lists(store, tokens) { [market] in try market.answer($0) }
   }
 
   var milk: Shopping.Page.Item { get throws { try #require(shopping.page?.items.first) } }
 
-  func read(_ list: String = "market") async {
-    await send(shopping.begin(list: list, direct: true))
+  func read(_ list: String? = nil) async {
+    path = list ?? path
+    await send(shopping.begin(list: path, direct: true))
   }
 
   /// Reads the page that the phone would show.
-  func readByPhone() async throws {
-    let request = shopping.begin(list: "market")
-    guard case .reply(var page) = await lists.read("market", at: .now) else { return }
+  func readByPhone(_ list: String = "market") async throws {
+    path = list
+    let request = shopping.begin(list: list)
+    guard case .reply(var page) = await lists.read(list, at: now ?? .now, in: zone) else { return }
     page["context"] = "session"
     shopping.receive(page, for: request, at: .now)
   }
@@ -103,12 +141,20 @@ private final class DirectWatch {
     await send(try #require(request), way) { try await self.add(serverGone: true) }
   }
 
+  /// Completes the weekly task that the page shows first.
+  func complete(serverGone: Bool = false) async throws {
+    let way = shopping.way(to: path, tapped: true, signedIn: true, serverGone: serverGone)
+    let chore = try #require(shopping.page?.weekly.first { $0.list != nil })
+    let request = shopping.complete(chore, list: path, way)
+    await send(try #require(request), way) { try await self.complete(serverGone: true) }
+  }
+
   private func send(
     _ request: Shopping.Request, _ way: Shopping.Way = .server,
     unsent: () async throws -> Void = {}
   ) async {
     guard way == .server else { return phone.append(request) }
-    switch await lists.answer(request, at: .now) {
+    switch await lists.answer(request, at: now ?? .now, in: zone) {
     case .reply(let fields):
       if shopping.receive(fields, for: request, at: .now) { await read() }
     case .phone:
@@ -322,28 +368,6 @@ struct DirectChangesTests {
       #expect(watch.phone.first?.arguments["context"] == "session")
       #expect(watch.phone.first?.addition?.label == (adding ? "Bread" : nil))
     }
-  }
-
-  @Test func weeklyTasksNeedThePhone() async throws {
-    var page = ShoppingTests().response
-    page["today"] = "2027-01-03"
-    page["chores"] = [["id": "bins", "title": "Bins", "due_on": "2027-01-03", "list": "l"]]
-    var shopping = Shopping()
-    shopping.receive(page, for: shopping.begin(list: "l", direct: true), at: .now)
-    let way = shopping.way(
-      to: "l", tapped: true, completing: true, signedIn: true, serverGone: false)
-    #expect(way == .meeting)
-    let chore = try #require(shopping.page?.weekly.first)
-    var away = shopping
-    away.losePhone()
-    #expect(away.phoneAway)
-    let refused = away.complete(chore, list: "l")
-    #expect(refused == nil)
-    let item = try #require(away.page?.items.first)
-    let tick = away.toggle(item, list: "l", .server)
-    #expect(tick != nil)
-    let completion = shopping.complete(chore, list: "l")
-    #expect(completion != nil)
   }
 
   @Test func confirmedChangeIsStored() async throws {

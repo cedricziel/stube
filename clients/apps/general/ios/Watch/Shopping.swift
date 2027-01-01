@@ -102,6 +102,8 @@ struct Shopping {
   struct Completion {
     let source, chore, due: String
     let key = UUID().uuidString
+    /// As in `Change`.
+    var way: Way?
 
     func matches(_ row: Page.Chore) -> Bool {
       source == row.list && chore == row.id && due == row.dueOn
@@ -271,19 +273,15 @@ struct Shopping {
     case meeting
   }
 
-  /// Weekly tasks are completed through the phone, which also reads Today and due tasks. The rest
-  /// goes there only when the server is gone. A change that was sent stays on its way.
-  func way(
-    to list: String?, tapped: Bool, completing: Bool = false, signedIn: Bool, serverGone: Bool
-  ) -> Way {
-    if tapped, !completing, let sentBy { return sentBy }
+  /// The phone reads Today. The rest goes there only when the server is gone. A change that was
+  /// sent stays on its way.
+  func way(to list: String?, tapped: Bool, signedIn: Bool, serverGone: Bool) -> Way {
+    if tapped, let sentBy { return sentBy }
     guard signedIn else { return .phone }
     let list = target(list)
-    if !completing, !serverGone, !Self.onPhoneOnly(list) { return .server }
+    if !serverGone, list != Self.todayRoute { return .server }
     return context == nil && (tapped || list != nil && list != Self.todayRoute) ? .meeting : .phone
   }
-
-  static func onPhoneOnly(_ list: String?) -> Bool { list == todayRoute || list == assigned }
 
   private func target(_ list: String?) -> String? {
     list ?? (selection == Self.todayRoute ? nil : selection)
@@ -307,8 +305,8 @@ struct Shopping {
     interrupted = false
     holding = false
     if pending?.direct == false { pending = nil }
-    kept = kept.filter { !Self.onPhoneOnly($0.key) }
-    if Self.onPhoneOnly(selection) {
+    kept[Self.todayRoute] = nil
+    if selection == Self.todayRoute {
       page = nil
       updated = nil
       selection = nil
@@ -316,10 +314,14 @@ struct Shopping {
   }
 
   /// Who may have got the change that has no answer yet.
-  private var sentBy: Way? { unconfirmed?.way ?? addition?.way }
+  private var sentBy: Way? { unconfirmed?.way ?? addition?.way ?? completion?.way }
 
   /// Only the phone can say what became of the last change.
   var changeNeedsPhone: Bool { phoneAway && sentBy == .phone }
+
+  /// What became of the completion is being read. Its row may get a new date under the finger, so
+  /// it waits.
+  var settling: Bool { loading && completion?.way == .server }
 
   private func allows(_ way: Way) -> Bool {
     (sentBy ?? way) == way && !(phoneAway && way == .phone)
@@ -331,6 +333,7 @@ struct Shopping {
     pending = nil
     if request.change != nil { unconfirmed?.way = nil }
     if request.addition != nil { addition?.way = nil }
+    if request.completion != nil { completion = nil }
   }
 
   mutating func findPhone() { phoneAway = false }
@@ -367,18 +370,20 @@ struct Shopping {
     return request
   }
 
-  mutating func complete(_ row: Page.Chore, list: String) -> Request? {
-    guard !writing, !phoneAway, unconfirmed == nil, draft == nil, addition == nil,
+  mutating func complete(_ row: Page.Chore, list: String, _ way: Way = .phone) -> Request? {
+    guard !writing, !settling, allows(way), unconfirmed == nil, draft == nil, addition == nil,
       message == nil, let source = row.list,
       let page, page.selected == list, let today = page.today, row.dueOn <= today,
       source == list || list == Self.assigned,
       page.lists.contains(where: { $0.id == source })
     else { return nil }
-    let intent = completion ?? Completion(source: source, chore: row.id, due: row.dueOn)
+    var intent = completion ?? Completion(source: source, chore: row.id, due: row.dueOn)
     guard intent.matches(row), page.chores?.contains(where: intent.matches) == true else { return nil }
     conflict = false
+    var request = begin(list: list, writing: true, direct: way == .server)
+    request.repeated = sentBy == .server
+    intent.way = way
     completion = intent
-    var request = begin(list: list, writing: true)
     request.completion = intent
     return request
   }
@@ -464,7 +469,7 @@ struct Shopping {
       return true
     case "unavailable" where sentBy == .server && page != nil && request.list == selection:
       // The server may have made the change. Its row stays, so that it can be sent there again.
-      return request.change != nil || request.addition != nil
+      return request.change != nil || request.addition != nil || request.completion != nil
     case "ok":
       guard !pendingRequest.suspended else { return false }
       guard let data = try? JSONSerialization.data(withJSONObject: result),
