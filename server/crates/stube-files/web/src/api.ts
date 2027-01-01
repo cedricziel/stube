@@ -322,8 +322,9 @@ export async function getPath(
 ): Promise<readonly FileNode[]> {
   const params = { path: { id: pathId(id) } };
   const { data } = await clientOf(api).GET("/api/files/v1/nodes/{id}/path", { params, signal });
+  // The server's own links name a folder by its UUID alone, so `id` may be that.
   // It holds only `id`, `kind` and `name`. Callers list it with the node itself and read no more.
-  return data.items.filter((node) => node.id !== id) as readonly Pick<FileNode, "id" | "kind" | "name">[] as readonly FileNode[];
+  return data.items.filter((node) => node.id !== id && pathId(node.id) !== id) as readonly Pick<FileNode, "id" | "kind" | "name">[] as readonly FileNode[];
 }
 
 /** The account's Files settings (files design D17). */

@@ -1,6 +1,7 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "./mount.ts";
+import { pathId } from "../src/api.ts";
 import {
   FAMILY,
   SPACES_PATH,
@@ -129,9 +130,13 @@ describe("Files views", () => {
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${DOCS.id}`);
   });
 
-  it("does_not_repeat_the_current_folder_when_path_includes_it", async () => {
+  it.each([
+    ["its global id", DOCS.id],
+    // The server's own links, such as a notice's, name it so.
+    ["its UUID alone", pathId(DOCS.id)],
+  ])("does_not_repeat_the_current_folder_when_path_includes_it, opened by %s", async (_, id) => {
     const { el } = open(
-      `/folder/${DOCS.id}`,
+      `/folder/${id}`,
       folder(DOCS, [], [HOME_ROOT, DOCS]),
     );
     const nav = await waitFor(() => {
