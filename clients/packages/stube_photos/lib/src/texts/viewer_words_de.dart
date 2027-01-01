@@ -145,6 +145,12 @@ class GermanViewerWords extends ViewerWords {
   @override
   String get closeInfo => 'Fotoinfos schließen';
   @override
+  String get takenFromFileName => 'Aus dem Dateinamen; Zeitzone unbekannt';
+  @override
+  String get takenFromFileTime =>
+      'Kein Aufnahmedatum; zu diesem Zeitpunkt wurde die Datei hinzugefügt '
+      'oder zuletzt geändert';
+  @override
   String get loadingInfo => 'Fotoinfos werden geladen';
   @override
   String size(int bytes) => byteSize(bytes, comma: true);

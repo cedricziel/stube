@@ -470,6 +470,7 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 - **WHEN** a member opens Photo info on a loaded Library still in Hub or Photos
 - **THEN** the viewer reads only that asset through the active session and shows, in this order, the capture date and time where the photo was taken, the place, the camera, and the file name with its dimensions and size, without fetching the original
 - **AND** a detail the server did not send is left out, so a person who was not told the place or given the file sees neither
+- **AND** a date from the file name or from the file's own time says so below it, and the file's own time is on the phone's clock
 - **AND** date and time follow the phone's language and its 12 or 24 hour setting
 - **AND** closing returns to the same preview without reloading it, with focus on the info button
 

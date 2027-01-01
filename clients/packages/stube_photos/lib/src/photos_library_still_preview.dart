@@ -1132,7 +1132,19 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (info == null) return StubeLoading(label: _says.loadingInfo);
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final taken = photoTakenWords(context, info.takenLocal);
+    final fileTime = info.fileTime;
+    final taken = photoTakenWords(
+      context,
+      fileTime == null ? info.takenLocal : '${fileTime.toLocal()}',
+    );
+    final guessed = fileTime != null
+        ? _says.takenFromFileTime
+        : info.fromFileName
+        ? _says.takenFromFileName
+        : null;
+    final quiet = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     final size = [?info.dimensions, _says.size(info.bytes)].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1145,13 +1157,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
               children: [
                 if (taken != null)
                   Text(taken, style: theme.textTheme.titleMedium),
-                if (info.place.isNotEmpty)
-                  Text(
-                    info.place,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
+                if (taken != null && guessed != null)
+                  Text(guessed, style: quiet),
+                if (info.place.isNotEmpty) Text(info.place, style: quiet),
               ],
             ),
           ),
