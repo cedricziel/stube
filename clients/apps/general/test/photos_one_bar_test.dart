@@ -3,6 +3,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_modules.dart';
@@ -12,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/bundled_font.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/home.dart';
@@ -174,5 +176,100 @@ void main() {
     expect(find.byType(AppBar), findsOneWidget);
     expect(glass, findsOneWidget);
     expect(bell, findsOneWidget);
+  });
+
+  // Enough photos to scroll the month's heading away.
+  void september() => server
+    ..libraryMonth = '2026-09'
+    ..libraryIds = [
+      for (var i = 10; i < 70; i++)
+        'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4$i',
+    ];
+
+  Future<void> german(WidgetTester tester, Size size) async {
+    september();
+    await tester.runAsync(loadBundledFont);
+    tester.platformDispatcher.localesTestValue = const [Locale('de')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    await open(tester, size);
+    await tester.tap(
+      size.width < 600
+          ? tab('Photos')
+          : find.descendant(
+              of: find.byType(NavigationRail),
+              matching: find.text('Photos'),
+            ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
+      what: 'the library',
+    );
+    await settle(tester);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+    await tester.pumpAndSettle();
+  }
+
+  final month = find.byWidgetPredicate(
+    (widget) => widget is Text && widget.semanticsLabel == 'September 2026',
+  );
+
+  testWidgets('a narrow row shortens the month instead of cutting it', (
+    tester,
+  ) async {
+    await german(tester, const Size(320, 700));
+
+    expect(tester.widget<Text>(month).data, isNot('September 2026'));
+    expect(tester.widget<Text>(month).data, startsWith('Sept'));
+    final drawn = find.descendant(of: month, matching: find.byType(RichText));
+    expect(
+      tester.renderObject<RenderParagraph>(drawn).didExceedMaxLines,
+      isFalse,
+    );
+  });
+
+  testWidgets('a row with room names the month in full', (tester) async {
+    await german(tester, const Size(900, 844));
+
+    expect(tester.widget<Text>(month).data, 'September 2026');
+  });
+
+  testWidgets('selecting photos puts the row away for the selection bar', (
+    tester,
+  ) async {
+    september();
+    await open(tester, const Size(320, 700));
+    await photos(tester, tab('Photos'));
+    await tester.pumpAndSettle();
+    final tile = find.byType(StubeMediaTile).first;
+    final before = tester.getRect(tile);
+
+    // The corner: the fake sends no picture, so a retry button fills the middle.
+    await tester.longPressAt(before.topLeft + const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(find.byType(StubeSelectionBar), findsOneWidget);
+
+    expect(find.text('Albums'), findsNothing);
+    expect(find.byTooltip('Search'), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
+    final bar = tester.getRect(find.byType(StubeSelectionBar));
+    expect(bar.top, 0);
+    expect(bar.height, 47 + kToolbarHeight);
+    expect(tester.getRect(tile).top, before.top);
+
+    await tester.tap(find.byTooltip('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Search'), findsOneWidget);
+    expect(tester.getRect(tile).top, before.top);
+  });
+
+  testWidgets('the Library below the row keeps no room for the status bar', (
+    tester,
+  ) async {
+    await open(tester, const Size(320, 700));
+    await photos(tester, tab('Photos'));
+
+    final list = tester.element(find.byType(CustomScrollView));
+    expect(MediaQuery.paddingOf(list).top, 0);
   });
 }

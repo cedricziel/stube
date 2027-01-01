@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/rendering.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -466,7 +467,11 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       final headingGone =
           row.kind != PhotosTimelineRowKind.month ||
           _inRows(position) >= row.offset + row.extent;
-      if (headingGone) shown = _monthName(rows.months[row.month].key);
+      if (headingGone) {
+        final key = rows.months[row.month].key;
+        shown = _monthName(key);
+        title.shorter = _shorterMonthNames(key);
+      }
     }
     if (shown == _published && (shown == null || title.value == shown)) return;
     _published = shown;
@@ -475,6 +480,18 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
 
   String _monthName(String key) =>
       MaterialLocalizations.of(context).formatMonthYear(_monthFromKey(key));
+
+  /// With the year, then without it.
+  List<String> _shorterMonthNames(String key) {
+    final name = Localizations.localeOf(context).toString();
+    // Without that language's dates, English rather than a failure.
+    final locale = DateFormat.localeExists(name) ? name : null;
+    final month = _monthFromKey(key);
+    return [
+      DateFormat.yMMM(locale).format(month),
+      DateFormat.MMM(locale).format(month),
+    ];
+  }
 
   /// What [_monthSize] measured, by width, for the inputs in [_monthSizeInputs].
   final _monthSizes = <double, Size>{};

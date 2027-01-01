@@ -346,8 +346,12 @@ void main() {
         .position;
     position.jumpTo(position.maxScrollExtent);
     await idle(tester);
+    // A narrow row may show fewer letters; a screen reader hears the same name.
+    final named = find.byWidgetPredicate(
+      (widget) => widget is Text && widget.semanticsLabel == heading,
+    );
     expect(
-      tester.getCenter(find.text(heading).hitTestable()).dy,
+      tester.getCenter(named.hitTestable()).dy,
       closeTo(tester.getCenter(albums).dy, 1),
     );
     expect(tester.getTopLeft(albums), top);

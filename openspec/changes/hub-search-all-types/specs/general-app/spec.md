@@ -16,6 +16,14 @@ exception: it has one bar, whose magnifier searches photos.
 - **WHEN** a member opens Photos in Hub on a phone
 - **THEN** one bar holds Albums, the photo search and the notifications, and the household search stays on Home
 
+#### Scenario: Selecting on the Photos tab of a phone
+- **WHEN** a member selects photos on the Photos tab
+- **THEN** the selection bar takes the place of the row, below the status bar and with no gap under it
+
+#### Scenario: A month that does not fit the row
+- **WHEN** the open month's full name does not fit the row
+- **THEN** it shows a short form, without the year if need be, and a screen reader hears the full name
+
 #### Scenario: Smallest phone and large text
 - **WHEN** the window is 320 pixels wide and the text has twice its size
 - **THEN** the title, the magnifier and the bell are whole, and each button is at least 48 by 48
