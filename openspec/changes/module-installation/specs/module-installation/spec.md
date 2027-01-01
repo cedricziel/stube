@@ -95,8 +95,12 @@ The administrator SHALL see what a version can do before approving it, and SHALL
 - **THEN** the page shows its name, repository, version and SHA-256, and each action with its title, its description, whether it reads, changes or deletes, and whether it asks every time
 
 #### Scenario: Later version
-- **WHEN** another version of the module is approved already
-- **THEN** the page marks actions that are new, gone, or may do more than in the approved version
+- **WHEN** another version of the module was approved before, also if it was stopped since
+- **THEN** the page marks actions that are new, gone, or may do more than in the version approved last
+
+#### Scenario: The version that runs would be deleted
+- **WHEN** approving this version deletes the one that runs now, because another one was approved after that
+- **THEN** the page says so, and how to avoid it
 
 #### Scenario: Data exists already
 - **WHEN** a household has already made a choice for a module with this ID, and no version was ever approved here

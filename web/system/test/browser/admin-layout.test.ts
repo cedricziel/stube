@@ -44,7 +44,7 @@ describe("Admin navigation in a narrow app window", () => {
     expect(groups).toEqual([
       ["Household", ["Members", "Invitations"]],
       ["Backups and storage", ["Backups", "Storage", "Household data"]],
-      ["Setup", ["Apps", "Search", "Sign-in"]],
+      ["Setup", ["Apps", "Modules", "Search", "Sign-in"]],
     ]);
     // Every row has its icon.
     for (const link of within(nav).getAllByRole("link"))

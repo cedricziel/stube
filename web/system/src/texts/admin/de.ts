@@ -36,6 +36,7 @@ export const de: AdminTexts = {
     },
     intros: {
       apps: "Wähle aus, welche Apps dieser Haushalt nutzt.",
+      modules: "Apps, die andere gebaut haben, aus ihren Releases auf GitHub.",
       search:
         "Lege fest, wie die Suche Texte liest, oder baue ihren Index neu auf.",
       signIn: "Wie sich Personen anmelden und zum Haushalt dazukommen.",
@@ -52,6 +53,7 @@ export const de: AdminTexts = {
       members: "Mitglieder",
       invitations: "Einladungen",
       apps: "Apps",
+      modules: "Module",
       storage: "Speicher",
       search: "Suche",
       signIn: "Anmeldung",
@@ -316,6 +318,113 @@ export const de: AdminTexts = {
     removeEffect:
       "Niemand kann sich mehr damit anmelden. Beitrittsregeln, die diesen Anbieter verwenden, werden auch entfernt.",
     removed: (provider) => `${provider} wurde entfernt.`,
+  },
+  modules: {
+    show: "Module anzeigen",
+    none: "Hier wurde noch kein Modul installiert.",
+    list: "Versionen von Modulen",
+    restart:
+      "Starte Stube neu, um die Änderung abzuschließen. Bis dahin bleibt alles, wie es war.",
+    states: {
+      fetching: "Wird von GitHub geholt…",
+      checking: "Wird geprüft…",
+      ready: "Bereit zur Durchsicht. Es läuft noch nicht.",
+      failed: "Diese Version lässt sich nicht installieren.",
+      running: "Läuft",
+      notRunning: "Freigegeben, läuft aber nicht",
+      stops: "Läuft bis zum nächsten Neustart",
+      kept: "Läuft nicht. Bleibt hier, damit du zu dieser Version zurückkehren kannst.",
+    },
+    notRunning: {
+      "restart-needed": "Startet beim nächsten Neustart",
+      "installing-off":
+        "Läuft nicht, weil die Einstellungsdatei des Servers installierte Module abschaltet.",
+      disabled:
+        "Läuft nicht, weil die Einstellungsdatei des Servers es abschaltet.",
+      damaged:
+        "Läuft nicht, weil die gespeicherten Dateien beschädigt sind. Füge dieselbe Version noch einmal hinzu oder gib eine andere frei.",
+      "replaced-by-folder":
+        "Läuft nicht, weil im Modulordner des Servers ein Modul mit derselben ID liegt.",
+      "folder-unreadable":
+        "Läuft nicht, weil Stube den Modulordner des Servers nicht lesen konnte. Prüfe den Ordner und starte dann neu.",
+      "cannot-run":
+        "Läuft nicht, weil es nicht zu dieser Version von Stube passt. Suche nach einer neueren Version.",
+    },
+    failures: {
+      "github-unreachable":
+        "GitHub hat nicht geantwortet. Prüfe die Internetverbindung des Servers, verwirf diesen Eintrag und versuche es noch einmal.",
+      "github-busy":
+        "GitHub möchte gerade weniger Anfragen. Verwirf diesen Eintrag und versuche es in einer Stunde noch einmal.",
+      "repository-not-found":
+        "Auf GitHub gibt es kein öffentliches Repository mit diesem Namen.",
+      "release-not-found": "Das Repository hat kein Release dieser Version.",
+      "release-changeable":
+        "Der Autor könnte dieses Release noch ändern. Bitte ihn, im Repository unveränderliche Releases einzuschalten und die Version noch einmal zu veröffentlichen.",
+      "file-missing":
+        "Im Release fehlt eine der beiden Dateien module.toml und module.wasm.",
+      "file-too-large": "Eine Datei dieses Releases ist zu groß.",
+      "digest-mismatch": "Eine Datei ist nicht die, die GitHub beschreibt.",
+      "version-mismatch": "Das Modul selbst nennt eine andere Version.",
+      "id-invalid": "Die ID des Moduls ist ungültig.",
+      "other-publisher":
+        "Ein Modul mit dieser ID kommt hier schon aus einem anderen Repository.",
+      "id-taken": "Ein anderes Modul auf diesem Server hat diese ID.",
+      "check-interrupted":
+        "Stube wurde beendet, während es diese Version prüfte. Verwirf diesen Eintrag, bevor du es noch einmal versuchst.",
+      "installing-off":
+        "Die Einstellungsdatei des Servers schaltet das Installieren ab.",
+      "cannot-run": "Diese Version kann hier nicht laufen. Für den Autor:",
+    },
+    nowReady: (module) => `${module} ist bereit zur Durchsicht.`,
+    nowFailed: (module) => `${module} lässt sich nicht installieren.`,
+    add: "Modul hinzufügen…",
+    addTitle: "Modul hinzufügen",
+    addAdvice:
+      "Stube holt die Version und prüft sie. Sie läuft erst, wenn du sie freigibst.",
+    repository: "Repository auf GitHub",
+    repositoryAdvice: "Die Adresse oder besitzer/name.",
+    version: "Version",
+    versionAdvice: "Die genaue Nummer, etwa 1.2.0.",
+    fetch: "Holen",
+    review: "Ansehen",
+    reviewOne: (module) => `${module} ansehen`,
+    discard: "Verwerfen",
+    discardOne: (module) => `${module} verwerfen`,
+    question: (module, version) => `Darf ${module} ${version} laufen?`,
+    trust:
+      "Installiere ein Modul nur, wenn du seinem Autor vertraust. Stube begrenzt, was es erreicht. Alle Einträge unter seiner ID kann es aber verwenden.",
+    from: "Repository",
+    fingerprint: "SHA-256 der Dateien",
+    usedBefore: (module) =>
+      `Auf diesem Server wurde schon einmal ein Modul mit dieser ID genutzt. ${module} kann dessen Einträge verwenden. Mit der Freigabe wird das Modul in jedem Haushalt ausgeschaltet, in dem es an war, bis es dort wieder jemand einschaltet.`,
+    lost: (running, approved) =>
+      `Version ${running} läuft noch, und ${approved} ist noch nicht gestartet. Wenn du diese Version jetzt freigibst, kannst du nur noch zu ${approved} zurückkehren. Um erst zu sehen, ob ${approved} funktioniert, brich ab und starte Stube neu.`,
+    lostAfterStop: (running, stopped) =>
+      `Version ${running} läuft noch, wird mit dieser Freigabe aber gelöscht. Zurückkehren kannst du dann nur noch zu ${stopped}, die beendet wurde. Um ${running} zu behalten, brich ab und kehre zuerst zu ihr zurück.`,
+    can: "Was es kann",
+    reads: "Liest Einträge.",
+    changes: "Legt Einträge an und ändert sie.",
+    deletes: "Kann Einträge löschen.",
+    asks: "Ein Assistent fragt jedes Mal nach.",
+    isNew: "Neu",
+    doesMore: "Kann mehr als vorher",
+    gone: "Nicht mehr dabei",
+    approve: "Freigeben",
+    approved: (module) => `${module} startet beim nächsten Neustart.`,
+    keepsRunning: (module) => `${module} läuft weiter.`,
+    goBackMenu: "Zurückkehren…",
+    goBackTo: (module) => `Zu ${module} zurückkehren`,
+    goBack: "Zu dieser Version zurückkehren",
+    startAgainMenu: "Wieder starten…",
+    startAgainOne: (module) => `${module} wieder starten`,
+    startAgain: "Wieder starten",
+    stop: "Beenden",
+    stopOne: (module) => `${module} beenden`,
+    stopQuestion: (module) => `${module} beenden?`,
+    stopEffect:
+      "Es endet beim nächsten Neustart. Die Einträge bleiben, aber niemand kann sie lesen oder exportieren, bis das Modul wieder läuft. Du kannst es hier ohne Download wieder starten.",
+    willNotStart: (module) => `${module} wird nicht gestartet.`,
+    stopped: (module) => `${module} endet beim nächsten Neustart.`,
   },
   serverFolders: {
     title: "Ordner auf den Festplatten des Servers",

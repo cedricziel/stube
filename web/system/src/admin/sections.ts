@@ -4,14 +4,15 @@ import Apps from "./Apps.svelte";
 import Invitations from "./Invitations.svelte";
 import HouseholdData from "./HouseholdData.svelte";
 import Members from "./Members.svelte";
+import Modules from "./Modules.svelte";
 import BackupsPage from "./BackupsPage.svelte";
 import Search from "./Search.svelte";
 import SignIn from "./SignIn.svelte";
 import Storage from "./Storage.svelte";
 
 /**
- * The sections, named in the language of the page. The backups are only for who runs the
- * server, so nobody else is listed an empty page.
+ * The sections, named in the language of the page. The backups and the modules are only for
+ * who runs the server, so nobody else is listed an empty page.
  */
 export function adminSections(instanceAdmin: boolean): Sections {
   const { groups, sections } = adminTexts().admin;
@@ -22,6 +23,13 @@ export function adminSections(instanceAdmin: boolean): Sections {
     group: groups.safe,
     icon: "restore",
     view: BackupsPage,
+  } as const;
+  const modules = {
+    path: "/modules",
+    label: sections.modules,
+    group: groups.setup,
+    icon: "download",
+    view: Modules,
   } as const;
   return [
     {
@@ -61,6 +69,7 @@ export function adminSections(instanceAdmin: boolean): Sections {
       icon: "grid",
       view: Apps,
     },
+    ...(instanceAdmin ? [modules] : []),
     {
       path: "/search",
       label: sections.search,

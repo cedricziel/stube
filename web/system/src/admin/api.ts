@@ -25,3 +25,6 @@ export type AdminMount = Schemas["AdminMount"];
 export type MountRoot = Schemas["MountRoot"];
 export type HostFolder = Schemas["HostFolder"];
 export type HostFolders = Schemas["HostFolders"];
+/** One version of a module from a release, with what its actions can do. */
+export type ModulePackage = Schemas["ModulePackage"];
+export type ModulePackageAction = Schemas["ModulePackageAction"];
