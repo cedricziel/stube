@@ -9,13 +9,15 @@ use stube_db::records::RecordStore;
 use stube_sdk::actions::{ActionDescriptor, ActionError, ActionHandler};
 use stube_sdk::authz::{Authz, AuthzError, ObjectRef};
 use stube_sdk::contributions::AllContributions;
-use stube_sdk::events::EventSubscriber;
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::jobs::ErrorCode;
 use stube_sdk::records::{
     ComparisonApproval, ComparisonApprovals, ComparisonCheck, ComparisonSource,
 };
 use stube_sdk::{
-    BoxFuture, CoreProblem, GlobalId, HouseholdId, HouseholdTx, Principal, PrincipalKind, Problem,
+    BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdId, HouseholdTx, ModuleError,
+    Principal, PrincipalKind, Problem,
 };
 use uuid::Uuid;
 
@@ -318,4 +320,59 @@ impl ComparisonApprovals for Service {
             RecordStore::disable_comparison_in(tx, actor, binding, generation, consumer).await
         })
     }
+}
+
+/// Removes the comparison bindings of an account whose account was deleted.
+struct AccountPurge;
+
+impl EventHandler for AccountPurge {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(scope) = delivery.household_scope().cloned() else {
+                return Ok(());
+            };
+            if event.household != scope.household() {
+                return Ok(());
+            }
+            let Some(account) = event
+                .data
+                .get("account")
+                .and_then(Value::as_str)
+                .and_then(|text| text.parse::<GlobalId>().ok())
+                .map(|id| id.uuid())
+            else {
+                return Err(code("payload-invalid"));
+            };
+            let Some(tx) = delivery.household_tx() else {
+                return Err(code("wrong-scope"));
+            };
+            stube_db::records::purge_account_comparisons(tx, account)
+                .await
+                .map_err(|_| code("purge-failed"))
+        })
+    }
+}
+
+fn code(name: &'static str) -> ErrorCode {
+    ErrorCode::new(name).unwrap_or(ErrorCode::PANICKED)
+}
+
+/// Contributes the core subscriber that removes a deleted account's comparison bindings.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the core module part signature returns a result"
+)]
+pub(crate) fn contribute_account_purge(
+    contributions: &mut Contributions,
+) -> Result<(), ModuleError> {
+    contributions.add(EventSubscriber::new(
+        "core.comparison-account-purge",
+        ["dev.stube.core.account.deleted"],
+        Arc::new(AccountPurge),
+    ));
+    Ok(())
 }
