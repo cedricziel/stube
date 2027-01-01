@@ -274,6 +274,44 @@ async fn taken_id_is_refused() {
 }
 
 #[tokio::test]
+async fn id_of_another_publisher_is_refused() {
+    let f = Fixture::new().await;
+    f.github
+        .publishes("v1.0.0", &manifest("shelf", "1.0.0"), COMPONENT);
+    let db = f.test.db();
+    let mut tx = db.instance_tx().await.unwrap();
+    let (theirs, account) = (Uuid::now_v7(), AccountId::new());
+    module_packages::request(
+        &mut tx,
+        theirs,
+        "bo/shelf",
+        "3.0.0",
+        Uuid::now_v7(),
+        account,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    module_packages::checking(db, theirs).await.unwrap();
+    let checked = module_packages::Checked {
+        repository_id: 8,
+        module_id: "shelf",
+        module_name: "Shelf",
+        manifest: b"",
+        component: b"",
+        sha256: [0; 32],
+        actions: json!([]),
+    };
+    module_packages::ready(db, theirs, &checked).await.unwrap();
+    let mut tx = db.instance_tx().await.unwrap();
+    module_packages::approve(&mut tx, theirs, &"00".repeat(32), account)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    f.fails("other-publisher").await;
+}
+
+#[tokio::test]
 async fn unreachable_github_fails_after_its_retries() {
     for (status, code) in [(502, "github-unreachable"), (429, "github-busy")] {
         let f = Fixture::new().await;
