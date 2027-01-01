@@ -138,23 +138,5 @@ pub(crate) async fn wait_runs(w: &World, rule: Uuid, count: usize) -> Vec<(Uuid,
 }
 
 pub(crate) async fn wait_events_delivered(w: &World) {
-    fixture::wait_until("workflows event delivery", || async {
-        let admin = w.f.admin_pool().await;
-        let done: bool = sqlx::query_scalar(
-            "SELECT NOT EXISTS (SELECT 1 FROM core.events \
-               WHERE household_id = $1 AND position IS NULL) \
-             AND coalesce((SELECT scanned FROM core.event_subscriptions \
-               WHERE subscriber = 'workflows.pantry'), 0) \
-               >= (SELECT coalesce(max(position), 0) FROM core.events) \
-             AND coalesce((SELECT l.position >= l.target FROM core.event_lanes l \
-               WHERE l.subscriber = 'workflows.pantry' AND l.household_id = $1), true)",
-        )
-        .bind(w.f.home)
-        .fetch_one(&admin)
-        .await
-        .unwrap();
-        admin.close().await;
-        done.then_some(())
-    })
-    .await;
+    workflow::wait_events_delivered(&w.f, w.f.home).await;
 }

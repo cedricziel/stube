@@ -13,23 +13,23 @@ mod net;
 mod parity;
 #[path = "workflow_purchase/setup.rs"]
 mod setup;
+#[path = "common/workflow.rs"]
+mod workflow;
 
 use std::time::Duration;
 
-use parity::Fixture;
 use serde_json::{Value, json};
 use setup::{
-    Item, Job, LABEL, PATIENCE, PURCHASE, QUEUE, Receipt, ReceiptRow, RunState, World, begin_core,
-    pid, principal, wait_until, wait_until_blocked,
+    Item, Job, LABEL, PURCHASE, QUEUE, Receipt, ReceiptRow, RunState, World, begin_core, pid,
+    principal, wait_until, wait_until_blocked,
 };
 use stube_identity::accounts::Accounts;
-use stube_sdk::db::sqlx::{self, PgPool};
+use stube_sdk::db::sqlx;
 use stube_sdk::events::EventId;
 use stube_sdk::mcp::ToolCallCtx;
 use stube_sdk::{GlobalId, HouseholdId, Module, Principal, TxScope};
-use stube_workflows::Workflows;
-use tokio::sync::oneshot;
 use uuid::Uuid;
+use workflow::{Worker, install_item_faults, item_fault_calls};
 
 struct Call {
     principal: Principal,
@@ -819,33 +819,8 @@ impl World {
 
     /// Retries a scheduled job without waiting for its exponential backoff.
     pub(crate) async fn drive_retries(&self, id: Uuid) -> Job {
-        let deadline = tokio::time::Instant::now() + PATIENCE;
-        loop {
-            let job = self.job(id).await;
-            if matches!(job.state.as_str(), "succeeded" | "dead" | "cancelled") {
-                return job;
-            }
-            if job.state == "scheduled" {
-                sqlx::query(
-                    "UPDATE core.jobs SET run_at = now(), updated_at = now() \
-                     WHERE id = $1 AND state = 'scheduled'",
-                )
-                .bind(id)
-                .execute(&self.admin)
-                .await
-                .unwrap();
-                sqlx::query("SELECT pg_notify('core_jobs', $1)")
-                    .bind(QUEUE)
-                    .execute(&self.admin)
-                    .await
-                    .unwrap();
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "job did not finish: {job:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        workflow::drive_retries(&self.admin, QUEUE, id).await;
+        self.job(id).await
     }
 
     pub(crate) async fn choose_module(&self, module: &str, enabled: bool) {
@@ -1047,36 +1022,6 @@ impl World {
     }
 }
 
-pub(crate) async fn install_item_faults(admin: &PgPool, failures: i64) {
-    let sql = format!(
-        "DROP TRIGGER IF EXISTS test_fail_item ON m_tasks.shopping_items; \
-         DROP FUNCTION IF EXISTS m_tasks.test_fail_item(); \
-         DROP SEQUENCE IF EXISTS m_tasks.test_fail_seq; \
-         CREATE SEQUENCE m_tasks.test_fail_seq; \
-         GRANT USAGE, SELECT ON SEQUENCE m_tasks.test_fail_seq TO PUBLIC; \
-         CREATE FUNCTION m_tasks.test_fail_item() RETURNS trigger LANGUAGE plpgsql AS $$ \
-         BEGIN \
-           IF nextval('m_tasks.test_fail_seq') <= {failures} THEN \
-             RAISE EXCEPTION 'test item insert failure'; \
-           END IF; \
-           RETURN NEW; \
-         END $$; \
-         CREATE TRIGGER test_fail_item BEFORE INSERT ON m_tasks.shopping_items \
-         FOR EACH ROW EXECUTE FUNCTION m_tasks.test_fail_item();"
-    );
-    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-        .execute(admin)
-        .await
-        .unwrap();
-}
-
-pub(crate) async fn item_fault_calls(admin: &PgPool) -> i64 {
-    sqlx::query_scalar("SELECT last_value FROM m_tasks.test_fail_seq")
-        .fetch_one(admin)
-        .await
-        .unwrap()
-}
-
 pub(crate) fn assert_opaque(job: &Job, label: &str, list: Uuid, cells: &[&str]) {
     let payload: Value = serde_json::from_str(&job.payload).unwrap();
     let object = payload.as_object().unwrap();
@@ -1099,45 +1044,5 @@ pub(crate) fn assert_opaque(job: &Job, label: &str, list: Uuid, cells: &[&str]) 
     for cell in cells {
         assert!(!code.contains(cell), "job error code leaked {cell}: {code}");
         assert_ne!(run_id, *cell);
-    }
-}
-
-pub(crate) struct Worker {
-    stop: Option<oneshot::Sender<()>>,
-    task: tokio::task::JoinHandle<Result<(), stube::worker::WorkerError>>,
-}
-
-impl Worker {
-    pub(crate) fn start(f: &Fixture) -> Self {
-        let modules: Vec<Box<dyn Module>> = vec![
-            Box::new(stube_tables::Tables::default()),
-            Box::new(stube_tasks::Tasks::default()),
-            Box::new(Workflows::default()),
-        ];
-        let env = f.env();
-        let sources = inprocess::sources(&env, f.dir());
-        let loaded = stube::server::load(&sources, modules).unwrap();
-        let worker = stube::worker::Worker {
-            queues: vec![QUEUE.into()],
-            concurrency: None,
-        };
-        let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(async move {
-            stube::worker::serve(loaded, &worker, async move {
-                let _ = stopped.await;
-            })
-            .await
-        });
-        Self {
-            stop: Some(stop),
-            task,
-        }
-    }
-
-    pub(crate) async fn stop(mut self) {
-        let _ = self.stop.take().unwrap().send(());
-        let ended = tokio::time::timeout(PATIENCE, self.task).await;
-        assert!(ended.is_ok(), "worker did not stop");
-        ended.unwrap().unwrap().unwrap();
     }
 }
