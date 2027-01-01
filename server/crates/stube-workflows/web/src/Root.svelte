@@ -390,8 +390,7 @@
       </span>
     </header>
     <p
-      class="live"
-      class:shown={notice !== ""}
+      class={["live", { shown: notice !== "" }]}
       role="status"
       aria-live="polite"
     >

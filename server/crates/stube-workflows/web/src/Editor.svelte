@@ -688,8 +688,7 @@
 <section class="editor" aria-label={t.editor.title}>
   <h1 bind:this={heading} tabindex="-1">{t.editor.title}</h1>
   <p
-    class="notice"
-    class:shown={announcement !== ""}
+    class={["notice", { shown: announcement !== "" }]}
     role="status"
     aria-live="polite"
   >
