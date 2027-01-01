@@ -45,6 +45,7 @@ describe("The Photos frame in German", () => {
         changes: 0,
         onview: nothing,
         onpeople: nothing,
+        onmap: nothing,
         onallalbums: nothing,
         onalbum: nothing,
         onnew: nothing,
@@ -61,6 +62,7 @@ describe("The Photos frame in German", () => {
       "Favoriten",
       "Archiv",
       "Personen",
+      "Karte",
       "Alle Alben",
       "Neues Album",
     ])
@@ -81,6 +83,7 @@ describe("The Photos frame in German", () => {
         signal,
         changes: 0,
         people: true,
+        map: true,
         current: "timeline",
         onselect: nothing,
       },
@@ -92,6 +95,7 @@ describe("The Photos frame in German", () => {
     );
     expect(tabs.getByRole("button", { name: "Mediathek" })).toBeTruthy();
     expect(tabs.getByRole("button", { name: "Personen" })).toBeTruthy();
+    expect(tabs.getByRole("button", { name: "Karte" })).toBeTruthy();
     expect(
       await tabs.findByRole("button", { name: /^Alben\s*1\s*neu$/ }),
     ).toBeTruthy();

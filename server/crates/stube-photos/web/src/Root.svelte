@@ -37,6 +37,7 @@
     neighbour,
     type MonthRows,
   } from "./rows.ts";
+  import type { View } from "./mercator.ts";
   import PhotosNav from "./PhotosNav.svelte";
   import Uploads from "./Uploads.svelte";
   import {
@@ -69,7 +70,14 @@
   import AlbumMenu from "./AlbumMenu.svelte";
   import type { AlbumStep, AskAlbum } from "./album-actions.ts";
   import PhotosSidebar from "./PhotosSidebar.svelte";
-  import { parseAssetRoute, type Section } from "./routes.ts";
+  import {
+    areaPath,
+    isMapRoute,
+    MAP_PATH,
+    parseAreaRoute,
+    parseAssetRoute,
+    type Section,
+  } from "./routes.ts";
   import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
   import {
@@ -136,14 +144,15 @@
   });
   const texts = photosTexts();
   /**
-   * The route of the timeline: the last one that was not the Albums or People screen or a single asset. The
+   * The route of the timeline: the last one that was not the Albums, People or Map screen or a single asset. The
    * timeline keeps working from it while either is on top, so it is neither reset nor reloaded.
    */
   let route: Route = $state(
     untrack(() =>
       parseAlbumRoute(ctx.route.path) ||
       parseAssetRoute(ctx.route.path) ||
-      ctx.route.path === PEOPLE_PATH
+      ctx.route.path === PEOPLE_PATH ||
+      ctx.route.path === MAP_PATH
         ? { path: "/", query: new URLSearchParams() }
         : ctx.route,
     ),
@@ -227,9 +236,20 @@
   const onAlbums = $derived(albumRoute !== null);
   const onPeople = $derived(albumsAllowed && current.path === PEOPLE_PATH);
   /** Whether another screen lies over the timeline. */
-  const away = $derived(onAlbums || onPeople);
+  const onMap = $derived(albumsAllowed && current.path === MAP_PATH);
+  const away = $derived(onAlbums || onPeople || onMap);
   /** Whose photos the timeline shows: `null` for all photos, `undefined` for an address of nobody. */
   const person = $derived(albumsAllowed ? parsePersonRoute(route.path) : null);
+  /** The area of the map whose photos the timeline shows; `null` and `undefined` as for a person. */
+  const area = $derived(albumsAllowed ? parseAreaRoute(route.path) : null);
+  /** Whether the timeline has the photos of one person or area, under a title of its own. */
+  const narrowed = $derived(person !== null || area !== null);
+  /** What the map showed when it was left. */
+  let mapView: View | undefined = $state.raw();
+  const loadMap = (): Promise<typeof import("./MapView.svelte")> =>
+    import("./MapView.svelte");
+  const loadAreaHead = (): Promise<typeof import("./AreaHead.svelte")> =>
+    import("./AreaHead.svelte");
   /** The person whose page was open last, who takes the focus back on the People screen. */
   let lastPerson: string | null = $state(null);
   $effect(() => {
@@ -309,6 +329,7 @@
     }
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else if (section === "people") ctx.navigate(PEOPLE_PATH);
+    else if (section === "map") ctx.navigate(MAP_PATH);
     else
       ctx.navigate(
         timelineQuery ? `${timelinePath}?${timelineQuery}` : timelinePath,
@@ -334,7 +355,9 @@
   /** The timeline's own query, which the Timeline tab goes back to. */
   const timelineQuery = $derived(route.query.toString());
   const timelinePath = $derived(
-    parsePersonRoute(route.path) === null ? route.path : "/",
+    parsePersonRoute(route.path) === null && !isMapRoute(route.path)
+      ? route.path
+      : "/",
   );
   /** Whether the timeline has been read; a visit that starts on Albums leaves it for later. */
   let timelineStarted = false;
@@ -560,18 +583,16 @@
     if (wasAdding && !now) void focusAfterPicker();
     wasAdding = now;
   });
+  /** The titles of the screens that lie over the timeline. */
+  const HEADINGS =
+    "[data-albums-heading], [data-people-heading], [data-map-heading]";
   async function focusAfterPicker(): Promise<void> {
     await tick();
     await new Promise((resolve) => setTimeout(resolve, 0));
     if (ctx.signal.aborted) return;
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    if (away)
-      page
-        ?.querySelector<HTMLElement>(
-          "[data-albums-heading], [data-people-heading]",
-        )
-        ?.focus();
+    if (away) page?.querySelector<HTMLElement>(HEADINGS)?.focus();
     else viewport?.focus();
   }
   /** Why an action on the choice did not work, shown while the choice is still the one it left. */
@@ -868,19 +889,27 @@
   /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
   let pageWidth = $state(0);
   const compact = $derived(pageWidth > 0 && pageWidth <= 720);
-  /** Where the word Upload does not fit beside the tabs, its icon stands for it. A translation is longer. */
+  /** Where the words Select and Upload do not fit beside the tabs, icons stand for them. A translation is longer. */
   const slim = $derived(
-    pageWidth > 0 && pageWidth < (translated() ? 440 : 390),
+    pageWidth > 0 &&
+      // People is a further tab, where it is offered.
+      pageWidth < (translated() ? 440 : 390) + (faces ? 50 : 0),
   );
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
 
   const view = $derived(
-    person === null ? (route.query.get("view") ?? "timeline") : "person",
+    person !== null
+      ? "person"
+      : area !== null
+        ? "area"
+        : (route.query.get("view") ?? "timeline"),
   );
   /** What the requests ask for. */
-  const shown: Shown = $derived(person ? { person } : view);
+  const shown: Shown = $derived(
+    person ? { person } : area ? { bbox: area } : view,
+  );
   /** The selected assets as the grid shows them. */
   const chosen = $derived(
     loadedItems.filter((item) => selection.ids.has(item.id)),
@@ -1333,7 +1362,7 @@
 
   /** Reads the month list; false when the view changed meanwhile, so the answer was dropped. */
   async function refreshList(): Promise<boolean> {
-    if (person === undefined) {
+    if (person === undefined || area === undefined) {
       loading = false;
       return false;
     }
@@ -1816,13 +1845,14 @@
     }
   }
 
-  /** A link or a guest that opens the Albums or People screen directly is sent to the timeline, once. */
+  /** A link or a guest that opens the Albums, People or Map screen directly is sent to the timeline, once. */
   function leaveAlbumsWithoutAccess(at: Route): boolean {
     if (albumsAllowed) return false;
     if (
       parseAlbumRoute(at.path) === null &&
       at.path !== PEOPLE_PATH &&
-      parsePersonRoute(at.path) === null
+      parsePersonRoute(at.path) === null &&
+      !isMapRoute(at.path)
     )
       return false;
     redirected = { path: "/", query: new URLSearchParams() };
@@ -1905,7 +1935,9 @@
       }
       if (
         albumsAllowed &&
-        (parseAlbumRoute(next.path) !== null || next.path === PEOPLE_PATH)
+        (parseAlbumRoute(next.path) !== null ||
+          next.path === PEOPLE_PATH ||
+          next.path === MAP_PATH)
       ) {
         // The timeline stays as it is, but nothing of it may stay open or running under Albums: an
         // open viewer is a modal dialog, which would leave the visible page inert.
@@ -1916,7 +1948,9 @@
       }
       const queryChanged =
         next.query.toString() !== route.query.toString() ||
-        (albumsAllowed ? parsePersonRoute(next.path) : null) !== person;
+        (albumsAllowed &&
+          (parsePersonRoute(next.path) !== person ||
+            parseAreaRoute(next.path) !== area));
       if (queryChanged) {
         // A write for the view left behind is not this one's to answer.
         bulkRun += 1;
@@ -2031,6 +2065,7 @@
 {#snippet sections(current: Section)}
   <PhotosNav
     people={faces === true}
+    map={albumsAllowed}
     api={ctx.api}
     signal={ctx.signal}
     {changes}
@@ -2047,6 +2082,10 @@
 
 {#snippet peopleTabs()}
   {@render sections("people")}
+{/snippet}
+
+{#snippet mapTabs()}
+  {@render sections("map")}
 {/snippet}
 
 {#snippet albumTabs()}
@@ -2118,17 +2157,22 @@
           : "albums"
         : onPeople || person !== null
           ? "people"
-          : favourites
-            ? "favourites"
-            : archive
-              ? "archive"
-              : "timeline"}
+          : onMap || area !== null
+            ? "map"
+            : favourites
+              ? "favourites"
+              : archive
+                ? "archive"
+                : "timeline"}
       albums={albumsAllowed}
       people={faces === true}
       {changes}
       onview={showView}
       onpeople={() => {
         ctx.navigate(PEOPLE_PATH);
+      }}
+      onmap={() => {
+        ctx.navigate(MAP_PATH);
       }}
       onallalbums={() => {
         ctx.navigate(ALBUMS_PATH);
@@ -2196,6 +2240,21 @@
         {/snippet}
       </Lazy>
     {/if}
+    {#if onMap}
+      <Lazy load={loadMap}>
+        {#snippet children({ default: MapView })}
+          <MapView
+            api={ctx.api}
+            signal={ctx.signal}
+            bind:view={mapView}
+            onopen={(chosen: string) => {
+              ctx.navigate(areaPath(chosen));
+            }}
+            tabs={compact ? mapTabs : undefined}
+          />
+        {/snippet}
+      </Lazy>
+    {/if}
     {#if assetRoute}
       <AssetLink
         id={assetRoute.kind === "detail" ? assetRoute.id : null}
@@ -2222,7 +2281,7 @@
             narrow: compact,
             slim,
             tight: pageWidth > 0 && pageWidth < 340,
-            crowded: pageWidth > 0 && pageWidth < 370,
+            crowded: pageWidth > 0 && pageWidth < (faces ? 420 : 370),
           },
         ]}
       >
@@ -2232,8 +2291,8 @@
           style:visibility={selecting ? "hidden" : null}
           inert={selecting}
         >
-          {#if person !== null && away}
-            <!-- Read again, and given the focus, when the same person is opened again. -->
+          {#if narrowed && away}
+            <!-- Read again, and given the focus, when the same page is opened again. -->
           {:else if person !== null}
             {#key person}
               <Lazy load={loadPersonHead}>
@@ -2255,6 +2314,22 @@
                 {/snippet}
               </Lazy>
             {/key}
+          {:else if area !== null}
+            {#key area}
+              <Lazy load={loadAreaHead}>
+                {#snippet children({ default: AreaHead })}
+                  <AreaHead
+                    api={ctx.api}
+                    signal={ctx.signal}
+                    area={area ?? null}
+                    {compact}
+                    onback={() => {
+                      ctx.navigate(MAP_PATH);
+                    }}
+                  />
+                {/snippet}
+              </Lazy>
+            {/key}
           {:else if compact && albumsAllowed && !away}
             {@render timelineTabs()}
             <!-- The tabs stand where the title was; a screen reader still hears which view this is. -->
@@ -2262,7 +2337,7 @@
           {:else}
             <h1>{placeTitle}</h1>
           {/if}
-          {#if members && !compact && person === null}
+          {#if members && !compact && !narrowed}
             <div class="pills" bind:this={views}>
               <RadioGroup
                 variant="chips"
@@ -2274,7 +2349,7 @@
               />
             </div>
           {/if}
-          {#if person === null}<span class="spacer"></span>{/if}
+          {#if !narrowed}<span class="spacer"></span>{/if}
           {#if buckets.length > 0 && !compact}
             <!-- While selecting, the selection bar draws the month jump; this one holds its place. -->
             {@render monthJump(selecting)}
@@ -2284,19 +2359,22 @@
               <span class="normal" bind:this={selectToggle}>
                 <Button
                   aria-pressed={selecting}
+                  class={slim ? "slim-button" : ""}
+                  title={slim ? texts.timeline.select : undefined}
                   onclick={() => {
                     selecting = true;
                     viewport?.focus();
                   }}
                 >
-                  {texts.timeline.select}
+                  {#if slim}<Icon name="check" />{/if}
+                  <span class={{ unseen: slim }}>{texts.timeline.select}</span>
                 </Button>
               </span>
             {/if}
-            {#if canUpload && person === null}
+            {#if canUpload && !narrowed}
               <Button
                 variant="primary"
-                class={slim ? "slim-upload" : ""}
+                class={slim ? "slim-button" : ""}
                 title={texts.timeline.upload}
                 onclick={() => picker?.click()}
               >
@@ -2316,7 +2394,7 @@
               />
             {/if}
           </div>
-          {#if members && compact && person === null}
+          {#if members && compact && !narrowed}
             <div class="pills filters" bind:this={views}>
               <RadioGroup
                 variant="chips"
@@ -2549,13 +2627,8 @@
           }}
           signal={ctx.signal}
           onclose={() => {
-            // A viewer left behind by a move to Albums or People puts focus there, not on a tile that is hidden.
-            if (away)
-              page
-                ?.querySelector<HTMLElement>(
-                  "[data-albums-heading], [data-people-heading]",
-                )
-                ?.focus();
+            // A viewer left behind by a move to Albums, People or the map puts focus there, not on a tile that is hidden.
+            if (away) page?.querySelector<HTMLElement>(HEADINGS)?.focus();
             else revealActive();
           }}
         />
@@ -2708,7 +2781,7 @@
     gap: var(--space-2);
     margin-inline-start: auto;
   }
-  .buttons :global(.slim-upload) {
+  .buttons :global(.slim-button) {
     min-inline-size: var(--touch-target);
     gap: 0;
     padding-inline: var(--space-2);
@@ -2753,6 +2826,9 @@
   }
   /* So that all five stay on one line at 360 px, and the photos start higher. */
   .crowded .filters :global(label) {
+    padding-inline: var(--space-1);
+  }
+  .crowded > .normal > :global([data-photos-sections] button) {
     padding-inline: var(--space-1);
   }
   .crowded .filters :global(.group) {

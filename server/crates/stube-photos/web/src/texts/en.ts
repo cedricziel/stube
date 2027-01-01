@@ -24,6 +24,7 @@ export const en = {
     timeline: "Timeline",
     albums: "Albums",
     people: "People",
+    map: "Map",
   },
   sidebar: {
     favourites: "Favourites",
@@ -221,6 +222,11 @@ export const en = {
     person: {
       title: "This person isn't here",
       description: "You see none of their photos at the moment.",
+    },
+    /** An area of the map whose photos went. */
+    area: {
+      title: "No photos here",
+      description: "None of the photos you see were taken here.",
     },
     timeline: (kind: Kind) => ({
       title: `No ${plural(kind)} yet`,

@@ -975,8 +975,8 @@
   .plus {
     display: none;
   }
-  /* The title line of a phone under 390 px: the icon stands for the words, which stay the name. */
-  @container head (max-width: 341px) {
+  /* The title line of a phone: the icon stands for the words, which stay the name. */
+  @container head (max-width: 400px) {
     .tabbed .plus {
       display: grid;
     }
@@ -987,6 +987,12 @@
       overflow: hidden;
       clip-path: inset(50%);
       white-space: nowrap;
+    }
+  }
+  /* The tabs move closer together, so that the actions stay beside them. */
+  @container head (max-width: 342px) {
+    .tabbed > :global([data-photos-sections] button) {
+      padding-inline: var(--space-1);
     }
   }
   /* A translation's words are longer: they give way on any phone. */

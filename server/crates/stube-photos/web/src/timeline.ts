@@ -38,8 +38,9 @@ export const throwProblem = async (
 
 const LOAD_FAILED = "The timeline could not be loaded";
 
-/** A view of the timeline, or one person, whose photos the server lists in every view. */
-export type Shown = string | { readonly person: string };
+/** A view of the timeline, or one person or an area of the map, whose photos the server lists in every view. */
+export type Shown =
+  string | { readonly person: string } | { readonly bbox: string };
 
 /** What the lists of the timeline are asked with; the server answers 304 while `etag` holds. */
 const listOptions = (

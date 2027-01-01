@@ -6,6 +6,7 @@ import { phonesDeFormal } from "./phones-de.ts";
 import { uploadDeFormal } from "./upload-de.ts";
 import { importDeFormal } from "./import-de.ts";
 import { albumPageDeFormal } from "./album-de.ts";
+import { mapDeFormal } from "./map-de.ts";
 import { peopleDeFormal } from "./people-de.ts";
 import { albumsDeFormal } from "./albums-de.ts";
 import { de } from "./de.ts";
@@ -16,6 +17,7 @@ export const deFormal: PhotosTexts = {
   ...de,
   albums: albumsDeFormal,
   people: peopleDeFormal,
+  map: mapDeFormal,
   albumPhotos: albumPhotosDeFormal,
   phones: phonesDeFormal,
   imports: importDeFormal,
@@ -58,6 +60,10 @@ export const deFormal: PhotosTexts = {
     person: {
       ...de.empty.person,
       description: "Zurzeit sehen Sie kein Foto von ihr.",
+    },
+    area: {
+      ...de.empty.area,
+      description: "Keines der Fotos, die Sie sehen, wurde hier aufgenommen.",
     },
     favourites: (kind) => ({
       ...de.empty.favourites(kind),

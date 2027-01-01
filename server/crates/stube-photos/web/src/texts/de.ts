@@ -6,6 +6,7 @@ import { phonesDe } from "./phones-de.ts";
 import { uploadDe } from "./upload-de.ts";
 import { importDe } from "./import-de.ts";
 import { albumPageDe } from "./album-de.ts";
+import { mapDe } from "./map-de.ts";
 import { peopleDe } from "./people-de.ts";
 import { albumsDe } from "./albums-de.ts";
 import type { PhotosTexts } from "./index.ts";
@@ -33,6 +34,7 @@ export const de: PhotosTexts = {
       "Die Fotos konnten nicht hinzugefügt werden",
     "The photos could not be removed":
       "Die Fotos konnten nicht entfernt werden",
+    "The map could not be loaded": "Die Karte konnte nicht geladen werden",
     "The people could not be loaded":
       "Die Personen konnten nicht geladen werden",
     "The person could not be loaded": "Die Person konnte nicht geladen werden",
@@ -50,6 +52,7 @@ export const de: PhotosTexts = {
     timeline: "Mediathek",
     albums: "Alben",
     people: "Personen",
+    map: "Karte",
   },
   sidebar: {
     favourites: "Favoriten",
@@ -72,6 +75,7 @@ export const de: PhotosTexts = {
   },
   albums: albumsDe,
   people: peopleDe,
+  map: mapDe,
   albumPhotos: albumPhotosDe,
   phones: phonesDe,
   imports: importDe,
@@ -261,6 +265,10 @@ export const de: PhotosTexts = {
     person: {
       title: "Diese Person gibt es hier nicht",
       description: "Zurzeit siehst du kein Foto von ihr.",
+    },
+    area: {
+      title: "Keine Fotos an diesem Ort",
+      description: "Keines der Fotos, die du siehst, wurde hier aufgenommen.",
     },
     timeline: (kind) => ({
       title: `Noch keine ${things(kind)}`,
