@@ -404,6 +404,46 @@ void main() {
     },
   );
 
+  test('a_linked_photo_says_when_its_capture_date_is_not_known', () async {
+    const assetUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+    for (final (source, unknown) in [
+      ('file-time', true),
+      ('file-name', null),
+      ('exif', null),
+    ]) {
+      final contents = client(
+        MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'account_state': {
+                'archived': false,
+                'favourite': false,
+                'hidden': false,
+              },
+              'camera': <String, Object?>{},
+              'file_name': 'a.jpg',
+              'has_motion': false,
+              'id': 'stube:photos:asset:$assetUuid',
+              'kind': 'photo',
+              'media_type': 'image/jpeg',
+              'revision': 1,
+              'size': 4,
+              'sources': {'taken': source},
+              'state': 'ready',
+              'taken_at': '2026-07-12T10:00:00Z',
+              'taken_local': '2026-07-12 10:00:00.0',
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+
+      final photo = await contents.linkedPhoto(assetUuid);
+      expect(photo.noCaptureDate, unknown, reason: source);
+    }
+  });
+
   test('owner_album_pages_and_thumbnails_use_active_session', () async {
     final requests = <http.Request>[];
     const assetUuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';

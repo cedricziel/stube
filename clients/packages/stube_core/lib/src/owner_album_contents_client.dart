@@ -23,8 +23,9 @@ typedef LibraryPhotoInfo = ({
   String? sourceFile,
   String takenLocal,
 
-  /// Set when no capture date is known: when the file was added or last changed.
-  DateTime? fileTime,
+  /// Whether no capture date is known: only the day of [takenLocal] says something then, the
+  /// one the file was added or last changed on.
+  bool noCaptureDate,
 
   /// Whether the date was read from the file's name.
   bool fromFileName,
@@ -391,6 +392,7 @@ class OwnerAlbumContentsClient {
       hasMotion: asset.hasMotion,
       id: asset.id,
       kind: asset.kind,
+      noCaptureDate: asset.sources.taken == 'file-time' ? true : null,
       takenLocal: asset.takenLocal,
       thumbV: '',
     );
@@ -471,9 +473,7 @@ class OwnerAlbumContentsClient {
       sourceFile: asset.source?.file,
       name: asset.fileName,
       takenLocal: asset.takenLocal,
-      fileTime: asset.sources.taken == 'file-time'
-          ? DateTime.tryParse(asset.takenAt)
-          : null,
+      noCaptureDate: asset.sources.taken == 'file-time',
       fromFileName: asset.sources.taken == 'file-name',
       bytes: asset.size,
       dimensions: asset.width != null && asset.height != null

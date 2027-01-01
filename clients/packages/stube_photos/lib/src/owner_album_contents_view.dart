@@ -2493,7 +2493,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                       id: asset.id,
                       caption: [
                         _says.tile(index + 1, photo: asset.kind == 'photo'),
-                        ?photoTakenWords(context, asset.takenLocal),
+                        ?photoTakenWords(
+                          context,
+                          asset.takenLocal,
+                          dayOnly: asset.noCaptureDate ?? false,
+                        ),
                         ?_attribution(asset.id)?.call(ViewerWords.of(context)),
                       ].join(', '),
                       favourite: asset.favourite,

@@ -147,8 +147,8 @@ class GermanViewerWords extends ViewerWords {
   @override
   String get takenFromFileName => 'Aus dem Dateinamen; Zeitzone unbekannt';
   @override
-  String get takenFromFileTime =>
-      'Kein Aufnahmedatum; zu diesem Zeitpunkt wurde die Datei hinzugefügt '
+  String get takenFromFileDay =>
+      'Kein Aufnahmedatum; an diesem Tag wurde die Datei hinzugefügt '
       'oder zuletzt geändert';
   @override
   String get loadingInfo => 'Fotoinfos werden geladen';
