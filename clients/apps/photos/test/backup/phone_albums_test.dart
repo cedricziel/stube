@@ -84,12 +84,13 @@ void main() {
   Future<void> sync(
     List<PhoneAlbumContents> albums, {
     Map<String, String> uploaded = const {'l1': 'h1', 'l2': 'h2'},
+    Set<String>? onPhone,
   }) => PhoneAlbumSync(
     record: record(),
     remote: stube,
     deviceName: 'Test phone',
     wanted: () => record().enabled(selected: true),
-  ).sync(albums, uploaded);
+  ).sync(albums, uploaded, onPhone: onPhone);
 
   test('setting_is_on_for_selected_and_off_for_all', () async {
     expect(await record().enabled(selected: true), isTrue);
@@ -301,6 +302,83 @@ void main() {
 
     expect(stube.created, ['Camera']);
     expect(stube.albums, isEmpty);
+  });
+
+  // Turning Shared Albums off and on again gives the album and its items new ids on the phone.
+  group('a shared album that comes back under another id', () {
+    PhoneAlbumContents shared(String id, Set<String> assets, [String? name]) =>
+        PhoneAlbumContents(
+          id: id,
+          name: name ?? 'Trip',
+          assetIds: assets,
+          shared: true,
+        );
+
+    setUp(
+      () => sync([
+        shared('before', {'l1', 'l2'}),
+      ]),
+    );
+
+    Future<void> comeBack({
+      Set<String> onPhone = const {'after'},
+      String? name,
+      String hash = 'h1',
+    }) => sync(
+      [
+        shared('after', {'n1', 'n3'}, name),
+      ],
+      uploaded: {'l1': 'h1', 'l2': 'h2', 'n1': hash, 'n3': 'h3'},
+      onPhone: onPhone,
+    );
+
+    test('goes_on_with_the_album_it_had', () async {
+      await comeBack();
+      await comeBack();
+
+      expect(stube.created, ['Trip']);
+      expect(stube.albums['album-1']!.assets, {'a1', 'a2', 'a3'});
+    });
+
+    test('does_not_bring_back_what_was_taken_out', () async {
+      stube.albums['album-1']!.assets.clear();
+
+      await comeBack();
+
+      expect(stube.albums['album-1']!.assets, {'a3'});
+    });
+
+    test('is_not_made_again_after_it_was_deleted', () async {
+      stube.albums.clear();
+      await sync(
+        [
+          shared('before', {'l1', 'l2', 'l3'}),
+        ],
+        uploaded: {'l1': 'h1', 'l2': 'h2', 'l3': 'h3'},
+      );
+
+      await comeBack();
+
+      expect(stube.created, ['Trip']);
+    });
+
+    test('is_another_album_while_the_first_is_still_there', () async {
+      await comeBack(onPhone: {'before', 'after'});
+
+      expect(stube.created, ['Trip', 'Trip (2)']);
+    });
+
+    test('is_another_album_when_it_shares_no_photo', () async {
+      await comeBack(hash: 'h9');
+
+      expect(stube.created, ['Trip', 'Trip (2)']);
+    });
+
+    test('is_another_album_when_its_name_is_another', () async {
+      await comeBack(name: 'Party');
+
+      expect(stube.created, ['Trip', 'Party']);
+    });
   });
 
   test('removed_photo_is_not_added_again', () async {

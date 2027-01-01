@@ -11,6 +11,7 @@ final class PhoneAlbumContents {
     required this.id,
     required this.name,
     required this.assetIds,
+    this.shared = false,
   });
 
   /// The phone's id of the album.
@@ -21,6 +22,9 @@ final class PhoneAlbumContents {
 
   /// The phone's ids of what is in it.
   final Set<String> assetIds;
+
+  /// Whether it is an iCloud Shared Album.
+  final bool shared;
 }
 
 /// The calls on Stube the albums need. A call whose outcome is unknown throws.
@@ -259,10 +263,15 @@ final class PhoneAlbumSync {
   /// Brings [albums] up to date with what is backed up: [uploaded] maps the phone's id of each
   /// backed-up item to the hash of its bytes. Returns the phone's ids of what belongs into an
   /// album and the server does not have yet, as far as it got.
+  ///
+  /// [onPhone] is the ids of every album the phone has now, or null when that is not known. With
+  /// it, a shared album that came back under another id goes on with the album it had
+  /// (mobile-apps A44).
   Future<Set<String>> sync(
     List<PhoneAlbumContents> albums,
-    Map<String, String> uploaded,
-  ) async {
+    Map<String, String> uploaded, {
+    Set<String>? onPhone,
+  }) async {
     final entries = await record._read();
     final missing = <String>{};
     Set<String>? taken;
@@ -283,6 +292,14 @@ final class PhoneAlbumSync {
         final assets = {for (final id in part) id: ?found[uploaded[id]]};
         missing.addAll(part.where((id) => !assets.containsKey(id)));
         if (assets.isEmpty) continue;
+        if (entry == null && album.shared && onPhone != null) {
+          final before = _before(album, assets.values, entries, onPhone);
+          if (before != null) {
+            entry = entries[album.id] = entries.remove(before)!;
+            await record._write(entries);
+            if (entry.gone) break;
+          }
+        }
         // A copy of what was added before is handled, not sent: the person may have taken it
         // out.
         final copies = [
@@ -336,6 +353,25 @@ final class PhoneAlbumSync {
       }
     }
     return missing;
+  }
+
+  // The id [album] had before the phone gave it a new one: of an album that has left the phone,
+  // with this name and a photo in common.
+  static String? _before(
+    PhoneAlbumContents album,
+    Iterable<String> assets,
+    Map<String, _Entry> entries,
+    Set<String> onPhone,
+  ) {
+    final name = album.name.trim();
+    for (final MapEntry(key: id, value: entry) in entries.entries) {
+      if (!onPhone.contains(id) &&
+          (entry.title == name || entry.title.startsWith('$name (')) &&
+          assets.any(entry.assets.contains)) {
+        return id;
+      }
+    }
+    return null;
   }
 
   // A name somebody else's album has gets the device; a second album of this phone with one

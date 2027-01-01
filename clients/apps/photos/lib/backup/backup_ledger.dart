@@ -1187,6 +1187,66 @@ final class BackupLedger {
     return AdoptOutcome.adopted;
   });
 
+  /// Links a shared item the pass has just read to the file an earlier backup sent for it, and
+  /// says whether there is one. Turning Shared Albums off and on again gives every item a new id
+  /// on the phone; it is the same one when the bytes, the time it was taken and [name] are, where
+  /// Files may have put a number behind the name. The row must still be [ifGeneration] with no
+  /// link of its own.
+  Future<bool> adoptSharedSentBefore(
+    AssetKey key, {
+    required AssetGeneration ifGeneration,
+    required String name,
+  }) => _tx(() async {
+    final row = await _byKey(key).getSingleOrNull();
+    final takenAt = row?.takenAt;
+    if (row == null ||
+        takenAt == null ||
+        row.sharedAlbumIds == null ||
+        row.status != 'hashing' ||
+        row.fileId != null ||
+        row.generation != ifGeneration) {
+      return false;
+    }
+    final sent =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  _sharedAndDated(a, key.deviceId) &
+                  a.localId.equals(key.localId).not() &
+                  a.resource.equals(key.resource) &
+                  a.status.equals('done') &
+                  a.takenAt.equals(takenAt) &
+                  a.fileId.isNotNull() &
+                  a.fileBlake3.equals(ifGeneration.blake3) &
+                  a.fileSize.equals(ifGeneration.size),
+            ))
+            .get();
+    for (final before in sent) {
+      final fileName = before.fileName;
+      if (fileName == null || !_isNumbered(fileName, name)) continue;
+      await _update(
+        key,
+        _adopted(
+          blake3: ifGeneration.blake3,
+          size: ifGeneration.size,
+          fileId: before.fileId!,
+          fileName: fileName,
+        ),
+      );
+      return true;
+    }
+    return false;
+  });
+
+  // Whether [fileName] is [name], or [name] with the number Files puts behind a taken one.
+  static bool _isNumbered(String fileName, String name) {
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final end = dot > 0 ? name.substring(dot) : '';
+    return fileName == name ||
+        RegExp('^${RegExp.escape(stem)} \\(\\d+\\)${RegExp.escape(end)}\$')
+            .hasMatch(fileName);
+  }
+
   /// Whether the device has [folderId] as its folder; an unknown device is [LedgerUnknownDevice].
   Future<bool> _folderIsBound(String deviceId, String folderId) async {
     final device = await (_db.select(

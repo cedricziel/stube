@@ -781,3 +781,9 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 - [x] 80.2 A table's rows stay when reading them again fails, for the same filter and sort. Failing test `hub_rows_stay_when_reading_them_again_fails` in `clients/apps/general/test/tables_hub_test.dart`.
 - [x] 80.3 Photo search results stay when the sign-in is refused but not ended, and notifications go on 403 and 404. Failing tests `a_refused_next_page_keeps_the_results_and_try_again_works` in `clients/apps/photos/test/photos_search_states_test.dart` and `a_reload_answered_403 removes_them` in `clients/apps/general/test/notifications_page_test.dart`.
 - [x] 80.4 Tables keeps what it shows under a refused sign-in that has not ended, and keeps the way to further rows with kept rows. Failing tests `hub_tables_stay_while_a_refused_sign_in_has_not_ended` and `hub_the_next_rows_stay_reachable_after_two_failed_reads` in `clients/apps/general/test/tables_hub_test.dart`.
+
+## 81. Photos app: shared albums that come back are not backed up twice (scope `app-photos`)
+
+- [x] 81.1 A shared item that comes back under another id keeps its file. Failing tests `keeps_its_file_and_is_not_sent_again` and `keeps_a_file_that_had_to_take_another_name` in `clients/apps/photos/test/backup/shared_mixup_test.dart`.
+- [x] 81.2 A shared album that comes back under another id goes on with the album it had. Failing tests `goes_on_with_the_album_it_had`, `does_not_bring_back_what_was_taken_out` and `is_not_made_again_after_it_was_deleted` in `clients/apps/photos/test/backup/phone_albums_test.dart`, and `a shared album with a new id fills the album it had` in `clients/apps/photos/test/backup/phone_albums_run_test.dart`.
+- [ ] 81.3 On a real iPhone, turn Shared Albums off and on again, back up, and see no new copies in Files and no second albums.

@@ -44,18 +44,22 @@ final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   @override
   Future<LibraryAccess> access() async => LibraryAccess.full;
 
+  /// The phone's ids of the shared album and of the photo in it.
+  var partyId = 'party';
+  var partyPhoto = 's1';
+
   @override
-  Future<List<LibraryAlbum>> sharedAlbums() async => const [
-    LibraryAlbum(id: 'party', name: 'party', count: 1),
-    LibraryAlbum(id: 'other', name: 'other', count: 1),
+  Future<List<LibraryAlbum>> sharedAlbums() async => [
+    LibraryAlbum(id: partyId, name: 'party', count: 1),
+    const LibraryAlbum(id: 'other', name: 'other', count: 1),
   ];
 
   @override
   Stream<LibraryListing> sharedListing(Set<String> albumIds) =>
       Stream.fromIterable([
-        if (albumIds.contains('party'))
+        if (albumIds.contains(partyId))
           LibraryListing(
-            localId: 's1',
+            localId: partyPhoto,
             kind: LibraryKind.photo,
             modifiedAt: DateTime.utc(2026),
             resources: const ['photo'],
@@ -281,6 +285,21 @@ void main() {
     expect(stube.albums, {
       'party': {'asset-h3'},
     });
+  });
+
+  test('a shared album with a new id fills the album it had', () async {
+    chosen(null);
+    await choose(on: true);
+    uploaded['s1'] = 'h3';
+    await appear();
+
+    library
+      ..partyId = 'party-again'
+      ..partyPhoto = 's1-again';
+    uploaded['s1-again'] = 'h3';
+    await appear();
+
+    expect(stube.albums.keys, ['camera', 'trips', 'party']);
   });
 
   test('an automatic group never becomes an album', () async {

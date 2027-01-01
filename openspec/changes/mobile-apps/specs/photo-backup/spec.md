@@ -743,8 +743,27 @@ A shared item whose bytes are also recorded for a shared item taken at another t
 
 #### Scenario: The same picture twice
 
-- **WHEN** two shared items have the same bytes and the same date, or bytes that name no time
+- **WHEN** two shared items of different names have the same bytes and the same date, or two have the same bytes, different dates and no time in them
 - **THEN** both are backed up
+
+### Requirement: Shared albums that come back are not backed up twice
+
+A shared item the phone lists under a new id SHALL keep the file sent for it before when its bytes, the date it was taken and its name are the same, also where Files had put a number behind the name. A shared album the phone lists under a new id SHALL go on with the album in Stube made for it when the former one has left the phone, the name is the same and both hold a photo in common.
+
+#### Scenario: Shared Albums turned off and on again
+
+- **WHEN** the person turns Shared Albums off and on again on the iPhone and backs up
+- **THEN** no file is sent a second time and no second album appears in Stube
+
+#### Scenario: Deleted in Stube before
+
+- **WHEN** an album the person deleted in Stube comes back on the phone under a new id
+- **THEN** it is not made again
+
+#### Scenario: Another album of the same name
+
+- **WHEN** a new shared album has the name of one that is still on the phone, or no photo in common with it
+- **THEN** it gets an album of its own in Stube
 
 ### Requirement: A shared item keeps the date it was taken
 
