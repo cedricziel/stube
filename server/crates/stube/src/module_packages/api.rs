@@ -90,6 +90,13 @@ pub(super) struct ModulePackage {
     sha256: Option<String>,
     /// What the module can do; empty until it was checked.
     actions: Vec<ModulePackageAction>,
+    /// Whether a household chose to use a module with this ID or not, before any version of it
+    /// was approved here. The first approval turns the module off there, and the module can
+    /// then use the records that are kept under its ID.
+    used_before: bool,
+    /// Whether it is the version of its module that was approved last, also if it was stopped
+    /// since. Only this one is kept when another version is approved.
+    last_approved: bool,
     /// Whether the server runs it now.
     running: bool,
     /// Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,
@@ -142,6 +149,8 @@ impl ModulePackage {
             module_name: entry.module_name,
             sha256: entry.sha256,
             actions: actions.map_err(internal)?,
+            used_before: entry.used_before,
+            last_approved: entry.last_approved,
             running,
             not_running,
             requested_at: entry.requested_at,
@@ -186,8 +195,11 @@ fn repository(given: &str) -> Option<&str> {
         .then_some(path)
 }
 
+/// Another change can lift each of these, so a repeat asks again.
 fn conflict(detail: impl Into<String>) -> Problem {
-    Problem::core(CoreProblem::Conflict).with_detail(detail)
+    Problem::core(CoreProblem::Conflict)
+        .with_detail(detail)
+        .not_replayable()
 }
 
 async fn list(

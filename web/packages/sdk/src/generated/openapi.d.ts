@@ -6410,6 +6410,11 @@ export interface components {
             failure_detail?: string | null;
             /** @description The version's UUID on this server. */
             id: string;
+            /**
+             * @description Whether it is the version of its module that was approved last, also if it was stopped
+             *     since. Only this one is kept when another version is approved.
+             */
+            last_approved: boolean;
             /** @description The module's ID, once it was checked. */
             module_id?: string | null;
             /** @description The module's name, once it was checked. */
@@ -6432,6 +6437,12 @@ export interface components {
             sha256?: string | null;
             /** @description `fetching`, `checking`, `failed`, `ready`, `approved` or `retired`. */
             state: string;
+            /**
+             * @description Whether a household chose to use a module with this ID or not, before any version of it
+             *     was approved here. The first approval turns the module off there, and the module can
+             *     then use the records that are kept under its ID.
+             */
+            used_before: boolean;
             /** @description The version. */
             version: string;
         };

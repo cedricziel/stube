@@ -6820,6 +6820,7 @@ class ModulePackage {
     this.failure,
     this.failureDetail,
     required this.id,
+    required this.lastApproved,
     this.moduleId,
     this.moduleName,
     this.notRunning,
@@ -6828,6 +6829,7 @@ class ModulePackage {
     required this.running,
     this.sha256,
     required this.state,
+    required this.usedBefore,
     required this.version,
   });
 
@@ -6842,6 +6844,7 @@ class ModulePackage {
         ? null
         : json['failure_detail'] as String,
     id: json['id'] as String,
+    lastApproved: json['last_approved'] as bool,
     moduleId: json['module_id'] == null ? null : json['module_id'] as String,
     moduleName: json['module_name'] == null
         ? null
@@ -6854,6 +6857,7 @@ class ModulePackage {
     running: json['running'] as bool,
     sha256: json['sha256'] == null ? null : json['sha256'] as String,
     state: json['state'] as String,
+    usedBefore: json['used_before'] as bool,
     version: json['version'] as String,
   );
 
@@ -6861,6 +6865,7 @@ class ModulePackage {
   final String? failure;
   final String? failureDetail;
   final String id;
+  final bool lastApproved;
   final String? moduleId;
   final String? moduleName;
   final String? notRunning;
@@ -6869,12 +6874,14 @@ class ModulePackage {
   final bool running;
   final String? sha256;
   final String state;
+  final bool usedBefore;
   final String version;
   Map<String, dynamic> toJson() => {
     'actions': actions.map((item) => item.toJson()).toList(),
     if (failure != null) 'failure': failure!,
     if (failureDetail != null) 'failure_detail': failureDetail!,
     'id': id,
+    'last_approved': lastApproved,
     if (moduleId != null) 'module_id': moduleId!,
     if (moduleName != null) 'module_name': moduleName!,
     if (notRunning != null) 'not_running': notRunning!,
@@ -6883,6 +6890,7 @@ class ModulePackage {
     'running': running,
     if (sha256 != null) 'sha256': sha256!,
     'state': state,
+    'used_before': usedBefore,
     'version': version,
   };
 }

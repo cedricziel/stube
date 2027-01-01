@@ -44,7 +44,7 @@ An administrator SHALL name a public GitHub repository and one exact version. Th
 
 #### Scenario: Too many at once
 - **WHEN** five versions wait that were not approved, and another is requested
-- **THEN** the response is 409 `urn:stube:problem:conflict`, and discarding one makes room
+- **THEN** the response is 409 `urn:stube:problem:conflict`, and discarding one makes room, also for a repeat of the refused request with its `Idempotency-Key`
 
 #### Scenario: GitHub cannot be reached
 - **WHEN** GitHub does not answer, or refuses because of too many requests
