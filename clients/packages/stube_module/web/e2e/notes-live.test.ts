@@ -1,27 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { type Answer, type Api, type Backend, startBackend } from "./backend.ts";
+import { type Backend, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost } from "./files-host.ts";
+import {
+  at as liveAt,
+  forward as liveForward,
+  mcpCall,
+  readLive,
+  rest as liveRest,
+  tool as liveTool,
+  type LivePerson,
+} from "./live.ts";
 
 /**
  * Notes with the API, an assistant, the desktop and the page Hub loads, on a real server: one
  * person on all four, and what a second person sees. Runs under `scripts/live-server.py` with
  * `STUBE_LIVE_HOST=localhost` and `STUBE_LIVE_MEMBERS=2`, and is skipped without it.
  */
-interface Person {
-  readonly session: { readonly account_id: string };
-  readonly cookies: Record<string, string>;
-  readonly hub: { readonly access_token: string };
-  readonly agent: { readonly access_token: string };
-}
-interface Live extends Person {
-  readonly origin: string;
-  readonly other: Person;
-}
-const file = process.env["STUBE_LIVE"];
-const live = file ? (JSON.parse(readFileSync(file, "utf8")) as Live) : undefined;
+type Person = LivePerson;
+const live = readLive();
 const FILES = "/api/files/v1";
 const WAIT = 40_000;
 
@@ -35,7 +33,7 @@ afterAll(async () => {
   await browser?.close();
 });
 
-const at = (path: string): string => `${live?.origin ?? ""}${path}`;
+const at = (path: string): string => liveAt(live, path);
 const local = (id: string): string => id.split(":").at(-1) ?? "";
 
 /** The API with Hub's token. */
@@ -46,70 +44,18 @@ const send = (person: Person | undefined, method: string, path: string, body?: u
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 
-async function rest(method: string, path: string, body?: unknown, person: Person | undefined = live): Promise<any> {
-  const response = await send(person, method, path, body);
-  const text = await response.text();
-  expect(response.ok, `${method} ${path}: ${text}`).toBe(true);
-  return response.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text;
-}
+const rest = (method: string, path: string, body?: unknown, person: Person | undefined = live): Promise<any> =>
+  liveRest(live, person, method, path.startsWith("/api/") ? path : FILES + path, body);
 
 /** A tool call of the assistant. Returns the result as it came. */
-async function call(name: string, params: Record<string, unknown>, person: Person | undefined = live): Promise<any> {
-  const response = await fetch(at("/mcp"), {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${person?.agent.access_token ?? ""}`,
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      "mcp-protocol-version": "2026-07-28",
-      "mcp-method": "tools/call",
-      "mcp-name": name,
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        ...params,
-        name,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
-        },
-      },
-    }),
-  });
-  const text = await response.text();
-  const data = text.startsWith("{") ? text : (/^data: ?(\{.*)$/m.exec(text)?.[1] ?? "{}");
-  const { result } = JSON.parse(data) as { result?: any };
-  expect(result, text).toBeDefined();
-  return result;
-}
+const call = (name: string, params: Record<string, unknown>, person: Person | undefined = live): Promise<any> =>
+  mcpCall(live, person, { ...params, name });
 
-async function tool(name: string, args: Record<string, unknown>, person: Person | undefined = live): Promise<any> {
-  const result = await call(name, { arguments: args }, person);
-  expect(result.isError ?? false, JSON.stringify(result)).toBe(false);
-  return result.structuredContent;
-}
+const tool = (name: string, args: Record<string, unknown>, person: Person | undefined = live): Promise<any> =>
+  liveTool(live, person, name, args);
 
 /** Passes what Hub's page asks to the real server, with Hub's token as the app does. */
-const forward = (person: Person | undefined): Api => ({ method, path, body, headers }) => {
-  if (!path.startsWith("/api/")) return undefined;
-  const answer: Answer = {};
-  const sent: Record<string, string> = { authorization: `Bearer ${person?.hub.access_token ?? ""}` };
-  for (const [name, value] of Object.entries(headers))
-    if (typeof value === "string" && /^(accept|content-type|idempotency-key|if-.*|range|upload-.*)$/.test(name)) sent[name] = value;
-  const pass = async (): Promise<void> => {
-    const response = await fetch(at(path), { method, headers: sent, ...(body ? { body } : {}) });
-    answer.status = response.status;
-    answer.body = await response.text();
-    answer.type = response.headers.get("content-type") ?? "text/plain";
-    const headers = [...response.headers].filter(([name]) => /^(etag|location|upload-.*|cache-control|retry-after)$/.test(name));
-    answer.headers = Object.fromEntries(headers.map(([name, value]) => [name, value.replace(live?.origin ?? "", "")]));
-  };
-  answer.until = pass();
-  return answer;
-};
+const forward = (person: Person | undefined) => liveForward(live, person);
 
 /** The desktop, signed in as the same person. */
 async function openDesktop(path: string, person: Person | undefined = live): Promise<Page> {
