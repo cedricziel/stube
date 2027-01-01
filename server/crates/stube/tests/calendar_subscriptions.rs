@@ -63,6 +63,20 @@ impl HttpOutbound for WaitingOutbound {
     }
 }
 
+/// Keeps the schedule from reading when a test runs across a full hour. That would change the
+/// state of a subscription between two answers, or consume an answer meant for the test.
+async fn stop_hourly_reads(f: &Fixture) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let stopped = stube_sdk::db::sqlx::query(
+        "UPDATE core.job_schedules SET enabled=false WHERE kind='calendar.feeds'",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(stopped.rows_affected(), 1, "the schedule exists");
+    tx.commit().await.unwrap();
+}
+
 async fn enabled() -> Fixture {
     let f = Fixture::with_modules_env_and_egress(
         vec![Box::new(stube_calendar::Calendar::default())],
@@ -73,6 +87,7 @@ async fn enabled() -> Fixture {
     )
     .await;
     enable(&f, f.home).await;
+    stop_hourly_reads(&f).await;
     f
 }
 
@@ -87,6 +102,7 @@ async fn enabled_for_writes() -> Fixture {
     )
     .await;
     enable(&f, f.home).await;
+    stop_hourly_reads(&f).await;
     f
 }
 
@@ -2322,15 +2338,7 @@ async fn feeding(outbound: &Outbound) -> Fixture {
     )
     .await;
     enable(&f, f.home).await;
-    // A scheduler run at the top of an hour must not consume an answer meant for a test.
-    let mut tx = f.db().instance_tx().await.unwrap();
-    stube_sdk::db::sqlx::query(
-        "UPDATE core.job_schedules SET enabled=false WHERE kind IN ('calendar.feeds','calendar.feed')",
-    )
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    stop_hourly_reads(&f).await;
     f
 }
 
