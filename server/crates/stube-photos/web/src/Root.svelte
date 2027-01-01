@@ -889,12 +889,14 @@
   /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
   let pageWidth = $state(0);
   const compact = $derived(pageWidth > 0 && pageWidth <= 720);
-  /** Where the words Select and Upload do not fit beside the tabs, icons stand for them. A translation is longer. */
+  /** Where the word Upload does not fit beside the tabs, its icon stands for it. A translation is longer. */
   const slim = $derived(
     pageWidth > 0 &&
       // People is a further tab, where it is offered.
       pageWidth < (translated() ? 440 : 390) + (faces ? 50 : 0),
   );
+  /** On a phone the tabs move closer together and Select is an icon, before Upload becomes one. */
+  const close = $derived(slim || (pageWidth > 0 && pageWidth < 420));
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
@@ -2281,7 +2283,7 @@
             narrow: compact,
             slim,
             tight: pageWidth > 0 && pageWidth < 340,
-            close: pageWidth > 0 && pageWidth < 420,
+            close,
             crowded: pageWidth > 0 && pageWidth < 370,
           },
         ]}
@@ -2360,15 +2362,15 @@
               <span class="normal" bind:this={selectToggle}>
                 <Button
                   aria-pressed={selecting}
-                  class={slim ? "slim-button" : ""}
-                  title={slim ? texts.timeline.select : undefined}
+                  class={close ? "slim-button" : ""}
+                  title={close ? texts.timeline.select : undefined}
                   onclick={() => {
                     selecting = true;
                     viewport?.focus();
                   }}
                 >
-                  {#if slim}<Icon name="check" />{/if}
-                  <span class={{ unseen: slim }}>{texts.timeline.select}</span>
+                  {#if close}<Icon name="check" />{/if}
+                  <span class={{ unseen: close }}>{texts.timeline.select}</span>
                 </Button>
               </span>
             {/if}
