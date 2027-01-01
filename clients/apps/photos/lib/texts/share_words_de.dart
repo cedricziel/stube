@@ -1,4 +1,5 @@
 import '../byte_size.dart';
+import '../import/album_guard.dart' show AlbumViewers;
 import '../import/share_eligibility.dart' show Ineligible;
 import 'share_words.dart';
 
@@ -55,6 +56,23 @@ class GermanShareWords extends ShareWords {
   @override
   String get audienceUnknown =>
       'Stube Photos kann nicht prüfen, wer dieses Album sehen kann. $_join';
+  static String _viewers(AlbumViewers viewers) {
+    if (viewers.everyone) {
+      return 'allen im Haushalt geteilt, auch mit Personen, die später dazukommen';
+    }
+    final AlbumViewers(:names, :others) = viewers;
+    final first = names.isEmpty;
+    final all = [
+      ...names,
+      if (others == 1) first ? 'einer Person' : 'einer weiteren Person',
+      if (others > 1) first ? '$others Personen' : '$others weiteren Personen',
+    ];
+    final said = all.length == 1
+        ? all.single
+        : '${all.take(all.length - 1).join(', ')} und ${all.last}';
+    return '$said geteilt';
+  }
+
   String get _more =>
       ' Wem es gehört, kann es später mit mehr Personen teilen.';
   String get _join =>
@@ -64,8 +82,8 @@ class GermanShareWords extends ShareWords {
   String audienceShared({required bool theirs}) =>
       'Dieses Album ist geteilt. $_join${theirs ? _more : ''}';
   @override
-  String audienceNamed(String names, {required bool theirs}) =>
-      'Dieses Album ist mit $names geteilt. $_join${theirs ? _more : ''}';
+  String audienceNamed(AlbumViewers viewers, {required bool theirs}) =>
+      'Dieses Album ist mit ${_viewers(viewers)}. $_join${theirs ? _more : ''}';
   @override
   String get mobileData => 'Dieses Mal über mobile Daten hochladen';
   @override

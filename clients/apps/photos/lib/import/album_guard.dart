@@ -82,11 +82,29 @@ abstract interface class AlbumList {
   Future<List<AlbumListing>> list();
 }
 
-/// Says in words who sees an album of the caller's list.
+/// Who an album is shared with; the words of a language make a sentence of it.
+final class AlbumViewers {
+  /// People with these [names], and as many [others] whose names are not known.
+  const AlbumViewers(this.names, {this.others = 0}) : everyone = false;
+
+  /// Everyone in the household, also those who join later.
+  const AlbumViewers.everyone() : names = const [], others = 0, everyone = true;
+
+  /// The known names, sorted.
+  final List<String> names;
+
+  /// How many more there are.
+  final int others;
+
+  /// Whether the whole household sees it.
+  final bool everyone;
+}
+
+/// Tells who sees an album of the caller's list.
 abstract interface class AlbumAudiences {
-  /// Who the album [albumId] is shared with, to end "This album is shared with ...". Null when
-  /// it cannot be told; an empty list of shares is not told as private, it is null too.
-  Future<String?> audience(String albumId);
+  /// Who the album [albumId] is shared with. Null when it cannot be told; an empty list of
+  /// shares is not told as private, it is null too.
+  Future<AlbumViewers?> audience(String albumId);
 }
 
 /// Re-reads the album from the live list before an add (design D7), never

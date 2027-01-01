@@ -214,7 +214,7 @@ class AudienceMessage extends StatefulWidget {
 }
 
 class _AudienceMessageState extends State<AudienceMessage> {
-  late final _names = widget.offer.sharedNames(widget.destination);
+  late final _viewers = widget.offer.viewers(widget.destination);
 
   @override
   Widget build(BuildContext context) {
@@ -222,10 +222,10 @@ class _AudienceMessageState extends State<AudienceMessage> {
     final destination = widget.destination;
     final theirs = destination.albumRole == 'contributor';
     return FutureBuilder(
-      future: _names,
-      builder: (context, names) => StubeMessageBlock.info(
-        message: switch (names.data) {
-          final named? => says.audienceNamed(named, theirs: theirs),
+      future: _viewers,
+      builder: (context, viewers) => StubeMessageBlock.info(
+        message: switch (viewers.data) {
+          final known? => says.audienceNamed(known, theirs: theirs),
           null when destination.warning.level == AudienceLevel.unverified =>
             says.audienceUnknown,
           null => says.audienceShared(theirs: theirs),

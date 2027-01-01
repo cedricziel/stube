@@ -31,13 +31,13 @@ final _listed = [
 
 /// Twenty albums of others; the names of an audience arrive when [names] completes.
 final class _Albums implements AlbumList, AlbumAudiences {
-  final names = Completer<String?>();
+  final names = Completer<AlbumViewers?>();
 
   @override
   Future<List<AlbumListing>> list() async => _listed;
 
   @override
-  Future<String?> audience(String albumId) => names.future;
+  Future<AlbumViewers?> audience(String albumId) => names.future;
 }
 
 final class _Source implements ImportAlbumSource {
@@ -130,7 +130,9 @@ void main() {
             await tester.tap(row(chosen));
             await tester.pumpAndSettle();
             // The names make the warning longer after it is shown.
-            albums.names.complete('Robin, Kim, Jonas, Ilse and Lea');
+            albums.names.complete(
+              const AlbumViewers(['Robin', 'Kim', 'Jonas', 'Ilse', 'Lea']),
+            );
             await tester.pumpAndSettle();
 
             expect(ack.hitTestable(), findsOneWidget);

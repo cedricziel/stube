@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../byte_size.dart';
+import '../import/album_guard.dart' show AlbumViewers;
 import '../import/share_eligibility.dart' show Ineligible;
 import 'share_words_de.dart';
 
@@ -66,8 +67,8 @@ abstract class ShareWords {
   /// The warning of a shared album; [theirs] when somebody else owns it.
   String audienceShared({required bool theirs});
 
-  /// The warning of an album shared with [names].
-  String audienceNamed(String names, {required bool theirs});
+  /// The warning of an album shared with [viewers].
+  String audienceNamed(AlbumViewers viewers, {required bool theirs});
 
   /// The mobile data switch.
   String get mobileData;
@@ -217,14 +218,29 @@ class EnglishShareWords extends ShareWords {
   String get audienceUnknown =>
       "Stube Photos can't check who can see this album. Photos you add join "
       'it, with their location, for everyone who can see it.';
+  static String _viewers(AlbumViewers viewers) {
+    if (viewers.everyone) {
+      return 'everyone in the household, including people who join later';
+    }
+    final AlbumViewers(:names, :others) = viewers;
+    final more = names.isEmpty ? '' : 'other ';
+    final all = [
+      ...names,
+      if (others == 1) 'one ${more}person',
+      if (others > 1) '$others ${more}people',
+    ];
+    if (all.length == 1) return all.single;
+    return '${all.take(all.length - 1).join(', ')} and ${all.last}';
+  }
+
   static const _more = ' Its owner can share it with more people later.';
   @override
   String audienceShared({required bool theirs}) =>
       'This album is shared. Photos you add join it, with their location, for '
       'everyone who can see it.${theirs ? _more : ''}';
   @override
-  String audienceNamed(String names, {required bool theirs}) =>
-      'This album is shared with $names. Photos you add join it, with their '
+  String audienceNamed(AlbumViewers viewers, {required bool theirs}) =>
+      'This album is shared with ${_viewers(viewers)}. Photos you add join it, with their '
       'location, for everyone who can see it.${theirs ? _more : ''}';
   @override
   String get mobileData => 'Upload over mobile data for this share';
