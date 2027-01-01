@@ -100,10 +100,13 @@ void main() {
     expect(find.text('Refresh'), findsNothing);
   });
 
-  testWidgets('page_bar_keeps_its_height_with_large_text', (tester) async {
+  testWidgets('page_bar_grows_for_a_long_title_in_large_text', (tester) async {
     await _show(tester, width: 320, textScale: 3);
     expect(tester.takeException(), isNull);
-    expect(tester.getSize(find.byType(AppBar)).height, kToolbarHeight);
+    expect(
+      tester.getSize(find.byType(AppBar)).height,
+      greaterThan(kToolbarHeight),
+    );
     expect(find.text('12 items'), findsOneWidget);
   });
 

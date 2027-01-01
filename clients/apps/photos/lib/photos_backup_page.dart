@@ -772,7 +772,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       builder: (context) {
         final page = Builder(
           builder: (context) => Scaffold(
-            appBar: AppBar(title: Text(title(context))),
+            appBar: StubeAppBar(title: title(context)),
             body: SafeArea(
               child: body(() {
                 if (route.isActive) navigator.pop();

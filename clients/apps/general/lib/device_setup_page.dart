@@ -235,7 +235,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   Widget build(BuildContext context) {
     final setup = _setup;
     return Scaffold(
-      appBar: AppBar(title: Text(_says.setUpTitle)),
+      appBar: StubeAppBar(title: _says.setUpTitle),
       body: setup == null && _failure == null
           ? StubeLoading(label: _says.loading)
           : StubeActionPage(

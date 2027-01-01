@@ -258,7 +258,7 @@ class _TaskSharePageState extends State<TaskSharePage> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(says.title(widget.name))),
+      appBar: StubeAppBar(title: says.title(widget.name)),
       body: SafeArea(
         child: ListView(
           padding: EdgeInsets.only(bottom: tokens.space6),

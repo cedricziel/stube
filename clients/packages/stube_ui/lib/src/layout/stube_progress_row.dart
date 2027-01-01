@@ -80,6 +80,7 @@ class StubeProgressRow extends StatelessWidget {
                       style: style.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],

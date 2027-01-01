@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChrome;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -581,4 +582,31 @@ void main() {
     expect(find.text('No photos in this album'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final scale in [1.0, 1.3, 2.0]) {
+    testWidgets('a_long_album_name_stands_whole_in_the_bar_at_$scale', (
+      tester,
+    ) async {
+      const name = 'Wochenende am See mit Oma und Opa';
+      await open(tester, title: name, textScale: scale, days: july28);
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      scroll.position.jumpTo(shrink(tester));
+      await tester.pump();
+
+      final words = find.descendant(
+        of: find.byKey(const ValueKey('album-cover-bar-title')),
+        matching: find.text(name),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(words).didExceedMaxLines,
+        isFalse,
+      );
+      // Inside its toolbar, under the status bar.
+      final shown = tester.getRect(words);
+      expect(shown.top, greaterThanOrEqualTo(24));
+      expect(shown.bottom, lessThanOrEqualTo(24 + kToolbarHeight));
+    });
+  }
 }
