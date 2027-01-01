@@ -81,6 +81,8 @@
       moveFocus(() => {
         (first ?? node).focus();
       });
+      // The focus scrolls a tall dialog to its buttons, past what they are about.
+      node.scrollTop = 0;
     } else if (!open && node.open) {
       shut();
     }
@@ -221,6 +223,8 @@
     --seen: calc(100% - var(--above, 0px) - var(--below, 0px));
     inset-block: var(--above, 0px) var(--below, 0px);
     width: min(32rem, calc(100vw - var(--space-8)));
+    /* A browser's own limit grows with the text and takes the room from it. */
+    max-width: calc(100% - var(--space-8) - var(--space-1));
     max-height: calc(var(--seen) - var(--space-8));
     padding: var(--space-6);
     border: 1px solid var(--edge);
@@ -314,6 +318,18 @@
   .description {
     margin: 0 0 var(--space-4);
     color: var(--ink-muted);
+  }
+  .description,
+  .body {
+    overflow-wrap: break-word;
+  }
+  /* With large text a very long word is wider than a phone. It breaks between syllables. */
+  @supports (hyphenate-limit-chars: 16) {
+    .description,
+    .body > :global(p) {
+      hyphens: auto;
+      hyphenate-limit-chars: 16 4 4;
+    }
   }
   .actions {
     display: flex;

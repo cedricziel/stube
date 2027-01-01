@@ -16,28 +16,33 @@
 </script>
 
 <Dialog bind:open title={t.shortcuts.title}>
-  <table>
-    <thead>
-      <tr>
-        <th scope="col">{t.shortcuts.keys}</th><th scope="col">
-          {t.shortcuts.action}
-        </th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each SHORTCUTS as shortcut (shortcut.action)}
+  <div class="room">
+    <table>
+      <thead>
         <tr>
-          <td>
-            {#each shortcut.keys as keys, i (keys)}
-              {#if i > 0}<span class="or">{t.shortcuts.or}</span>{/if}
-              <kbd>{keyLabel(keys, apple)}</kbd>
-            {/each}
-          </td>
-          <td>{t.shortcuts[shortcut.action]}</td>
+          <th scope="col">{t.shortcuts.keys}</th><th scope="col">
+            {t.shortcuts.action}
+          </th>
         </tr>
-      {/each}
-    </tbody>
-  </table>
+      </thead>
+      <tbody>
+        {#each SHORTCUTS as shortcut (shortcut.action)}
+          <tr>
+            <td>
+              {#each shortcut.keys as keys, i (keys)}
+                {#if i > 0}<span class="or">{t.shortcuts.or}</span>{/if}
+                <kbd>
+                  {#each keyLabel(keys, apple).split("+") as part, j (j)}{#if j > 0}+<wbr
+                      />{/if}{part}{/each}
+                </kbd>
+              {/each}
+            </td>
+            <td>{t.shortcuts[shortcut.action]}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
   <p class="note">
     {t.shortcuts.note(keyLabel("Mod+K", apple))}
   </p>
@@ -54,6 +59,10 @@
 </Dialog>
 
 <style>
+  .room {
+    container-type: inline-size;
+  }
+
   table {
     inline-size: 100%;
     border-collapse: collapse;
@@ -93,6 +102,35 @@
     margin-inline: var(--space-1);
     color: var(--ink-muted);
     font: var(--type-meta);
+  }
+
+  /* On a phone a long shortcut may take two lines, best after a plus sign. */
+  @container (inline-size < 18em) {
+    kbd {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  /* With large text the keys stand above what they do. */
+  @container (inline-size < 13em) {
+    thead {
+      display: none;
+    }
+
+    tr,
+    td {
+      display: block;
+    }
+
+    td {
+      padding-inline-end: 0;
+    }
+
+    td:last-child {
+      padding-block-start: 0;
+      border: 0;
+    }
   }
 
   .note {
