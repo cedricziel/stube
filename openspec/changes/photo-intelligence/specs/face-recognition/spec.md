@@ -468,7 +468,7 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 #### Scenario: Somebody new from one face
 
 - **WHEN** Alice puts `{"person": null, "name": "Lena"}` for a face that belongs to nobody yet
-- **THEN** a new person "Lena" holds that face as `manual`, the answer names her, `created` was published without the name, and repeating the request with the same `Idempotency-Key` adds nobody
+- **THEN** a new person "Lena" holds that face as `manual`, the answer names her, `created` was published without the name, and repeating the request, with the same `Idempotency-Key` or without one, adds nobody
 
 #### Scenario: A name beside a person
 

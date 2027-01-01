@@ -644,9 +644,15 @@ fn somebody_new_either_way(f: &Fixture, app: &str, id: &str) {
     let local = id.rsplit(':').next().unwrap();
     let path = format!("/api/photos/v1/faces/{local}/person");
     let put = |body: Value| f.rest(app, "PUT", &path, Some(body)).body["person"].clone();
-    let other = put(json!({"person": null, "name": "Lena"}));
-    assert_eq!(other["name"], "Lena");
-    assert_ne!(other["id"], lena["id"]);
+    assert_eq!(&put(json!({"person": null, "name": "Lena"})), lena);
+    let mia = json!({"person": null, "name": "Mia"}).to_string();
+    let key = [("Idempotency-Key", "\"mia\"".to_owned())];
+    let [first, again] = [(); 2].map(|()| f.rest_with_headers(app, "PUT", &path, &key, Some(&mia)));
+    assert_eq!(first.body["person"]["name"], "Mia", "{}", first.text);
+    assert_ne!(first.body["person"]["id"], lena["id"]);
+    assert_eq!(again.body, first.body);
+    let replayed = again.headers.get("idempotency-replayed");
+    assert_eq!(replayed.map(String::as_str), Some("true"));
     assert_eq!(put(json!({"person": null})), json!(null));
 }
 

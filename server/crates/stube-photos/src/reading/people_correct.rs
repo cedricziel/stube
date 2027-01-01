@@ -332,6 +332,13 @@ pub(super) async fn assign(
     }
 
     let owner = match (whose, before) {
+        // Said before: a repeated request adds nobody, also without a key.
+        (Whose::New(name), Some(before))
+            if held.assignment == "manual"
+                && people.get(&before).and_then(|(name, ..)| name.as_ref()) == Some(name) =>
+        {
+            Some((before, Some(name.clone())))
+        }
         (Whose::New(name), _) => {
             let new = somebody_new(ctx, &mut tx, &[id], Some(name)).await?;
             Some((new, Some(name.clone())))
@@ -353,7 +360,8 @@ pub(super) async fn assign(
         }
         (Whose::Nobody, None) => None,
     };
-    if let Some(before) = before.filter(|before| Some(*before) != person)
+    let now = owner.as_ref().map(|(person, _)| *person);
+    if let Some(before) = before.filter(|before| Some(*before) != now)
         && let Some((_, revision, hidden)) = people.get(&before)
     {
         people::lost_faces(ctx, &mut tx, before, (*revision, *hidden)).await?;
@@ -519,9 +527,9 @@ fn assign_operation() -> Operation {
     let operation = OperationBuilder::new()
         .operation_id(Some("assignFace"))
         .description(Some(
-            "Says whose face it is, for the whole household. With `null` it is not the person \
-             it was given to, and Stube never gives it to them again; with a `name` as well, it \
-             is somebody new, called so. A person without a name who has no face left is gone.",
+            "Says whose face it is, for the whole household. With `null` alone it is not the \
+             person it was given to, and Stube never gives it to them again. With `null` and a \
+             `name` it is somebody new, called so. A person without a name who has no face left is gone.",
         ))
         .parameter(id_parameter("The local UUID of the face"))
         .request_body(Some(json_body("PhotosAssignFace")))

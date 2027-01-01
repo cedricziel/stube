@@ -306,7 +306,28 @@ async fn a_face_is_somebody_new_with_a_name() {
         let created = event(people::CREATED, new, &state);
         let expected: Vec<_> = [created].into_iter().chain(lost).collect();
         assert_eq!(world.person_events(), expected);
+
+        // Sent again without a key, as after an answer that got lost.
+        assert_eq!(world.call_new(&alice, face, "Lena").await, (200, given));
+        assert_eq!(world.person_events(), []);
     }
+}
+
+#[tokio::test]
+async fn two_who_say_the_same_new_name_add_one_person() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let face = world.face(like_anna(0.1, 1), None).await;
+    let photo = world.photo_of_face(face).await;
+    world.belongs(photo, &alice).await;
+
+    let (one, other) = tokio::join!(
+        world.call_new(&alice, face, "Lena"),
+        world.call_new(&alice, face, "Lena")
+    );
+    assert_eq!(one.0, 200, "{}", one.1);
+    assert_eq!(one, other);
+    assert_eq!(world.persons().await, 1);
 }
 
 #[tokio::test]

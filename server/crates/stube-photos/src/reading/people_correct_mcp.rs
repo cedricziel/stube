@@ -86,8 +86,8 @@ pub(super) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
                 "assign_face",
                 "Say whose face it is",
                 "Gives a face to a person, for the whole household, and returns the face. With \
-                 `person` as `null` it is not the person it was given to, and Stube never gives \
-                 it to them again; with a `name` as well, it is somebody new, called so. A \
+                 `person` as `null` alone it is not the person it was given to, and Stube never \
+                 gives it to them again. With a `name` as well it is somebody new, called so. A \
                  person without a name who has no face left is gone. Use only a name the user \
                  gave.",
             )

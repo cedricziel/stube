@@ -1678,7 +1678,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Says whose face it is, for the whole household. With `null` it is not the person it was given to, and Stube never gives it to them again; with a `name` as well, it is somebody new, called so. A person without a name who has no face left is gone. */
+        /** @description Says whose face it is, for the whole household. With `null` alone it is not the person it was given to, and Stube never gives it to them again. With `null` and a `name` it is somebody new, called so. A person without a name who has no face left is gone. */
         put: operations["assignFace"];
         post?: never;
         delete?: never;
