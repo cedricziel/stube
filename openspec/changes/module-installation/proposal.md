@@ -47,8 +47,8 @@ This belongs in the core. It serves a cross-cutting concern: deciding which code
 | --- | --- | --- |
 | `/api/v1/admin/module-packages` | GET | Lists versions with their state and review |
 | `/api/v1/admin/module-packages` | POST | Asks for one version of one repository |
-| `/api/v1/admin/module-packages/{id}/approve` | POST | Lets it run from the next restart |
-| `/api/v1/admin/module-packages/{id}/stop` | POST | Ends it at the next restart, keeps its data |
+| `/api/v1/admin/module-packages/{id}/approval` | POST | Lets it run from the next restart |
+| `/api/v1/admin/module-packages/{id}/approval` | DELETE | Ends it at the next restart, keeps its data |
 | `/api/v1/admin/module-packages/{id}` | DELETE | Discards a version that was not approved |
 
 The entry point is the web page **Admin → Modules**. There is no MCP tool and no page in Hub. Neither may hold `instance:admin`: an assistant that could install code would get around every other limit. The other instance settings have the same exception.
