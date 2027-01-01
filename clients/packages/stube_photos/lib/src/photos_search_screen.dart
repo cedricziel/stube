@@ -549,8 +549,19 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
 
   /// The generation of the results the images belong to.
   var _imagesGeneration = 0;
+  var _toldOfRefusal = false;
 
   /// Rebuilds, and drops every image of results that are gone.
+  /// An app that offers sign-in elsewhere is told of a refusal: this screen has no button to
+  /// tell it with.
+  void _tellOfRefusal() {
+    final refused = _controller.phase == PhotosSearchPhase.reauthenticate;
+    if (refused && !_toldOfRefusal && PhotosSignInElsewhere.of(context)) {
+      scheduleMicrotask(widget.onReauthenticate);
+    }
+    _toldOfRefusal = refused;
+  }
+
   void _changed() {
     if (_controller.phase != PhotosSearchPhase.results &&
         _controller.phase != PhotosSearchPhase.loading) {
@@ -563,6 +574,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     }
     _syncAlbums();
     if (!mounted) return;
+    _tellOfRefusal();
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       return;
@@ -985,7 +997,9 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       PhotosSearchPhase.reauthenticate => _Live(
         child: StubeEmptyState(
           icon: 'lock',
-          title: _says.signInAgain,
+          title: PhotosSignInElsewhere.of(context)
+              ? PhotosSignInElsewhere.whatHappened(context)
+              : _says.signInAgain,
           description: _says.staysSignedIn,
           action: PhotosSignInElsewhere.of(context)
               ? null

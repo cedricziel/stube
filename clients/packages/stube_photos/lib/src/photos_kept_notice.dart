@@ -22,6 +22,12 @@ class PhotosSignInElsewhere extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<PhotosSignInElsewhere>() !=
       null;
 
+  /// What a notice says of a refused sign-in there; what to do is said by the app.
+  static String whatHappened(BuildContext context) =>
+      StubeTexts.ofScreen(context)
+          .problem('urn:stube:problem:unauthenticated', title: '')
+          .detail!;
+
   @override
   bool updateShouldNotify(PhotosSignInElsewhere oldWidget) => false;
 }
@@ -56,7 +62,12 @@ class PhotosKeptNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final signIn = PhotosSignInElsewhere.of(context) ? null : this.signIn;
+    var signIn = this.signIn;
+    var message = this.message;
+    if (signIn != null && PhotosSignInElsewhere.of(context)) {
+      signIn = null;
+      message = PhotosSignInElsewhere.whatHappened(context);
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,

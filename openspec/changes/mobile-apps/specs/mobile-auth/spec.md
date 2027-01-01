@@ -267,7 +267,7 @@ While the sign-in has not ended, Photos' Library, albums, and an open photo or v
 #### Scenario: Photos in Hub is refused
 
 - **WHEN** only Photos' reads are refused in Hub although the sign-in has not ended
-- **THEN** the photos stay with "Try again", Hub's banner offers "Sign in again", and no sign-in page opens by itself
+- **THEN** the photos stay with "Try again" and a note that the server did not accept the sign-in, Hub's banner offers "Sign in again", and no sign-in page opens by itself
 
 #### Scenario: A refresh is refused
 

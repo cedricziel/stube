@@ -2,6 +2,7 @@
 // and Hub's banner is the only "Sign in again".
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
@@ -27,6 +28,7 @@ void main() {
   late HouseholdServer households;
   late AccountSession session;
   late AccountSessions sessions;
+  late ServerRegistry registry;
   var signedOut = 0;
   var signInAgain = 0;
 
@@ -52,6 +54,11 @@ void main() {
     );
     session = signed.session;
     sessions = signed.sessions;
+    registry = ServerRegistry.release(
+      httpClient: server,
+      storage: FileServerStorage(File('${phone.root.path}/servers.json')),
+    );
+    await registry.load();
     signedOut = 0;
     signInAgain = 0;
   });
@@ -64,6 +71,21 @@ void main() {
     of: find.text(label),
     matching: find.bySubtype<ButtonStyleButton>(),
   );
+
+  /// Under the banner a notice says what happened; the banner says what to do.
+  void expectSaysWhatHappened([
+    String sentence = "The server didn't accept your sign-in.",
+  ]) {
+    expect(find.text(sentence), findsOneWidget);
+    expect(find.textContaining('Sign in again to'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: banner,
+        matching: find.textContaining('Sign in again to'),
+      ),
+      findsOneWidget,
+    );
+  }
 
   Future<void> until(WidgetTester tester, Finder finder, String what) async {
     await settleOrFail(
@@ -94,7 +116,7 @@ void main() {
                   sessions: sessions,
                   httpClient: server,
                   webSession: WebSessionCleanup(FakeCookieStore()),
-                  nativeModules: hubNativeModules,
+                  nativeModules: hubModulesFor(registry),
                   openInBrowser: (_) async => true,
                   onSignInAgain: () => signInAgain++,
                   onSignedOut: (_, _) => signedOut++,
@@ -167,6 +189,7 @@ void main() {
 
     expect(tiles, findsWidgets);
     expectOnlyTheBanner();
+    expectSaysWhatHappened();
 
     server.refuses = (_) => false;
     await tester.tap(button('Try again'));
@@ -188,9 +211,55 @@ void main() {
     await until(tester, banner, 'the banner');
 
     expectOnlyTheBanner();
+    expectSaysWhatHappened();
     server.refuses = (_) => false;
     await tester.tap(button('Try again'));
     await until(tester, tiles, 'the library');
+  });
+
+  testWidgets('in German the notice says the same shared sentence', (
+    tester,
+  ) async {
+    tester.platformDispatcher.localesTestValue = const [Locale('de')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    await open(tester);
+    server.refuses = _photos;
+    await photosTab(tester);
+    await until(tester, button('Noch einmal versuchen'), 'the notice');
+    await until(tester, banner, 'the banner');
+
+    expect(
+      find.text('Der Server hat deine Anmeldung nicht angenommen.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a photo that cannot be read says what happened', (tester) async {
+    await open(tester);
+    await library(tester);
+    server.refuses = _photos;
+    await tester.tapAt(tester.getTopLeft(tiles.first) + const Offset(4, 4));
+    await until(tester, button('Try again'), 'the notice');
+    await until(tester, banner, 'the banner');
+
+    expectSaysWhatHappened();
+    expectOnlyTheBanner();
+  });
+
+  testWidgets('a refused search says what happened', (tester) async {
+    await open(tester);
+    await library(tester);
+    await until(tester, find.byTooltip('Search'), 'the search button');
+    await tester.tap(find.byTooltip('Search'));
+    await until(tester, find.byType(EditableText), 'the search field');
+    // Photos searches through the core's search.
+    server.refuses = (path) => path == '/api/v1/search';
+    await tester.enterText(find.byType(EditableText), 'hill');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await until(tester, banner, 'the banner');
+
+    expectSaysWhatHappened();
+    expectOnlyTheBanner();
   });
 
   testWidgets('an open photo stays, and goes with Sign in again', (
@@ -241,6 +310,7 @@ void main() {
 
     expect(find.text('Hillside'), findsWidgets);
     expectOnlyTheBanner();
+    expectSaysWhatHappened();
   });
 
   testWidgets('photos the person may no longer see are removed', (
