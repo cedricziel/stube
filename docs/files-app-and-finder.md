@@ -34,7 +34,7 @@ Inside are **Home**, with your own files, and a folder for each shared space you
 - files in [mounted folders](files-mounts.md)
 - folders that somebody shared with you on their own, outside a shared space
 
-Changes that other people make appear when your device next checks, for example when you open the folder. That can take a moment.
+Changes that other people make appear when your device next checks. While Hub is running, that is about once a minute. Otherwise your device decides when to check, for example when you open the folder.
 
 ## Attach a file to a mail or message
 
@@ -51,6 +51,16 @@ A save replaces what was in the file for everyone who can open it. Notes (Markdo
 Where you can edit, you can also add folders, and rename or move files. In a space you can only view, you can open and copy files but not change them.
 
 A file you delete goes to the trash in Stube. You can restore it from **Trash** in Files, in Hub or on the web. If you delete it from the trash too, it is gone for good, also when you do that in Finder or the Files app.
+
+## Use a file without a connection
+
+On a Mac, select one or more files or folders in Finder, right-click them and choose **Keep Downloaded**. Your Mac downloads them and keeps them, along with anything that is added to a kept folder later. Wait until the download has finished before you go offline. Changes you make offline are sent when you are connected again.
+
+To end it, right-click the same files or folders and choose **Stop Keeping Downloaded**. The copies stay until your Mac needs the space. The choice counts for this Mac only.
+
+## See versions and sharing
+
+On a Mac, right-click a file or folder in Finder and choose **Open in Hub**. Hub opens it in Files, where its **Details** show who can open it and, for notes, earlier versions. This entry is not there on an iPhone or iPad. Open the file in Hub instead.
 
 ## Turn it off
 
