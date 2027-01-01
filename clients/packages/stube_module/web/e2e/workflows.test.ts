@@ -163,6 +163,11 @@ test.skipIf(!built)(
                 return { body: { items: [table] } };
               if (
                 method === "GET" &&
+                pathname === `/api/tables/v1/tables/${table.id}/rows`
+              )
+                return { body: { items: [row], next_cursor: null } };
+              if (
+                method === "GET" &&
                 pathname === `/api/tables/v1/tables/${table.id}/rows/${row.id}`
               )
                 return { body: row };
@@ -178,6 +183,48 @@ test.skipIf(!built)(
                   String(one["id"]).endsWith(ruleAt[1] ?? ""),
                 );
                 return found ? { body: found } : undefined;
+              }
+              const conflict = () => ({
+                status: 409,
+                body: {
+                  type: "urn:stube:problem:conflict",
+                  title: "Conflict",
+                  status: 409,
+                },
+                type: "application/problem+json",
+              });
+              if (method === "PUT" && ruleAt) {
+                const index = rules.findIndex((one) =>
+                  String(one["id"]).endsWith(ruleAt[1] ?? ""),
+                );
+                const found = rules[index];
+                if (
+                  !found ||
+                  headers["if-match"] !== `"${String(found["revision"])}"`
+                )
+                  return conflict();
+                const input = JSON.parse(body) as Record<string, unknown>;
+                const next = {
+                  ...found,
+                  ...input,
+                  enabled: false,
+                  revision: Number(found["revision"]) + 1,
+                };
+                rules.splice(index, 1, next);
+                return { body: next };
+              }
+              if (method === "DELETE" && ruleAt) {
+                const index = rules.findIndex((one) =>
+                  String(one["id"]).endsWith(ruleAt[1] ?? ""),
+                );
+                const found = rules[index];
+                if (
+                  !found ||
+                  headers["if-match"] !== `"${String(found["revision"])}"`
+                )
+                  return conflict();
+                rules.splice(index, 1);
+                return { status: 204, body: "" };
               }
               const changeAt =
                 /^\/api\/workflows\/v1\/rules\/([^/]+)\/(enable|disable)$/.exec(
@@ -281,6 +328,111 @@ test.skipIf(!built)(
                 "Rule turned off. Additions that were still waiting are cancelled.",
               )
               .waitFor();
+            await expectFits(page, viewport.width);
+
+            await item
+              .getByRole("button", { name: "More actions for Milk" })
+              .click();
+            const menu = page.getByRole("menu");
+            await menu.waitFor();
+            await expectFits(page, viewport.width);
+            if (shots)
+              await page.screenshot({
+                path: join(shots, `workflows-menu-${size}-${time}.png`),
+                animations: "disabled",
+              });
+            await page.getByRole("menuitem", { name: "Change" }).click();
+            await page.getByRole("heading", { name: "Change rule" }).waitFor();
+            await page
+              .getByText(
+                "When Stock of Milk falls below Minimum (now 5, minimum 2)",
+              )
+              .waitFor();
+            await expectFits(page, viewport.width);
+            if (shots)
+              await page.screenshot({
+                path: join(shots, `workflows-change-${size}-${time}.png`),
+                animations: "disabled",
+              });
+            await page.getByLabel("Item").fill("Oat milk");
+            await page
+              .getByRole("button", { name: "Save and turn on" })
+              .click();
+            await page.getByRole("heading", { name: "Workflows" }).waitFor();
+            await page.getByText("Rule turned on.").waitFor();
+            const changed = page
+              .getByRole("listitem")
+              .filter({ hasText: "Oat milk" });
+            await changed.getByText("On", { exact: true }).waitFor();
+            const puts = backend.requests.filter(
+              (request) =>
+                request.method === "PUT" &&
+                request.path ===
+                  `/api/workflows/v1/rules/${offRule.id.slice(-36)}`,
+            );
+            expect(puts).toHaveLength(1);
+            expect(puts[0]?.headers["if-match"]).toBe('"3"');
+            expect(puts[0]?.headers["idempotency-key"]).toBeTruthy();
+            expect(JSON.parse(puts[0]?.body ?? "{}")).toMatchObject({
+              label: "Oat milk",
+            });
+            const allEnables = backend.requests.filter(
+              (request) =>
+                request.method === "POST" &&
+                request.path ===
+                  `/api/workflows/v1/rules/${offRule.id.slice(-36)}/enable`,
+            );
+            expect(allEnables).toHaveLength(2);
+            expect(allEnables[1]?.headers["if-match"]).toBe('"4"');
+            expect(allEnables[1]?.headers["idempotency-key"]).toBeTruthy();
+            expect(allEnables[1]?.headers["idempotency-key"]).not.toBe(
+              allEnables[0]?.headers["idempotency-key"],
+            );
+
+            await changed
+              .getByRole("button", { name: "More actions for Oat milk" })
+              .click();
+            await page.getByRole("menuitem", { name: "Delete" }).click();
+            const remove = page.getByRole("dialog", { name: "Delete rule?" });
+            await remove.getByText("Oat milk").waitFor();
+            await remove
+              .getByText(
+                "Additions that are still waiting are cancelled. Items already on the list stay. This cannot be undone.",
+              )
+              .waitFor();
+            await remove.getByText("Its history is deleted too.").waitFor();
+            await expectFits(page, viewport.width);
+            if (shots)
+              await page.screenshot({
+                path: join(shots, `workflows-delete-${size}-${time}.png`),
+                animations: "disabled",
+              });
+            await remove.getByRole("button", { name: "Delete rule" }).click();
+            await remove.waitFor({ state: "hidden" });
+            await page.getByText("Rule deleted.").waitFor();
+            expect(rules).toHaveLength(1);
+            const deletes = backend.requests.filter(
+              (request) =>
+                request.method === "DELETE" &&
+                request.path ===
+                  `/api/workflows/v1/rules/${offRule.id.slice(-36)}`,
+            );
+            expect(deletes).toHaveLength(1);
+            expect(deletes[0]?.headers["if-match"]).toBe('"5"');
+            expect(deletes[0]?.headers["idempotency-key"]).toBeTruthy();
+            await expect
+              .poll(() =>
+                page
+                  .getByRole("button", {
+                    name: "More actions for Rule without a name",
+                  })
+                  .evaluate(
+                    (el) =>
+                      el ===
+                      (el.getRootNode() as Document | ShadowRoot).activeElement,
+                  ),
+              )
+              .toBe(true);
             await expectFits(page, viewport.width);
             expect(errors).toEqual([]);
             await page.close();

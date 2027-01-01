@@ -13,7 +13,9 @@
   } from "@stube/ui";
   import {
     clientOf,
+    definitionOf,
     ifMatch,
+    isConflict,
     isDenied,
     local,
     newKey,
@@ -21,6 +23,7 @@
     readChoices,
     type Key,
     type Row,
+    type Rule,
     type RuleInput,
     type Table,
     type TaskList,
@@ -35,6 +38,7 @@
     problemWords,
     reviewView,
     rowName,
+    sameDefinition,
     usableTable,
   } from "./model.ts";
   import Review from "./Review.svelte";
@@ -43,17 +47,23 @@
   let {
     ctx,
     refreshSignal,
+    rule,
     onfinished,
     onclose,
+    onstopped,
   }: {
     ctx: ModuleContext;
     refreshSignal: number;
+    rule?: Rule;
     onfinished: (message: string) => void;
     onclose: () => void;
+    onstopped: () => void;
   } = $props();
 
   const client = untrack(() => clientOf(ctx));
   const t = texts();
+  const editing = untrack(() => rule !== undefined);
+  const start = untrack(() => (rule ? definitionOf(rule) : undefined));
   let heading = $state<HTMLElement>();
   let tables = $state.raw<Table[]>();
   let lists = $state.raw<TaskList[]>();
@@ -62,20 +72,20 @@
   let needsTables = $state(false);
   let needsTasks = $state(false);
   let announcement = $state("");
-  let tableId = $state("");
+  let tableId = $state(start ? local(start.collection_id) : "");
   let rows = $state.raw<Row[]>([]);
   let rowsNext = $state.raw<string | null>(null);
   let rowsLoading = $state(false);
   let rowsMoreLoading = $state(false);
   let rowsProblem = $state.raw<ProblemError>();
   let moreFailed = $state("");
-  let rowId = $state("");
+  let rowId = $state(start ? local(start.row_id) : "");
   let rowSearch = $state("");
-  let stockId = $state("");
-  let minId = $state("");
-  let listId = $state("");
-  let item = $state("");
-  let itemEdited = $state(false);
+  let stockId = $state(start ? local(start.stock_field_id) : "");
+  let minId = $state(start ? local(start.minimum_field_id) : "");
+  let listId = $state(start ? local(start.list_id) : "");
+  let item = $state(start?.label ?? "");
+  let itemEdited = $state(editing);
   let itemError = $state("");
   let busy = $state(false);
   let failed = $state("");
@@ -85,6 +95,15 @@
     body: RuleInput;
     started: number;
   }>();
+  let baseRule = $state.raw<Rule | undefined>(untrack(() => rule));
+  let pendingUpdate = $state.raw<{
+    key: Key;
+    body: RuleInput;
+    revision: number;
+    intent: "on" | "off";
+    started: number;
+  }>();
+  let conflict = $state.raw<{ intent: "on" | "off" }>();
   let alive = false;
   let loadRun = 0;
   let rowsToken = 0;
@@ -101,10 +120,19 @@
   const minimum = $derived(decimals.find((one) => one.id === minId));
   const textField = $derived(table ? firstTextField(table) : undefined);
   const rowLabel = $derived(row && table ? rowName(row, table, t) : "");
-  const formLocked = $derived(busy || pendingCreate !== undefined);
+  const formLocked = $derived(
+    busy ||
+      pendingCreate !== undefined ||
+      pendingUpdate !== undefined ||
+      conflict !== undefined,
+  );
   const complete = $derived(Boolean(table && row && stock && minimum && list));
   const confirmDisabled = $derived(
-    busy || (pendingCreate === undefined && !complete),
+    busy ||
+      (pendingCreate === undefined &&
+        pendingUpdate === undefined &&
+        conflict === undefined &&
+        !complete),
   );
   const confirmLabel = $derived(
     pendingCreate ? t.buttons.tryAgain : t.editor.confirm,
@@ -169,7 +197,7 @@
   });
 
   const still = () => alive && !ctx.signal.aborted;
-  const locked = () => busy || pendingCreate !== undefined;
+  const locked = () => formLocked;
 
   function clearSearchTimer() {
     if (searchTimer === undefined) return;
@@ -197,8 +225,10 @@
     clearRow(announce);
     stockId = "";
     minId = "";
-    item = "";
-    itemEdited = false;
+    if (!editing || !itemEdited) {
+      item = "";
+      itemEdited = false;
+    }
   }
 
   function clearList(announce: string | undefined) {
@@ -511,6 +541,35 @@
     }
   }
 
+  function fillFrom(next: Rule): boolean {
+    const def = definitionOf(next);
+    if (!def) return false;
+    baseRule = next;
+    tableId = local(def.collection_id);
+    rows = [];
+    rowsNext = null;
+    rowsLoading = false;
+    rowsMoreLoading = false;
+    rowsProblem = undefined;
+    moreFailed = "";
+    rowId = local(def.row_id);
+    rowSearch = "";
+    clearSearchTimer();
+    pendingSearch = false;
+    stockId = local(def.stock_field_id);
+    minId = local(def.minimum_field_id);
+    listId = local(def.list_id);
+    item = def.label;
+    itemEdited = true;
+    itemError = "";
+    announcement = "";
+    clearRefusal();
+    pendingUpdate = undefined;
+    conflict = undefined;
+    choiceVersion++;
+    return true;
+  }
+
   function buildDefinition(): RuleInput | undefined {
     if (!table || !row || !stock || !minimum || !list) return undefined;
     const label = item.trim();
@@ -525,34 +584,35 @@
     };
   }
 
-  async function submit() {
-    if (busy) return;
-    let body: RuleInput | undefined;
-    if (pendingCreate) {
-      if (tooOldToRepeat(pendingCreate.started)) {
-        onfinished(t.list.tooOld);
-        return;
-      }
-      body = pendingCreate.body;
-    } else {
-      const label = item.trim();
-      const length = Array.from(label).length;
-      if (length === 0) {
-        itemError = t.editor.itemRequired;
-        return;
-      }
-      if (length > 200) {
-        itemError = t.editor.itemTooLong;
-        return;
-      }
-      body = buildDefinition();
-      if (!body) return;
+  async function enableSaved(id: string, revision: number, body: RuleInput) {
+    const enableKey = newKey();
+    let notice: string;
+    try {
+      await client.POST("/api/workflows/v1/rules/{id}/enable", {
+        params: {
+          path: { id: local(id) },
+          header: { ...enableKey, "If-Match": ifMatch(revision) },
+        },
+        body,
+        signal: ctx.signal,
+      });
+      if (!still()) return;
+      notice = t.list.turnedOn;
+    } catch (error) {
+      if (!still()) return;
+      const next = problemFrom(error, t.editor.loadFailed);
+      notice = unanswered(error)
+        ? t.editor.savedNotConfirmed
+        : `${t.editor.savedOff} ${problemWords(next, t)}`;
     }
-    const request = pendingCreate ?? {
-      key: newKey(),
-      body,
-      started: Date.now(),
-    };
+    onfinished(notice);
+  }
+
+  async function sendCreate(request: {
+    key: Key;
+    body: RuleInput;
+    started: number;
+  }) {
     pendingCreate = request;
     busy = true;
     failed = "";
@@ -582,33 +642,206 @@
         return;
       }
       pendingCreate = undefined;
-      const enableKey = newKey();
-      let notice: string;
+      await enableSaved(created.id, created.revision, request.body);
+    } finally {
+      if (still()) busy = false;
+    }
+  }
+
+  async function sendUpdate(request: {
+    key: Key;
+    body: RuleInput;
+    revision: number;
+    intent: "on" | "off";
+    started: number;
+  }) {
+    if (!baseRule) return;
+    const ruleId = local(baseRule.id);
+    pendingUpdate = request;
+    busy = true;
+    failed = "";
+    refused = undefined;
+    conflict = undefined;
+    itemError = "";
+    try {
+      let saved;
       try {
-        await client.POST("/api/workflows/v1/rules/{id}/enable", {
+        const { data } = await client.PUT("/api/workflows/v1/rules/{id}", {
           params: {
-            path: { id: local(created.id) },
+            path: { id: ruleId },
             header: {
-              ...enableKey,
-              "If-Match": ifMatch(created.revision),
+              ...request.key,
+              "If-Match": ifMatch(request.revision),
             },
           },
           body: request.body,
           signal: ctx.signal,
         });
         if (!still()) return;
-        notice = t.list.turnedOn;
+        saved = data;
       } catch (error) {
         if (!still()) return;
         const next = problemFrom(error, t.editor.loadFailed);
-        notice = unanswered(error)
-          ? t.editor.savedNotConfirmed
-          : `${t.editor.savedOff} ${problemWords(next, t)}`;
+        if (isConflict(next)) {
+          pendingUpdate = undefined;
+          conflict = { intent: request.intent };
+          return;
+        }
+        if (isDenied(next)) {
+          pendingUpdate = undefined;
+          refused = next;
+          failed = problemWords(next, t);
+          void (async () => {
+            if (await readRule(ruleId)) await loadChoices(true);
+          })();
+          return;
+        }
+        if (unanswered(error)) {
+          failed = t.editor.notConfirmed;
+          return;
+        }
+        pendingUpdate = undefined;
+        refused = next;
+        failed = problemWords(next, t);
+        return;
       }
-      onfinished(notice);
+      pendingUpdate = undefined;
+      baseRule = saved;
+      if (request.intent === "off") {
+        onfinished(t.editor.savedOffEdit);
+        return;
+      }
+      await enableSaved(saved.id, saved.revision, request.body);
     } finally {
       if (still()) busy = false;
     }
+  }
+
+  async function readRule(id: string): Promise<Rule | undefined> {
+    try {
+      const { data } = await client.GET("/api/workflows/v1/rules/{id}", {
+        params: { path: { id } },
+        signal: ctx.signal,
+      });
+      if (!still()) return undefined;
+      if (!data.available || (!data.enabled && !definitionOf(data))) {
+        conflict = undefined;
+        onstopped();
+        return undefined;
+      }
+      if (data.enabled) {
+        conflict = undefined;
+        onfinished(t.editor.nowOn);
+        return undefined;
+      }
+      return data;
+    } catch (error) {
+      if (!still()) return undefined;
+      const next = problemFrom(error, t.editor.loadFailed);
+      if (isDenied(next)) {
+        conflict = undefined;
+        onstopped();
+        return undefined;
+      }
+      failed = problemWords(next, t);
+      return undefined;
+    }
+  }
+
+  async function resolveConflict(load: boolean) {
+    if (busy || !conflict || !baseRule) return;
+    const intent = conflict.intent;
+    busy = true;
+    failed = "";
+    try {
+      const fresh = await readRule(local(baseRule.id));
+      if (!still() || !fresh) return;
+      if (load) {
+        if (!fillFrom(fresh)) {
+          conflict = undefined;
+          onstopped();
+          return;
+        }
+        await loadChoices(false);
+        return;
+      }
+      const body = buildDefinition();
+      if (!body) {
+        conflict = undefined;
+        return;
+      }
+      baseRule = fresh;
+      conflict = undefined;
+      await sendUpdate({
+        key: newKey(),
+        body,
+        revision: fresh.revision,
+        intent,
+        started: Date.now(),
+      });
+    } finally {
+      if (still()) busy = false;
+    }
+  }
+  async function submit(intent: "on" | "off" = "on") {
+    if (busy) return;
+    if (pendingCreate) {
+      if (tooOldToRepeat(pendingCreate.started)) {
+        onfinished(t.list.tooOld);
+        return;
+      }
+      await sendCreate(pendingCreate);
+      return;
+    }
+    if (pendingUpdate) {
+      if (tooOldToRepeat(pendingUpdate.started)) {
+        pendingUpdate = undefined;
+        onfinished(t.list.tooOld);
+        return;
+      }
+      await sendUpdate(pendingUpdate);
+      return;
+    }
+    if (conflict) return;
+    const label = item.trim();
+    const length = Array.from(label).length;
+    if (length === 0) {
+      itemError = t.editor.itemRequired;
+      return;
+    }
+    if (length > 200) {
+      itemError = t.editor.itemTooLong;
+      return;
+    }
+    const body = buildDefinition();
+    if (!body) return;
+    if (!editing) {
+      await sendCreate({ key: newKey(), body, started: Date.now() });
+      return;
+    }
+    if (!baseRule) return;
+    const base = definitionOf(baseRule);
+    if (base && sameDefinition(body, base)) {
+      if (intent === "off") {
+        onclose();
+        return;
+      }
+      busy = true;
+      failed = "";
+      try {
+        await enableSaved(baseRule.id, baseRule.revision, body);
+      } finally {
+        if (still()) busy = false;
+      }
+      return;
+    }
+    await sendUpdate({
+      key: newKey(),
+      body,
+      revision: baseRule.revision,
+      intent,
+      started: Date.now(),
+    });
   }
 
   function clearState() {
@@ -643,6 +876,9 @@
     failed = "";
     refused = undefined;
     pendingCreate = undefined;
+    pendingUpdate = undefined;
+    conflict = undefined;
+    baseRule = rule;
   }
 
   function onAbort() {
@@ -685,8 +921,13 @@
   });
 </script>
 
-<section class="editor" aria-label={t.editor.title}>
-  <h1 bind:this={heading} tabindex="-1">{t.editor.title}</h1>
+<section
+  class="editor"
+  aria-label={editing ? t.editor.titleEdit : t.editor.title}
+>
+  <h1 bind:this={heading} tabindex="-1">
+    {editing ? t.editor.titleEdit : t.editor.title}
+  </h1>
   <p
     class="notice"
     class:shown={announcement !== ""}
@@ -840,17 +1081,53 @@
       </div>
 
       {#if failed}<p role="alert">{failed}</p>{/if}
-      <div class="actions">
-        <Button disabled={busy} onclick={onclose}>{t.editor.cancel}</Button>
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={confirmDisabled}
-          onclick={() => void submit()}
-        >
-          {confirmLabel}
-        </Button>
-      </div>
+      {#if conflict}
+        <p role="alert">{t.editor.changedElsewhere}</p>
+        <div class="actions">
+          <Button disabled={busy} onclick={onclose}>{t.editor.cancel}</Button>
+          <Button disabled={busy} onclick={() => void resolveConflict(true)}>
+            {t.editor.loadNewer}
+          </Button>
+          <Button
+            variant="primary"
+            loading={busy}
+            onclick={() => void resolveConflict(false)}
+          >
+            {t.editor.useMine}
+          </Button>
+        </div>
+      {:else}
+        <div class="actions">
+          <Button disabled={busy} onclick={onclose}>{t.editor.cancel}</Button>
+          {#if editing}
+            {#if !pendingUpdate}
+              <Button
+                disabled={confirmDisabled}
+                onclick={() => void submit("off")}
+              >
+                {t.editor.saveOff}
+              </Button>
+            {/if}
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={confirmDisabled}
+              onclick={() => void submit("on")}
+            >
+              {pendingUpdate ? t.buttons.tryAgain : t.editor.saveAndTurnOn}
+            </Button>
+          {:else}
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={confirmDisabled}
+              onclick={() => void submit()}
+            >
+              {confirmLabel}
+            </Button>
+          {/if}
+        </div>
+      {/if}
     </div>
   {/if}
 </section>

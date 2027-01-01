@@ -170,7 +170,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 15c. Change or delete a rule on web
 
-- [ ] 15c.1 Fail `web_edit_discloses_cancelled_work` and `web_delete_asks_first` before adding edit and delete. Editing uses the same guided editor and needs the rule to be off. Say before confirmation that a change cancels additions that are still waiting. A stale revision keeps the draft and offers the newer rule.
+- [x] 15c.1 Fail `web_edit_discloses_cancelled_work` and `web_delete_asks_first` before adding edit and delete. Editing uses the same guided editor and needs the rule to be off. Say before confirmation that a change cancels additions that are still waiting. A stale revision keeps the draft and offers the newer rule.
 
 ## 16. Recover on web
 
