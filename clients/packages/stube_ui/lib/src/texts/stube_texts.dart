@@ -133,6 +133,9 @@ abstract class StubeTexts {
   /// No server answers, and what was saved here is shown.
   String get offlineSaved;
 
+  /// A list that stays although reading it again failed.
+  String get notRefreshed;
+
   /// How many pictures a grid shows beside each other.
   String get photosPerRow;
 

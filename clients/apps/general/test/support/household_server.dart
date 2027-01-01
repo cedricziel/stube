@@ -137,6 +137,9 @@ class HouseholdServer {
   /// Optional refusal of the current household roster.
   int? rosterStatus;
 
+  /// Refuses the roster only once a member was removed.
+  int? rosterStatusAfterRemoval;
+
   /// Hold a roster read across repeated reload gestures.
   Completer<void>? holdRoster;
 
@@ -626,6 +629,10 @@ class HouseholdServer {
         if (household != homeId) return _problem(403);
         if (holdRoster case final gate?) await gate.future;
         if (rosterStatus case final status?) return _problem(status);
+        if (rosterStatusAfterRemoval case final status?
+            when removals.isNotEmpty) {
+          return _problem(status);
+        }
         return _json({'items': roster, 'next_cursor': null});
       case final path
           when request.method == 'DELETE' &&

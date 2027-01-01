@@ -1082,3 +1082,19 @@ Hub SHALL also offer the shared Add to album picker with New album from a Librar
 - **THEN** Hub shows the problem without loading album contents
 - **WHEN** the Photos mount ends during an album read
 - **THEN** Hub closes Albums and ignores the late reply
+
+### Requirement: Account lists survive a failed read
+
+Hub SHALL keep the last member, invitation and session lists while reading them again and after a failure other than 403 or 404, marked as possibly out of date with a retry. Removing a member, signing one out, inviting, revoking an invitation and ending a session MUST stay off until a read has worked. A 403, a 404 or an ended sign-in SHALL remove the list.
+
+#### Scenario: A reload fails
+- **WHEN** reading the members again fails or the sign-in is refused but not ended
+- **THEN** the list stays with a notice and "Retry", and changes are off
+
+#### Scenario: Access is gone
+- **WHEN** the server answers 403 or 404, or the sign-in has ended
+- **THEN** the list is no longer shown
+
+#### Scenario: Ending a session gets no clear answer
+- **WHEN** ending another session fails without a refusal
+- **THEN** the list stays and says that the sessions could not be verified

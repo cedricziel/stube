@@ -183,12 +183,17 @@ class _NotificationsPageState extends State<NotificationsPage> {
     return Column(
       children: [
         if (problem != null)
-          _Stale(
-            // True whether the phone is offline or the server said no.
-            message: controller.failedOnMore
-                ? says.moreNotificationsNotLoaded
-                : says.notificationsNotRefreshed,
-            onRetry: () => unawaited(controller.retry()),
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
+            ),
+            child: StubeStaleNotice(
+              // True whether the phone is offline or the server said no.
+              message: controller.failedOnMore
+                  ? says.moreNotificationsNotLoaded
+                  : says.notificationsNotRefreshed,
+              onRetry: () => unawaited(controller.retry()),
+            ),
           ),
         if (controller.unread.value > 0 && items.isNotEmpty)
           Align(
@@ -231,35 +236,6 @@ class _NotificationsPageState extends State<NotificationsPage> {
                 ),
         ),
       ],
-    );
-  }
-}
-
-/// Why the list on screen is not all there is, with a way to try again.
-class _Stale extends StatelessWidget {
-  const _Stale({required this.message, required this.onRetry});
-
-  final String message;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Semantics(
-            liveRegion: true,
-            child: StubeMessageBlock.error(message: message),
-          ),
-          TextButton(
-            onPressed: onRetry,
-            child: Text(StubeTexts.ofScreen(context).retry),
-          ),
-        ],
-      ),
     );
   }
 }
