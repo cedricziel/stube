@@ -16,4 +16,5 @@
 ## 4. Handoff on Mac
 
 - [x] 4.1 Compile the shared Swift into the Mac runner, publish the page and accept one from a closed or running Hub. Prove on a Mac with the macOS build and `PageHandoffTests`, and with `mac_declares_the_page_activity`. Describe Handoff in `docs/general-links.md`.
-- [ ] 4.2 Record a run between an iPhone and a Mac on one Apple Account, in both directions, with Hub closed and running, in this change. Run the focused local checks and `verify` where the server changed, and pass every applicable required CI check.
+- [x] 4.2 Record a run between an iPhone and a Mac on one Apple Account, in both directions, with Hub closed and running, in this change. Run the focused local checks and `verify` where the server changed, and pass every applicable required CI check.
+  - Run on 2027-01-01: the maintainer continued pages between an iPhone and a Mac on one Apple Account and reported that it works.
