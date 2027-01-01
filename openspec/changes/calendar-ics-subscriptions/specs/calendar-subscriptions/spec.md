@@ -98,8 +98,8 @@ back and SHALL never be limited.
 
 #### Scenario: What counts once and what does not
 
-- **WHEN** an accepted request is repeated with the same `Idempotency-Key`, a request is refused, or a refresh by hand causes no read because the last one was less than a minute ago
-- **THEN** the repetition counts no second time and the other two count nothing, also when the 10 are used up
+- **WHEN** an accepted request is repeated with the same `Idempotency-Key`, a request is refused, a refresh by hand causes no read because the last one was less than a minute ago, or a calendar without an address is restored
+- **THEN** the repetition counts no second time and the other three count nothing, also when the 10 are used up
 
 #### Scenario: Two at the same moment
 
@@ -124,6 +124,7 @@ the server process sees on its own interfaces, and ranges that the operator deni
 
 - **WHEN** a member subscribes to an `http:` address, one with a user name or password, one on port 8443, `https://127.0.0.1/a.ics`, `https://[::1]/a.ics`, or one above 2,048 characters
 - **THEN** the answer is 400 `urn:stube:problem:validation` at `/address`, without the address in it, and nothing is stored
+- **AND** a body that is not object JSON or carries an unknown field gets the same 400 without the sent text, also in a kept answer
 
 #### Scenario: Name in the home network
 
@@ -157,6 +158,7 @@ server than the one in the address, its owner SHALL see its name, and nobody SHA
 
 - **WHEN** the other server answered last, well or with a complete HTTP error response within the limits
 - **THEN** `subscription.answered_by` is its name for the owner over REST and MCP, web and Hub show it beside the server of the address, and it is in no log line, no export and no answer to anyone else
+- **AND** every answer to a change leaves `server` and `answered_by` out over REST and MCP; only the lists carry them
 
 #### Scenario: No longer true
 
@@ -326,7 +328,7 @@ shared or not. Only the owner SHALL learn how many events are left out for this 
 #### Scenario: A public event becomes private
 
 - **WHEN** an event that was visible, found by search and copied to a phone is `PRIVATE` in the next good read
-- **THEN** it is gone from REST, MCP, web, Hub, search and `objects/resolve`, a new export does not have it, its CalDAV address is 404, and the calendar's tag changes so that the phone drops its copy
+- **THEN** it is gone from REST, MCP, web, Hub and search, a new export does not have it, its CalDAV address is 404, and the calendar's tag changes so that the phone drops its copy
 - **AND** a person with whom the calendar is shared, and the owner, get the answer for an unknown event
 
 #### Scenario: Private and damaged
@@ -402,6 +404,13 @@ refreshed. Only the owner SHALL learn the reason. The next good read SHALL end t
 - **WHEN** a line cannot be tied to one event, as decision 5 of `calendar-ics-subscriptions` defines
 - **THEN** nothing is stored, changed or deleted, the last good events and their time stay, and the owner sees the reason `damaged` and "This calendar cannot be read fully"
 - **AND** a damaged file with a private mark fails as `private` before `damaged`, which comes before `no_uid`
+
+#### Scenario: A read that never finishes
+
+- **WHEN** a read fails inside Stube and its job is dead, or a first read never ended, and the greater of the last success and the time the address was asked to be read is more than three hours old
+- **THEN** everyone sees `state` `failing` and the time of the last success, and the owner sees the reason `delayed` and that Stube could not read the calendar for some time and tries again every hour, over REST and MCP
+- **AND** at two hours and 59 minutes it is still `current`, or `waiting` when no read succeeded yet
+- **AND** a stored reason takes precedence, and the next good read clears it
 
 #### Scenario: Working again
 
@@ -490,9 +499,10 @@ on REST, MCP, web, Hub, CalDAV and in an export.
 ### Requirement: Follow a change of access
 
 Sharing, ending a share and hiding SHALL work as for every added calendar. A feed SHALL be
-read only while its owner is a member who can see the calendar. When the owner is gone for
-good or another person takes the calendar over, the address SHALL be deleted and the events
-SHALL stay.
+read only while its owner is a member who can see the calendar. When the calendar loses its
+owner, its subscription SHALL lose the address, the server that answered, the problem, the
+attempt and both counts at once, also while Calendar is switched off; the events SHALL stay.
+The same reset SHALL apply when another person takes the calendar over.
 
 #### Scenario: Share and stop sharing
 
@@ -514,6 +524,11 @@ SHALL stay.
 
 - **WHEN** the owner's account is deleted and another person takes the calendar over
 - **THEN** the old address is gone, that person learns neither it nor a server, and the calendar stays `stopped` until they enter an address
+
+#### Scenario: The owner's account is deleted while Calendar is off
+
+- **WHEN** the owner's account is deleted while the calendar is shared with somebody and Calendar is switched off
+- **THEN** the address, the server that answered, the problem, the attempt and both counts are gone at once, the events stay, and no hourly job runs
 
 #### Scenario: Calendar app switched off
 

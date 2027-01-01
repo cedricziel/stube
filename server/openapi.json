@@ -451,6 +451,20 @@
         ],
         "type": "object"
       },
+      "AddressDraft": {
+        "additionalProperties": false,
+        "description": "A new address for a subscription. Only its owner sees it, and nobody sees it again.",
+        "properties": {
+          "address": {
+            "description": "The HTTPS address of a public calendar, at most 2048 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
       "AdminAccount": {
         "additionalProperties": false,
         "properties": {
@@ -2195,7 +2209,7 @@
             ]
           },
           "people": {
-            "description": "The other accounts that see it. Only when `seen_by` is `people`, and only for a caller\nwho can change it, because they publish there.",
+            "description": "The other accounts that see it. Only when `seen_by` is `people`, and only for a caller\nwho can change it or owns a subscription, because they choose who sees it.",
             "items": {
               "type": "string"
             },
@@ -2213,6 +2227,17 @@
           },
           "seen_by": {
             "$ref": "#/components/schemas/CalendarSeenBy"
+          },
+          "subscription": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionInfo",
+                "description": "Only for a subscribed calendar: its state, and for its owner the servers and reason."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8613,6 +8638,7 @@
       "PhotosAssetPlace": {
         "properties": {
           "city": {
+            "description": "In the language of the reader, as the region and the country's name; a tool gets English.",
             "type": [
               "string",
               "null"
@@ -8626,7 +8652,7 @@
             ]
           },
           "country_name": {
-            "description": "The English name of the country, for people to read; absent when the data has none.",
+            "description": "The name of the country, for people to read; absent when the data has none.",
             "type": [
               "string",
               "null"
@@ -10920,6 +10946,120 @@
         ],
         "type": "object"
       },
+      "SubscriptionDraft": {
+        "additionalProperties": false,
+        "description": "A calendar to subscribe to. Only its owner sees it.",
+        "properties": {
+          "address": {
+            "description": "The HTTPS address of a public calendar, at most 2048 characters.",
+            "type": "string"
+          },
+          "colour": {
+            "description": "One of the eight colours. The first that the person does not see yet when left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "1 to 60 characters. Not Private or Household.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "name"
+        ],
+        "type": "object"
+      },
+      "SubscriptionInfo": {
+        "description": "What the calendar lists say about a subscription.",
+        "properties": {
+          "answered_by": {
+            "description": "The host that answered last when it is another one, for the owner only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "private": {
+            "description": "Private events that are not stored, for the owner only.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionProblem",
+                "description": "Why the last read failed, for the owner only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refreshed_at": {
+            "description": "The last success, RFC 3339, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "description": "The host of the address, ASCII, for the owner only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skipped": {
+            "description": "Events that could not be read, for the owner only.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/SubscriptionState"
+          }
+        },
+        "required": [
+          "state",
+          "refreshed_at"
+        ],
+        "type": "object"
+      },
+      "SubscriptionProblem": {
+        "description": "Why the last read failed, for the owner only.",
+        "enum": [
+          "address",
+          "unreachable",
+          "answer",
+          "not_calendar",
+          "too_large",
+          "no_uid",
+          "private",
+          "empty",
+          "damaged",
+          "delayed",
+          "sealed"
+        ],
+        "type": "string"
+      },
+      "SubscriptionState": {
+        "description": "How a subscription is doing.",
+        "enum": [
+          "waiting",
+          "current",
+          "failing",
+          "stopped"
+        ],
+        "type": "string"
+      },
       "SummaryDto": {
         "description": "One resolved object.",
         "properties": {
@@ -12654,6 +12794,105 @@
         ]
       }
     },
+    "/api/calendar/v1/calendars/{id}/address": {
+      "put": {
+        "description": "Replaces the address of a subscribed calendar and asks Stube to read it. The address is sealed and never returned. Only its owner can, in the form of Calendar on the web or in Hub",
+        "operationId": "setCalendarAddress",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The calendar after the new address"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
     "/api/calendar/v1/calendars/{id}/display": {
       "patch": {
         "description": "Hides a calendar or gives it another colour, for the caller only. Nobody else learns of it",
@@ -12932,6 +13171,95 @@
           {
             "oidc": [
               "calendar:write"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/calendars/{id}/refresh": {
+      "post": {
+        "description": "Asks Stube to read the address of a subscribed calendar now, answering before the read. Only its owner can. A read within a minute of the last attempt asks for nothing new",
+        "operationId": "refreshCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The calendar before the requested read"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
             ]
           }
         ],
@@ -13908,6 +14236,96 @@
         "security": [
           {
             "oidc": [
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/subscriptions": {
+      "post": {
+        "description": "Subscribes to a calendar at an HTTPS address. The address is sealed and never returned. Each person can add 20 calendars",
+        "operationId": "createSubscription",
+        "parameters": [
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The new subscribed calendar, which only the caller sees"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
               "calendar:read"
             ]
           }
@@ -40581,6 +40999,446 @@
           "core"
         ]
       }
+    },
+    "/api/workflows/v1/rules": {
+      "get": {
+        "operationId": "listRules",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "available": {
+                            "description": "Reports access only: true while the member may still view the selected source and list and their modules are on, not whether the row or list still exists. When false, label and all IDs except the rule ID are omitted.",
+                            "type": "boolean"
+                          },
+                          "collection_id": {
+                            "type": "string"
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "id": {
+                            "description": "Global rule ID in the form stube:workflows:rule:<UUID>",
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "list_id": {
+                            "type": "string"
+                          },
+                          "minimum_field_id": {
+                            "type": "string"
+                          },
+                          "revision": {
+                            "format": "int64",
+                            "type": "integer"
+                          },
+                          "row_id": {
+                            "type": "string"
+                          },
+                          "stock_field_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "revision",
+                          "enabled",
+                          "available"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Your own workflow rules"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "workflows:read"
+            ]
+          }
+        ],
+        "tags": [
+          "workflows"
+        ]
+      },
+      "post": {
+        "operationId": "createRule",
+        "parameters": [
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "collection_id": {
+                    "description": "Global collection ID in the form stube:tables:collection:<UUID>",
+                    "type": "string"
+                  },
+                  "label": {
+                    "description": "Text of the shopping item this rule would add",
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "list_id": {
+                    "description": "Global household shopping list ID in the form stube:tasks:list:<UUID>",
+                    "type": "string"
+                  },
+                  "minimum_field_id": {
+                    "description": "Global minimum decimal field ID in the form stube:tables:field:<UUID>",
+                    "type": "string"
+                  },
+                  "row_id": {
+                    "description": "Global live row ID in the form stube:tables:record:<UUID>",
+                    "type": "string"
+                  },
+                  "stock_field_id": {
+                    "description": "Global stock decimal field ID in the form stube:tables:field:<UUID>",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "collection_id",
+                  "row_id",
+                  "stock_field_id",
+                  "minimum_field_id",
+                  "list_id",
+                  "label"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "available": {
+                      "description": "Reports access only: true while the member may still view the selected source and list and their modules are on, not whether the row or list still exists. When false, label and all IDs except the rule ID are omitted.",
+                      "type": "boolean"
+                    },
+                    "collection_id": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "description": "Global rule ID in the form stube:workflows:rule:<UUID>",
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "list_id": {
+                      "type": "string"
+                    },
+                    "minimum_field_id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "row_id": {
+                      "type": "string"
+                    },
+                    "stock_field_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision",
+                    "enabled",
+                    "available"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new rule, switched off"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid label or comparison fields"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Hidden source, list or action"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "workflows:write"
+            ]
+          }
+        ],
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/v1/rules/{id}": {
+      "get": {
+        "operationId": "getRule",
+        "parameters": [
+          {
+            "description": "Rule UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "available": {
+                      "description": "Reports access only: true while the member may still view the selected source and list and their modules are on, not whether the row or list still exists. When false, label and all IDs except the rule ID are omitted.",
+                      "type": "boolean"
+                    },
+                    "collection_id": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "description": "Global rule ID in the form stube:workflows:rule:<UUID>",
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "list_id": {
+                      "type": "string"
+                    },
+                    "minimum_field_id": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "row_id": {
+                      "type": "string"
+                    },
+                    "stock_field_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "revision",
+                    "enabled",
+                    "available"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One of your own workflow rules"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unknown, hidden or another member's rule"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "workflows:read"
+            ]
+          }
+        ],
+        "tags": [
+          "workflows"
+        ]
+      }
     }
   },
   "servers": [
@@ -40615,6 +41473,9 @@
     },
     {
       "name": "tasks"
+    },
+    {
+      "name": "workflows"
     }
   ]
 }

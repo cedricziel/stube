@@ -5854,6 +5854,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "url",
  "utoipa",
  "uuid",
 ]
@@ -6585,7 +6586,11 @@ dependencies = [
 name = "stube-workflows"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "http",
+ "serde",
  "serde_json",
+ "sqlx",
  "stube-sdk",
  "stube-testkit",
  "tokio",

@@ -1,0 +1,583 @@
+//! Create, read and list owner-only rules without activating them.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use stube_sdk::{
+    CoreProblem, FieldError, GlobalId, HouseholdTx, IdempotencyCompletion, ModuleCtx, Page,
+    PageRequest, Principal, Problem, StoredResponse,
+    authz::{AuthzError, MAX_BATCH, ObjectRef, SubjectRef, TupleKey, TupleWrite},
+    db::sqlx::{self, AssertSqlSafe},
+    exports::ExportSink,
+    mcp::{ToolCallCtx, ToolReplay},
+    query_fingerprint,
+    time::OffsetDateTime,
+};
+use uuid::Uuid;
+
+use crate::{ACTION, MODULE};
+
+mod contribute;
+pub(super) use contribute::contribute;
+
+pub(super) const PATH: &str = "/rules";
+pub(super) const ITEM: &str = "/rules/{id}";
+const LIST_OP: &str = "workflows_list";
+const DRAFT_LABEL_MAX: usize = 200;
+const PAGE_MAX: u32 = 100;
+pub(super) const RULE_COLUMNS: &str = "id, label, collection_id, row_id, stock_field_id, \
+                                       minimum_field_id, list_id, enabled, revision, updated_at";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewRule {
+    collection_id: GlobalId,
+    row_id: GlobalId,
+    stock_field_id: GlobalId,
+    minimum_field_id: GlobalId,
+    list_id: GlobalId,
+    label: String,
+}
+
+impl fmt::Debug for NewRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("NewRule(..)")
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Get {
+    id: Uuid,
+}
+
+#[derive(Serialize)]
+struct RuleView {
+    id: GlobalId,
+    revision: i64,
+    enabled: bool,
+    available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collection_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    row_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stock_field_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minimum_field_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    list_id: Option<String>,
+}
+
+impl fmt::Debug for RuleView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RuleView")
+            .field("id", &self.id)
+            .field("revision", &self.revision)
+            .field("enabled", &self.enabled)
+            .field("available", &self.available)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RuleView {
+    fn from_row(row: RuleRow, available: bool) -> Result<Self, Problem> {
+        let id = GlobalId::from_parts(MODULE, "rule", row.id)
+            .map_err(|error| Problem::internal(&error))?;
+        let (label, collection_id, row_id, stock_field_id, minimum_field_id, list_id) = if available
+        {
+            (
+                Some(row.label),
+                row.collection_id,
+                row.row_id,
+                row.stock_field_id,
+                row.minimum_field_id,
+                Some(row.list_id),
+            )
+        } else {
+            (None, None, None, None, None, None)
+        };
+        Ok(Self {
+            id,
+            revision: row.revision,
+            enabled: row.enabled,
+            available,
+            label,
+            collection_id,
+            row_id,
+            stock_field_id,
+            minimum_field_id,
+            list_id,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+pub(super) struct RuleRow {
+    pub(super) id: Uuid,
+    pub(super) label: String,
+    collection_id: Option<String>,
+    row_id: Option<String>,
+    stock_field_id: Option<String>,
+    minimum_field_id: Option<String>,
+    list_id: String,
+    enabled: bool,
+    revision: i64,
+    pub(super) updated_at: OffsetDateTime,
+}
+
+impl fmt::Debug for RuleRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RuleRow")
+            .field("id", &self.id)
+            .field("enabled", &self.enabled)
+            .field("revision", &self.revision)
+            .finish_non_exhaustive()
+    }
+}
+
+fn missing() -> Problem {
+    Problem::core(CoreProblem::NotFound)
+}
+
+fn clean_label(label: &str) -> Result<String, Problem> {
+    let label = label.trim();
+    if !(1..=DRAFT_LABEL_MAX).contains(&label.chars().count())
+        || label.chars().any(char::is_control)
+    {
+        return Err(Problem::validation([FieldError::new(
+            "/label",
+            "Use 1 to 200 characters without control characters.",
+        )]));
+    }
+    Ok(label.to_owned())
+}
+
+/// The action input shared by creation and the later activation.
+pub(crate) fn action_input(list_id: &GlobalId, label: &str) -> Value {
+    json!({"list_id": list_id.to_string(), "label": label})
+}
+
+fn selected_source(input: &NewRule) -> stube_sdk::records::ComparisonSource {
+    stube_sdk::records::ComparisonSource {
+        collection: input.collection_id.clone(),
+        row: input.row_id.clone(),
+        stock: input.stock_field_id.clone(),
+        minimum: input.minimum_field_id.clone(),
+    }
+}
+
+async fn create_rule(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    input: NewRule,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<RuleView, Problem> {
+    let label = clean_label(&input.label)?;
+    let source = selected_source(&input);
+    let check = stube_sdk::records::ComparisonCheck {
+        source,
+        action: ACTION.to_owned(),
+        target: input.list_id.clone(),
+        input: action_input(&input.list_id, &label),
+    };
+    let scope = stube_sdk::TxScope::from_principal(actor)?;
+    let approvals = ctx
+        .comparison_approvals()
+        .map_err(|error| Problem::internal(&error))?;
+    let mut tx = ctx.begin(&scope).await?;
+    approvals.check(actor, &mut tx, &check).await?;
+    let account = actor
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO rules \
+         (household_id, id, owner_account_id, binding_id, generation, label, \
+          collection_id, row_id, stock_field_id, minimum_field_id, list_id, \
+          approved_scopes, enabled, revision) \
+         VALUES ($1, $2, $3, NULL, 1, $4, $5, $6, $7, $8, $9, ARRAY[]::text[], false, 1)",
+    )
+    .bind(tx.household())
+    .bind(id)
+    .bind(account.uuid())
+    .bind(&label)
+    .bind(input.collection_id.to_string())
+    .bind(input.row_id.to_string())
+    .bind(input.stock_field_id.to_string())
+    .bind(input.minimum_field_id.to_string())
+    .bind(input.list_id.to_string())
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let owner = TupleKey::new(
+        ObjectRef::new("workflows/rule", id),
+        "owner",
+        SubjectRef::new("core/account", account.uuid()),
+    );
+    ctx.authz()?
+        .write(&mut tx, actor, &[TupleWrite::permanent(owner)], &[])
+        .await?;
+    let view = RuleView::from_row(
+        RuleRow {
+            id,
+            label,
+            collection_id: Some(input.collection_id.to_string()),
+            row_id: Some(input.row_id.to_string()),
+            stock_field_id: Some(input.stock_field_id.to_string()),
+            minimum_field_id: Some(input.minimum_field_id.to_string()),
+            list_id: input.list_id.to_string(),
+            enabled: false,
+            revision: 1,
+            updated_at: OffsetDateTime::now_utc(),
+        },
+        true,
+    )?;
+    if let Some(ticket) = completion {
+        // A replay only needs the rule ID; never keep the label or source IDs.
+        let saved = StoredResponse {
+            status: 201,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: serde_json::to_vec(&json!({"id": view.id}))
+                .map_err(|error| Problem::internal(&error))?
+                .into(),
+        };
+        ticket.complete(tx.conn(), &saved).await?;
+    }
+    tx.commit().await?;
+    Ok(view)
+}
+
+async fn check_manage(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    actor: &Principal,
+    objects: &[ObjectRef],
+) -> Result<Vec<bool>, Problem> {
+    if objects.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(ctx
+        .authz()?
+        .check_batch(tx, actor, "manage", objects)
+        .await?)
+}
+
+async fn read(ctx: &ModuleCtx, actor: &Principal, id: Uuid) -> Result<RuleView, Problem> {
+    let Some(account) = actor.account_id() else {
+        return Err(missing());
+    };
+    let scope = stube_sdk::TxScope::from_principal(actor)?;
+    let enabled = ctx
+        .household_modules()
+        .enabled_set(scope.household())
+        .await?;
+    let mut tx = ctx.begin(&scope).await?;
+    let query = format!("SELECT {RULE_COLUMNS} FROM rules WHERE id = $1 AND owner_account_id = $2");
+    let row = sqlx::query_as::<_, RuleRow>(AssertSqlSafe(query))
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let Some(row) = row else {
+        return Err(missing());
+    };
+    let object = ObjectRef::new("workflows/rule", row.id);
+    let allowed = check_manage(ctx, &mut tx, actor, &[object]).await?;
+    if allowed != [true] {
+        return Err(missing());
+    }
+    let available = availability(
+        ctx,
+        &mut tx,
+        Viewer::Actor(actor),
+        &enabled,
+        std::slice::from_ref(&row),
+    )
+    .await?;
+    tx.commit().await?;
+    RuleView::from_row(row, available[0])
+}
+
+async fn list(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    request: PageRequest,
+) -> Result<Page<RuleView>, Problem> {
+    let Some(account) = actor.account_id() else {
+        return Ok(Page {
+            items: Vec::new(),
+            next_cursor: None,
+        });
+    };
+    let fingerprint = query_fingerprint(&json!({}))?;
+    let after: Option<Uuid> = match &request.cursor {
+        None => None,
+        Some(cursor) => Some(
+            serde_json::from_value(ctx.cursors().open(actor, LIST_OP, fingerprint, cursor)?)
+                .map_err(|_| Problem::core(CoreProblem::Validation))?,
+        ),
+    };
+    let limit = request
+        .limit
+        .unwrap_or(stube_sdk::page::DEFAULT_LIMIT)
+        .clamp(1, PAGE_MAX);
+    let limit_usize = usize::try_from(limit).unwrap_or(PAGE_MAX as usize);
+    let scope = stube_sdk::TxScope::from_principal(actor)?;
+    let enabled = ctx
+        .household_modules()
+        .enabled_set(scope.household())
+        .await?;
+    let mut tx = ctx.begin(&scope).await?;
+    let query = format!(
+        "SELECT {RULE_COLUMNS} FROM rules \
+         WHERE owner_account_id = $1 AND ($2::uuid IS NULL OR id > $2) \
+         ORDER BY id LIMIT $3"
+    );
+    let rows: Vec<RuleRow> = sqlx::query_as::<_, RuleRow>(AssertSqlSafe(query))
+        .bind(account.uuid())
+        .bind(after)
+        .bind(i64::from(limit) + 1)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let more = rows.len() > limit_usize;
+    let returned = if more { limit_usize } else { rows.len() };
+    let last_id = rows.get(returned.saturating_sub(1)).map(|row| row.id);
+    let mut rows = rows;
+    rows.truncate(returned);
+    let objects: Vec<ObjectRef> = rows
+        .iter()
+        .map(|row| ObjectRef::new("workflows/rule", row.id))
+        .collect();
+    let managed = check_manage(ctx, &mut tx, actor, &objects).await?;
+    let kept: Vec<RuleRow> = rows
+        .into_iter()
+        .zip(managed)
+        .filter_map(|(row, owned)| owned.then_some(row))
+        .collect();
+    let available = availability(ctx, &mut tx, Viewer::Actor(actor), &enabled, &kept).await?;
+    tx.commit().await?;
+    let items = kept
+        .into_iter()
+        .zip(available)
+        .map(|(row, available)| RuleView::from_row(row, available))
+        .collect::<Result<Vec<_>, Problem>>()?;
+    let next_cursor = match last_id {
+        Some(id) if more => Some(
+            ctx.cursors()
+                .seal(actor, LIST_OP, fingerprint, &json!(id))?,
+        ),
+        _ => None,
+    };
+    Ok(Page { items, next_cursor })
+}
+
+fn stored_id(value: &Value) -> Result<Uuid, Problem> {
+    let id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|text| text.parse::<GlobalId>().ok())
+        .filter(|id| id.module() == MODULE && id.type_name() == "rule")
+        .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+    Ok(id.uuid())
+}
+
+async fn replay(ctx: &ModuleCtx, actor: &Principal, saved: &Value) -> Result<RuleView, Problem> {
+    read(ctx, actor, stored_id(saved)?).await
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Viewer<'a> {
+    Actor(&'a Principal),
+    Account(stube_sdk::AccountId),
+}
+
+async fn check_view(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    viewer: Viewer<'_>,
+    objects: &[ObjectRef],
+) -> Result<Option<Vec<bool>>, Problem> {
+    let authz = ctx.authz()?;
+    match viewer {
+        Viewer::Actor(actor) => match authz.check_batch(tx, actor, "view", objects).await {
+            Ok(flags) => Ok(Some(flags)),
+            Err(AuthzError::Undeclared { .. }) => Ok(None),
+            Err(error) => Err(error.into()),
+        },
+        Viewer::Account(account) => {
+            match authz.check_batch_as(tx, account, "view", objects).await {
+                Ok(flags) => Ok(Some(flags)),
+                Err(AuthzError::Undeclared { .. }) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        }
+    }
+}
+
+struct Targets {
+    collection: Option<GlobalId>,
+    list: GlobalId,
+}
+
+impl RuleRow {
+    fn targets(&self) -> Option<Targets> {
+        let list = self.list_id.parse::<GlobalId>().ok()?;
+        let collection = match &self.collection_id {
+            Some(text) => Some(text.parse::<GlobalId>().ok()?),
+            None => None,
+        };
+        Some(Targets { collection, list })
+    }
+}
+
+pub(super) async fn availability(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    viewer: Viewer<'_>,
+    enabled: &BTreeSet<String>,
+    rows: &[RuleRow],
+) -> Result<Vec<bool>, Problem> {
+    let mut available = vec![false; rows.len()];
+    let targets: Vec<Option<Targets>> = rows.iter().map(RuleRow::targets).collect();
+    let mut objects = Vec::new();
+    let mut spans = Vec::new();
+    for (index, target) in targets.iter().enumerate() {
+        let Some(target) = target else {
+            continue;
+        };
+        if !enabled.contains(target.list.module()) {
+            continue;
+        }
+        if let Some(collection) = &target.collection
+            && !enabled.contains(collection.module())
+        {
+            continue;
+        }
+        let start = objects.len();
+        if let Some(collection) = &target.collection {
+            objects.push(ObjectRef::from(collection));
+        }
+        objects.push(ObjectRef::from(&target.list));
+        spans.push((index, start, objects.len() - start));
+    }
+    if objects.is_empty() {
+        return Ok(available);
+    }
+    if let Some(flags) = check_view(ctx, tx, viewer, &objects).await? {
+        for (index, start, count) in spans {
+            available[index] = flags[start..start + count].iter().all(|allowed| *allowed);
+        }
+    }
+    Ok(available)
+}
+
+pub(super) async fn export_account(
+    ctx: &ModuleCtx,
+    scope: &stube_sdk::TxScope,
+    account: stube_sdk::AccountId,
+    out: &mut dyn ExportSink,
+) -> Result<(), Problem> {
+    // Each sourced rule checks its collection and list in one batch.
+    let limit = i64::try_from(MAX_BATCH / 2).map_err(|error| Problem::internal(&error))?;
+    let enabled = ctx
+        .household_modules()
+        .enabled_set(scope.household())
+        .await?;
+    let mut after: Option<Uuid> = None;
+    loop {
+        let mut tx = ctx.begin(scope).await?;
+        let query = format!(
+            "SELECT {RULE_COLUMNS} FROM rules \
+             WHERE owner_account_id = $1 AND ($2::uuid IS NULL OR id > $2) \
+             ORDER BY id LIMIT $3"
+        );
+        let rows: Vec<RuleRow> = sqlx::query_as::<_, RuleRow>(AssertSqlSafe(query))
+            .bind(account.uuid())
+            .bind(after)
+            .bind(limit)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        let Some(last_id) = rows.last().map(|row| row.id) else {
+            tx.commit().await?;
+            break;
+        };
+        let objects: Vec<ObjectRef> = rows
+            .iter()
+            .map(|row| ObjectRef::new("workflows/rule", row.id))
+            .collect();
+        let owned = ctx
+            .authz()?
+            .check_batch_as(&mut tx, account, "manage", &objects)
+            .await?;
+        let owned_rows: Vec<RuleRow> = rows
+            .into_iter()
+            .zip(owned)
+            .filter_map(|(row, owned)| owned.then_some(row))
+            .collect();
+        let available = availability(
+            ctx,
+            &mut tx,
+            Viewer::Account(account),
+            &enabled,
+            &owned_rows,
+        )
+        .await?;
+        tx.commit().await?;
+        after = Some(last_id);
+        for (row, available) in owned_rows.into_iter().zip(available) {
+            let view = RuleView::from_row(row, available)?;
+            let bytes =
+                serde_json::to_vec_pretty(&view).map_err(|error| Problem::internal(&error))?;
+            out.file(&format!("workflows/rules/{}.json", view.id.uuid()))
+                .await?
+                .write_all(&bytes)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn call(
+    ctx: &ModuleCtx,
+    call: &dyn ToolCallCtx,
+    action: &str,
+    args: Value,
+) -> Result<Value, Problem> {
+    match action {
+        "list" => {
+            let request: PageRequest =
+                serde_json::from_value(args).map_err(|_| Problem::core(CoreProblem::Validation))?;
+            let page = list(ctx, call.principal(), request).await?;
+            serde_json::to_value(page).map_err(|error| Problem::internal(&error))
+        }
+        "get" => {
+            let Get { id } =
+                serde_json::from_value(args).map_err(|_| Problem::core(CoreProblem::Validation))?;
+            let view = read(ctx, call.principal(), id).await?;
+            serde_json::to_value(view).map_err(|error| Problem::internal(&error))
+        }
+        "create" => {
+            let input: NewRule =
+                serde_json::from_value(args).map_err(|_| Problem::core(CoreProblem::Validation))?;
+            let view = match call.replay() {
+                Some(ToolReplay::Stored(value)) => replay(ctx, call.principal(), value).await?,
+                Some(ToolReplay::Execute(ticket)) => {
+                    create_rule(ctx, call.principal(), input, Some(ticket)).await?
+                }
+                None => create_rule(ctx, call.principal(), input, None).await?,
+            };
+            serde_json::to_value(view).map_err(|error| Problem::internal(&error))
+        }
+        _ => Err(missing()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

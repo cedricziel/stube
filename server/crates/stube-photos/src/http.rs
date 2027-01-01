@@ -15,6 +15,7 @@ use stube_sdk::authz::ObjectRef;
 use stube_sdk::blobs::{BlobError, ByteRange};
 use stube_sdk::conditional::{ETag, IfNoneMatch, IfNoneMatchFailed};
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::language::VARY_BY_LANGUAGE;
 use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
@@ -362,6 +363,7 @@ async fn asset_route(
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
     Query(query): Query<AssetQuery>,
+    asked: HeaderMap,
 ) -> Result<Response, Problem> {
     let scope = TxScope::from_principal(&principal)?;
     let hidden = query.include_hidden;
@@ -369,7 +371,9 @@ async fn asset_route(
         Json(assets::link::get_link_asset(&ctx, &scope, &principal, id, hidden).await?)
             .into_response()
     } else {
-        Json(assets::get_asset(&ctx, &scope, &principal, id, hidden).await?).into_response()
+        let language = ctx.reader_language(&principal, &asked).await;
+        let asset = assets::get_asset(&ctx, &scope, &principal, id, hidden, language).await?;
+        (VARY_BY_LANGUAGE, Json(asset)).into_response()
     })
 }
 

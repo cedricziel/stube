@@ -251,8 +251,14 @@ fn refuses_other_files_and_says_why() {
             good.replace("VERSION:2.0", "VERSION:1.0"),
             BadFile::NotCalendar,
         ),
-        (good.replace("END:VCALENDAR\r\n", ""), BadFile::CutShort),
-        (good[..good.len() / 2].to_owned(), BadFile::CutShort),
+        (
+            good.replace("END:VCALENDAR\r\n", ""),
+            BadFile::CutShort { private: false },
+        ),
+        (
+            good[..good.len() / 2].to_owned(),
+            BadFile::CutShort { private: false },
+        ),
         (
             wrap(&"BEGIN:VTODO\r\nEND:VTODO\r\n".repeat(MAX_COMPONENTS + 1)),
             BadFile::TooLarge,
@@ -2007,4 +2013,75 @@ fn missing_fault_and_uid_cases() {
     assert_eq!(bad.events()[0].usable_uid(), None);
     assert_eq!(bad.left_out()[0].reason, Reason::Repeated);
     assert_eq!(bad.left_out()[0].uid, None);
+}
+
+#[test]
+fn cut_short_with_private_mark_is_private() {
+    let cut = |source: String| source.replace("END:VCALENDAR\r\n", "");
+    let private = cut(wrap(&simple("a", "SUMMARY:A\r\nCLASS:PRI\r\n VATE\r\n")));
+    assert_eq!(
+        open(&private).unwrap_err(),
+        BadFile::CutShort { private: true }
+    );
+    let public = cut(wrap(&simple("b", "SUMMARY:B\r\nCLASS:PUBLIC\r\n")));
+    assert_eq!(
+        open(&public).unwrap_err(),
+        BadFile::CutShort { private: false }
+    );
+    let unmarked = cut(wrap(&simple("c", "SUMMARY:C\r\n")));
+    assert_eq!(
+        open(&unmarked).unwrap_err(),
+        BadFile::CutShort { private: false }
+    );
+}
+
+#[test]
+fn unknown_end_inside_nested_part_is_a_line_fault() {
+    let alarm = wrap(
+        &(simple(
+            "a",
+            "SUMMARY:A\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nEnd: 5pm\r\n\
+             TRIGGER:-PT5M\r\nEND:VALARM\r\n",
+        ) + &simple("good", "SUMMARY:Good\r\n")),
+    );
+    let file = open(&alarm).unwrap();
+    assert!(!file.structure_is_damaged());
+    assert_eq!(file.events().len(), 1);
+    assert_eq!(file.events()[0].uid(), "good");
+    assert_eq!(file.left_out().len(), 1);
+    assert_eq!(file.left_out()[0].reason, Reason::Unreadable);
+
+    for part in ["STANDARD", "DAYLIGHT"] {
+        let zone = format!(
+            "BEGIN:VTIMEZONE\r\nTZID:Test/Zone\r\nBEGIN:{part}\r\n\
+             DTSTART:19700101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\n\
+             TZNAME:CET\r\nEnd: 5pm\r\nEND:{part}\r\nEND:VTIMEZONE\r\n"
+        );
+        let source = wrap(&format!(
+            "{zone}{}",
+            event(
+                "UID:zone@example\r\nDTSTAMP:20270101T000000Z\r\n\
+                 DTSTART;TZID=Test/Zone:20270301T090000\r\nSUMMARY:Zone\r\n"
+            )
+        ));
+        let file = open(&source).unwrap();
+        assert!(!file.structure_is_damaged(), "{part}: {source}");
+        assert_eq!(file.events().len(), 0, "{part}");
+        assert_eq!(file.left_out().len(), 1, "{part}");
+        assert_eq!(file.left_out()[0].reason, Reason::Unreadable, "{part}");
+    }
+}
+
+#[test]
+fn end_in_folded_uid_makes_it_unusable() {
+    let source = wrap(
+        "BEGIN:VEVENT\r\nDTSTART:20270301T090000Z\r\nUID:half\r\n\
+         END:VEVENT\r\n AAA1\r\nEND:VEVENT\r\n",
+    );
+    let file = open(&source).unwrap();
+    assert!(!file.structure_is_damaged());
+    assert!(file.events().is_empty());
+    assert_eq!(file.left_out().len(), 1);
+    assert_eq!(file.left_out()[0].reason, Reason::Unreadable);
+    assert_eq!(file.left_out()[0].uid, None);
 }
