@@ -155,16 +155,18 @@
           {#if row.state === "failed"}
             <span class="message error">{row.error}</span>
             {#if row.retryable ?? true}
-              <Button
-                variant="quiet"
-                size="sm"
-                aria-label={t.uploads.retryRow(row.name)}
-                onclick={() => {
-                  onretry(row.id);
-                }}
-              >
-                {t.uploads.retry}
-              </Button>
+              <span class="retry">
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  aria-label={t.uploads.retryRow(row.name)}
+                  onclick={() => {
+                    onretry(row.id);
+                  }}
+                >
+                  {t.uploads.retry}
+                </Button>
+              </span>
             {/if}
           {:else if row.state === "cancelled"}
             <span class="message note">{row.note ?? t.uploads.cancelled}</span>
@@ -373,5 +375,38 @@
 
   .note {
     color: var(--ink-muted);
+  }
+
+  /*
+   * A narrow panel gives the name the first line, beside the cancel button only; the bar, or what
+   * the row says and its Retry, stand under it.
+   */
+  @container (max-width: 30rem) {
+    li:has(> :global([role="progressbar"])) {
+      padding-block-end: var(--space-2);
+    }
+
+    .name {
+      flex-basis: calc(100% - 3rem);
+    }
+
+    .note,
+    .retry {
+      order: 1;
+    }
+
+    li > .note {
+      flex-basis: 100%;
+    }
+
+    li:has(.retry) > .message {
+      flex: 1 1 50%;
+    }
+
+    li > :global([role="progressbar"]) {
+      order: 1;
+      flex: 1 0 100%;
+      inline-size: 100%;
+    }
   }
 </style>

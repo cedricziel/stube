@@ -167,3 +167,87 @@ describe("UploadPanel's header on a narrow window", () => {
     },
   );
 });
+
+describe("UploadPanel's rows in a narrow panel", () => {
+  const LONG = "Rechnung Stadtwerke März 2026 (Kopie).pdf";
+  const row = (
+    id: string,
+    extra: Partial<UploadRow> & Pick<UploadRow, "state">,
+  ): UploadRow => ({ id, name: `${id} ${LONG}`, fraction: 0.4, ...extra });
+  const rows: UploadRow[] = [
+    row("sending", { state: "active" }),
+    row("preparing", { state: "active", preparing: 0.2 }),
+    row("waiting", { state: "active", note: "Waiting" }),
+    row("failed", { state: "failed", error: "No connection" }),
+    row("large", { state: "failed", error: "Too large", retryable: false }),
+  ];
+
+  /** The panel takes the width of its place, whatever the window has. */
+  const panel = async (width: number) => {
+    await page.viewport(900, 700);
+    const host = document.createElement("div");
+    host.style.inlineSize = `${String(width)}px`;
+    document.body.append(host);
+    render(UploadPanel, {
+      target: host,
+      props: { rows, onretry: vi.fn(), oncancel: vi.fn() },
+    });
+    return host;
+  };
+  const box = (node: Element) => node.getBoundingClientRect();
+  const parts = (id: string) => {
+    const name = screen.getByText(`${id} ${LONG}`);
+    const li = name.closest("li");
+    if (!li) throw new Error(`no row ${id}`);
+    const cancel = li.querySelector(`[aria-label^="Cancel"]`);
+    if (!cancel) throw new Error(`no cancel for ${id}`);
+    return { li, name: box(name), cancel: box(cancel) };
+  };
+  const under = (id: string, selector: string) => {
+    const { li, name, cancel } = parts(id);
+    const found = li.querySelector(selector);
+    if (!found) throw new Error(`no ${selector} in ${id}`);
+    expect(box(found).top).toBeGreaterThanOrEqual(name.bottom - 0.5);
+    // Only the cancel button shares the name's line.
+    expect(cancel.left - name.right).toBeLessThanOrEqual(12);
+    return box(found);
+  };
+
+  it("puts_what_a_row_says_under_its_name", async () => {
+    const host = await panel(320);
+    expect(under("sending", '[role="progressbar"]').width).toBeGreaterThan(250);
+    under("preparing", ".note");
+    under("waiting", ".note");
+    under("failed", ".error");
+    under("large", ".error");
+    const { li } = parts("failed");
+    const retry = box(screen.getByRole("button", { name: /^Retry/ }));
+    const error = li.querySelector(".error");
+    if (!error) throw new Error("no error");
+    expect(retry.top).toBeGreaterThanOrEqual(parts("failed").name.bottom - 0.5);
+    expect(meet(retry, box(error))).toBe(false);
+    expect(host.scrollWidth).toBeLessThanOrEqual(320);
+    host.remove();
+  });
+
+  it("keeps_the_bar_beside_the_name_in_a_wide_panel", async () => {
+    const host = await panel(600);
+    const { li, name, cancel } = parts("sending");
+    const bar = li.querySelector('[role="progressbar"]');
+    if (!bar) throw new Error("no bar");
+    expect(box(bar).left).toBeGreaterThanOrEqual(name.right);
+    expect(box(bar).right).toBeLessThanOrEqual(cancel.left);
+    host.remove();
+  });
+
+  it("keeps_the_cancel_button_at_its_size", async () => {
+    const wide = await panel(600);
+    const size = parts("sending").cancel;
+    wide.remove();
+    const narrow = await panel(320);
+    const now = parts("sending").cancel;
+    expect(now.width).toBe(size.width);
+    expect(now.height).toBe(size.height);
+    narrow.remove();
+  });
+});

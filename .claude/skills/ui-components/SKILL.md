@@ -49,7 +49,7 @@ A per-screen copy of a shared component is a bug to fix in the PR that touches i
 | Covers | `CoverGrid`, `Cover` | Albums as tiles: cover, title, one line and a `marker` for what is new, as in Photos and Music. `shape="round"` shows people: smaller, and `caption` may be left out. The caller pages the list and passes ready words and addresses; `onmenu` opens a tile's actions. `Cover` alone is the square with its placeholder, as wide as the element around it; it has no `alt`, so the album's name stands beside it. |
 | States | `EmptyState`, `ProblemView`, `Spinner`, `ProgressBar` | Every async screen renders all four states. |
 | Saving a form | `unanswered`, `tooOldToRepeat` | Not components. After a lost or undecided answer a form keeps the request and sends only that one again, with its `Idempotency-Key`; a new object is not repeated after 23 hours. |
-| Uploads | `UploadPanel` | The module keeps its queue and passes `UploadRow`s and callbacks; pause only when `onpause` is given; set `preparing` (whole percent) while a file is read before sending; `collapsible` where the list shares a window with the content (one line, opens on a failure, at most a third). |
+| Uploads | `UploadPanel` | The module keeps its queue and passes `UploadRow`s and callbacks; pause only when `onpause` is given; set `preparing` (whole percent) while a file is read before sending; `collapsible` where the list shares a window with the content (one line, opens on a failure, at most a third). By the panel's own width, a narrow one puts the bar, message and Retry under the name. |
 | Missing, build here first | `Table`, `Stat`/`StatGrid`, column filters, export action | Do not build these inside a screen; see the contracts below. |
 
 ### Flutter (`stube_ui`)
