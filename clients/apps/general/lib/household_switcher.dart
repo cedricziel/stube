@@ -63,6 +63,9 @@ class HouseholdSwitcher extends StatefulWidget {
 
 class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
   List<MyHousehold>? _households;
+
+  /// The list while it is read again, which a refused read puts back.
+  List<MyHousehold>? _held;
   StubeProblem? _problem;
   MyHousehold? _failedTarget;
   String? _notice;
@@ -87,6 +90,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
   void _refresh() {
     if (_switching || (_households == null && _problem == null)) return;
     setState(() {
+      _held = _households ?? _held;
       _households = null;
       _problem = null;
       _notice = null;
@@ -108,9 +112,20 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     try {
       found = await client.listHouseholds();
     } on StubeProblem catch (problem) {
-      if (current()) setState(() => _problem = problem);
+      if (current()) {
+        setState(() {
+          _problem = problem;
+          if (problem.status == 401) {
+            _households ??= _held;
+          } else if (problem.status == 403 || problem.status == 404) {
+            _households = null;
+          }
+          _held = null;
+        });
+      }
       return;
     } on Object {
+      _held = null;
       if (current()) {
         setState(
           () => _problem = const StubeProblem(
@@ -124,6 +139,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     }
     if (!current()) return;
     setState(() {
+      _held = null;
       _households = found.where((item) => item.id != refusedId).toList();
       final failed = _failedTarget;
       if (failed != null) {
@@ -147,6 +163,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
         (problem.status == 401 && !widget.refused ||
             problem.type == 'urn:stube:problem:forbidden');
   }
+
+  /// Whether the households shown are from before a refused read, so that nothing is changed.
+  bool get _stale => _households != null && _problem?.status == 401;
 
   HubTexts get _says => HubTexts.ofScreen(context);
 
@@ -254,7 +273,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       child: Tooltip(
         message: _says.switchHousehold,
         child: TextButton(
-          onPressed: _switching ? null : _choose,
+          onPressed: _switching || _stale ? null : _choose,
           style: touchTarget(),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -308,7 +327,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
                 value: households == null
                     ? _says.householdLoading
                     : (_current?.name ?? _says.householdUnknown),
-                onTap: choices && !_switching ? _choose : null,
+                onTap: choices && !_switching && !_stale ? _choose : null,
               ),
             ),
           ),
@@ -325,8 +344,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         row,
+        if (_stale && !widget.compact) StubeStaleNotice(onRetry: _refresh),
         if (_current case final current?
-            when !widget.compact && _problem == null && !_switching)
+            when !widget.compact && (_problem == null || _stale) && !_switching)
           StubeValueTile(
             icon: 'people',
             title: _says.householdMembers,
@@ -341,7 +361,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
           ),
           if (retrying != null)
             TextButton(
-              onPressed: _switching
+              onPressed: _switching || _stale
                   ? null
                   : _signInRequired
                   ? widget.onSignInAgain
