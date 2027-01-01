@@ -7,18 +7,31 @@ use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 use stube_sdk::{
-    BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Problem, TxScope,
+    BoxFuture, Contributions, CoreProblem, ModuleCtx, Problem, TxScope,
+    collections::added::Deletions,
     db::sqlx,
-    events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber},
     jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
-    time::OffsetDateTime,
 };
 use uuid::Uuid;
 
 use crate::store::{ADDED, Store, failed};
 
 const PURGE: &str = "tasks.purge-deleted";
-const REMOVED: &str = "dev.stube.core.membership.removed";
+
+/// Who saw a deletion in an added list, kept in the tasks' tables.
+pub(super) const DELETIONS: Deletions = Deletions::new(
+    "tasks.deletions",
+    ADDED,
+    &[
+        (
+            "shopping_items",
+            "list_id",
+            "deleted_at",
+            "deletion_seen_by",
+        ),
+        ("chores", "list_id", "deleted_at", "deletion_seen_by"),
+    ],
+);
 
 /// The rows one purge transaction removes per table.
 const BATCH: u64 = 500;
@@ -53,19 +66,6 @@ impl Kind {
     }
 }
 
-/// Who else sees this deletion later: those who see an added list now.
-async fn seen_by(
-    ctx: &ModuleCtx,
-    store: &mut Store,
-    list: Option<Uuid>,
-) -> Result<Option<Vec<Uuid>>, Problem> {
-    if !list.is_some_and(|id| store.is_added(id)) {
-        return Ok(None);
-    }
-    let people = store.audience(ctx, list).await?;
-    Ok(Some(people.into_iter().collect()))
-}
-
 /// Deletes one task for the revision the member saw.
 pub(super) async fn delete(
     ctx: &ModuleCtx,
@@ -87,7 +87,7 @@ pub(super) async fn delete(
     if task.revision != revision {
         return Err(Problem::core(CoreProblem::Conflict));
     }
-    let people = seen_by(ctx, store, task.list).await?;
+    let people = DELETIONS.seen_by(ctx, &mut store.tx, task.list).await?;
     let deletion_id = Uuid::now_v7();
     sqlx::query(mark)
         .bind(id)
@@ -109,7 +109,7 @@ pub(super) async fn clear_completed(
     list_id: Option<Uuid>,
 ) -> Result<Deletion, Problem> {
     let list_id = store.list_to_change(list_id, Kind::Item).await?;
-    let people = seen_by(ctx, store, list_id).await?;
+    let people = DELETIONS.seen_by(ctx, &mut store.tx, list_id).await?;
     let deletion_id = Uuid::now_v7();
     let count = sqlx::query(
         "UPDATE shopping_items SET deleted_at=now(), deletion_id=$1, deletion_seen_by=$3,
@@ -149,98 +149,9 @@ pub(super) async fn restore(store: &mut Store, deletion_id: Uuid) -> Result<Rest
 }
 
 pub(super) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
-    let types = [
-        "dev.stube.core.share.created",
-        "dev.stube.core.share.updated",
-        "dev.stube.core.share.deleted",
-        "dev.stube.core.share.left",
-        REMOVED,
-    ];
-    let shares = Arc::new(Shares(context.clone()));
-    contributions.add(EventSubscriber::new("tasks.deletions", types, shares));
+    DELETIONS.contribute(contributions, context.clone());
     contributions.add(JobKind::new(PURGE, Arc::new(Purge(context))).max_attempts(5));
     contributions.add(RecurringJob::new(PURGE, PURGE, "23 4 * * *").per_household());
-}
-
-/// Hides what was deleted before from people whose access ended, also when it is given back.
-struct Shares(Arc<OnceLock<ModuleCtx>>);
-
-impl EventHandler for Shares {
-    fn handle<'a>(
-        &'a self,
-        delivery: &'a mut DeliveryTx,
-        event: &'a EventEnvelope,
-    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
-        Box::pin(async move {
-            let code = |code| ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED);
-            let named = |field| event.data[field].as_str()?.parse::<GlobalId>().ok();
-            if event.type_ == REMOVED {
-                let account = named("account").ok_or_else(|| code("account"))?;
-                let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
-                let done = forget(tx, account.uuid(), event.time).await;
-                return done.map_err(|_| code("deletions"));
-            }
-            let object = named("object");
-            let Some(list) =
-                object.filter(|id| id.module() == "tasks" && id.type_name() == ADDED.name())
-            else {
-                return Ok(());
-            };
-            let ctx = self.0.get().ok_or_else(|| code("not-ready"))?;
-            let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
-            // An expired share ends without an event, so a new one counts, too.
-            let gained = event.data["newly_viewing"].as_array().into_iter().flatten();
-            let gained: Vec<Uuid> = gained
-                .filter_map(|who| who.as_str()?.rsplit(':').next()?.parse().ok())
-                .collect();
-            hide(ctx, tx, list.uuid(), &gained, event.time)
-                .await
-                .map_err(|_| code("deletions"))
-        })
-    }
-}
-
-async fn hide(
-    ctx: &ModuleCtx,
-    tx: &mut HouseholdTx,
-    list: Uuid,
-    gained: &[Uuid],
-    time: OffsetDateTime,
-) -> Result<(), Problem> {
-    let mut people = ADDED.audience(ctx, tx, list).await?.accounts;
-    people.retain(|person| !gained.contains(person));
-    for sql in [
-        "UPDATE shopping_items SET deletion_seen_by=ARRAY(
-             SELECT person FROM unnest(deletion_seen_by) AS person WHERE person=ANY($2))
-         WHERE list_id=$1 AND deleted_at<$3 AND NOT deletion_seen_by<@$2",
-        "UPDATE chores SET deletion_seen_by=ARRAY(
-             SELECT person FROM unnest(deletion_seen_by) AS person WHERE person=ANY($2))
-         WHERE list_id=$1 AND deleted_at<$3 AND NOT deletion_seen_by<@$2",
-    ] {
-        sqlx::query(sql)
-            .bind(list)
-            .bind(&people)
-            .bind(time)
-            .execute(tx.conn())
-            .await
-            .map_err(failed)?;
-    }
-    Ok(())
-}
-
-/// Someone who left finds nothing older when they come back. The owner of a list sees what is
-/// deleted in it without being named.
-async fn forget(tx: &mut HouseholdTx, who: Uuid, time: OffsetDateTime) -> Result<(), Problem> {
-    for sql in [
-        "UPDATE shopping_items SET deletion_seen_by=array_remove(deletion_seen_by,$1)
-         WHERE $1=ANY(deletion_seen_by) AND deleted_at<$2",
-        "UPDATE chores SET deletion_seen_by=array_remove(deletion_seen_by,$1)
-         WHERE $1=ANY(deletion_seen_by) AND deleted_at<$2",
-    ] {
-        let done = sqlx::query(sql).bind(who).bind(time).execute(tx.conn());
-        done.await.map_err(failed)?;
-    }
-    Ok(())
 }
 
 struct Purge(Arc<OnceLock<ModuleCtx>>);
