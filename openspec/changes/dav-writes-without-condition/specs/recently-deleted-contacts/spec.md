@@ -16,6 +16,17 @@ of moves.
 - **WHEN** a contact moves to another address book, on the web or by a phone that deletes it here and adds it there
 - **THEN** whoever can see it in the new place does not see it as deleted
 
+#### Scenario: Earlier version of a contact that became private
+
+- **WHEN** a contact in Household has a kept earlier version and then moves to somebody's Private
+- **THEN** the other members see at most the versions from before the move, and nothing of the new place or of later changes
+- **AND** restoring one in Household creates a contact there and leaves the private one as it is
+
+#### Scenario: Before deleting
+
+- **WHEN** a member is asked whether to delete a contact
+- **THEN** the question says that it can come back for 30 days
+
 #### Scenario: Many deletions
 
 - **WHEN** a limit is reached: 20 earlier versions of one contact, or 10,000 rows of one address book
