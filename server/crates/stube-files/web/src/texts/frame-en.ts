@@ -160,6 +160,7 @@ export const frame = {
     /** Any other reason, in the server's own words. */
     other: (why: string) => why,
     started: "Your browser is downloading this file.",
+    startedFolder: "Your browser is downloading the folder as a ZIP.",
     saved: "ZIP saved.",
     /** A file on a mounted folder, whose content a link cannot read. */
     notFromLink: "Can't be downloaded from this link",

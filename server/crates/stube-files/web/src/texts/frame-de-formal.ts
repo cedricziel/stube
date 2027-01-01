@@ -43,6 +43,7 @@ export const frame: FrameTexts = {
     gone: "Der Ordner wurde entfernt, oder Sie haben keinen Zugriff mehr darauf.",
     busy: "Das waren zu viele Anfragen auf einmal. Versuchen Sie es gleich noch einmal.",
     started: "Ihr Browser lädt diese Datei herunter.",
+    startedFolder: "Ihr Browser lädt den Ordner als ZIP herunter.",
   },
   cut: (name, count) =>
     de

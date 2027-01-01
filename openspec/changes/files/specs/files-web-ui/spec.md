@@ -509,6 +509,16 @@ The details panel SHALL show a node's shares and links and let users with `share
 - **WHEN** a visitor opens a folder link on a phone
 - **THEN** the visitor sees the folder's files, can download one or the whole folder, and sees no sidebar, upload or edit action
 
+#### Scenario: Path on a narrow screen
+
+- **WHEN** a visitor opens a subfolder of a link in a window narrower than 560 px
+- **THEN** the path has a line of its own above the buttons and nothing covers it
+
+#### Scenario: Nothing to download
+
+- **WHEN** a visitor opens an empty folder of a link
+- **THEN** no download is offered
+
 #### Scenario: Share action hidden without permission
 
 - **WHEN** a member without `share` opens the details of a file in a shared space

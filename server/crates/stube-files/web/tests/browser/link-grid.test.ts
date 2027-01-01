@@ -66,6 +66,43 @@ it("keeps the note on a connected-drive file inside its grid row", async () => {
   }
 });
 
+it("the path of a shared folder is not covered on a small phone", async () => {
+  await page.viewport(320, 640);
+  const papers = node(folderId(20), "Hausunterlagen");
+  const costs = node(folderId(21), "Nebenkostenabrechnungen 2026");
+  const el = document.createElement("div");
+  el.style.height = "600px";
+  document.body.style.margin = "0";
+  document.body.append(el);
+  const ctx = filesContext({
+    route: `/folder/${costs.id}`,
+    session: { kind: "link" },
+    intent: { kind: "open", objects: [{ id: papers.id, type: "files/folder" }] },
+    api: {
+      ...folder(papers, [costs]),
+      ...folder(costs, [node(fileId(30), "Map.pdf")], [papers]),
+    },
+    save: () => Promise.resolve({ saved: true }),
+  });
+  Object.assign(ctx.objects, { folderArchives: true });
+  const handle = mount(el, ctx);
+  cleanup.push(() => handle.unmount());
+  // The closed menu's own buttons are there too.
+  const shownButtons = () =>
+    [...el.querySelectorAll(".bar button")].filter((one) => one.checkVisibility());
+  await waitFor(() => {
+    expect(el.querySelectorAll("header nav li")).toHaveLength(2);
+    expect(shownButtons()).toHaveLength(3);
+  }, LINK_WINDOW);
+  const buttons = shownButtons().map((one) => one.getBoundingClientRect());
+  for (const crumb of el.querySelectorAll("header nav li > :last-child")) {
+    const box = crumb.getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(310);
+    for (const button of buttons)
+      expect(box.bottom).toBeLessThanOrEqual(button.top);
+  }
+});
+
 it.each([
   [390, ["Name"]],
   [1000, ["Name", "Modified", "Size"]],

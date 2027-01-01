@@ -84,6 +84,11 @@ The page's own words and its `lang` SHALL follow the language of the content it 
 - **WHEN** a browser set to German opens a link to an object whose module has no German
 - **THEN** the page asks for the password or says that the link does not work in German, and shows the open object with English words and `lang` `en`
 
+#### Scenario: A file that may not be shown
+
+- **WHEN** a visitor opens a link to a single file
+- **THEN** the page says that it can be downloaded and does not promise that it can be looked at
+
 ### Requirement: Link credentials stay in memory
 
 The link token, the access token and any password SHALL be held in page memory only, never in cookies, Web Storage, IndexedDB or the URL; the page SHALL redeem again before the access token expires and SHALL unmount the module when that fails.

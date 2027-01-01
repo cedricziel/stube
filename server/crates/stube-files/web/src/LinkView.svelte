@@ -262,7 +262,7 @@
         />
       {/if}
     </div>
-    {#if shown.kind === "folder" && !mounted(shown.self)}
+    {#if shown.kind === "folder" && !mounted(shown.self) && shown.items.length > 0}
       {#key shown.self.id}
         <FolderDownload
           {ctx}
@@ -332,6 +332,7 @@
     block-size: 100%;
     background: var(--surface);
     color: var(--ink);
+    container: link / inline-size;
   }
   .bar {
     display: flex;
@@ -343,6 +344,19 @@
   .trail {
     flex: 1;
     min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  @container link (inline-size < 560px) {
+    /* The path needs the whole line; the buttons get one of their own. */
+    .bar {
+      flex-wrap: wrap;
+    }
+    .trail {
+      flex-basis: 100%;
+    }
+    .bar > :global(.toolbar) {
+      margin-inline-start: auto;
+    }
   }
   .withheld {
     margin: 0;

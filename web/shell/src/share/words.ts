@@ -38,6 +38,7 @@ const en = {
   shared: "Shared with you",
   sharedBy: "Somebody shared this with you.",
   lookAndDownload: "You can look and download.",
+  download: "You can download it.",
   didNotLoad: "This did not load",
   closed: "You can close this tab.",
   tooManyRequests: "Too many requests just now. Try again in a minute.",
@@ -98,6 +99,7 @@ const de: typeof en = {
   shared: "Mit dir geteilt",
   sharedBy: "Jemand hat das mit dir geteilt.",
   lookAndDownload: "Du kannst es ansehen und herunterladen.",
+  download: "Du kannst es herunterladen.",
   didNotLoad: "Das konnte nicht geladen werden",
   closed: "Du kannst diesen Tab schließen.",
   tooManyRequests:
@@ -143,5 +145,13 @@ const isPhoto = (object: string): boolean =>
 export const translated = (object: string): boolean =>
   isPhoto(object) || object.startsWith("stube:files:");
 
-/** A photo may turn out to be over or without a picture, so its page promises nothing. */
-export const promisesDownload = (object: string): boolean => !isPhoto(object);
+/**
+ * What a guest can do with this object. A photo may turn out to be over or without a picture, so
+ * its page promises nothing. Not every file can be shown, so a file promises its download only.
+ */
+export const promise = (object: string, w: typeof en): string =>
+  isPhoto(object)
+    ? ""
+    : object.startsWith("stube:files:file:")
+      ? w.download
+      : w.lookAndDownload;
