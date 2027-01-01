@@ -3113,7 +3113,7 @@ mod tests {
                 let (tries, db) = (Arc::clone(&tries), link.fx.db().clone());
                 tokio::spawn(async move { tries.check(&db, hash, RIGHT).await })
             };
-            let mut waiting: Vec<_> = (0..7).map(|_| open()).collect();
+            let waiting: Vec<_> = (0..7).map(|_| open()).collect();
             link.until_taken(super::MAX_ATTEMPTS).await;
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
@@ -3122,14 +3122,25 @@ mod tests {
             assert_eq!(refused.into_response().headers()[header::RETRY_AFTER], "5");
 
             // One who leaves makes room for another.
-            for one in waiting.drain(..) {
+            for one in &waiting {
                 one.abort();
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            for one in waiting {
+                let _ = one.await;
+            }
             let next = open();
             drop((one, two));
             next.await.unwrap().unwrap();
-            assert!(tries.is_idle(), "an entry stays behind");
+
+            // The checks of those who left end on their own.
+            let idle = async {
+                while !tries.is_idle() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(10), idle)
+                .await
+                .unwrap_or_else(|_| panic!("an entry stays behind"));
         }
     }
 
