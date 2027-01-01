@@ -305,6 +305,22 @@ void main() {
     expect(declared, containsAll(['/files/folder/{id}', '/files/file/{id}']));
   });
 
+  test('the_calendar_routes_are_the_routes_calendar_declares', () {
+    final source = File('../../../server/crates/stube-calendar/src/lib.rs')
+        .readAsStringSync();
+    final declared = [
+      for (final m in RegExp(
+        r'\.route\("(/calendar[^"]*)"\)',
+      ).allMatches(source))
+        m.group(1)!,
+    ];
+    expect(declared, [
+      '/calendar/agenda',
+      '/calendar/event/{id}',
+      '/calendar/subscribe',
+    ]);
+  });
+
   test('an_event_path_takes_only_an_id_and_a_day', () {
     const uuid = '0190aa00-0000-7000-8000-00000000000c';
     const id = 'stube:calendar:event:$uuid';
@@ -322,6 +338,11 @@ void main() {
       for (final (id, routes, shares) in [
         ('files', ['/files', '/files/shared', '/files/save'], ['/files/save']),
         ('notes', ['/notes/book/{book}/note/{note}'], const <String>[]),
+        (
+          'calendar',
+          ['/calendar/agenda', '/calendar/event/{id}', '/calendar/subscribe'],
+          const <String>[],
+        ),
       ])
         ModuleItem.fromJson({
           ...navModule(id, id),
@@ -346,6 +367,10 @@ void main() {
       expect(page('$origin/app/notes/book/b:1/note/n%3A2'), (
         module: 'notes',
         path: '/book/b:1/note/n%3A2',
+      ));
+      expect(page('$origin/app/calendar/subscribe'), (
+        module: 'calendar',
+        path: '/subscribe',
       ));
     });
 
