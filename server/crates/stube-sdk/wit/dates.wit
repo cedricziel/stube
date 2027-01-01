@@ -1,4 +1,4 @@
-package stube:core@1.65.0;
+package stube:core@1.66.0;
 
 // Dates (change calendar-birthdays): a module reads the days on which another module's
 // objects fall, through the core. The calling module and the transaction scope are implicit

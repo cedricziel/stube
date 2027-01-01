@@ -7695,6 +7695,7 @@ export interface components {
              * @description The visible rank score.
              */
             score: number;
+            shared_space?: components["schemas"]["SharedSpaceDto"] | null;
             /** @description An untrusted excerpt from the indexed text. */
             snippet: string;
             /** @description A secondary line, when present. */
@@ -7748,6 +7749,18 @@ export interface components {
             account: Record<string, unknown>;
             /** @description The household settings, defaults filled in. */
             household: Record<string, unknown>;
+        };
+        /** @description The own space of somebody else, for a client that names it in the reader's language. */
+        SharedSpaceDto: {
+            /** @description The folders from the space down to the object. */
+            folders: string[];
+            /** @description `true` when the object is the whole space, so `title` names it too. Absent otherwise. */
+            itself?: boolean | null;
+            /**
+             * @description The name of whose space it is. Absent when the reader may not see it or nobody owns the
+             *     space any more.
+             */
+            owner_name?: string | null;
         };
         /** @description One share. */
         ShareItem: {
@@ -7917,6 +7930,7 @@ export interface components {
             line?: components["schemas"]["SummaryLineDto"] | null;
             /** @description The media type, when the object has content. */
             mime?: string | null;
+            shared_space?: components["schemas"]["SharedSpaceDto"] | null;
             /** @description A secondary line. */
             subtitle?: string | null;
             /** @description The title to show. */

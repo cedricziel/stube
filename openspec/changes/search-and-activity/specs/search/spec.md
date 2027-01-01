@@ -237,7 +237,7 @@ Each returned item SHALL pass the search source's permission (default `view`) on
 
 ### Requirement: Results are rendered from object summaries
 
-Each item SHALL carry the object's current summary from its module's object resolver (`id`, `type`, `title`, `subtitle`, `in_own_space`, `line`, `icon`, `mime`, `updated_at`, `deep_link`, `web_url`) plus a `snippet` (highlighted excerpt, at most 300 characters). An object its resolver does not return SHALL be omitted.
+Each item SHALL carry the object's current summary from its module's object resolver (`id`, `type`, `title`, `subtitle`, `in_own_space`, `shared_space`, `line`, `icon`, `mime`, `updated_at`, `deep_link`, `web_url`) plus a `snippet` (highlighted excerpt, at most 300 characters). An object its resolver does not return SHALL be omitted.
 
 #### Scenario: Renamed object shows current title
 

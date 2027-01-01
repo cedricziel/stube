@@ -230,9 +230,13 @@ class _PickUp extends StatelessWidget {
               [
                 HubTexts.of(context)
                     .changed(_age(context, file.changedAt, now)),
-                ?(file.inOwnFiles
-                    ? HubTexts.of(context).ownFiles
-                    : file.folder),
+                ?switch (file) {
+                  RecentFile(inOwnFiles: true) => HubTexts.of(context).ownFiles,
+                  RecentFile(inSharedSpace: true) => HubTexts.of(
+                    context,
+                  ).filesOf(file.spaceOwner),
+                  _ => file.folder,
+                },
               ].join(' \u00b7 '),
             ),
             onTap: () => open(file),

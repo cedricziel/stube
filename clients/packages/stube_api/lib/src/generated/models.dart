@@ -10452,6 +10452,7 @@ class SearchItem {
     this.line,
     this.mime,
     required this.score,
+    this.sharedSpace,
     required this.snippet,
     this.subtitle,
     required this.title,
@@ -10472,6 +10473,9 @@ class SearchItem {
         : SummaryLineDto.fromJson(json['line'] as Map<String, dynamic>),
     mime: json['mime'] == null ? null : json['mime'] as String,
     score: json['score'] as double,
+    sharedSpace: json['shared_space'] == null
+        ? null
+        : SharedSpaceDto.fromJson(json['shared_space'] as Map<String, dynamic>),
     snippet: json['snippet'] as String,
     subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
     title: json['title'] as String,
@@ -10487,6 +10491,7 @@ class SearchItem {
   final SummaryLineDto? line;
   final String? mime;
   final double score;
+  final SharedSpaceDto? sharedSpace;
   final String snippet;
   final String? subtitle;
   final String title;
@@ -10501,6 +10506,7 @@ class SearchItem {
     if (line != null) 'line': line!.toJson(),
     if (mime != null) 'mime': mime!,
     'score': score,
+    if (sharedSpace != null) 'shared_space': sharedSpace!.toJson(),
     'snippet': snippet,
     if (subtitle != null) 'subtitle': subtitle!,
     'title': title,
@@ -10743,6 +10749,28 @@ class ShareUpdate {
         PatchSet<String>(:final value) => value,
         PatchClear<String>() => null,
       },
+  };
+}
+
+/// The own space of somebody else, for a client that names it in the reader's language.
+class SharedSpaceDto {
+  const SharedSpaceDto({required this.folders, this.itself, this.ownerName});
+
+  factory SharedSpaceDto.fromJson(Map<String, dynamic> json) => SharedSpaceDto(
+    folders: (json['folders'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    itself: json['itself'] == null ? null : json['itself'] as bool,
+    ownerName: json['owner_name'] == null ? null : json['owner_name'] as String,
+  );
+
+  final List<String> folders;
+  final bool? itself;
+  final String? ownerName;
+  Map<String, dynamic> toJson() => {
+    'folders': folders.map((item) => item).toList(),
+    if (itself != null) 'itself': itself!,
+    if (ownerName != null) 'owner_name': ownerName!,
   };
 }
 
@@ -11075,6 +11103,7 @@ class SummaryDto {
     this.inOwnSpace,
     this.line,
     this.mime,
+    this.sharedSpace,
     this.subtitle,
     required this.title,
     required this.type_,
@@ -11093,6 +11122,9 @@ class SummaryDto {
         ? null
         : SummaryLineDto.fromJson(json['line'] as Map<String, dynamic>),
     mime: json['mime'] == null ? null : json['mime'] as String,
+    sharedSpace: json['shared_space'] == null
+        ? null
+        : SharedSpaceDto.fromJson(json['shared_space'] as Map<String, dynamic>),
     subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
     title: json['title'] as String,
     type_: json['type'] as String,
@@ -11106,6 +11138,7 @@ class SummaryDto {
   final bool? inOwnSpace;
   final SummaryLineDto? line;
   final String? mime;
+  final SharedSpaceDto? sharedSpace;
   final String? subtitle;
   final String title;
   final String type_;
@@ -11118,6 +11151,7 @@ class SummaryDto {
     if (inOwnSpace != null) 'in_own_space': inOwnSpace!,
     if (line != null) 'line': line!.toJson(),
     if (mime != null) 'mime': mime!,
+    if (sharedSpace != null) 'shared_space': sharedSpace!.toJson(),
     if (subtitle != null) 'subtitle': subtitle!,
     'title': title,
     'type': type_,

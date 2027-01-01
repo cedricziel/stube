@@ -12,7 +12,7 @@ use stube_db::testing::TestDb;
 use stube_sdk::authz::{ObjectRef, SubjectRef};
 use stube_sdk::{
     GlobalId, HouseholdId, HouseholdTx, ModuleCtx, ObjectResolver, ObjectSummary, Principal,
-    TxScope,
+    SharedSpace, TxScope,
 };
 use uuid::Uuid;
 
@@ -412,11 +412,54 @@ async fn only_the_own_space_of_the_caller_is_marked() {
     n.share_with_bob("folder", n.root).await;
     assert_eq!(
         subtitle(&n.ctx, &n.bob, "file", n.lease).await.as_deref(),
-        Some("Home › Contracts › Flat › 2026")
+        Some("Shared files › Contracts › Flat › 2026")
     );
     for (kind, id) in [("file", n.lease), ("folder", n.root)] {
         assert!(!own(&n.ctx, &n.bob, kind, id).await, "{kind} {id}");
     }
+}
+
+#[tokio::test]
+async fn somebody_elses_space_says_whose_it_is_and_how_far_down() {
+    let n = nested().await;
+    n.share_with_bob("folder", n.root).await;
+    let alice = n.alice.account_id();
+
+    let lease = seen(&n.ctx, &n.bob, "file", n.lease).await;
+    let folders = ["Contracts", "Flat", "2026"].map(str::to_owned).to_vec();
+    assert_eq!(lease.shared_space, Some(SharedSpace::new(alice, folders)));
+    let contracts = seen(&n.ctx, &n.bob, "folder", n.contracts).await;
+    assert_eq!(
+        contracts.shared_space,
+        Some(SharedSpace::new(alice, Vec::new()))
+    );
+    assert_eq!(contracts.subtitle.as_deref(), Some("Shared files"));
+
+    let whole = seen(&n.ctx, &n.bob, "folder", n.root).await;
+    assert_eq!(whole.shared_space, Some(SharedSpace::itself(alice)));
+    assert_eq!(whole.title, "Shared files");
+    assert_eq!(whole.subtitle, None);
+
+    for (kind, id) in [("file", n.lease), ("folder", n.root)] {
+        assert_eq!(seen(&n.ctx, &n.alice, kind, id).await.shared_space, None);
+    }
+}
+
+#[tokio::test]
+async fn a_space_nobody_owns_any_more_names_nobody() {
+    let n = nested().await;
+    n.share_with_bob("folder", n.root).await;
+    let mut tx = begin(n.db.db(), n.household).await;
+    sqlx::query("UPDATE m_files.spaces SET orphaned_from = account_id, account_id = NULL, name = 'Home of Alice' WHERE id = $1")
+        .bind(n.space)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let whole = seen(&n.ctx, &n.bob, "folder", n.root).await;
+    assert_eq!(whole.shared_space, Some(SharedSpace::itself(None)));
+    assert_eq!(whole.title, "Shared files");
 }
 
 #[tokio::test]

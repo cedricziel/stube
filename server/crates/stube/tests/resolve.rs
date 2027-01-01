@@ -342,6 +342,7 @@ struct Fixture {
     db: TestDb,
     api: ApiHandle,
     household: HouseholdId,
+    authz: Arc<dyn stube_sdk::authz::Authz>,
     alice: Principal,
     recipes: &'static str,
     contacts: &'static str,
@@ -427,6 +428,7 @@ async fn fixture() -> Fixture {
         db: test_db,
         api: handle,
         household,
+        authz,
         alice,
         recipes: "recipes/recipe",
         contacts: "contacts/contact",
@@ -775,4 +777,222 @@ async fn resolve_invisible_file_is_not_found() {
 
     assert!(result.items.is_empty());
     assert_eq!(result.not_found, [id.to_string()]);
+}
+
+/// Somebody else's whole space with `Plans/K: 1 › 2/rent.pdf` in it.
+struct Space {
+    root: GlobalId,
+    plans: GlobalId,
+    rent: GlobalId,
+}
+
+/// The space of `owner`, which `readers` may look at as a whole.
+async fn space_of(
+    fixture: &Fixture,
+    owner: Uuid,
+    readers: &[stube_sdk::authz::SubjectRef],
+) -> Space {
+    let scope = TxScope::for_job(fixture.household, "test");
+    let source = stube_db::ModuleTxSource::new(fixture.db.db().clone(), "files").unwrap();
+    let mut tx = source.begin(&scope).await.unwrap();
+    let [space, root, plans, below, rent] = std::array::from_fn(|_| Uuid::now_v7());
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO m_files.spaces (household_id, id, kind, account_id, name, name_key, \
+         root_id) VALUES (core.current_household(), $1, 'home', $2, '', '', $3)",
+    )
+    .bind(space)
+    .bind(owner)
+    .bind(root)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    let object = |kind: &str, id: Uuid| ObjectRef::new(format!("files/{kind}"), id);
+    let mut tuples = Vec::new();
+    for (id, kind, parent, name) in [
+        (root, "folder", None, "Home"),
+        (plans, "folder", Some(root), "Plans"),
+        (below, "folder", Some(plans), "K: 1 › 2"),
+        (rent, "file", Some(below), "rent.pdf"),
+    ] {
+        stube_sdk::db::sqlx::query(
+            "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, \
+             name, name_key, origin, blob_hash, size) \
+             VALUES (core.current_household(), $1, $2, $3, $4, $5, $5, 'managed', $6, 1)",
+        )
+        .bind(id)
+        .bind(kind)
+        .bind(space)
+        .bind(parent)
+        .bind(name)
+        .bind((kind == "file").then_some([0_u8; 32].to_vec()))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        if let Some(parent) = parent {
+            let above = stube_sdk::authz::SubjectRef::new("files/folder", parent);
+            tuples.push(TupleWrite::permanent(TupleKey::new(
+                object(kind, id),
+                "parent",
+                above,
+            )));
+        }
+    }
+    for reader in readers {
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            object("folder", root),
+            "viewer",
+            reader.clone(),
+        )));
+    }
+    fixture
+        .authz
+        .write(&mut tx, &fixture.alice, &tuples, &[])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    Space {
+        root: gid("files/folder", root),
+        plans: gid("files/folder", plans),
+        rent: gid("files/file", rent),
+    }
+}
+
+async fn rename(fixture: &Fixture, account: &Principal, name: &str) {
+    let mut tx = fixture.db.db().instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query("UPDATE core.accounts SET display_name = $2 WHERE id = $1")
+        .bind(account.account_id().unwrap().uuid())
+        .bind(name)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn reader(principal: &Principal) -> stube_sdk::authz::SubjectRef {
+    let account = principal.account_id().unwrap();
+    stube_sdk::authz::SubjectRef::new("core/account", account.uuid())
+}
+
+/// What `who` reads for `ids`, as the client gets it.
+async fn read(fixture: &Fixture, who: &Principal, ids: &[GlobalId]) -> Vec<serde_json::Value> {
+    let found = resolve(&fixture.api, who, &request(ids)).await.unwrap();
+    found
+        .items
+        .iter()
+        .map(|item| serde_json::to_value(item).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn somebody_elses_space_carries_the_name_of_its_owner() {
+    let fixture = fixture().await;
+    let robin = member(fixture.db.db(), fixture.household, "member").await;
+    let guest = member(fixture.db.db(), fixture.household, "guest").await;
+    // A name is never taken apart, whatever it holds.
+    rename(&fixture, &robin, "Robin › K/S").await;
+    let owner = robin.account_id().unwrap().uuid();
+    let space = space_of(
+        &fixture,
+        owner,
+        &[reader(&fixture.alice), reader(&guest), reader(&robin)],
+    )
+    .await;
+    let ids = [space.root, space.plans, space.rent];
+
+    for who in [&fixture.alice, &guest] {
+        let seen = read(&fixture, who, &ids).await;
+        assert_eq!(seen[0]["title"], "Robin › K/S's files");
+        assert_eq!(seen[0].get("subtitle"), None);
+        assert_eq!(
+            seen[0]["shared_space"],
+            serde_json::json!({"owner_name": "Robin › K/S", "folders": [], "itself": true})
+        );
+        assert_eq!(seen[1]["title"], "Plans");
+        assert_eq!(seen[1]["subtitle"], "Robin › K/S's files");
+        assert_eq!(seen[2]["subtitle"], "Robin › K/S › Plans › K: 1 › 2");
+        assert_eq!(
+            seen[2]["shared_space"],
+            serde_json::json!({"owner_name": "Robin › K/S", "folders": ["Plans", "K: 1 › 2"]})
+        );
+        assert!(
+            !serde_json::to_string(&seen)
+                .unwrap()
+                .contains(&owner.to_string())
+        );
+    }
+    for own in read(&fixture, &robin, &ids).await {
+        assert_eq!(own.get("shared_space"), None);
+        assert_eq!(own["in_own_space"], true);
+    }
+}
+
+#[tokio::test]
+async fn an_owner_who_is_no_member_stays_unnamed() {
+    let fixture = fixture().await;
+    let other = Households::new(fixture.db.db().clone())
+        .create("B")
+        .await
+        .unwrap()
+        .id;
+    let elsewhere = member(fixture.db.db(), other, "member").await;
+    rename(&fixture, &elsewhere, "Robin").await;
+    // An account of another household, and one that is gone.
+    for owner in [elsewhere.account_id().unwrap().uuid(), Uuid::now_v7()] {
+        let space = space_of(&fixture, owner, &[reader(&fixture.alice)]).await;
+        let seen = read(&fixture, &fixture.alice, &[space.root.clone(), space.rent]).await;
+        assert_eq!(seen[0]["title"], "Shared files");
+        assert_eq!(
+            seen[0]["shared_space"],
+            serde_json::json!({"folders": [], "itself": true})
+        );
+        assert_eq!(seen[1]["subtitle"], "Shared files › Plans › K: 1 › 2");
+        assert!(
+            !serde_json::to_string(&seen)
+                .unwrap()
+                .contains(&owner.to_string())
+        );
+
+        assert_eq!(read(&fixture, &elsewhere, &[space.root]).await.len(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_links_guest_never_reads_the_owners_name() {
+    let fixture = fixture().await;
+    let robin = member(fixture.db.db(), fixture.household, "member").await;
+    rename(&fixture, &robin, "Robin").await;
+    let link = gid("core/link", Uuid::now_v7());
+    let visitor = Principal::mint_link(
+        link.clone(),
+        fixture.household,
+        Jti::new("link"),
+        Scopes::default(),
+    );
+    let owner = robin.account_id().unwrap().uuid();
+    let space = space_of(&fixture, owner, &[(&link).into()]).await;
+    let mut tx = fixture.db.db().instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+         token_hash, expires_at, created_by) \
+         VALUES ($1, $2, 'files/folder', $3, 'viewer', $4, now() + interval '1 day', $5)",
+    )
+    .bind(link.uuid())
+    .bind(fixture.household)
+    .bind(space.root.uuid())
+    .bind([7_u8; 32].to_vec())
+    .bind(owner)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let seen = read(&fixture, &visitor, &[space.root, space.rent]).await;
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0]["title"], "Shared files");
+    assert_eq!(seen[1]["subtitle"], "Shared files › Plans › K: 1 › 2");
+    let seen = serde_json::to_string(&seen).unwrap();
+    assert!(
+        !seen.contains("Robin") && !seen.contains(&owner.to_string()),
+        "{seen}"
+    );
 }

@@ -68,6 +68,40 @@ describe("launcher", () => {
     expect(document.querySelector("dialog")?.open).toBe(false);
   });
 
+  it("names_the_space_of_somebody_else_in_german", async () => {
+    await loadTexts("de");
+    onTestFinished(async () => {
+      await loadTexts("en");
+    });
+    const found = (n: number, rest: object) => ({
+      id: `stube:files:folder:${String(n)}`,
+      type: "files/folder",
+      deep_link: `/files/folder/${String(n)}`,
+      icon: "folder",
+      snippet: "",
+      updated_at: "2026-01-01T00:00:00Z",
+      ...rest,
+    });
+    const space = { owner_name: "Robin", folders: [] as string[] };
+    const items = [
+      found(1, { title: "-", shared_space: { ...space, itself: true } }),
+      found(2, {
+        title: "Strom",
+        shared_space: { ...space, folders: ["Verträge"] },
+      }),
+      found(3, { title: "Garten", shared_space: { folders: ["Haus"] } }),
+    ];
+    showLauncher(() => Promise.resolve(Response.json({ items })));
+    await userEvent.keyboard("dateien");
+    const lines = () =>
+      [...document.querySelectorAll("[role=option]")]
+        .map((row) => row.textContent.replaceAll(/\s+/g, " ").trim())
+        .join("\n");
+    await expect.poll(lines).toContain("Dateien von Robin");
+    expect(lines()).toContain("Robin › Verträge");
+    expect(lines()).toContain("Geteilte Dateien › Haus");
+  });
+
   it("nothing_lies_over_the_field_on_a_phone_held_sideways", async () => {
     const touch = (enabled: boolean) =>
       (
