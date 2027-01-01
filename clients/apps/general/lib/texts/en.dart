@@ -476,6 +476,8 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get album => 'Album';
   @override
+  String get person => 'Person';
+  @override
   String get track => 'Track';
   @override
   String get artist => 'Artist';

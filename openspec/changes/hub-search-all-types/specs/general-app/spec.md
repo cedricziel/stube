@@ -2,7 +2,7 @@
 
 ### Requirement: Search results of every hosted type
 
-Hub household search SHALL show and open photo albums and music tracks, albums and artists, and SHALL NOT report no matches while the server returned results.
+Hub household search SHALL show and open photo albums, people in photos, and music tracks, albums and artists, and SHALL NOT report no matches while the server returned results.
 
 Hub SHALL offer the search on Home, and beside the notifications in the top bar of every app
 and of Settings, while the household has something to search. On a phone the Photos tab is the
@@ -31,6 +31,10 @@ exception: it has one bar, whose magnifier searches photos.
 #### Scenario: Open an album
 - **WHEN** a member opens a photo or music album from the results
 - **THEN** Hub shows it in Photos or Music, which reads it again as that member
+
+#### Scenario: Open a person
+- **WHEN** a member opens somebody with a name from the results
+- **THEN** Hub shows the photos of that person the member may see, and Back leads to the photos
 
 #### Scenario: Denied open
 - **WHEN** the member's access ended before the result is opened
