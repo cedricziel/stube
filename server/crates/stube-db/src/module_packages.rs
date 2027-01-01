@@ -3,13 +3,15 @@
 
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
+use sqlx::types::time::OffsetDateTime;
 use stube_sdk::AccountId;
 use uuid::Uuid;
 
 use crate::{Db, DbError, InstanceTx};
 
 /// Where a version is on its way to running.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum State {
     /// Its files are downloaded.
@@ -64,6 +66,106 @@ pub fn digest(manifest: &[u8], component: &[u8]) -> [u8; 32] {
         .chain_update(Sha256::digest(component))
         .finalize()
         .into()
+}
+
+/// One version, without its files.
+#[derive(Debug, sqlx::FromRow)]
+pub struct Entry {
+    /// The version's `UUIDv7`, in the order of the requests.
+    pub id: Uuid,
+    /// `owner/name`.
+    pub repository: String,
+    /// The exact version.
+    pub version: String,
+    /// Where it is.
+    pub state: State,
+    /// Why it failed.
+    pub failure: Option<String>,
+    /// What does not fit.
+    pub failure_detail: Option<String>,
+    /// The module's ID.
+    pub module_id: Option<String>,
+    /// The module's name.
+    pub module_name: Option<String>,
+    /// [`digest`] in hexadecimal.
+    pub sha256: Option<String>,
+    /// What the module's actions do.
+    pub actions: Option<Value>,
+    /// When somebody asked for it.
+    pub requested_at: OffsetDateTime,
+    /// Its job ended although it is still fetching or checking.
+    pub abandoned: bool,
+}
+
+/// The versions, newest first; only `id` if it is given. Needs the tables of the jobs.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn list(tx: &mut InstanceTx, id: Option<Uuid>) -> Result<Vec<Entry>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT p.id, p.repository, p.version, p.state, p.failure, p.failure_detail, \
+                p.module_id, p.module_name, encode(p.sha256, 'hex') AS sha256, p.actions, \
+                p.requested_at, \
+                p.state IN ('fetching', 'checking') \
+                  AND coalesce(j.state::text NOT IN ('scheduled', 'pending', 'running'), true) \
+                  AS abandoned \
+         FROM core.module_packages p LEFT JOIN core.jobs j ON j.id = p.job_id \
+         WHERE $1::uuid IS NULL OR p.id = $1 ORDER BY p.id DESC",
+    )
+    .bind(id)
+    .fetch_all(tx.conn())
+    .await
+}
+
+/// How many versions were never approved. Requests wait for each other until `tx` ends, so
+/// that they cannot pass a limit together.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn lock_and_count_waiting(tx: &mut InstanceTx) -> Result<i64, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('core.module_packages'))")
+        .execute(tx.conn())
+        .await?;
+    sqlx::query_scalar("SELECT count(*) FROM core.module_packages WHERE approved_at IS NULL")
+        .fetch_one(tx.conn())
+        .await
+}
+
+/// What became of a request to discard a version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Discarded {
+    /// The version and its files are gone.
+    Done,
+    /// There is no such version.
+    Unknown,
+    /// It was approved, so it stays.
+    Approved,
+}
+
+/// Deletes `id` if it was never approved. A job that still fetches it finds nothing to fill.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn discard(tx: &mut InstanceTx, id: Uuid) -> Result<Discarded, sqlx::Error> {
+    let approved: Option<bool> = sqlx::query_scalar(
+        "SELECT approved_at IS NOT NULL FROM core.module_packages WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await?;
+    match approved {
+        None => return Ok(Discarded::Unknown),
+        Some(true) => return Ok(Discarded::Approved),
+        Some(false) => {}
+    }
+    sqlx::query("DELETE FROM core.module_packages WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await?;
+    Ok(Discarded::Done)
 }
 
 /// Notes in `tx` that `account` asked for a version, which `job` fetches.

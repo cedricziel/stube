@@ -6813,6 +6813,137 @@ class ModuleItem {
   };
 }
 
+/// One version of a module that somebody asked for.
+class ModulePackage {
+  const ModulePackage({
+    required this.actions,
+    this.failure,
+    this.failureDetail,
+    required this.id,
+    this.moduleId,
+    this.moduleName,
+    required this.repository,
+    required this.requestedAt,
+    this.sha256,
+    required this.state,
+    required this.version,
+  });
+
+  factory ModulePackage.fromJson(Map<String, dynamic> json) => ModulePackage(
+    actions: (json['actions'] as List<dynamic>)
+        .map(
+          (item) => ModulePackageAction.fromJson(item as Map<String, dynamic>),
+        )
+        .toList(),
+    failure: json['failure'] == null ? null : json['failure'] as String,
+    failureDetail: json['failure_detail'] == null
+        ? null
+        : json['failure_detail'] as String,
+    id: json['id'] as String,
+    moduleId: json['module_id'] == null ? null : json['module_id'] as String,
+    moduleName: json['module_name'] == null
+        ? null
+        : json['module_name'] as String,
+    repository: json['repository'] as String,
+    requestedAt: DateTime.parse(json['requested_at'] as String),
+    sha256: json['sha256'] == null ? null : json['sha256'] as String,
+    state: json['state'] as String,
+    version: json['version'] as String,
+  );
+
+  final List<ModulePackageAction> actions;
+  final String? failure;
+  final String? failureDetail;
+  final String id;
+  final String? moduleId;
+  final String? moduleName;
+  final String repository;
+  final DateTime requestedAt;
+  final String? sha256;
+  final String state;
+  final String version;
+  Map<String, dynamic> toJson() => {
+    'actions': actions.map((item) => item.toJson()).toList(),
+    if (failure != null) 'failure': failure!,
+    if (failureDetail != null) 'failure_detail': failureDetail!,
+    'id': id,
+    if (moduleId != null) 'module_id': moduleId!,
+    if (moduleName != null) 'module_name': moduleName!,
+    'repository': repository,
+    'requested_at': requestedAt.toUtc().toIso8601String(),
+    if (sha256 != null) 'sha256': sha256!,
+    'state': state,
+    'version': version,
+  };
+}
+
+/// What one action of a module can do.
+class ModulePackageAction {
+  const ModulePackageAction({
+    required this.action,
+    required this.asks,
+    required this.description,
+    required this.effect,
+    required this.title,
+  });
+
+  factory ModulePackageAction.fromJson(Map<String, dynamic> json) =>
+      ModulePackageAction(
+        action: json['action'] as String,
+        asks: json['asks'] as bool,
+        description: json['description'] as String,
+        effect: json['effect'] as String,
+        title: json['title'] as String,
+      );
+
+  final String action;
+  final bool asks;
+  final String description;
+  final String effect;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'action': action,
+    'asks': asks,
+    'description': description,
+    'effect': effect,
+    'title': title,
+  };
+}
+
+/// Asks for one version of a module.
+class ModulePackageRequest {
+  const ModulePackageRequest({required this.repository, required this.version});
+
+  factory ModulePackageRequest.fromJson(Map<String, dynamic> json) =>
+      ModulePackageRequest(
+        repository: json['repository'] as String,
+        version: json['version'] as String,
+      );
+
+  final String repository;
+  final String version;
+  Map<String, dynamic> toJson() => {
+    'repository': repository,
+    'version': version,
+  };
+}
+
+/// The versions of modules on this server, newest first.
+class ModulePackages {
+  const ModulePackages({required this.items});
+
+  factory ModulePackages.fromJson(Map<String, dynamic> json) => ModulePackages(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => ModulePackage.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<ModulePackage> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// The response of an accepted purge.
 class ModulePurgeAccepted {
   const ModulePurgeAccepted({required this.job});

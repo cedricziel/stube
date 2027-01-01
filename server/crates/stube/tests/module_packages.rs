@@ -2,108 +2,26 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
+#[path = "common/github.rs"]
+mod github;
+
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+use github::{API, COMPONENT, FILES, GitHub, hex, manifest};
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use stube::module_packages::{ATTEMPTS, ApiHandle, Beside, FETCH_JOB, HOSTS, contribute};
+use stube::module_packages::{ATTEMPTS, ApiHandle, Beside, FETCH_JOB, Installer, contribute};
 use stube_db::module_packages;
 use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx;
-use stube_sdk::http_outbound::{HttpOutbound, OutboundRequest, OutboundResponse};
 use stube_sdk::jobs::{ErrorCode, JobControl, JobCtx, JobError, JobId, JobKind, JobOutcome};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{
-    AccountId, BoxFuture, CORE_ID, Contributions, EgressError, Manifest, Module, ModuleError,
-    ModulesConfig, Registry, Validators, contributions,
+    AccountId, BoxFuture, CORE_ID, Contributions, Manifest, Module, ModuleError, ModulesConfig,
+    Registry, Validators, contributions,
 };
 use uuid::Uuid;
-
-const COMPONENT: &[u8] = include_bytes!("../../stube-wasm/tests/components/contract-1.63.wasm");
-const API: &str = "https://api.github.com/repos/ada/shelf";
-const BY_ID: &str = "https://api.github.com/repositories/7";
-const FILES: &str = "https://github.com/ada/shelf/releases/download";
-
-/// Answers by address, and everything else as GitHub does for what it does not know.
-#[derive(Default)]
-struct GitHub {
-    answers: Mutex<BTreeMap<String, (u16, Vec<u8>)>>,
-    asked: Mutex<Vec<String>>,
-}
-
-impl HttpOutbound for GitHub {
-    fn check(&self, _: &str) -> Result<(), EgressError> {
-        Ok(())
-    }
-
-    fn send(
-        &self,
-        request: OutboundRequest,
-    ) -> BoxFuture<'_, Result<OutboundResponse, EgressError>> {
-        let host = url::Url::parse(&request.url).unwrap();
-        assert!(HOSTS.contains(&host.host_str().unwrap()));
-        self.asked.lock().unwrap().push(request.url.clone());
-        let answer = self.answers.lock().unwrap().get(&request.url).cloned();
-        Box::pin(async move {
-            let (status, body) = answer.unwrap_or((404, b"{}".to_vec()));
-            if request
-                .max_response_bytes
-                .is_some_and(|limit| body.len() as u64 > limit)
-            {
-                return Err(EgressError::ResponseTooLarge);
-            }
-            Ok(OutboundResponse::new(status, body, "github.com"))
-        })
-    }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut hex, byte| {
-        write!(hex, "{byte:02x}").unwrap();
-        hex
-    })
-}
-
-fn manifest(id: &str, version: &str) -> String {
-    format!("id = \"{id}\"\nname = \"Shelf\"\nversion = \"{version}\"\ncontract = \"^1.63\"\n")
-}
-
-impl GitHub {
-    fn says(&self, url: &str, status: u16, body: impl Into<Vec<u8>>) {
-        let answer = (status, body.into());
-        self.answers.lock().unwrap().insert(url.to_owned(), answer);
-    }
-
-    /// Publishes version 1.0.0 under `tag`.
-    fn publishes(&self, tag: &str, manifest: &str, component: &[u8]) -> Value {
-        self.says(API, 200, json!({"id": 7}).to_string());
-        let files = [
-            ("module.toml", manifest.as_bytes()),
-            ("module.wasm", component),
-        ];
-        let assets = files.map(|(name, bytes)| {
-            let url = format!("{FILES}/{tag}/{name}");
-            self.says(&url, 200, bytes);
-            json!({
-                "name": name,
-                "size": bytes.len(),
-                "digest": format!("sha256:{}", hex(&Sha256::digest(bytes))),
-                "browser_download_url": url,
-            })
-        });
-        let release = json!({"draft": false, "immutable": true, "assets": assets});
-        self.release(tag, &release);
-        release
-    }
-
-    fn release(&self, tag: &str, release: &Value) {
-        let url = format!("{BY_ID}/releases/tags/{tag}");
-        self.says(&url, 200, release.to_string());
-    }
-}
 
 struct Quiet;
 
@@ -160,11 +78,17 @@ impl Fixture {
             modules: Box::new(|| vec![Box::new(stube_tables::Tables::default())]),
             claimed: vec!["broken".to_owned()],
         };
-        handle.set(test.db().clone(), github.clone(), Arc::new(beside));
+        let installer = Installer {
+            outbound: github.clone(),
+            beside: Arc::new(beside),
+        };
+        handle.set(test.db().clone(), Some(installer));
         let mut registry = Registry::default();
         registry.register_core(Box::new(Core(handle))).unwrap();
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
-        let collected = contributions::collect(&order, &Validators::new()).unwrap();
+        let mut validators = Validators::new();
+        stube_gateway::register_validators(&mut validators);
+        let collected = contributions::collect(&order, &validators).unwrap();
         let (_, job) = collected.contributions.get::<JobKind>().next().unwrap();
         let job = job.clone();
         let id = Uuid::now_v7();
@@ -239,10 +163,10 @@ async fn exact_version_becomes_ready() {
         assert_ne!(actions[0]["title"].as_str().unwrap(), "");
 
         // A second run, after the first could not report its end, changes nothing.
-        f.github.asked.lock().unwrap().clear();
+        let asked = f.github.asked().len();
         assert_eq!(f.runs(2).await, JobOutcome::Done);
         assert_eq!(f.row().await["state"], "ready");
-        assert_eq!(f.github.asked.lock().unwrap().len(), 0);
+        assert_eq!(f.github.asked().len(), asked);
     }
 }
 
@@ -381,7 +305,7 @@ async fn check_that_ended_the_server_is_not_repeated() {
         .publishes("v1.0.0", &manifest("shelf", "1.0.0"), COMPONENT);
     module_packages::checking(f.test.db(), f.id).await.unwrap();
     f.fails("check-interrupted").await;
-    assert_eq!(f.github.asked.lock().unwrap().len(), 0);
+    assert_eq!(f.github.asked().len(), 0);
 }
 
 #[tokio::test]
@@ -398,5 +322,5 @@ async fn discarded_version_is_not_fetched() {
     let mut f = Fixture::new().await;
     f.id = Uuid::now_v7();
     assert_eq!(f.runs(1).await, JobOutcome::Done);
-    assert_eq!(f.github.asked.lock().unwrap().len(), 0);
+    assert_eq!(f.github.asked().len(), 0);
 }

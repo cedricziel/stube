@@ -6637,6 +6637,151 @@
         ],
         "type": "object"
       },
+      "ModulePackage": {
+        "description": "One version of a module that somebody asked for.",
+        "properties": {
+          "actions": {
+            "description": "What the module can do; empty until it was checked.",
+            "items": {
+              "$ref": "#/components/schemas/ModulePackageAction"
+            },
+            "type": "array"
+          },
+          "failure": {
+            "description": "Why it failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failure_detail": {
+            "description": "What does not fit, for the module's author.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The version's UUID on this server.",
+            "type": "string"
+          },
+          "module_id": {
+            "description": "The module's ID, once it was checked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "module_name": {
+            "description": "The module's name, once it was checked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repository": {
+            "description": "The repository, as `owner/name`.",
+            "type": "string"
+          },
+          "requested_at": {
+            "description": "When somebody asked for it.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "The SHA-256 over both files in hexadecimal, once they were checked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`fetching`, `checking`, `failed`, `ready`, `approved` or `retired`.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "repository",
+          "version",
+          "state",
+          "actions",
+          "requested_at"
+        ],
+        "type": "object"
+      },
+      "ModulePackageAction": {
+        "description": "What one action of a module can do.",
+        "properties": {
+          "action": {
+            "description": "The action's name.",
+            "type": "string"
+          },
+          "asks": {
+            "description": "Whether an assistant asks the member before every call.",
+            "type": "boolean"
+          },
+          "description": {
+            "description": "What assistants are told about it.",
+            "type": "string"
+          },
+          "effect": {
+            "description": "What it does to records: `read`, `write` or `delete`.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "title",
+          "description",
+          "effect",
+          "asks"
+        ],
+        "type": "object"
+      },
+      "ModulePackageRequest": {
+        "additionalProperties": false,
+        "description": "Asks for one version of a module.",
+        "properties": {
+          "repository": {
+            "description": "The public repository on GitHub, as `owner/name` or its address.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The exact version, such as `1.2.0`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository",
+          "version"
+        ],
+        "type": "object"
+      },
+      "ModulePackages": {
+        "description": "The versions of modules on this server, newest first.",
+        "properties": {
+          "items": {
+            "description": "The versions.",
+            "items": {
+              "$ref": "#/components/schemas/ModulePackage"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ModulePurgeAccepted": {
         "description": "The response of an accepted purge.",
         "properties": {
@@ -33043,6 +33188,261 @@
               }
             },
             "description": "Job cannot be retried"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/module-packages": {
+      "get": {
+        "operationId": "coreAdminListModulePackages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModulePackages"
+                }
+              }
+            },
+            "description": "The versions, newest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a server admin"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "coreAdminRequestModulePackage",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModulePackageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModulePackage"
+                }
+              }
+            },
+            "description": "The version, which is fetched now"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not an exact version on GitHub"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a server admin"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many versions wait, or installing is off"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/module-packages/{id}": {
+      "delete": {
+        "operationId": "coreAdminDiscardModulePackage",
+        "parameters": [
+          {
+            "description": "The version's UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The version and its files are gone"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a server admin"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such version"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The version was approved"
           },
           "422": {
             "content": {

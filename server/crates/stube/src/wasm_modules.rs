@@ -11,12 +11,23 @@ use crate::config::{Config, ConfigError, ConfigSections, Sources, register_secti
 use crate::server;
 
 /// `[wasm_modules]`.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct WasmModulesConfig {
     /// The folder with one folder per module. Unset, no such module is loaded.
     pub folder: Option<PathBuf>,
+    /// Whether an instance administrator may install modules from their releases.
+    pub install: bool,
+}
+
+impl Default for WasmModulesConfig {
+    fn default() -> Self {
+        Self {
+            folder: None,
+            install: true,
+        }
+    }
 }
 
 impl WasmModulesConfig {
@@ -27,6 +38,7 @@ impl WasmModulesConfig {
 /// The packages of the folder: those that this server can run, and why it left out the others.
 #[derive(Debug, Default)]
 pub struct Found {
+    installs: bool,
     packages: Vec<Package>,
     left_out: Vec<(PathBuf, String)>,
 }
@@ -39,6 +51,12 @@ impl Found {
             built_in.push(Box::new(package.clone()));
         }
         built_in
+    }
+
+    /// Whether an instance administrator may install more.
+    #[must_use]
+    pub const fn installs(&self) -> bool {
+        self.installs
     }
 
     /// The folders that were left out, each with the reason.
@@ -93,7 +111,10 @@ pub async fn find(
     let config: WasmModulesConfig = sections
         .load(sources)?
         .section(WasmModulesConfig::SECTION)?;
-    let mut found = Found::default();
+    let mut found = Found {
+        installs: config.install,
+        ..Found::default()
+    };
     let Some(folder) = config.folder else {
         return Ok(found);
     };

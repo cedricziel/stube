@@ -114,6 +114,19 @@ impl Fixture {
         extra_env: &[(&str, &str)],
         egress: Option<Arc<dyn stube_sdk::HttpOutbound>>,
     ) -> Self {
+        Self::with_loaded(modules, extra_env, |loaded| match egress {
+            Some(egress) => loaded.with_egress(egress),
+            None => loaded,
+        })
+        .await
+    }
+
+    /// [`Self::with_modules_and_env`] with a server that `change` prepares further.
+    pub async fn with_loaded(
+        modules: Vec<Box<dyn stube_sdk::Module>>,
+        extra_env: &[(&str, &str)],
+        change: impl FnOnce(server::Loaded) -> server::Loaded,
+    ) -> Self {
         let db = TestDb::new().await.unwrap();
         let dir = TempDir::new().unwrap();
         let addr = format!("127.0.0.1:{}", net::closed_port());
@@ -126,11 +139,7 @@ impl Fixture {
                 .map(|(key, value)| (*key, (*value).to_owned())),
         );
         let loaded = server::load(&sources(&env, &dir), modules).unwrap();
-        let loaded = match egress {
-            Some(egress) => loaded.with_egress(egress),
-            None => loaded,
-        };
-        let running = serve(loaded, Router::new());
+        let running = serve(change(loaded), Router::new());
         running.wait_ready(&addr).await;
 
         let home = Households::new(db.db().clone())
