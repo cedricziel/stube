@@ -161,6 +161,7 @@ test("web_actions_keyboard_and_axe", async () => {
   });
   await userEvent.keyboard("{Enter}");
   await userEvent.keyboard("{ArrowDown}");
+  await userEvent.keyboard("{ArrowDown}");
   await userEvent.keyboard("{Enter}");
   const remove = await view.findByRole("dialog", { name: "Delete rule?" });
   await waitFor(() => {

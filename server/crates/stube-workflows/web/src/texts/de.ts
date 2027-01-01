@@ -41,7 +41,45 @@ export const de: Texts = {
     moreActions: (rule) => `Weitere Aktionen für ${rule}`,
     change: "Ändern",
     delete: "Löschen",
+    history: "Verlauf",
     deleted: "Regel gelöscht.",
+  },
+  history: {
+    title: "Verlauf",
+    loading: "Verlauf wird geladen",
+    loadFailed: "Der Verlauf konnte nicht geladen werden",
+    moreFailed: "Weitere Läufe konnten nicht geladen werden",
+    empty: "Noch nichts.",
+    emptyDescription:
+      "Jedes Mal, wenn diese Regel einen Artikel hinzufügt, erscheint es hier.",
+    runs: "Läufe",
+    more: "Weitere Läufe laden",
+    back: "Zurück",
+    hint: "Ein Artikel, der schon auf der Liste ist, wird nicht doppelt hinzugefügt.",
+    trying: "Neuer Versuch läuft.",
+    noLonger: "Dieser Lauf kann nicht mehr wiederholt werden.",
+    accessEnded:
+      "Der Zugriff auf die Tabelle oder Liste ist beendet, darum kann dieser Lauf nicht wiederholt werden. Schalte die Regel aus und wieder ein, dann klappt es für spätere Ergänzungen.",
+    unknown:
+      "Es ist nicht sicher, ob es geklappt hat. Versuche es noch einmal: Ein Artikel wird nicht doppelt hinzugefügt.",
+    tooOld:
+      "Dieser Versuch ist zu lange her, um ihn zu wiederholen. Sieh im Verlauf nach, wie es steht.",
+    followFailed: "Der Stand konnte nicht gelesen werden.",
+    words: {
+      pending: "Wartet.",
+      running: "Wird jetzt hinzugefügt.",
+      succeeded: "Zur Liste hinzugefügt.",
+      ruleChanged:
+        "Abgebrochen, weil die Regel geändert oder ausgeschaltet wurde.",
+      accessEnded:
+        "Gestoppt, weil der Zugriff beendet oder die Regel ausgeschaltet wurde.",
+      temporary: "Wegen eines vorübergehenden Problems hat es nicht geklappt.",
+      interrupted: "Vor dem Ende unterbrochen.",
+      notAccepted: "Die Liste hat den Artikel nicht angenommen.",
+      unknown: "Nicht abgeschlossen.",
+    },
+    maybe: "Der Artikel ist vielleicht schon auf der Liste.",
+    nothing: "Es wurde nichts hinzugefügt.",
   },
   editor: {
     title: "Regel einrichten",

@@ -13,6 +13,8 @@ export type Rule =
   paths["/api/workflows/v1/rules"]["get"]["responses"][200]["content"]["application/json"]["items"][number];
 export type RuleInput =
   paths["/api/workflows/v1/rules"]["post"]["requestBody"]["content"]["application/json"];
+export type Run =
+  paths["/api/workflows/v1/rules/{id}/runs"]["get"]["responses"][200]["content"]["application/json"]["items"][number];
 
 export const tableId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6b10";
 export const otherTableId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6b15";
@@ -32,6 +34,10 @@ export const privateListId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6c31";
 export const readOnlyListId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6c32";
 export const ruleId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6d40";
 export const secondRuleId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6d41";
+export const runId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6e50";
+export const secondRunId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6e51";
+export const thirdRunId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6e52";
+export const fourthRunId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6e53";
 
 export const pantry: Table = {
   id: tableId,
@@ -162,6 +168,21 @@ export function rule(
   };
 }
 
+export function run(overrides: Partial<Run> = {}): Run {
+  return {
+    id: `stube:workflows:run:${runId}`,
+    rule_id: `stube:workflows:rule:${ruleId}`,
+    available: true,
+    status: "failed",
+    reason: "temporary_failure",
+    uncertain: true,
+    can_retry: true,
+    created_at: "2027-01-01T10:00:00Z",
+    updated_at: "2027-01-01T10:00:05Z",
+    ...overrides,
+  };
+}
+
 export function problem(
   status: number,
   type: string,
@@ -223,7 +244,9 @@ export class Fake {
   rows = new Map<string, Row[]>();
   lists: List[] = [];
   rules: Rule[] = [];
+  runs: Run[] = [];
   rulePageLimit: number | undefined;
+  runPageLimit: number | undefined;
   rowPageLimit: number | undefined;
   listPageLimit: number | undefined;
   denied: number | undefined;
@@ -377,6 +400,46 @@ export class Fake {
           ETag: JSON.stringify(String(made.revision)),
         });
       }
+    }
+    const runsAt = /^\/api\/workflows\/v1\/rules\/([^/]+)\/runs$/.exec(path);
+    if (runsAt) {
+      const found = this.findRule(runsAt[1] ?? "");
+      if (!found) return refused(404, "Not found");
+      if (method !== "GET") return refused(404, "Not found");
+      const own = this.runs.filter(
+        (one) => one.rule_id.slice(-36) === runsAt[1],
+      );
+      const offset = Number(search.get("cursor") ?? 0);
+      const limit = this.runPageLimit ?? Number(search.get("limit") ?? 50);
+      const items = own.slice(offset, offset + limit);
+      const end = offset + items.length;
+      return Fake.json({
+        items: this.immutable(items),
+        next_cursor: end < own.length ? String(end) : null,
+      });
+    }
+    const runAt = /^\/api\/workflows\/v1\/runs\/([^/]+)(?:\/retry)?$/.exec(
+      path,
+    );
+    if (runAt) {
+      const found = this.runs.find((one) => one.id.slice(-36) === runAt[1]);
+      if (!found) return refused(404, "Not found");
+      if (path.endsWith("/retry")) {
+        if (method !== "POST") return refused(404, "Not found");
+        if (!found.can_retry)
+          return problem(409, "urn:stube:problem:conflict", "Conflict");
+        const updated: Run = {
+          ...found,
+          status: "pending",
+          reason: null,
+          uncertain: found.status === "running" || found.uncertain === true,
+          can_retry: false,
+        };
+        this.runs = this.runs.map((one) => (one === found ? updated : one));
+        return Fake.json(this.immutable(updated));
+      }
+      if (method !== "GET") return refused(404, "Not found");
+      return Fake.json(this.immutable(found));
     }
     const ruleAt =
       /^\/api\/workflows\/v1\/rules\/([^/]+)(?:\/(enable|disable))?$/.exec(
