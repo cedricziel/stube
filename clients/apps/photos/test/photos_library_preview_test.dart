@@ -150,6 +150,10 @@ class _HeldHeadersPreviewClient extends http.BaseClient {
   void close() {}
 }
 
+/// Asked beside the picture: whether faces are recognised.
+bool _asksForFaces(http.BaseRequest request) =>
+    request.url.path == '/api/photos/v1/status';
+
 /// The viewer's question whether the photo may be passed on, which these tests do not count.
 bool _asksToShare(http.BaseRequest request) =>
     request.url.path == '/api/v1/authz/check';
@@ -266,6 +270,7 @@ void main() {
     final failures = <int>[];
     final httpClient = MockClient((request) async {
       if (_asksToShare(request)) return _mayNot();
+      if (_asksForFaces(request)) return http.Response('{}', 200);
       requests.add(request);
       return http.Response.bytes(_pixel, 200);
     });
@@ -489,6 +494,7 @@ void main() {
     final requests = <http.Request>[];
     final client = MockClient((request) async {
       if (_asksToShare(request)) return _mayNot();
+      if (_asksForFaces(request)) return http.Response('{}', 200);
       requests.add(request);
       return http.Response.bytes(_pixel, 200);
     });
@@ -572,6 +578,7 @@ void main() {
       var requests = 0;
       final client = MockClient((request) async {
         if (_asksToShare(request)) return _mayNot();
+        if (_asksForFaces(request)) return http.Response('{}', 200);
         requests++;
         return http.Response.bytes(_pixel, 200);
       });
