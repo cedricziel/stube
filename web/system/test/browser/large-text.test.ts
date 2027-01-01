@@ -99,7 +99,7 @@ test.each([
   [320, 1.5, 1],
   [320, 2, 1],
   [1000, 1, 3],
-  [1000, 2, 2],
+  [1000, 2, 3],
 ])(
   "storage_keeps_its_words_whole_at_%s_px_and_text_times_%s",
   async (width, scale, columns) => {
@@ -107,7 +107,9 @@ test.each([
     await screen.findByText("Ada Lovelace");
     // The page first measures how wide it is.
     await waitFor(() => {
-      expect(el.querySelector(".frame.single") !== null).toBe(width < 560);
+      expect(el.querySelector(".frame.single") !== null).toBe(
+        width < 720 * scale,
+      );
     });
     const content = el.querySelector(".content");
     if (!content) throw new Error("No content");
@@ -117,6 +119,27 @@ test.each([
     );
     expect(lefts).toHaveLength(3);
     expect(new Set(lefts).size).toBe(columns);
+  },
+);
+
+test.each([
+  [719, 1, true],
+  [720, 1, false],
+  [740, 1.5, true],
+  [740, 2, true],
+  [1000, 2, true],
+  [1500, 2, false],
+])(
+  "at_%s_px_and_text_times_%s_a_section_has_the_window_alone_%s",
+  async (width, scale, alone) => {
+    const el = await open("/invitations", width, scale);
+    const content = await waitFor(() => {
+      expect(el.querySelector(".frame.single") !== null).toBe(alone);
+      const found = el.querySelector(".content");
+      if (!found?.querySelector(".card")) throw new Error("No card");
+      return found;
+    });
+    expect(broken(content)).toEqual([]);
   },
 );
 

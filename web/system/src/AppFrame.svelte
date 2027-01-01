@@ -9,7 +9,7 @@
 >
   import type { ModuleContext } from "@stube/sdk";
   import { tokens } from "@stube/tokens";
-  import { Icon, type IconName } from "@stube/ui";
+  import { Icon, textGrowth, type IconName } from "@stube/ui";
   import { type Snippet, untrack } from "svelte";
 
   let {
@@ -76,7 +76,7 @@
       if (entry)
         narrow =
           entry.contentRect.width <
-          Number.parseFloat(tokens.light["breakpoint-compact"]);
+          Number.parseFloat(tokens.light["breakpoint-compact"]) * textGrowth();
     });
     observer.observe(container);
     return () => {

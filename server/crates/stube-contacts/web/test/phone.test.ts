@@ -88,6 +88,33 @@ test("a_large_browser_font_ends_a_long_name_with_dots", async () => {
   expect(option.scrollWidth).toBeLessThanOrEqual(option.clientWidth);
 });
 
+test.each([
+  [719, 1, false],
+  [720, 1, true],
+  [740, 1.5, false],
+  [740, 2, false],
+  [1000, 2, false],
+  [1500, 2, true],
+])(
+  "at_%s_px_and_text_times_%s_a_contact_is_beside_the_list_%s",
+  async (width, scale, beside) => {
+    document.documentElement.style.fontSize = `${String(16 * scale)}px`;
+    largeText(scale);
+    const { view } = show(
+      new Fake({ "ada.vcf": ada }, route("ada.vcf")),
+      width,
+    );
+    const edit = await view.findByRole("button", { name: "Edit" });
+    await waitFor(() => {
+      expect(view.queryByRole("listbox") !== null).toBe(beside);
+    });
+    const person = edit.closest(".person");
+    if (!person) throw new Error("no contact");
+    expect(box(person).width).toBeGreaterThanOrEqual(300 * scale);
+    expect(box(edit).right).toBeLessThanOrEqual(width);
+  },
+);
+
 test("large_text_leaves_the_screen_to_the_fields_of_the_form", async () => {
   largeText();
   const { container, view, press } = show(people(), 320);

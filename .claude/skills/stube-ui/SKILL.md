@@ -123,6 +123,7 @@ Svelte deprecates `{@const}`, `class:` and `use:`, and ESLint rejects them. Writ
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
 | `LineHeights` | What a line of text needs now, so that the rows of a list grow with large text.                                    |
+| `textGrowth()` | How much larger than usual the text is. Multiply a width where a script changes the layout by it, such as one column instead of two. |
 | `ListView`    | A virtualised list with single or multiple selection; one tab stop; can be a drag source.                          |
 | `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
 | `CoverGrid`   | Albums as tiles with a cover, a title and one line; each tile is a button, `onmenu` offers its actions. `shape="round"` for people. |

@@ -66,6 +66,7 @@ export type {
 export { focusedElement } from "./focus.ts";
 export { itemMenu, type ItemMenuOptions, type Point } from "./item-menu.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
+export { textGrowth } from "./text-growth.ts";
 export { tooOldToRepeat, unanswered } from "./retry.ts";
 export { catalogue } from "./texts/catalogue.ts";
 export { loadUiTexts, provideUiTexts, type UiTexts } from "./texts/index.ts";
