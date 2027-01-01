@@ -730,3 +730,34 @@ async fn legacy_grant_covers_no_exchange() {
         assert_eq!(answer.str("error_description"), "consent_required");
     }
 }
+
+#[tokio::test]
+async fn exchanges_need_one_database_connection() {
+    let mut s = setup().await;
+    let spy = Spy::attach(&s.fx).await;
+    let mcp = format!("{ISSUER}/mcp");
+    let code = code_for(
+        &s.browser,
+        TOOL,
+        TOOL_REDIRECT,
+        "files:read offline_access",
+        s.a,
+        &[("resource", &mcp)],
+    )
+    .await;
+    let tool = exchange(&s.router, TOOL, TOOL_REDIRECT, &code).await;
+    assert_eq!(tool.status, StatusCode::OK, "{:?}", tool.body);
+    s.fx.narrow();
+    s.router = s.fx.token_endpoint().await;
+
+    // Both subject kinds ask for the `/mcp` approval.
+    let a = s.a.to_string();
+    for (subject, kind) in [
+        (tool.str("access_token"), ACCESS),
+        (tool.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(&s.router, TOOL, &subject, kind, &[("household", &a)]).await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    }
+    assert!(spy.needs_calls() >= 2);
+}

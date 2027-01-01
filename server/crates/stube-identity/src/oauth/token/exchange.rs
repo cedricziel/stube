@@ -22,7 +22,6 @@ use super::{
 };
 use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::clients::{Client, ClientKind, GRANT_TOKEN_EXCHANGE};
-use crate::oauth::consent::ConsentExtensions;
 use crate::tokens::jwt::TokenKind;
 use crate::tokens::verify::Resource;
 use stube_db::InstanceTx;
@@ -148,10 +147,14 @@ impl TokenEndpoint {
             auth_time,
         };
         let now = self.0.clock.now();
+        let household = request.household.or(held.household);
+        let unapproved = self
+            .unapproved(client, held.account, &held.resource, household, &request)
+            .await;
         let mut tx = self.0.db.instance_tx().await?;
         let (household, scopes, standing) = decide(
             &mut tx,
-            (client, &self.0.consent),
+            (client, unapproved),
             &held,
             &request,
             self.mcp_resource(),
@@ -160,6 +163,7 @@ impl TokenEndpoint {
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
+                &mut tx,
                 client,
                 Issued {
                     account: held.account,
@@ -192,9 +196,30 @@ impl TokenEndpoint {
         let Some(token) = OpaqueToken::parse(OpaqueKind::Refresh, presented) else {
             return Err(invalid_grant("the subject token is not valid"));
         };
-        let mut tx = self.0.db.instance_tx().await?;
-        let Some(family) = FamilyRow::locked(&mut tx, &token, client).await? else {
-            return Err(invalid_grant("the subject token is not valid"));
+        let not_valid = || invalid_grant("the subject token is not valid");
+        let (mut tx, family, unapproved) = loop {
+            let mut seen = self.0.db.instance_tx().await?;
+            let family = FamilyRow::of(&mut seen, &token, client).await?;
+            seen.commit().await?;
+            let family = family.ok_or_else(not_valid)?;
+            let household = request.household.or(family.household_id);
+            let unapproved = self
+                .unapproved(
+                    client,
+                    family.account_id,
+                    &family.resource,
+                    household,
+                    &request,
+                )
+                .await;
+            let mut tx = self.0.db.instance_tx().await?;
+            let family = FamilyRow::locked(&mut tx, &token, client)
+                .await?
+                .ok_or_else(not_valid)?;
+            // Another exchange may have moved the family meanwhile: ask for where it is now.
+            if request.household.or(family.household_id) == household {
+                break (tx, family, unapproved);
+            }
         };
         let now = self.0.clock.now();
         if caller == Caller::Web && family.resource != self.api_resource() {
@@ -216,7 +241,7 @@ impl TokenEndpoint {
         };
         let (household, scopes, standing) = decide(
             &mut tx,
-            (client, &self.0.consent),
+            (client, unapproved),
             &held,
             &request,
             self.mcp_resource(),
@@ -241,6 +266,7 @@ impl TokenEndpoint {
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
+                &mut tx,
                 client,
                 Issued {
                     account: family.account_id,
@@ -264,11 +290,39 @@ impl TokenEndpoint {
     }
 }
 
+impl TokenEndpoint {
+    /// Whether the exchange asks for a `/mcp` token in `household` without the approval
+    /// the consent step records for one, for first-party clients too. Exchange only asks:
+    /// the approval is written by the authorize consent transaction, never here. Asked
+    /// before the grant's transaction, as the approvals are read on another connection.
+    async fn unapproved(
+        &self,
+        client: &Client,
+        account: AccountId,
+        resource: &str,
+        household: Option<HouseholdId>,
+        request: &Exchange<'_>,
+    ) -> bool {
+        if request.resource.unwrap_or(resource) != self.mcp_resource() {
+            return false;
+        }
+        match household {
+            Some(household) => {
+                self.0
+                    .consent
+                    .mcp_needs_consent(account, &ClientId::new(client.id.clone()), household)
+                    .await
+            }
+            None => true,
+        }
+    }
+}
+
 /// The household and scopes an exchange of `held` issues, and the
 /// account's standing there.
 async fn decide(
     tx: &mut InstanceTx,
-    (client, consent): (&Client, &ConsentExtensions),
+    (client, unapproved): (&Client, bool),
     held: &Held,
     request: &Exchange<'_>,
     mcp: &str,
@@ -289,21 +343,8 @@ async fn decide(
         None => held.scopes.clone(),
     };
     let household = request.household.or(held.household);
-    // A token for `/mcp` needs the approval the consent step recorded for the
-    // household, for first-party clients too. Exchange only asks: the approval
-    // is written by the authorize consent transaction, never here.
-    if request.resource.unwrap_or(&held.resource) == mcp {
-        let needed = match household {
-            Some(household) => {
-                consent
-                    .mcp_needs_consent(held.account, &ClientId::new(client.id.clone()), household)
-                    .await
-            }
-            None => true,
-        };
-        if needed {
-            return Err(invalid_grant("consent_required"));
-        }
+    if unapproved {
+        return Err(invalid_grant("consent_required"));
     }
     // The audience changes only through the consent step.
     if request.resource.is_some_and(|r| r != held.resource) {

@@ -388,3 +388,22 @@ async fn userinfo_requires_a_valid_token() {
     assert_eq!(info["sub"], s.account.to_string());
     assert_eq!(info["preferred_username"], "alice");
 }
+
+#[tokio::test]
+async fn code_grant_needs_one_database_connection() {
+    let mut s = setup().await;
+    let code = code_for(
+        &s.browser,
+        TOOL,
+        TOOL_REDIRECT,
+        "openid core:read offline_access",
+        s.household,
+        &[],
+    )
+    .await;
+    s.fx.narrow();
+    let router = s.fx.token_endpoint().await;
+    let answer = exchange(&router, TOOL, TOOL_REDIRECT, &code).await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert!(answer.body["id_token"].is_string(), "{:?}", answer.body);
+}

@@ -17,13 +17,32 @@ use stube_sdk::{BoxFuture, FieldError, HouseholdId, HouseholdTx, Principal, Prob
 use uuid::Uuid;
 
 #[derive(Debug, Default)]
-pub(crate) struct EnabledModules(RwLock<BTreeSet<String>>);
+pub(crate) struct EnabledModules(
+    RwLock<BTreeSet<String>>,
+    /// The pool every answer takes a connection of, as the server's does on a miss of
+    /// its cache.
+    RwLock<Option<stube_db::Db>>,
+);
 
 impl EnabledModules {
     pub(crate) fn with_ids(modules: &[&str]) -> Self {
-        Self(RwLock::new(
-            modules.iter().map(|module| (*module).to_owned()).collect(),
-        ))
+        Self(
+            RwLock::new(modules.iter().map(|module| (*module).to_owned()).collect()),
+            RwLock::default(),
+        )
+    }
+
+    pub(crate) fn read_from(&self, db: stube_db::Db) {
+        *self.1.write().unwrap() = Some(db);
+    }
+
+    async fn read(&self) -> Result<(), Problem> {
+        let db = self.1.read().unwrap().clone();
+        if let Some(db) = db {
+            let tx = db.instance_tx().await;
+            tx.map_err(|error| Problem::internal(&error))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn enable(&self, module: &str) {
@@ -39,7 +58,7 @@ impl EnabledModules {
             .get::<SearchSource>()
             .map(|(module, _)| module.to_owned())
             .collect();
-        Self(RwLock::new(modules))
+        Self(RwLock::new(modules), RwLock::default())
     }
 }
 
@@ -50,12 +69,12 @@ impl HouseholdModules for EnabledModules {
         module: &'a str,
     ) -> BoxFuture<'a, Result<bool, Problem>> {
         let enabled = self.0.read().unwrap().contains(module);
-        Box::pin(async move { Ok(enabled) })
+        Box::pin(async move { self.read().await.map(|()| enabled) })
     }
 
     fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
         let enabled = self.0.read().unwrap().clone();
-        Box::pin(async move { Ok(enabled) })
+        Box::pin(async move { self.read().await.map(|()| enabled) })
     }
 }
 
