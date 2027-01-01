@@ -311,21 +311,38 @@ void main() {
     expect(server.count('/api/photos/v1/albums/$albumUuid'), greaterThan(0));
   });
 
-  testWidgets('a_notice_that_is_gone_removes_its_row', (tester) async {
-    households.objects[homeId] = {};
-    notices
-      ..items = [notice(1)]
-      ..unread = 1;
-    await open(tester);
-    await openList(tester, 'Notifications, 1 unread');
-    notices
-      ..items = []
-      ..unread = 0;
-    await tester.tap(find.text('1 new photos'));
-    await waitFor(tester, find.text('This is no longer available'));
-    expect(find.text('1 new photos'), findsNothing);
-    expect(find.text('No notifications'), findsOneWidget);
-  });
+  for (final (language, bell, gone, empty) in [
+    (
+      StubeLanguage.english,
+      'Notifications, 1 unread',
+      'This is no longer available.',
+      'No notifications',
+    ),
+    (
+      StubeLanguage.german,
+      'Mitteilungen, 1 ungelesen',
+      'Das ist nicht mehr verfügbar.',
+      'Keine Mitteilungen',
+    ),
+  ]) {
+    testWidgets('a_notice_that_is_gone_removes_its_row_in_${language.name}', (
+      tester,
+    ) async {
+      households.objects[homeId] = {};
+      notices
+        ..items = [notice(1)]
+        ..unread = 1;
+      await open(tester, language: language);
+      await openList(tester, bell);
+      notices
+        ..items = []
+        ..unread = 0;
+      await tester.tap(find.text('1 new photos'));
+      await waitFor(tester, find.text(gone));
+      expect(find.text('1 new photos'), findsNothing);
+      expect(find.text(empty), findsOneWidget);
+    });
+  }
 
   testWidgets('a_notice_that_cannot_be_opened_stays', (tester) async {
     households.resolveStatus = 503;

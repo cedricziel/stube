@@ -165,8 +165,10 @@ platform :ios do
 
     directory = File.join(CLIENTS_DIR, "apps/tv")
     output = File.join(CLIENTS_DIR, "build/tv")
-    identifier = "dev.getstube.tv"
-    profile = "Stube TV App Store"
+    profiles = {
+      "dev.getstube.tv" => "Stube TV App Store",
+      "dev.getstube.tv.topshelf" => "Stube TV Top Shelf App Store",
+    }
     Dir.chdir(directory) do
       sh("xcodegen", "generate")
     end
@@ -174,15 +176,17 @@ platform :ios do
       setup_ci
       match(
         type: "appstore", readonly: true, platform: "tvos",
-        certificate_id: MATCH_CERTIFICATE_ID, app_identifier: identifier,
+        certificate_id: MATCH_CERTIFICATE_ID, app_identifier: profiles.keys,
         skip_provisioning_profiles: true,
       )
     end
-    get_provisioning_profile(
-      api_key_path: ENV.fetch("ASC_API_KEY_PATH"), platform: "tvos",
-      app_identifier: identifier, provisioning_name: profile, ignore_profiles_with_different_name: true,
-      readonly: true, output_path: output,
-    )
+    profiles.each do |identifier, profile|
+      get_provisioning_profile(
+        api_key_path: ENV.fetch("ASC_API_KEY_PATH"), platform: "tvos",
+        app_identifier: identifier, provisioning_name: profile, ignore_profiles_with_different_name: true,
+        readonly: true, output_path: output,
+      )
+    end
     build_app(
       project: File.join(directory, "StubeTV.xcodeproj"), scheme: "StubeTV",
       configuration: "Release", destination: "generic/platform=tvOS",
@@ -191,7 +195,7 @@ platform :ios do
       export_method: "app-store", skip_profile_detection: true,
       export_options: {
         signingStyle: "manual", teamID: TEAM_ID, manageAppVersionAndBuildNumber: false,
-        provisioningProfiles: { identifier => profile },
+        provisioningProfiles: profiles,
       },
     )
   end

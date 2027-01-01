@@ -167,7 +167,7 @@ tv-check:
 	work=$$(mktemp -d); \
 	trap 'rm -rf "$$work"' EXIT HUP INT TERM; \
 	mkdir -p "$$work/clients/apps/tv" "$$work/clients/swift/StubeAPI"; \
-	cp -R clients/apps/tv/project.yml clients/apps/tv/Sources "$$work/clients/apps/tv/"; \
+	cp -R clients/apps/tv/project.yml clients/apps/tv/Sources clients/apps/tv/TopShelf "$$work/clients/apps/tv/"; \
 	cp -R clients/swift/StubeAPI/Package.swift clients/swift/StubeAPI/Sources clients/swift/StubeAPI/Tests "$$work/clients/swift/StubeAPI/"; \
 	(cd "$$work/clients/apps/tv" && xcodegen generate); \
 	arch=$$(uname -m); \
