@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		ABC261800000000000000234 /* DirectListsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000204 /* DirectListsTests.swift */; };
+		ABC261800000000000000222 /* DirectLists.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000202 /* DirectLists.swift */; };
+		ABC261800000000000000212 /* DirectLists.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000202 /* DirectLists.swift */; };
 		ABC261800000000000000242 /* StubeAPI in Frameworks */ = {isa = PBXBuildFile; productRef = ABC261800000000000000252 /* StubeAPI */; };
 		ABC261800000000000000241 /* StubeAPI in Frameworks */ = {isa = PBXBuildFile; productRef = ABC261800000000000000251 /* StubeAPI */; };
 		ABC261800000000000000233 /* WatchSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000203 /* WatchSignInTests.swift */; };
@@ -126,6 +129,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		ABC261800000000000000204 /* DirectListsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectListsTests.swift; sourceTree = "<group>"; };
+		ABC261800000000000000202 /* DirectLists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectLists.swift; sourceTree = "<group>"; };
 		ABC261800000000000000203 /* WatchSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSignInTests.swift; sourceTree = "<group>"; };
 		ABC261800000000000000201 /* WatchSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSignIn.swift; sourceTree = "<group>"; };
 		D5E0000000000000000000C1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -210,6 +215,7 @@
 			isa = PBXGroup;
 			children = (
 				ABC261800000000000000024 /* ShoppingTests.swift */,
+				ABC261800000000000000204 /* DirectListsTests.swift */,
 				ABC261800000000000000203 /* WatchSignInTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				27A100062F00000100000001 /* PrivateLinkTests.swift */,
@@ -281,6 +287,7 @@
 			isa = PBXGroup;
 			children = (
 				ABC261800000000000000020 /* Shopping.swift */,
+				ABC261800000000000000202 /* DirectLists.swift */,
 				ABC261800000000000000201 /* WatchSignIn.swift */,
 				ABC261800000000000000120 /* FaceCount.swift */,
 				ABC261800000000000000123 /* Shared.entitlements */,
@@ -545,6 +552,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				ABC261800000000000000034 /* ShoppingTests.swift in Sources */,
+				ABC261800000000000000234 /* DirectListsTests.swift in Sources */,
 				ABC261800000000000000233 /* WatchSignInTests.swift in Sources */,
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				27A100052F00000100000001 /* PrivateLinkTests.swift in Sources */,
@@ -559,6 +567,7 @@
 				ABC261800000000000000033 /* WatchHandler.swift in Sources */,
 				F11E50000000000000000014 /* FilesPlaceHandler.swift in Sources */,
 				ABC261800000000000000030 /* Shopping.swift in Sources */,
+				ABC261800000000000000222 /* DirectLists.swift in Sources */,
 				ABC261800000000000000221 /* WatchSignIn.swift in Sources */,
 				ABC261800000000000000130 /* FaceCount.swift */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
@@ -575,6 +584,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				ABC261800000000000000041 /* Shopping.swift in Sources */,
+				ABC261800000000000000212 /* DirectLists.swift in Sources */,
 				ABC261800000000000000211 /* WatchSignIn.swift in Sources */,
 				ABC261800000000000000131 /* FaceCount.swift */,
 				ABC261800000000000000042 /* HubWatch.swift in Sources */,

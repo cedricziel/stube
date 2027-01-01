@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/watch_shopping.dart';
@@ -389,5 +390,39 @@ void main() {
     });
     expect(jsonDecode(writes.last.body), {'revision': 3, 'checked': false});
     expect(checked, false);
+  });
+
+  /// The Watch reads the same example directly (`DirectListsTests.swift`).
+  test('reads the shared example as the Watch does', () async {
+    final example = jsonDecode(
+      File('../../fixtures/watch/shared-list.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final answers = example['answers'] as Map<String, dynamic>;
+    final api = StubeClient(
+      baseUrl: Uri.https('example.test'),
+      httpClient: MockClient((request) async {
+        final query = [
+          for (final MapEntry(:key, :value)
+              in request.url.queryParameters.entries)
+            if (key != 'limit') '$key=$value',
+        ]..sort();
+        final asked = [request.url.path, if (query.isNotEmpty) query.join('&')];
+        final answer = request.url.path == '/api/v1/ui/manifest'
+            ? {
+                'household': {'id': 'home', 'name': 'Home'},
+              }
+            : answers[asked.join('?')] ?? fail('unexpected ${request.url}');
+        return http.Response(jsonEncode(answer), 200);
+      }),
+    );
+    final page = await WatchShopping(
+      api,
+      'home',
+      example['account'] as String,
+      now: () => DateTime.parse(example['today'] as String),
+    ).read({});
+    expect(page.remove('status'), 'ok');
+    page.remove('context');
+    expect(jsonDecode(jsonEncode(page)), example['page']);
   });
 }

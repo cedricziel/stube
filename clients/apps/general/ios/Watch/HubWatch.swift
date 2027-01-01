@@ -53,8 +53,19 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   private var waiting: (() -> Void)?
   private var lastInvalidation: String?
   private let session = WCSession.default
+  /// Ends the second in which the phone may come back.
+  private var missing: Task<Void, Never>?
+  private let keychain = WatchKeychain()
+  private let lists: DirectLists
+  /// The Watch has a sign-in of its own.
+  private var signedIn = false
 
   override init() {
+    let config = URLSessionConfiguration.ephemeral
+    config.urlCache = nil
+    config.timeoutIntervalForRequest = 10
+    lists = DirectLists(
+      signIn: WatchSignIn(store: keychain, session: URLSession(configuration: config)))
     super.init()
     publishCount()
     session.delegate = self
@@ -65,7 +76,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     stopWaiting()
     self.phase = phase
     switch phase {
-    case .active: refresh()
+    case .active:
+      readSignIn()
+      refresh()
+      followPhone()
     case .inactive: shopping.suspend()
     default:
       if shopping.interrupted { shopping.disconnect(at: .now) }
@@ -76,22 +90,28 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   func refresh(
     list: String? = nil, canRetry: Bool = true, toggling item: Shopping.Page.Item? = nil,
     adding: Bool = false,
-    completing chore: Shopping.Page.Chore? = nil
+    completing chore: Shopping.Page.Chore? = nil, serverGone: Bool = false
   ) {
     guard active else { return }
     stopWaiting()
     shopping.expire(at: .now)
     let tapped = adding || chore != nil || item != nil
+    let way = shopping.way(
+      to: list ?? path.last, tapped: tapped, signedIn: signedIn, serverGone: serverGone)
+    if way == .server {
+      askServer(list: list, canRetry: canRetry)
+      return
+    }
     // Nothing was sent yet, so the same tap can go out when the phone is back.
     let again = {
       let here = list == nil || self.path.last == list
       self.refresh(
         list: list, canRetry: false, toggling: here ? item : nil, adding: here && adding,
-        completing: here ? chore : nil)
+        completing: here ? chore : nil, serverGone: serverGone)
     }
     guard session.activationState == .activated else {
       if session.activationState == .notActivated && canRetry { session.activate() }
-      disconnected(canRetry: canRetry, holding: tapped, retrying: again)
+      disconnected(canRetry: canRetry, holding: tapped, serverGone: serverGone, retrying: again)
       return
     }
     guard session.isCompanionAppInstalled else {
@@ -99,7 +119,11 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       return
     }
     guard session.isReachable else {
-      disconnected(canRetry: canRetry, holding: tapped, retrying: again)
+      disconnected(canRetry: canRetry, holding: tapped, serverGone: serverGone, retrying: again)
+      return
+    }
+    if way == .meeting {
+      meetPhone(list: list, holding: tapped, serverGone: serverGone, then: again)
       return
     }
     var edit: Shopping.Request?
@@ -124,20 +148,125 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       DispatchQueue.main.async {
         guard self.shopping.isPending(request) else { return }
         // The change may have arrived, so only read.
-        self.disconnected(canRetry: canRetry) {
-          self.refresh(list: list, canRetry: false)
+        self.disconnected(canRetry: canRetry, serverGone: serverGone) {
+          self.refresh(list: list, canRetry: false, serverGone: serverGone)
         }
       }
     }
   }
 
+  private func askServer(list: String?, canRetry: Bool) {
+    let request = shopping.begin(list: list ?? path.last, direct: true)
+    Task { @MainActor in
+      let answer = await lists.read(request.list, at: .now)
+      if case .ended = answer {
+        // False if Hub turned it off in the meantime, which needs no notice.
+        let expected = signedIn
+        readSignIn()
+        if expected, !signedIn {
+          shopping.endAccess()
+          path = []
+        }
+        refresh()
+        return
+      }
+      guard shopping.isPending(request) else { return }
+      if case .reply(let fields) = answer {
+        shopping.receive(fields, for: request, at: .now)
+        followPhone()
+      } else {
+        refresh(list: list, canRetry: canRetry, serverGone: true)
+      }
+    }
+  }
+
+  /// Gets the phone's handle, which a request about a list needs.
+  private func meetPhone(
+    list: String?, holding: Bool, serverGone: Bool, then again: @escaping () -> Void
+  ) {
+    shopping.interrupt(holding: holding)
+    session.sendMessage([:]) { reply in
+      DispatchQueue.main.async {
+        guard self.shopping.interrupted else { return }
+        if self.shopping.meet(reply) {
+          again()
+        } else {
+          let request = self.shopping.begin(list: list)
+          self.shopping.receive(reply, for: request, at: .now)
+        }
+      }
+    } errorHandler: { _ in
+      DispatchQueue.main.async {
+        guard self.shopping.interrupted else { return }
+        self.disconnected(canRetry: false, serverGone: serverGone) {}
+      }
+    }
+  }
+
+  /// Without the phone for a second, a Watch with its own sign-in only reads shared lists.
+  private func followPhone() {
+    missing?.cancel()
+    missing = nil
+    guard signedIn, active else { return }
+    if session.activationState == .activated, session.isReachable {
+      shopping.findPhone()
+      return
+    }
+    guard !shopping.readOnly else { return }
+    missing = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(1))
+      // A waiting tap is given up by its own retry.
+      guard !Task.isCancelled, self.active, !self.session.isReachable, !self.shopping.needsPhone
+      else { return }
+      self.losePhone()
+    }
+  }
+
+  private func losePhone() {
+    shopping.losePhone()
+    if Shopping.onPhoneOnly(path.last) { path = [] }
+    if shopping.page == nil, !shopping.loading { refresh() }
+  }
+
+  private func readSignIn() {
+    do {
+      signedIn = try keychain.read() != nil
+    } catch {
+      // The Watch is locked. What was known stays.
+    }
+    reportSignIn()
+  }
+
+  /// The system keeps the last report for Hub, also while the Watch is out of reach.
+  private func reportSignIn() {
+    guard session.activationState == .activated else { return }
+    let stored = try? keychain.read()
+    try? session.updateApplicationContext([
+      "direct": stored.map { ["household": $0.household, "account": $0.account] } ?? [:]
+    ])
+  }
+
+  private func answer(_ message: [String: Any]) async -> String? {
+    guard let said = await lists.signIn.answer(message) else { return nil }
+    if said == "on" || said == "off" {
+      await MainActor.run {
+        readSignIn()
+        shopping = Shopping()
+        path = []
+        refresh()
+      }
+    }
+    return said
+  }
+
   /// The phone is often out of reach for a moment while the Watch wakes up or the wrist is down.
   private func disconnected(
-    canRetry: Bool = true, holding: Bool = false, retrying: @escaping () -> Void
+    canRetry: Bool = true, holding: Bool = false, serverGone: Bool = false,
+    retrying: @escaping () -> Void
   ) {
     stopWaiting()
     guard canRetry, phase != .background else {
-      shopping.disconnect(at: .now)
+      if signedIn && !serverGone { losePhone() } else { shopping.disconnect(at: .now) }
       return
     }
     shopping.interrupt(holding: holding)
@@ -174,12 +303,20 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     error: Error?
   ) {
     DispatchQueue.main.async {
+      self.reportSignIn()
+      self.followPhone()
       if activationState == .activated && !self.shopping.loading { self.refresh() }
     }
   }
 
   func sessionReachabilityDidChange(_ session: WCSession) {
     DispatchQueue.main.async {
+      self.followPhone()
+      if self.signedIn, !self.shopping.needsPhone, self.waiting == nil,
+        self.shopping.message == nil
+      {
+        return
+      }
       if !session.isReachable {
         // A tap may already be waiting for the phone.
         self.disconnected(
@@ -202,8 +339,18 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     self.session(session, didReceiveMessage: context)
   }
 
+  func session(
+    _ session: WCSession, didReceiveMessage message: [String: Any],
+    replyHandler: @escaping ([String: Any]) -> Void
+  ) {
+    Task { replyHandler(["status": await answer(message) ?? "refused"]) }
+  }
+
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
     DispatchQueue.main.async {
+      if message["directOff"] != nil, self.signedIn {
+        Task { _ = await self.answer(["directOff": ""]) }
+      }
       if message["clockChanged"] != nil {
         self.shopping.clockChanged()
         if self.path.last == Shopping.todayRoute { self.refresh() }
@@ -225,14 +372,21 @@ struct ShoppingView: View {
     NavigationStack(path: $phone.path) {
       List {
         status
+        if shopping.accessEnded {
+          Text("Access without iPhone ended. Turn on “Use the Watch without iPhone” again in Hub.")
+            .font(.footnote)
+        }
+        alone
         NavigationLink(value: Shopping.todayRoute) {
           Label("Today", systemImage: "calendar")
         }
+        .disabled(shopping.readOnly)
         if let page = shopping.directory, shopping.message == nil {
           Section {
             NavigationLink(value: Shopping.assigned) {
               Label("My due tasks", systemImage: "checklist")
             }
+            .disabled(shopping.readOnly)
             ForEach(page.lists) { list in
               NavigationLink(value: list.id) {
                 Label {
@@ -268,6 +422,7 @@ struct ShoppingView: View {
             TodayRows(phone: phone)
           } else {
             status
+            alone
           }
           if id != Shopping.todayRoute, let page = shopping.pageForList(id) {
             if let next = page.next {
@@ -329,6 +484,12 @@ struct ShoppingView: View {
     case Shopping.todayRoute: Text("Today")
     case Shopping.assigned: Text("My due tasks")
     default: shopping.page?.lists.first { $0.id == id }?.title ?? Text("List")
+    }
+  }
+
+  @ViewBuilder private var alone: some View {
+    if shopping.readOnly && shopping.message == nil {
+      Text("Changes, due tasks and Today need the iPhone nearby.").font(.footnote)
     }
   }
 
@@ -414,7 +575,7 @@ private struct TaskRows: View {
     .accessibilityLabel(Text(item.label))
     .accessibilityValue(item.checked ? "Checked" : "Unchecked")
     .accessibilityHint(retry ? "Retry change" : item.checked ? "Undo check" : "Check off")
-    .disabled(phone.shopping.writing || phone.shopping.message != nil ||
+    .disabled(phone.shopping.writing || phone.shopping.readOnly || phone.shopping.message != nil ||
       phone.shopping.draft != nil || phone.shopping.addition != nil ||
       phone.shopping.completion != nil || (phone.shopping.unconfirmed != nil && !retry))
   }
@@ -456,7 +617,7 @@ private struct AddItem: View {
           Text("Add unconfirmed").font(.headline)
           Text(addition.label).lineLimit(nil)
           Button("Retry add") { phone.refresh(list: list, adding: true) }
-            .disabled(shopping.message != nil)
+            .disabled(shopping.readOnly || shopping.message != nil)
         }
       } else if shopping.draft != nil {
         TextField("Item name", text: Binding(
@@ -469,12 +630,14 @@ private struct AddItem: View {
           if !shopping.validLabel { Text("Edit the name. Use up to 200 characters.") }
         }
         Button("Confirm add") { phone.refresh(list: list, adding: true) }
-          .disabled(!shopping.validLabel || shopping.writing || shopping.message != nil)
+          .disabled(
+            !shopping.validLabel || shopping.writing || shopping.readOnly || shopping.message != nil)
         Button("Cancel", role: .cancel) { phone.editDraft(nil) }
           .disabled(shopping.writing)
       } else {
         Button("Add item", systemImage: "plus") { phone.editDraft("") }
-          .disabled(shopping.writing || shopping.message != nil || shopping.unconfirmed != nil ||
+          .disabled(shopping.writing || shopping.readOnly || shopping.message != nil ||
+            shopping.unconfirmed != nil ||
             shopping.completion != nil)
       }
     }

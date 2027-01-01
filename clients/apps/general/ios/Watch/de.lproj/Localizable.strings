@@ -52,6 +52,8 @@
 
 /* When something is missing */
 "Offline" = "Offline";
+"Changes, due tasks and Today need the iPhone nearby." = "Für Änderungen, fällige Aufgaben und „Heute“ muss das iPhone in der Nähe sein.";
+"Access without iPhone ended. Turn on “Use the Watch without iPhone” again in Hub." = "Der Zugriff ohne iPhone ist beendet. Bitte „Watch ohne iPhone nutzen“ in Hub wieder einschalten.";
 "Sign in to Hub on iPhone." = "Bitte in Hub auf dem iPhone anmelden.";
 "Open Hub on your paired iPhone." = "Bitte Hub auf dem gekoppelten iPhone öffnen.";
 "Hub access changed. Refresh to reconnect." = "Der Zugriff auf Hub hat sich geändert. Zum Verbinden neu laden.";
