@@ -146,7 +146,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 13e. Name the table in the question
 
-- [ ] 13e.1 Fail `activation_question_names_the_table` before Tables resolves its collections by name for members who can view them. Until then the question names the list and label, and shows the table, row and fields only as IDs.
+- [x] 13e.1 Fail `activation_question_names_the_table` before Tables resolves its collections by name for members who can view them. Until then the question names the list and label, and shows the table, row and fields only as IDs.
 
 ## 14. Inspect and retry
 

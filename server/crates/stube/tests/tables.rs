@@ -10,6 +10,8 @@ mod inprocess;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[path = "tables/resolve.rs"]
+mod resolve;
 
 use parity::{CLIENT, Fixture, Reply};
 use serde_json::{Value, json};
