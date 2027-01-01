@@ -578,7 +578,7 @@ pub(super) fn routes() -> [RouteSpec; 4] {
         .operation_id(Some("deleteCalendarEvent"))
         .tag("calendar")
         .description(Some(
-            "Deletes the event with all its days, one of them, or one and all following ones",
+            "Deletes the event with all its days, one of them, or one and all following ones. A whole event stays for 30 days and can be restored; deleting one day or this and all following days is an edit and keeps nothing",
         ))
         .parameter(event_id())
         .parameter(one_day_parameter())
@@ -586,7 +586,7 @@ pub(super) fn routes() -> [RouteSpec; 4] {
         .parameter(if_match_parameter())
         .response(
             "204",
-            ApiResponse::new("Deleted. An ETag identifies the revision when other days are left"),
+            ApiResponse::new("Deleted. A whole event stays for 30 days and can be restored. An ETag identifies the revision when other days are left"),
         );
     let mut change_schemas = schemas();
     change_schemas.push(("CalendarEventChange", CalendarEventChange::schema()));
@@ -663,7 +663,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "delete_event",
             "Delete a calendar event",
-            "Delete an event with all its days, or one day when recurrence_id is given, or that day and all following ones with and_following, for everyone who can see it, also on their phones. This cannot be undone. The etag in the answer is the new revision when other days are left.",
+            "Delete an event with all its days, or one day when recurrence_id is given, or that day and all following ones with and_following, for everyone who can see it, also on their phones. The whole event stays for 30 days and calendar_restore_event brings it back. Deleting one day or this and all following days is an edit and cannot be undone. The etag in the answer is the new revision when other days are left.",
         ).title_in("de", "Termin löschen")
         .input_schema(json!({"type":"object","properties":{"id":id,"if_match":if_match,"recurrence_id":day,"and_following":following},"required":["id","if_match"],"additionalProperties":false}))
         .output_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean"},"etag":{"type":"string"}},"required":["deleted"]}))

@@ -21,6 +21,7 @@ import 'photos_choice_pills.dart';
 import 'photos_kept_notice.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
+import 'photos_map_page.dart';
 import 'photos_new_album_action.dart';
 import 'photos_new_albums.dart';
 import 'photos_open_page.dart';
@@ -29,6 +30,7 @@ import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
 import 'shared_links.dart';
 import 'texts/album_words.dart';
+import 'texts/map_words.dart';
 import 'texts/people_words.dart';
 import 'texts/viewer_words.dart';
 
@@ -206,7 +208,13 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   /// the account can let it look for them.
   bool _hasPeople = false;
   int _peopleRead = 0;
-  Route<void>? _peopleRoute;
+
+  /// Whether the row to the map shows: the server has one.
+  bool _hasMap = false;
+  int _mapRead = 0;
+
+  /// The open page of the people or the map.
+  Route<void>? _pageRoute;
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -414,7 +422,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _linksOpen = false;
       _peopleRead++;
       _hasPeople = false;
-      _leavePeople();
+      _mapRead++;
+      _hasMap = false;
+      _leavePage();
     }
   }
 
@@ -439,7 +449,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _keepButton.dispose();
     _name.dispose();
     _description.dispose();
-    _leavePeople();
+    _leavePage();
     if (_question case final question?) {
       // The tree is being torn down, so the route leaves after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -672,33 +682,82 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             found?.worker?.state != PhotosWorkerState.notConfigured);
   }
 
-  Future<void> _openPeople() async {
-    if (_peopleRoute != null) return;
+  /// Asks whether the server has the map. As for the people, nobody asked for it.
+  Future<void> _loadMap() async {
     final session = widget.session;
-    final route = _peopleRoute = MaterialPageRoute<void>(
-      builder: (_) => PeoplePage(
+    final read = ++_mapRead;
+    bool current() =>
+        mounted &&
+        read == _mapRead &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    try {
+      final offered = await PhotosMapClient(
         session: session,
         httpClient: widget.httpClient,
-        isCurrent: () =>
-            mounted &&
-            identical(session, widget.session) &&
-            widget.isSessionActive(session),
+        isCurrent: current,
+        onAuthenticationFailure: (_) async {},
+      ).isOffered();
+      if (current()) setState(() => _hasMap = offered);
+    } on Object {
+      // The row stays as it was.
+    }
+  }
+
+  Future<void> _openPeople() async {
+    final session = widget.session;
+    await _openPage(
+      (isCurrent) => PeoplePage(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: isCurrent,
         onAuthenticationFailure: widget.onAuthenticationFailure,
         onSignInAgain: widget.onSignInAgain,
         copies: widget.copies,
         now: widget.now,
       ),
     );
-    await Navigator.of(context).push(route);
-    if (identical(_peopleRoute, route)) _peopleRoute = null;
     // Recognition can have been switched there.
     if (mounted) unawaited(_loadPeople());
   }
 
-  void _leavePeople() {
-    final route = _peopleRoute;
+  Future<void> _openMap() {
+    final session = widget.session;
+    return _openPage(
+      (isCurrent) => PhotosMapPage(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        onSignInAgain: widget.onSignInAgain,
+        copies: widget.copies,
+        now: widget.now,
+      ),
+    );
+  }
+
+  /// Shows a page over the albums for as long as they belong to the same account.
+  Future<void> _openPage(
+    Widget Function(bool Function() isCurrent) page,
+  ) async {
+    if (_pageRoute != null) return;
+    final session = widget.session;
+    final route = _pageRoute = MaterialPageRoute<void>(
+      builder: (_) => page(
+        () =>
+            mounted &&
+            identical(session, widget.session) &&
+            widget.isSessionActive(session),
+      ),
+    );
+    await Navigator.of(context).push(route);
+    if (identical(_pageRoute, route)) _pageRoute = null;
+  }
+
+  void _leavePage() {
+    final route = _pageRoute;
     if (route == null) return;
-    _peopleRoute = null;
+    _pageRoute = null;
     // The tree is being built or torn down, so the route leaves after this frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (route.isActive) route.navigator?.removeRoute(route);
@@ -975,6 +1034,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       unawaited(_loadLeftBehind());
       unawaited(_loadLinks());
       unawaited(_loadPeople());
+      unawaited(_loadMap());
     }
   }
 
@@ -1921,6 +1981,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         left: tokens.space5,
         top: tokens.space3,
         right: tokens.space5,
+        // Large text leaves the list's line no room of its own above it.
+        bottom: tokens.space2,
       ),
       child: _withSharpCover(
         album,
@@ -1973,6 +2035,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Widget _grid(List<PhotosAlbumSummary> albums) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final seen = <String>{};
+    final tablet =
+        MediaQuery.sizeOf(context).width >= StubeScaffold.railBreakpoint;
     return LayoutBuilder(
       builder: (context, constraints) {
         // Two covers beside large text leave no room for an album's name.
@@ -1993,12 +2057,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             children: [
               for (var first = 0; first < albums.length; first += columns)
                 Padding(
-                  padding: EdgeInsets.only(bottom: tokens.space4),
+                  padding: EdgeInsets.only(
+                    bottom: tablet ? tokens.space5 : tokens.space4,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       for (var i = 0; i < columns; i++) ...[
-                        if (i > 0) SizedBox(width: tokens.space3),
+                        if (i > 0)
+                          SizedBox(
+                            width: tablet ? tokens.space4 : tokens.space3,
+                          ),
                         Expanded(
                           child: first + i < albums.length
                               ? _card(albums[first + i], seen)
@@ -2388,15 +2457,21 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             ),
           if (widget.addAssetIds == null) ...[
             const Divider(height: 1),
-            if (_hasPeople && !_shared) ...[
-              ListTile(
-                contentPadding: AlbumPage.inset(context),
-                title: Text(PeopleWords.of(context).title),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _openPeople,
-              ),
-              const Divider(height: 1),
-            ],
+            if (!_shared)
+              for (final (title, open) in [
+                if (_hasPeople) (PeopleWords.of(context).title, _openPeople),
+                if (_hasMap) (MapWords.of(context).title, _openMap),
+              ]) ...[
+                ListTile(
+                  contentPadding: AlbumPage.inset(context),
+                  title: Text(title),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: open,
+                ),
+                const Divider(height: 1),
+              ],
+            // Keeps its place without a card, so what is typed below keeps focus.
+            featured == null ? const SizedBox.shrink() : _featureCard(featured),
             _heading(error),
             if (_showFilter)
               Padding(
@@ -2491,7 +2566,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                   ),
                 ),
           if (widget.addAssetIds == null) ...[
-            if (featured != null) _featureCard(featured),
             _grid([
               for (final album in matches)
                 if (!identical(album, featured)) album,

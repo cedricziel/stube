@@ -49,6 +49,29 @@ final class PersonJoin {
   final String _key = newIdempotencyKey();
 }
 
+/// Who one face in a photo is. Send the same one again after a lost answer.
+final class FaceAnswer {
+  /// The face with the global id [face] is the person with the global id [person].
+  FaceAnswer.known(this.face, String this.person) : name = null;
+
+  /// The face is somebody who is not there yet, called [name].
+  FaceAnswer.somebodyNew(this.face, String this.name) : person = null;
+
+  /// The face is none of the people who are there.
+  FaceAnswer.nobody(this.face) : person = null, name = null;
+
+  /// The face.
+  final String face;
+
+  /// Who it is, when they are there already.
+  final String? person;
+
+  /// The name of somebody new.
+  final String? name;
+
+  final String _key = newIdempotencyKey();
+}
+
 /// The people that Stube recognised in photos the account sees.
 final class PhotosPeopleClient {
   /// Creates a client bound to one account session.
@@ -83,8 +106,28 @@ final class PhotosPeopleClient {
 
   /// One page of them, those in the most photos first; nobody while the household doesn't
   /// recognise faces. A guest gets a [StubeProblem] with status 403.
-  Future<PhotosPersonPage> list({String? cursor, int? limit}) =>
-      PhotosApi(_client).listPersons(cursor: cursor, limit: limit);
+  ///
+  /// With [name], only those whose name begins with it; [hidden] adds the hidden ones.
+  Future<PhotosPersonPage> list({
+    String? cursor,
+    int? limit,
+    String? name,
+    bool? hidden,
+  }) => PhotosApi(
+    _client,
+  ).listPersons(cursor: cursor, limit: limit, q: name, includeHidden: hidden);
+
+  /// The faces in the photo with the global id [asset], from left to right.
+  Future<PhotosAssetFaces> facesIn(String asset) =>
+      PhotosApi(_client).listAssetFaces(id: _localId(asset, 'asset'));
+
+  /// Sends [answer], which changes this one face. Status 404 means that the face or the person
+  /// is gone.
+  Future<void> assign(FaceAnswer answer) =>
+      PhotosApi(_client.forMutation(answer._key)).assignFace(
+        id: _localId(answer.face, 'face'),
+        body: PhotosAssignFace(person: answer.person, name: answer.name),
+      );
 
   /// How face recognition is. Only somebody who manages the household gets [PhotosFaces.data];
   /// an older server says nothing about faces.
@@ -138,13 +181,14 @@ final class PhotosPeopleClient {
       error.status == 429 ||
       (error.status == 409 && error.type == 'urn:stube:problem:conflict');
 
-  static String _localId(String id) {
-    final local = _personId.firstMatch(id)?.group(1);
-    if (local == null) throw FormatException('Not a Photos person id', id);
+  static String _localId(String id, [String type = 'person']) {
+    final prefix = 'stube:photos:$type:';
+    final local = id.startsWith(prefix) ? id.substring(prefix.length) : id;
+    if (!_uuid.hasMatch(local)) {
+      throw FormatException('Not a Photos $type id', id);
+    }
     return local;
   }
 
-  static final _personId = RegExp(
-    r'^(?:stube:photos:person:)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$',
-  );
+  static final _uuid = RegExp(r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
 }

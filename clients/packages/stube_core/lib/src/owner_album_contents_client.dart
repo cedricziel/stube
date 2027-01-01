@@ -747,18 +747,20 @@ class OwnerAlbumContentsClient {
 
   /// Reads the server's current online timeline bucket index.
   ///
-  /// With [person], only the photos that show that person.
+  /// With [person], only the photos that show that person. With [area], as
+  /// [PhotosMapCluster.area] gives it, only those taken there.
   Future<PhotosTimelineBucketList> listTimelineBuckets({
     String? view,
     String? kind,
     String? person,
+    String? area,
     bool Function()? isFresh,
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
     try {
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
-      ).listTimelineBuckets(view: view, kind: kind, person: person);
+      ).listTimelineBuckets(view: view, kind: kind, person: person, bbox: area);
       _checkCurrent(isFresh: isFresh);
       return result;
     } on Object {
@@ -774,14 +776,21 @@ class OwnerAlbumContentsClient {
     String? view,
     String? kind,
     String? person,
+    String? area,
     bool Function()? isFresh,
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
     try {
       final transport = _EtagTransport(_guardedTransport(isFresh));
-      final result = await PhotosApi(
-        _client(isFresh: isFresh, transport: transport),
-      ).getTimelineBucket(key: key, view: view, kind: kind, person: person);
+      final result =
+          await PhotosApi(_client(isFresh: isFresh, transport: transport))
+              .getTimelineBucket(
+                key: key,
+                view: view,
+                kind: kind,
+                person: person,
+                bbox: area,
+              );
       _checkCurrent(isFresh: isFresh);
       tagPhotosTimelineBucket(result, transport.etag);
       return result;

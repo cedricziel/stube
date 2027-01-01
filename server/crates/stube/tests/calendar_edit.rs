@@ -676,6 +676,10 @@ async fn writer_cannot_tell_a_missing_event_from_a_stale_revision() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table covers every tool and day with its wording"
+)]
 async fn approval_names_the_event_and_its_days() {
     let f = enabled().await;
     let who = callers(&f);
@@ -741,18 +745,27 @@ async fn approval_names_the_event_and_its_days() {
         ("calendar_delete_event", "Delete a calendar event"),
         ("calendar_update_event", "Change a calendar event"),
     ] {
+        let restorable = tool == "calendar_delete_event";
         for (id, args, name) in &names {
+            let name = if restorable && args["recurrence_id"].is_null() {
+                let (before, after) = name.rsplit_once(": ").unwrap();
+                format!("{before}, restorable for 30 days: {after}")
+            } else {
+                name.clone()
+            };
             assert_eq!(
                 asked(&who.1, tool, id, args.clone()),
                 format!("{title}: \"{name}\" (stube:calendar:event:{id})")
             );
         }
         // Who may not read learns only what they sent, and so does who names no event.
+        let whole = if restorable {
+            "The whole event, restorable for 30 days"
+        } else {
+            "The whole event"
+        };
         for (token, id) in [(&writer, &id), (&writer, &nobody), (&who.1, &nobody)] {
-            for (args, name) in [
-                (json!({}), "The whole event"),
-                (day.clone(), "Only one day"),
-            ] {
+            for (args, name) in [(json!({}), whole), (day.clone(), "Only one day")] {
                 assert_eq!(
                     asked(token, tool, id, args),
                     format!("{title}: \"{name}\" (stube:calendar:event:{id})")

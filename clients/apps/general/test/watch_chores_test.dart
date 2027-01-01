@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/watch_shopping.dart';
@@ -179,5 +180,65 @@ void main() {
       });
     }
     expect(writes, hasLength(3));
+  });
+
+  /// The Watch does the same directly (`DirectChoresTests.swift`).
+  test('reads and completes the shared examples as the Watch does', () async {
+    final example = jsonDecode(
+      File('../../fixtures/watch/due-chores.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final answers = example['answers'] as Map<String, dynamic>;
+    var completed = false;
+    final api = StubeClient(
+      baseUrl: Uri.https('example.test'),
+      httpClient: MockClient((request) async {
+        if (request.method == 'POST') {
+          completed = true;
+          return http.Response(
+            jsonEncode(row('done', '2027-01-10', 'me')),
+            200,
+          );
+        }
+        final query = [
+          for (final MapEntry(:key, :value)
+              in request.url.queryParameters.entries)
+            if (key != 'limit') '$key=$value',
+        ]..sort();
+        final asked = [request.url.path, if (query.isNotEmpty) query.join('&')];
+        final answer = switch (request.url.path) {
+          '/api/v1/ui/manifest' => {
+            'household': {'id': 'home', 'name': 'Home'},
+          },
+          _ => answers[asked.join('?')] ?? fail('unexpected ${request.url}'),
+        };
+        return http.Response(jsonEncode(answer), 200);
+      }),
+    );
+    final watch = WatchShopping(
+      api,
+      'home',
+      'me',
+      now: () => DateTime.parse(example['today'] as String),
+    );
+    final context = (await watch.read({}))['context'];
+    final page = await watch.read({'context': context, 'list': 'assigned'});
+    for (final key in ['status', 'context', 'member']) {
+      page.remove(key);
+    }
+    expect(jsonDecode(jsonEncode(page)), example['page']);
+
+    for (final completion in example['completions'] as List<dynamic>) {
+      completed = false;
+      final command = {...completion as Map<String, dynamic>};
+      final status = command.remove('status');
+      final reply = await watch.read({
+        'context': context,
+        'key': 'k',
+        ...command,
+      });
+      expect(reply['status'], status, reason: '$command');
+      expect(reply['next'], status == 'ok' ? '2027-01-10' : null);
+      expect(completed, status == 'ok', reason: '$command');
+    }
   });
 }

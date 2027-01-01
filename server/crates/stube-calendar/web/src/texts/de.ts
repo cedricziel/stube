@@ -313,7 +313,7 @@ export const de: Texts = {
     titleOn: (name, day) => `„${name}“ am ${day} löschen?`,
     titleFrom: (name, day) => `„${name}“ ab ${day} löschen?`,
     all: (repeats, from) =>
-      `Der Termin wird ${repeats ? "mit allen seinen Tagen " : ""}${where[from]} gelöscht.`,
+      `Der Termin wird ${repeats ? "mit allen seinen Tagen " : ""}${where[from]} gelöscht. Der Termin lässt sich 30 Tage lang zurückholen.`,
     one: (from) =>
       `Die anderen Tage bleiben. Dieser Tag wird ${where[from]} gelöscht.`,
     following: (from) =>

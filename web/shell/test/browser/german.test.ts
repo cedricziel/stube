@@ -8,6 +8,7 @@ import { inLanguage } from "../../src/boot/names.ts";
 import type { Manifest } from "../../src/boot/types.ts";
 import { loadTexts } from "../../src/texts/index.ts";
 import "@stube/tokens/tokens.css";
+import lateFont from "../../../packages/tokens/fonts/atkinson-hyperlegible-next-latin.woff2?url";
 import { filesFixture, manifestFixture, shellFixture } from "../fixtures.ts";
 
 const files = filesFixture();
@@ -30,6 +31,7 @@ beforeEach(() => page.viewport(1280, 800));
 afterEach(async () => {
   if (view) await unmount(view);
   view = undefined;
+  document.documentElement.style.removeProperty("--text-scale");
   await loadTexts("en");
   document.body.replaceChildren();
 });
@@ -166,9 +168,21 @@ describe("the desktop in German", () => {
       new Set(controls().map((b) => b.getBoundingClientRect().top)).size;
     expect(rows()).toBe(1);
 
-    // On the narrowest one the bar may take a second row; nothing is cut off.
-    for (const width of [360, 320]) {
+    // Where the names do not fit, only what is in front keeps its name; nothing is cut off.
+    const named = () =>
+      controls()
+        .filter((b) => words(b)?.checkVisibility({ visibilityProperty: true }))
+        .map((b) => words(b)?.textContent);
+    for (const [width, scale] of [
+      [360, 1],
+      [320, 1],
+      [390, 2],
+      [320, 2],
+    ] as const) {
       await page.viewport(width, 640);
+      document.documentElement.style.setProperty("--text-scale", String(scale));
+      await expect.poll(rows).toBe(1);
+      if (scale === 2) await expect.poll(named).toEqual(["Apps"]);
       const boxes = controls().map((b) => b.getBoundingClientRect());
       for (const [i, box] of boxes.entries()) {
         expect(box.left).toBeGreaterThanOrEqual(0);
@@ -184,6 +198,9 @@ describe("the desktop in German", () => {
           ).toBe(true);
       }
     }
+    document.documentElement.style.removeProperty("--text-scale");
+    await page.viewport(390, 640);
+    await expect.poll(() => named().length).toBe(captions.length + 1);
     for (const control of controls()) {
       const shown = words(control);
       // The name a screen reader says holds the words on screen.
@@ -197,6 +214,64 @@ describe("the desktop in German", () => {
         shown?.getBoundingClientRect().top ?? 0,
       );
     }
+  });
+
+  it("keeps_the_phone_bar_inside_the_window_with_letters_of_any_width", async () => {
+    await page.viewport(390, 640);
+    const shell = await show("de");
+    const [module] = manifest.modules;
+    if (module) shell.windows.open(module);
+    flushSync();
+    const bar = document.querySelector<HTMLElement>(".bottom-bar");
+    const edges = () => {
+      const boxes = [
+        ...document.querySelectorAll(".bottom-bar button[aria-label]"),
+      ].map((b) => b.getBoundingClientRect());
+      return [
+        Math.min(...boxes.map((box) => box.left)),
+        Math.max(...boxes.map((box) => box.right)),
+      ];
+    };
+    const named = new Set<number>();
+    // The fallback font differs between computers; the names fit first, then no more.
+    for (let step = 0; step < 24; step += 1) {
+      await page.viewport(390, 640);
+      bar?.style.setProperty("--type-meta-tracking", `${String(step / 4)}px`);
+      await page.viewport(320, 640);
+      await expect.poll(() => edges()[0]).toBeGreaterThanOrEqual(0);
+      await expect.poll(() => edges()[1]).toBeLessThanOrEqual(320);
+      named.add(
+        [...document.querySelectorAll(".bottom-bar .caption")].filter((name) =>
+          name.checkVisibility({ visibilityProperty: true }),
+        ).length,
+      );
+    }
+    expect([...named]).toEqual([5, 1]);
+  });
+
+  it("measures_the_phone_bar_again_when_its_font_arrives", async () => {
+    await page.viewport(390, 640);
+    const shell = await show("de");
+    const [module] = manifest.modules;
+    if (module) shell.windows.open(module);
+    flushSync();
+    const bar = document.querySelector<HTMLElement>(".bottom-bar");
+    const named = () =>
+      [...document.querySelectorAll(".bottom-bar .caption")].filter((name) =>
+        name.checkVisibility({ visibilityProperty: true }),
+      ).length;
+    await expect.poll(named).toBe(5);
+
+    // The lines stay as high as they are, so the size of the bar tells nothing.
+    const late = new FontFace("Late", `url(${lateFont})`, {
+      sizeAdjust: "220%",
+    } as FontFaceDescriptors);
+    document.fonts.add(late);
+    bar?.style.setProperty("--type-meta", `450 13px/1.3846 Late, sans-serif`);
+    await late.load();
+
+    await expect.poll(named).toBe(1);
+    document.fonts.delete(late);
   });
 
   it("marks_what_is_in_front_on_the_phone_bar", async () => {

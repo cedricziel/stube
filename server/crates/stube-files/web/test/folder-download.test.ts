@@ -1,4 +1,4 @@
-import { fireEvent, within, waitFor } from "@testing-library/dom";
+import { fireEvent, screen, within, waitFor } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
@@ -13,12 +13,14 @@ import {
 } from "./fixtures.ts";
 
 const TRIP = node(folderId(42), "Trip");
+const EXPORT = "../src/FolderExport.svelte";
 const MOUNTED = { ...TRIP, origin: "external" as const };
 const archive = `GET /api/files/v1/folders/${pathId(TRIP.id)}/archive`;
 const cleanup: (() => unknown)[] = [];
 
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
+  vi.doUnmock(EXPORT);
   document.body.replaceChildren();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -67,6 +69,55 @@ it("browsers_with_a_folder_picker_offer_the_export_first_and_the_zip_below", asy
   expect(
     exported.compareDocumentPosition(zip) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+});
+
+it("keeps_the_focus_while_the_export_loads", async () => {
+  vi.stubGlobal("showDirectoryPicker", vi.fn());
+  let loaded: () => void = () => undefined;
+  const loading = new Promise<void>((resolve) => {
+    loaded = resolve;
+  });
+  vi.doMock(EXPORT, async () => {
+    await loading;
+    return vi.importActual(EXPORT);
+  });
+  const { ui } = await detailsFor(new Response("PK"));
+  const exported = ui.getByRole("button", { name: "Export folder…" });
+  exported.focus();
+  fireEvent.click(exported);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(exported);
+  loaded();
+  expect(
+    within(await screen.findByRole("dialog")).getByText(/Trip/),
+  ).toBeTruthy();
+});
+
+it("says_when_the_export_cannot_load_and_opens_it_the_next_time", async () => {
+  vi.stubGlobal("showDirectoryPicker", vi.fn());
+  vi.spyOn(console, "error").mockReturnValue(undefined);
+  vi.doMock(EXPORT, () => {
+    throw new Error("offline");
+  });
+  const { ui, ctx } = await detailsFor(new Response("PK"));
+  const exported = ui.getByRole("button", { name: "Export folder…" });
+  exported.focus();
+  fireEvent.click(exported);
+  await waitFor(() => {
+    expect(ctx.calls.toast).toEqual([
+      {
+        message:
+          "The folder export could not be opened. Check the connection and try again.",
+        opts: { kind: "error" },
+      },
+    ]);
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(exported);
+  vi.doUnmock(EXPORT);
+  fireEvent.click(exported);
+  expect(await screen.findByRole("dialog")).toBeTruthy();
 });
 
 async function download(response: Response) {

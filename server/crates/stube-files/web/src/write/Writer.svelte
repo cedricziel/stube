@@ -847,6 +847,10 @@
   .writer :global(.cm-editor .cm-placeholder) {
     color: var(--ink-muted);
   }
+  /* A long word in large letters breaks where a reader expects it. */
+  .writer :global(.cm-line:is(.title, .h2, .h3, .h4, .h5, .h6)) {
+    hyphens: auto;
+  }
   .writer :global(.cm-line.title) {
     font: var(--type-display);
     letter-spacing: var(--type-display-tracking);

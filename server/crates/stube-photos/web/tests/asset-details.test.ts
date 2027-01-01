@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { detailRows, type AssetDetails } from "../src/asset.ts";
+import type { AssetDetails } from "../src/asset.ts";
+import { detailRows } from "../src/asset-rows.ts";
 
 const details = (place: AssetDetails["place"]): AssetDetails =>
   ({

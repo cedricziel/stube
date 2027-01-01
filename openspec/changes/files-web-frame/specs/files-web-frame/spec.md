@@ -28,6 +28,20 @@ A list row SHALL be 48 px with a 32 px tile: a folder on the accent colour, else
 - **WHEN** a person wants an item's kind
 - **THEN** Details says it, and there is no Kind column
 
+### Requirement: The grid shows large pictures
+
+The grid SHALL show at least two items in a row, each with an area four wide to three high that fills its column, and up to two lines of its name below. The area SHALL show the preview, with the type's icon at its corner, or else a large icon: a folder on the accent colour, another file on the quiet one. It SHALL keep its size while a preview loads or fails. On a selected item it SHALL stand out from the selection.
+
+#### Scenario: A phone
+
+- **WHEN** a person or a guest opens a folder as a grid in a window 320 px wide
+- **THEN** two items share a row and each area is more than 120 px wide
+
+#### Scenario: Large text
+
+- **WHEN** the text is twice as large
+- **THEN** names and notes stay inside their own item
+
 ### Requirement: The footer
 
 Under a folder the window SHALL say how many items it shows and, when some are selected, how many. While files upload it SHALL also say how many, with a bar and a percentage; pausing, cancelling and retrying SHALL stay reachable there.
@@ -50,6 +64,29 @@ The toolbar SHALL be laid out by the room its own pane has, not the window's. Ev
 
 - **WHEN** a person opens Details in a 600 px window
 - **THEN** the sidebar gives way, its places are in "More" and the folder's name can be read
+
+### Requirement: A larger font in the browser
+
+Every width in this specification SHALL be read for a browser font of 16 px. With a larger font the window SHALL change its layout at widths larger by the same factor, so that a file's name keeps room for about twelve letters: the date and size move under the name and the sidebar gives way first. Details SHALL NOT cover the list; where both do not fit, Details SHALL be a page of their own. With a font of 16 px or less nothing SHALL change.
+
+#### Scenario: Twice the font size
+
+- **WHEN** a person with a browser font of 32 px opens Files in a 768 px window
+- **THEN** the date and size are under the names, the folder's name can be read and nothing scrolls sideways
+
+#### Scenario: Details with a larger font
+
+- **WHEN** a person with a browser font of 24 px opens Details in a 768 px window
+- **THEN** Details fill the window instead of covering the names
+
+### Requirement: Details as a page of their own
+
+Where Details fill the window, opening them SHALL move focus into them. Closing them SHALL return to the folder at the same scroll position, with focus on the list or the button they were opened from.
+
+#### Scenario: Back to the same file
+
+- **WHEN** a person scrolls a long folder in a narrow window, opens a file's details from its menu and closes them
+- **THEN** the same files are in view and focus is on the list, at that file
 
 ### Requirement: The phone layout
 

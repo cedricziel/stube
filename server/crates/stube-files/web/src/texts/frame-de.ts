@@ -59,6 +59,7 @@ export const frame: FrameTexts = {
     preview: "Die Ordnervorschau",
     bills: "„Private Rechnungen“",
     requests: "„Dateianfragen“",
+    export: "Der Ordnerexport",
     unopened: (page) =>
       `${page} konnte nicht geöffnet werden. Prüfe die Verbindung und versuche es noch einmal.`,
   },

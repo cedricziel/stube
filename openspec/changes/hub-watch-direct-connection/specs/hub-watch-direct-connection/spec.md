@@ -27,8 +27,9 @@ A Watch with its own sign-in SHALL ask the server directly and SHALL ask the pai
 
 #### Scenario: Only the server is reachable
 
-- **WHEN** the Watch reaches the server but not the iPhone, and what the member wants still needs the iPhone
-- **THEN** shared lists with their weekly tasks stay readable, and the Watch turns off what needs the iPhone and says so.
+- **WHEN** the Watch reaches the server but not the iPhone
+- **THEN** shared lists, weekly tasks, **My due tasks** and Today all work.
+- **AND** only a change that the iPhone may already have sent waits for the iPhone, and the Watch says so.
 
 #### Scenario: Sign-in ended
 
@@ -44,6 +45,18 @@ Shared lists, items, chores and Today SHALL follow the same rules whether they c
 - **WHEN** the same member reads the same data directly and through the iPhone
 - **THEN** both show the same lists, items, chores and event, and match REST, MCP, the web and Hub within the Watch's filters.
 - **AND** after access is taken away neither path shows protected data.
+
+#### Scenario: Today on the Watch's own clock
+
+- **WHEN** a member opens Today with the iPhone switched off
+- **THEN** it shows the day in the Watch's own time zone, without events of calendars that the member hides.
+- **AND** at midnight, or when the time zone of the Watch changes, the old day disappears and the new one is read.
+
+#### Scenario: Only one part of Today
+
+- **WHEN** the calendar or the tasks answer 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`, or cannot be read while the other part can
+- **THEN** that part is shown as unavailable, never as empty, and the other one stays.
+- **AND** if neither part reaches the server, the Watch asks the iPhone.
 
 #### Scenario: Private list
 
@@ -97,8 +110,14 @@ Adding, ticking off, undoing and completing a chore SHALL work directly, with th
 
 #### Scenario: First request still running
 
-- **WHEN** a retry of a new item answers 409 `urn:stube:problem:conflict`, or adding, ticking off or undoing answers 5xx
+- **WHEN** a retry of a new item or of a completion answers 409 `urn:stube:problem:conflict`, or any change answers 5xx
 - **THEN** the result stays unconfirmed, and the next retry uses the same path and `Idempotency-Key`.
+
+#### Scenario: Finish a chore once
+
+- **WHEN** a member completes an overdue weekly chore, the reply is lost, and the member tries again
+- **THEN** the retry sends the due date that was shown first with the same `Idempotency-Key`, and the chore moves on by one week, not two.
+- **AND** the retry waits until the Watch has read the chores again. If the date has moved on by then, completing the new date is a new decision.
 
 #### Scenario: Nothing was sent
 
@@ -107,7 +126,7 @@ Adding, ticking off, undoing and completing a chore SHALL work directly, with th
 
 #### Scenario: Changed by somebody else
 
-- **WHEN** the server answers ticking off, undoing or completing with 409 `urn:stube:problem:conflict`
+- **WHEN** the server answers ticking off, undoing or the first try to complete a chore with 409 `urn:stube:problem:conflict`
 - **THEN** the Watch refreshes the list and waits for a new decision.
 
 #### Scenario: Change denied

@@ -663,6 +663,6 @@ The map waited for `stube data fetch`, a download command that was never built, 
 - **One spot stays one cluster.** The rule that every photo is a cluster of its own from zoom 17 is gone: photos of one house would lie on top of each other, out of reach. A cluster that cannot be split opens its photos.
 - **The photos of a cluster** are the timeline with `bbox`, as a person's photos are the timeline with `person`: the same grid, selection and viewer. `GET /assets?bbox=` is not needed for it. Like there, the archive is included and hidden photos are not.
 - **Less to ask with.** `from`, `to` and `view` had no user on the map and are left out.
-- **In the apps.** mobile-apps left the map out because it would have needed a tile source. That reason is gone (group 25).
+- **In the apps.** mobile-apps left the map out because it would have needed a tile source. That reason is gone (group 25). Both apps open it from the row Map above the albums, beside People: My albums are the one place they share, and a guest has none, so nobody is offered a map that is not theirs. The row asks the server for a tiny box first and stays away on 403 or 404.
 
 Nothing is stored and no schema changes. Rollback: an older server does not have the routes, and clients do not offer the map without them.

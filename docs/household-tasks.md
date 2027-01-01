@@ -182,19 +182,19 @@ Add **Hub Tasks** to a circular complication slot on your watch face. Open a sha
 
 If Hub is missing on the Watch, open the Watch app on the paired iPhone and install Hub under **My Watch → Available Apps**. Open Hub on the iPhone again after signing in or switching households.
 
-Choose **Lists → Today** to see the next timed event starting today on a calendar you show, plus weekly chores assigned to you that are due or overdue in shared lists. Today uses the iPhone’s local time. Tap a chore to open its shared list. Go back to Today to see what’s still due.
+Choose **Lists → Today** to see the next timed event starting today on a calendar you show, plus weekly chores assigned to you that are due or overdue in shared lists. Today uses the iPhone’s local time, or the Watch’s own if you use the [Watch without iPhone](#use-the-watch-without-iphone). Tap a chore to open its shared list. Go back to Today to see what’s still due.
 
-If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
+If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Check that Hub can reach your server, bring the iPhone nearby unless you use the Watch without it, and tap the circular arrow to refresh.
 
 ### Use the Watch without iPhone
 
-You can go shopping with only the Watch, while your iPhone is at home or switched off: read shared lists, add items, check them off and undo that. The Watch needs cellular or Wi-Fi, and your server needs a public address that starts with https.
+Everything in Hub on the Watch then works while your iPhone is at home or switched off: you can go shopping with a shared list, complete a weekly task and check **Today**. The Watch needs cellular or Wi-Fi, and your server needs a public address that starts with https.
 
 1. Open Hub on the Watch and keep it near your iPhone.
 2. In Hub on the iPhone, open **Settings → Use the Watch without iPhone**.
 3. Tap **Turn on** and wait until Hub says that your Watch is connected.
 
-The Watch then asks your server first, and your iPhone only when it cannot reach the server. Without the iPhone, you can also read the weekly tasks in shared lists. To complete a weekly task, or to open **My due tasks** or **Today**, keep the iPhone nearby.
+The Watch then asks your server first, and your iPhone only when it cannot reach the server. Keep the iPhone nearby only if the Watch says that the last change went through it. The Watch then checks there whether the change arrived.
 
 #### Read a list without a connection
 
@@ -228,7 +228,7 @@ If you see **Add unconfirmed**, reconnect and refresh. Tap **Retry add** to repe
 
 Tap the circular arrow to refresh. Tap a one-time item to check it off. Once your server confirms the change, the item moves to **Done**. Tap it there to undo. Other members see it when they refresh. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. When offline, the open list can show one-time items for up to five minutes after the last refresh, or for [four hours](#read-a-list-without-a-connection) if you use the Watch without iPhone. Weekly tasks require a connection.
 
-On **Lists**, open **My due tasks** to see your weekly chores across shared lists, oldest first. Hub uses the date on your iPhone. Tap the circle beside a chore here or in its shared list to complete the displayed date. Hub shows the next due date. If you're more than a week behind, the chore can still be due.
+On **Lists**, open **My due tasks** to see your weekly chores across shared lists, oldest first. Hub uses the date on your iPhone, or on your Watch if you use the Watch without iPhone. Tap the circle beside a chore here or in its shared list to complete the displayed date. Hub shows the next due date. If you're more than a week behind, the chore can still be due.
 
 If the date changed elsewhere, review the refreshed date before tapping again. If completion is unconfirmed, reconnect and refresh. Use the retry arrow only for the same date. A new date is a separate occurrence.
 

@@ -72,6 +72,18 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     publishCount()
     session.delegate = self
     session.activate()
+    for change in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
+      NotificationCenter.default.addObserver(forName: change, object: nil, queue: .main) {
+        [weak self] _ in
+        // Otherwise the phone says so.
+        if let self, self.signedIn { self.clockChanged() }
+      }
+    }
+  }
+
+  private func clockChanged() {
+    shopping.clockChanged()
+    if path.last == Shopping.todayRoute { refresh() }
   }
 
   func transition(to phase: ScenePhase) {
@@ -99,8 +111,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     shopping.expire(at: .now)
     let tapped = adding || chore != nil || item != nil
     let way = shopping.way(
-      to: list ?? path.last, tapped: tapped, completing: chore != nil, signedIn: signedIn,
-      serverGone: serverGone)
+      to: list ?? path.last, tapped: tapped, signedIn: signedIn, serverGone: serverGone)
     // Nothing was sent yet, so the same tap can still go out.
     let repeated = { (canRetry: Bool, serverGone: Bool) in
       let here = list == nil || self.path.last == list
@@ -114,7 +125,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
         if adding {
           edit = self.shopping.confirmAdd(list: list, way)
         } else if let chore {
-          edit = self.shopping.complete(chore, list: list)
+          edit = self.shopping.complete(chore, list: list, way)
         } else if let item {
           edit = self.shopping.toggle(item, list: list, way)
         }
@@ -164,7 +175,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   private func askServer(_ request: Shopping.Request, orPhone: @escaping () -> Void) {
     Task { @MainActor in
-      let answer = await lists.answer(request, at: .now)
+      let asked = Date.now
+      let answer = await lists.answer(request, at: asked)
       if case .ended = answer {
         // False if Hub turned it off in the meantime, which needs no notice.
         let expected = signedIn
@@ -178,9 +190,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       }
       let expected = shopping.isPending(request)
       if case .reply(let fields) = answer {
-        let reread = shopping.receive(fields, for: request, at: .now)
+        let reread = shopping.receive(fields, for: request, at: asked)
         if expected { followPhone() }
-        if reread { refresh() }
+        // Midnight may have passed since it asked for Today.
+        if reread || expected && shopping.deadline.map({ $0 <= .now }) == true { refresh() }
       } else if expected {
         shopping.unsent(request)
         orPhone()
@@ -211,7 +224,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  /// Without the phone for a second, a Watch with its own sign-in turns off what needs it.
+  /// Without the phone for a second, a Watch with its own sign-in goes on with the server alone.
   private func followPhone() {
     missing?.cancel()
     missing = nil
@@ -232,7 +245,6 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   private func losePhone() {
     shopping.losePhone()
-    if Shopping.onPhoneOnly(path.last) { path = [] }
     if shopping.page == nil, !shopping.loading { refresh() }
   }
 
@@ -379,8 +391,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
         if self.signedIn { Task { _ = await self.answer(["directOff": ""]) } }
       }
       if message["clockChanged"] != nil {
-        self.shopping.clockChanged()
-        if self.path.last == Shopping.todayRoute { self.refresh() }
+        self.clockChanged()
         return
       }
       guard let id = message["invalidate"] as? String, id != self.lastInvalidation else { return }
@@ -407,13 +418,12 @@ struct ShoppingView: View {
         NavigationLink(value: Shopping.todayRoute) {
           Label("Today", systemImage: "calendar")
         }
-        .disabled(shopping.phoneAway)
         if let page = shopping.directory, shopping.message == nil || shopping.restored {
           Section {
             NavigationLink(value: Shopping.assigned) {
               Label("My due tasks", systemImage: "checklist")
             }
-            .disabled(shopping.phoneAway || shopping.restored)
+            .disabled(shopping.restored)
             ForEach(page.lists) { list in
               NavigationLink(value: list.id) {
                 Label {
@@ -521,12 +531,8 @@ struct ShoppingView: View {
   }
 
   @ViewBuilder private var alone: some View {
-    if shopping.phoneAway && shopping.message == nil {
-      Text("Completing weekly tasks, My due tasks and Today need the iPhone nearby.")
-        .font(.footnote)
-      if shopping.changeNeedsPhone {
-        Text("The last change went through the iPhone. Bring it nearby to check.").font(.footnote)
-      }
+    if shopping.changeNeedsPhone && shopping.message == nil {
+      Text("The last change went through the iPhone. Bring it nearby to check.").font(.footnote)
     }
   }
 

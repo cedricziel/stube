@@ -708,7 +708,9 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 #### Scenario: A large card for a shared album
 
 - **WHEN** a member with a shared album that has a cover looks at their albums on a window at least 600 wide
-- **THEN** the most recently changed one stands above the grid, with who it is shared with, its title and its number of items, and is not repeated in the grid
+- **THEN** the most recently changed one stands first, with who it is shared with, its title and its number of items, and is not repeated in the grid
+- **AND** the line naming the list, with the sort, follows the card and heads the grid, which leaves 20 between rows and 16 between columns
+- **AND** the card is 330 high, darkens smoothly from 45 % down, and its people are light discs with a dark ring in Day and Evening
 - **AND** a phone has no such card, finding an album puts it back in the grid, and an audience that cannot be read leaves the card saying Shared
 
 #### Scenario: Find an album by name or description
@@ -1424,6 +1426,49 @@ Somebody who manages the household SHALL find the row "People" also while nobody
 
 - **WHEN** nobody is shown and the state of face recognition cannot be read, also right after a switch
 - **THEN** the page offers to try again and claims neither that Stube looks for people nor that it does not
+
+### Requirement: Who is in a photo in the app
+
+While the household recognises faces, the photo viewer of the Photos app and Hub SHALL let a member see who is in the photo: a button shows and hides a frame with the name around each face, a mouse shows the one it points at, and Photo info lists them with the number of faces without a name. Frames SHALL stay on the faces while the photo is zoomed, moved or turned. Guests, older servers and households without face recognition SHALL see none of it, and no message.
+
+#### Scenario: Show who is who
+
+- **WHEN** a member taps "Show faces" on a photo of Anna and somebody without a name
+- **THEN** Anna's face has a frame with her name, the other one a frame with "?", and a screen reader says "Who is this?" with its place from the left
+
+#### Scenario: A guest looks at a photo
+
+- **WHEN** a guest opens a photo with faces
+- **THEN** there is no button, no frame and no list
+
+### Requirement: Naming people from a photo in the app
+
+From a face a member SHALL open the person's photos, name them, or say that it is somebody else, as on the web: a name for somebody whom nobody named goes to all their photos, any other answer changes this face alone, and a name that exists offers that person first. An answer without a reply SHALL be sent again as the same one. Pages of people below the photo SHALL read again once the photo is closed.
+
+#### Scenario: The name exists
+
+- **WHEN** a member types "anna" for a face while there is a person "Anna" and saves
+- **THEN** nothing is sent, the dialog says that there is somebody with this name and offers her, and saving again adds another person
+
+#### Scenario: Somebody who is known already
+
+- **WHEN** a member chooses Anna for somebody whom Stube found but nobody named, and saves
+- **THEN** the dialog asks first and says that it cannot be undone, and both become one person only after that
+
+#### Scenario: Named in the meantime
+
+- **WHEN** somebody else named the person after the photo was read, and the member then saves a name or chooses Anna
+- **THEN** nothing is sent, the dialog says that this has changed, and the photo shows the name given meanwhile
+
+#### Scenario: No right to change people
+
+- **WHEN** the server refuses the change with 403
+- **THEN** nothing is changed, and the dialog says so and keeps only "Show photos"
+
+#### Scenario: The photo is gone
+
+- **WHEN** the session ends or the photo leaves while the dialog or the person's photos are open
+- **THEN** they close with it
 
 ### Requirement: Correcting people in the app
 

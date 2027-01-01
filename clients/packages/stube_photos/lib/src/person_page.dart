@@ -9,9 +9,8 @@ import 'people_page.dart';
 import 'person_face.dart';
 import 'person_name_dialog.dart';
 import 'person_question_dialog.dart';
-import 'photos_library_month_loader.dart';
-import 'photos_library_screen.dart';
-import 'photos_library_thumbnail_loader.dart';
+import 'photo_faces.dart' show peopleCorrected;
+import 'photos_part_library.dart';
 import 'photos_send_copy.dart';
 import 'texts/people_words.dart';
 
@@ -81,12 +80,9 @@ class _PersonPageState extends State<PersonPage> {
 
   /// How many parts of the page show a selection; its bar then takes the place of this one's.
   int _selecting = 0;
-  int _generation = 0;
   bool _gone = false;
 
   bool get _current => mounted && widget.isCurrent();
-
-  late final _photos = _client(() => _current);
 
   late final _people = PhotosPeopleClient(
     session: widget.session,
@@ -95,18 +91,38 @@ class _PersonPageState extends State<PersonPage> {
     onAuthenticationFailure: widget.onAuthenticationFailure,
   );
 
-  /// The photos end no session by themselves: the page offers to sign in again.
-  OwnerAlbumContentsClient _client(bool Function() isCurrent) =>
-      OwnerAlbumContentsClient(
-        session: widget.session,
-        httpClient: widget.httpClient,
-        isCurrent: isCurrent,
-        onAuthenticationFailure: widget.onAuthenticationFailure,
-        endSessionOnAuthenticationFailure: false,
-      );
+  /// Whether somebody was named or corrected in a photo above this page.
+  bool _stale = false;
+
+  @override
+  void initState() {
+    super.initState();
+    peopleCorrected.addListener(_corrected);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Once the photo above is closed: reading earlier could close it.
+    if (_stale && (ModalRoute.of(context)?.isCurrent ?? true)) _readStale();
+  }
+
+  void _corrected() {
+    _stale = true;
+    if (_current && (ModalRoute.of(context)?.isCurrent ?? true)) {
+      setState(_readStale);
+    }
+  }
+
+  void _readStale() {
+    _stale = false;
+    _refreshes++;
+    unawaited(_readAgain());
+  }
 
   @override
   void dispose() {
+    peopleCorrected.removeListener(_corrected);
     final open = [?_question, ?_chooser];
     if (open.isNotEmpty) {
       // The tree is being torn down, so the routes leave after this frame.
@@ -122,13 +138,16 @@ class _PersonPageState extends State<PersonPage> {
   /// Shows one question at a time and closes it with this page.
   Future<T?> _ask<T>(WidgetBuilder builder) async {
     if (!_current || _question != null) return null;
+    var open = true;
     final answer = await showStubeDialog<T>(
       context: context,
       builder: (dialog) {
-        _question = ModalRoute.of(dialog);
+        // Built again while it closes, which must not hold the next one back.
+        if (open) _question = ModalRoute.of(dialog);
         return builder(dialog);
       },
     );
+    open = false;
     _question = null;
     return answer;
   }
@@ -291,56 +310,30 @@ class _PersonPageState extends State<PersonPage> {
     widget.onGone(_person.id);
   }
 
-  Future<PhotosTimelineBucketList> _readMonths() async {
+  Future<PhotosTimelineBucketList> _readMonths(
+    OwnerAlbumContentsClient photos,
+  ) async {
     try {
-      return await _photos.listTimelineBuckets(person: _person.id);
+      return await photos.listTimelineBuckets(person: _person.id);
     } on StubeProblem catch (problem) {
       if (problem.status == 404) _leave();
       rethrow;
     }
   }
 
-  Widget _library() => PhotosLibraryScreen(
+  Widget _library() => PhotosPartLibrary(
     session: widget.session,
-    createLoader: (_) => PhotosLibraryMonthLoader(
-      readBuckets: _readMonths,
-      readMonth: (key) =>
-          _photos.getTimelineBucket(key: key, person: _person.id),
-      isSessionCurrent: () => _current,
-      refreshGeneration: () => _generation,
-    ),
-    isSessionActive: (_) => _current,
-    createThumbnailLoader: (active, _) => PhotosLibraryThumbnailLoader(
-      accountKey: active.record.accountId,
-      fetch:
-          ({
-            required assetId,
-            required thumbV,
-            required transfer,
-            required canSendRequest,
-          }) => _photos.getAssetThumbnail(
-            assetId: assetId,
-            variant: 'thumb',
-            version: thumbV,
-            transfer: transfer,
-            canSendRequest: canSendRequest,
-          ),
-      now: widget.now,
-    ),
-    createPreviewClient: ({required session, required isCurrent}) =>
-        _client(() => _current && isCurrent()),
-    sendCopy: widget.copies,
-    keepsContent: true,
+    httpClient: widget.httpClient,
+    isCurrent: () => _current,
+    onAuthenticationFailure: widget.onAuthenticationFailure,
+    onSignInAgain: widget.onSignInAgain,
+    readMonths: _readMonths,
+    readMonth: (photos, key) =>
+        photos.getTimelineBucket(key: key, person: _person.id),
+    copies: widget.copies,
     now: widget.now,
     onNotThisPerson: _notThem,
     refreshRequest: _refreshes,
-    onRefreshStarted: () => _generation++,
-    onDestinationVisibilityChanged: (visible) {
-      if (!visible) _generation++;
-    },
-    onReauthenticate: () => unawaited(
-      (widget.onSignInAgain ?? widget.onAuthenticationFailure)(widget.session),
-    ),
   );
 
   @override

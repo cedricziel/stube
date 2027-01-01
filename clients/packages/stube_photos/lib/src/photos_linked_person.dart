@@ -22,6 +22,7 @@ class PhotosLinkedPerson extends StatefulWidget {
     required this.onAuthenticationFailure,
     this.onSignInAgain,
     this.copies,
+    this.onChanged,
     super.key,
   });
 
@@ -45,6 +46,9 @@ class PhotosLinkedPerson extends StatefulWidget {
 
   /// Sends and saves copies of the photos; null where the app cannot.
   final PhotosSendCopyService? copies;
+
+  /// Called when the person, or one joined to them, may not be as they were.
+  final VoidCallback? onChanged;
 
   @override
   State<PhotosLinkedPerson> createState() => _PhotosLinkedPersonState();
@@ -90,8 +94,8 @@ class _PhotosLinkedPersonState extends State<PhotosLinkedPerson> {
         isCurrent: () => _current,
         onAuthenticationFailure: widget.onAuthenticationFailure,
         onSignInAgain: widget.onSignInAgain,
-        onChanged: (_) {},
-        onGone: (_) {},
+        onChanged: (_) => widget.onChanged?.call(),
+        onGone: (_) => widget.onChanged?.call(),
         copies: widget.copies,
         fromPeople: false,
       );

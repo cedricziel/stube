@@ -113,7 +113,7 @@ CREATE TABLE kept_cards (            -- kept_events, calendar_id
     href text NOT NULL,
     uid text NOT NULL,
     payload text NOT NULL,           -- with its photo
-    summary jsonb,                   -- contacts only: the name for the list
+    summary jsonb,                   -- the name for the list; for events also its day
     revision bigint NOT NULL,
     reason text NOT NULL CHECK (reason IN ('deleted','replaced')),
     seen_by uuid[],                  -- null: whoever may change the book

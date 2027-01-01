@@ -23,7 +23,10 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
   });
 
   /// The card's height; large text makes it taller.
-  static const height = 245.0;
+  static const height = 330.0;
+
+  /// How far down the card its picture begins to darken.
+  static const _darkensFrom = 0.45;
 
   /// The album's title.
   final String title;
@@ -49,15 +52,14 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
   /// Opens the album.
   final VoidCallback onOpen;
 
-  /// [shade] from [top] to [bottom] opacity, downwards.
-  static BoxDecoration _fade(Color shade, double top, double bottom) =>
+  /// [shade] at each of [opacities] in turn, evenly spaced downwards.
+  static BoxDecoration _fade(Color shade, List<double> opacities) =>
       BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            shade.withValues(alpha: top),
-            shade.withValues(alpha: bottom),
+            for (final opacity in opacities) shade.withValues(alpha: opacity),
           ],
         ),
       );
@@ -107,42 +109,75 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // The fade has a height of its own, so that large text
-                      // never begins on its light end.
-                      SizedBox(
-                        height: tokens.space10,
-                        child: DecoratedBox(decoration: _fade(shade, 0, 0.7)),
-                      ),
-                      DecoratedBox(
-                        // Dark enough to read on a white picture.
-                        decoration: _fade(shade, 0.7, 0.85),
-                        child: Padding(
-                          padding: EdgeInsets.only(
-                            left: tokens.space4,
-                            right: tokens.space4,
-                            bottom: tokens.space4,
+                      // The words and the shade above them, which begins above the
+                      // middle and higher when large text needs the room.
+                      IntrinsicHeight(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            minHeight: height * (1 - _darkensFrom),
                           ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              // It has a height of its own, so that large text
+                              // never begins on its light end. Eased, so that no
+                              // line shows where it meets the shade behind the words.
                               Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    words(
-                                      sharedWith,
-                                      theme.textTheme.bodySmall,
-                                    ),
-                                    words(title, theme.textTheme.headlineSmall),
-                                    if (newMark case final mark?)
-                                      PhotosNewMark(mark),
-                                    words(count, theme.textTheme.bodySmall),
-                                  ],
+                                child: DecoratedBox(
+                                  decoration: _fade(shade, const [
+                                    0,
+                                    0.11,
+                                    0.35,
+                                    0.59,
+                                    0.7,
+                                  ]),
+                                  child: SizedBox(height: tokens.space16),
                                 ),
                               ),
-                              // The words above name them already.
-                              PhotosPeopleInitials(people),
+                              DecoratedBox(
+                                // Dark enough to read on a white picture.
+                                decoration: _fade(shade, const [0.7, 0.85]),
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    left: tokens.space4,
+                                    right: tokens.space4,
+                                    bottom: tokens.space4,
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            words(
+                                              sharedWith,
+                                              theme.textTheme.bodySmall,
+                                            ),
+                                            words(
+                                              title,
+                                              theme.textTheme.headlineSmall,
+                                            ),
+                                            if (newMark case final mark?)
+                                              PhotosNewMark(mark),
+                                            words(
+                                              count,
+                                              theme.textTheme.bodySmall,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      // The words above name them already.
+                                      PhotosPeopleInitials(
+                                        people,
+                                        onPicture: true,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),

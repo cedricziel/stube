@@ -533,8 +533,8 @@ class EnglishDevicesTexts extends DevicesTexts {
   };
   @override
   String watchDirectMeaning(WatchDirectStatus status) => switch (status) {
-    WatchDirectStatus.on || WatchDirectStatus.ending => 'Your Watch is connected to your server. It shows shared lists even when your iPhone is switched off. For changes, your tasks and Today, keep the iPhone nearby.',
-    _ => 'See shared lists on your Apple Watch while your iPhone is at home or switched off. To turn this on, open Hub on the Watch and keep it near your iPhone.',
+    WatchDirectStatus.on || WatchDirectStatus.ending => 'Your Watch is connected to your server. You can use shared lists, your due tasks and Today there even when your iPhone is switched off.',
+    _ => 'Use shared lists, your due tasks and Today on your Apple Watch while your iPhone is at home or switched off. To turn this on, open Hub on the Watch and keep it near your iPhone.',
   };
   @override
   String get watchDirectEnds =>

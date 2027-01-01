@@ -54,12 +54,49 @@
       ];
     });
   });
+
+  /** The width of `--touch-target`, the least a button takes. */
+  const TARGET = 44;
+  let bar: HTMLElement | undefined = $state();
+  /** The names do not fit side by side: only what is in front shows its own. */
+  let crowded = $state(false);
+
+  $effect(() => {
+    const row = bar?.querySelector<HTMLElement>("[role=toolbar]");
+    if (!row) return;
+    const names = () => row.querySelectorAll<HTMLElement>(".caption");
+    const measure = () => {
+      let needed = 0;
+      for (const name of names())
+        needed += Math.max(TARGET, name.getBoundingClientRect().width);
+      crowded = needed > row.getBoundingClientRect().width;
+    };
+    // The names as well: a font that arrives late changes only them. A hidden one keeps its width.
+    const resized = new ResizeObserver(measure);
+    const watch = () => {
+      resized.disconnect();
+      for (const each of [row, ...names()]) resized.observe(each);
+    };
+    watch();
+    // Such as the button of a running task.
+    const changed = new MutationObserver(watch);
+    changed.observe(row, { childList: true, subtree: true });
+    return () => {
+      resized.disconnect();
+      changed.disconnect();
+    };
+  });
 </script>
 
 {#snippet mark()}<Mark />{/snippet}
 
 <!-- Named like the dock, so F6 and focus restore find it in either mode. -->
-<nav class="bottom-bar" data-dock aria-label={t.dock.label}>
+<nav
+  bind:this={bar}
+  class={["bottom-bar", { crowded }]}
+  data-dock
+  aria-label={t.dock.label}
+>
   <Toolbar label={t.common.apps}>
     <IconButton
       label={t.common.home}
@@ -101,6 +138,8 @@
     display: flex;
     justify-content: center;
     box-sizing: border-box;
+    /* Or the names would widen the bar, and always fit. */
+    min-inline-size: 0;
     padding: var(--space-1);
     padding-block-end: max(var(--space-1), env(safe-area-inset-bottom));
     border-block-start: 1px solid var(--edge);
@@ -108,13 +147,23 @@
     z-index: var(--layer-dock);
   }
 
-  /* Spread out, so that the names keep apart. Where they do not fit one row, such as at 320 px
-     while a task runs, the bar takes a second. */
+  /* Spread out, so that the names keep apart. */
   .bottom-bar :global([role="toolbar"]) {
     flex: 1;
-    flex-wrap: wrap;
+    min-inline-size: 0;
     justify-content: space-around;
     column-gap: 0;
+  }
+  .bottom-bar :global(.captioned) {
+    flex: none;
+  }
+  /* The line stays, so that all icons are level, and so does the width, to be measured. */
+  .crowded :global(.captioned:not([aria-current="true"]) .caption) {
+    margin-inline: -100vw;
+    visibility: hidden;
+  }
+  .crowded {
+    overflow-x: clip;
   }
 
   /* Touch targets (design D14); `lg` controls are already `--touch-target` tall. */

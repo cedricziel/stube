@@ -10,8 +10,12 @@ import { texts } from "../../src/texts/de.ts";
 import Viewer from "../../src/Viewer.svelte";
 import { fileId, filesContext, node } from "../../test/fixtures.ts";
 import WithTexts from "../../test/WithTexts.svelte";
+import { largeText } from "../../../../../../web/packages/ui/test/large-text.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  document.documentElement.removeAttribute("style");
+});
 
 it("a_table_keeps_its_name_and_its_buttons_on_a_small_phone_in_german", async () => {
   await page.viewport(320, 640);
@@ -84,3 +88,33 @@ it.each([
     expect(screen.getByText("482 kB").checkVisibility()).toBe(true);
   },
 );
+
+it.each([
+  ["a_shared_file", { onclose: undefined }],
+  ["a_preview", {}],
+])("%s_keeps_its_name_beside_a_large_download_button", async (_, more) => {
+  await page.viewport(320, 640);
+  document.body.style.cssText = "margin: 0; font: var(--type-body)";
+  largeText();
+  const file = node(fileId(3), "Altstadt.bin", {
+    media_type: "application/octet-stream",
+  });
+  const ctx = filesContext({
+    api: { [`GET /api/files/v1/nodes/${pathId(file.id)}`]: file },
+  });
+  const given = { ctx, id: file.id, onclose: () => undefined, ...more };
+  render(WithTexts, { texts, shows: Viewer, given } as never);
+
+  const shown = await screen.findByText(file.name, { selector: ".name" });
+  await document.fonts.ready;
+  const button = screen.getByRole("button", { name: "Herunterladen" });
+  expect(shown.scrollWidth).toBeLessThanOrEqual(shown.clientWidth);
+  expect(shown.clientWidth).toBeGreaterThan(100);
+  const { right } = button.getBoundingClientRect();
+  expect(right).toBeLessThanOrEqual(320);
+  // Beside each other again once there is room.
+  await page.viewport(800, 640);
+  expect(button.getBoundingClientRect().top).toBeLessThan(
+    shown.getBoundingClientRect().bottom,
+  );
+});

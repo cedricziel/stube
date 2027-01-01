@@ -162,6 +162,66 @@ abstract class PeopleWords {
 
   /// Does it.
   String get facesOffConfirm;
+
+  /// Above who is in a photo.
+  String get inPhoto;
+
+  /// A face without a name for a screen reader, the [place]th from the left.
+  String facePlace(int place);
+
+  /// How many faces in the photo have no name.
+  String facesWithout(int faces);
+
+  /// Shows the frames around the faces in a photo.
+  String get showFaces;
+
+  /// Hides them.
+  String get hideFaces;
+
+  /// Closes what only shows something.
+  String get close;
+
+  /// Opens the photos of the person.
+  String get showPhotos;
+
+  /// The person is hidden from the list of people.
+  String get hidden;
+
+  /// Says that a face is not the person it is shown as.
+  String get somebodyElse;
+
+  /// Above the people who have a name.
+  String get known;
+
+  /// A name given here goes to all photos of the person.
+  String get nameEverywhere;
+
+  /// What is said here is about this one face.
+  String get onlyThisFace;
+
+  /// All photos of somebody without a name go to [name].
+  String joinsInto(String name);
+
+  /// Somebody else is called [name] already.
+  String nameExists(String name);
+
+  /// The face is that of [name] already.
+  String alreadyIs(String name);
+
+  /// The face is not [name], and the person does not know who it is.
+  String notKnown(String name);
+
+  /// The face is that of [name] now.
+  String savedAs(String name);
+
+  /// The face is not that of [name] any more.
+  String takenFrom(String name);
+
+  /// Somebody else changed it first.
+  String get faceChanged;
+
+  /// The account may not change people.
+  String get faceRefused;
 }
 
 /// English.
@@ -311,4 +371,56 @@ class EnglishPeopleWords extends PeopleWords {
       'the web. Your photos stay as they are.';
   @override
   String get facesOffConfirm => 'Switch off';
+  @override
+  String get inPhoto => 'In this photo';
+  @override
+  String facePlace(int place) => 'Who is this? Face $place from the left';
+  @override
+  String facesWithout(int faces) =>
+      faces == 1 ? '1 face has no name' : '$faces faces have no name';
+  @override
+  String get showFaces => 'Show faces';
+  @override
+  String get hideFaces => 'Hide faces';
+  @override
+  String get close => 'Close';
+  @override
+  String get showPhotos => 'Show photos';
+  @override
+  String get hidden => 'Hidden';
+  @override
+  String get somebodyElse => 'Somebody else';
+  @override
+  String get known => 'People with a name';
+  @override
+  String get nameEverywhere =>
+      'All photos that Stube found of this person get the name, for everyone '
+      'in the household who sees them.';
+  @override
+  String get onlyThisFace =>
+      'Only this face changes. Everyone in the household who sees the photo '
+      'sees the name too.';
+  @override
+  String joinsInto(String name) =>
+      'All photos of this person are then shown as $name, for everyone in the '
+      'household. This cannot be undone.';
+  @override
+  String nameExists(String name) =>
+      'There is already somebody called $name. Choose them below, or save '
+      'again to add somebody else with this name.';
+  @override
+  String alreadyIs(String name) =>
+      'This face already belongs to $name. Save again to add somebody else '
+      'with this name.';
+  @override
+  String notKnown(String name) => "Not $name, I don't know who";
+  @override
+  String savedAs(String name) => 'Saved as $name';
+  @override
+  String takenFrom(String name) => 'No longer shown as $name';
+  @override
+  String get faceChanged =>
+      'This has changed in the meantime. Close this and look again.';
+  @override
+  String get faceRefused => "You can't change people in this household.";
 }

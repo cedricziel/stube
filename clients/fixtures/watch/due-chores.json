@@ -1,0 +1,66 @@
+{
+  "about": "My due tasks, read directly (DirectChoresTests.swift) or through Hub (watch_chores_test.dart). Where the Watch is, the day is already one later than in UTC. Then completions, and what comes of them by either path. Only those with the status ok reach the server.",
+  "now": "2027-01-02T11:30:00Z",
+  "zone": "Pacific/Auckland",
+  "today": "2027-01-03",
+  "answers": {
+    "/api/tasks/v1/lists": {
+      "items": [
+        { "id": "secret", "name": "Surprise", "revision": 1, "kind": "private" },
+        { "id": "garden", "name": "Garden", "revision": 1, "kind": "shared" }
+      ],
+      "next_cursor": "more"
+    },
+    "/api/tasks/v1/lists?cursor=more": {
+      "items": [{ "id": "market", "name": "Market", "revision": 4, "kind": "shared", "legacy": "shopping" }]
+    },
+    "/api/tasks/v1/shopping?list_id=garden": { "items": [] },
+    "/api/tasks/v1/shopping?list_id=market": { "items": [] },
+    "/api/tasks/v1/chores?list_id=secret": {
+      "items": [{ "id": "gift", "title": "Gift", "due_on": "2027-01-01", "assignee": "me" }]
+    },
+    "/api/tasks/v1/chores?list_id=garden": {
+      "items": [
+        { "id": "lawn", "title": "Lawn", "due_on": "2027-01-03", "assignee": "me" },
+        { "id": "hedge", "title": "Hedge", "due_on": "2027-01-04", "assignee": "me" },
+        { "id": "pond", "title": "Pond", "due_on": "2027-01-01", "assignee": "other" }
+      ]
+    },
+    "/api/tasks/v1/chores?list_id=market": {
+      "items": [{ "id": "free", "title": "Free", "due_on": "2027-01-01" }],
+      "next_cursor": "weekly"
+    },
+    "/api/tasks/v1/chores?cursor=weekly&list_id=market": {
+      "items": [
+        { "id": "plants", "title": "Plants", "due_on": "2027-01-02", "assignee": "me", "repeats_on_phone": true },
+        { "id": "bins", "title": "Bins", "due_on": "2026-12-25", "assignee": "me" }
+      ]
+    }
+  },
+  "page": {
+    "household": "Home",
+    "today": "2027-01-03",
+    "lists": [
+      { "id": "garden", "name": "Garden" },
+      { "id": "market", "name": "Market", "legacy": "shopping" }
+    ],
+    "selected": "assigned",
+    "items": [],
+    "chores": [
+      { "id": "bins", "title": "Bins", "due_on": "2026-12-25", "list": "market" },
+      { "id": "plants", "title": "Plants", "due_on": "2027-01-02", "repeats_on_phone": true },
+      { "id": "lawn", "title": "Lawn", "due_on": "2027-01-03", "list": "garden" }
+    ]
+  },
+  "completions": [
+    { "list": "assigned", "source": "market", "chore": "bins", "due": "2026-12-25", "status": "ok" },
+    { "list": "garden", "source": "garden", "chore": "lawn", "due": "2027-01-03", "status": "ok" },
+    { "list": "assigned", "source": "market", "chore": "bins", "due": "2026-12-18", "status": "conflict" },
+    { "list": "garden", "source": "garden", "chore": "hedge", "due": "2027-01-04", "status": "conflict" },
+    { "list": "garden", "source": "garden", "chore": "pond", "due": "2027-01-01", "status": "denied" },
+    { "list": "assigned", "source": "market", "chore": "free", "due": "2027-01-01", "status": "denied" },
+    { "list": "assigned", "source": "market", "chore": "gone", "due": "2027-01-01", "status": "denied" },
+    { "list": "assigned", "source": "secret", "chore": "gift", "due": "2027-01-01", "status": "denied" },
+    { "list": "garden", "source": "market", "chore": "bins", "due": "2026-12-25", "status": "denied" }
+  ]
+}
