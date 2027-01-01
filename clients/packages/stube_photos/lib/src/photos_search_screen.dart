@@ -17,6 +17,7 @@ import 'photos_search_gate.dart';
 import 'photos_search_retry_after.dart';
 import 'photos_search_still_preview.dart';
 import 'photos_video_page.dart';
+import 'texts/album_words.dart';
 import 'texts/library_words.dart';
 import 'texts/search_words.dart';
 
@@ -188,6 +189,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     controller = _controller = PhotosSearchController(
       client: client,
       now: _now,
+      signInEnded: () {
+        final session = widget.session;
+        return session != null && photosSignInEnded(session);
+      },
     );
     _thumbnails = PhotosLibraryThumbnailLoader(
       accountKey: widget.accountKey,
@@ -554,7 +559,9 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   /// An app that offers sign-in elsewhere is told of a refusal: this screen has no button to
   /// tell it with.
   void _tellOfRefusal() {
-    final refused = _controller.phase == PhotosSearchPhase.reauthenticate;
+    final refused =
+        _controller.refused ||
+        _controller.phase == PhotosSearchPhase.reauthenticate;
     if (refused && !_toldOfRefusal && PhotosSignInElsewhere.of(context)) {
       scheduleMicrotask(widget.onReauthenticate);
     }
@@ -1060,6 +1067,25 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         final updating = controller.pendingQuery != null;
         return Column(
           children: <Widget>[
+            if (controller.refused)
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: Theme.of(context)
+                      .extension<StubeTokens>()!
+                      .space4,
+                ),
+                child: PhotosKeptNotice(
+                  message: _says.signInAgain,
+                  signIn: (
+                    label: LibraryWords.of(context).signInAgain,
+                    onPressed: widget.onReauthenticate,
+                  ),
+                  tryAgain: (
+                    label: AlbumWords.of(context).tryAgain,
+                    onPressed: controller.retry,
+                  ),
+                ),
+              ),
             Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: Theme.of(context).extension<StubeTokens>()!.space4,

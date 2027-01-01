@@ -97,7 +97,7 @@ void main() {
     );
 
     testWidgets(
-      'photos_search_unauthenticated_thumbnail_clears_without_signing_out',
+      'photos_search_unauthenticated_thumbnail_keeps_the_results_without_signing_out',
       (tester) async {
         await open(tester);
         rig.thumbnail = (request) async =>
@@ -107,7 +107,7 @@ void main() {
         await rig.submit('sunset', until: find.text('Sign in again to search'));
 
         expect(find.text('Sign in again to search'), findsOneWidget);
-        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
         expect(
           rig.reauthentications,
           0,
@@ -168,7 +168,7 @@ void main() {
         await rig.submit('beach', until: find.text('Sign in again to search'));
 
         expect(find.text('Sign in again to search'), findsOneWidget);
-        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
         expect(
           rig.reauthentications,
           0,
@@ -206,12 +206,8 @@ void main() {
         );
         expect(controller.hits, hasLength(2));
         controller.requireReauthentication(controller.generation);
-        expect(
-          controller.phase,
-          PhotosSearchPhase.reauthenticate,
-          reason: 'the current one is not',
-        );
-        expect(controller.hits, isEmpty);
+        expect(controller.refused, isTrue, reason: 'the current one is not');
+        expect(controller.hits, hasLength(2), reason: 'not ended: they stay');
       },
     );
 

@@ -394,6 +394,35 @@ void main() {
     );
   });
 
+  group('a refused later page', () {
+    for (final (ended, kept) in [(false, true), (true, false)]) {
+      testWidgets(
+        'photos_search_results_${kept ? 'stay' : 'go'}_when_a_sign_in_is_'
+        '${ended ? 'ended' : 'refused'}',
+        (tester) async {
+          await app.open(tester);
+          await app.openSearch(tester);
+          app.net.refuseRefresh = ended;
+          app.net.searchAnswer = (request) async =>
+              request.url.queryParameters['cursor'] == null
+              ? searchPage(0, 3, next: 'sealed-1')
+              : searchProblem(401, 'unauthenticated');
+          await app.search(tester, 'sunset');
+          await settle(
+            tester,
+            done: () =>
+                find.text('Sign in again to search').evaluate().isNotEmpty,
+          );
+
+          expect(
+            find.byType(StubeMediaTile),
+            kept ? findsWidgets : findsNothing,
+          );
+        },
+      );
+    }
+  });
+
   group('a bind that lands on a hold, and the gate across binds', () {
     testWidgets(
       'photos_search_a_held_bind_sets_failed_rate_limited_clears_the_confirmation_and_offers_nothing',

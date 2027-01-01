@@ -734,7 +734,7 @@ void main() {
     );
 
     testWidgets(
-      'photos_search_preview_401_clears_results_and_preview_without_signing_out',
+      'photos_search_preview_401_closes_the_preview_and_keeps_results_without_signing_out',
       (tester) async {
         await open(tester);
         rig.preview = (_) async => searchProblem(401, 'unauthenticated');
@@ -750,8 +750,8 @@ void main() {
           'the preview to close',
         );
 
-        expect(find.byType(StubeMediaGrid), findsNothing);
-        expect(find.byType(StubeMediaTile), findsNothing);
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+        expect(find.byType(StubeMediaTile), findsWidgets);
         expect(
           rig.reauthentications,
           0,

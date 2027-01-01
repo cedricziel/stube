@@ -1107,3 +1107,11 @@ When reading a table's rows again fails other than by a refusal, Hub SHALL keep 
 - **WHEN** a member refreshes an open table and reading the rows fails
 - **THEN** the rows stay with a notice and "Retry"
 
+### Requirement: Notices go when access goes
+
+Hub SHALL keep the notifications it read when reading them again fails, a refused sign-in that has not ended included. A 403 or 404 SHALL remove them and clear the unread count, and an ended sign-in closes the list.
+
+#### Scenario: Access to the notifications is gone
+- **WHEN** reading the notifications again answers 403 or 404
+- **THEN** no earlier notice is shown and the problem is shown with "Retry"
+

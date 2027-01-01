@@ -66,7 +66,6 @@ void main() {
   group('terminal access failures on a later page', () {
     for (final (status, name, expected) in [
       (403, 'forbidden', 'Synthetic forbidden'),
-      (401, 'unauthenticated', 'Sign in again to search'),
     ]) {
       testWidgets(
         'photos_search_continuation_${status}_clears_every_result_thumbnail_and_the_cursor',
@@ -111,7 +110,7 @@ void main() {
             rig.searches.where(
               (r) => r.url.queryParameters['cursor'] == 'sealed-1',
             ),
-            hasLength(status == 401 ? greaterThanOrEqualTo(1) : 1),
+            hasLength(1),
           );
         },
       );
@@ -119,11 +118,6 @@ void main() {
 
     for (final (status, name, kind) in [
       (403, 'forbidden', PhotosSearchFailureKind.denied),
-      (
-        401,
-        'unauthenticated',
-        PhotosSearchFailureKind.reauthenticationRequired,
-      ),
     ]) {
       testWidgets(
         'photos_search_controller_continuation_${status}_invalidates_the_generation_and_forgets_the_cursor',
@@ -163,13 +157,32 @@ void main() {
           expect(controller.hasMore, isFalse);
           expect(controller.pageFailure, isNull);
           expect(controller.failure?.kind, kind);
-          expect(controller.phase, switch (kind) {
-            PhotosSearchFailureKind.denied => PhotosSearchPhase.denied,
-            _ => PhotosSearchPhase.reauthenticate,
-          });
+          expect(controller.phase, PhotosSearchPhase.denied);
         },
       );
     }
+
+    testWidgets(
+      'photos_search_continuation_401_keeps_the_results_and_asks_to_sign_in',
+      (tester) async {
+        await open(tester);
+        rig.answer = (request) async =>
+            request.url.queryParameters['cursor'] == null
+            ? searchPage(0, 90, next: 'sealed-1')
+            : searchProblem(401, 'unauthenticated');
+        await rig.submit('sunset');
+        await scrollToEnd(tester);
+        await rig.settle(until: find.text('Sign in again to search'));
+
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
+        expect(find.text('Sign in again to search'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+        expect(rig.reauthentications, 0, reason: 'never a sign-out');
+        final asked = rig.searches.length;
+        await rig.settle();
+        expect(rig.searches, hasLength(asked), reason: 'no paging loop');
+      },
+    );
 
     testWidgets(
       'photos_search_continuation_503_keeps_the_pages_that_are_loaded',
