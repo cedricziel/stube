@@ -1,4 +1,4 @@
-package stube:core@1.67.0;
+package stube:core@1.68.0;
 // SPDX-License-Identifier: MIT
 
 // What a component tells the host about itself (wasm-modules design D2). The host asks once

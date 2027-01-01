@@ -62,7 +62,8 @@ Stube and phones write a semicolon in a note as `\;`, as RFC 2426 asks. Thunderb
 Writing a bare `;` would break the standard for every client and would not help with cards
 that a phone wrote. So the repair is on the way in. When a write without a condition
 replaces a card that holds `\;` and holds `\\;` nowhere, each `\\;` in the new card becomes
-`\;`. A card that already holds a real backslash before a semicolon is left alone. The cost:
+`\;`. A card that already holds a real backslash before a semicolon is left alone. The semicolons that separate
+the parts of `N` and `ADR` have no backslash and are never touched. The cost:
 a person who types exactly `\;` into such a card loses the backslash.
 
 ### 4. Nothing changed, nothing kept
@@ -87,7 +88,8 @@ Thunderbird repeats queued edits, so this also covers the same old edit sent twi
 Moving stays creating there and deleting here, and its deletion says so to the store, so that
 nothing is kept. A phone moves by deleting in one book and adding in another. So a `deleted`
 row is left out while a card with its UID is in a book that the caller can see, as in Tasks.
-A `replaced` row is always shown.
+A `replaced` row is always shown, in the book where it was replaced. When its contact has moved
+since, the row says nothing about that, and restoring it makes a contact in the book of the row.
 
 **30 days:** reading and restoring ignore older rows. A daily job per household removes them,
 500 rows per transaction.
@@ -201,7 +203,7 @@ No new CloudEvent. Consumed for `seen_by`: `dev.stube.core.share.created`, `.upd
 - **Storage.** Kept rows of a book are bounded by what the book itself may hold, and end after
   30 days.
 - **People expect deleted to mean gone.** The guide and the question before a deletion say that
-  it can come back for 30 days.
+  it can come back for 30 days, from the first group that keeps anything.
 
 ## Spec amendments
 
