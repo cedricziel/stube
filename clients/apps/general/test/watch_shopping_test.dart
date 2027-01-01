@@ -15,6 +15,7 @@ void main() {
   var checked = false;
   var writeStatus = 200;
   final writes = <http.Request>[];
+  final started = <String>[];
   final added = <String, Map<String, Object>>{};
   var weeklyStatus = 200;
   var weeklyOnly = false;
@@ -23,6 +24,7 @@ void main() {
     baseUrl: Uri.https('example.test'),
     httpClient: MockClient((request) async {
       final query = request.url.queryParameters;
+      started.add(request.url.path);
       http.Response json(Object data) => http.Response(jsonEncode(data), 200);
       switch (request.url.path) {
         case '/api/v1/ui/manifest':
@@ -135,6 +137,7 @@ void main() {
     checked = false;
     writeStatus = 200;
     writes.clear();
+    started.clear();
     added.clear();
     weeklyOnly = false;
     weeklyStatus = 200;
@@ -180,6 +183,16 @@ void main() {
       weeklyStatus = code;
       expect(await watch.read({}), {'status': 'denied'});
     }
+  });
+
+  test('reads the two parts of a list at the same time', () async {
+    final hold = gate = Completer<void>();
+    final reply = watch.read({});
+    await pumpEventQueue();
+    gate = null;
+    expect(started, contains('/api/tasks/v1/chores'));
+    hold.complete();
+    expect((await reply)['status'], 'ok');
   });
 
   test('private and unknown selections cannot redirect a read', () async {

@@ -22,9 +22,11 @@ Use the same selected list ID for both paginated Tasks reads. The phone sends on
 
 Distinguish a brief inactive phase from leaving the app. Retain the current shopping view across a wrist dip within its existing lifetime. Refresh on return and reauthorize after backgrounding. A stale context can trigger one fresh discovery without the old selection. Never retry a denial as a different list.
 
+Keep the pages read since the app opened in memory, each for the same five minutes, and show a kept page while it is read again. Before, one page was kept, so each move between lists and Today began with a loading view. Separate reads from changes, so that a tap does not wait for a read. watchOS often reports the phone out of reach for a moment on wake, so wait one second before the Watch calls itself offline. While the wrist is down, leave that decision to the next raise or to the closing of the app. Hub starts reads that do not depend on each other at the same time.
+
 ## Risks / Trade-offs
 
-A disconnected Watch cannot learn about immediate revocation. Limit list content to the foreground shopping view for five minutes in memory and clear it immediately on known invalidation. Revalidate on return. A paired phone may be unable to serve a request while locked. Prove a round trip with Hub backgrounded and the phone locked before expanding beyond Shopping. If it fails, revisit the bridge before shipping.
+A disconnected Watch cannot learn about immediate revocation. Limit content to the open app for five minutes in memory and clear it immediately on known invalidation. Revalidate on return. A paired phone may be unable to serve a request while locked. Prove a round trip with Hub backgrounded and the phone locked before expanding beyond Shopping. If it fails, revisit the bridge before shipping.
 
 ## Distribution and development builds
 

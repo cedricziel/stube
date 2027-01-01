@@ -24,7 +24,7 @@ The companion SHALL use the current Hub session and show the selected household.
 
 #### Scenario: Disconnect in the aisle
 
-- **WHEN** the phone or server becomes unreachable
+- **WHEN** the server becomes unreachable, or the phone stays unreachable for a second while the Watch app is active
 - **THEN** disable edits and show only the already open shared shopping list with its last refresh time until the view closes or five minutes from that refresh, whichever comes first.
 - **AND** hide chores and events, discard expired data and refresh before enabling actions on reconnect.
 
@@ -145,11 +145,18 @@ The Watch SHALL display its own marketing version and build number at the bottom
 - **THEN** the household and shared lists appear as named navigation links with distinct symbols for shopping, chores and custom lists. The build appears below them.
 - **AND** opening a list shows only that list’s rows from the top, with a native back button and refresh control. Returning to the directory requires no new request.
 
+#### Scenario: Return to a page already read
+
+- **WHEN** a member opens a list, **My due tasks** or Today again within five minutes of its last successful refresh and without leaving the app
+- **THEN** the Watch shows that page at once and reads it again. A full loading view appears only when it has nothing to show.
+- **AND** a tap on a row during that read is sent and replaces the read, while a second tap during a change is not sent.
+- **AND** the Watch drops every kept page when the app closes, goes offline or loses access, and a kept list as soon as Hub no longer names it. Chores on kept pages go after a completion.
+
 #### Scenario: Scan a mixed list
 
 - **WHEN** a shared list includes open items, weekly tasks and checked items
 - **THEN** open items appear first, followed by weekly tasks in due-date order and checked items last. Each weekly row shows its due date.
-- **AND** switching lists never shows another list's rows while waiting. Offline access is limited to the already open list.
+- **AND** switching lists never shows another list's rows under the new name while waiting. Offline access is limited to the already open list.
 
 ### Requirement: Watch face count
 

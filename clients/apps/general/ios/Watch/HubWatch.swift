@@ -32,12 +32,20 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   @Published var path: [String] = [] {
-    didSet { if path != oldValue { shopping.draft = nil } }
+    didSet {
+      guard path != oldValue else { return }
+      shopping.draft = nil
+      // Today reads itself again each time it opens.
+      if let id = path.last, shopping.reopen(id, at: .now), id != Shopping.todayRoute {
+        refresh(list: id)
+      }
+    }
   }
 
   func editDraft(_ label: String?) { shopping.draft = label }
 
-  private var active = false
+  private var phase = ScenePhase.background
+  private var active: Bool { phase == .active }
   private var retry: Task<Void, Never>?
   private var lastInvalidation: String?
   private let session = WCSession.default
@@ -51,11 +59,13 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   func transition(to phase: ScenePhase) {
     retry?.cancel()
-    active = phase == .active
+    self.phase = phase
     switch phase {
     case .active: refresh()
     case .inactive: shopping.suspend()
-    default: shopping.close()
+    default:
+      if shopping.interrupted { shopping.disconnect(at: .now) }
+      shopping.close()
     }
   }
 
@@ -106,9 +116,15 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  private func disconnected(list: String?, canRetry: Bool) {
-    shopping.disconnect(at: .now)
-    guard canRetry else { return }
+  /// The phone is often out of reach for a moment while the Watch wakes up or the wrist is down.
+  private func disconnected(list: String? = nil, canRetry: Bool = true) {
+    guard canRetry, phase != .background else {
+      shopping.disconnect(at: .now)
+      return
+    }
+    shopping.interrupt()
+    guard active else { return }
+    retry?.cancel()
     retry = Task { @MainActor in
       try? await Task.sleep(for: .seconds(1))
       guard !Task.isCancelled else { return }
@@ -133,7 +149,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   func sessionReachabilityDidChange(_ session: WCSession) {
     DispatchQueue.main.async {
       if !session.isReachable {
-        self.shopping.disconnect(at: .now)
+        self.disconnected()
       } else if !self.shopping.loading {
         self.refresh()
       }
@@ -154,6 +170,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
     DispatchQueue.main.async {
       if message["clockChanged"] != nil {
+        self.shopping.clockChanged()
         if self.path.last == Shopping.todayRoute { self.refresh() }
         return
       }
@@ -176,7 +193,7 @@ struct ShoppingView: View {
         NavigationLink(value: Shopping.todayRoute) {
           Label("Today", systemImage: "calendar")
         }
-        if let page = shopping.page, shopping.message == nil, page.selected != Shopping.todayRoute {
+        if let page = shopping.directory, shopping.message == nil {
           Section {
             NavigationLink(value: Shopping.assigned) {
               Label("My due tasks", systemImage: "checklist")
@@ -198,6 +215,8 @@ struct ShoppingView: View {
           } header: {
             Label(page.household, systemImage: "house.fill")
           }
+        } else if shopping.message == nil {
+          ProgressView("Loading")
         }
         if let label = Shopping.buildLabel(Bundle.main.infoDictionary ?? [:]) {
           Text("Watch \(label)")
@@ -254,7 +273,8 @@ struct ShoppingView: View {
     }
     .onChange(of: shopping.loading) { _, loading in
       // Returning before a completion replies must not supersede its write.
-      if !loading, phone.path.last == Shopping.todayRoute, let page = shopping.page,
+      // After an interruption the phone retries by itself.
+      if !loading, !shopping.interrupted, phone.path.last == Shopping.todayRoute, let page = shopping.page,
         page.selected != Shopping.todayRoute, shopping.message == nil
       {
         phone.refresh()
@@ -289,8 +309,6 @@ struct ShoppingView: View {
           Text("Updated \(updated, style: .time)").font(.footnote)
         }
       }
-    } else if shopping.page == nil {
-      ProgressView("Loading")
     }
   }
 }
@@ -312,6 +330,13 @@ private struct WatchControls: ViewModifier {
   @Environment(\.scenePhase) private var phase
   @FocusState private var scrollFocused: Bool
 
+  /// An empty screen shows its own progress.
+  private var showsContent: Bool {
+    let shopping = phone.shopping
+    let page = list.map(shopping.pageForList) ?? shopping.directory
+    return page != nil || shopping.message != nil
+  }
+
   func body(content: Content) -> some View {
     content
       .focused($scrollFocused)
@@ -323,10 +348,11 @@ private struct WatchControls: ViewModifier {
       .onChange(of: phase) { _, phase in scrollFocused = phase == .active }
       .toolbar {
         ToolbarItem(placement: .bottomBar) {
-          if phone.shopping.loading {
+          if phone.shopping.loading && showsContent {
             ProgressView()
           } else {
             Button("Refresh", systemImage: "arrow.clockwise") { phone.refresh(list: list) }
+              .disabled(phone.shopping.loading)
           }
         }
       }
@@ -346,7 +372,7 @@ private struct TaskRows: View {
       Label {
         Text(item.label).strikethrough(item.checked)
       } icon: {
-        if retry && phone.shopping.loading {
+        if retry && phone.shopping.writing {
           ProgressView()
         } else {
           Image(systemName: retry ? "arrow.clockwise" : icon).foregroundStyle(.mint)
@@ -356,7 +382,7 @@ private struct TaskRows: View {
     .accessibilityLabel(Text(item.label))
     .accessibilityValue(item.checked ? "Checked" : "Unchecked")
     .accessibilityHint(retry ? "Retry change" : item.checked ? "Undo check" : "Check off")
-    .disabled(phone.shopping.loading || phone.shopping.message != nil ||
+    .disabled(phone.shopping.writing || phone.shopping.message != nil ||
       phone.shopping.draft != nil || phone.shopping.addition != nil ||
       phone.shopping.completion != nil || (phone.shopping.unconfirmed != nil && !retry))
   }
@@ -392,7 +418,7 @@ private struct AddItem: View {
   var body: some View {
     Section {
       if let addition = shopping.addition {
-        if shopping.loading {
+        if shopping.writing {
           ProgressView("Waiting for Hub")
         } else {
           Text("Add unconfirmed").font(.headline)
@@ -410,11 +436,11 @@ private struct AddItem: View {
           if !shopping.validLabel { Text("Edit the name. Use up to 200 characters.") }
         }
         Button("Confirm add") { phone.refresh(list: list, adding: true) }
-          .disabled(!shopping.validLabel || shopping.loading || shopping.message != nil)
+          .disabled(!shopping.validLabel || shopping.writing || shopping.message != nil)
         Button("Cancel", role: .cancel) { phone.editDraft(nil) }
       } else {
         Button("Add item", systemImage: "plus") { phone.editDraft("") }
-          .disabled(shopping.loading || shopping.message != nil || shopping.unconfirmed != nil ||
+          .disabled(shopping.writing || shopping.message != nil || shopping.unconfirmed != nil ||
             shopping.completion != nil)
       }
     }
@@ -425,9 +451,7 @@ private struct TodayRows: View {
   @ObservedObject var phone: Phone
 
   var body: some View {
-    if phone.shopping.loading {
-      ProgressView("Loading")
-    } else if let page = phone.shopping.pageForList(Shopping.todayRoute) {
+    if let page = phone.shopping.pageForList(Shopping.todayRoute) {
       Label(page.household, systemImage: "house.fill").font(.footnote)
       Section("Next event") {
         if page.calendarAvailable != true {

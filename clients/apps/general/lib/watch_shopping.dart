@@ -17,6 +17,12 @@ void watchSignedOut() {
   watchChannel.setMethodCallHandler((_) async => {'status': 'signedOut'});
 }
 
+/// Waits for two reads at once and fails with the first error itself.
+Future<(A, B)> _both<A, B>(Future<A> a, Future<B> b) async {
+  await Future.wait<void>([a, b], eagerError: true);
+  return (await a, await b);
+}
+
 /// Handles shared shopping requests for one lifetime of a Hub household.
 final class WatchShopping {
   /// [api] must stop supplying credentials when the household stops being current.
@@ -66,21 +72,23 @@ final class WatchShopping {
     final request = ++_request;
     bool stale() => _ended || request != _request;
     try {
-      final manifest = await api.get<Map<String, dynamic>>(
+      final manifest = api.get<Map<String, dynamic>>(
         '/api/v1/ui/manifest',
         decode: (value) => value! as Map<String, dynamic>,
       );
-      final home = manifest['household'] as Map<String, dynamic>;
-      if (stale() || home['id'] != household) return {'status': 'reset'};
       if (todayRequest) {
-        final summary = await watchToday(
-          api,
-          accountId,
-          args,
-          tasksEnabled: tasksEnabled,
-          calendarEnabled: calendarEnabled,
+        final (found, summary) = await _both(
+          manifest,
+          watchToday(
+            api,
+            accountId,
+            args,
+            tasksEnabled: tasksEnabled,
+            calendarEnabled: calendarEnabled,
+          ),
         );
-        if (stale()) return {'status': 'reset'};
+        final home = found['household'] as Map<String, dynamic>;
+        if (stale() || home['id'] != household) return {'status': 'reset'};
         return {
           'status': 'ok',
           'context': _context,
@@ -89,11 +97,12 @@ final class WatchShopping {
         };
       }
       final tasks = TasksApi(api);
-      final lists = await tasks
-          .listTaskListsAll()
-          .where((row) => row.kind == 'shared')
-          .toList();
-      if (stale()) return {'status': 'reset'};
+      final (found, lists) = await _both(
+        manifest,
+        tasks.listTaskListsAll().where((row) => row.kind == 'shared').toList(),
+      );
+      final home = found['household'] as Map<String, dynamic>;
+      if (stale() || home['id'] != household) return {'status': 'reset'};
       final today = now().toIso8601String().substring(0, 10);
       final directory = {
         'status': 'ok',
@@ -179,16 +188,14 @@ final class WatchShopping {
         if (stale()) return {'status': 'reset'};
         return await read({'context': _context, 'list': selected});
       }
-      final items = selected == null
-          ? <ShoppingItem>[]
-          : await tasks.listShoppingAll(listId: selected).toList();
-      if (stale()) return {'status': 'reset'};
       if (args.containsKey('item')) {
         if (selected == null ||
             args['list'] != selected ||
             args['key'] is! String) {
           return {'status': 'denied'};
         }
+        final items = await tasks.listShoppingAll(listId: selected).toList();
+        if (stale()) return {'status': 'reset'};
         final item = items.where((row) => row.id == args['item']).firstOrNull;
         if (item == null) return {'status': 'denied'};
         if (args['revision'] != item.revision.toString() ||
@@ -208,9 +215,12 @@ final class WatchShopping {
         if (stale()) return {'status': 'reset'};
         return await read({'context': _context, 'list': selected});
       }
-      final chores = selected == null
-          ? <WeeklyChore>[]
-          : await tasks.listChoresAll(listId: selected).toList();
+      final (items, chores) = selected == null
+          ? (<ShoppingItem>[], <WeeklyChore>[])
+          : await _both(
+              tasks.listShoppingAll(listId: selected).toList(),
+              tasks.listChoresAll(listId: selected).toList(),
+            );
       if (stale()) return {'status': 'reset'};
       return {
         ...directory,

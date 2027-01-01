@@ -133,14 +133,14 @@ struct Shopping {
   }
 
   mutating func confirmAdd(list: String) -> Request? {
-    guard !loading, message == nil, unconfirmed == nil, completion == nil,
-      pageForList(list)?.name != nil,
+    guard !writing, message == nil, unconfirmed == nil, completion == nil,
+      let page, page.selected == list, page.name != nil,
       addition != nil || validLabel
     else { return nil }
     conflict = false
     addition = addition ?? Addition(label: reviewLabel)
     draft = nil
-    var request = begin(list: list)
+    var request = begin(list: list, writing: true)
     request.addition = addition
     return request
   }
@@ -148,7 +148,9 @@ struct Shopping {
   private(set) var unconfirmed: Change?
   private(set) var conflict = false
   private var context, selection: String?
-  private var pending: (id: UUID, suspended: Bool)?
+  private var pending: (id: UUID, writing: Bool, suspended: Bool)?
+  /// Pages read since the app opened, so that going back does not start from nothing.
+  private var kept: [String: (page: Page, updated: Date)] = [:]
   private(set) var face: FaceCount?
   private(set) var page: Page?
   private(set) var updated: Date?
@@ -156,10 +158,21 @@ struct Shopping {
   var weeklyUnavailable: Bool { message == nil && page?.selected != nil && page?.chores == nil }
   var showsEmpty: Bool { message == nil && !weeklyUnavailable && page?.isEmpty == true }
   var loading: Bool { pending != nil }
-  var deadline: Date? {
-    guard let updated else { return nil }
+  /// The phone went out of reach and the Watch has not called itself offline yet.
+  private(set) var interrupted = false
+  /// A read may be replaced by a tap. A change may not.
+  var writing: Bool { pending?.writing == true }
+  /// The page that names the household's lists. Today does not.
+  var directory: Page? {
+    if let page, page.selected != Self.todayRoute { return page }
+    return kept.values.filter { $0.page.selected != Self.todayRoute }
+      .max { $0.updated < $1.updated }?.page
+  }
+  var deadline: Date? { updated.map { Self.expiry(of: page, read: $0) } }
+
+  private static func expiry(of page: Page?, read updated: Date) -> Date {
     let expiry = updated.addingTimeInterval(FaceCount.lifetime)
-    guard selection == Self.todayRoute, let zone = TimeZone(identifier: page?.zone ?? "") else {
+    guard page?.selected == todayRoute, let zone = TimeZone(identifier: page?.zone ?? "") else {
       return expiry
     }
     var calendar = Calendar(identifier: .gregorian)
@@ -168,35 +181,60 @@ struct Shopping {
   }
 
   func pageForList(_ id: String) -> Page? {
-    page?.selected == id ? page : nil
+    page?.selected == id ? page : kept[id]?.page
+  }
+
+  /// Shows a page read before while it is read again. False if there is none to show.
+  mutating func reopen(_ id: String, at now: Date) -> Bool {
+    guard message == nil, page?.selected != id, let known = kept[id],
+      now < Self.expiry(of: known.page, read: known.updated)
+    else { return false }
+    page = known.page
+    updated = known.updated
+    selection = id
+    conflict = false
+    draft = nil
+    addition = nil
+    return true
+  }
+
+  /// The day or the time zone of a kept Today may be wrong now.
+  mutating func clockChanged() { kept[Self.todayRoute] = nil }
+
+  /// Gives up waiting for a reply without calling the Watch offline yet.
+  mutating func interrupt() {
+    pending = nil
+    interrupted = true
   }
 
   func isPending(_ request: Request) -> Bool { pending?.id == request.id }
 
-  mutating func begin(list: String? = nil) -> Request {
+  mutating func begin(list: String? = nil, writing: Bool = false) -> Request {
     let previous = selection == Self.todayRoute ? nil : selection
     let request = Request(context: context, list: list ?? previous)
-    pending = (request.id, false)
+    pending = (request.id, writing, false)
+    interrupted = false
     return request
   }
 
   mutating func toggle(_ item: Page.Item, list: String) -> Request? {
-    guard !loading, completion == nil, message == nil, draft == nil, addition == nil, let page = pageForList(list),
+    guard !writing, completion == nil, message == nil, draft == nil, addition == nil,
+      let page, page.selected == list,
       page.items.contains(where: {
         $0.id == item.id && $0.revision == item.revision && $0.checked == item.checked
       }), unconfirmed?.matches(item) != false
     else { return nil }
     conflict = false
     unconfirmed = unconfirmed ?? Change(item: item.id, revision: item.revision, checked: !item.checked)
-    var request = begin(list: list)
+    var request = begin(list: list, writing: true)
     request.change = unconfirmed
     return request
   }
 
   mutating func complete(_ row: Page.Chore, list: String) -> Request? {
-    guard !loading, unconfirmed == nil, draft == nil, addition == nil,
+    guard !writing, unconfirmed == nil, draft == nil, addition == nil,
       message == nil, let source = row.list,
-      let page = pageForList(list), let today = page.today, row.dueOn <= today,
+      let page, page.selected == list, let today = page.today, row.dueOn <= today,
       source == list || list == Self.assigned,
       page.lists.contains(where: { $0.id == source })
     else { return nil }
@@ -204,7 +242,7 @@ struct Shopping {
     guard intent.matches(row), page.chores?.contains(where: intent.matches) == true else { return nil }
     conflict = false
     completion = intent
-    var request = begin(list: list)
+    var request = begin(list: list, writing: true)
     request.completion = intent
     return request
   }
@@ -222,6 +260,8 @@ struct Shopping {
     draft = nil
     addition = nil
     pending = nil
+    interrupted = false
+    kept = [:]
     page = nil
     updated = nil
     message = nil
@@ -229,6 +269,8 @@ struct Shopping {
 
   mutating func disconnect(at now: Date) {
     pending = nil
+    interrupted = false
+    kept = [:]
     face = nil
     draft = nil
     message = "Offline"
@@ -243,6 +285,7 @@ struct Shopping {
 
   mutating func expire(at now: Date) {
     if face?.value(at: now) == nil { face = nil }
+    kept = kept.filter { now < Self.expiry(of: $0.value.page, read: $0.value.updated) }
     guard let deadline, now >= deadline else { return }
     draft = nil
     addition = nil
@@ -302,6 +345,7 @@ struct Shopping {
       selection = incoming.selected
       page = incoming
       updated = now
+      keep(incoming, completed: request.completion != nil, at: now)
       face = incoming.name.map { _ in
         FaceCount(
           count: incoming.remaining.count, deadline: now.addingTimeInterval(FaceCount.lifetime))
@@ -317,6 +361,19 @@ struct Shopping {
       message = "List unavailable."
     }
     return false
+  }
+
+  private mutating func keep(_ incoming: Page, completed: Bool, at now: Date) {
+    // The finished chore may also stand on other pages.
+    if completed { kept = [:] }
+    if incoming.selected != Self.todayRoute {
+      let shared = Set(incoming.lists.map(\.id) + [Self.todayRoute, Self.assigned])
+      kept = kept.filter { shared.contains($0.key) }
+    }
+    guard let selected = incoming.selected else { return }
+    var page = incoming
+    page.next = nil
+    kept[selected] = (page, now)
   }
 }
 
