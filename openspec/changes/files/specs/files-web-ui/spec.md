@@ -509,6 +509,11 @@ The details panel SHALL show a node's shares and links and let users with `share
 - **WHEN** a visitor opens a folder link on a phone
 - **THEN** the visitor sees the folder's files, can download one or the whole folder, and sees no sidebar, upload or edit action
 
+#### Scenario: Large text on a narrow phone
+
+- **WHEN** the visitor's text is twice as large and they open a file in a window 320 px wide
+- **THEN** the file's name shows, and Download goes below it
+
 #### Scenario: One file after another
 
 - **WHEN** a visitor opens a file of a shared folder and presses Next file, Previous file or an arrow key outside a player

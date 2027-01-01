@@ -784,9 +784,18 @@
     .size:not([role]) {
       display: none;
     }
+    /* A name without room for a few letters keeps the line, and the button goes below it. */
+    .bar {
+      flex-wrap: wrap;
+    }
+    .name {
+      flex-basis: 5em;
+    }
+    .bar:not(.many) > :global(.download) {
+      margin-inline-start: auto;
+    }
     /* The name keeps its line, and the buttons get one of their own, whatever the save says. */
     .many {
-      flex-wrap: wrap;
       gap: var(--space-1);
     }
     .many::after {
