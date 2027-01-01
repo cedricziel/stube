@@ -55,6 +55,7 @@ export const groups = [
       "files-member-sharing.md",
       "file-requests.md",
       "files-search.md",
+      "files-app-and-finder.md",
       "paper-letters.md",
       "files-previews.md",
       "files-mounts.md",
