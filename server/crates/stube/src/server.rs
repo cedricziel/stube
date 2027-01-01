@@ -1032,6 +1032,10 @@ pub(crate) fn core_module(
             "activity-rest",
             crate::activity::contribute(search, activity_public_url.clone()),
         )
+        .with_part(
+            "comparison-account-purge",
+            crate::comparisons::contribute_account_purge,
+        )
         .with_part("mcp", stube_mcp::contribute)
         .with_part("notify", stube_notify::http::contribute(notify))
         .with_tools(crate::core_module::CoreTools::new(

@@ -1,4 +1,4 @@
-package stube:core@1.65.0;
+package stube:core@1.66.0;
 
 // Previews of a module's files (change shared-thumbnails). The calling module, the
 // household and the principal are implicit in the host call context.

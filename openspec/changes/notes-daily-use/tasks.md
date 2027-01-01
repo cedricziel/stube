@@ -9,7 +9,7 @@ Groups 3, 4, 7, 8 and 9 moved to the change `notes-app`, which gives Notes an ap
 A member reads a recipe or a list as it is meant to look, on the web and in Hub.
 
 - [x] 1.1 Turn the parsed text into fixed elements; prove with `web/test/note-view.test.ts` `headings_lists_checkboxes_and_tables_are_shown`, `html_in_a_note_is_text`, `a_script_link_is_text`, `a_picture_from_the_internet_is_a_link`, `deep_nesting_falls_back_to_the_source` and `properties_at_the_top_are_plain_text`.
-- [x] 1.2 Show it in the viewer for members, with **Source**; prove with `a_note_opens_formatted_and_shows_its_source`, `without_access_nothing_is_shown`, `a_guest_sees_the_source`, an axe check, and in Chromium with the real bundle under the host's policy `clients/packages/stube_module/web/e2e/files-note.test.ts` `a_harmful_note_runs_and_loads_nothing`, `nothing_in_a_note_looks_like_a_control_of_stube`, `a_note_that_keeps_the_parser_busy_leaves_the_page_free` and `a_huge_note_lays_out_only_what_is_seen`.
+- [x] 1.2 Show it in the viewer for members, with **Source**; prove with `a_note_opens_formatted_and_shows_its_source`, `without_access_nothing_is_shown`, `a_guest_sees_the_source` (replaced in group 16), an axe check, and in Chromium with the real bundle under the host's policy `clients/packages/stube_module/web/e2e/files-note.test.ts` `a_harmful_note_runs_and_loads_nothing`, `nothing_in_a_note_looks_like_a_control_of_stube`, `a_note_that_keeps_the_parser_busy_leaves_the_page_free` and `a_huge_note_lays_out_only_what_is_seen`.
 - [x] 1.3 Check that a link opens outside Hub's page; prove with `files-note.test.ts` `a_link_in_a_note_leaves_the_page_alone`.
 - [x] 1.4 Record the size the parser adds, amend `files`, update `docs/files-previews.md` with a new picture and run the `verify` skill.
 
@@ -106,3 +106,9 @@ Decided by the user on 29 December 2026: every save stays a version for ever. No
 Requires: notes-daily-use group 13
 
 - [x] 15.1 Join the changes of two people line by line, save the joined text for the newest version, and keep both texts where the same block changed: `note-join.test.ts`, `notes-together.test.ts`. After a conflict there is one copy, and typing goes on in it.
+
+## 16. Guests read a note formatted (scope `files`)
+
+Requires: notes-daily-use group 1
+
+- [x] 16.1 Show a note formatted on the share page, with **Source**, nothing to tick or change and nothing loaded that it names, and let its links open files of the shared folder only; prove with `note-view.test.ts` `a_guest_reads_a_note_formatted_and_changes_nothing_in_it`, `a_guest_loads_no_picture_of_a_note`, `a_guest_follows_links_inside_the_shared_folder_only`, `a_lost_lookup_costs_a_guest_one_link`, `a_busy_server_is_asked_no_more_and_found_links_stay`, `a_note_of_many_links_asks_for_a_hundred` and `a_note_shared_alone_leads_to_no_other_file`.

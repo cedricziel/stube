@@ -137,11 +137,16 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 13c-change. Edit, turn off and delete rules
 
-- [ ] 13c-change.1 After 13c-create, fail `stale_edit_conflicts`, `rule_turns_off_without_source_access` and `deleted_rule_leaves_nothing` before exposing edit, turn off and delete through the same service in REST and MCP. An edit only of a rule that is off. Reject a stale revision with 409. Turning off and deletion work after source access ended. Extend purge. Regenerate the clients.
+- [x] 13c-change.1 After 13c-create, fail `stale_edit_conflicts`, `rule_turns_off_without_source_access` and `deleted_rule_leaves_nothing` before exposing edit, turn off and delete through the same service in REST and MCP. An edit only of a rule that is off. Reject a stale revision with 409. Turning off and deletion work after source access ended. Regenerate the clients.
+- [x] 13c-change.2 Fail `purge_removes_rules_and_bindings_for_the_household_and_deleted_accounts` before removing a deleted account's rules, runs and comparison bindings, and a purged module's bindings.
 
 ## 13d. Turn a rule on with consent
 
-- [ ] 13d.1 After 12d and 13c-change, fail `rule_activation_requires_confirmation`, `edit_of_active_rule_requires_new_approval` and `activation_failure_leaves_rule_off` before exposing activation through REST and MCP. The request names the revision the member reviewed. The MCP tool always asks for confirmation. Bind, approve and turn on in one transaction. An edit that changes the source, target or label starts a new generation and cancels pending work. Activation while stock is already low adds nothing.
+- [x] 13d.1 After 12d and 13c-change, fail `rule_activation_requires_confirmation`, `edit_of_active_rule_requires_new_approval` and `activation_failure_leaves_rule_off` before exposing activation through REST and MCP. The request names the revision the member reviewed. The MCP tool always asks for confirmation. Bind, approve and turn on in one transaction. An edit that changes the source, target or label starts a new generation and cancels pending work. Activation while stock is already low adds nothing.
+
+## 13e. Name the table in the question
+
+- [x] 13e.1 Fail `activation_question_names_the_table` before Tables resolves its collections by name for members who can view them. Until then the question names the list and label, and shows the table, row and fields only as IDs.
 
 ## 14. Inspect and retry
 

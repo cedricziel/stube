@@ -14,6 +14,9 @@ enum PhotosSelectionKind {
   /// Takes them out of the album.
   removeFromAlbum(Icons.remove_circle_outline),
 
+  /// Says that they show somebody else than the person whose page it is.
+  notThisPerson(Icons.person_off_outlined),
+
   /// Saves them as a ZIP, where a panel asks for the place.
   saveZip(Icons.download_outlined),
 

@@ -23,6 +23,7 @@ export type Hit = Pick<
   | "snippet"
   | "subtitle"
   | "in_own_space"
+  | "shared_space"
   | "line"
 >;
 

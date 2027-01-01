@@ -23,7 +23,7 @@ use crate::scan::problem_response;
 use crate::tree::lock_nodes;
 
 /// The root folder of a home space carries this name; clients render "Home".
-const HOME_ROOT: &str = "Home";
+pub(crate) const HOME_ROOT: &str = "Home";
 
 /// The name shown for a home nobody owns any more, when the hand-over did not set one.
 const ORPHANED_HOME: &str = "Former member's home";

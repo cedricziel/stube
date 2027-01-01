@@ -24,12 +24,12 @@ Placement: module. Everything server-side lives in the `photos` module crate and
 REST endpoints added (all under `/api/photos/v1`):
 
 - `POST /intelligence/reprocess`, `POST /intelligence/recluster`, `GET /intelligence/recluster/{id}`.
-- `GET /persons`, `GET /persons/{id}`, `PATCH /persons/{id}`, `DELETE /persons/{id}`, `POST /persons/{id}/merge`, `POST /persons/{id}/split`, `GET /persons/{id}/faces`.
+- `GET /persons`, `GET /persons/{id}`, `PATCH /persons/{id}`, `DELETE /persons/{id}`, `POST /persons/{id}/merge`, `POST /persons/{id}/split`, `POST /persons/{id}/assets/remove`, `GET /persons/{id}/faces`.
 - `GET /assets/{id}/faces`, `PUT /faces/{id}/person`, `GET /faces/{id}/thumbnail`, `DELETE /faces`.
 - Filled through the hook, not added: the `intelligence` section of Photos' `GET /api/photos/v1/status` (and `photos_status`).
 - Changed: `GET /api/v1/search` and `core_search` gain the photos semantic space, `photos/person` hits and the `semantic` response member; `mode=semantic` answers 503 when the embedder fails.
 
-MCP tools added: `photos_list_persons`, `photos_get_person`, `photos_list_person_faces`, `photos_list_asset_faces`, `photos_update_person`, `photos_merge_persons`, `photos_split_person`, `photos_assign_face`, `photos_delete_person`. `DELETE /faces`, reprocess, re-cluster and face thumbnails are REST only (design D12).
+MCP tools added: `photos_list_persons`, `photos_get_person`, `photos_list_person_faces`, `photos_list_asset_faces`, `photos_update_person`, `photos_merge_persons`, `photos_split_person`, `photos_take_off_person`, `photos_assign_face`, `photos_delete_person`. `DELETE /faces`, reprocess, re-cluster and face thumbnails are REST only (design D12).
 
 Worker API (internal, not reachable through the gateway): `GET /healthz`, `GET /readyz`, `GET /v1/info`, `GET /v1/models`, `GET /metrics`, `POST /v1/image-embeddings`, `POST /v1/text-embeddings`, `POST /v1/faces`.
 

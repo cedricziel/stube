@@ -511,6 +511,8 @@ public struct FilesNode: Decodable, Sendable {
     public let space: String
     /// The row version (metadata `ETag`).
     public let version: Int64
+    /// Whether this is the top of a whole space; only a share link is told, and only when it is.
+    public let wholeSpace: Bool?
 
     enum CodingKeys: String, CodingKey {
         case available = "available"
@@ -531,6 +533,7 @@ public struct FilesNode: Decodable, Sendable {
         case size = "size"
         case space = "space"
         case version = "version"
+        case wholeSpace = "whole_space"
     }
 }
 
@@ -675,6 +678,8 @@ public struct FilesTrashItem: Decodable, Sendable {
     public let space: String
     /// The row version (metadata `ETag`).
     public let version: Int64
+    /// Whether this is the top of a whole space; only a share link is told, and only when it is.
+    public let wholeSpace: Bool?
     /// Visible folder ancestors of the original parent, root first, as global folder IDs,
     /// including the immediate parent when visible; empty when the immediate parent is
     /// missing or not visible, even when a higher folder is visible.
@@ -707,6 +712,7 @@ public struct FilesTrashItem: Decodable, Sendable {
         case size = "size"
         case space = "space"
         case version = "version"
+        case wholeSpace = "whole_space"
         case originalAncestorIds = "original_ancestor_ids"
         case originalPath = "original_path"
         case purgeAt = "purge_at"

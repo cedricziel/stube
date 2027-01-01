@@ -84,6 +84,9 @@ pub async fn purge_data(
     module: &str,
     hook: Option<(&dyn PurgeHook, &ModuleCtx)>,
 ) -> Result<(), Problem> {
+    // Comparison bindings belong to this module through their consumer. Remove them
+    // before the module's rules so locks follow comparison before rule, as on turn-off.
+    stube_db::records::purge_consumer_comparisons(tx, module).await?;
     match hook {
         Some((hook, ctx)) => hook.purge(ctx, tx).await?,
         None => default_purge(tx, module).await?,

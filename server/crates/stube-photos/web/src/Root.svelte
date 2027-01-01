@@ -186,6 +186,8 @@
   // The People screen and the title of a person's page come when they are first wanted.
   const loadPeople = (): Promise<typeof import("./People.svelte")> => import("./People.svelte");
   const loadPersonHead = (): Promise<typeof import("./PersonHead.svelte")> => import("./PersonHead.svelte");
+  /** Whether People shows the hidden ones too, also after one of them was open. */
+  let hiddenPeople = $state(false);
   /** Whether the household lets Stube recognise faces; `null` until that is known. */
   let faces: boolean | null = $state(null);
   /** Whether that was answered, or could not be. */
@@ -383,8 +385,19 @@
             },
           ]
         : []),
+      ...(person
+        ? [{ id: "not-them", label: texts.selection.notThisPerson, keep: true, disabled: bulkBusy, onselect: () => {
+            notThem = { person, assets: assets.map(({ id }) => id), one: one !== undefined };
+            askingNotThem = true;
+          } }]
+        : []),
     ];
   }
+  /** The photos that show somebody else, as they were when the member said so. */
+  let notThem: { readonly person: string; readonly assets: readonly string[]; readonly one: boolean } | null =
+    $state.raw(null);
+  let askingNotThem = $state(false);
+  const loadNotThem = (): Promise<typeof import("./NotThisPerson.svelte")> => import("./NotThisPerson.svelte");
   const selectionActions = $derived.by((): ItemAction[] => {
     const current = activeBucket;
     const covered = current && coverage(selection, monthIdsOf(current));
@@ -1856,8 +1869,12 @@
           signal={ctx.signal}
           off={faces === null && !facesAsked ? null : faces === false}
           from={lastPerson}
+          bind:hidden={hiddenPeople}
           onopen={(id: string) => {
             ctx.navigate(personPath(id));
+          }}
+          onsaid={(message: string) => {
+            ctx.toast(message);
           }}
           tabs={compact ? peopleTabs : undefined}
         />
@@ -1897,6 +1914,10 @@
               {compact}
               onback={() => {
                 ctx.navigate(PEOPLE_PATH);
+              }}
+              onmerged={() => void revalidate()}
+              onsaid={(message: string) => {
+                ctx.toast(message);
               }}
             />
           {/snippet}
@@ -2187,6 +2208,25 @@
       }}
     />
     <AddToAlbum bind:open={adding} api={ctx.api} signal={ctx.signal} ids={addIds} ondone={addDone} />
+  {/if}
+  {#if notThem && notThem.person === person && !away}
+    {@const about = notThem}
+    <Lazy load={loadNotThem}>
+      {#snippet children({ default: NotThisPerson })}
+        <NotThisPerson
+          bind:open={askingNotThem}
+          api={ctx.api}
+          signal={ctx.signal}
+          person={about.person}
+          assets={about.assets}
+          ondone={(message: string) => {
+            if (!about.one) leaveSelecting(false);
+            ctx.toast(message);
+            void revalidate().then(focusAfterPicker);
+          }}
+        />
+      {/snippet}
+    </Lazy>
   {/if}
   <!-- Always in the page, so a screen reader that watches it sees the text arrive; a region that is
        inserted together with its message may not be announced. -->

@@ -34,6 +34,7 @@ function host() {
   const link = new LinkSession(grant, () => Promise.resolve(grant), vi.fn());
   const refused = vi.spyOn(link, "refused");
   const events = new EventTarget();
+  const setMissing = vi.fn<(missing: boolean) => void>();
   const setTitle = vi.fn<(title: string, shared: boolean) => void>();
   const ctx: ModuleContext = createLinkContext(
     {
@@ -51,6 +52,7 @@ function host() {
       toasts: new Toasts(),
       progress: new Progress(),
       setTitle,
+      setMissing,
       close: vi.fn(),
       locale: "en-GB",
       timeZone: "Europe/Berlin",
@@ -62,7 +64,7 @@ function host() {
     entries.pop();
     events.dispatchEvent(new Event("popstate"));
   };
-  return { ctx, send, setTitle, back, entries, refused };
+  return { ctx, send, setTitle, setMissing, back, entries, refused };
 }
 
 it("is a whole host that knows nobody", () => {
@@ -95,6 +97,22 @@ it("api_fetch_sends_bearer_link_token", async () => {
   expect(init?.credentials).toBe("omit");
   for (const elsewhere of ["https://other.example/x", "//other.example/x"])
     await expect(ctx.api.fetch(elsewhere)).rejects.toThrow(TypeError);
+});
+
+it("tells_the_page_whether_the_shared_object_is_still_there", async () => {
+  const { ctx, send, setMissing } = host();
+  const uuid = folder.split(":").at(-1) ?? "";
+  for (const [path, status] of [
+    [`/api/files/v1/nodes/${uuid}`, 404],
+    [`/api/files/v1/nodes/${uuid}?fields=name`, 200],
+    [`/api/files/v1/nodes/${uuid}`, 503],
+    [`/api/files/v1/nodes/${uuid}/thumbnail`, 404],
+    ["/api/files/v1/nodes/0190aa00-0000-7000-8000-000000000009", 404],
+  ] as const) {
+    send.mockResolvedValueOnce(new Response(null, { status }));
+    await ctx.api.fetch(path);
+  }
+  expect(setMissing.mock.calls).toEqual([[true], [false], [false]]);
 });
 
 it("token_never_in_storage_cookie_or_url", async () => {

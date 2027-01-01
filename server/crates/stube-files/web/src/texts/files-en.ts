@@ -4,6 +4,9 @@ export const files = {
     title: "Places",
     /** A person's own space, which has no name. */
     home: "Home",
+    /** The whole space of somebody else, with their name when it is known. */
+    filesOf: (owner?: string | null) =>
+      owner ? `${owner}'s files` : "Shared files",
     shared: "Shared with me",
     paperwork: "Paperwork",
     trash: "Trash",

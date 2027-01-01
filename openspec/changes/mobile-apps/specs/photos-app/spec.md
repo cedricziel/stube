@@ -1359,6 +1359,93 @@ While the person has a live link to a photo, the foot of My albums SHALL show "S
 - **WHEN** the page is opened without a connection
 - **THEN** it says so and offers "Try again"
 
+### Requirement: People in Albums
+
+While Stube found somebody in photos the account may see, My albums SHALL show a row "People" in the Photos app and Hub. It opens the people as round pictures with their name or "Who is this?", those in the most photos first, and each opens their photos by month. There a member SHALL add, change or take away the name. A guest, a member who does not manage a household with faces switched off, and an older server get no row and no message.
+
+#### Scenario: A member names somebody
+
+- **WHEN** a member opens "Who is this?", chooses "Add name" and saves "Anna"
+- **THEN** the page and the list of people say "Anna", and the page shows only photos of her that the member may see
+
+#### Scenario: The answer is lost
+
+- **WHEN** no answer to a new name comes and the member saves it again
+- **THEN** the same request is sent again, so the name is set once
+
+#### Scenario: Somebody was faster
+
+- **WHEN** another member changed the person meanwhile
+- **THEN** the app says so, and saving again sets the name over what is there now
+
+#### Scenario: The person is gone
+
+- **WHEN** a member opens somebody who was joined with another person, or whose last photo went, meanwhile
+- **THEN** the page says that this person isn't here any more, offers no name, and the list of people leaves them out
+
+#### Scenario: A guest looks at Albums
+
+- **WHEN** a guest opens My albums
+- **THEN** there is no row "People" and nothing says that people exist
+
+### Requirement: Switching face recognition in the app
+
+Somebody who manages the household SHALL find the row "People" also while nobody was found, if the server has a photo worker or recognition is on. With recognition off, the page SHALL say what it does and, with a worker, offer "Switch on"; with it on, "Stop finding people" SHALL be behind More actions. Both SHALL ask first. After switching off, the page SHALL say that what was found is still stored and where to delete it. Nobody else SHALL be offered either.
+
+#### Scenario: An admin switches it on
+
+- **WHEN** an admin opens People in the Photos app or Hub, chooses "Switch on" and confirms
+- **THEN** Stube starts to look for faces in the photos of the household, and People shows them once they are found
+
+#### Scenario: An admin switches it off
+
+- **WHEN** the admin chooses "Stop finding people" and confirms
+- **THEN** nobody in the household sees people any more, and the page says that what was found is still stored
+
+#### Scenario: A member without that right
+
+- **WHEN** a member who does not manage the household opens My albums or People
+- **THEN** nothing there switches face recognition on or off
+
+#### Scenario: The answer is lost
+
+- **WHEN** no answer to the switch comes
+- **THEN** the question says so, and after closing it the page shows how the household is set now
+
+#### Scenario: The right was taken away
+
+- **WHEN** an admin lost that right before confirming the switch
+- **THEN** the question says that only somebody who manages the household can change this, and does not offer to send it again
+
+#### Scenario: The server does not say how it is
+
+- **WHEN** nobody is shown and the state of face recognition cannot be read, also right after a switch
+- **THEN** the page offers to try again and claims neither that Stube looks for people nor that it does not
+
+### Requirement: Correcting people in the app
+
+On a person's page in the Photos app and Hub a member SHALL take chosen photos off it with "Not this person", also a photo alone in its month, and make one person of this and another one with "Same person as…". Both SHALL ask first and say that the change is for everyone in the household; the second SHALL say that it cannot be undone and which name goes away. A request without an answer SHALL be sent again as the same one, a joining also after going back.
+
+#### Scenario: Somebody else in a photo
+
+- **WHEN** a member chooses a photo on Anna's page, "Not this person" and confirms
+- **THEN** the photo leaves her page for everybody and stays in the library
+
+#### Scenario: The last photo
+
+- **WHEN** the photo was the only one the member saw of that person
+- **THEN** the page closes, and the list of people leaves the person out
+
+#### Scenario: Two entries of one person
+
+- **WHEN** a member opens "Who is this?", chooses "Same person as…", then Anna, and confirms
+- **THEN** the page shows the photos of both as Anna, and People shows her once
+
+#### Scenario: The answer is lost
+
+- **WHEN** no answer comes
+- **THEN** the question stays and says so, nothing says that it worked, and trying again sends the same request
+
 ### Requirement: Save to device
 
 The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add. The action SHALL be named after the device the person holds ("Save to iPhone", "Save to iPad", "Save to phone" or "Save to tablet"), and its question SHALL be at most two sentences.

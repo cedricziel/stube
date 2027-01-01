@@ -13,6 +13,7 @@ import 'album_page.dart';
 import 'album_suggestion_review.dart';
 import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
+import 'people_page.dart';
 import 'photos_album_card.dart';
 import 'photos_album_cover_slot.dart';
 import 'photos_album_feature_card.dart';
@@ -28,6 +29,7 @@ import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
 import 'shared_links.dart';
 import 'texts/album_words.dart';
+import 'texts/people_words.dart';
 import 'texts/viewer_words.dart';
 
 /// A session-scoped view of the albums the active account owns and of those shared with it.
@@ -199,6 +201,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   int _linksRead = 0;
   bool _linksOpen = false;
   final _linksEntry = FocusNode();
+
+  /// Whether the row to the people shows: Stube found somebody in photos the account sees, or
+  /// the account can let it look for them.
+  bool _hasPeople = false;
+  int _peopleRead = 0;
+  Route<void>? _peopleRoute;
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -404,6 +412,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _linksRead++;
       _links = const [];
       _linksOpen = false;
+      _peopleRead++;
+      _hasPeople = false;
+      _leavePeople();
     }
   }
 
@@ -428,6 +439,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _keepButton.dispose();
     _name.dispose();
     _description.dispose();
+    _leavePeople();
     if (_question case final question?) {
       // The tree is being torn down, so the route leaves after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -619,6 +631,78 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     } on Object {
       // The row stays as it was.
     }
+  }
+
+  /// Asks whether there is somebody for the row. Nobody asked for it, so a refusal, as for a
+  /// guest or by an older server, is no error.
+  Future<void> _loadPeople() async {
+    final session = widget.session;
+    final read = ++_peopleRead;
+    bool current() =>
+        mounted &&
+        read == _peopleRead &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    try {
+      final client = PhotosPeopleClient(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: (_) async {},
+      );
+      final page = await client.list(limit: 1);
+      if (!current()) return;
+      final somebody =
+          page.items.isNotEmpty || _mayLook(await client.recognition());
+      if (current()) setState(() => _hasPeople = somebody);
+    } on StubeProblem catch (problem) {
+      if (current() && (problem.status == 403 || problem.status == 404)) {
+        setState(() => _hasPeople = false);
+      }
+    } on Object {
+      // The row stays as it was.
+    }
+  }
+
+  /// Whether the account manages the household and the server can find people, or already tries.
+  static bool _mayLook(PhotosIntelligence? found) {
+    final faces = found?.faces;
+    return faces?.data != null &&
+        (faces!.enabled ||
+            found?.worker?.state != PhotosWorkerState.notConfigured);
+  }
+
+  Future<void> _openPeople() async {
+    if (_peopleRoute != null) return;
+    final session = widget.session;
+    final route = _peopleRoute = MaterialPageRoute<void>(
+      builder: (_) => PeoplePage(
+        session: session,
+        httpClient: widget.httpClient,
+        isCurrent: () =>
+            mounted &&
+            identical(session, widget.session) &&
+            widget.isSessionActive(session),
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        onSignInAgain: widget.onSignInAgain,
+        copies: widget.copies,
+        now: widget.now,
+      ),
+    );
+    await Navigator.of(context).push(route);
+    if (identical(_peopleRoute, route)) _peopleRoute = null;
+    // Recognition can have been switched there.
+    if (mounted) unawaited(_loadPeople());
+  }
+
+  void _leavePeople() {
+    final route = _peopleRoute;
+    if (route == null) return;
+    _peopleRoute = null;
+    // The tree is being built or torn down, so the route leaves after this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    });
   }
 
   void _openLinks() {
@@ -890,6 +974,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     if (!_shared && replace && widget.addAssetIds == null) {
       unawaited(_loadLeftBehind());
       unawaited(_loadLinks());
+      unawaited(_loadPeople());
     }
   }
 
@@ -2303,6 +2388,15 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             ),
           if (widget.addAssetIds == null) ...[
             const Divider(height: 1),
+            if (_hasPeople && !_shared) ...[
+              ListTile(
+                contentPadding: AlbumPage.inset(context),
+                title: Text(PeopleWords.of(context).title),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _openPeople,
+              ),
+              const Divider(height: 1),
+            ],
             _heading(error),
             if (_showFilter)
               Padding(

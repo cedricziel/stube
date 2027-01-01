@@ -29,6 +29,12 @@ export 'package:stube_api/stube_api.dart'
         PhotosAlbumSummary,
         PhotosAlbumTotals,
         PhotosLeftBehindAlbum,
+        PhotosFaceData,
+        PhotosFaces,
+        PhotosIntelligence,
+        PhotosPerson,
+        PhotosPersonPage,
+        PhotosWorkerState,
         PhotosPhoneBackup,
         PhotosTimelineBucketContents,
         PhotosTimelineBucket,
@@ -72,6 +78,7 @@ export 'src/photos_albums_client.dart';
 export 'src/photos_bucket_etag.dart';
 export 'src/photos_library_client.dart';
 export 'src/photos_lookup_client.dart';
+export 'src/photos_people_client.dart';
 export 'src/photos_search_client.dart';
 export 'src/recent_files.dart';
 export 'src/secret_store.dart';

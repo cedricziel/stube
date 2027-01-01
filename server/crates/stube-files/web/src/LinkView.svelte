@@ -31,6 +31,7 @@
   import { type Listed, Listing } from "./listing.ts";
   import FolderDownload from "./FolderDownload.svelte";
   import { mounted } from "./open.ts";
+  import { visitorLabel } from "./shared-space.ts";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
 
@@ -57,7 +58,9 @@
   const FOLDER = "/folder/{id}";
   /** A touch screen opens an entry on tap; it has no reliable double click. */
   const touch = new MediaQuery("(pointer: coarse)");
-  const { sorts } = filesTexts();
+  const { sorts, places } = filesTexts();
+  const labelOf = (node: FileNode): string =>
+    visitorLabel(node, places.filesOf());
   const w = frameTexts();
   const { link: t } = handedTexts();
   const formats = $derived(
@@ -115,7 +118,7 @@
       pages.start(),
     ]).then(
       ([self, ancestors]) => {
-        ctx.window.setTitle(self.name);
+        ctx.window.setTitle(labelOf(self));
         // The server's path stops at the link; anything above it is cut, and everything if the
         // answer does not name the link's root.
         const start = ancestors.findIndex((node) => node.id === root);
@@ -142,7 +145,7 @@
   const crumbs: BreadcrumbItem[] = $derived(
     crumbsOf(
       trail,
-      (node) => node.name,
+      labelOf,
       (node) => ctx.basePath + fillRoute(FOLDER, { id: node.id }),
     ),
   );
@@ -262,12 +265,12 @@
         />
       {/if}
     </div>
-    {#if shown.kind === "folder" && !mounted(shown.self)}
+    {#if shown.kind === "folder" && !mounted(shown.self) && shown.items.length > 0}
       {#key shown.self.id}
         <FolderDownload
           {ctx}
           folder={shown.self}
-          label={shown.self.name}
+          label={labelOf(shown.self)}
           onpress={() => {
             started = true;
           }}
@@ -303,7 +306,7 @@
     {:else}
       <Items
         {items}
-        label={shown.self.name}
+        label={labelOf(shown.self)}
         view={mode}
         bind:selected
         {sort}
@@ -332,6 +335,7 @@
     block-size: 100%;
     background: var(--surface);
     color: var(--ink);
+    container: link / inline-size;
   }
   .bar {
     display: flex;
@@ -343,6 +347,19 @@
   .trail {
     flex: 1;
     min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  @container link (inline-size < 560px) {
+    /* The path needs the whole line; the buttons get one of their own. */
+    .bar {
+      flex-wrap: wrap;
+    }
+    .trail {
+      flex-basis: 100%;
+    }
+    .bar > :global(.toolbar) {
+      margin-inline-start: auto;
+    }
   }
   .withheld {
     margin: 0;

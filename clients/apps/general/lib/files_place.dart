@@ -101,6 +101,10 @@ final class FilesPlace extends ChangeNotifier {
   FilesPlaceStatus get status => _status;
   FilesPlaceStatus _status = FilesPlaceStatus.unknown;
 
+  /// The folders with changes that the server did not have when the Mac removed the place.
+  List<String> get kept => _kept;
+  List<String> _kept = const [];
+
   /// Why the last try failed.
   FilesPlaceFailure? get failure => _failure;
   FilesPlaceFailure? _failure;
@@ -123,6 +127,32 @@ final class FilesPlace extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _readKept(Object? answer) {
+    if (answer case {'kept': final List<Object?> folders}) {
+      _kept = [...folders.whereType<String>()];
+    }
+  }
+
+  /// Opens [kept] in Finder.
+  Future<void> showKept() async {
+    try {
+      await filesPlaceChannel.invokeMethod<void>('showKept');
+    } on PlatformException {
+      _show(_status, FilesPlaceFailure.device);
+    }
+  }
+
+  /// Stops pointing to [kept]. The folders stay.
+  Future<void> forgetKept() async {
+    try {
+      await filesPlaceChannel.invokeMethod<void>('forgetKept');
+      _kept = const [];
+      _show(_status);
+    } on PlatformException {
+      _show(_status, FilesPlaceFailure.device);
+    }
+  }
+
   /// Asks the device, and removes a place of another account or household.
   ///
   /// Nobody waits for this, so an answer that never comes leaves the last state on screen.
@@ -135,6 +165,7 @@ final class FilesPlace extends ChangeNotifier {
         'state',
       );
       if (overtaken()) return;
+      _readKept(found);
       var status = switch (found?['status']) {
         'on' => FilesPlaceStatus.on,
         'disabled' => FilesPlaceStatus.disabled,
@@ -146,8 +177,9 @@ final class FilesPlace extends ChangeNotifier {
           status != FilesPlaceStatus.off && status != FilesPlaceStatus.unknown;
       if (there &&
           (found?['household'] != household || found?['account'] != account)) {
-        await filesPlaceChannel.invokeMethod<void>('turnOff');
+        final left = await filesPlaceChannel.invokeMethod<Object?>('turnOff');
         if (overtaken()) return;
+        _readKept(left);
         status = FilesPlaceStatus.off;
       }
       _show(status, status == _status ? _failure : null);
@@ -176,6 +208,7 @@ final class FilesPlace extends ChangeNotifier {
       });
       // Hub changed the account while the device was adding it.
       if (!isCurrent()) return await endFilesPlace();
+      _readKept(answer);
       _show(
         answer is Map && answer['status'] == 'disabled'
             ? FilesPlaceStatus.disabled
@@ -202,7 +235,7 @@ final class FilesPlace extends ChangeNotifier {
     _run++;
     _show(FilesPlaceStatus.busy);
     try {
-      await _change('turnOff');
+      _readKept(await _change('turnOff'));
       _show(FilesPlaceStatus.off);
     } on PlatformException {
       _show(before, FilesPlaceFailure.device);

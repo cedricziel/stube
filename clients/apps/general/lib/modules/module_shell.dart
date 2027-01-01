@@ -30,7 +30,7 @@ import 'package:stube_module/stube_module.dart'
         sessionApiClient,
         sessionObjectResolver;
 import 'package:stube_photos/stube_photos.dart'
-    show NewestNewAlbum, PhotosNewAlbums;
+    show NewestNewAlbum, PhotosNewAlbums, PhotosRowAsBar;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../backup_health.dart';
@@ -385,11 +385,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       listenable: place,
       builder: (context, _) => switch (place.status) {
         FilesPlaceStatus.unknown => const SizedBox.shrink(),
-        FilesPlaceStatus.off when !offered => const SizedBox.shrink(),
+        FilesPlaceStatus.off when !offered && place.kept.isEmpty =>
+          const SizedBox.shrink(),
         final status => StubeValueTile(
           icon: 'folder',
           title: says.filesPlace(finder: place.inFinder),
-          value: says.filesPlaceState(status),
+          value: place.kept.isNotEmpty
+              ? says.filesPlaceKeptState
+              : says.filesPlaceState(status),
           onTap: () => _openAccountPage(place: place),
         ),
       },
@@ -800,7 +803,6 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             },
       onToast: _toast,
       onAuthenticationFailure: _endSession,
-      onSignInAgain: widget.onSignInAgain,
       openProgress: _openProgress,
       onBadge: id == _photosId ? _photosCount.report : null,
       // An older server has the module, but nothing a phone can sync.
@@ -1529,7 +1531,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         // The endings that Files opens as a note.
         final note = RegExp(r'\.(md|markdown)$', caseSensitive: false);
         final isNote = item.type_ == 'files/file' && note.hasMatch(item.title);
-        return row(item.icon, says.files, isNote ? says.note : null);
+        final space = item.sharedSpace;
+        return row(
+          item.icon,
+          says.files,
+          isNote ? says.note : null,
+          space?.itself ?? false ? says.filesOf(space?.ownerName) : null,
+        );
       }
       if (_hostsTasks && _tasksPath(item) != null) {
         final isList = item.type_ == 'tasks/list';
@@ -2969,15 +2977,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                           );
                           return true;
                         },
-                        child: NativeModulePage(
-                          key: ValueKey<String>(module.id),
-                          mount: _nativeMountFor(module.id),
-                          module: byId[module.id]!,
-                          serverName: widget.session.server.info.name,
-                          serverOrigin: widget.session.server.origin,
-                          openInBrowser: _openModuleInBrowser,
-                          onSignInAgain: widget.onSignInAgain,
-                          refused: _refused,
+                        child: _underOneBar(
+                          module.id,
+                          bell,
+                          NativeModulePage(
+                            key: ValueKey<String>(module.id),
+                            mount: _nativeMountFor(module.id),
+                            module: byId[module.id]!,
+                            serverName: widget.session.server.info.name,
+                            serverOrigin: widget.session.server.origin,
+                            openInBrowser: _openModuleInBrowser,
+                            onSignInAgain: widget.onSignInAgain,
+                            refused: _refused,
+                          ),
                         ),
                       )
               : hosted(module)
@@ -3041,6 +3053,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       ),
     );
   }
+
+  /// On a phone the Library's row is the whole bar of the Photos tab: it has the photo search, and
+  /// takes the [bell] from Hub's bar.
+  Widget _underOneBar(String id, List<Widget> bell, Widget page) =>
+      id == _photosId
+      ? Builder(
+          builder: (context) => PhotosRowAsBar(
+            replacesBar: !StubeScaffold.isWide(context),
+            actions: bell,
+            child: page,
+          ),
+        )
+      : page;
 
   VoidCallback? _backInside(String id) {
     final mount = _mounts[id];

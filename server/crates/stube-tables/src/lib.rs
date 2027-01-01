@@ -16,7 +16,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use stube_sdk::{
     AccountId, BoxFuture, Capability, Contributions, CoreProblem, GlobalId, IdempotencyCompletion,
-    Manifest, Migration, Module, ModuleCtx, ModuleError, Principal, Problem, StoredResponse,
+    Manifest, Migration, Module, ModuleCtx, ModuleError, ObjectResolver, Principal, Problem,
+    StoredResponse,
     http::{HouseholdPrincipal, Json},
     mcp::{ResourceContents, ToolCallCtx, ToolReplay},
     records::{Collection, FieldKind, Records, Role, SchemaChange, Snapshot, Value as Cell},
@@ -26,6 +27,7 @@ use stube_sdk::{
 use uuid::Uuid;
 
 pub mod apps;
+mod resolve;
 mod routes;
 mod rows;
 
@@ -57,6 +59,7 @@ impl Module for Tables {
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
         out.add(apps::app_type());
+        out.add::<Box<dyn ObjectResolver>>(Box::new(resolve::Resolver));
         out.add(stube_web_embed::bundle!("web/dist"));
         out.add(
             ClientSurface::new()

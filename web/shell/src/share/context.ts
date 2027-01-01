@@ -29,6 +29,8 @@ export interface LinkHost {
   readonly progress: Progress;
   /** `shared` when it is the title of the shared object itself, not of something in it. */
   setTitle(title: string, shared: boolean): void;
+  /** Whether the shared object itself turned out to be gone, each time it is asked for. */
+  setMissing(missing: boolean): void;
   close(): void;
   /** Addresses the page's media worker answers; absent where there is none. */
   readonly streamUrl?: ((path: string) => string | undefined) | undefined;
@@ -38,8 +40,8 @@ export interface LinkHost {
 
 const none: Unsubscribe = () => undefined;
 
-const refuse = (what: string): Promise<never> =>
-  Promise.reject(new Error(`a shared link cannot ${what}`));
+const refuse = (): Promise<never> =>
+  Promise.reject(new Error("a shared link shows its own content only"));
 
 /** The reference for a global id, `stube:<module>:<type>:<uuid>`. */
 function refOf(id: string): ObjectRef {
@@ -106,7 +108,7 @@ export function createLinkContext(
     mediaUrl: (path) => local(path).href,
     ...(host.streamUrl ? { streamUrl: host.streamUrl } : {}),
     async fetch(path, init = {}) {
-      local(path);
+      const { pathname } = local(path);
       const headers = new Headers(init.headers);
       headers.set("authorization", `Bearer ${await link.token()}`);
       const answer = await host.fetch(path, {
@@ -117,6 +119,9 @@ export function createLinkContext(
         referrerPolicy: "no-referrer",
       });
       if (answer.status === 401) await link.refused();
+      // The last 36 characters are the id, when the path names the shared object itself.
+      if (link.grant.object.endsWith(pathname.slice(-36)))
+        host.setMissing(answer.status === 404);
       return answer;
     },
   };
@@ -141,8 +146,7 @@ export function createLinkContext(
     objects: {
       open(target) {
         const ref = typeof target === "string" ? refOf(target) : target;
-        if (!ref.id.startsWith(`stube:${module.id}:`))
-          return refuse("open another app");
+        if (!ref.id.startsWith(`stube:${module.id}:`)) return refuse();
         intent = { kind: "open", objects: [ref] };
         changed();
         return Promise.resolve();
@@ -163,7 +167,7 @@ export function createLinkContext(
       offer: () => undefined,
     },
     background: {
-      start: () => refuse("run in the background"),
+      start: () => refuse(),
       stop: () => undefined,
       running: () => false,
     },
@@ -173,7 +177,7 @@ export function createLinkContext(
     toast: (message, opts) => {
       host.toasts.show(message, opts);
     },
-    openModule: () => refuse("open an app"),
+    openModule: () => refuse(),
     window: {
       id: `w_${uuidv7()}`,
       presentation: "fullscreen",

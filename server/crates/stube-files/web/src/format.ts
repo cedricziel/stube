@@ -1,6 +1,7 @@
 /** How the Files window shows sizes, dates and kinds. */
 import type { IconName, MenuItem } from "@stube/ui";
 import type { FileNode } from "./api.ts";
+import { pathLabels } from "./shared-space.ts";
 import type { FilesTexts } from "./texts/files.ts";
 
 const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
@@ -186,11 +187,12 @@ export const crumbsOf = (
   label: (node: FileNode) => string,
   href: (node: FileNode) => string,
 ): { label: string; href?: string }[] =>
-  trail.map((node, i) =>
-    i === trail.length - 1
-      ? { label: label(node) }
-      : { label: label(node), href: href(node) },
-  );
+  pathLabels(trail, label).map((name, i) => {
+    const node = trail[i];
+    return node && i < trail.length - 1
+      ? { label: name, href: href(node) }
+      : { label: name };
+  });
 
 /** Whether the words on a scan were read; undefined for other files and an unknown status. */
 export const scanStatus = (

@@ -433,7 +433,7 @@ interface content-source {                            // guest export
 
 ### D17. Resolver, client surface, settings
 
-- `ObjectResolver`s for `files/file`, `files/folder`, `files/mount`: `title` = name (home roots: "Home"), `subtitle` = space name and the parent path truncated to the caller's visible ancestors (D27), `icon` from the `stube_ui` file-type icon set by media type, `mime`, `deep_link` = the module-qualified route itself, `/files/file/{id}` or `/files/folder/{id}`; `web_url` = `<public_url>/app<deep_link>` (F6). Trashed nodes resolve as not found.
+- `ObjectResolver`s for `files/file`, `files/folder`, `files/mount`: `title` = name (the caller's own home root: "Home"; somebody else's: their name, see `object-resolution`), `subtitle` = space name and the parent path truncated to the caller's visible ancestors (D27), `icon` from the `stube_ui` file-type icon set by media type, `mime`, `deep_link` = the module-qualified route itself, `/files/file/{id}` or `/files/folder/{id}`; `web_url` = `<public_url>/app<deep_link>` (F6). Trashed nodes resolve as not found.
 - `ClientSurface`: nav `{name: "Files", icon: "folder"}`; routes `/files`, `/files/space/{id}`, `/files/folder/{id}`, `/files/file/{id}`, `/files/trash/{space}`, `/files/shared`, `/files/mounts`, `/files/save`; `open_with: [{mime: "*/*", route: "/files/file/{id}"}]` (fallback viewer); `share_targets: [{mime: "*/*", route: "/files/save"}]`.
 - `SettingsSchema`: household `{trash_retention_days: integer 1–365 = 30}`; account `{default_view: "list"|"grid" = "list", show_hidden: boolean = false, sort: "name"|"modified"|"size" = "name"}`.
 

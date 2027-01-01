@@ -1,4 +1,5 @@
 #if os(macOS)
+  import Cocoa
   import FlutterMacOS
 #else
   import Flutter
@@ -8,13 +9,19 @@ import StubeFiles
 /// Lets Dart show Stube in the Files app or Finder (`lib/files_place.dart`).
 @available(macOS 14, *)
 final class FilesPlaceHandler {
+  /// The folders with changes that a removed place left behind, until the person has seen them.
+  private static let kept = "files-place-kept"
+
   private let keeper: PlaceKeeper
 
   init(messenger: FlutterBinaryMessenger) {
     let group = Bundle.main.object(forInfoDictionaryKey: "StubeKeychainGroup") as? String ?? ""
-    keeper = PlaceKeeper(places: FileProviderPlaces()) {
-      SignIn(store: KeychainStore(group: group, place: $0))
-    }
+    keeper = PlaceKeeper(
+      places: FileProviderPlaces(),
+      kept: {
+        UserDefaults.standard.set(Self.folders + [$0.path], forKey: Self.kept)
+      },
+      signIn: { SignIn(store: KeychainStore(group: group, place: $0)) })
     let channel = FlutterMethodChannel(
       name: "dev.stube.general/files_place", binaryMessenger: messenger)
     channel.setMethodCallHandler { [keeper] call, result in
@@ -40,6 +47,14 @@ final class FilesPlaceHandler {
             result((try? await keeper.state()).map(Self.answer))
           case "turnOff":
             try await keeper.turnOff()
+            result((try? await keeper.state()).map(Self.answer))
+          #if os(macOS)
+            case "showKept":
+              NSWorkspace.shared.activateFileViewerSelecting(Self.folders.map { URL(filePath: $0) })
+              result(nil)
+          #endif
+          case "forgetKept":
+            UserDefaults.standard.removeObject(forKey: Self.kept)
             result(nil)
           default:
             result(FlutterMethodNotImplemented)
@@ -52,7 +67,16 @@ final class FilesPlaceHandler {
     }
   }
 
-  private static func answer(_ state: PlaceState) -> [String: String] {
+  private static var folders: [String] {
+    UserDefaults.standard.stringArray(forKey: kept) ?? []
+  }
+
+  private static func answer(_ state: PlaceState) -> [String: Any] {
+    let names = folders.map { ($0 as NSString).lastPathComponent }
+    return status(state).merging(["kept": names]) { $1 }
+  }
+
+  private static func status(_ state: PlaceState) -> [String: Any] {
     switch state {
     case .off: ["status": "off"]
     case .on(let owner):

@@ -201,6 +201,15 @@ abstract class DevicesTexts {
   /// What it gives, or what became of it.
   String filesPlaceMeaning(FilesPlaceStatus status, {required bool finder});
 
+  /// Where changes went that the server did not have when the place was removed.
+  String filesPlaceKept(List<String> folders);
+
+  /// That there are such changes, in a word or two.
+  String get filesPlaceKeptState;
+
+  /// Opens their folder in Finder.
+  String get showFolder;
+
   /// What ends it.
   String get filesPlaceEnds;
 
@@ -477,6 +486,13 @@ class EnglishDevicesTexts extends DevicesTexts {
     _ when finder => 'See your files and shared folders in Finder, and open or attach them in other apps without opening Hub.',
     _ => "See your files and shared folders in this device's Files app, and attach them to a mail or a message without opening Hub.",
   };
+  @override
+  String filesPlaceKept(List<String> folders) =>
+      'Some changes may not have reached your server. Your Mac kept them in ${folders.map((f) => '“$f”').join(', ')}. Copy what you need back into Stube.';
+  @override
+  String get filesPlaceKeptState => 'Check your changes';
+  @override
+  String get showFolder => 'Show folder';
   static String _place(bool finder) => finder ? 'Finder' : 'the Files app';
   @override
   String get filesPlaceEnds =>

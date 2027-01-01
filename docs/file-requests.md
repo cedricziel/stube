@@ -33,6 +33,7 @@ Open the link in a browser. Select **Choose photos or files**, pick one or sever
 100 MB each (photos and short videos), then select **Send**. Keep the page open until
 **Done, thank you** appears; leaving while it sends asks you first. To send more, choose **Add more**.
 The link does not let you browse the folder or download a submission.
+The page is in German when the browser is set to German, and in English otherwise.
 
 ![The upload page on a phone](guest-pages/upload-phone.png)
 

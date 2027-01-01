@@ -146,6 +146,7 @@ class GermanLibraryWords extends LibraryWords {
     PhotosSelectionKind.share => 'Teilen',
     PhotosSelectionKind.addToAlbum => 'Zu Album hinzufügen',
     PhotosSelectionKind.removeFromAlbum => 'Aus Album entfernen',
+    PhotosSelectionKind.notThisPerson => 'Nicht diese Person',
     PhotosSelectionKind.saveZip => 'ZIP speichern …',
     PhotosSelectionKind.saveZipToFiles => 'ZIP in „Dateien“ speichern',
   };
@@ -154,6 +155,7 @@ class GermanLibraryWords extends LibraryWords {
     PhotosSelectionKind.share => 'Teilen',
     PhotosSelectionKind.addToAlbum => 'Zu Album',
     PhotosSelectionKind.removeFromAlbum => 'Entfernen',
+    PhotosSelectionKind.notThisPerson => 'Nicht diese Person',
     PhotosSelectionKind.saveZip ||
     PhotosSelectionKind.saveZipToFiles => 'ZIP speichern',
   };
@@ -162,6 +164,7 @@ class GermanLibraryWords extends LibraryWords {
     PhotosSelectionKind.share => 'Teilen',
     PhotosSelectionKind.addToAlbum => 'Album',
     PhotosSelectionKind.removeFromAlbum => 'Entfernen',
+    PhotosSelectionKind.notThisPerson => 'Falsch',
     PhotosSelectionKind.saveZip || PhotosSelectionKind.saveZipToFiles => 'ZIP',
   };
 

@@ -51,6 +51,10 @@ class NativeServer extends http.BaseClient {
   String infoId = photosAsset;
   int lostCreates = 0;
   List<String> libraryIds = [photosAsset];
+  String libraryMonth = '2026-07';
+
+  /// Raised by a test that changes [libraryIds], so that the month is read again.
+  var libraryVersion = 0;
   String? existingAsset;
   String? unavailableAsset;
   String? suggestion = 'stube:photos:album:$albumUuid';
@@ -58,6 +62,12 @@ class NativeServer extends http.BaseClient {
   Completer<void>? holdSuggestion;
   String albumRole = 'owner';
   bool secondAlbum = false;
+
+  /// The name of the one person found in the photos; empty finds nobody.
+  String person = '';
+
+  /// Whether the household lets Stube look for people; null for an older server.
+  bool? faces;
 
   /// Lists enough further albums for the list to have its filter.
   bool manyAlbums = false;
@@ -300,6 +310,41 @@ class NativeServer extends http.BaseClient {
             'search': {
               'source_types': ['photos/asset'],
             },
+        }, request);
+      case '/api/photos/v1/persons':
+        return _json({
+          'items': [
+            if (person.isNotEmpty)
+              {
+                'id': 'stube:photos:person:$albumUuid',
+                'name': person,
+                'hidden': false,
+                'revision': 1,
+                'cover': {
+                  'face': 'stube:photos:face:$albumUuid',
+                  'asset': photosAsset,
+                  'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2},
+                },
+              },
+          ],
+          'next_cursor': null,
+        }, request);
+      case '/api/photos/v1/status':
+        return _json({
+          'intelligence': {
+            'semantic': {'enabled': false, 'reading': false},
+            'worker': {'state': 'ready'},
+            if (faces case final enabled?)
+              'faces': {'enabled': enabled, 'data': 'none'},
+          },
+        }, request);
+      case '/api/v1/settings/photos/household':
+        final body =
+            jsonDecode((request as http.Request).body) as Map<String, dynamic>;
+        faces = body['face_recognition'] as bool;
+        return _json({
+          'household': body,
+          'account': <String, Object>{},
         }, request);
       case '/api/photos/v1/album-handoff':
         await holdSuggestion?.future;
@@ -563,8 +608,8 @@ class NativeServer extends http.BaseClient {
           'buckets': [
             {
               'count': libraryIds.length,
-              'etag': 'july-$household',
-              'key': '2026-07',
+              'etag': 'july-$household-$libraryVersion',
+              'key': libraryMonth,
             },
           ],
         }, request);
@@ -582,7 +627,7 @@ class NativeServer extends http.BaseClient {
               'has_motion': motionPhoto,
               'id': id,
               'kind': assetKind,
-              'taken_local': '2026-07-05T10:00:00',
+              'taken_local': '$libraryMonth-05T10:00:00',
               'thumb_v': 'v1',
             },
         ],

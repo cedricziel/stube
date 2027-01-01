@@ -66,6 +66,10 @@ pub struct NodeItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub paperwork: Option<crate::paperwork::Paperwork>,
+    /// Whether this is the top of a whole space; only a share link is told, and only when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub whole_space: Option<bool>,
 }
 
 /// The live entries of a folder, each number stopping at 1000.
@@ -112,12 +116,15 @@ pub const NODE_COLUMNS: &str = "id, kind, space_id, parent_id, name, size, media
 impl NodeItem {
     /// The item as `principal` may see it: a share link's bearer learns nothing about
     /// the household around what was shared, so neither the space nor who changed it.
-    /// `origin` stays: a file on a mounted folder cannot be downloaded through a link.
+    /// `origin` stays: a file on a mounted folder cannot be downloaded through a link. That a
+    /// whole space was shared is said as well, because its name is that of everybody's own.
+    /// Call it before [`Self::with_parent`], which takes away what tells the top of a space.
     #[must_use]
     pub(crate) fn shown_to(mut self, principal: &stube_sdk::Principal) -> Self {
         if principal.kind() == stube_sdk::PrincipalKind::Link {
             self.space = Uuid::nil();
             self.modified_by = None;
+            self.whole_space = self.parent.is_none().then_some(true);
         }
         self
     }
@@ -177,6 +184,7 @@ impl NodeItem {
             child_count: None,
             scan_text: None,
             paperwork: None,
+            whole_space: None,
         })
     }
 

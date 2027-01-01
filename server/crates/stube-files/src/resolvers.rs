@@ -7,8 +7,8 @@ use stube_sdk::authz::{MAX_BATCH, ObjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
-    Actor, BoxFuture, CoreProblem, GlobalId, ModuleCtx, ObjectResolver, ObjectSummary, Problem,
-    TxScope,
+    AccountId, Actor, BoxFuture, CoreProblem, GlobalId, ModuleCtx, ObjectResolver, ObjectSummary,
+    Problem, SharedSpace, TxScope,
 };
 use uuid::Uuid;
 
@@ -190,9 +190,7 @@ async fn resolve_mounts(
             "/files/mounts",
         );
         if let Some(path) = paths.get(folder) {
-            summary = summary
-                .with_subtitle(path.line.clone())
-                .with_in_own_space(path.own);
+            summary = path.clone().onto(summary);
         }
         summaries.push(summary);
     }
@@ -221,7 +219,7 @@ fn summary(
         deep_link,
     );
     if let Some(path) = path {
-        summary = summary.with_subtitle(path.line).with_in_own_space(path.own);
+        summary = path.onto(summary);
     }
     if let Some(media_type) = media_type {
         summary = summary.with_mime(media_type);
@@ -230,16 +228,32 @@ fn summary(
 }
 
 /// Where a node lies, as far up as the caller may view.
-struct Path {
-    line: String,
-    /// Whether it starts in the caller's own space.
-    own: bool,
+#[derive(Clone)]
+enum Path {
+    /// In the caller's own space, a shared one or a folder that was shared.
+    Line {
+        line: String,
+        /// Whether it starts in the caller's own space.
+        own: bool,
+    },
+    /// In somebody else's own space.
+    Shared(SharedSpace),
+}
+
+impl Path {
+    fn onto(self, summary: ObjectSummary) -> ObjectSummary {
+        match self {
+            Self::Line { line, own } => summary.with_subtitle(line).with_in_own_space(own),
+            Self::Shared(space) => summary.with_shared_space(space),
+        }
+    }
 }
 
 /// Where each node of `chains` lies, as far up as the caller may view: the space, then the
 /// folders down to the node's parent, such as `Home › Contracts › Flat` (D27). A space root
-/// names its space. A node with nothing viewable above it has no entry. One permission
-/// check answers for all chains together.
+/// names its space, and somebody else's own space stays a [`SharedSpace`] for the host to
+/// name. A node with nothing viewable above it has no entry. One permission check answers for
+/// all chains together.
 async fn paths(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
@@ -283,6 +297,11 @@ async fn paths(
         .filter(|(_, kind, _, account)| kind == "home" && me.is_some() && *account == me)
         .map(|(root, ..)| *root)
         .collect();
+    let others: HashMap<Uuid, Option<AccountId>> = spaces
+        .iter()
+        .filter(|(root, kind, ..)| kind == "home" && !own.contains(root))
+        .map(|(root, .., account)| (*root, account.and_then(|id| AccountId::from_uuid(id).ok())))
+        .collect();
     let spaces: HashMap<Uuid, String> = spaces
         .into_iter()
         .map(|(root, kind, name, _)| match kind.as_str() {
@@ -298,12 +317,21 @@ async fn paths(
                 .take_while(|folder| visible.contains(&folder.id))
                 .collect();
             let first = shown.last()?;
+            if let Some(owner) = others.get(&first.id) {
+                let space = if first.id == *node {
+                    SharedSpace::itself(*owner)
+                } else {
+                    let below = shown[..shown.len() - 1].iter().rev();
+                    SharedSpace::new(*owner, below.map(|folder| folder.name.clone()).collect())
+                };
+                return Some((*node, Path::Shared(space)));
+            }
             let names: Vec<&str> = shown
                 .iter()
                 .rev()
                 .map(|folder| spaces.get(&folder.id).unwrap_or(&folder.name).as_str())
                 .collect();
-            let path = Path {
+            let path = Path::Line {
                 line: names.join(" › "),
                 own: own.contains(&first.id),
             };

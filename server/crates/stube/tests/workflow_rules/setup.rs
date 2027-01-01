@@ -1,7 +1,7 @@
 //! Shared fixture for the Workflows rule API tests.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use stube_db::ModuleTxSource;
@@ -14,9 +14,11 @@ use stube_sdk::events::Events;
 use stube_sdk::exports::{ExportSink, ExportTarget, Exporter, FileWriter};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::Jobs;
+use stube_sdk::mcp::ToolCallCtx;
 use stube_sdk::records::{FieldKind, Records as _, SchemaChange, Value as Cell};
 use stube_sdk::{
-    AccountId, BoxFuture, Capability, GlobalId, HouseholdId, Module, Principal, Problem, TxScope,
+    AccountId, BoxFuture, Capability, Contributions, GlobalId, HouseholdId, Manifest, Migration,
+    Module, ModuleCtx, ModuleError, Principal, Problem, TxScope,
 };
 use stube_testkit::fakes::{NoCursors, NoSealer};
 use stube_workflows::Workflows;
@@ -24,6 +26,58 @@ use uuid::Uuid;
 
 use crate::fixture::{self, PantryStock, Row};
 use crate::parity::{CLIENT, Fixture, Reply};
+
+/// A real Workflows module that keeps its host context for tests that seed bindings.
+pub(crate) struct CapturingWorkflows {
+    inner: Workflows,
+    ctx: Arc<Mutex<Option<ModuleCtx>>>,
+}
+
+impl Module for CapturingWorkflows {
+    fn manifest(&self) -> Manifest {
+        self.inner.manifest()
+    }
+
+    fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
+        self.inner.contribute(out)
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        self.inner.migrations()
+    }
+
+    fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        let cell = Arc::clone(&self.ctx);
+        let inner = &self.inner;
+        Box::pin(async move {
+            inner.start(ctx.clone()).await?;
+            *cell.lock().unwrap() = Some(ctx);
+            Ok(())
+        })
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        self.inner.worker_context_ready(ctx)
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: Value,
+    ) -> BoxFuture<'a, Result<Value, Problem>> {
+        self.inner.call_tool(call, action, args)
+    }
+
+    fn call_target<'a>(
+        &'a self,
+        call: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: &'a Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        self.inner.call_target(call, action, args)
+    }
+}
 
 pub(crate) const ROOT: &str = "/api/workflows/v1/rules";
 pub(crate) const SCOPES: &str = "core:read core:write tables:read tables:write tasks:read tasks:write \
@@ -38,6 +92,8 @@ pub(crate) struct World {
     pub(crate) row: Row,
     pub(crate) list: GlobalId,
     pub(crate) account: AccountId,
+    pub(crate) workflows: ModuleCtx,
+    pub(crate) workflows_instance: Workflows,
 }
 
 pub(crate) fn gid(module: &str, kind: &str, id: Uuid) -> GlobalId {
@@ -97,11 +153,19 @@ pub(crate) async fn enable_other(f: &Fixture) -> String {
 
 impl World {
     pub(crate) async fn new() -> Self {
-        let f = Fixture::with_modules(vec![
-            Box::new(stube_tables::Tables::default()),
-            Box::new(stube_tasks::Tasks::default()),
-            Box::new(Workflows::default()),
-        ])
+        let cell = Arc::new(Mutex::new(None));
+        let workflows_instance = Workflows::default();
+        let f = Fixture::with_modules_and_env(
+            vec![
+                Box::new(stube_tables::Tables::default()),
+                Box::new(stube_tasks::Tasks::default()),
+                Box::new(CapturingWorkflows {
+                    inner: workflows_instance.clone(),
+                    ctx: Arc::clone(&cell),
+                }),
+            ],
+            &[("STUBE_JOBS__QUEUES__DEFAULT__RUN_IN", "worker")],
+        )
         .await;
         let _ = enable_home(&f).await;
         let account = f.account;
@@ -111,6 +175,7 @@ impl World {
         let user = f.token("user", SCOPES, "/api", f.home);
         let agent = f.token("agent", SCOPES, "/mcp", f.home);
         let list = create_list(&f, &user, "Groceries").await;
+        let workflows = cell.lock().unwrap().clone().unwrap();
         Self {
             f,
             user,
@@ -119,6 +184,8 @@ impl World {
             row,
             list,
             account,
+            workflows,
+            workflows_instance,
         }
     }
 

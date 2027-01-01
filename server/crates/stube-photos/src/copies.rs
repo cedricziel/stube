@@ -77,6 +77,14 @@ impl Listed {
             .unzip()
     }
 
+    /// Every id that is the same photo as one of `ids` and that the caller sees and has not hidden.
+    pub(crate) fn copies_of(&self, ids: &[Uuid]) -> Vec<Uuid> {
+        let wanted: HashSet<Uuid> = ids.iter().filter_map(|id| self.seen_as(*id)).collect();
+        let (every, shown) = self.seen();
+        let is_wanted = |(id, shown)| wanted.contains(&shown).then_some(id);
+        every.into_iter().zip(shown).filter_map(is_wanted).collect()
+    }
+
     /// The listed ids among `ids`, with their flags.
     pub(crate) fn only(&self, ids: &[Uuid]) -> Listed {
         let mut listed = Listed::default();

@@ -2,7 +2,6 @@
 // is and keeps them signed in. A sign-in the server ended, or a phone without its token, signs out.
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
 
@@ -12,7 +11,6 @@ import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_modules.dart';
 import 'package:general/notifications/notifications_page.dart';
 import 'package:general/web_session_cleanup.dart';
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart' show HostPageAssets;
@@ -23,6 +21,7 @@ import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/home.dart';
 import 'support/household_server.dart';
+import 'support/refusing_client.dart';
 import 'support/webview_platform.dart';
 import 'tables_fixture.dart';
 
@@ -30,67 +29,12 @@ const _signIn = 'Sign in again';
 const _refusal = "The server didn't accept your sign-in.";
 const _host = '../../packages/stube_module/assets/host';
 
-/// The Hub server, until told to refuse some paths even with a fresh token.
-class _Refusing extends http.BaseClient {
-  _Refusing(this.server);
+const _appList = '/api/v1/household/modules';
 
-  final http.BaseClient server;
-  bool Function(String path) refuses = (_) => false;
-
-  /// The server ended the sign-in: a refresh answers `invalid_grant`.
-  var ended = false;
-
-  /// Paths the server no longer lets this person read.
-  bool Function(String path) forbids = (_) => false;
-
-  /// Runs before each refusal.
-  void Function()? onRefused;
-
-  final asked = <String>[];
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final path = request.url.path;
-    asked.add(path);
-    if (path == '/oauth/token' &&
-        request is http.Request &&
-        request.bodyFields['grant_type'] == 'refresh_token') {
-      return ended
-          ? _json(400, {'error': 'invalid_grant'})
-          : _json(200, {
-              'access_token': accessFor(homeId),
-              'refresh_token': 'refresh-SECRET-2',
-              'expires_in': 3600,
-            });
-    }
-    if (forbids(path)) {
-      return _json(403, {
-        'type': 'urn:stube:problem:forbidden',
-        'title': 'Forbidden',
-        'status': 403,
-      }, 'application/problem+json');
-    }
-    if (refuses(path)) {
-      onRefused?.call();
-      return _json(401, {
-        'type': 'urn:stube:problem:unauthenticated',
-        'title': 'Unauthenticated',
-        'status': 401,
-      }, 'application/problem+json');
-    }
-    return server.send(request);
-  }
-
-  static http.StreamedResponse _json(
-    int status,
-    Object body, [
-    String type = 'application/json',
-  ]) => http.StreamedResponse(
-    Stream.value(utf8.encode(jsonEncode(body))),
-    status,
-    headers: {'content-type': type},
-  );
-}
+/// A refused token is refused by the whole core, the app list with it. Refusing the app list alone
+/// would let another core read's answer count the core as accepted again.
+bool _core(String path) =>
+    path.startsWith('/api/v1/') && path != '/api/v1/ui/manifest';
 
 /// A page of Hub: how a person gets there, and what its own reads are.
 typedef _Page = ({
@@ -104,7 +48,7 @@ typedef _Page = ({
 void main() {
   late Phone phone;
   late HouseholdServer households;
-  late _Refusing server;
+  late RefusingClient server;
   late AccountSession session;
   late AccountSessions sessions;
   late ServerRegistry registry;
@@ -132,7 +76,7 @@ void main() {
       'bundle': null,
       'content_reads': <String>[],
     });
-    server = _Refusing(TablesServer(households)..notifications = true);
+    server = RefusingClient(TablesServer(households)..notifications = true);
     final signed = await signInTo(
       phone,
       server,
@@ -254,16 +198,10 @@ void main() {
   }
 
   final pages = <_Page>[
-    (
-      name: 'the app list',
-      reads: (path) => path == '/api/v1/household/modules',
-      open: backgroundAndBack,
-      early: false,
-    ),
+    (name: 'the app list', reads: _core, open: backgroundAndBack, early: false),
     (
       name: 'Home',
-      reads: (path) =>
-          path.startsWith('/api/') && path != '/api/v1/household/modules',
+      reads: (path) => path.startsWith('/api/') && path != _appList,
       open: (tester) async {
         await destination(tester, 'Files');
         await destination(tester, 'Home');
@@ -338,7 +276,7 @@ void main() {
   ) async {
     await start(tester);
     await destination(tester, 'Tables');
-    await refuse(tester, (path) => path == '/api/v1/household/modules');
+    await refuse(tester, _core);
 
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.text('Tables'), findsWidgets);
@@ -349,7 +287,7 @@ void main() {
   testWidgets('without an app list the page offers it, without a banner', (
     tester,
   ) async {
-    server.refuses = (path) => path == '/api/v1/household/modules';
+    server.refuses = _core;
     await start(tester, until: find.byType(FilledButton));
     await quiet(tester);
 
@@ -411,6 +349,9 @@ void main() {
       await refusedInTheBackground(tester);
 
       await destination(tester, 'Tables');
+      // The refusal is reported only after the token was refreshed, which is real work that
+      // [quiet] does not see.
+      await bannerShows(tester);
       await quiet(tester);
       expect(find.byType(MaterialBanner), findsOneWidget);
     },
@@ -457,7 +398,7 @@ void main() {
   ) async {
     await start(tester);
     await destination(tester, 'Tables');
-    await refuse(tester, (path) => path == '/api/v1/household/modules');
+    await refuse(tester, _core);
 
     server.refuses = (_) => false;
     await backgroundAndBack(tester);
@@ -468,7 +409,7 @@ void main() {
     );
     expect(find.byType(NavigationBar), findsOneWidget);
 
-    await refuse(tester, (path) => path == '/api/v1/household/modules');
+    await refuse(tester, _core);
     expect(find.byType(MaterialBanner), findsOneWidget);
   });
 
@@ -478,10 +419,13 @@ void main() {
     await start(tester);
     var refusals = 0;
     server
-      ..refuses = ((path) => path == '/api/v1/household/modules')
-      // The refusal after the refresh: Hub then looks for the token before it says anything.
+      ..refuses = _core
+      // The app list's refusal after the refresh: Hub then looks for the token before it says
+      // anything.
       ..onRefused = () {
-        if (++refusals == 2) phone.secrets.holdReads = Completer();
+        if (server.asked.last == _appList && ++refusals == 2) {
+          phone.secrets.holdReads = Completer();
+        }
       };
     await backgroundAndBack(tester);
     await settleOrFail(

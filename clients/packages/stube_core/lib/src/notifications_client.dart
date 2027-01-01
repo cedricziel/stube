@@ -89,6 +89,10 @@ class NotificationsClient implements NotificationsSource {
       null => null,
       final subject => (id: subject.id, title: subject.title),
     },
+    space: switch (item.subject?.sharedSpace) {
+      final space? when space.itself ?? false => (owner: space.ownerName),
+      _ => null,
+    },
     actor: switch (item.actor) {
       null => null,
       final actor => (name: actor.name),

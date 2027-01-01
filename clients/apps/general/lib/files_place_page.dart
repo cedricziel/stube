@@ -47,6 +47,13 @@ class FilesPlacePage extends StatelessWidget {
                     message: says.filesPlaceFailed(failure, finder: finder),
                   ),
                 ),
+              if (place.kept.isNotEmpty)
+                Semantics(
+                  liveRegion: true,
+                  child: StubeMessageBlock.info(
+                    message: says.filesPlaceKept(place.kept),
+                  ),
+                ),
               if (place.status != FilesPlaceStatus.ended)
                 StubeMessageBlock.info(
                   message: says.filesPlaceEnds,
@@ -54,7 +61,19 @@ class FilesPlacePage extends StatelessWidget {
                 ),
             ],
           ),
-          actions: _actions(says),
+          actions: [
+            ..._actions(says),
+            if (place.kept.isNotEmpty) ...[
+              TextButton(
+                onPressed: () => unawaited(place.showKept()),
+                child: Text(says.showFolder),
+              ),
+              TextButton(
+                onPressed: () => unawaited(place.forgetKept()),
+                child: Text(says.done),
+              ),
+            ],
+          ],
         ),
       ),
     );

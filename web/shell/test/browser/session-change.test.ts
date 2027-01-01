@@ -50,6 +50,48 @@ it.each(["signOut", "switchTo"] as const)(
   },
 );
 
+it("keeps tabs that open together and have no marker yet", async () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const peer = frame.contentWindow;
+  if (!peer) throw new Error("Missing browser frame");
+  const heardOf = (value: RegExp | null) =>
+    new Promise<void>((resolve) => {
+      peer.addEventListener("storage", ({ newValue }) => {
+        if (value ? value.test(newValue ?? "") : newValue === null) resolve();
+      });
+    });
+  const cleared = heardOf(null);
+  localStorage.setItem("stube.session-change", "old");
+  localStorage.removeItem("stube.session-change");
+  await cleared;
+  const restart = vi.fn();
+  const off = watchSession(peer, restart);
+  const heard = heardOf(/./);
+  // This tab looked for a marker before the other one had written its own.
+  const early = vi
+    .spyOn(Storage.prototype, "getItem")
+    .mockReturnValueOnce(null);
+  const stop = watchSession(window, vi.fn());
+  try {
+    await heard;
+    expect(restart).not.toHaveBeenCalled();
+    peer.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    expect(restart).not.toHaveBeenCalled();
+    sessionChanged();
+    await vi.waitFor(() => {
+      expect(restart).toHaveBeenCalledOnce();
+    });
+  } finally {
+    early.mockRestore();
+    stop();
+    off();
+    frame.remove();
+  }
+});
+
 it("rechecks a restored desktop after a missed storage event", () => {
   localStorage.removeItem("stube.session-change");
   const restart = vi.fn();

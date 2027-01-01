@@ -57,9 +57,9 @@ Future<AccountSession> albumSession(
   );
 }
 
-/// [inner] on a server where the account is no household owner and has made no link: the two
-/// reads that only decide a row at the foot of My albums are answered without reaching [inner],
-/// so a test counts its own requests.
+/// [inner] on a server where the account is no household owner, has made no link and where
+/// nobody was recognised: the reads that only decide a row of My albums are answered without
+/// reaching [inner], so a test counts its own requests.
 final class NoHouseholdOwner extends http.BaseClient {
   NoHouseholdOwner(this.inner);
 
@@ -74,6 +74,16 @@ final class NoHouseholdOwner extends http.BaseClient {
         '{"type":"urn:stube:problem:forbidden","title":"Forbidden","status":403}',
         'application/problem+json',
       );
+    }
+    if (url.path == '/api/photos/v1/persons') {
+      return _answer(
+        200,
+        '{"items":[],"next_cursor":null}',
+        'application/json',
+      );
+    }
+    if (url.path == '/api/photos/v1/status') {
+      return _answer(200, '{}', 'application/json');
     }
     if (url.path == '/api/v1/share-links' &&
         !url.queryParameters.containsKey('object')) {

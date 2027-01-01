@@ -21,12 +21,13 @@ use super::people_delete;
 use super::people_edit::{as_json, faces_disabled, still_theirs};
 use super::people_mcp::{object, output, take_id};
 use super::people_merge::{self, MAX_SOURCES, PhotosMergePersons};
+use super::people_take_off::{self, PhotosTakeOffPerson};
 use crate::intelligence::PhotosStore;
 
 /// How much of a name a question shows.
 const MOST_SHOWN: usize = 40;
 
-pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
+pub(super) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
     let person = json!({"type": "string", "description": "The global person id, `stube:photos:person:<uuid>`."});
     let face =
         json!({"type": "string", "description": "The global face id, `stube:photos:face:<uuid>`."});
@@ -37,6 +38,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     let changes = ToolAnnotations::new(false, false, false, false);
     let repeatable = ToolAnnotations::new(false, false, true, false);
     Ok([
+        take_off_tool(&person, repeatable)?,
         write(
             ToolSpec::builder(
                 "merge_persons",
@@ -116,6 +118,35 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     ])
 }
 
+fn take_off_tool(person: &Value, hints: ToolAnnotations) -> Result<ToolSpec, IncompleteTool> {
+    write(
+        ToolSpec::builder(
+            "take_off_person",
+            "Say that photos do not show a person",
+            "Takes `person` off photos that show somebody else, for the whole household, and \
+             returns the photos that are changed. Stube never gives the faces in them back. The \
+             photos stay in the library. Photos that did not show the person, or that the caller \
+             does not see, are left out of the answer. A person without a name who has no face \
+             left is gone.",
+        )
+        .title_in("de", "Fotos von einer Person nehmen")
+        .input_schema(object(
+            &json!({
+                "person": person,
+                "assets": {
+                    "type": "array",
+                    "items": {"type": "string", "description": "The global photo id, `stube:photos:asset:<uuid>`."},
+                    "description": "1 to 500 photos.",
+                },
+            }),
+            &["person", "assets"],
+        ))
+        .output_schema(output("PhotosTakenOffPerson"))
+        .rest_counterpart("POST", "/persons/{id}/assets/remove"),
+        hints,
+    )
+}
+
 /// A tool that changes people. One that cannot be undone asks each time, also when the person
 /// lets the assistant write without being asked.
 fn write(tool: ToolSpecBuilder, hints: ToolAnnotations) -> Result<ToolSpec, IncompleteTool> {
@@ -179,6 +210,13 @@ async fn change(
                 people_correct::assign(store, scope, principal, face, person, completion).await?;
             as_json(&face)
         }
+        "take_off_person" => {
+            let person = take_id(&mut args, "person")?;
+            let photos = PhotosTakeOffPerson::parse(&body(&args)?)?;
+            let changed =
+                people_take_off::take_off(store, scope, principal, person, &photos, completion);
+            as_json(&changed.await?)
+        }
         "delete_person" => {
             let person = take_id(&mut args, "person")?;
             let answer = json!({"deleted": true});
@@ -219,6 +257,7 @@ async fn again(
             let person = named(earlier, "/person/id");
             people_correct::still_assigned(store, scope, principal, face, person).await?;
         }
+        "take_off_person" => people_take_off::still_allowed(store, scope, principal).await?,
         // Says nothing about anybody.
         "delete_person" => {}
         _ => return Ok(None),

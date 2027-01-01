@@ -18,12 +18,7 @@
   import { createLinkContext } from "./context.ts";
   import { startMedia } from "./media.ts";
   import { type Grant, LinkSession, redeem } from "./redeem.ts";
-  import {
-    browserLanguage,
-    promisesDownload,
-    translated,
-    words,
-  } from "./words.ts";
+  import { browserLanguage, promise, translated, words } from "./words.ts";
 
   let {
     secret,
@@ -43,6 +38,7 @@
     document.documentElement.lang = language;
   });
   let title = $state<string>();
+  let missing = $state(false);
   let module = $state.raw<ManifestModule>();
   let tasks = $state.raw<readonly ProgressTask[]>([]);
 
@@ -129,6 +125,7 @@
           if (shared) title = next;
           document.title = next;
         },
+        setMissing: (gone) => (missing = gone),
         close: () => (phase = "closed"),
         streamUrl: media?.streamUrl,
         locale: navigator.language,
@@ -160,10 +157,10 @@
     <span class="mark"><Mark /></span>
     <div>
       <h1>{phase === "gone" ? w.deadTitle : (title ?? w.shared)}</h1>
-      {#if phase === "open"}
+      {#if phase === "open" && !missing}
         <p>
           {w.sharedBy}
-          {#if promisesDownload(grant.object)}{w.lookAndDownload}{/if}
+          {promise(grant.object, w)}
         </p>
       {/if}
     </div>
@@ -205,7 +202,7 @@
       {/each}
     </footer>
   {/if}
-  <ToastRegion {toasts} />
+  <ToastRegion {toasts} words={w.toasts} />
 </div>
 
 <style>

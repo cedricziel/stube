@@ -43,7 +43,7 @@ The worker used 966 MB of memory after the start and 1,033 MB at most. It keeps 
 
 ## Where the models come from
 
-The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube uses those two only for households that have switched face recognition on. The people it finds appear in Photos on the web under **People**, where members of the household can name them and open their photos. Everybody sees only people in photos that they may see anyway, and guests see nobody.
+The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube uses those two only for households that have switched face recognition on. The people it finds appear in Photos under **People**, where members of the household can name them and open their photos. Everybody sees only people in photos that they may see anyway, and guests see nobody.
 
 The size and checksum of every file are built into the worker. It checks them after the download and at every start, and does not use a file that differs. The licences are saved beside the models.
 
@@ -204,13 +204,21 @@ When you delete a photo for good, its numbers are deleted with it.
 
 Stube can also find the people in your photos. This is off until somebody who manages the household switches it on, for the photos of everybody in it. Ask the people in your photos first.
 
-1. Open **System → Search**, switch on **Recognise people in photos** and confirm.
+1. On the web, open **System → Search**, switch on **Recognise people in photos** and confirm. Or, in the Photos app or in Hub, open **Albums → My albums → People**, choose **Switch on** and confirm.
 2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
-3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**.
+3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums.
+
+Stube is sometimes wrong. You can correct that on the page of the person, on the web and in the apps:
+
+- **Somebody else is in a photo.** Choose **Select**, then the photos, then **Not this person**. In the apps, press and hold a photo to start.
+- **Somebody is there twice.** Open **More actions → Same person as…**, choose the other one and confirm. This cannot be undone.
+- **You do not want to see somebody in the list.** Choose **More actions → Hide person** on the web. To find them again, open **People** and choose **More actions → Show hidden people**. To bring them back, open their page and choose **More actions → Show in People again**.
+
+Every change is for the whole household.
 
 Stube stores the place of each face in the photo, a list of numbers that describes how it looks, and the names you give. All of this stays in Stube's database. Members see a person only in photos that they may see anyway. Guests and people with a link see nobody.
 
-When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. To delete that too, choose **Delete all face data** at the same place. This removes all faces, people and names of the household and cannot be undone.
+When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. In the apps, this is **More actions → Stop finding people** in **People**. To delete that too, choose **Delete all face data** under **System → Search** on the web. This removes all faces, people and names of the household and cannot be undone.
 
 ## Switch it off for a household
 

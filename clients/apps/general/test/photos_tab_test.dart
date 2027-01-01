@@ -346,8 +346,12 @@ void main() {
         .position;
     position.jumpTo(position.maxScrollExtent);
     await idle(tester);
+    // A narrow row may show fewer letters; a screen reader hears the same name.
+    final named = find.byWidgetPredicate(
+      (widget) => widget is Text && widget.semanticsLabel == heading,
+    );
     expect(
-      tester.getCenter(find.text(heading).hitTestable()).dy,
+      tester.getCenter(named.hitTestable()).dy,
       closeTo(tester.getCenter(albums).dy, 1),
     );
     expect(tester.getTopLeft(albums), top);
@@ -761,6 +765,24 @@ void main() {
       await readyFiles(tester);
       expect(platform.page.scripts.join(), contains('/file/$id'));
       expect(launched, isEmpty);
+    });
+
+    testWidgets('search_names_whose_whole_space_it_found', (tester) async {
+      Map<String, Object?> space(String n, Map<String, Object> shared) => {
+        ...hit(
+          id.replaceFirst('02', n).replaceFirst(':file:', ':folder:'),
+          'files/folder',
+          'not read',
+        ),
+        'shared_space': {'folders': <String>[], 'itself': true, ...shared},
+      };
+      await findHits(tester, [
+        space('03', {'owner_name': 'Robin'}),
+        space('04', {}),
+      ]);
+      expect(find.text("Robin's files"), findsOneWidget);
+      expect(find.text('Shared files'), findsOneWidget);
+      expect(find.text('not read'), findsNothing);
     });
 
     testWidgets('search_note_denied_on_open', (tester) async {
@@ -1677,6 +1699,31 @@ void main() {
     expect(server.albumFilter, server.emptyAlbums ? 'shared' : 'owned');
     expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
   }
+
+  testWidgets('hub_opens_the_photos_of_a_person', (tester) async {
+    server.person = 'Anna';
+    await openAlbums(tester);
+    await tester.tap(find.text('People'));
+    await idle(tester);
+    await tester.tap(find.text('Anna'));
+    await idle(tester);
+    expect(find.byTooltip('Rename'), findsOneWidget);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+  });
+
+  testWidgets('hub_switches_recognition_on', (tester) async {
+    server.faces = false;
+    await openAlbums(tester);
+    await tester.tap(find.text('People'));
+    await idle(tester);
+    await tester.tap(find.text('Switch on'));
+    await idle(tester);
+    expect(server.faces, isFalse);
+    await tester.tap(find.text('Switch on').last);
+    await idle(tester);
+    expect(server.faces, isTrue);
+    expect(find.text('No people yet'), findsOneWidget);
+  });
 
   const handoff = '/api/photos/v1/album-handoff';
   const suggested = 'stube:photos:album:$albumUuid';

@@ -13,6 +13,7 @@ use stube_sdk::{
     exports::ExportSink,
     mcp::{ToolCallCtx, ToolReplay},
     query_fingerprint,
+    records::{ComparisonApproval, ComparisonCheck, ComparisonSource},
     time::OffsetDateTime,
 };
 use uuid::Uuid;
@@ -24,11 +25,14 @@ pub(super) use contribute::contribute;
 
 pub(super) const PATH: &str = "/rules";
 pub(super) const ITEM: &str = "/rules/{id}";
+pub(super) const DISABLE: &str = "/rules/{id}/disable";
+pub(super) const ENABLE: &str = "/rules/{id}/enable";
 const LIST_OP: &str = "workflows_list";
 const DRAFT_LABEL_MAX: usize = 200;
 const PAGE_MAX: u32 = 100;
-pub(super) const RULE_COLUMNS: &str = "id, label, collection_id, row_id, stock_field_id, \
-                                       minimum_field_id, list_id, enabled, revision, updated_at";
+pub(super) const RULE_COLUMNS: &str = "id, binding_id, generation, label, \
+                                       collection_id, row_id, stock_field_id, minimum_field_id, \
+                                       list_id, enabled, revision, updated_at";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +48,51 @@ struct NewRule {
 impl fmt::Debug for NewRule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("NewRule(..)")
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateRule {
+    id: Uuid,
+    revision: i64,
+    collection_id: GlobalId,
+    row_id: GlobalId,
+    stock_field_id: GlobalId,
+    minimum_field_id: GlobalId,
+    list_id: GlobalId,
+    label: String,
+}
+
+impl fmt::Debug for UpdateRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("UpdateRule(..)")
+    }
+}
+
+impl UpdateRule {
+    fn into_rule(self) -> NewRule {
+        NewRule {
+            collection_id: self.collection_id,
+            row_id: self.row_id,
+            stock_field_id: self.stock_field_id,
+            minimum_field_id: self.minimum_field_id,
+            list_id: self.list_id,
+            label: self.label,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    id: Uuid,
+    revision: i64,
+}
+
+impl fmt::Debug for Change {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Change(..)")
     }
 }
 
@@ -119,14 +168,16 @@ impl RuleView {
 #[derive(sqlx::FromRow)]
 pub(super) struct RuleRow {
     pub(super) id: Uuid,
+    pub(super) binding_id: Option<Uuid>,
+    pub(super) generation: i64,
     pub(super) label: String,
     collection_id: Option<String>,
     row_id: Option<String>,
     stock_field_id: Option<String>,
     minimum_field_id: Option<String>,
     list_id: String,
-    enabled: bool,
-    revision: i64,
+    pub(super) enabled: bool,
+    pub(super) revision: i64,
     pub(super) updated_at: OffsetDateTime,
 }
 
@@ -162,8 +213,39 @@ pub(crate) fn action_input(list_id: &GlobalId, label: &str) -> Value {
     json!({"list_id": list_id.to_string(), "label": label})
 }
 
-fn selected_source(input: &NewRule) -> stube_sdk::records::ComparisonSource {
-    stube_sdk::records::ComparisonSource {
+fn approved_scopes() -> Vec<String> {
+    let owner = ACTION.split_once('.').map_or(ACTION, |(owner, _)| owner);
+    vec![format!("{owner}:write")]
+}
+
+fn activation_matches(row: &RuleRow, label: &str, input: &NewRule) -> bool {
+    let collection = input.collection_id.to_string();
+    let row_id = input.row_id.to_string();
+    let stock = input.stock_field_id.to_string();
+    let minimum = input.minimum_field_id.to_string();
+    let list = input.list_id.to_string();
+    row.label == label
+        && row.collection_id.as_deref() == Some(collection.as_str())
+        && row.row_id.as_deref() == Some(row_id.as_str())
+        && row.stock_field_id.as_deref() == Some(stock.as_str())
+        && row.minimum_field_id.as_deref() == Some(minimum.as_str())
+        && row.list_id == list
+}
+
+fn check_activation(
+    row: &RuleRow,
+    revision: i64,
+    label: &str,
+    input: &NewRule,
+) -> Result<(), Problem> {
+    if row.enabled || row.revision != revision || !activation_matches(row, label, input) {
+        return Err(Problem::core(CoreProblem::Conflict));
+    }
+    Ok(())
+}
+
+fn selected_source(input: &NewRule) -> ComparisonSource {
+    ComparisonSource {
         collection: input.collection_id.clone(),
         row: input.row_id.clone(),
         stock: input.stock_field_id.clone(),
@@ -179,7 +261,7 @@ async fn create_rule(
 ) -> Result<RuleView, Problem> {
     let label = clean_label(&input.label)?;
     let source = selected_source(&input);
-    let check = stube_sdk::records::ComparisonCheck {
+    let check = ComparisonCheck {
         source,
         action: ACTION.to_owned(),
         target: input.list_id.clone(),
@@ -225,6 +307,8 @@ async fn create_rule(
     let view = RuleView::from_row(
         RuleRow {
             id,
+            binding_id: None,
+            generation: 1,
             label,
             collection_id: Some(input.collection_id.to_string()),
             row_id: Some(input.row_id.to_string()),
@@ -250,6 +334,347 @@ async fn create_rule(
     }
     tx.commit().await?;
     Ok(view)
+}
+
+async fn complete_rule_id(
+    ticket: Option<&IdempotencyCompletion>,
+    conn: &mut sqlx::PgConnection,
+    id: GlobalId,
+    status: u16,
+) -> Result<(), Problem> {
+    let Some(ticket) = ticket else {
+        return Ok(());
+    };
+    let headers = if status == 204 {
+        Vec::new()
+    } else {
+        vec![("content-type".into(), "application/json".into())]
+    };
+    let saved = StoredResponse {
+        status,
+        headers,
+        body: serde_json::to_vec(&json!({"id": id}))
+            .map_err(|error| Problem::internal(&error))?
+            .into(),
+    };
+    ticket.complete(conn, &saved).await
+}
+
+fn rule_id(id: Uuid) -> Result<GlobalId, Problem> {
+    GlobalId::from_parts(MODULE, "rule", id).map_err(|error| Problem::internal(&error))
+}
+
+async fn update_rule(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    id: Uuid,
+    revision: i64,
+    input: NewRule,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<RuleView, Problem> {
+    let account = actor.account_id().ok_or_else(missing)?;
+    let label = clean_label(&input.label)?;
+    let source = selected_source(&input);
+    let check = ComparisonCheck {
+        source,
+        action: ACTION.to_owned(),
+        target: input.list_id.clone(),
+        input: action_input(&input.list_id, &label),
+    };
+    let scope = stube_sdk::TxScope::from_principal(actor)?;
+    let enabled = ctx
+        .household_modules()
+        .enabled_set(scope.household())
+        .await?;
+    let mut tx = ctx.begin(&scope).await?;
+    let approvals = ctx
+        .comparison_approvals()
+        .map_err(|error| Problem::internal(&error))?;
+    approvals.check(actor, &mut tx, &check).await?;
+    let row = lock_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    if row.enabled || row.revision != revision {
+        return Err(Problem::core(CoreProblem::Conflict));
+    }
+    let collection = input.collection_id.to_string();
+    let row_ref = input.row_id.to_string();
+    let stock = input.stock_field_id.to_string();
+    let minimum = input.minimum_field_id.to_string();
+    let list = input.list_id.to_string();
+    let changed = row.label != label
+        || row.collection_id.as_deref() != Some(collection.as_str())
+        || row.row_id.as_deref() != Some(row_ref.as_str())
+        || row.stock_field_id.as_deref() != Some(stock.as_str())
+        || row.minimum_field_id.as_deref() != Some(minimum.as_str())
+        || row.list_id != list;
+    let generation = if changed {
+        row.generation + 1
+    } else {
+        row.generation
+    };
+    let query = format!(
+        "UPDATE rules SET label = $2, collection_id = $3, row_id = $4, \
+                stock_field_id = $5, minimum_field_id = $6, list_id = $7, \
+                generation = $8, revision = revision + 1, updated_at = now() \
+         WHERE id = $1 RETURNING {RULE_COLUMNS}"
+    );
+    let updated = sqlx::query_as::<_, RuleRow>(AssertSqlSafe(query))
+        .bind(id)
+        .bind(&label)
+        .bind(&collection)
+        .bind(&row_ref)
+        .bind(&stock)
+        .bind(&minimum)
+        .bind(&list)
+        .bind(generation)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let allowed = availability(
+        ctx,
+        &mut tx,
+        Viewer::Actor(actor),
+        &enabled,
+        std::slice::from_ref(&updated),
+    )
+    .await?;
+    let view = RuleView::from_row(updated, allowed[0])?;
+    complete_rule_id(completion, tx.conn(), view.id.clone(), 200).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+async fn owned_rule(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    actor: &Principal,
+    account: &stube_sdk::AccountId,
+    id: Uuid,
+    lock: bool,
+) -> Result<RuleRow, Problem> {
+    let suffix = if lock { " FOR UPDATE" } else { "" };
+    let query = format!(
+        "SELECT {RULE_COLUMNS} FROM rules \
+         WHERE id = $1 AND owner_account_id = $2{suffix}"
+    );
+    let row = sqlx::query_as::<_, RuleRow>(AssertSqlSafe(query))
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let Some(row) = row else {
+        return Err(missing());
+    };
+    let object = ObjectRef::new("workflows/rule", row.id);
+    let managed = check_manage(ctx, tx, actor, &[object]).await?;
+    if managed != [true] {
+        return Err(missing());
+    }
+    Ok(row)
+}
+
+async fn lock_owned_rule(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    actor: &Principal,
+    account: &stube_sdk::AccountId,
+    id: Uuid,
+) -> Result<RuleRow, Problem> {
+    owned_rule(ctx, tx, actor, account, id, true).await
+}
+
+async fn initial_owned_rule(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    actor: &Principal,
+    account: &stube_sdk::AccountId,
+    id: Uuid,
+) -> Result<RuleRow, Problem> {
+    owned_rule(ctx, tx, actor, account, id, false).await
+}
+
+async fn disable_binding(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    tx: &mut HouseholdTx,
+    binding: Uuid,
+    generation: i64,
+) -> Result<(), Problem> {
+    let approvals = ctx
+        .comparison_approvals()
+        .map_err(|error| Problem::internal(&error))?;
+    match approvals
+        .disable(actor, tx, binding, generation, crate::PANTRY)
+        .await
+    {
+        Ok(()) => Ok(()),
+        Err(problem) if problem.type_uri() == CoreProblem::PreconditionFailed.type_uri() => {
+            Err(Problem::core(CoreProblem::Conflict))
+        }
+        Err(problem) => Err(problem),
+    }
+}
+
+async fn disable_rule(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    id: Uuid,
+    revision: i64,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<RuleView, Problem> {
+    let account = actor.account_id().ok_or_else(missing)?;
+    let scope = stube_sdk::TxScope::from_principal(actor)?;
+    let enabled = ctx
+        .household_modules()
+        .enabled_set(scope.household())
+        .await?;
+    let mut tx = ctx.begin(&scope).await?;
+    let initial = initial_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    if let Some(binding) = initial.binding_id {
+        disable_binding(ctx, actor, &mut tx, binding, initial.generation).await?;
+    }
+    let row = lock_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    if row.revision != revision
+        || row.binding_id != initial.binding_id
+        || row.generation != initial.generation
+    {
+        return Err(Problem::core(CoreProblem::Conflict));
+    }
+    let updated = if row.enabled {
+        let query = format!(
+            "UPDATE rules SET enabled = false, binding_id = NULL, approved_scopes = ARRAY[]::text[], \
+                    revision = revision + 1, updated_at = now() \
+             WHERE id = $1 RETURNING {RULE_COLUMNS}"
+        );
+        sqlx::query_as::<_, RuleRow>(AssertSqlSafe(query))
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?
+    } else {
+        row
+    };
+    let allowed = availability(
+        ctx,
+        &mut tx,
+        Viewer::Actor(actor),
+        &enabled,
+        std::slice::from_ref(&updated),
+    )
+    .await?;
+    let view = RuleView::from_row(updated, allowed[0])?;
+    complete_rule_id(completion, tx.conn(), view.id.clone(), 200).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+async fn enable_rule(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    id: Uuid,
+    revision: i64,
+    input: NewRule,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<RuleView, Problem> {
+    let account = actor.account_id().ok_or_else(missing)?;
+    let label = clean_label(&input.label)?;
+    let source = selected_source(&input);
+    let action_input = action_input(&input.list_id, &label);
+    let check = ComparisonCheck {
+        source: source.clone(),
+        action: ACTION.to_owned(),
+        target: input.list_id.clone(),
+        input: action_input.clone(),
+    };
+    let scope = stube_sdk::TxScope::from_principal(actor)?;
+    let enabled = ctx
+        .household_modules()
+        .enabled_set(scope.household())
+        .await?;
+    let mut tx = ctx.begin(&scope).await?;
+    let initial = initial_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    check_activation(&initial, revision, &label, &input)?;
+    let approvals = ctx
+        .comparison_approvals()
+        .map_err(|error| Problem::internal(&error))?;
+    approvals.check(actor, &mut tx, &check).await?;
+    let binding = Uuid::now_v7();
+    let generation = initial.generation + 1;
+    approvals
+        .bind(actor, &mut tx, &source, binding, generation, crate::PANTRY)
+        .await?;
+    let approval = ComparisonApproval {
+        rule: rule_id(id)?,
+        generation,
+        binding,
+        consumer: crate::PANTRY.to_owned(),
+        source,
+        action: ACTION.to_owned(),
+        target: input.list_id.clone(),
+        input: action_input,
+    };
+    approvals.confirm(actor, &mut tx, approval).await?;
+    let row = lock_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    check_activation(&row, revision, &label, &input)?;
+    let query = format!(
+        "UPDATE rules SET enabled = true, binding_id = $2, generation = $3, \
+                approved_scopes = $4, revision = revision + 1, updated_at = now() \
+         WHERE id = $1 RETURNING {RULE_COLUMNS}"
+    );
+    let updated = sqlx::query_as::<_, RuleRow>(AssertSqlSafe(query))
+        .bind(id)
+        .bind(binding)
+        .bind(generation)
+        .bind(approved_scopes())
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let allowed = availability(
+        ctx,
+        &mut tx,
+        Viewer::Actor(actor),
+        &enabled,
+        std::slice::from_ref(&updated),
+    )
+    .await?;
+    let view = RuleView::from_row(updated, allowed[0])?;
+    complete_rule_id(completion, tx.conn(), view.id.clone(), 200).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+async fn delete_rule(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    id: Uuid,
+    revision: i64,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<(), Problem> {
+    let account = actor.account_id().ok_or_else(missing)?;
+    let scope = stube_sdk::TxScope::from_principal(actor)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let initial = initial_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    if let Some(binding) = initial.binding_id {
+        disable_binding(ctx, actor, &mut tx, binding, initial.generation).await?;
+    }
+    let row = lock_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    if row.revision != revision
+        || row.binding_id != initial.binding_id
+        || row.generation != initial.generation
+    {
+        return Err(Problem::core(CoreProblem::Conflict));
+    }
+    sqlx::query("DELETE FROM rules WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    ctx.authz()?
+        .remove_object(&mut tx, actor, &ObjectRef::new("workflows/rule", id))
+        .await?;
+    complete_rule_id(completion, tx.conn(), rule_id(id)?, 204).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn check_manage(
@@ -376,6 +801,12 @@ async fn list(
         _ => None,
     };
     Ok(Page { items, next_cursor })
+}
+
+pub(super) fn enable_target(args: &Value) -> Option<String> {
+    let UpdateRule { label, .. } = serde_json::from_value(args.clone()).ok()?;
+    let label = clean_label(&label).ok()?;
+    Some(format!("Others see when stock is low. Adds: {label}"))
 }
 
 fn stored_id(value: &Value) -> Result<Uuid, Problem> {
@@ -574,6 +1005,76 @@ pub(super) async fn call(
                 None => create_rule(ctx, call.principal(), input, None).await?,
             };
             serde_json::to_value(view).map_err(|error| Problem::internal(&error))
+        }
+        "update" => {
+            let input: UpdateRule =
+                serde_json::from_value(args).map_err(|_| Problem::core(CoreProblem::Validation))?;
+            let id = input.id;
+            let revision = input.revision;
+            let fields = input.into_rule();
+            let view = match call.replay() {
+                Some(ToolReplay::Stored(value)) => replay(ctx, call.principal(), value).await?,
+                Some(ToolReplay::Execute(ticket)) => {
+                    update_rule(ctx, call.principal(), id, revision, fields, Some(ticket)).await?
+                }
+                None => update_rule(ctx, call.principal(), id, revision, fields, None).await?,
+            };
+            serde_json::to_value(view).map_err(|error| Problem::internal(&error))
+        }
+        "enable" => {
+            let input: UpdateRule =
+                serde_json::from_value(args).map_err(|_| Problem::core(CoreProblem::Validation))?;
+            let id = input.id;
+            let revision = input.revision;
+            let fields = input.into_rule();
+            let view = match call.replay() {
+                Some(ToolReplay::Stored(value)) => replay(ctx, call.principal(), value).await?,
+                Some(ToolReplay::Execute(ticket)) => {
+                    enable_rule(ctx, call.principal(), id, revision, fields, Some(ticket)).await?
+                }
+                None => enable_rule(ctx, call.principal(), id, revision, fields, None).await?,
+            };
+            serde_json::to_value(view).map_err(|error| Problem::internal(&error))
+        }
+        "disable" => {
+            let input: Change =
+                serde_json::from_value(args).map_err(|_| Problem::core(CoreProblem::Validation))?;
+            let view = match call.replay() {
+                Some(ToolReplay::Stored(value)) => replay(ctx, call.principal(), value).await?,
+                Some(ToolReplay::Execute(ticket)) => {
+                    disable_rule(
+                        ctx,
+                        call.principal(),
+                        input.id,
+                        input.revision,
+                        Some(ticket),
+                    )
+                    .await?
+                }
+                None => disable_rule(ctx, call.principal(), input.id, input.revision, None).await?,
+            };
+            serde_json::to_value(view).map_err(|error| Problem::internal(&error))
+        }
+        "delete" => {
+            let input: Change =
+                serde_json::from_value(args).map_err(|_| Problem::core(CoreProblem::Validation))?;
+            match call.replay() {
+                Some(ToolReplay::Stored(_)) => {}
+                Some(ToolReplay::Execute(ticket)) => {
+                    delete_rule(
+                        ctx,
+                        call.principal(),
+                        input.id,
+                        input.revision,
+                        Some(ticket),
+                    )
+                    .await?;
+                }
+                None => {
+                    delete_rule(ctx, call.principal(), input.id, input.revision, None).await?;
+                }
+            }
+            Ok(json!({"deleted": true}))
         }
         _ => Err(missing()),
     }

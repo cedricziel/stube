@@ -66,6 +66,19 @@ class _OpenStill {
 
   /// The month of the photo shown.
   PhotosLibraryAcceptedMonth accepted;
+
+  /// The body that replaced one, where it still holds the photo that was shown.
+  final successors = Expando<PhotosLibraryAcceptedMonth>();
+
+  /// [body], or what has replaced it since.
+  PhotosLibraryAcceptedMonth followed(PhotosLibraryAcceptedMonth body) {
+    var latest = body;
+    for (var next = successors[body]; next != null; next = successors[next]) {
+      latest = next;
+    }
+    return latest;
+  }
+
   final ValueNotifier<PhotosTimelineBucketItem> current;
 
   /// The neighboring month being read to move into.
@@ -219,6 +232,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.offline,
     this.onOpenBackup,
     this.onPick,
+    this.onNotThisPerson,
     this.filter,
     this.pages,
     super.key,
@@ -295,6 +309,10 @@ class PhotosLibraryScreen extends StatefulWidget {
 
   /// Makes the Library a chooser: photos are selected from the start and handed to this.
   final void Function(List<String> assets, {required bool video})? onPick;
+
+  /// Offers "Not this person" for chosen photos on the page of a person, and gets their ids. The
+  /// choice ends when it answers true.
+  final Future<bool> Function(List<String> assets)? onNotThisPerson;
 
   /// Shows the filter chips and holds the choice, which outlives this screen. The host's
   /// loader reads it when it is made.
@@ -1162,13 +1180,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _readAgain = false;
       widget.onRefreshStarted?.call();
       _requestRefreshGeneration = loader.refreshGeneration();
-      loader.adoptRefresh(carry: _thumbnailLoader.carry);
+      loader.adoptRefresh(carry: _carryShown);
       try {
         final look = await loader.stageLook();
         if (!current()) return;
         // Null means another read of the index took over.
         if (look == null) continue;
-        applied = loader.applyLook(look, carry: _thumbnailLoader.carry);
+        applied = loader.applyLook(look, carry: _carryShown);
         // The view moved on to a month that was not read.
         if (!applied) _readAgain = true;
       } on Object catch (error) {
@@ -1186,6 +1204,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     _thumbnailLoader.forgetRefusals();
     _showMonthsInView();
+  }
+
+  /// Moves what is shown to the month bodies that replace its own: the thumbnails, and the open
+  /// photo while its body still holds it. One that is gone stays with the old body and closes.
+  void _carryShown(
+    Map<PhotosLibraryAcceptedMonth, PhotosLibraryAcceptedMonth> replaced,
+  ) {
+    _thumbnailLoader.carry(replaced);
+    final still = _still;
+    if (still == null) return;
+    final next = replaced[still.accepted];
+    final item = still.current.value;
+    if (next != null && next.containsRendition(item.id, item.thumbV)) {
+      still.successors[still.accepted] = next;
+      still.accepted = next;
+    }
   }
 
   /// Keeps the photos on screen over [error], where that takes no one's decision away.
@@ -1829,6 +1863,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             ],
           ),
         ),
+      if (widget.onNotThisPerson case final ask?)
+        (
+          kind: PhotosSelectionKind.notThisPerson,
+          run: !canAdd
+              ? null
+              : () {
+                  if (_onScreen &&
+                      identical(_selection, selection) &&
+                      _canAdd(selection)) {
+                    unawaited(_notThisPerson(selection, ask));
+                  }
+                },
+        ),
       if (sendCopy?.archiveDialog case final dialog? when count >= 2)
         (
           kind: archiveKind(dialog),
@@ -1838,6 +1885,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           ),
         ),
     ];
+  }
+
+  Future<void> _notThisPerson(
+    _Selection selection,
+    Future<bool> Function(List<String> assets) ask,
+  ) async {
+    final done = await ask(List.unmodifiable(selection.photos.keys));
+    if (!done || !mounted || !identical(_selection, selection)) return;
+    setState(() => _selection = null);
+    _keepMonths();
   }
 
   /// The menu of a photo: the selection it is part of, or that photo alone.
@@ -1932,6 +1989,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             )
           : PhotosKeptNotice(
               message: _says.signInToView,
+              // Where the app offers sign-in elsewhere, this screen still needs a way on.
+              tryAgain: PhotosSignInElsewhere.of(context)
+                  ? (
+                      label: AlbumWords.of(context).tryAgain,
+                      onPressed: () => unawaited(
+                        _loadLatest(resetMissingMonthRetries: true),
+                      ),
+                    )
+                  : null,
               signIn: (
                 label: _says.signInAgain,
                 onPressed: _isDestinationVisible
@@ -2010,9 +2076,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           selectable:
               month.items
                   ?.where((item) => item.kind == 'photo')
-                  .take(2)
+                  .take(_selectableFrom)
                   .length ==
-              2,
+              _selectableFrom,
         ),
     ];
   }
@@ -2031,6 +2097,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               loaded[key]?.isEmpty == true && _loader.isServerEmptyMonth(key),
         );
   }
+
+  /// How many photos a month needs before it offers to choose some. On the page of a person one
+  /// is enough: it may be the wrong one.
+  int get _selectableFrom => widget.onNotThisPerson == null ? 2 : 1;
 
   Widget _list(List<PhotosLibraryTimelineMonth> months, Widget? header) {
     final owner = _loader;
@@ -3104,7 +3174,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             identical(owner, _loader) &&
             identical(session, widget.session) &&
             generation == _loadGeneration &&
-            owner.containsAcceptedItem(accepted, item),
+            owner.containsAcceptedItem(still.followed(accepted), item),
         createClient: createClient,
         openSourceFile: widget.openSourceFile,
         sendCopy: widget.sendCopy,
@@ -3132,10 +3202,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               !identical(owner, _loader) ||
               !identical(session, widget.session) ||
               generation != _loadGeneration ||
-              !owner.containsAcceptedItem(accepted, item)) {
+              !owner.containsAcceptedItem(still.followed(accepted), item)) {
             return;
           }
-          if (owner.removeAcceptedItem(accepted, item)) {
+          if (owner.removeAcceptedItem(still.followed(accepted), item)) {
             _thumbnailLoader.evict(item.id);
           }
         },

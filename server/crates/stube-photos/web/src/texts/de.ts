@@ -114,6 +114,7 @@ export const de: PhotosTexts = {
     select: "Auswählen",
     open: "Öffnen",
     addToAlbum: "Zu Album hinzufügen",
+    notThisPerson: "Nicht diese Person",
     actions: {
       Favourite: "Zu Favoriten",
       Unfavourite: "Aus Favoriten entfernen",

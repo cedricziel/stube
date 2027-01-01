@@ -57,22 +57,42 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 
 ### Requirement: The share page speaks the language of what it shows
 
-The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for shared files, folders and photos, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.
+The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for shared files, folders, photos and upload links, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.
 
 #### Scenario: German visitor of a shared photo
 
 - **WHEN** a browser set to German opens a photo link
 - **THEN** the whole page is in German and its `lang` is `de`
 
+#### Scenario: Shared object is gone
+
+- **WHEN** the shared object itself answers that it is gone
+- **THEN** the frame does not say that somebody shared it
+
 #### Scenario: German visitor of a shared folder
 
 - **WHEN** a browser set to German opens a link to a Files folder or file
 - **THEN** the whole page is in German and its `lang` is `de`
 
+#### Scenario: German visitor of an upload link
+
+- **WHEN** a browser set to German opens an upload link and sends files
+- **THEN** every step and every failure is in German and the page's `lang` is `de`
+
+#### Scenario: Short messages
+
+- **WHEN** a German page shows a short message
+- **THEN** a screen reader hears its area and its close button in German
+
 #### Scenario: German visitor of English content
 
 - **WHEN** a browser set to German opens a link to an object whose module has no German
 - **THEN** the page asks for the password or says that the link does not work in German, and shows the open object with English words and `lang` `en`
+
+#### Scenario: A file that may not be shown
+
+- **WHEN** a visitor opens a link to a single file
+- **THEN** the page says that it can be downloaded and does not promise that it can be looked at
 
 ### Requirement: Link credentials stay in memory
 
@@ -96,6 +116,11 @@ The Files answers a link receives SHALL carry the nil UUID as `space` and no `mo
 
 - **WHEN** a link reads the folder, its listing or a file in it
 - **THEN** `space` is the nil UUID, `modified_by` is null and the folder's `parent` is null
+
+#### Scenario: A link to a whole space
+
+- **WHEN** a link to the top of a person's own space is opened
+- **THEN** the folder and its entry in a path say `whole_space` true and name nobody, and the page's title, path and list and the ZIP say "Shared files", in German "Geteilte Dateien", instead of "Home"; a listing, a link to a folder below and a member's answer carry no `whole_space`
 
 #### Scenario: Outside the folder
 
@@ -237,7 +262,7 @@ The server SHALL offer a link's file and folder downloads as form posts that tak
 #### Scenario: Press Download on the page
 
 - **WHEN** a guest presses Download on a shared file or folder
-- **THEN** the page submits the form, keeps the token in no field afterwards, reads none of the file and says the browser is downloading it, and a second press within five seconds starts nothing
+- **THEN** the page submits the form, keeps the token in no field afterwards, reads none of the file and says the browser takes care of the download, which stays true while the browser still asks the guest or shows the file instead, and a second press within five seconds starts nothing
 
 #### Scenario: Ended link or missing file
 

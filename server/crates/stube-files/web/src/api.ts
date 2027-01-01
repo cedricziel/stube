@@ -20,9 +20,11 @@ type Node = Schemas["FilesNode"];
 export type FileNode = Readonly<
   Pick<Node, "id" | "name" | "size" | "media_type" | "modified_at" | "modified_by" | "version" | "blake3" | "child_count" | "scan_text"> &
     // `parent` is null when it cannot be seen, and `available` false in an unavailable mount.
-    Partial<Pick<Node, "parent" | "available">> & {
+    Partial<Pick<Node, "parent" | "available" | "whole_space">> & {
       kind: "file" | "folder";
       origin: "managed" | "external";
+      /** Set on the whole space of somebody else (`withOwner`), with their name when it is known. */
+      shared_space?: { readonly owner: string | undefined };
     }
 >;
 
@@ -322,8 +324,8 @@ export async function getPath(
 ): Promise<readonly FileNode[]> {
   const params = { path: { id: pathId(id) } };
   const { data } = await clientOf(api).GET("/api/files/v1/nodes/{id}/path", { params, signal });
-  // It holds only `id`, `kind` and `name`. Callers list it with the node itself and read no more.
-  return data.items.filter((node) => node.id !== id) as readonly Pick<FileNode, "id" | "kind" | "name">[] as readonly FileNode[];
+  // It holds only `id`, `kind`, `name` and, for a link, `whole_space`. Callers list it with the node itself and read no more.
+  return data.items.filter((node) => node.id !== id) as readonly Pick<FileNode, "id" | "kind" | "name" | "whole_space">[] as readonly FileNode[];
 }
 
 /** The account's Files settings (files design D17). */

@@ -186,7 +186,12 @@ void main() {
         ];
         await open(tester);
         await waitFor(tester, bell());
-        for (final app in ['Files', 'Photos', 'Settings']) {
+        // On a phone the one search of the Photos tab searches photos; the bell stays.
+        await show(tester, 'Photos');
+        await waitFor(tester, bell());
+        expect(bell(), findsOneWidget);
+        expect(search, findsNothing);
+        for (final app in ['Files', 'Settings']) {
           await show(tester, app);
           await waitFor(tester, search);
           expect(
@@ -382,6 +387,28 @@ void main() {
     await visitAPage();
     expect(notices.lists, hasLength(2));
     expect(bell(), findsOneWidget);
+  });
+
+  testWidgets('a_notice_names_whose_whole_space_was_shared', (tester) async {
+    notices
+      ..items = [
+        for (final (n, owner) in [(1, 'Robin'), (2, null)])
+          Notice(
+            id: 'stube:core:notification:$n',
+            title: 'Ein Ordner wurde mit dir geteilt',
+            createdAt: DateTime(2026, 3, n),
+            subject: (id: 'stube:files:folder:$n', title: 'not read'),
+            space: (owner: owner),
+          ),
+      ]
+      ..unread = 2;
+    await open(tester, language: StubeLanguage.german);
+    await waitFor(tester, find.byTooltip('Mitteilungen, 2 ungelesen'));
+    await tester.tap(find.byTooltip('Mitteilungen, 2 ungelesen'));
+    await settle(tester);
+    expect(find.text('Dateien von Robin'), findsOneWidget);
+    expect(find.text('Geteilte Dateien'), findsOneWidget);
+    expect(find.text('not read'), findsNothing);
   });
 
   testWidgets('a_folder_opens_in_files', (tester) async {

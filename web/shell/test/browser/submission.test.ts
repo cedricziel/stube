@@ -197,14 +197,63 @@ it("a guest sends several files and can add more", async () => {
         new File([new Uint8Array(100 * 1048576 + 1)], "film.mp4"),
         new File(["b"], "hats.jpg"),
       );
-      await says(target, "film.mp4 is larger than 100 MB");
+      await says(target, "film.mp4 is larger than 100 MB and won't be sent.");
       await press(target, "Send 2 files");
       await says(target, "Done, thank you. 2 files arrived.");
+      await says(target, "film.mp4 is larger than 100 MB and was not sent.");
       expect(uploads).toEqual(["?name=cake.jpg", "?name=hats.jpg"]);
       await press(target, "Add more");
       await says(target, "Choose photos or files");
     },
   );
+});
+
+it("an upload link speaks German in a German browser", async () => {
+  const language = vi
+    .spyOn(navigator, "language", "get")
+    .mockReturnValue("de-DE");
+  const film = () =>
+    new File([new Uint8Array(100 * 1048576 + 1)], "Urlaubsfilm.mov");
+  let uploads = 0;
+  try {
+    await withPage(
+      (path) => {
+        if (path.endsWith("/redeem")) return Response.json(redeemed);
+        uploads += 1;
+        if (uploads === 1) throw new Error("offline");
+        if (uploads === 2) return new Response(null, { status: 422 });
+        return new Response(null, { status: uploads === 5 ? 507 : 204 });
+      },
+      async (target) => {
+        await says(target, "Hier kannst du Fotos und Dateien hinzufügen.");
+        await says(target, "Jede Datei darf bis zu 100 MB groß sein.");
+        expect(document.documentElement.lang).toBe("de");
+        await pick(target, new File(["a"], "Kuchen.jpg"), film());
+        await says(target, "„Urlaubsfilm.mov“ ist größer als 100 MB und wird");
+        await press(target, "1 Datei senden");
+        await says(target, "Die Verbindung ist abgebrochen.");
+        await press(target, "1 Datei senden");
+        await says(target, "„Kuchen.jpg“ wurde nicht angenommen.");
+        await pick(
+          target,
+          new File(["a"], "Hut.jpg"),
+          new File(["b"], "Ball.jpg"),
+          film(),
+        );
+        await press(target, "2 Dateien senden");
+        await says(target, "Fertig, danke. 2 Dateien sind angekommen.");
+        await says(target, "und wurde nicht gesendet.");
+        await press(target, "Weitere hinzufügen");
+        await pick(target, new File(["a"], "Rest.jpg"));
+        await press(target, "1 Datei senden");
+        await says(target, "Für diese Dateien ist kein Platz mehr.");
+        expect(target.textContent).not.toMatch(/file|send |choose|space/i);
+      },
+    );
+  } finally {
+    language.mockRestore();
+    document.documentElement.lang = "en";
+  }
 });
 
 it("says there is no space without saying whose or how much", async () => {

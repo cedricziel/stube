@@ -27,7 +27,12 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 #### Scenario: Shared with me
 
 - **WHEN** a user opens "Shared with me"
-- **THEN** the view lists files and folders shared with the user, with the sharer's name, and opening one shows its contents
+- **THEN** the view lists files and folders shared with the user, with the sharer's name when the recipient may see it and the sharer is a member, else "Shared with you", and opening one shows its contents
+
+#### Scenario: The whole space of somebody else
+
+- **WHEN** Robin shares their whole space and the recipient opens it, a folder in it, a search result from it or "Shared with me"
+- **THEN** the space is called `Robin's files`, and a path starts with `Robin`; when the recipient may not see that name, both say `Shared files`
 
 #### Scenario: Place list fails to load
 
@@ -468,7 +473,7 @@ Files SHALL navigate into opened folders and send a file's global ID to shell di
 
 ### Requirement: Further types for members
 
-Files SHALL show a signed-in member HEIC and HEIF photos as the picture the server makes for lists, and CSV, code and other plain text formats, known by extension or type, as source text (`files-known-types`), and a Markdown note formatted (`files-notes`). A guest SHALL be offered their download, and SHALL see a note as source text.
+Files SHALL show a signed-in member HEIC and HEIF photos as the picture the server makes for lists, and CSV, code and other plain text formats, known by extension or type, as source text (`files-known-types`), and a Markdown note formatted (`files-notes`). A guest SHALL be offered their download, and SHALL see a note formatted too.
 
 #### Scenario: Open an iPhone photo as a member and as a guest
 
@@ -503,6 +508,16 @@ The details panel SHALL show a node's shares and links and let users with `share
 
 - **WHEN** a visitor opens a folder link on a phone
 - **THEN** the visitor sees the folder's files, can download one or the whole folder, and sees no sidebar, upload or edit action
+
+#### Scenario: Path on a narrow screen
+
+- **WHEN** a visitor opens a subfolder of a link in a window narrower than 560 px
+- **THEN** the path has a line of its own above the buttons and nothing covers it
+
+#### Scenario: Nothing to download
+
+- **WHEN** a visitor opens an empty folder of a link
+- **THEN** no download is offered
 
 #### Scenario: Share action hidden without permission
 

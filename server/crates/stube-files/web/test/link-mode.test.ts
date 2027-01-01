@@ -99,7 +99,7 @@ describe("Link mode", () => {
     await waitFor(() => {
       expect(ctx.calls.toast).toEqual([
         {
-          message: "Your browser is downloading this file.",
+          message: "Your browser takes care of the download. The folder comes as a ZIP.",
           opts: { kind: "success" },
         },
       ]);
@@ -115,6 +115,9 @@ describe("Link mode", () => {
       expect(crumbs(el)).toEqual(["Trip", "Day 1"]);
     });
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${DAY.id}`);
+    // An empty folder has nothing to download.
+    expect(el.textContent).toContain("This folder is empty");
+    expect(el.textContent).not.toContain("Download folder");
   });
 
   it("link_trail_never_climbs_above_its_root", async () => {
@@ -177,6 +180,48 @@ describe("Link mode", () => {
     [...el.querySelectorAll("button")].find(
       (b) => b.textContent.trim() === name,
     );
+
+  // The server answers a link's visitor 403 there; it says itself that this is a whole space.
+  it("a_guest_is_never_asked_for_or_told_whose_space_it_is", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const space = node(folderId(8), "Home", { parent: null, whole_space: true });
+    const asked = vi.fn(() => new Response(null, { status: 403 }));
+    const ctx = filesContext({
+      route: `/folder/${DAY.id}`,
+      session: { kind: "link" },
+      intent: { kind: "open", objects: [{ id: space.id, type: "files/folder" }] },
+      api: {
+        ...folder(space, [DAY]),
+        ...folder(DAY, [BEACH], [space]),
+        "POST /api/v1/objects/resolve": asked,
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+    await waitFor(() => {
+      expect(crumbs(el)).toEqual(["Shared files", "Day 1"]);
+    });
+    expect(rows(el)).toEqual([BEACH.id]);
+    const up = el.querySelector("nav[aria-label=Breadcrumb] a");
+    if (!up) throw new Error("no way up");
+    fireEvent.click(up);
+    await waitFor(() => {
+      expect(ctx.calls.window).toContainEqual(["setTitle", "Shared files"]);
+    });
+    expect(rows(el)).toEqual([DAY.id]);
+    expect(el.textContent).not.toContain("Home");
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("a_shared_folder_that_is_called_home_keeps_its_name_for_a_guest", async () => {
+    const own = node(folderId(8), "Home", { parent: null });
+    const { el, ctx } = open(own, folder(own, [BEACH]));
+    await waitFor(() => {
+      expect(crumbs(el)).toEqual(["Home"]);
+    });
+    expect(ctx.calls.window).toContainEqual(["setTitle", "Home"]);
+  });
 
   it("names a mounted file and says the ZIP leaves it out", async () => {
     const { el } = open(TRIP, folder(TRIP, [BEACH, NAS]));
@@ -408,7 +453,7 @@ describe("Link mode", () => {
     await waitFor(() => {
       expect(ctx.calls.toast).toEqual([
         {
-          message: "Your browser is downloading this file.",
+          message: "Your browser takes care of the download.",
           opts: { kind: "success" },
         },
       ]);

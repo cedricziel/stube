@@ -1,4 +1,9 @@
 const key = "stube.session-change";
+/**
+ * Starts a marker that a tab wrote because there was none. Tabs that open together each write one,
+ * which changes no session.
+ */
+const FIRST = "first:";
 
 function marker(page: Window) {
   try {
@@ -32,15 +37,15 @@ export function sessionChanged() {
 export function watchSession(page: Window, restart: () => void) {
   if (marker(page) === null) {
     try {
-      page.localStorage.setItem(key, crypto.randomUUID());
+      page.localStorage.setItem(key, FIRST + crypto.randomUUID());
     } catch {
       // A read-only store cannot record a baseline for history restoration.
     }
   }
-  const initial = marker(page);
+  let initial = marker(page);
   let channel: BroadcastChannel | undefined;
   function stop() {
-    page.removeEventListener("storage", check);
+    page.removeEventListener("storage", stored);
     page.removeEventListener("pageshow", restored);
     channel?.close();
   }
@@ -51,6 +56,13 @@ export function watchSession(page: Window, restart: () => void) {
   function check() {
     if (marker(page) !== initial) leave();
   }
+  /** Goes by the event: a first marker written late may already stand over a change. */
+  function stored(event: StorageEvent) {
+    if (event.key === null) check();
+    if (event.key !== key) return;
+    if (event.newValue?.startsWith(FIRST)) initial = event.newValue;
+    else if (event.newValue !== initial) leave();
+  }
   function restored(event: PageTransitionEvent) {
     // Without a marker a cached document cannot rule out a missed broadcast.
     if (event.persisted) {
@@ -58,7 +70,7 @@ export function watchSession(page: Window, restart: () => void) {
       else check();
     }
   }
-  page.addEventListener("storage", check);
+  page.addEventListener("storage", stored);
   page.addEventListener("pageshow", restored);
   try {
     channel = new BroadcastChannel(key);

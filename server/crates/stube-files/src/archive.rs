@@ -8,10 +8,11 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::get;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
-use http::{HeaderValue, Method, StatusCode};
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use percent_encoding::{AsciiSet, CONTROLS, percent_encode};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
+use stube_sdk::language::Language;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::{
     Content, ObjectBuilder, Response as ApiResponse, ResponsesBuilder, Schema, SchemaFormat, Type,
@@ -28,6 +29,7 @@ use uuid::Uuid;
 use crate::download::{content_disposition, owner_of, safety};
 use crate::external;
 use crate::names::Name;
+use crate::spaces::HOME_ROOT;
 use crate::tree::{Chain, Kind};
 
 const PAGE_SIZE: i64 = 500;
@@ -84,8 +86,19 @@ pub(crate) async fn archive_route(
     State(ctx): State<ModuleCtx>,
     principal: Principal,
     Path(id): Path<Uuid>,
+    asked: HeaderMap,
 ) -> Result<Response, Problem> {
-    let name = visible_folder(&ctx, &principal, id).await?;
+    let (name, whole_space) = visible_folder(&ctx, &principal, id).await?;
+    // To a guest, "Home" is their own.
+    let name = if whole_space && name == HOME_ROOT && principal.kind() == PrincipalKind::Link {
+        if Language::asked_for(&asked).is_german() {
+            "Geteilte Dateien".to_owned()
+        } else {
+            "Shared files".to_owned()
+        }
+    } else {
+        name
+    };
     let task_ctx = ctx.clone();
     let task_principal = principal.clone();
     let body = Body::from_stream(stube_zip_stream::stream(move |writer| async move {
@@ -108,11 +121,12 @@ pub(crate) async fn archive_route(
     Ok(response)
 }
 
+/// The name of folder `id` and whether it is the top of a space.
 async fn visible_folder(
     ctx: &ModuleCtx,
     principal: &Principal,
     id: Uuid,
-) -> Result<String, Problem> {
+) -> Result<(String, bool), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let Some(chain) = Chain::load(&mut tx, id)
@@ -132,7 +146,8 @@ async fn visible_folder(
         .await?;
     tx.rollback().await?;
     if visible {
-        Ok(chain.node().name.clone())
+        let folder = chain.node();
+        Ok((folder.name.clone(), folder.parent.is_none()))
     } else {
         Err(not_found())
     }

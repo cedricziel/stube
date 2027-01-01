@@ -87,8 +87,43 @@ it("a shared photo's frame is German for a German browser", async () => {
     await says("Jemand hat das mit dir geteilt.", "de");
     await says("mounted", "de");
     expect(words(target)).not.toMatch(/shared|Opening|download/i);
+    expect(target.querySelector("section[aria-live]")?.ariaLabel).toBe(
+      "Hinweise",
+    );
   });
 });
+
+it.each([
+  ["de-DE", "de", "Jemand hat das mit dir geteilt."],
+  ["en-GB", "en", "Somebody shared this with you."],
+])(
+  "a photo that is gone is not called shared (%s)",
+  async (language, lang, shared) => {
+    const asks = `data:text/javascript,${encodeURIComponent(
+      `export function mount(el, ctx) {
+        void ctx.api.fetch("/api/photos/v1/assets/" + ctx.intent.objects[0].id.split(":")[3])
+          .then((answer) => { el.textContent = "answer " + answer.status; });
+        return { unmount() {} };
+      }`,
+    )}//`;
+    const send = async (path: string) => {
+      if (path.startsWith("/api/photos/"))
+        return new Response(null, { status: 404 });
+      if (path.endsWith("/redeem")) return granted(PHOTO);
+      const entry = (await moduleEntry().json()) as { bundle: object };
+      return Response.json({
+        ...entry,
+        bundle: { ...entry.bundle, entry: asks },
+      });
+    };
+    await page(language, send, async (says, target) => {
+      await says("answer 404", lang);
+      await vi.waitFor(() => {
+        expect(words(target)).not.toContain(shared);
+      });
+    });
+  },
+);
 
 it("a shared photo's frame promises no download it cannot keep", async () => {
   await page("en-GB", linkTo(PHOTO), async (says, target) => {
@@ -97,14 +132,15 @@ it("a shared photo's frame promises no download it cannot keep", async () => {
   });
 });
 
-it.each([FOLDER, FILE])(
+it.each([
+  [FOLDER, "Du kannst es ansehen und herunterladen."],
+  // A PDF or a letter is not shown to a guest, so a file promises its download only.
+  [FILE, "Du kannst es herunterladen."],
+])(
   "the frame around %s is German for a German browser",
-  async (object) => {
+  async (object, offer) => {
     await page("de-DE", linkTo(object), async (says, target) => {
-      await says(
-        "Jemand hat das mit dir geteilt. Du kannst es ansehen und herunterladen.",
-        "de",
-      );
+      await says(`Jemand hat das mit dir geteilt. ${offer}`, "de");
       await says("mounted", "de");
       expect(words(target)).not.toMatch(/shared|Opening|You can/i);
     });

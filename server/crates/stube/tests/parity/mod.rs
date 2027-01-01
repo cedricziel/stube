@@ -904,6 +904,7 @@ impl Fixture {
                     "photos_merge_persons".to_owned(),
                     "photos_split_person".to_owned(),
                     "photos_assign_face".to_owned(),
+                    "photos_take_off_person".to_owned(),
                     "photos_delete_person".to_owned(),
                     "photos_suggest_album".to_owned(),
                     "photos_get_album_suggestion".to_owned(),
@@ -912,6 +913,10 @@ impl Fixture {
                     "workflows_list".to_owned(),
                     "workflows_create".to_owned(),
                     "workflows_get".to_owned(),
+                    "workflows_update".to_owned(),
+                    "workflows_disable".to_owned(),
+                    "workflows_delete".to_owned(),
+                    "workflows_enable".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
         )

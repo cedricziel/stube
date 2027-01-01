@@ -43,12 +43,22 @@ public enum PlaceState: Sendable, Equatable {
     case ended(PlaceOwner)
 }
 
+/// What became of a place that should go without losing a draft.
+public enum Removal: Sendable, Equatable {
+    /// It is gone. `drafts` is the folder with what the server may not have, if the system kept any.
+    case removed(drafts: URL?)
+    /// This system deletes the drafts with the place, so it is still there.
+    case impossible
+}
+
 /// The places the system shows for this app.
 public protocol SystemPlaces: Sendable {
     func identifiers() async throws -> [String]
     /// Adds the place, or renames it and lets it ask the server again.
     func add(_ identifier: String, name: String) async throws
     func remove(_ identifier: String) async throws
+    /// Removes the place, and moves edits that the server does not have to a folder outside it.
+    func removeKeepingDrafts(_ identifier: String) async throws -> Removal
     /// Whether an edit waits there that the server does not have.
     func hasDrafts(_ identifier: String) async throws -> Bool
     /// Whether the system shows it: a person can turn it off in the Mac's System Settings.
@@ -63,17 +73,21 @@ public actor PlaceKeeper {
     private let signIn: @Sendable (String) -> SignIn
     private let pause: Duration
     private let watch: Duration
+    private let kept: @Sendable (URL) -> Void
 
     /// `pause` is how long a place stays after its sign-in ended, so that the system gets its
     /// answer first. `watch` is how long nothing may wait there before it goes: the system takes
-    /// about three seconds to notice an edit.
+    /// about three seconds to notice an edit. `kept` gets the folder of drafts that a removed
+    /// place left behind.
     public init(
         places: any SystemPlaces, pause: Duration = .seconds(2), watch: Duration = .seconds(8),
+        kept: @escaping @Sendable (URL) -> Void = { _ in },
         signIn: @escaping @Sendable (_ identifier: String) -> SignIn
     ) {
         self.places = places
         self.pause = pause
         self.watch = watch
+        self.kept = kept
         self.signIn = signIn
     }
 
@@ -87,7 +101,8 @@ public actor PlaceKeeper {
             } catch SignInError.ended {
                 Task {
                     try? await Task.sleep(for: self.pause)
-                    try? await self.tidy()
+                    // Nobody here can tell the person where drafts went, so Hub does that.
+                    try? await self.tidy(movingDrafts: false)
                 }
                 throw SignInError.ended
             }
@@ -120,16 +135,17 @@ public actor PlaceKeeper {
         }
     }
 
-    /// Ends every sign-in. A place that holds a draft stays, because the system would delete the
-    /// draft with it.
+    /// Ends every sign-in. Where the system would delete a draft with the place, that place stays.
     public func turnOff() async throws {
         for identifier in try await places.identifiers() { try await end(identifier) }
     }
 
     /// Takes out what the server ended in the meantime.
-    public func tidy() async throws {
+    public func tidy() async throws { try await tidy(movingDrafts: true) }
+
+    private func tidy(movingDrafts: Bool) async throws {
         for identifier in try await places.identifiers()
-        where try await !signIn(identifier).isSignedIn() { try await end(identifier) }
+        where try await !signIn(identifier).isSignedIn() { try await end(identifier, movingDrafts: movingDrafts) }
     }
 
     private func findsDrafts(_ identifier: String) async throws -> Bool {
@@ -141,13 +157,18 @@ public actor PlaceKeeper {
         }
     }
 
-    private func end(_ identifier: String) async throws {
+    private func end(_ identifier: String, movingDrafts: Bool = true) async throws {
         try await signIn(identifier).end()
-        guard try await !findsDrafts(identifier) else { return }
+        // Also where drafts can be moved: the system may keep only the edits it has noticed.
+        let holdsDrafts = try await findsDrafts(identifier)
+        if holdsDrafts && !movingDrafts { return }
         // Hub may have signed in again while the system looked for drafts.
         guard try await !signIn(identifier).isSignedIn() else { return }
         do {
-            try await places.remove(identifier)
+            switch try await places.removeKeepingDrafts(identifier) {
+            case .removed(let drafts): if let drafts { kept(drafts) }
+            case .impossible: if !holdsDrafts { try await places.remove(identifier) }
+            }
         } catch {
             // Hub and the extension may both take it out.
             if try await places.identifiers().contains(identifier) { throw error }

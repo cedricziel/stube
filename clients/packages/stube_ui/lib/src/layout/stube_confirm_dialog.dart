@@ -32,11 +32,11 @@ class StubeConfirmDialog extends StatelessWidget {
   /// What the button that leaves things says.
   final String cancelLabel;
 
-  /// Goes on.
-  final VoidCallback onConfirm;
+  /// Goes on; null while that is already under way.
+  final VoidCallback? onConfirm;
 
-  /// Leaves things as they are.
-  final VoidCallback onCancel;
+  /// Leaves things as they are; null while that is not possible any more.
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {

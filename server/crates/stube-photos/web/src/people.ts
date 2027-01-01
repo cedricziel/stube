@@ -33,14 +33,15 @@ export async function facesAreOn(api: ApiAccess, signal: AbortSignal): Promise<b
   return data.intelligence?.faces?.enabled ?? false;
 }
 
-/** One page of the people in photos the caller sees, those in the most photos first. */
+/** One page of the people in photos the caller sees, those in the most photos first; the hidden ones too with `hidden`. */
 export async function listPeople(
   api: ApiAccess,
   cursor: string | null,
   signal: AbortSignal,
+  hidden = false,
 ): Promise<PeoplePage> {
   const { data } = await clientOf(api).GET("/api/photos/v1/persons", {
-    params: { query: cursor ? { cursor } : {} },
+    params: { query: { ...(cursor ? { cursor } : {}), ...(hidden ? { include_hidden: true } : {}) } },
     signal,
     failure: said("The people could not be loaded"),
   });
@@ -77,6 +78,56 @@ export async function namePerson(
     failure: said("The name could not be saved"),
   });
   return data;
+}
+
+/** Leaves `person` out of the People screen for the whole household, or brings them back. */
+export async function hidePerson(
+  api: ApiAccess,
+  person: Person,
+  hidden: boolean,
+  key: string,
+  signal: AbortSignal,
+): Promise<Person> {
+  const { data } = await clientOf(api).PATCH("/api/photos/v1/persons/{id}", {
+    params: {
+      path: { id: localId(person.id) },
+      header: { "If-Match": `"${String(person.revision)}"`, ...idempotent(key) },
+    },
+    body: { hidden },
+    signal,
+  });
+  return data;
+}
+
+/** Gives all faces of `other` to `person`; `other` is gone afterwards. */
+export async function mergePeople(
+  api: ApiAccess,
+  person: Person,
+  other: Person,
+  key: string,
+  signal: AbortSignal,
+): Promise<Person> {
+  const { data } = await clientOf(api).POST("/api/photos/v1/persons/{id}/merge", {
+    params: { path: { id: localId(person.id) }, header: idempotent(key) },
+    body: { sources: [other.id] },
+    signal,
+  });
+  return data;
+}
+
+/** Takes `person` off the photos `assets`, and every copy of them that the member sees, for good. */
+export async function takeOff(
+  api: ApiAccess,
+  person: string,
+  assets: readonly string[],
+  key: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await clientOf(api).POST("/api/photos/v1/persons/{id}/assets/remove", {
+    params: { path: { id: localId(person) }, header: idempotent(key) },
+    body: { assets: [...assets] },
+    signal,
+  });
 }
 
 export const isProblem = (error: unknown, status: number): boolean =>
