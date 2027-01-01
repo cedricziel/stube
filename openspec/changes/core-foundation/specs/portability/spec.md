@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets a household or an account take the data of every module that contributes an exporter out of Stube in standard formats that other software reads without Stube.
+Lets a household or an account take the data of every module that contributes an exporter or keeps its data in Records out of Stube in standard formats that other software reads without Stube.
 
 ## ADDED Requirements
 

@@ -83,6 +83,7 @@ const RECORDS: &[ExportFormat] = &[
     ExportFormat::new("json", "RFC 8259", "json"),
     ExportFormat::new("json-lines", "RFC 8259, one value on each line", "jsonl"),
 ];
+const NOTE_FORMATS: &[ExportFormat] = &[ExportFormat::new("text", "UTF-8", "txt")];
 /// The same in every household, so that it does not tell whether anyone has such records.
 const NOTE: &str = "What members keep in this app is not part of a household export. Each \
 member can export their own under their account.\n";
@@ -400,7 +401,10 @@ impl Api {
             .map(|module| {
                 let formats = match self.exporter(module.id) {
                     Some(exporter) => exporter.formats(),
-                    None if module.records => RECORDS,
+                    None if module.records && module.instance_enabled => match scope {
+                        ExportScope::Household => NOTE_FORMATS,
+                        ExportScope::Account => RECORDS,
+                    },
                     None => &[],
                 };
                 let exported = module.instance_enabled && !formats.is_empty();

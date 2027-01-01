@@ -831,12 +831,19 @@ async fn household_export_has_no_records_of_members() {
         .filter(|path| path.starts_with("shelf/"))
         .collect();
     assert_eq!(shelf, ["shelf/private.txt"]);
+    let manifest = manifest(&files);
+    let modules = manifest["modules"].as_array().unwrap();
+    let shelf = modules.iter().find(|m| m["id"] == "shelf").unwrap();
+    assert_eq!(shelf["formats"].as_array().unwrap().len(), 1);
+    assert_eq!(shelf["formats"][0]["ext"], "txt");
 }
 
 #[tokio::test]
 async fn records_of_someone_who_left_stay_out() {
     let fx = fixture().await;
-    collection(&fx, fx.bob, 1, None).await;
+    let id = collection(&fx, fx.bob, 1, None).await;
+    let before = exported(&fx, "bob", "account").await;
+    assert!(before.contains_key(&format!("shelf/{id}/rows.jsonl")));
     let answer = create(&fx, "bob", "account").await;
     let id: Uuid = answer.json()["id"].as_str().unwrap().parse().unwrap();
     let mut tx = fx.db.instance_tx().await.unwrap();
