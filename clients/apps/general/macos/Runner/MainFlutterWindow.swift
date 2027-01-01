@@ -59,13 +59,8 @@ class MainFlutterWindow: NSWindow {
     super.awakeFromNib()
   }
 
-  /// Without the channel, Dart doesn't offer the place.
   private func registerFilesPlace(messenger: FlutterBinaryMessenger) {
-    guard #available(macOS 14, *),
-      let plugIns = Bundle.main.builtInPlugInsURL,
-      FileManager.default.fileExists(
-        atPath: plugIns.appendingPathComponent("FilesExtension.appex").path)
-    else { return }
+    guard #available(macOS 14, *), FilesPlaceHandler.isIncluded else { return }
     _ = FilesPlaceHandler(messenger: messenger)
   }
 

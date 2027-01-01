@@ -43,6 +43,14 @@ async fn migrated() -> (TestDb, HouseholdId) {
     (test_db, home)
 }
 
+fn rollback_of(migrations: &[stube_sdk::Migration], version: u32) -> String {
+    let migration = migrations
+        .iter()
+        .find(|migration| migration.version == version)
+        .unwrap();
+    documented_rollback(migration.sql)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the rollback seed names the complete rule row"
@@ -162,17 +170,13 @@ async fn rules_rollback_drops_new_rules_and_keeps_old_style_rules() {
     }
 
     let migrations = Workflows::default().migrations();
-    let source_sql = migrations
-        .iter()
-        .find(|migration| migration.version == 4)
-        .unwrap()
-        .sql;
-    let rollback = documented_rollback(source_sql);
     let mut app = PgConnection::connect(test_db.url()).await.unwrap();
-    sqlx::raw_sql(AssertSqlSafe(rollback))
-        .execute(&mut app)
-        .await
-        .unwrap();
+    for version in [5, 4] {
+        sqlx::raw_sql(AssertSqlSafe(rollback_of(migrations, version)))
+            .execute(&mut app)
+            .await
+            .unwrap();
+    }
     app.close().await.unwrap();
 
     let rules: Vec<Uuid> =
@@ -201,7 +205,7 @@ async fn rules_rollback_drops_new_rules_and_keeps_old_style_rules() {
     assert_eq!(tuples, vec![old_rule]);
     let recorded: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM core.schema_migrations \
-         WHERE source = 'm_workflows' AND version = 4",
+         WHERE source = 'm_workflows' AND version IN (4, 5)",
     )
     .fetch_one(&mut admin)
     .await
@@ -232,7 +236,145 @@ async fn rules_rollback_drops_new_rules_and_keeps_old_style_rules() {
         MigrationSource::module("workflows", migrations),
     ];
     let reapplied = migrate(test_db.db(), &sources).await.unwrap();
-    assert_eq!(reapplied.applied, vec![("m_workflows".to_owned(), 4u32)]);
+    assert_eq!(
+        reapplied.applied,
+        vec![
+            ("m_workflows".to_owned(), 4u32),
+            ("m_workflows".to_owned(), 5u32)
+        ]
+    );
+    admin.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rollback scenario seeds both sourced and unsourced runs and checks reapply"
+)]
+async fn run_sources_rollback_drops_run_sources_and_reapplies() {
+    let (test_db, home) = migrated().await;
+    let mut admin = PgConnection::connect(test_db.admin_url()).await.unwrap();
+    let owner = Uuid::now_v7();
+    let rule = Uuid::now_v7();
+    let binding = Uuid::now_v7();
+    let list = format!("stube:tasks:list:{}", Uuid::now_v7());
+    insert_rule(
+        &mut admin,
+        home,
+        rule,
+        owner,
+        Some(binding),
+        None,
+        &list,
+        &["workflows:write"],
+        true,
+    )
+    .await;
+    let with_source = Uuid::now_v7();
+    let unsourced = Uuid::now_v7();
+    let collection = format!("stube:tables:collection:{}", Uuid::now_v7());
+    for (run, revision, source) in [
+        (
+            with_source,
+            1_i64,
+            Some((collection.as_str(), list.as_str())),
+        ),
+        (unsourced, 2_i64, None),
+    ] {
+        let (collection, list) = source.unzip();
+        sqlx::query(
+            "INSERT INTO m_workflows.runs \
+             (household_id, id, rule_id, generation, row_id, revision, action, \
+              collection_id, list_id) \
+             VALUES ($1, $2, $3, 1, $4, $5, 'tasks.add-shopping-item', $6, $7)",
+        )
+        .bind(home)
+        .bind(run)
+        .bind(rule)
+        .bind(Uuid::now_v7())
+        .bind(revision)
+        .bind(collection)
+        .bind(list)
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    }
+    let migrations = Workflows::default().migrations();
+    let mut app = PgConnection::connect(test_db.url()).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(rollback_of(migrations, 5)))
+        .execute(&mut app)
+        .await
+        .unwrap();
+    app.close().await.unwrap();
+
+    let columns: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns \
+         WHERE table_schema = 'm_workflows' AND table_name = 'runs' \
+           AND column_name IN ('collection_id', 'list_id')",
+    )
+    .fetch_one(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(columns, 0);
+    let runs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM m_workflows.runs WHERE household_id = $1")
+            .bind(home)
+            .fetch_one(&mut admin)
+            .await
+            .unwrap();
+    assert_eq!(runs, 2);
+    let recorded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.schema_migrations \
+         WHERE source = 'm_workflows' AND version = 5",
+    )
+    .fetch_one(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(recorded, 0);
+
+    let migration_sources = [
+        stube_db::core_migrations(),
+        stube_identity::migrations(),
+        stube_authz::migrations(),
+        MigrationSource::module("workflows", migrations),
+    ];
+    let reapplied = migrate(test_db.db(), &migration_sources).await.unwrap();
+    assert_eq!(reapplied.applied, vec![("m_workflows".to_owned(), 5u32)]);
+    let values: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT collection_id, list_id FROM m_workflows.runs \
+         WHERE household_id = $1 ORDER BY id",
+    )
+    .bind(home)
+    .fetch_all(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(values, vec![(None, None), (None, None)]);
+    let refused = sqlx::query(
+        "UPDATE m_workflows.runs SET collection_id = $2 \
+         WHERE household_id = $1 AND id = $3",
+    )
+    .bind(home)
+    .bind(&collection)
+    .bind(unsourced)
+    .execute(&mut admin)
+    .await
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("runs_source_check"),
+        "{refused}"
+    );
+    let accepted = sqlx::query(
+        "UPDATE m_workflows.runs SET collection_id = $2, list_id = $3 \
+         WHERE household_id = $1 AND id = $4",
+    )
+    .bind(home)
+    .bind(&collection)
+    .bind(&list)
+    .bind(unsourced)
+    .execute(&mut admin)
+    .await
+    .unwrap();
+    assert_eq!(accepted.rows_affected(), 1);
     admin.close().await.unwrap();
 }
 

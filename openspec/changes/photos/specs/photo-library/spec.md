@@ -401,6 +401,11 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 - **WHEN** a HEIC or AVIF image without EXIF pixel width and height (an export by another tool, or a file whose metadata was removed) is indexed
 - **THEN** its width and height are read from the container without decoding it: the `ispe` size of the primary item (the grid for an iPhone photo made of tiles), with the item's `clap` and `irot` applied in the order it lists them, so the stored size is the one displayed; EXIF sizes still win when present; a container that is damaged, cut short or has no readable size gives no size and the asset fails as before with `unsupported-format`, and a size above `max_pixels` is not trusted: it fails with `too-large`
 
+#### Scenario: A HEIF image whose EXIF has no marker
+
+- **WHEN** a HEIC or AVIF image is indexed whose EXIF item has no `Exif` marker before the data, as some programs write it
+- **THEN** its capture time, place, camera and description are read all the same, its size still comes from the container, and EXIF that lies outside its item or the bytes read counts as none
+
 #### Scenario: Photos that failed for lack of a size are tried again
 
 - **WHEN** a photo failed with `unsupported-format` and has no stored size, and the server starts with a release that reads the size of HEIF containers
@@ -878,6 +883,11 @@ A single-asset link principal SHALL get that photo's server-made derivatives, na
 
 - **WHEN** a member with `share` on the file creates a viewer link for the photo and an outsider redeems it
 - **THEN** the outsider can fetch the preview, `GET /api/photos/v1/assets/{id}` has exactly `id`, `kind`, `state`, `width` and `height`, and `/original` is 403
+
+#### Scenario: The visitor knows that the download is a smaller copy
+
+- **WHEN** the page of a photo link shows the photo
+- **THEN** it says under the download button that this is a smaller copy of the photo
 
 #### Scenario: Nothing of the photo's metadata leaves
 

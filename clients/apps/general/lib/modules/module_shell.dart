@@ -30,7 +30,7 @@ import 'package:stube_module/stube_module.dart'
         sessionApiClient,
         sessionObjectResolver;
 import 'package:stube_photos/stube_photos.dart'
-    show NewestNewAlbum, PhotosNewAlbums;
+    show NewestNewAlbum, PhotosNewAlbums, PhotosRowAsBar;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../backup_health.dart';
@@ -2977,15 +2977,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                           );
                           return true;
                         },
-                        child: NativeModulePage(
-                          key: ValueKey<String>(module.id),
-                          mount: _nativeMountFor(module.id),
-                          module: byId[module.id]!,
-                          serverName: widget.session.server.info.name,
-                          serverOrigin: widget.session.server.origin,
-                          openInBrowser: _openModuleInBrowser,
-                          onSignInAgain: widget.onSignInAgain,
-                          refused: _refused,
+                        child: _underOneBar(
+                          module.id,
+                          bell,
+                          NativeModulePage(
+                            key: ValueKey<String>(module.id),
+                            mount: _nativeMountFor(module.id),
+                            module: byId[module.id]!,
+                            serverName: widget.session.server.info.name,
+                            serverOrigin: widget.session.server.origin,
+                            openInBrowser: _openModuleInBrowser,
+                            onSignInAgain: widget.onSignInAgain,
+                            refused: _refused,
+                          ),
                         ),
                       )
               : hosted(module)
@@ -3049,6 +3053,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       ),
     );
   }
+
+  /// On a phone the Library's row is the whole bar of the Photos tab: it has the photo search, and
+  /// takes the [bell] from Hub's bar.
+  Widget _underOneBar(String id, List<Widget> bell, Widget page) =>
+      id == _photosId
+      ? Builder(
+          builder: (context) => PhotosRowAsBar(
+            replacesBar: !StubeScaffold.isWide(context),
+            actions: bell,
+            child: page,
+          ),
+        )
+      : page;
 
   VoidCallback? _backInside(String id) {
     final mount = _mounts[id];

@@ -32,6 +32,18 @@ mod fixture;
 mod harness;
 #[path = "workflow_rules/hiding.rs"]
 mod hiding;
+#[path = "workflow_rules/history_denies_other_members_and_scopes.rs"]
+mod history_denies_other_members_and_scopes;
+#[path = "workflow_rules/history_follows_the_run_source.rs"]
+mod history_follows_the_run_source;
+#[path = "workflow_rules/history_pages_only_own_runs.rs"]
+mod history_pages_only_own_runs;
+#[path = "workflow_rules/history_parity_redacts_after_revocation.rs"]
+mod history_parity_redacts_after_revocation;
+#[path = "workflow_rules/history_shows_each_outcome.rs"]
+mod history_shows_each_outcome;
+#[path = "workflow_rules/history_support.rs"]
+mod history_support;
 #[path = "common/inprocess.rs"]
 mod inprocess;
 #[path = "workflow_rules/listing.rs"]

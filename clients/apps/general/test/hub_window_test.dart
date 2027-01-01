@@ -96,7 +96,12 @@ void main() {
         await hub.open(tester, size: phoneSize, dark: dark, language: language);
         for (final id in names.keys) {
           await hub.show(tester, id);
-          expect(find.byTooltip(search), findsOneWidget, reason: id);
+          // The Photos tab's one search is the Library's own, for photos.
+          expect(
+            find.byTooltip(search),
+            id == 'photos' ? findsNothing : findsOneWidget,
+            reason: id,
+          );
           expect(
             inBar(find.byType(Text)),
             id == 'settings' ? findsOneWidget : findsNothing,

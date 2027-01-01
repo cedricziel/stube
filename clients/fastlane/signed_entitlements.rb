@@ -59,6 +59,17 @@ module SignedEntitlements
     problems
   end
 
+  # Whether Hub's iOS project builds the Files extension in, from its Switch.xcconfig.
+  def self.files_extension?(xcconfig)
+    { "YES" => true, "NO" => false }.fetch(xcconfig[/^STUBE_FILES_EXTENSION = (\w+)$/, 1])
+  end
+
+  def self.files_presence(there, wanted)
+    return [] if there == wanted
+
+    [wanted ? "Missing Hub Files extension" : "Hub must not contain the Files extension while its switch is off"]
+  end
+
   # The extension shares one Keychain group with Hub, for its own sign-in only. Hub's tokens go
   # to Hub's first group, so that one must be Hub's own and out of the extension's reach.
   def self.files_problems(info, signed, phone:, phone_signed:, team_id:, bundle_id:)

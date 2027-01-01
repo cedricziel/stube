@@ -42,6 +42,7 @@ Requires groups 3 and 4.
 - [x] 5.2a Keep the place while Hub holds its account. Prove with failing tests `signing in again keeps the entry, cancelled or done` and `asking for another address keeps the entry` in `clients/apps/general/test/files_entry_test.dart`, with one test there for each way it goes.
 - [x] 5.3 End access without losing a draft. Prove with failing Swift tests `removesThePlaceWhenNothingWaits` and `keepsThePlaceWhileADraftWaits`.
 - [x] 5.4 Add the extension to the signing lanes and their entitlement checks. Prove with failing tests for `signed_entitlements.rb`. The owner creates the identifiers and profiles.
+- [ ] 5.4a Give the iOS extension the app group that the App Store asks for, then turn its switch on. Prove with a failing test in `test_fastlane_config.py` that `Info.plist` and the entitlements name the same group, and with an upload that Apple accepts. The owner registers the group and renews the profile.
 - [ ] 5.5 Attach a document from a shared space to a mail on a real iPhone, end the sign-in on the web, and record both in #3437. Write the guide.
 
 A member attaches a Stube document to a mail without opening Hub.
