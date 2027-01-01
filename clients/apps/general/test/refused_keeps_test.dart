@@ -251,13 +251,16 @@ void main() {
 
         server.refuses = part.reads;
         await resume(tester);
-        expect(part.shown, findsOneWidget);
         await shown(tester, find.text(_stale));
+        await shown(tester, part.shown);
+        expect(part.shown, findsOneWidget);
         expect(find.text(_stale), findsOneWidget);
 
         server.refuses = (_) => false;
         await tester.tap(find.text('Retry'));
         await answered(tester);
+        await left(tester, find.text(_stale));
+        await shown(tester, part.shown);
         expect(part.shown, findsOneWidget);
         expect(find.text(_stale), findsNothing);
         expect(signedOut, 0);
@@ -296,7 +299,9 @@ void main() {
       await start(tester);
       server.refuses = (path) => _recent(path) || _albums(path) || _apps(path);
       await resume(tester);
+      await shown(tester, find.text(_stale));
       for (final part in [lease, card, tile]) {
+        await shown(tester, part);
         expect(part, findsOneWidget);
       }
 
@@ -355,6 +360,8 @@ void main() {
       server.refuses = (_) => false;
       await tester.tap(find.text('Retry'));
       await answered(tester);
+      await left(tester, find.text(_stale));
+      await shown(tester, result());
       expect(result(), findsOneWidget);
       expect(find.text(_stale), findsNothing);
     });
@@ -427,6 +434,7 @@ void main() {
       server.refuses = (_) => false;
       await tester.tap(find.text('Retry'));
       await answered(tester);
+      await left(tester, find.text(_stale));
       expect(find.text(_stale), findsNothing);
       await tester.tap(find.widgetWithText(StubeValueTile, row));
       await answered(tester);
