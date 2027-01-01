@@ -870,8 +870,9 @@
   fieldset :global(:is(input, textarea, button, [role="combobox"])) {
     scroll-margin-block-end: 5rem;
   }
-  /* A phone held sideways has room only for the field above its keyboard. */
-  @container person (block-size < 8rem) {
+  /* A phone held sideways has room only for the field above its keyboard. With large text, here
+     measured in its own size, the buttons are in two lines and leave little of a small phone. */
+  @container person (block-size < 8rem) or (inline-size < 12em) {
     .actions {
       position: static;
     }

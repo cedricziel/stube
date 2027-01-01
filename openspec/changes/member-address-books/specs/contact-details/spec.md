@@ -118,6 +118,12 @@ the bytes of every property it does not change.
 - **THEN** it is saved in the card at most 512 pixels wide and high, and the phone shows it after a refresh
 - **AND** a photo above 512 KiB sent directly answers 413 `urn:stube:problem:payload-too-large`
 
+#### Scenario: Large text on a narrow phone
+
+- **WHEN** a member whose text is twice the usual size edits a contact in a window 320 px wide
+- **THEN** Save and Cancel stand at the end of the form and leave the screen to its fields
+- **AND** in the list a name too long for its row ends with dots inside it
+
 ### Requirement: Delete a contact
 
 `DELETE /api/contacts/v1/cards/{name}` with `If-Match` and `contacts_delete_card` SHALL

@@ -71,6 +71,37 @@ test("large_text_keeps_the_list_usable", async () => {
   await sound(container);
 });
 
+test("a_large_browser_font_ends_a_long_name_with_dots", async () => {
+  // A browser's own text size makes every rem larger too.
+  document.documentElement.style.fontSize = "32px";
+  const fake = people();
+  fake.put(
+    "long.vcf",
+    person({ name: "Alexandra Example-Longname", phones: [] }),
+    own,
+  );
+  const { view } = show(fake, 320);
+  const option = await view.findByRole("option", { name: /Longname/ });
+  const list = box(view.getByRole("listbox"));
+  for (const line of option.querySelectorAll("bdi"))
+    expect(box(line).right).toBeLessThanOrEqual(list.right);
+  expect(option.scrollWidth).toBeLessThanOrEqual(option.clientWidth);
+});
+
+test("large_text_leaves_the_screen_to_the_fields_of_the_form", async () => {
+  largeText();
+  const { container, view, press } = show(people(), 320);
+  await view.findByRole("option", { name: /Ben/ });
+  await press("New contact");
+  const save = await view.findByRole("button", { name: "Save" });
+  const line = save.closest(".actions");
+  if (!line) throw new Error("no line with Save");
+  expect(getComputedStyle(line).position).toBe("static");
+  largeText(1);
+  expect(getComputedStyle(line).position).toBe("sticky");
+  await sound(container);
+});
+
 test("large_text_keeps_the_form_apart", async () => {
   largeText();
   const { container, view, press } = show(
