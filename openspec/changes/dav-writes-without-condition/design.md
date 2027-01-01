@@ -34,10 +34,11 @@ card still answer 428.
 
 Whether something is there is decided in the writing transaction, under the lock that
 creating a card already takes, with the row locked. Of two such creations at once, one
-creates. The other finds a card, and is answered as in the first column: 428 in group 1, 204
-with a kept version from group 3 on. An `If-Match` edit does not take the lock, so it meets
-the row lock: whichever is second sees the other's revision, and the `If-Match` edit then
-answers 412 as today.
+creates. The other finds a card: in group 1 it is answered 428; from group 3 on, a card with
+the same UID is replaced with the earlier version kept, and a card with another UID is
+refused with `no-uid-conflict`. An `If-Match` edit does not take the lock, so it meets the
+row lock: whichever is second sees the other's revision, and the `If-Match` edit then answers
+412 as today.
 
 A card whose UID is at another address of that book is refused with `no-uid-conflict`, also
 when something is at the requested address. Replacing never changes a UID.

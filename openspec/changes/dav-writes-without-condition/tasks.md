@@ -30,7 +30,7 @@ Two pull requests, about 450 lines each. An assistant or a script can bring a de
 
 About 350 lines. Closes the loss of A in #3681 together with group 4.
 
-- [ ] 3.1 Start with `thunderbird_changes_a_contact`, which sends the recorded 3.0 edit and compares every line, `unknown_lines_survive_a_4_0_edit`, `old_offline_edit_keeps_the_newer_version`, `same_edit_twice_keeps_one`, `semicolon_in_a_note_stays`, also with an escaped semicolon in a name and an address and a comma in the note, where the parts of `N` and `ADR` stay the same parts, `delete_without_a_condition`, `delete_of_nothing_is_404`, `write_only_caller_learns_nothing` and `an_edit_at_the_same_time`. Accept both, and amend `shared-address-book` and `member-address-books`.
+- [x] 3.1 Start with `thunderbird_changes_a_contact`, which sends the recorded 3.0 edit and compares every line, `unknown_lines_survive_a_4_0_edit`, `old_offline_edit_keeps_the_newer_version`, `same_edit_twice_keeps_one`, `semicolon_in_a_note_stays`, also with an escaped semicolon in a name and an address and a comma in the note, where the parts of `N` and `ADR` stay the same parts, `delete_without_a_condition`, `delete_of_nothing_is_404`, `write_only_caller_learns_nothing` and `an_edit_at_the_same_time`. Accept both, and amend `shared-address-book` and `member-address-books`.
 
 ## 4. Recently deleted contacts on web and in Hub
 
