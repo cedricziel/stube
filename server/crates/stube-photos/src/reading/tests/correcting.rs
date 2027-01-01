@@ -52,6 +52,12 @@ impl World {
         self.correct(principal, Method::PUT, &path, &body).await
     }
 
+    async fn call_new(&self, principal: &Principal, face: Uuid, name: &str) -> (u16, Value) {
+        let body = json!({"person": null, "name": name});
+        let path = format!("/faces/{face}/person");
+        self.correct(principal, Method::PUT, &path, &body).await
+    }
+
     /// A face of `person` in a photo of `owner`'s.
     async fn shown(&self, person: Uuid, owner: &Principal) -> Uuid {
         self.face_in(self.shows(person, owner).await).await
@@ -265,6 +271,106 @@ async fn a_face_is_given_to_somebody_else() {
     let (status, again) = world.assign(&alice, face, Some(ben)).await;
     assert_eq!((status, again), (200, given));
     assert_eq!(world.person_events(), []);
+}
+
+#[tokio::test]
+async fn a_face_is_somebody_new_with_a_name() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let (anna, unnamed) = (
+        world.person(Some("Anna"), false).await,
+        world.person(None, false).await,
+    );
+    let (annas, last) = (
+        world.shown(anna, &alice).await,
+        world.shown(unnamed, &alice).await,
+    );
+    let nobodys = world.face(like_anna(0.1, 1), None).await;
+    let photo = world.photo_of_face(nobodys).await;
+    world.belongs(photo, &alice).await;
+    world.person_events();
+
+    let state = people::state(1, false);
+    for (face, lost) in [
+        (nobodys, None),
+        (annas, Some(event(people::UPDATED, anna, &state))),
+        (last, Some(event(people::DELETED, unnamed, &json!({})))),
+    ] {
+        let (status, given) = world.call_new(&alice, face, " Lena ").await;
+        assert_eq!((status, &given["person"]["name"]), (200, &json!("Lena")));
+        let new = uuid(&given["person"]);
+        assert_eq!(
+            world.person_of(face).await,
+            Some((new, "manual".to_owned()))
+        );
+        let created = event(people::CREATED, new, &state);
+        let expected: Vec<_> = [created].into_iter().chain(lost).collect();
+        assert_eq!(world.person_events(), expected);
+
+        // Sent again without a key, as after an answer that got lost.
+        assert_eq!(world.call_new(&alice, face, "Lena").await, (200, given));
+        assert_eq!(world.person_events(), []);
+    }
+}
+
+#[tokio::test]
+async fn two_who_say_the_same_new_name_add_one_person() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let face = world.face(like_anna(0.1, 1), None).await;
+    let photo = world.photo_of_face(face).await;
+    world.belongs(photo, &alice).await;
+
+    let (one, other) = tokio::join!(
+        world.call_new(&alice, face, "Lena"),
+        world.call_new(&alice, face, "Lena")
+    );
+    assert_eq!(one.0, 200, "{}", one.1);
+    assert_eq!(one, other);
+    assert_eq!(world.persons().await, 1);
+}
+
+#[tokio::test]
+async fn a_new_persons_name_must_fit() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let anna = world.person(Some("Anna"), false).await;
+    let face = world.shown(anna, &alice).await;
+    let long = "a".repeat(101);
+    for (person, name) in [
+        (Value::Null, "  "),
+        (Value::Null, long.as_str()),
+        (json!(global("person", anna)), "Lena"),
+    ] {
+        let path = format!("/faces/{face}/person");
+        let body = json!({"person": person, "name": name});
+        let (status, problem) = world.correct(&alice, Method::PUT, &path, &body).await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(problem["errors"][0]["pointer"], "/name", "{problem}");
+    }
+    assert_eq!(world.persons().await, 1);
+}
+
+#[tokio::test]
+async fn nobody_names_somebody_new_in_a_photo_they_do_not_see() {
+    let world = World::with_faces_on().await;
+    let (alice, bob) = (world.member("owner").await, world.member("member").await);
+    let (guest, stranger) = (world.member("guest").await, world.another_member().await);
+    let anna = world.person(Some("Anna"), false).await;
+    let face = world.shown(anna, &alice).await;
+    for (principal, expected) in [
+        (&bob, 404),
+        (&stranger, 404),
+        (&link(&world), 404),
+        (&guest, 403),
+    ] {
+        let (status, problem) = world.call_new(principal, face, "Lena").await;
+        assert_eq!(status, expected, "{problem}");
+    }
+    world.switch_off();
+    assert_eq!(world.call_new(&alice, face, "Lena").await.0, 409);
+    assert_eq!(world.persons().await, 1);
+    assert_eq!(world.person_of(face).await.unwrap().0, anna);
 }
 
 #[tokio::test]

@@ -8920,15 +8920,20 @@ class PhotosAssetSources {
 
 /// Whose face it is.
 class PhotosAssignFace {
-  const PhotosAssignFace({required this.person});
+  const PhotosAssignFace({this.name, required this.person});
 
   factory PhotosAssignFace.fromJson(Map<String, dynamic> json) =>
       PhotosAssignFace(
+        name: json['name'] == null ? null : json['name'] as String,
         person: json['person'] == null ? null : json['person'] as String,
       );
 
+  final String? name;
   final String? person;
-  Map<String, dynamic> toJson() => {'person': person};
+  Map<String, dynamic> toJson() => {
+    if (name != null) 'name': name!,
+    'person': person,
+  };
 }
 
 /// What is coming, and where to get it.
