@@ -64,6 +64,12 @@ pub const REVOKE_SHARE_LINK: &str = "revoke_share_link";
 /// Full name used by the consent page and the confirmation gate.
 pub(crate) const REVOKE_LINK_NAME: &str = "core_revoke_share_link";
 
+/// Reads how a module is set for the household and the caller.
+pub const GET_SETTINGS: &str = "get_settings";
+
+/// Changes how a module is set for the household or the caller.
+pub const UPDATE_SETTINGS: &str = "update_settings";
+
 /// The most IDs [`RESOLVE`] accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
 
@@ -208,7 +214,80 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
         search_tool(annotations)?,
         activity_tool(annotations)?,
         notifications_tool(annotations)?,
+        get_settings_tool(annotations)?,
+        update_settings_tool()?,
     ])
+}
+
+/// The `GET /settings/{module}` object; each module decides which keys it has.
+fn settings_output() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "household": {"type": "object", "description": "For everyone in the household"},
+            "account": {"type": "object", "description": "Only for you"}
+        },
+        "required": ["household", "account"],
+        "additionalProperties": false
+    })
+}
+
+fn get_settings_tool(
+    annotations: ToolAnnotations,
+) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        GET_SETTINGS,
+        "Show an app's settings",
+        "Lists every setting of one app in this household, such as photos, with its value: household applies to everyone, account only to you. Needs read access to that app.",
+    )
+    .title_in("de", "Einstellungen einer App anzeigen")
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "module": {"type": "string", "description": "The app, such as photos or files"}
+        },
+        "required": ["module"],
+        "additionalProperties": false
+    }))
+    .output_schema(settings_output())
+    .annotations(annotations)
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/settings/{module}")
+    .build()
+}
+
+fn update_settings_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
+    ToolSpec::builder(
+        UPDATE_SETTINGS,
+        "Change an app's settings",
+        "Changes settings of one app. Read them with core_get_settings first and send only the ones to change, few enough for one question; null sets one back to its default. A change can delete data for good, such as a shorter time in the trash. Only a household admin changes settings for the household. Needs write access to that app, and the person confirms every change.",
+    )
+    .title_in("de", "Einstellungen einer App ändern")
+    .input_schema(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "module": {"type": "string", "description": "The app, such as photos or files"},
+            "applies_to": {
+                "type": "string",
+                "enum": ["household", "account"],
+                "description": "household: for everyone. account: only for you"
+            },
+            "changes": {
+                "type": "object",
+                "minProperties": 1,
+                "description": "New values by setting, such as {\"face_recognition\": true}"
+            }
+        },
+        "required": ["module", "applies_to", "changes"],
+        "additionalProperties": false
+    }))
+    .output_schema(settings_output())
+    .annotations(ToolAnnotations::new(false, true, true, false))
+    .always_confirm()
+    .transactional_replay()
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("PATCH", "/settings/{module}/household")
+    .build()
 }
 
 fn language_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {

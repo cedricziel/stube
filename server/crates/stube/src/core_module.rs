@@ -33,6 +33,7 @@ pub(crate) struct CoreTools {
     search: stube_search::ApiHandle,
     instance: crate::household_jobs::InstanceApiHandle,
     notify: stube_notify::http::ApiHandle,
+    settings: crate::settings::ApiHandle,
     activity_public_url: String,
 }
 
@@ -44,6 +45,10 @@ impl fmt::Debug for CoreTools {
 
 impl CoreTools {
     /// The tools over identity's and the object resolver's handles.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one handle for each core service behind a tool"
+    )]
     pub(crate) fn new(
         authz: stube_authz::http::ApiHandle,
         identity: stube_identity::api::ApiHandle,
@@ -51,6 +56,7 @@ impl CoreTools {
         search: stube_search::ApiHandle,
         instance: crate::household_jobs::InstanceApiHandle,
         notify: stube_notify::http::ApiHandle,
+        settings: crate::settings::ApiHandle,
         activity_public_url: String,
     ) -> Self {
         Self {
@@ -61,6 +67,7 @@ impl CoreTools {
             search,
             instance,
             notify,
+            settings,
             activity_public_url,
         }
     }
@@ -184,6 +191,22 @@ impl CoreTools {
         serde_json::to_value(list).map_err(|error| Problem::internal(&error))
     }
 
+    async fn read_settings(
+        &self,
+        principal: &stube_sdk::Principal,
+        args: &Value,
+    ) -> Result<Value, Problem> {
+        let document =
+            crate::settings::read_tool(self.context()?, &self.settings, principal, args).await?;
+        serde_json::to_value(document).map_err(|error| Problem::internal(&error))
+    }
+
+    async fn update_settings(&self, ctx: &dyn ToolCallCtx, args: &Value) -> Result<Value, Problem> {
+        let document =
+            crate::settings::update_tool(self.context()?, &self.settings, ctx, args).await?;
+        serde_json::to_value(document).map_err(|error| Problem::internal(&error))
+    }
+
     /// Answers one core tool call.
     fn call<'a>(
         &'a self,
@@ -285,6 +308,8 @@ impl CoreTools {
                 stube_mcp::core_tools::LIST_NOTIFICATIONS => {
                     self.notifications(principal, args).await
                 }
+                stube_mcp::core_tools::GET_SETTINGS => self.read_settings(principal, &args).await,
+                stube_mcp::core_tools::UPDATE_SETTINGS => self.update_settings(ctx, &args).await,
                 _ => Err(Problem::core(CoreProblem::NotFound)),
             }
         })
@@ -365,5 +390,16 @@ impl Module for CoreModule {
             Some(tools) => tools.call(ctx, action, args),
             None => Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) }),
         }
+    }
+    fn call_target<'a>(
+        &'a self,
+        _ctx: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: &'a Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        let words = (action == stube_mcp::core_tools::UPDATE_SETTINGS)
+            .then(|| crate::settings::change_in_words(args))
+            .flatten();
+        Box::pin(async { words })
     }
 }

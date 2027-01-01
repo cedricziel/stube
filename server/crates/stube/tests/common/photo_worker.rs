@@ -107,14 +107,16 @@ pub(crate) async fn upload_as(f: &Fixture, name: &str, photo: Vec<u8>) {
     assert_eq!(tokio::task::spawn_blocking(put).await.unwrap(), 201);
 }
 
-/// The first row of `sql`, once it has one. The waits for
-/// `photos.ml-kick` and `photos.ml-forget` are cut short.
+/// The first row of `sql`, once it has one. The waits for `photos.ml-kick` and
+/// `photos.ml-forget`, and for a model that was still loading, are cut short.
 pub(crate) async fn wait_for(admin: &sqlx::PgPool, sql: &'static str) -> String {
     let started = Instant::now();
     loop {
         for soon in [
             "UPDATE core.job_schedules SET next_run_at = now() WHERE name = 'photos.ml-kick'",
             "UPDATE core.jobs SET run_at = now() WHERE kind = 'photos.ml-forget'",
+            "UPDATE core.jobs SET run_at = now() \
+             WHERE kind IN ('photos.ml-process', 'photos.faces-detect') AND state = 'scheduled' AND run_at > now()",
         ] {
             sqlx::query(soon).execute(admin).await.unwrap();
         }
