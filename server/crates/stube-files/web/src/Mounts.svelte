@@ -18,6 +18,7 @@
     setMountReading,
     toProblem,
   } from "./api.ts";
+  import { pathLabels, withOwner } from "./shared-space.ts";
   import type { Formats } from "./format.ts";
   import { adviceOf, leftOut, nameOf, offerName, refusalOf, stateOf } from "./mounts.ts";
   import { dialogTexts } from "./texts/dialogs.ts";
@@ -86,7 +87,9 @@
           getNode(ctx.api, folder, ctx.signal),
           getPath(ctx.api, folder, ctx.signal),
         ]).catch(() => null);
-        return shown ? [[folder, { name: shown[0].name, above: shown[1] }] as const] : [];
+        if (!shown) return [];
+        const above = await withOwner(ctx.api, shown[1], spaces);
+        return [[folder, { name: shown[0].name, above }] as const];
       }),
     );
     found = { ...found, ...Object.fromEntries(located.flat()) };
@@ -248,7 +251,7 @@
                   <span class="name">{name}</span>
                 {/if}
                 <span class="meta">
-                  {place ? t.in(place.above.map(labelOf).join(" / ")) : t.inLocked}
+                  {place ? t.in(pathLabels(place.above, labelOf).join(" / ")) : t.inLocked}
                 </span>
                 <span class="meta" data-state>
                   {isWaiting(mount)

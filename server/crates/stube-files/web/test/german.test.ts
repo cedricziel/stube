@@ -1,7 +1,7 @@
 import { ProblemError } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { fireEvent, screen, within } from "@testing-library/dom";
-import { render } from "@testing-library/svelte";
+import { render, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
 import { loadProblemWords } from "../../../../../web/packages/ui/src/texts/problems.ts";
@@ -477,6 +477,27 @@ it("opens_a_folder_of_the_files_window_in_german", async () => {
       shiftKey: true,
     });
   expect(places.contains(document.activeElement)).toBe(true);
+});
+
+it("names_the_space_of_somebody_else_in_german", async () => {
+  const theirs = node(folderId(8), "Home", { parent: null });
+  const found = {
+    id: theirs.id,
+    shared_space: { owner_name: "Robin", folders: [], itself: true },
+  };
+  const ctx = filesContext({
+    route: `/folder/${theirs.id}`,
+    api: {
+      ...SPACES,
+      ...folder(theirs, []),
+      "POST /api/v1/objects/resolve": { items: [found], not_found: [] },
+    },
+  });
+  show(App, { ctx });
+  await waitFor(() => {
+    expect(ctx.calls.window).toContainEqual(["setTitle", "Dateien von Robin"]);
+  });
+  expect(duFiles.places.filesOf()).toBe("Geteilte Dateien");
 });
 
 it("says_in_german_where_items_went", () => {

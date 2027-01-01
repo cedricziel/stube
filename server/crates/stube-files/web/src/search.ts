@@ -9,6 +9,7 @@
 import { type ApiAccess, ProblemError, type Route } from "@stube/sdk";
 import { type FileNode, type Space, getPath, toProblem } from "./api.ts";
 import { clientOf, type Schemas } from "./client.ts";
+import { withOwner } from "./shared-space.ts";
 import type { FilesTexts } from "./texts/files.ts";
 import type { FrameTexts } from "./texts/frame-en.ts";
 
@@ -162,6 +163,12 @@ export function locationOf(
   const space = spaces.find((s) => s.root === first?.id);
   if (first && space)
     return [space.name ?? names.home, ...below.map((n) => n.name)].join(" / ");
+  if (first?.shared_space)
+    return [
+      names.shared,
+      first.shared_space.owner ?? names.filesOf(undefined),
+      ...below.map((n) => n.name),
+    ].join(" / ");
   return ancestors.length === 0
     ? names.shared
     : `${names.shared} / … / ${ancestors.map((node) => node.name).join(" / ")}`;
@@ -335,7 +342,9 @@ export class FileSearch {
     const work = async (): Promise<void> => {
       for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
         try {
-          const ancestors = await getPath(this.#options.api, id, run.signal);
+          const { api } = this.#options;
+          const path = await getPath(api, id, run.signal);
+          const ancestors = await withOwner(api, path, this.#options.spaces());
           if (run.signal.aborted) return;
           const place: Place = {
             location: locationOf(
