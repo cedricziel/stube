@@ -324,6 +324,11 @@ Photo-intelligence SHALL fill the `intelligence` section of Photos' `GET /api/ph
 - **WHEN** Alice, a household admin, reads the status during a backfill
 - **THEN** the `intelligence` section includes `semantic.processed`, `semantic.pending` and `semantic.failed`, and for faces the same plus `persons`
 
+#### Scenario: Whether face data is stored
+
+- **WHEN** Alice reads the status while face recognition is off
+- **THEN** `faces.data` is `stored` while any face or person is left, `deleting` while all face data is being deleted, and otherwise `none`; Bob gets `faces.enabled` without `data`
+
 #### Scenario: Same result over REST and MCP
 
 - **WHEN** Alice reads the status through REST and through `photos_status`

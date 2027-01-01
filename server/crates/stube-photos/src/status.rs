@@ -207,9 +207,11 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Check how photos are read",
         "Says whether photos are found by what they show (`semantic.enabled`), and whether the \
          library is still being read for the first time (`semantic.reading`), so that a search \
-         can miss photos. `faces.enabled` says whether people are recognised in photos. For people who manage the household `faces.data` says whether faces are stored, `worker.state` how the \
-         photo worker is, and `mounted` how many photos and videos in mounted folders there are (`total`), how \
-         many are not read yet (`waiting`), and whether they wait until the server has more room \
+         can miss photos. `faces.enabled` says whether people are recognised in photos. For \
+         people who manage the household `faces.data` says whether faces are stored, \
+         `worker.state` how the photo worker is, and `mounted` how many photos and videos in \
+         mounted folders there are (`total`), how many are not read yet (`waiting`), and whether \
+         they wait until the server has more room \
          (`waits_for_room`).",
     ).title_in("de", "Prüfen, wie Fotos ausgewertet werden")
     .input_schema(json!({"type": "object", "properties": {}, "additionalProperties": false}))
