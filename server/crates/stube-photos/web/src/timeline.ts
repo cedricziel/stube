@@ -263,11 +263,14 @@ export function estimateRows(count: number, columns: number): number {
   return Math.max(1, Math.ceil(count / Math.max(columns, 1)));
 }
 
-export function monthLabel(key: string, locale?: string): string {
+export function monthLabel(
+  key: string,
+  locale?: string,
+  month: "long" | "short" = "long",
+): string {
   const [yearText, monthText] = key.split("-");
   const date = new Date(Number(yearText), Number(monthText) - 1, 1);
-  return new Intl.DateTimeFormat(locale, {
-    month: "long",
-    year: "numeric",
-  }).format(date);
+  return new Intl.DateTimeFormat(locale, { month, year: "numeric" }).format(
+    date,
+  );
 }

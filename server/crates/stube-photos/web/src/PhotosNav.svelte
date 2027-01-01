@@ -91,6 +91,8 @@
   .sections {
     display: flex;
     flex: none;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
     border-radius: var(--radius-md);
     background: var(--surface-sunken);
   }

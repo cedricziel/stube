@@ -1034,6 +1034,14 @@
     heading,
     square: compact,
   });
+  /** How wide the title of a month with the longest name is in px; 0 until it is measured. */
+  let longestMonth = $state(0);
+  /** Every title is short when one could be too long, the box to select the month beside it. */
+  const monthStyle = $derived(
+    longestMonth > rowOptions.width - (selecting ? spaceUnit * 0.625 : 0)
+      ? "short"
+      : "long",
+  );
   /** What stands above a month's rows: its title line. */
   const monthHead = $derived(heading);
   // A month's rows are worked out once for its items at one width; the map lets them go with it.
@@ -2492,6 +2500,15 @@
         </div>
       {:else}
         <LineHeights bind:body={line} />
+        <div class="months" aria-hidden="true">
+          <span bind:clientWidth={longestMonth}>
+            {#each { length: 12 }, month (month)}
+              <span>
+                {monthLabel(`2000-${String(month + 1)}`, texts.locale)}
+              </span>
+            {/each}
+          </span>
+        </div>
         <div class={["body", { narrow: compact }]}>
           <div
             bind:this={viewport}
@@ -2533,7 +2550,13 @@
                 style:height="{layout.height}px"
               >
                 <div class="month-head" style:block-size="{monthHead}px">
-                  <h2>{monthLabel(layout.bucket.key, texts.locale)}</h2>
+                  <h2
+                    aria-label={monthStyle === "short"
+                      ? monthLabel(layout.bucket.key, texts.locale)
+                      : undefined}
+                  >
+                    {monthLabel(layout.bucket.key, texts.locale, monthStyle)}
+                  </h2>
                   {#if selecting}
                     <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
                     <button
@@ -3082,11 +3105,30 @@
     block-size: 2px;
     background: var(--accent);
   }
-  .month h2 {
-    margin: 0;
-    color: var(--ink-muted);
+  .month h2,
+  .months {
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
+    white-space: nowrap;
+  }
+  .month h2 {
+    min-inline-size: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--ink-muted);
+    text-overflow: ellipsis;
+  }
+  /* Only measured: no wider than the page, so that it never scrolls. */
+  .months {
+    position: absolute;
+    inline-size: 0;
+    block-size: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+  .months > span {
+    display: grid;
+    inline-size: max-content;
   }
   .day {
     position: absolute;
