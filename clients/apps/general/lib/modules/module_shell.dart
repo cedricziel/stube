@@ -2341,6 +2341,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       unawaited(_discovery?.refresh(DiscoveryTrigger.foreground));
     } else {
       _stopChecks();
+      if (state == AppLifecycleState.paused) _place?.pause();
     }
   }
 

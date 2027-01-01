@@ -52,6 +52,9 @@ final class FilesPlaceHandler {
               owner: PlaceOwner(account: account, household: household))
             // The place is there, also when its state cannot be read now.
             result((try? await keeper.state()).map(Self.answer))
+          case "check":
+            try await keeper.checkForChanges()
+            result(nil)
           case "turnOff":
             try await keeper.turnOff()
             result((try? await keeper.state()).map(Self.answer))

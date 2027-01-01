@@ -55,6 +55,7 @@ Requires group 5.
 - [x] 6.2 Add **Show in Finder** to Hub, with the state for a place that is turned off in System Settings. Prove with failing widget tests `showsTheWayToSystemSettings` and `turnsOffWithoutAServer`.
 - [x] 6.3 Keep unsent drafts when the place is removed, and name their folder. Prove with the failing test `namesTheFolderOfUnsentDrafts`.
 - [ ] 6.3a Put the extension into the signed Mac build, with Hub's own Keychain group first. Prove with failing tests for `verify_mac.py` and `test_fastlane_config.py`, then update an installed Hub and see that it stays signed in. The owner creates the Mac profile. Remove the place with nothing waiting, with an edit waiting and right after a save, and note each time what the kept folder holds and whether Hub can open it after a restart.
+- [x] 6.3b Let the system look for changes of other people while Hub runs. Prove with the failing tests `onlyASignedInPlaceLooksForChanges` and `looks_for_changes_while_hub_is_open`.
 - [ ] 6.4 Open a document from Finder on a real Mac and record it. Extend the guide.
 
 A member opens shared documents from Finder.
