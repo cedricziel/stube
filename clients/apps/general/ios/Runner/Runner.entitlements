@@ -9,5 +9,12 @@
 		<string>applinks:$(APP_LINK_DOMAIN)</string>
 		<string>webcredentials:$(APP_LINK_DOMAIN)</string>
 	</array>
+	<!-- Hub's own group stays first, because its tokens are stored in the first one. The second
+	     is shared with the Files extension, which must never see them. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)dev.stube.general</string>
+		<string>$(AppIdentifierPrefix)dev.stube.general.files-sign-in</string>
+	</array>
 </dict>
 </plist>

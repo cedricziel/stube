@@ -35,6 +35,10 @@
                     allowed.formUnion([.allowsRenaming, .allowsReparenting, .allowsTrashing, .allowsDeleting])
                 }
             }
+            #if targetEnvironment(simulator)
+                // The simulator hides items that cannot be written. The server still refuses it.
+                allowed.insert(.allowsWriting)
+            #endif
             return allowed
         }
         var itemVersion: NSFileProviderItemVersion {

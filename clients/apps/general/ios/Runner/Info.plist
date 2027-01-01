@@ -50,6 +50,8 @@
 	<string>Stube uses the camera when you photograph a letter to keep it in Files.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Stube adds a photo or video you choose to save to your library on this device. It does not read your library for this.</string>
+	<key>StubeKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)dev.stube.general.files-sign-in</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
