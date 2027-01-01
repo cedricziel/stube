@@ -540,9 +540,11 @@ class FastlaneConfigTest(unittest.TestCase):
         phone = {"CFBundleIdentifier": "hub", "CFBundleVersion": "23",
                  "CFBundleShortVersionString": "1.2.3", "StubeKeychainGroup": group}
         info = {**phone, "CFBundleIdentifier": "hub.files",
-                "NSExtension": {"NSExtensionPointIdentifier": "com.apple.fileprovider-nonui"}}
+                "NSExtension": {"NSExtensionPointIdentifier": "com.apple.fileprovider-nonui",
+                                "NSExtensionFileProviderDocumentGroup": "group.hub.files"}}
         signed = {"application-identifier": "TEAM.hub.files",
-                  "com.apple.developer.team-identifier": "TEAM", "keychain-access-groups": [group]}
+                  "com.apple.developer.team-identifier": "TEAM", "keychain-access-groups": [group],
+                  "com.apple.security.application-groups": ["group.hub.files"]}
         data = {"info": info, "signed": signed, "phone": phone,
                 "phone_signed": {"keychain-access-groups": ["TEAM.hub", group]}}
         self.assertEqual([], run_helper(script, json.dumps(data)))
@@ -551,6 +553,15 @@ class FastlaneConfigTest(unittest.TestCase):
                 with self.subTest(section=section, key=key):
                     changed = {**data, section: {**data[section], key: "wrong"}}
                     self.assertTrue(run_helper(script, json.dumps(changed)))
+        # The App Store refuses an extension that names no app group (error 90360).
+        point = {"NSExtensionPointIdentifier": "com.apple.fileprovider-nonui"}
+        for named, held in ((None, None), (None, []), ("", [""]), ("group.hub.files", []),
+                            ("group.hub.files", ["group.hub.files", "group.other"])):
+            with self.subTest(named=named, held=held):
+                extension = {**point, "NSExtensionFileProviderDocumentGroup": named}
+                changed = {**data, "info": {**info, "NSExtension": extension},
+                           "signed": {**signed, "com.apple.security.application-groups": held}}
+                self.assertTrue(run_helper(script, json.dumps(changed)))
         # Hub stores its own tokens in its first group, which the extension must not share.
         for groups in ([group, "TEAM.hub"], [group], ["TEAM.hub"], None):
             with self.subTest(groups=groups):
@@ -579,9 +590,20 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertEqual("$(AppIdentifierPrefix)dev.stube.general", hub[0])
         self.assertEqual(hub[1:], files)
 
-    def test_hub_on_ios_leaves_the_files_extension_out(self):
+    def test_hub_on_ios_contains_the_files_extension_with_its_app_group(self):
         ios = ROOT / "clients/apps/general/ios"
-        self.assertIn("STUBE_FILES_EXTENSION = NO\n", (ios / "FilesExtension/Switch.xcconfig").read_text())
+        self.assertIn("STUBE_FILES_EXTENSION = YES\n", (ios / "FilesExtension/Switch.xcconfig").read_text())
+        info = plistlib.loads((ios / "FilesExtension/Info.plist").read_bytes())
+        rights = plistlib.loads((ios / "FilesExtension/FilesExtension.entitlements").read_bytes())
+        group = "group.dev.stube.general.files"
+        self.assertEqual(group, info["NSExtension"]["NSExtensionFileProviderDocumentGroup"])
+        self.assertEqual([group], rights["com.apple.security.application-groups"])
+        # Only the extension is in the group: Hub's own profile does not have it.
+        hub = plistlib.loads((ios / "Runner/Runner.entitlements").read_bytes())
+        self.assertNotIn("com.apple.security.application-groups", hub)
+
+    def test_hub_on_ios_can_leave_the_files_extension_out(self):
+        ios = ROOT / "clients/apps/general/ios"
         for name in ("Debug", "Release"):
             self.assertIn('#include "../FilesExtension/LeftOut.xcconfig"', (ios / f"Flutter/{name}.xcconfig").read_text())
         # Signing it would need its profile.
@@ -603,8 +625,8 @@ class FastlaneConfigTest(unittest.TestCase):
         def run(there, on, text=switch):
             return run_helper(script, json.dumps({"switch": text, "there": there, "on": on}))
 
-        self.assertEqual([False, []], run(False, False))
-        self.assertEqual([True, []], run(True, True, "// a note\nSTUBE_FILES_EXTENSION = YES\n"))
+        self.assertEqual([True, []], run(True, True))
+        self.assertEqual([False, []], run(False, False, "// a note\nSTUBE_FILES_EXTENSION = NO\n"))
         self.assertTrue(run(False, True)[1])
         self.assertTrue(run(True, False)[1])
         for broken in ("", "STUBE_FILES_EXTENSION = maybe\n"):

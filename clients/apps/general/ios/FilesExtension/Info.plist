@@ -4,6 +4,10 @@
 <dict>
   <key>NSExtension</key>
   <dict>
+    <!-- The App Store refuses an extension without this key (error 90360). Nothing uses the
+         group: the system keeps the copies. -->
+    <key>NSExtensionFileProviderDocumentGroup</key>
+    <string>group.dev.stube.general.files</string>
     <key>NSExtensionFileProviderSupportsEnumeration</key>
     <true/>
     <key>NSExtensionPointIdentifier</key>
