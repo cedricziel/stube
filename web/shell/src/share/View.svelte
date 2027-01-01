@@ -38,6 +38,7 @@
     document.documentElement.lang = language;
   });
   let title = $state<string>();
+  let missing = $state(false);
   let module = $state.raw<ManifestModule>();
   let tasks = $state.raw<readonly ProgressTask[]>([]);
 
@@ -124,6 +125,7 @@
           if (shared) title = next;
           document.title = next;
         },
+        setMissing: (gone) => (missing = gone),
         close: () => (phase = "closed"),
         streamUrl: media?.streamUrl,
         locale: navigator.language,
@@ -155,7 +157,7 @@
     <span class="mark"><Mark /></span>
     <div>
       <h1>{phase === "gone" ? w.deadTitle : (title ?? w.shared)}</h1>
-      {#if phase === "open"}
+      {#if phase === "open" && !missing}
         <p>
           {w.sharedBy}
           {promise(grant.object, w)}

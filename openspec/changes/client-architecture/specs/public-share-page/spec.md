@@ -64,6 +64,11 @@ The page's own words and its `lang` SHALL follow the language of the content it 
 - **WHEN** a browser set to German opens a photo link
 - **THEN** the whole page is in German and its `lang` is `de`
 
+#### Scenario: Shared object is gone
+
+- **WHEN** the shared object itself answers that it is gone
+- **THEN** the frame does not say that somebody shared it
+
 #### Scenario: German visitor of a shared folder
 
 - **WHEN** a browser set to German opens a link to a Files folder or file

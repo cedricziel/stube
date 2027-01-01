@@ -840,7 +840,7 @@ The single shared photo SHALL be the server-made preview, on screen and as the d
 #### Scenario: Preview failed or link over
 
 - **WHEN** the preview could not be made, or the link has ended or expired
-- **THEN** the page says the photo can't be shown, or is no longer shared, and offers no retry
+- **THEN** the page says the photo can't be shown, or is no longer shared, tells the visitor to ask the person who sent the link, and offers no retry
 
 
 ### Requirement: Share link from the viewer
