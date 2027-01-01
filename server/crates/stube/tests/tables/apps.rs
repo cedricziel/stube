@@ -1,6 +1,5 @@
-use super::{Member, enable, forbidden, hidden_problem, setup};
+use super::{Member, enable, forbidden, hidden_problem, setup, toggle};
 use serde_json::{Value, json};
-use stube_sdk::scope::TxSource as _;
 use uuid::Uuid;
 
 const APPS: &str = "/api/tables/v1/apps";
@@ -298,14 +297,7 @@ async fn same_owner_cannot_open_another_households_publication() {
     f.join_other().await;
     f.approve_client_in(f.account, super::parity::CLIENT, f.other)
         .await;
-    let mut tx = stube_db::ModuleTxSource::core(f.db().clone())
-        .begin(&stube_sdk::TxScope::for_job(f.other, "apps.test"))
-        .await
-        .unwrap();
-    stube_sdk::db::sqlx::query(
-        "INSERT INTO core.household_modules (household_id, module_id, enabled) VALUES ($1,'tables',true)"
-    ).bind(f.other).execute(tx.conn()).await.unwrap();
-    tx.commit().await.unwrap();
+    toggle(&f, f.other, true).await;
     let other = Member {
         f: &f,
         user: f.token("user", super::SCOPES, "/api", f.other),
