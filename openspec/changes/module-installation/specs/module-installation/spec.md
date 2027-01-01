@@ -142,17 +142,29 @@ The server SHALL load the approved versions at startup from its own copy. A new 
 - **WHEN** a newer version was approved and the server restarts
 - **THEN** households that had the module on use the new version with their existing records
 
-#### Scenario: Changed copy
+#### Scenario: Assistant that was allowed to act unasked
+- **WHEN** a member allowed an assistant to use an action without asking, and the action deletes in the newly approved version but did not before
+- **THEN** the assistant cannot use it until the member allows it again, and its other actions work as before
+
+#### Scenario: Database starts late
+- **WHEN** the server starts before its database and the database has approved versions
+- **THEN** the server never serves households without them: it starts again once the database answers
+
+#### Scenario: Damaged package
 - **WHEN** a stored file no longer has the approved SHA-256
 - **THEN** the server leaves that module out, starts everything else, and the page shows the reason
 
 #### Scenario: Restore
 - **WHEN** the operator restores a backup on a new machine without reaching GitHub
-- **THEN** the approved modules run after the first start, and no version runs that the restored database does not approve, even if newer files were left in the data folder
+- **THEN** the approved modules run after the first start, and no version runs that the restored database does not approve, even if the data folder is newer
 
 #### Scenario: Settings for a module that does not run
-- **WHEN** the configuration has a section for an installed module that is stopped, switched off or not restored yet
-- **THEN** the server starts
+- **WHEN** the configuration has a section for an installed module that is stopped or switched off
+- **THEN** the server starts, and it still refuses a section whose ID nobody knows
+
+#### Scenario: Recovery link
+- **WHEN** an approval waits for a restart and the operator runs `stube admin recovery-link`
+- **THEN** the command works as before
 
 ### Requirement: Go back or stop
 
@@ -165,6 +177,10 @@ The administrator SHALL be able to return to the version approved before, or sto
 #### Scenario: Stop
 - **WHEN** the administrator stops a module and restarts
 - **THEN** its routes and tools are gone, its records remain, and the page says that households cannot open or export them until the module runs again
+
+#### Scenario: Stop a bad update
+- **WHEN** version 1.1 replaced 1.0, the administrator stops 1.1, and then approves 1.0 again
+- **THEN** 1.0 runs after a restart without a download
 
 #### Scenario: Start again
 - **WHEN** the administrator approves the stopped version again and restarts
