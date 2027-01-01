@@ -40,6 +40,67 @@ pub async fn purge_module(tx: &mut HouseholdTx, module: &str) -> Result<(), Prob
     Ok(())
 }
 
+/// Deletes the comparison bindings and executions consumed by `module` in `tx`'s household.
+///
+/// # Errors
+/// `internal` when the database refuses a delete; `tx` must then roll back.
+pub async fn purge_consumer_comparisons(tx: &mut HouseholdTx, module: &str) -> Result<(), Problem> {
+    let bindings: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT binding_id FROM core.record_comparisons \
+         WHERE household_id = $1 AND split_part(consumer, '.', 1) = $2 \
+         ORDER BY binding_id FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(module)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    delete_comparisons(tx, &bindings).await
+}
+
+/// Deletes the comparison bindings and executions created by `account` in `tx`'s household.
+///
+/// # Errors
+/// `internal` when the database refuses a delete; `tx` must then roll back.
+pub async fn purge_account_comparisons(tx: &mut HouseholdTx, account: Uuid) -> Result<(), Problem> {
+    let bindings: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT binding_id FROM core.record_comparisons \
+         WHERE household_id = $1 AND creator_id = $2 \
+         ORDER BY binding_id FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    delete_comparisons(tx, &bindings).await
+}
+
+async fn delete_comparisons(tx: &mut HouseholdTx, bindings: &[Uuid]) -> Result<(), Problem> {
+    if bindings.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "DELETE FROM core.record_executions \
+         WHERE household_id = $1 AND binding_id = ANY($2)",
+    )
+    .bind(tx.household())
+    .bind(bindings)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    sqlx::query(
+        "DELETE FROM core.record_comparisons \
+         WHERE household_id = $1 AND binding_id = ANY($2)",
+    )
+    .bind(tx.household())
+    .bind(bindings)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(())
+}
+
 /// One module's Records provider. Never accepts a namespace from the caller.
 pub struct RecordStore {
     module: &'static str,

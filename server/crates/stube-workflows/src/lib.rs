@@ -23,6 +23,8 @@ const FORMATS: &[ExportFormat] = &[ExportFormat::new("json", "RFC 8259", "json")
 const NOTE: &str = "Workflow rules are private to their owner and are not part of a household \
 export. Each member can export their own under their account.\n";
 const UPDATED: &str = "dev.stube.records.record.updated";
+const ACCOUNT_DELETED: &str = "dev.stube.core.account.deleted";
+const DEPARTED: &str = "workflows.departed";
 const PANTRY: &str = "workflows.pantry";
 const PURCHASE: &str = "workflows.purchase";
 const ACTION: &str = "tasks.add-shopping-item";
@@ -120,6 +122,11 @@ impl Module for Workflows {
             EventSubscriber::new(PANTRY, [UPDATED], Arc::new(Pantry(self.0.clone())))
                 .record_matches(),
         );
+        out.add(EventSubscriber::new(
+            DEPARTED,
+            [ACCOUNT_DELETED],
+            Arc::new(Departed(self.0.clone())),
+        ));
         out.add(
             JobKind::new(PURCHASE, Arc::new(Purchase(self.0.clone())))
                 .max_attempts(PURCHASE_ATTEMPTS),
@@ -233,6 +240,55 @@ impl EventHandler for Pantry {
                     }
                     Err(_) => return Err(code("handoff-failed")),
                 }
+            }
+            Ok(())
+        })
+    }
+}
+
+struct Departed(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for Departed {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        ev: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(scope) = delivery.household_scope().cloned() else {
+                return Ok(());
+            };
+            if ev.household != scope.household() {
+                return Ok(());
+            }
+            let Some(account) = ev
+                .data
+                .get("account")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|text| text.parse::<GlobalId>().ok())
+                .map(|id| id.uuid())
+            else {
+                return Err(code("payload-invalid"));
+            };
+            let ctx = self.0.get().ok_or_else(|| code("unavailable"))?;
+            let Some(tx) = delivery.household_tx() else {
+                return Err(code("wrong-scope"));
+            };
+            let authz = ctx.authz().map_err(|_| code("unavailable"))?;
+            let rules: Vec<Uuid> = sqlx::query_scalar(
+                "DELETE FROM m_workflows.rules \
+                 WHERE household_id = $1 AND owner_account_id = $2 RETURNING id",
+            )
+            .bind(scope.household())
+            .bind(account)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|_| code("purge-failed"))?;
+            for rule in rules {
+                authz
+                    .remove_object_scoped(tx, &scope, &ObjectRef::new("workflows/rule", rule))
+                    .await
+                    .map_err(|_| code("purge-failed"))?;
             }
             Ok(())
         })

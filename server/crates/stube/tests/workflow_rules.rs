@@ -24,6 +24,8 @@ mod listing;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[path = "workflow_rules/purge.rs"]
+mod purge;
 #[path = "workflow_rules/replay.rs"]
 mod replay;
 #[path = "workflow_rules/replay_change.rs"]
