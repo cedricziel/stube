@@ -650,6 +650,111 @@ async fn delete_without_a_condition() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changed_after_it_was_deleted() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = anna.book(&f, "shared");
+    let path = format!("{BOOK}back.vcf");
+    let newest = card_3("back-card", "Newest Name");
+    create_dav(&anna.phone, &path, &newest);
+    assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+
+    // The older copy arrives after the deletion. What was deleted stays in reach.
+    let older = card_3("back-card", "Older Name");
+    let reply = put_without_condition(&anna.phone, &path, &older);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    let rows = listed(&f, &anna, &shared);
+    let items = rows.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{rows}");
+    assert_eq!(items[0]["name"], "Newest Name");
+    assert_eq!(items[0]["reason"], "replaced");
+
+    let deletion = items[0]["id"].as_str().unwrap();
+    let restored = f.rest_with_headers(
+        &anna.rest,
+        "POST",
+        &format!(
+            "/api/contacts/v1/books/{}/deletions/{deletion}/restore",
+            last(&shared)
+        ),
+        &[
+            ("Content-Type", "application/json".to_owned()),
+            ("Idempotency-Key", format!("\"{}\"", Uuid::now_v7())),
+        ],
+        None,
+    );
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, newest);
+    let kept = kept_for(&f, "back.vcf").await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].payload, older);
+    f.stop().await;
+}
+
+/// What can come back, which REST and the assistant both say.
+fn listed(f: &Fixture, who: &Person, book: &str) -> Value {
+    let rest = who.send(
+        f,
+        "GET",
+        &format!("/api/contacts/v1/books/{}/deletions", last(book)),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let tool = who.tool(f, "list_deletions", &json!({"book": book}));
+    assert_eq!(
+        tool.structured()["items"],
+        rest.body["items"],
+        "{}",
+        tool.text
+    );
+    rest.body["items"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_again_after_it_was_deleted() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = anna.book(&f, "shared");
+    let path = format!("{BOOK}same.vcf");
+    let text = card_3("same-card", "Same");
+    create_dav(&anna.phone, &path, &text);
+    assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    let reply = put_without_condition(&anna.phone, &path, &text);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    // Both say the same, so there is nothing to bring back.
+    assert_eq!(listed(&f, &anna, &shared), json!([]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_versions_count_towards_the_limit() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = anna.book(&f, "shared");
+    let path = format!("{BOOK}often.vcf");
+    for round in 0..22 {
+        let text = card_3("often-card", &format!("Round {round}"));
+        let reply = put_without_condition(&anna.phone, &path, &text);
+        assert_eq!(reply.status, 201, "{}", reply.text);
+        assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    }
+    let reply = put_without_condition(&anna.phone, &path, &card_3("often-card", "Last"));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    let rows = listed(&f, &anna, &shared);
+    let names: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["name"])
+        .collect();
+    assert_eq!(names.len(), 20, "{names:?}");
+    assert_eq!(names[0], "Round 21");
+    assert_eq!(names[19], "Round 2");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delete_of_nothing_is_404() {
     let f = enabled().await;
     let anna = Person::new(&f, f.account).await;

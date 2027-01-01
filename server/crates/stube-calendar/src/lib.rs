@@ -596,6 +596,7 @@ impl Store {
         let Some(revision) = revision else {
             return Ok(None);
         };
+        kept::returned(&mut self.tx, place, uid, source).await?;
         let words = words_of(source).await?;
         self.searched(place.global_id()?, (id, revision, tag), words)
             .await?;

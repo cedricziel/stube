@@ -245,6 +245,7 @@ impl Books {
         .await
         .map_err(database_error)?;
         if let Some(revision) = revision {
+            kept::returned(&mut self.tx, place, card.uid(), card.source()).await?;
             self.found(place, (id, revision, etag), Words::of(card))
                 .await?;
             Ok(etag)
