@@ -14,6 +14,13 @@ final class FilesPlaceHandler {
 
   private let keeper: PlaceKeeper
 
+  /// Whether this build contains the extension. Without the channel, Dart doesn't offer the place.
+  static var isIncluded: Bool {
+    guard let plugIns = Bundle.main.builtInPlugInsURL else { return false }
+    return FileManager.default.fileExists(
+      atPath: plugIns.appendingPathComponent("FilesExtension.appex").path)
+  }
+
   init(messenger: FlutterBinaryMessenger) {
     let group = Bundle.main.object(forInfoDictionaryKey: "StubeKeychainGroup") as? String ?? ""
     keeper = PlaceKeeper(
