@@ -27,6 +27,25 @@ type DeletedRow = (
     i64,
 );
 
+/// The card at an address, locked for an unconditional write.
+pub(crate) struct LockedCard {
+    pub(crate) id: Option<Uuid>,
+    pub(crate) etag: Uuid,
+    pub(crate) uid: String,
+    pub(crate) payload: String,
+    pub(crate) summary: Option<Json<serde_json::Value>>,
+    pub(crate) revision: i64,
+}
+
+type LockedRow = (
+    Option<Uuid>,
+    Uuid,
+    String,
+    String,
+    Option<Json<serde_json::Value>>,
+    i64,
+);
+
 /// A request transaction with household membership and token scopes checked, and the address
 /// books that the caller may use. Every query names one of them.
 #[derive(Debug)]
@@ -244,6 +263,79 @@ impl Books {
         }
     }
 
+    /// Lock the book and the card at `href` for an unconditional write.
+    ///
+    /// # Errors
+    /// Returns an internal problem on database failure.
+    pub(crate) async fn lock_card(
+        &mut self,
+        place: Place,
+        href: &str,
+    ) -> Result<Option<LockedCard>, Problem> {
+        self.lock(place).await?;
+        let row: Option<LockedRow> = sqlx::query_as(
+            "SELECT id,etag,uid,payload,summary,revision FROM cards
+             WHERE household_id=$1 AND href=$2 AND book_id IS NOT DISTINCT FROM $3
+             FOR UPDATE",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        Ok(
+            row.map(|(id, etag, uid, payload, summary, revision)| LockedCard {
+                id,
+                etag,
+                uid,
+                payload,
+                summary,
+                revision,
+            }),
+        )
+    }
+
+    /// Replace the locked card, keeping the version that was there as a replaced version.
+    ///
+    /// # Errors
+    /// Refuses a changed UID, or fails on a database or keeping error.
+    pub(crate) async fn replace_over(
+        &mut self,
+        place: Place,
+        href: &str,
+        current: LockedCard,
+        card: &Card<'_>,
+    ) -> Result<Uuid, Problem> {
+        if current.uid != card.uid() {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        let LockedCard {
+            id,
+            etag,
+            uid,
+            payload,
+            summary,
+            revision,
+        } = current;
+        kept::keep(
+            &self.ctx,
+            &mut self.tx,
+            place,
+            Reason::Replaced,
+            DeletedCard {
+                id,
+                href: href.to_owned(),
+                uid,
+                payload,
+                summary,
+                revision,
+            },
+        )
+        .await?;
+        self.replace(place, href, etag, card).await
+    }
+
     /// Replace the current representation while retaining its identity.
     ///
     /// # Errors
@@ -308,6 +400,35 @@ impl Books {
         let (id, revision) =
             kept::keep(&self.ctx, &mut self.tx, place, Reason::Deleted, deleted).await?;
         self.lost_card(id, revision).await
+    }
+
+    /// Delete what is at `href` without a condition, keeping it as deleted.
+    /// Returns `false` when nothing was there.
+    ///
+    /// # Errors
+    /// Fails on a database error or a failure to keep the contact.
+    pub(crate) async fn delete_without_condition(
+        &mut self,
+        place: Place,
+        href: &str,
+    ) -> Result<bool, Problem> {
+        self.lock(place).await?;
+        let etag: Option<Uuid> = sqlx::query_scalar(
+            "SELECT etag FROM cards
+             WHERE household_id=$1 AND href=$2 AND book_id IS NOT DISTINCT FROM $3
+             FOR UPDATE",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let Some(etag) = etag else {
+            return Ok(false);
+        };
+        self.delete(place, href, etag).await?;
+        Ok(true)
     }
 
     /// Remove the old book's copy of a contact that a move just created in another book.

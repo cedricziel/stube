@@ -14,8 +14,8 @@ use http::{
 };
 use std::borrow::Cow;
 use stube_dav::{Write, need_privileges, refusal};
-use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
-use stube_vcard::one_4_0;
+use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, Problem, ProtocolSpec};
+use stube_vcard::{one_4_0, same_lines};
 use uuid::Uuid;
 
 const HOME: &str = "/dav/contacts/";
@@ -139,19 +139,13 @@ struct Request {
 }
 
 impl Request {
-    fn unconditional_put(&self) -> bool {
-        self.method == Method::PUT
+    fn without_condition(&self) -> bool {
+        matches!(self.method, Method::PUT | Method::DELETE)
             && !self.headers.contains_key(IF_MATCH)
             && !self.headers.contains_key(IF_NONE_MATCH)
     }
 
     fn expected(&self, current: Option<&(Uuid, String)>) -> Result<Option<Uuid>, Response> {
-        if self.unconditional_put() {
-            if current.is_some() {
-                return Err(Status::PRECONDITION_REQUIRED.into_response());
-            }
-            return Ok(None);
-        }
         let create = self.method == Method::PUT
             && self.headers.get(IF_NONE_MATCH).is_some_and(|v| v == "*")
             && !self.headers.contains_key(IF_MATCH);
@@ -211,10 +205,11 @@ async fn handle(
         Ok(folder) => folder,
         Err(status) => return status.into_response(),
     };
-    // The conditions of a PUT and its conflicts tell which contacts exist.
-    if request.method == Method::PUT
-        && let Err(p) = books.readable()
-    {
+    // The conditions of a PUT, its conflicts and a deletion without a condition tell which
+    // contacts exist.
+    let needs_read = request.method == Method::PUT
+        || (request.method == Method::DELETE && request.without_condition());
+    if needs_read && let Err(p) = books.readable() {
         return p.status().into_response();
     }
     let result = match request.method.as_str() {
@@ -281,7 +276,20 @@ async fn transfer(
         };
         return Err(error(&need_privileges(write, at)));
     }
-    let unconditional = req.unconditional_put();
+    if req.without_condition() {
+        if req.method == Method::DELETE {
+            let deleted = books
+                .delete_without_condition(place, href)
+                .await
+                .map_err(|p| p.status().into_response())?;
+            return if deleted {
+                Ok(Status::NO_CONTENT.into_response())
+            } else {
+                Err(Status::NOT_FOUND.into_response())
+            };
+        }
+        return put_without_condition(books, folder, href, body).await;
+    }
     let expected = req.expected(current.as_ref())?;
     if req.method == Method::DELETE
         && let Some(id) = expected
@@ -293,15 +301,7 @@ async fn transfer(
         return Ok(Status::NO_CONTENT.into_response());
     }
     let source = std::str::from_utf8(body).map_err(|_| error("<C:valid-address-data/>"))?;
-    let card_source: Cow<'_, str> = if unconditional && version(source) == Some("4.0") {
-        match one_4_0(body) {
-            Ok(ready) => ready.source,
-            Err(_) => return Err(error("<C:valid-address-data/>")),
-        }
-    } else {
-        Cow::Borrowed(source)
-    };
-    let card = Card::parse(&card_source).ok_or_else(|| unreadable(source))?;
+    let card = Card::parse(source).ok_or_else(|| unreadable(source))?;
     let (status, result) = match expected {
         Some(id) => (
             Status::NO_CONTENT,
@@ -322,9 +322,6 @@ async fn transfer(
                 .unwrap_or(href);
             return Err(conflict(folder, target));
         }
-        Err(p) if unconditional && p.status() == Status::PRECONDITION_FAILED => {
-            return Err(Status::PRECONDITION_REQUIRED.into_response());
-        }
         Err(p) => return Err(p.status().into_response()),
     };
     if status == Status::CREATED && card.source().as_bytes() != body {
@@ -332,6 +329,91 @@ async fn transfer(
     } else {
         Ok((status, tag(id), ()).into_response())
     }
+}
+
+/// A PUT without a condition replaces or creates the card under the book and row locks.
+async fn put_without_condition(
+    books: &mut Books,
+    folder: &Folder,
+    href: &str,
+    body: &[u8],
+) -> Result<Response, Response> {
+    let place = folder.place;
+    let source = std::str::from_utf8(body).map_err(|_| error("<C:valid-address-data/>"))?;
+    let mut card_source: Cow<'_, str> = if version(source) == Some("4.0") {
+        match one_4_0(body) {
+            Ok(ready) => ready.source,
+            Err(_) => return Err(error("<C:valid-address-data/>")),
+        }
+    } else {
+        Cow::Borrowed(source)
+    };
+    let current = books
+        .lock_card(place, href)
+        .await
+        .map_err(|p| p.status().into_response())?;
+    if let Some(current) = &current
+        && needs_backslash_repair(&current.payload)
+    {
+        card_source = Cow::Owned(repair_backslash_escapes(&card_source));
+    }
+    let card = Card::parse(&card_source).ok_or_else(|| unreadable(source))?;
+    if let Some(current) = current {
+        if same_lines(&current.payload, card.source()) {
+            return if current.payload.as_bytes() == body {
+                Ok((Status::NO_CONTENT, tag(current.etag), ()).into_response())
+            } else {
+                Ok(Status::NO_CONTENT.into_response())
+            };
+        }
+        let result = books.replace_over(place, href, current, &card).await;
+        return finish_put(books, folder, href, &card, body, Status::NO_CONTENT, result).await;
+    }
+    let result = books.create(place, href, &card).await;
+    finish_put(books, folder, href, &card, body, Status::CREATED, result).await
+}
+
+/// Answers a PUT without a condition, with an `ETag` only when the stored text is the sent bytes.
+async fn finish_put(
+    books: &mut Books,
+    folder: &Folder,
+    href: &str,
+    card: &Card<'_>,
+    body: &[u8],
+    status: Status,
+    result: Result<Uuid, Problem>,
+) -> Result<Response, Response> {
+    let id = match result {
+        Ok(id) => id,
+        Err(p) if p.status() == Status::CONFLICT => {
+            let existing = books
+                .href_for_uid(folder.place, card.uid())
+                .await
+                .map_err(|p| p.status().into_response())?;
+            let target = existing
+                .as_deref()
+                .filter(|name| is_name(name))
+                .unwrap_or(href);
+            return Err(conflict(folder, target));
+        }
+        Err(p) => return Err(p.status().into_response()),
+    };
+    if card.source().as_bytes() == body {
+        Ok((status, tag(id), ()).into_response())
+    } else {
+        Ok(status.into_response())
+    }
+}
+
+/// Stube writes a semicolon in text as `\;`, and Thunderbird sends that as `\\;` on every
+/// edit. Only a stored card that has `\;` and no `\\;` is repaired, so a real backslash before
+/// a semicolon is left alone. The separators of structured values have no backslash.
+fn needs_backslash_repair(stored: &str) -> bool {
+    stored.contains(r"\;") && !stored.contains(r"\\;")
+}
+
+fn repair_backslash_escapes(source: &str) -> String {
+    source.replace(r"\\;", r"\;")
 }
 mod discovery;
 mod report;
