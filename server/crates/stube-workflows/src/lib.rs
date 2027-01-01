@@ -114,6 +114,20 @@ impl Module for Workflows {
         })
     }
 
+    fn call_target<'a>(
+        &'a self,
+        _call: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            if action != "enable" {
+                return None;
+            }
+            rules::enable_target(args)
+        })
+    }
+
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
         out.add(rule_type());
         out.add::<Box<dyn ObjectResolver>>(Box::new(RuleResolver));

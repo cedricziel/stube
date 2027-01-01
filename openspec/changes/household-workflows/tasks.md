@@ -142,7 +142,11 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 13d. Turn a rule on with consent
 
-- [ ] 13d.1 After 12d and 13c-change, fail `rule_activation_requires_confirmation`, `edit_of_active_rule_requires_new_approval` and `activation_failure_leaves_rule_off` before exposing activation through REST and MCP. The request names the revision the member reviewed. The MCP tool always asks for confirmation. Bind, approve and turn on in one transaction. An edit that changes the source, target or label starts a new generation and cancels pending work. Activation while stock is already low adds nothing.
+- [x] 13d.1 After 12d and 13c-change, fail `rule_activation_requires_confirmation`, `edit_of_active_rule_requires_new_approval` and `activation_failure_leaves_rule_off` before exposing activation through REST and MCP. The request names the revision the member reviewed. The MCP tool always asks for confirmation. Bind, approve and turn on in one transaction. An edit that changes the source, target or label starts a new generation and cancels pending work. Activation while stock is already low adds nothing.
+
+## 13e. Name the table in the question
+
+- [ ] 13e.1 Fail `activation_question_names_the_table` before Tables resolves its collections by name for members who can view them. Until then the question names the list and label, and shows the table, row and fields only as IDs.
 
 ## 14. Inspect and retry
 
