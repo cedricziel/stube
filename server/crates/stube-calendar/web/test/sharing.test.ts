@@ -342,6 +342,7 @@ test("offers Rename and Delete only to the owner", async () => {
   expect(await offered(mine, "More for Club")).toEqual([
     "Share calendar",
     "Rename or change colour",
+    "Recently deleted",
     "Save as a file",
     "Delete calendar",
   ]);
@@ -349,6 +350,7 @@ test("offers Rename and Delete only to the owner", async () => {
   const annas = of(ANNA).open();
   expect(await offered(annas, "More for Club")).toEqual([
     "Change colour for you",
+    "Recently deleted",
     "Save as a file",
   ]);
   expect(
@@ -362,6 +364,7 @@ test("offers Rename and Delete only to the owner", async () => {
   } as never).open();
   expect(await offered(left, "More for Club")).toEqual([
     "Change colour for you",
+    "Recently deleted",
     "Save as a file",
   ]);
 });
@@ -396,6 +399,7 @@ test("offers to take over a calendar without an owner", async () => {
   expect(said.closest("[data-calendar]")?.textContent).toContain("Club");
   expect(await offered(view, "More for Club")).toEqual([
     "Change colour for you",
+    "Recently deleted",
     "Save as a file",
     "Take over calendar",
   ]);
@@ -420,6 +424,7 @@ test("offers to take over a calendar without an owner", async () => {
   expect(await offered(view, "More for Club")).toEqual([
     "Share calendar",
     "Rename or change colour",
+    "Recently deleted",
     "Save as a file",
     "Delete calendar",
   ]);
@@ -441,6 +446,7 @@ test("does not offer it to who cannot take it over", async () => {
   await view.findByText("its owner has left");
   expect(await offered(view, "More for Club")).toEqual([
     "Change colour for you",
+    "Recently deleted",
     "Save as a file",
   ]);
 });
@@ -493,6 +499,7 @@ test("leaves a calendar that was shared by name", async () => {
   const view = fake.open();
   expect(await offered(view, "More for Club", "Leave calendar")).toEqual([
     "Change colour for you",
+    "Recently deleted",
     "Save as a file",
     "Leave calendar",
   ]);
@@ -526,6 +533,7 @@ test("says that I still see a household calendar after I leave it", async () => 
   const view = fake.open();
   expect(await offered(view, "More for Club", "Leave calendar")).toEqual([
     "Change colour for you",
+    "Recently deleted",
     "Save as a file",
     "Leave calendar",
   ]);
