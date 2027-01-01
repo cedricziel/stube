@@ -96,7 +96,6 @@
     transfer,
   } from "./moves.ts";
   import { fileActions, isFor, opensWith } from "./file-actions.ts";
-  import ReadScans from "./ReadScans.svelte";
   import NameDialog from "./NameDialog.svelte";
   import type { PaperworkFile } from "./paperwork-list.ts";
   import {
@@ -1216,7 +1215,8 @@
     $state.raw<(typeof import("./NextcloudPreview.svelte"))["default"]>();
   const inspecting = $derived(NextcloudPreview !== undefined);
   let Requests = $state.raw<(typeof import("./Requests.svelte"))["default"]>();
-  let scans = $state(false);
+  let ReadScans =
+    $state.raw<(typeof import("./ReadScans.svelte"))["default"]>();
 
   function noteAction(item: FileNode): MenuItem | null {
     if (
@@ -1906,8 +1906,11 @@
             id: "read-scans",
             label: w.tools.scans,
             icon: "search" as const,
-            onselect: () => {
-              scans = true;
+            onselect: async () => {
+              ReadScans = await lazily(
+                w.tools.scans,
+                import("./ReadScans.svelte"),
+              );
             },
           },
         ]
@@ -2543,11 +2546,11 @@
       }}
     />
   {/if}
-  {#if scans}
+  {#if ReadScans}
     <ReadScans
       {ctx}
       onclose={() => {
-        scans = false;
+        ReadScans = undefined;
       }}
     />
   {/if}
