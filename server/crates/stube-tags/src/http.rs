@@ -1,7 +1,10 @@
-//! `GET` and `POST /api/v1/tags`, `PATCH` and `DELETE /api/v1/tags/{id}`.
+//! `GET` and `POST /api/v1/tags`, `PATCH` and `DELETE /api/v1/tags/{id}`, `GET` and `POST
+//! /api/v1/tag-assignments`.
+
+use std::collections::HashMap;
 
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::routing::{MethodRouter, delete, get, patch, post};
 use stube_sdk::http::{HouseholdPrincipal, Json};
@@ -13,10 +16,12 @@ use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::{IdempotencyCompletion, ModuleCtx, Problem, RouteMeta, RouteSpec};
 
+use crate::items::{self, ApiHandle, TagAssignmentChange, TagAssignments, TaggedObject};
 use crate::service::{Colour, NewTag, Replay, Tag, TagChange, TagList, Tags};
 
 const PATH: &str = "/tags";
 const ONE: &str = "/tags/{id}";
+const ON: &str = "/tag-assignments";
 
 type Completion = Option<Extension<IdempotencyCompletion>>;
 
@@ -64,6 +69,35 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn read_on(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: HouseholdPrincipal,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<TagAssignments>, Problem> {
+    let objects: Vec<String> = query
+        .get("objects")
+        .into_iter()
+        .flat_map(|objects| objects.split(',').map(str::to_owned))
+        .collect();
+    Ok(Json(
+        items::read(&ctx, &handle, &principal, &objects).await?,
+    ))
+}
+
+async fn change_on(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: HouseholdPrincipal,
+    completion: Completion,
+    Json(change): Json<TagAssignmentChange>,
+) -> Result<Json<TagAssignments>, Problem> {
+    let replay = replay(&completion);
+    Ok(Json(
+        items::change(&ctx, &handle, &principal, change, replay).await?,
+    ))
+}
+
 fn content(schema: &str) -> Content {
     Content::new(Some(RefOr::Ref(Ref::from_schema_name(schema))))
 }
@@ -91,6 +125,16 @@ fn body(schema: &str) -> RequestBody {
     body
 }
 
+fn objects() -> Parameter {
+    let mut objects = Parameter::new("objects");
+    objects.parameter_in = ParameterIn::Query;
+    objects.required = Required::True;
+    objects.description = Some("1 to 100 global IDs of any kind, with commas between".to_owned());
+    let text = ObjectBuilder::new().schema_type(Type::String).build();
+    objects.schema = Some(Schema::Object(text).into());
+    objects
+}
+
 fn id() -> Parameter {
     let mut id = Parameter::new("id");
     id.parameter_in = ParameterIn::Path;
@@ -102,7 +146,7 @@ fn id() -> Parameter {
     id
 }
 
-pub(crate) fn routes() -> [RouteSpec; 4] {
+pub(crate) fn routes(handle: &ApiHandle) -> [RouteSpec; 6] {
     let mut components = Components::new();
     for (name, schema) in [
         ("TagColour", Colour::schema()),
@@ -110,6 +154,9 @@ pub(crate) fn routes() -> [RouteSpec; 4] {
         ("TagList", TagList::schema()),
         ("NewTag", NewTag::schema()),
         ("TagChange", TagChange::schema()),
+        ("TaggedObject", TaggedObject::schema()),
+        ("TagAssignments", TagAssignments::schema()),
+        ("TagAssignmentChange", TagAssignmentChange::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }
@@ -165,6 +212,30 @@ pub(crate) fn routes() -> [RouteSpec; 4] {
             ONE,
             delete(remove),
             changes("deleteTag").response("204", Response::new("The tag is gone")),
+        ),
+        route(
+            Method::GET,
+            ON,
+            get(read_on).layer(Extension(handle.clone())),
+            operation("readTagAssignments")
+                .parameter(objects())
+                .response("200", answer("The tags on each object", "TagAssignments"))
+                .response("400", problem("Not 1 to 100 global IDs")),
+        ),
+        route(
+            Method::POST,
+            ON,
+            post(change_on).layer(Extension(handle.clone())),
+            operation("changeTagAssignments")
+                .request_body(Some(body("TagAssignmentChange")))
+                .response(
+                    "200",
+                    answer("The tags on each object now", "TagAssignments"),
+                )
+                .response("400", problem("The objects or tags are not valid"))
+                .response("403", problem("A guest uses private tags only"))
+                .response("404", problem("A tag does not exist for the caller"))
+                .response("507", problem("The caller has 5,000 items under one tag")),
         ),
     ]
 }

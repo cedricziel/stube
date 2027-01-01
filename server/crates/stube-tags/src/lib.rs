@@ -5,14 +5,24 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::{Contributions, Migration, ModuleError};
 
 mod http;
+mod items;
 mod service;
 pub mod tools;
 
-const MIGRATIONS: [Migration; 1] = [Migration {
-    version: 1,
-    name: "tags",
-    sql: include_str!("../migrations/0001_tags.sql"),
-}];
+pub use items::{ApiHandle, Objects};
+
+const MIGRATIONS: [Migration; 2] = [
+    Migration {
+        version: 1,
+        name: "tags",
+        sql: include_str!("../migrations/0001_tags.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "items",
+        sql: include_str!("../migrations/0002_items.sql"),
+    },
+];
 
 /// The migrations of `core/tags`.
 #[must_use]
@@ -21,16 +31,17 @@ pub fn migrations() -> MigrationSource {
 }
 
 /// The core part that contributes the routes and tools.
-///
-/// # Errors
-///
-/// When a tool misses a schema; all of them have theirs.
-pub fn contribute(contributions: &mut Contributions) -> Result<(), ModuleError> {
-    for route in http::routes() {
-        contributions.add(route);
+pub fn contribute(
+    handle: &ApiHandle,
+) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
+    let handle = handle.clone();
+    move |contributions| {
+        for route in http::routes(&handle) {
+            contributions.add(route);
+        }
+        for tool in tools::specs().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
+        }
+        Ok(())
     }
-    for tool in tools::specs().map_err(|error| ModuleError(error.to_string()))? {
-        contributions.add(tool);
-    }
-    Ok(())
 }
