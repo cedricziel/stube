@@ -105,6 +105,12 @@ For owners and admins the Admin app SHALL manage the household's name, members a
 - **WHEN** an admin sets a member's quota to 50 GB
 - **THEN** the quota is stored and the storage view shows it next to the member's usage
 
+#### Scenario: Large text in Admin
+
+- **WHEN** an admin opens any section on a phone of 320 pixels, with text of up to twice its size
+- **THEN** nothing is cut or scrolls sideways, and only a word that is wider than its card, such as an address, continues on the next line
+- **AND** the storage figures take one column, and each account's button is below its name
+
 #### Scenario: Member opens Admin by deep link
 
 - **WHEN** a `member` opens `/app/system/admin/members`

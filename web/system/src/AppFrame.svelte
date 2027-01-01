@@ -235,6 +235,19 @@
     background: var(--surface-raised);
   }
 
+  /* With large text a very long word is wider than a phone. It breaks between syllables. */
+  @supports (hyphenate-limit-chars: 16) {
+    .drill .content :global(.card) {
+      hyphens: auto;
+      hyphenate-limit-chars: 16 4 4;
+    }
+
+    /* A hyphen would look like a part of an address. */
+    .drill .content :global(.card li .muted) {
+      hyphens: manual;
+    }
+  }
+
   .drill .content :global(.card :is(h3, p)) {
     margin: 0;
   }

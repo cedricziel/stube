@@ -229,10 +229,12 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+    box-sizing: border-box;
     /* Grows with large text. As `auto` it would stretch in a row. */
     height: fit-content;
     min-height: var(--control-md);
-    padding: 0 var(--space-3);
+    /* Words on two lines stay off the border. */
+    padding: var(--space-1) var(--space-3);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     background: var(--surface-raised);

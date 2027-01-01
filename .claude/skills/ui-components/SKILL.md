@@ -120,14 +120,14 @@ When `Table` is built (or extended), it carries the whole behaviour once, so eve
 - **Export.** One action, exporting the current filter and sort. CSV by default; add JSON only when a consumer needs it. Large exports stream from the server rather than truncating silently in the browser, and the filename follows `<resource>-<yyyy-mm-dd>.csv`.
 - **States.** Loading, empty (with the action that creates the first row), and error (`ProblemView`, retry) render inside the table's own frame so the layout does not jump.
 - **Rich cells and row actions.** A string cell cannot show a `ProgressBar` or a button; the table takes a `cell` snippet for richer content and an `actions` snippet for row-scoped controls. A screen supplies those snippets instead of adding a hand-built column.
-- **Responsive.** Below the narrow breakpoint, priority columns stay and the rest collapse into a detail row, which leaves out a column whose cell is empty; do not introduce horizontal scrolling on a phone. Reuse `ListView`'s compact layout rather than a second table implementation.
+- **Responsive.** Below the narrow breakpoint, priority columns stay and the rest collapse into a detail row, which leaves out a column whose cell is empty; do not introduce horizontal scrolling on a phone. The same happens in a wide window where the table is narrow for the size of its text, and with large text on a small phone the row's action goes below its name. Pass `fit` where the parent is as wide as the table (`fit-content`, a shrinking flex or grid item), because such a table cannot go by its own width. Reuse `ListView`'s compact layout rather than a second table implementation.
 - **Accessibility.** Real table semantics (`<table>`, `<caption>`, `scope`), header buttons with `aria-sort`, and roving focus or natural tab order through the filter row.
 
 A screen never forks `Table` to change one behaviour; it passes a variant or a column definition.
 
 ## Stats contract
 
-- One `Stat` (label, value, unit, optional delta/trend, hint, `loading`) and one `StatGrid` layout (`2`/`3`/`4` columns, wrapping on narrow screens).
+- One `Stat` (label, value, unit, optional delta/trend, hint, `loading`) and one `StatGrid` layout (`2`/`3`/`4` columns, fewer on narrow screens and where large text needs the room).
 - Variants: `card` (dashboard), `inline` (in a header), `compact` (inside a table summary). Same component, different density.
 - Numbers are formatted centrally (locale, significant digits, units); a stat never renders a raw float. Deltas carry direction in text and icon, not colour alone; "no change" is a state, not a blank.
 - A stat links to the filtered view that explains it; the whole tile is the target.
