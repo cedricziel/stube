@@ -795,11 +795,17 @@
     min-width: 0;
   }
   .filter {
-    display: grid;
-    grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: end;
     gap: var(--space-2);
     min-width: 0;
+  }
+  .filter > :global(.select) {
+    flex: 0 1 14rem;
+  }
+  .filter > :global(.field) {
+    flex: 1 1 10rem;
   }
   .compact-sort {
     display: none;
@@ -814,6 +820,7 @@
   }
   @media (max-width: 720px) {
     .filter {
+      display: grid;
       grid-template-columns: minmax(0, 1fr);
     }
     .compact-sort {

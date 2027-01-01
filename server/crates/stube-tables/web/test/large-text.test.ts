@@ -22,9 +22,9 @@ afterEach(async () => {
   await page.viewport(360, 740);
 });
 
-/** A phone of 320 pixels whose browser shows text at `scale`. */
-async function open(scale: number, route = "/") {
-  await page.viewport(320, 640);
+/** A window, by default a phone of 320 pixels, whose browser shows text at `scale`. */
+async function open(scale: number, route = "/", width = 320) {
+  await page.viewport(width, 640);
   document.documentElement.style.fontSize = `${String(16 * scale)}px`;
   largeText(scale);
   await loadTexts("de");
@@ -71,3 +71,23 @@ test.each([1, 2])("an_open_table_starts_with_its_rows at %s", async (scale) => {
   expect(box(menu).bottom).toBeLessThanOrEqual(640);
   fits();
 });
+
+test.each([1, 1.5, 2])(
+  "the_filter_keeps_its_parts_apart at %s",
+  async (scale) => {
+    const view = await open(scale, `/table/${tableId}`, 740);
+    const clear = await view.findByRole("button", { name: "Filter entfernen" });
+    const parts = [
+      view.getByRole("combobox", { name: "Spalte filtern" }),
+      view.getByLabelText("Gesuchter Wert"),
+      clear,
+    ].map(box);
+    for (const [n, a] of parts.entries()) {
+      expect(a.right).toBeLessThanOrEqual(740);
+      for (const b of parts.slice(n + 1))
+        expect(a.right <= b.left || a.bottom <= b.top).toBe(true);
+    }
+    // At the usual size they stay on one line.
+    if (scale === 1) expect(new Set(parts.map((p) => p.bottom)).size).toBe(1);
+  },
+);

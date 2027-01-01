@@ -236,7 +236,11 @@
     display: flex;
     flex: none;
     flex-direction: column;
-    inline-size: calc(var(--space-16) * 3 + var(--space-6));
+    /* Large text needs a wider line, but the photos keep most of the window. */
+    inline-size: calc(
+      (var(--space-16) * 3 + var(--space-6)) *
+        clamp(1, var(--text-scale, 1), 1.35)
+    );
     min-block-size: 0;
     border-inline-end: 1px solid var(--line);
     background: var(--surface-sunken);
