@@ -220,7 +220,7 @@ The list of a shared folder SHALL show the small preview of a photo in view in p
 #### Scenario: A long folder
 
 - **WHEN** a guest scrolls fast through a folder with 1,000 photos
-- **THEN** only rows in view are asked for, and a picture made before is not made again
+- **THEN** a row that only passes by is not asked for, and a picture made before is not made again
 
 ### Requirement: Guests see iPhone photos
 

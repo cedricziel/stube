@@ -125,6 +125,9 @@ const many = (count: number) =>
 const range = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
+/** How long a row stays in view before it is asked for. */
+const STAY = 150;
+
 it("asks_only_about_the_pictures_in_view", async () => {
   vi.useFakeTimers();
   const { api, asked } = server();
@@ -134,7 +137,7 @@ it("asks_only_about_the_pictures_in_view", async () => {
   const shown = rows(previews, [picture(1), picture(2), song, mounted]);
 
   for (const { el } of shown.slice(1)) scroll(el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
 
   expect(asked).toEqual([2]);
 });
@@ -147,7 +150,7 @@ it("asks_about_12_of_60_new_pictures_top_first", async () => {
 
   // Reported bottom up: the order of the view decides, not the order of the reports.
   for (const { el } of [...shown].reverse()) scroll(el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
   expect(asked).toEqual(range(1, 12));
 
   await answer(1, 200);
@@ -155,12 +158,69 @@ it("asks_about_12_of_60_new_pictures_top_first", async () => {
   expect(previews.url(at(shown).item)).toBe("blob:1");
 });
 
+it("asks_nothing_about_rows_that_fly_past", async () => {
+  vi.useFakeTimers();
+  const { api, asked } = server();
+  const previews = createPreviews(api);
+  const shown = rows(previews, many(40));
+  for (const row of shown) {
+    scroll(row.el, true);
+    await vi.advanceTimersByTimeAsync(70);
+    if (row !== at(shown, 39)) scroll(row.el, false);
+  }
+  expect(asked).toEqual([]);
+  await vi.advanceTimersByTimeAsync(79);
+  expect(asked).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(asked).toEqual([40]);
+  previews.destroy();
+});
+
+it("asks_once_about_a_row_that_stays", async () => {
+  vi.useFakeTimers();
+  const { api, asked } = server();
+  const previews = createPreviews(api);
+  scroll(at(rows(previews, [picture(1)])).el, true);
+  await vi.advanceTimersByTimeAsync(STAY - 1);
+  expect(asked).toEqual([]);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(asked).toEqual([1]);
+  previews.destroy();
+});
+
+it("a_row_that_comes_back_waits_anew", async () => {
+  vi.useFakeTimers();
+  const { api, asked } = server();
+  const previews = createPreviews(api);
+  const { el } = at(rows(previews, [picture(1)]));
+  scroll(el, true);
+  await vi.advanceTimersByTimeAsync(100);
+  scroll(el, false);
+  await vi.advanceTimersByTimeAsync(10);
+  scroll(el, true);
+  await vi.advanceTimersByTimeAsync(STAY - 1);
+  expect(asked).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(asked).toEqual([1]);
+  previews.destroy();
+});
+
+it("asks_nothing_once_the_list_is_gone", async () => {
+  vi.useFakeTimers();
+  const { api, asked } = server();
+  const previews = createPreviews(api);
+  scroll(at(rows(previews, [picture(1)])).el, true);
+  previews.destroy();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(asked).toEqual([]);
+});
+
 it("waits_as_long_as_the_server_says", async () => {
   vi.useFakeTimers();
   const { api, asked, answer } = server();
   const previews = createPreviews(api);
   for (const { el } of rows(previews, many(1))) scroll(el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
 
   await answer(1, 202, { "retry-after": "3" });
   await vi.advanceTimersByTimeAsync(2999);
@@ -175,7 +235,7 @@ it("pauses_on_429_and_goes_on_afterwards", async () => {
   const { api, asked, answer } = server();
   const previews = createPreviews(api);
   for (const { el } of rows(previews, many(14))) scroll(el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
 
   await answer(1, 429, { "retry-after": "20" });
   await answer(2, 200);
@@ -194,7 +254,7 @@ it("stops_asking_when_a_row_leaves_and_releases_its_picture", async () => {
   const [first, second] = [at(shown), at(shown, 1)];
   scroll(first.el, true);
   scroll(second.el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
   await answer(1, 200);
   await answer(2, 202, { "retry-after": "3" });
 
@@ -213,10 +273,10 @@ it("aborts_a_request_whose_row_left", async () => {
   const previews = createPreviews(api);
   const row = at(rows(previews, many(1)));
   scroll(row.el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
 
   scroll(row.el, false);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
 
   expect(aborted).toEqual([1]);
 });
@@ -231,7 +291,7 @@ it("a_pdf_row_asks_for_its_first_page", async () => {
     ]),
   );
   scroll(row.el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
   await answer(1, 200);
 
   expect(asked).toEqual([1]);
@@ -248,7 +308,7 @@ it("a_video_row_asks_for_its_picture", async () => {
     ]),
   );
   scroll(row.el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
   await answer(1, 200);
 
   expect(asked).toEqual([1]);
@@ -263,11 +323,11 @@ it.each([404, 507])(
     const previews = createPreviews(api);
     const row = at(rows(previews, many(1)));
     scroll(row.el, true);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(STAY);
     await answer(1, status);
 
     scroll(row.el, false);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(STAY);
     scroll(row.el, true);
     await vi.advanceTimersByTimeAsync(10_000);
 
@@ -284,7 +344,7 @@ it.each([500, 401])(
     const previews = createPreviews(api);
     const row = at(rows(previews, many(1)));
     scroll(row.el, true);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(STAY);
     await answer(1, status);
 
     await vi.advanceTimersByTimeAsync(29_000);
@@ -303,7 +363,7 @@ it("gives_up_after_3_tries_and_tries_anew_when_the_row_comes_back", async () => 
   const previews = createPreviews(api);
   const row = at(rows(previews, many(1)));
   scroll(row.el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
   for (let i = 0; i < 3; i += 1) {
     await answer(1, 502);
     await vi.advanceTimersByTimeAsync(30_000);
@@ -312,9 +372,9 @@ it("gives_up_after_3_tries_and_tries_anew_when_the_row_comes_back", async () => 
   expect(asked).toEqual([1, 1, 1]);
 
   scroll(row.el, false);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
   scroll(row.el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
 
   expect(asked).toEqual([1, 1, 1, 1]);
 });
@@ -325,12 +385,14 @@ it("keeps_a_picture_whose_row_is_drawn_again", async () => {
   const previews = createPreviews(api);
   const row = at(rows(previews, many(1)));
   scroll(row.el, true);
-  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(STAY);
   await answer(1, 200);
 
   row.leave?.();
   previews.watch({ ...row.item })(row.el);
-  await vi.advanceTimersByTimeAsync(0);
+  // Still there, without the wait for a new one.
+  expect(previews.url(row.item)).toBe("blob:1");
+  await vi.advanceTimersByTimeAsync(STAY);
 
   expect(revoked).toEqual([]);
   expect(asked).toEqual([1]);
