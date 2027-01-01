@@ -82,8 +82,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     stopWaiting()
     shopping.expire(at: .now)
     // Nothing was sent yet, so the same tap can go out when the phone is back.
-    let again = { [weak self] in
-      guard let self else { return }
+    let again = {
       let here = list == nil || self.path.last == list
       self.refresh(
         list: list, canRetry: false, toggling: here ? item : nil, adding: here && adding,
@@ -124,8 +123,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       DispatchQueue.main.async {
         guard self.shopping.isPending(request) else { return }
         // The change may have arrived, so only read.
-        self.disconnected(canRetry: canRetry) { [weak self] in
-          self?.refresh(list: list, canRetry: false)
+        self.disconnected(canRetry: canRetry) {
+          self.refresh(list: list, canRetry: false)
         }
       }
     }
@@ -178,7 +177,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   func sessionReachabilityDidChange(_ session: WCSession) {
     DispatchQueue.main.async {
       if !session.isReachable {
-        self.disconnected { [weak self] in self?.refresh(canRetry: false) }
+        // A tap may already be waiting for the phone.
+        self.disconnected(retrying: self.waiting ?? { self.refresh(canRetry: false) })
       } else {
         self.reconnect()
       }
