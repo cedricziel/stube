@@ -74,7 +74,18 @@ pub struct ExportModule {
     pub version: &'static str,
     /// Whether the instance configuration enables it.
     pub instance_enabled: bool,
+    /// Whether it keeps its data in Records.
+    pub records: bool,
 }
+
+/// What the core writes for a module that keeps records and has no exporter of its own.
+const RECORDS: &[ExportFormat] = &[
+    ExportFormat::new("json", "RFC 8259", "json"),
+    ExportFormat::new("json-lines", "RFC 8259, one value on each line", "jsonl"),
+];
+/// The same in every household, so that it does not tell whether anyone has such records.
+const NOTE: &str = "What members keep in this app is not part of a household export. Each \
+member can export their own under their account.\n";
 
 /// The rows and services the export routes and jobs use, filled once the core started.
 #[derive(Clone)]
@@ -335,11 +346,13 @@ impl Api {
             if !module.instance_enabled {
                 continue;
             }
-            let Some(exporter) = self.exporter(module.id) else {
-                continue;
-            };
-            let ctx = self.context(module.id)?;
-            exporter.export(&ctx, &scope_tx, target, &mut sink).await?;
+            if let Some(exporter) = self.exporter(module.id) {
+                let ctx = self.context(module.id)?;
+                exporter.export(&ctx, &scope_tx, target, &mut sink).await?;
+            } else if module.records {
+                self.records(module.id, &scope_tx, target, &mut sink)
+                    .await?;
+            }
         }
         // The core is no module of the list above, and keeps household data too.
         if let Some(exporter) = self.exporter(stube_sdk::CORE_ID) {
@@ -347,6 +360,21 @@ impl Api {
             exporter.export(&ctx, &scope_tx, target, &mut sink).await?;
         }
         sink.finish()
+    }
+
+    async fn records(
+        &self,
+        module: &'static str,
+        scope: &TxScope,
+        target: ExportTarget,
+        sink: &mut ZipSink,
+    ) -> Result<(), Problem> {
+        if let ExportTarget::Account(account) = target {
+            let db = self.0.db.clone();
+            return stube_db::records::export_owned(db, module, scope, account, sink).await;
+        }
+        let path = format!("{module}/private.txt");
+        sink.file(&path).await?.write_all(NOTE.as_bytes())
     }
 
     fn context(&self, module: &str) -> Result<ModuleCtx, Problem> {
@@ -370,9 +398,12 @@ impl Api {
             .modules
             .iter()
             .map(|module| {
-                let formats: &[ExportFormat] =
-                    self.exporter(module.id).map_or(&[], Exporter::formats);
-                let exported = module.instance_enabled && self.exporter(module.id).is_some();
+                let formats = match self.exporter(module.id) {
+                    Some(exporter) => exporter.formats(),
+                    None if module.records => RECORDS,
+                    None => &[],
+                };
+                let exported = module.instance_enabled && !formats.is_empty();
                 let mut entry = json!({
                     "id": module.id,
                     "version": module.version,

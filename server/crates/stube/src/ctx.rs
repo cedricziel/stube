@@ -223,6 +223,7 @@ pub(crate) fn shared_services(
             id: module.id,
             version: module.version,
             instance_enabled: module.instance_enabled,
+            records: module.records,
         })
         .collect();
     let export_contexts = crate::exports::Contexts::default();

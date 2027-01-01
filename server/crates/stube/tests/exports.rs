@@ -354,16 +354,25 @@ async fn fixture() -> Fixture {
             id: "files",
             version: "1.0.0",
             instance_enabled: true,
+            records: false,
         },
         stube::exports::ExportModule {
             id: "music",
             version: "0.2.0",
             instance_enabled: true,
+            records: false,
         },
         stube::exports::ExportModule {
             id: "calendar",
             version: "1.1.0",
             instance_enabled: false,
+            records: false,
+        },
+        stube::exports::ExportModule {
+            id: "shelf",
+            version: "0.1.0",
+            instance_enabled: true,
+            records: true,
         },
     ];
     let contexts = stube::exports::Contexts::default();
@@ -722,6 +731,126 @@ async fn module_without_exporter_is_listed_not_exported() {
     assert_eq!(music["exported"], false);
     assert_eq!(music["reason"], "no-exporter");
     assert!(!files.keys().any(|path| path.starts_with("music/")));
+}
+
+/// A collection of `shelf` that `owner` has, with a field, `rows` rows and maybe a reader.
+async fn collection(fx: &Fixture, owner: AccountId, rows: i32, reader: Option<AccountId>) -> Uuid {
+    let id = Uuid::now_v7();
+    let mut tx = ModuleTxSource::core(fx.db.clone())
+        .begin(&TxScope::for_job(fx.household, "test"))
+        .await
+        .unwrap();
+    for statement in [
+        "INSERT INTO core.record_collections (household_id, module, id, owner_id, title, revision)
+         VALUES ($1, 'shelf', $2, $3, 'Garage', 1)",
+        "INSERT INTO core.record_fields (household_id, module, collection_id, id, name, kind, ordinal)
+         SELECT $1, 'shelf', $2, gen_random_uuid(), 'Name', 'text', 0 WHERE $3::uuid IS NOT NULL",
+    ] {
+        sqlx::query(statement)
+            .bind(fx.household)
+            .bind(id)
+            .bind(owner)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO core.record_rows (household_id, module, collection_id, id, revision, cells)
+         SELECT $1, 'shelf', $2, gen_random_uuid(), 1, '{}' FROM generate_series(1, $3)",
+    )
+    .bind(fx.household)
+    .bind(id)
+    .bind(rows)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    if let Some(reader) = reader {
+        sqlx::query(
+            "INSERT INTO core.authz_tuples
+               (id, household_id, object_type, object_id, relation, subject_type, subject_id)
+             VALUES (gen_random_uuid(), $1, 'shelf/collection', $2, 'reader', 'core/account', $3)",
+        )
+        .bind(fx.household)
+        .bind(id)
+        .bind(reader)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    id
+}
+
+async fn exported(fx: &Fixture, who: &str, scope: &str) -> HashMap<String, Vec<u8>> {
+    let answer = create(fx, who, scope).await;
+    let id: Uuid = answer.json()["id"].as_str().unwrap().parse().unwrap();
+    run(fx, id).await;
+    archived(fx, id).await
+}
+
+#[tokio::test]
+async fn account_export_has_the_records_it_owns() {
+    let fx = fixture().await;
+    let full = collection(&fx, fx.bob, 17, None).await;
+    let even = collection(&fx, fx.bob, 8, None).await;
+    let empty = collection(&fx, fx.bob, 0, None).await;
+    let shared = collection(&fx, fx.alice, 1, Some(fx.bob)).await;
+
+    let files = exported(&fx, "bob", "account").await;
+
+    for (id, rows) in [(full, 17), (even, 8), (empty, 0)] {
+        let schema: Value =
+            serde_json::from_slice(&files[&format!("shelf/{id}/schema.json")]).unwrap();
+        assert_eq!(schema["title"], "Garage");
+        assert_eq!(schema["fields"][0]["name"], "Name");
+        let lines = String::from_utf8(files[&format!("shelf/{id}/rows.jsonl")].clone()).unwrap();
+        let lines: Vec<Value> = lines
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), rows);
+    }
+    assert!(!files.keys().any(|path| path.contains(&shared.to_string())));
+    let manifest = manifest(&files);
+    let modules = manifest["modules"].as_array().unwrap();
+    let shelf = modules.iter().find(|m| m["id"] == "shelf").unwrap();
+    assert_eq!(shelf["exported"], true);
+    assert_eq!(shelf["formats"][1]["ext"], "jsonl");
+}
+
+#[tokio::test]
+async fn household_export_has_no_records_of_members() {
+    let fx = fixture().await;
+    collection(&fx, fx.alice, 1, None).await;
+    collection(&fx, fx.bob, 1, Some(fx.alice)).await;
+
+    let files = exported(&fx, "alice", "household").await;
+
+    let shelf: Vec<_> = files
+        .keys()
+        .filter(|path| path.starts_with("shelf/"))
+        .collect();
+    assert_eq!(shelf, ["shelf/private.txt"]);
+}
+
+#[tokio::test]
+async fn records_of_someone_who_left_stay_out() {
+    let fx = fixture().await;
+    collection(&fx, fx.bob, 1, None).await;
+    let answer = create(&fx, "bob", "account").await;
+    let id: Uuid = answer.json()["id"].as_str().unwrap().parse().unwrap();
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE account_id = $1")
+        .bind(fx.bob)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    run(&fx, id).await;
+
+    let files = archived(&fx, id).await;
+    assert!(!files.keys().any(|path| path.starts_with("shelf/")));
 }
 
 #[tokio::test]

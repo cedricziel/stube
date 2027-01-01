@@ -5,6 +5,7 @@ mod query;
 mod rows;
 mod schema;
 use crate::{Db, DbError, ModuleTxSource};
+pub use export::export_owned;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
@@ -170,7 +171,7 @@ impl RecordStore {
     }
 
     async fn visible(
-        &self,
+        module: &str,
         tx: &mut HouseholdTx,
         actor: AccountId,
         id: Option<Uuid>,
@@ -196,7 +197,7 @@ impl RecordStore {
                AND (c.owner_id = $2 OR t.subject_id IS NOT NULL)
              ORDER BY c.id",
         )
-        .bind(self.module)
+        .bind(module)
         .bind(actor)
         .bind(id)
         .fetch_all(tx.conn())
@@ -242,7 +243,7 @@ impl RecordStore {
         if write {
             self.lock_collection(tx, id).await?;
         }
-        self.visible(tx, actor, Some(id))
+        Self::visible(self.module, tx, actor, Some(id))
             .await?
             .pop()
             .ok_or_else(|| Problem::core(CoreProblem::NotFound))
@@ -517,7 +518,7 @@ impl Records for RecordStore {
     fn list<'a>(&'a self, actor: &'a Principal) -> BoxFuture<'a, Result<Vec<Collection>, Problem>> {
         Box::pin(async move {
             let (mut tx, account) = self.begin(actor).await?;
-            let tables = self.visible(&mut tx, account, None).await?;
+            let tables = Self::visible(self.module, &mut tx, account, None).await?;
             tx.commit().await?;
             Ok(tables)
         })
