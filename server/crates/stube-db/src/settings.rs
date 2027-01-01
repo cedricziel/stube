@@ -33,6 +33,31 @@ impl SettingsStore {
         self.modules.contains_key(module)
     }
 
+    /// The keys of `patch` that no setting of `module` has: of the account's with `account`,
+    /// otherwise of the household's.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for a module without a schema.
+    pub fn undeclared<'a>(
+        &self,
+        module: &str,
+        account: bool,
+        patch: &'a Value,
+    ) -> Result<Vec<&'a str>, Problem> {
+        let compiled = self.module(module)?;
+        let section = if account {
+            compiled.account()
+        } else {
+            compiled.household()
+        };
+        let keys = patch.as_object().into_iter().flatten().map(|(key, _)| key);
+        Ok(keys
+            .map(String::as_str)
+            .filter(|key| !section.declares(key))
+            .collect())
+    }
+
     /// The effective settings of `module`: every missing key from the schema defaults,
     /// and a stored value that no longer validates replaced by its default.
     ///

@@ -7429,6 +7429,11 @@ export interface components {
             kind: string;
             /** @description In an album, true when somebody else added it since the caller's last look; else absent. */
             new?: boolean | null;
+            /**
+             * @description True when no capture date is known: `taken_local` is then a time of the file in UTC, and
+             *     only its day is shown. Else absent.
+             */
+            no_capture_date?: boolean | null;
             taken_local: string;
             thumb_v: string;
             thumbhash?: string | null;

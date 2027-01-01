@@ -8,7 +8,7 @@ use super::*;
 use crate::test_support::{through_album, wait_for_lock_waiter};
 
 impl World {
-    async fn delete_person(&self, principal: &Principal, person: Uuid) -> u16 {
+    pub(super) async fn delete_person(&self, principal: &Principal, person: Uuid) -> u16 {
         let request = Request::delete(format!("/persons/{person}"));
         let request = request.body(Body::empty()).unwrap();
         let routes = vec![people_delete::route(&self.reading.store)];

@@ -82,6 +82,12 @@ module SignedEntitlements
     unless extension.is_a?(Hash) && extension["NSExtensionPointIdentifier"] == "com.apple.fileprovider-nonui"
       problems << "Expected a File Provider extension"
     end
+    # The App Store refuses an extension that names no app group (error 90360).
+    group = extension.is_a?(Hash) ? extension["NSExtensionFileProviderDocumentGroup"].to_s : ""
+    unless group.start_with?("group.") && signed.is_a?(Hash) &&
+           signed["com.apple.security.application-groups"] == [group]
+      problems << "#{bundle_id} must have the app group its Info.plist names and no other"
+    end
 
     shared = phone["StubeKeychainGroup"].to_s
     problems << "Hub must name the Keychain group of the Files sign-in" unless shared.start_with?("#{team_id}.")

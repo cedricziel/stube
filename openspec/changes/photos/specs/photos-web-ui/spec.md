@@ -49,6 +49,12 @@ The timeline SHALL lay out every month from the bucket list, sized by counts, lo
 - **WHEN** a folder is unshared from the member while the timeline is open
 - **THEN** the affected months reload and the assets disappear
 
+#### Scenario: A photo without a capture date
+
+- **WHEN** the time of a photo in the timeline, in an album or opened by its link is only its file's own time
+- **THEN** its tile and the viewer's title name the day it is listed under, the same in every time zone, and no time; the details panel names the same day and says that the capture date is missing
+- **AND** a photo dated from its file name keeps its time, and an item that does not say that the capture date is missing is named as before
+
 #### Scenario: Thumbnail cannot be shown
 
 - **WHEN** a tile's thumbnail fails to load, with or without a ThumbHash
@@ -486,7 +492,7 @@ The viewer SHALL offer a "Play Live Photo" toggle for a photo whose timeline ite
 
 ### Requirement: Viewer info panel
 
-The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel with only the read-only fields `GET /api/photos/v1/assets/{id}` returned for the shown asset, never those of a previous asset, and that says when details are unavailable. The toggle and the panel SHALL work by keyboard, and on compact screens the panel SHALL stack below the preview. A date that no camera recorded SHALL say whether it is from the file name or from the file's own time.
+The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel with only the read-only fields `GET /api/photos/v1/assets/{id}` returned for the shown asset, never those of a previous asset, and that says when details are unavailable. The toggle and the panel SHALL work by keyboard, and on compact screens the panel SHALL stack below the preview. A date that no camera recorded SHALL say whether it is from the file name or is only the day of the file.
 
 #### Scenario: A date from the file name
 

@@ -2,7 +2,7 @@ import type { ApiAccess } from "@stube/sdk";
 import { clientOf, type Schemas } from "./client.ts";
 import { en } from "./texts/en.ts";
 import { said, type PhotosTexts } from "./texts/index.ts";
-import { localId, takenText } from "./timeline.ts";
+import { dayText, localId, takenText } from "./timeline.ts";
 
 /** What the info panel shows of `GET /api/photos/v1/assets/{id}`; absent means not returned. */
 export type AssetDetails = Schemas["PhotosAsset"];
@@ -24,15 +24,15 @@ export async function fetchAsset(
 const join = (separator: string, ...parts: readonly (string | null | undefined)[]): string =>
   parts.filter((part): part is string => !!part).join(separator);
 
-/** The instant of the file when it stands in for an unknown capture date. */
-export const fileDate = (details: AssetDetails): string | undefined =>
-  details.sources.taken === "file-time" ? details.taken_at : undefined;
+/** Whether no capture date is known, so that only the day of the file can be shown. */
+export const noCaptureDate = (details: AssetDetails): boolean => details.sources.taken === "file-time";
 
-/** The capture time in the viewer's locale, with the capture offset or that it is unknown, and where a guess comes from. */
+/**
+ * The capture time in the viewer's locale, with the capture offset or that it is unknown, and where a
+ * guess comes from. Without a capture date it is the day the photo is listed under.
+ */
 export function takenLabel(details: AssetDetails, locale?: string, texts: PhotosTexts = en): string {
-  const file = fileDate(details);
-  if (file !== undefined)
-    return `${takenText(file, "medium", locale)} ${texts.details.fileTime}`;
+  if (noCaptureDate(details)) return `${dayText(details.taken_local, locale)} ${texts.details.fileDay}`;
   const date = takenText(details.taken_local, "medium", locale);
   const minutes = details.tz_offset_min;
   if (minutes == null)

@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::people::{self, DELETED};
 use super::people_api::{TOO_LARGE, id_parameter};
 use super::people_merge::begin_with_faces;
+use super::people_search;
 use crate::http::problem_response;
 use crate::intelligence::PhotosStore;
 
@@ -52,6 +53,7 @@ pub(super) async fn remove(
             .map_err(|error| Problem::internal(&error))?;
     }
     people::publish(ctx, &mut tx, DELETED, person, &serde_json::json!({})).await?;
+    people_search::follow(ctx, &mut tx, &who).await?;
     if let Some(completion) = completion {
         completion.complete(tx.conn(), answer).await?;
     }

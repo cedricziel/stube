@@ -8,7 +8,7 @@ A family finds a file by a slightly wrong name or by a word inside a compound, w
 
 ### Requirement: Near titles are added when little is found
 
-For a query of at least four letters the core SHALL add titles after the word hits, counting only hits the caller may view: a title containing the query inside a longer word (`vertrag` in `Mietvertrag`) below five word hits, else, with no word hit, a title with a misspelled word: each query word is a title word or a slip of one (same first letter; one wrong, missing or swapped letter, two from eight; none in short words or numbers). A quoted phrase, `OR` or query syntax gets none.
+For a query of at least four letters the core SHALL add titles after the word hits, counting only hits the caller would be shown: a title containing the query inside a longer word (`vertrag` in `Mietvertrag`) below five word hits, else, with no word hit, a title with a misspelled word: each query word is a title word or a slip of one (same first letter; one wrong, missing or swapped letter, two from eight; none in short words or numbers). A quoted phrase, `OR` or query syntax gets none.
 
 #### Scenario: A word inside a compound, and a slipped key
 

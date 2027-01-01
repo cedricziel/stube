@@ -206,7 +206,7 @@ Stube can also find the people in your photos. This is off until somebody who ma
 
 1. On the web, open **System → Search**, switch on **Recognise people in photos** and confirm. Or, in the Photos app or in Hub, open **Albums → My albums → People**, choose **Switch on** and confirm.
 2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
-3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums.
+3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums. Who has a name is also found by it in the search of the web desktop.
 
 Stube is sometimes wrong. You can correct that on the page of the person, on the web and in the apps:
 
@@ -216,9 +216,13 @@ Stube is sometimes wrong. You can correct that on the page of the person, on the
 
 Every change is for the whole household.
 
+In Hub you also reach somebody with a name through the search: type the name and tap the person to see their photos.
+
 Stube stores the place of each face in the photo, a list of numbers that describes how it looks, and the names you give. All of this stays in Stube's database. Members see a person only in photos that they may see anyway. Guests and people with a link see nobody.
 
 When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. In the apps, this is **More actions → Stop finding people** in **People**. To delete that too, choose **Delete all face data** under **System → Search** on the web. This removes all faces, people and names of the household and cannot be undone.
+
+An assistant that you connected to Stube can switch it on or off for you too, if you manage the household and gave it access to Photos. Stube asks you first. Connect an assistant again if you connected it before this was possible. An assistant cannot delete the face data.
 
 ## Switch it off for a household
 

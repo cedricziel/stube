@@ -10,13 +10,14 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::Method;
 use axum::routing::{get, patch};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stube_db::settings::SettingsStore;
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::BoxFuture;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::mcp::{ToolCallCtx, ToolReplay};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::path::{Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
@@ -25,8 +26,9 @@ use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::scope::Actor;
 use stube_sdk::{
-    CORE_ID, Contributions, CoreProblem, EffectiveSettings, FieldError, HouseholdId, ModuleCtx,
-    ModuleError, Principal, PrincipalKind, Problem, RouteMeta, RouteSpec, TxScope, TxSource,
+    CORE_ID, Contributions, CoreProblem, EffectiveSettings, FieldError, HouseholdId, HouseholdTx,
+    ModuleCtx, ModuleError, Principal, PrincipalKind, Problem, RouteMeta, RouteSpec, TxScope,
+    TxSource,
 };
 
 /// The path of the settings document of one module.
@@ -117,7 +119,7 @@ pub fn contribute(
 }
 
 /// The settings document of one module, as `GET /settings/{module}` returns it.
-#[derive(Debug, Clone, Serialize, stube_sdk::openapi::ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, stube_sdk::openapi::ToSchema)]
 pub struct SettingsDocument {
     /// The household settings, defaults filled in.
     #[schema(value_type = Object)]
@@ -178,6 +180,27 @@ pub async fn patch_household(
     module: &str,
     patch: &Value,
 ) -> Result<SettingsDocument, Problem> {
+    let write = Write { module, patch };
+    household_write(ctx, handle, principal, write, None).await
+}
+
+/// The module and the merge patch of one change.
+#[derive(Clone, Copy)]
+struct Write<'a> {
+    module: &'a str,
+    patch: &'a Value,
+}
+
+/// Changes the household settings. A `call` of an assistant needs more than a request of the
+/// person ([`admit`]). Its result is saved in the same transaction, and a repeated call gets
+/// it back if the caller may still change them.
+async fn household_write(
+    ctx: &ModuleCtx,
+    handle: &ApiHandle,
+    principal: &Principal,
+    Write { module, patch }: Write<'_>,
+    call: Option<&dyn ToolCallCtx>,
+) -> Result<SettingsDocument, Problem> {
     let api = handle.get()?;
     refuse_link(principal)?;
     let scope = TxScope::from_principal(principal)?;
@@ -196,12 +219,17 @@ pub async fn patch_household(
     if !allowed {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
+    if let Some(call) = call {
+        let undeclared = api.store.undeclared(module, false, patch)?;
+        if let Some(document) = admit(&mut tx, call, module, &undeclared).await? {
+            return Ok(document);
+        }
+    }
     let effective = api
         .store
         .patch_household(&mut tx, module, patch, principal.account_id())
         .await?;
-    tx.commit().await?;
-    Ok(effective.into())
+    finish(tx, effective.into(), call.and_then(ToolCallCtx::replay)).await
 }
 
 /// `PATCH /settings/{module}/account`: merge-patches the caller's own account settings.
@@ -219,6 +247,18 @@ pub async fn patch_account(
     module: &str,
     patch: &Value,
 ) -> Result<SettingsDocument, Problem> {
+    let write = Write { module, patch };
+    account_write(ctx, handle, principal, write, None).await
+}
+
+/// Changes the caller's own settings; `call` as in [`household_write`].
+async fn account_write(
+    ctx: &ModuleCtx,
+    handle: &ApiHandle,
+    principal: &Principal,
+    Write { module, patch }: Write<'_>,
+    call: Option<&dyn ToolCallCtx>,
+) -> Result<SettingsDocument, Problem> {
     let api = handle.get()?;
     refuse_link(principal)?;
     let scope = TxScope::from_principal(principal)?;
@@ -228,12 +268,190 @@ pub async fn patch_account(
     ensure_module(ctx, api, scope.household(), module).await?;
     let mut tx = ctx.begin(&scope).await?;
     tx.guard_module_writes(module);
+    if let Some(call) = call {
+        let undeclared = api.store.undeclared(module, true, patch)?;
+        if let Some(document) = admit(&mut tx, call, module, &undeclared).await? {
+            return Ok(document);
+        }
+    }
     let effective = api
         .store
         .patch_account(&mut tx, module, account, patch, Some(account))
         .await?;
+    finish(tx, effective.into(), call.and_then(ToolCallCtx::replay)).await
+}
+
+/// Commits a change together with the answer that a repeated call gets.
+async fn finish(
+    mut tx: HouseholdTx,
+    document: SettingsDocument,
+    replay: Option<&ToolReplay>,
+) -> Result<SettingsDocument, Problem> {
+    if let Some(replay) = replay {
+        let value = serde_json::to_value(&document).map_err(|error| Problem::internal(&error))?;
+        replay.complete(&mut tx, &value).await?;
+    }
     tx.commit().await?;
-    Ok(effective.into())
+    Ok(document)
+}
+
+/// Lets an assistant's `call` change settings of `module`, or answers with what an earlier call
+/// with the same key got. `undeclared` are the keys that are no settings: the question would
+/// show them as if they were.
+async fn admit(
+    tx: &mut HouseholdTx,
+    call: &dyn ToolCallCtx,
+    module: &str,
+    undeclared: &[&str],
+) -> Result<Option<SettingsDocument>, Problem> {
+    ensure_approved(tx, call.principal(), module, "write").await?;
+    if !undeclared.is_empty() {
+        let unknown = |key: &&str| {
+            let key = key.replace('~', "~0").replace('/', "~1");
+            FieldError::new(format!("/{key}"), "this app has no such setting")
+        };
+        return Err(Problem::validation(undeclared.iter().map(unknown)));
+    }
+    match call.replay() {
+        Some(ToolReplay::Stored(value)) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|error| Problem::internal(&error)),
+        _ => Ok(None),
+    }
+}
+
+/// What `core_get_settings` takes.
+#[derive(Debug, Deserialize)]
+struct ReadArguments {
+    module: String,
+}
+
+/// What `core_update_settings` takes.
+#[derive(Debug, Deserialize)]
+struct UpdateArguments {
+    module: String,
+    applies_to: AppliesTo,
+    changes: serde_json::Map<String, Value>,
+}
+
+/// Whose settings a change is for.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AppliesTo {
+    Household,
+    Account,
+}
+
+fn arguments<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, Problem> {
+    T::deserialize(args)
+        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
+}
+
+/// Refuses an assistant without `level` of the module: access to the core alone is no consent
+/// to read or change how another app works. The stored approval counts besides the token, which
+/// can be older than it.
+async fn ensure_approved(
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    module: &str,
+    level: &str,
+) -> Result<(), Problem> {
+    let needed = format!("{module}:{level}");
+    if stube_mcp::catalog::satisfies(principal.scopes(), &needed)
+        && stube_mcp::approvals::covers(tx, principal, &needed).await?
+    {
+        return Ok(());
+    }
+    Err(Problem::core(CoreProblem::Forbidden))
+}
+
+/// `core_get_settings`: what [`read`] answers.
+pub(crate) async fn read_tool(
+    ctx: &ModuleCtx,
+    handle: &ApiHandle,
+    principal: &Principal,
+    args: &Value,
+) -> Result<SettingsDocument, Problem> {
+    let ReadArguments { module } = arguments(args)?;
+    let mut tx = ctx.begin(&TxScope::from_principal(principal)?).await?;
+    ensure_approved(&mut tx, principal, &module, "read").await?;
+    tx.commit().await?;
+    read(ctx, handle, principal, &module).await
+}
+
+/// `core_update_settings`: what [`patch_household`] or [`patch_account`] does.
+pub(crate) async fn update_tool(
+    ctx: &ModuleCtx,
+    handle: &ApiHandle,
+    call: &dyn ToolCallCtx,
+    args: &Value,
+) -> Result<SettingsDocument, Problem> {
+    let asked = change_in_words(args).unwrap_or_default();
+    let UpdateArguments {
+        module,
+        applies_to,
+        changes,
+    } = arguments(args)?;
+    // The host cuts a longer question, and the person would agree to what they did not see.
+    if asked.chars().count() > stube_mcp::confirm::MAX_TARGET {
+        let detail = "too much for one question; change fewer settings at once";
+        return Err(Problem::validation([FieldError::new("/changes", detail)]));
+    }
+    let patch = Value::Object(changes);
+    let write = Write {
+        module: &module,
+        patch: &patch,
+    };
+    let principal = call.principal();
+    match applies_to {
+        AppliesTo::Household => household_write(ctx, handle, principal, write, Some(call)).await,
+        AppliesTo::Account => account_write(ctx, handle, principal, write, Some(call)).await,
+    }
+    .map_err(below_changes)
+}
+
+/// The problem with its pointers into the input of the tool, where the settings are below
+/// `changes`.
+fn below_changes(problem: Problem) -> Problem {
+    let Some(errors) = problem.extensions().get("errors").and_then(Value::as_array) else {
+        return problem;
+    };
+    let text = |error: &Value, key: &str| error[key].as_str().unwrap_or_default().to_owned();
+    let errors: Vec<FieldError> = errors
+        .iter()
+        .map(|error| {
+            let pointer = format!("/changes{}", text(error, "pointer"));
+            FieldError::new(pointer, text(error, "detail"))
+        })
+        .collect();
+    Problem::validation(errors)
+}
+
+/// What a call of `core_update_settings` changes, for the question before it runs: who it is
+/// for, how many settings, and each with its new value. [`update_tool`] refuses a text that the
+/// host would shorten.
+pub(crate) fn change_in_words(args: &Value) -> Option<String> {
+    let UpdateArguments {
+        module,
+        applies_to,
+        changes,
+    } = arguments(args).ok()?;
+    let who = match applies_to {
+        AppliesTo::Household => "for everyone in the household",
+        AppliesTo::Account => "only for you",
+    };
+    let count = match changes.len() {
+        1 => "1 setting".to_owned(),
+        many => format!("{many} settings"),
+    };
+    let list: Vec<String> = changes
+        .iter()
+        .map(|(key, value)| match value {
+            Value::Null => format!("{key} back to its default"),
+            value => format!("{key} = {value}"),
+        })
+        .collect();
+    Some(format!("{count} of {module}, {who}: {}", list.join(", ")))
 }
 
 /// The module has a schema and is on for the household; `core` is always on.

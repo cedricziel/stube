@@ -259,7 +259,7 @@ The photos module SHALL register a query embedder for the active model's space (
 
 ### Requirement: People are found through the person search source
 
-Asset search documents SHALL carry no person names and no person IDs: photo-intelligence adds only the embedding to them. Named, not hidden persons SHALL be indexed as `photos/person` documents (title = name) whose hits pass person `view` and the visible-face rule. Renames, merges, splits, hiding and deletion SHALL resubmit the affected person documents in the same transaction.
+Asset search documents SHALL carry no person names and no person IDs: photo-intelligence adds only the embedding to them. Named, not hidden persons SHALL be indexed as `photos/person` documents (title = name) whose hits pass person `view` and the visible-face rule, and show only while face recognition is on. Renames, merges, splits, hiding and deletion SHALL resubmit the affected person documents in the same transaction.
 
 #### Scenario: Member finds a person by name
 
@@ -280,6 +280,16 @@ Asset search documents SHALL carry no person names and no person IDs: photo-inte
 
 - **WHEN** a person is hidden
 - **THEN** their person document is removed from the index
+
+#### Scenario: Name of somebody the member does not see
+
+- **WHEN** Bob, a member who may see no photo of "Oma", searches `Oma`
+- **THEN** the results contain no person hit, and the other hits are the same as if nobody had that name
+
+#### Scenario: Face recognition off
+
+- **WHEN** face recognition is off and Alice searches `Oma`
+- **THEN** the results contain no person hit
 
 #### Scenario: Face data deleted
 

@@ -9,11 +9,44 @@ use std::time::{Duration, Instant};
 use stube_db::ModuleTxSource;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::ErrorCode;
-use stube_sdk::scope::{TxScope, TxSource as _};
-use stube_sdk::{AccountId, BoxFuture, ClientId, HouseholdId, Problem};
+use stube_sdk::scope::{HouseholdTx, TxScope, TxSource as _};
+use stube_sdk::{AccountId, BoxFuture, ClientId, HouseholdId, Principal, Problem};
 
 /// How long a looked-up approval is trusted.
 pub const CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// Whether the stored approval of `principal`'s client covers `scope`, where `write` includes
+/// `read`. The row stays as it is until `tx` ends, so a change in `tx` never outlives it.
+///
+/// # Errors
+///
+/// `internal` when the database fails.
+pub async fn covers(
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    scope: &str,
+) -> Result<bool, Problem> {
+    let (Some(account), Some(client)) = (principal.account_id(), principal.client_id()) else {
+        return Ok(false);
+    };
+    let household = tx.household();
+    let granted: Option<Vec<String>> = sqlx::query_scalar(
+        "SELECT scopes FROM core.mcp_approvals \
+          WHERE household_id = $1 AND account_id = $2 AND client_id = $3 \
+            AND revoked_at IS NULL FOR SHARE",
+    )
+    .bind(household)
+    .bind(account)
+    .bind(client.as_str())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let has = |wanted: &str| granted.iter().flatten().any(|scope| scope == wanted);
+    let write = scope
+        .strip_suffix(":read")
+        .map(|owner| format!("{owner}:write"));
+    Ok(has(scope) || write.is_some_and(|write| has(&write)))
+}
 
 /// One active approval.
 #[derive(Debug, Clone, PartialEq, Eq)]

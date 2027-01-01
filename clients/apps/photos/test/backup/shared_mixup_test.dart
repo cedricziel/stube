@@ -52,10 +52,11 @@ LibraryAsset _asset(
   String id,
   DateTime taken, {
   LibraryKind kind = LibraryKind.photo,
+  String? name,
 }) => LibraryAsset(
   localId: id,
   kind: kind,
-  originalName: kind == LibraryKind.video ? '$id.mp4' : '$id.HEIC',
+  originalName: name ?? (kind == LibraryKind.video ? '$id.mp4' : '$id.HEIC'),
   modifiedAt: _shared,
   takenAt: taken,
 );
@@ -109,11 +110,14 @@ void main() {
   late Directory folder;
   late _Library library;
   late Map<String, String> sent;
+  // The name Files gave, where its own was taken.
+  late Map<String, String> sentNames;
   late List<Set<String>> readAgain;
 
   setUp(() async {
     library = _Library();
     sent = {};
+    sentNames = {};
     readAgain = [];
     folder = Directory.systemTemp.createTempSync('shared_mixup');
     ledger = await BackupLedger.open(NativeDatabase.memory(), _scope);
@@ -149,7 +153,7 @@ void main() {
         await ledger.markDone(
           key,
           fileId: 'file-${key.localId}',
-          fileName: sent[key.localId]!,
+          fileName: sentNames[key.localId] ?? sent[key.localId]!,
         );
       },
       onReadAgain: (ids) async => readAgain.add(ids),
@@ -312,6 +316,66 @@ void main() {
       'when_the_content_names_no_time',
       () => expectBothSent(latin1.encode('a picture somebody sent'), _may),
     );
+  });
+
+  // Turning Shared Albums off and on again gives every item a new id on the phone.
+  group('a shared item that comes back under another id', () {
+    Future<void> comeBack({
+      required String as,
+      required String name,
+      DateTime? taken,
+      List<int>? bytes,
+    }) async {
+      library
+        ..trip = [_asset('nov', _november)]
+        ..bytes[('nov', 'photo')] = _photo(_november);
+      await run();
+      library
+        ..trip = [_asset(as, taken ?? _november, name: name)]
+        ..bytes[(as, 'photo')] = bytes ?? _photo(_november);
+    }
+
+    test('keeps_its_file_and_is_not_sent_again', () async {
+      await comeBack(as: 'new', name: 'nov.HEIC');
+
+      final counts = await run();
+
+      expect(sent, isEmpty);
+      expect(counts.adopted, 1);
+      final row = (await ledger.asset(key('new')))!;
+      expect(row.status, 'done');
+      expect(row.fileId, 'file-nov');
+    });
+
+    test('keeps_a_file_that_had_to_take_another_name', () async {
+      sentNames['nov'] = 'nov (1).HEIC';
+      await comeBack(as: 'new', name: 'nov.HEIC');
+
+      await run();
+
+      expect(sent, isEmpty);
+      expect((await ledger.asset(key('new')))!.fileName, 'nov (1).HEIC');
+    });
+
+    test('is_sent_when_its_content_is_another', () async {
+      await comeBack(
+        as: 'new',
+        name: 'nov.HEIC',
+        bytes: _photo(_november, 'changed'),
+      );
+
+      await run();
+
+      expect(sent.keys, ['new']);
+    });
+
+    test('is_sent_when_the_name_is_another', () async {
+      await comeBack(as: 'new', name: 'other.HEIC');
+
+      await run();
+
+      expect(sent.keys, ['new']);
+    });
   });
 
   group('what an earlier build mixed up', () {

@@ -504,6 +504,8 @@ class GermanHubTexts extends HubTexts {
   @override
   String get album => 'Album';
   @override
+  String get person => 'Person';
+  @override
   String get track => 'Titel';
   @override
   String get artist => 'Interpret';

@@ -6,6 +6,7 @@ mod listing;
 mod merging;
 mod naming;
 mod purging;
+mod searching;
 mod seeing;
 mod taking_off;
 
@@ -58,15 +59,20 @@ impl World {
     }
 
     async fn with(settings: serde_json::Value, has_worker: bool) -> Self {
-        Self::build(settings, has_worker, 512).await
+        Self::build(settings, has_worker, 512, 200_000).await
     }
 
     /// A worker whose vectors have `dimension` components.
     async fn of_dimension(dimension: usize) -> Self {
-        Self::build(json!({}), true, dimension).await
+        Self::build(json!({}), true, dimension, 200_000).await
     }
 
-    async fn build(settings: serde_json::Value, has_worker: bool, dimension: usize) -> Self {
+    async fn build(
+        settings: serde_json::Value,
+        has_worker: bool,
+        dimension: usize,
+        largest_library: u32,
+    ) -> Self {
         let test_db = migrated().await;
         let home = household(test_db.db(), "Photos").await;
         let key = PhotosConfig::default().clip_key().unwrap().unwrap();
@@ -77,6 +83,7 @@ impl World {
         let faces = catalog.get(&key).unwrap().clone();
         let worker = FakeWorker::start_with(vec![model, faces]).await.unwrap();
         let mut config = crate::test_support::pairing_off();
+        config["max_library_set"] = json!(largest_library);
         if has_worker {
             config["ml_url"] = json!(worker.url());
             config["ml_token"] = json!(TOKEN);

@@ -209,7 +209,7 @@ export const de: PhotosTexts = {
     size: "Größe",
     file: "Datei",
     path: "Pfad",
-    fileTime: "(kein Aufnahmedatum; zu diesem Zeitpunkt wurde die Datei hinzugefügt oder zuletzt geändert)",
+    fileDay: "(kein Aufnahmedatum; an diesem Tag wurde die Datei hinzugefügt oder zuletzt geändert)",
     fileName: "(aus dem Dateinamen; Zeitzone unbekannt)",
     unknownZone: "(Zeitzone unbekannt)",
   },

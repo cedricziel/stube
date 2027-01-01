@@ -34,7 +34,7 @@ APPS = {
     workspace: File.join(CLIENTS_DIR, "apps/general/ios/Runner.xcworkspace"),
   },
 }.freeze
-# Hub leaves its Files extension out until the App Store accepts it.
+# Says whether Hub contains its Files extension.
 FILES_SWITCH = File.join(CLIENTS_DIR, "apps/general/ios/FilesExtension/Switch.xcconfig")
 RELEASE_VERSION_PATTERN = /\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\z/
 

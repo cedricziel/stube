@@ -14,6 +14,7 @@ import 'photos_library_read_signal.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_library_visibility.dart';
+import 'photos_linked_person.dart';
 import 'photos_linked_photo.dart';
 import 'photos_new_albums.dart';
 import 'photos_new_mark.dart';
@@ -165,14 +166,18 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     });
   }
 
-  /// Shows the albums, or the album or photo, a link names; any other path leaves the Library as it is.
+  /// Shows the albums, or the album, photo or person, a link names; any other path leaves the Library as it is.
   void _openRoute(ModuleRoute route) {
     const album = '/album/';
     const asset = '/asset/';
+    const person = '/person/';
     final path = route.path;
     final isAlbum = path.startsWith(album);
     final isAlbums = path == _albumsPath;
-    if (!_armed || !_live || !(isAlbum || isAlbums || path.startsWith(asset))) {
+    final isPerson = path.startsWith(person);
+    if (!_armed ||
+        !_live ||
+        !(isAlbum || isAlbums || isPerson || path.startsWith(asset))) {
       return;
     }
     final open = _route;
@@ -183,6 +188,8 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
           ? _openAlbums()
           : isAlbum
           ? _openAlbums(path.substring(album.length))
+          : isPerson
+          ? _openPerson(path.substring(person.length))
           : _openPhoto(path.substring(asset.length)),
     );
   }
@@ -218,6 +225,29 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
               : () => unawaited(_refused()),
           openSourceFile: _module.openSourceFile,
           sendCopy: _module.sendCopy,
+        ),
+      ),
+    );
+    _route = route;
+    await Navigator.of(context).push(route);
+    if (identical(_route, route)) _route = null;
+  }
+
+  Future<void> _openPerson(String id) async {
+    final session = _session;
+    late final Route<void> route;
+    route = MaterialPageRoute<void>(
+      builder: (_) => PhotosOpenPage(
+        pages: _pages,
+        path: '/person/$id',
+        child: PhotosLinkedPerson(
+          id: id,
+          session: session,
+          httpClient: _module.httpClient,
+          isCurrent: () => _live && identical(_route, route),
+          onAuthenticationFailure: _refused,
+          onSignInAgain: _signInAgain,
+          copies: _albumCopies,
         ),
       ),
     );
