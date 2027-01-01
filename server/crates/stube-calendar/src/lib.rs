@@ -4,6 +4,7 @@ mod birthdays;
 mod calendars;
 mod dav;
 mod deleted;
+mod deletions;
 mod display;
 mod edit;
 mod export;

@@ -1148,12 +1148,25 @@ async fn assistant_names_the_calendar_of_an_event_that_it_changes() {
         ("calendar_delete_event", &args),
         (SAVE, &save),
     ] {
+        let restorable = tool == "calendar_delete_event";
+        let suffix = if restorable {
+            ", restorable for 30 days"
+        } else {
+            ""
+        };
         assert_eq!(
             question(&f, &anna.callers.1, tool, args),
-            format!("23 March 2027, 10:00 (Europe/Berlin), in Private: {SECRET}")
+            format!("23 March 2027, 10:00 (Europe/Berlin), in Private{suffix}: {SECRET}")
         );
         let theirs = question(&f, &ben.callers.1, tool, args);
-        assert_eq!(theirs, "The whole event");
+        assert_eq!(
+            theirs,
+            if restorable {
+                "The whole event, restorable for 30 days"
+            } else {
+                "The whole event"
+            }
+        );
     }
     f.stop().await;
 }

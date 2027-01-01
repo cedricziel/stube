@@ -1,5 +1,8 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { de } from "../src/texts/de.ts";
+import { deFormal } from "../src/texts/de-formal.ts";
+import { en } from "../src/texts/en.ts";
 import { calendar, events, Fake, id, occurrence } from "./fake.ts";
 
 beforeEach(() => {
@@ -125,4 +128,34 @@ test("denied deletion clears the calendar", async () => {
   await confirm();
   await view.findByText("Refused");
   expect(shown()).toBe(false);
+});
+
+test("says that a deleted event can come back for 30 days", async () => {
+  const { view } = await open("All days");
+  expect(view.getByRole("dialog").textContent).toContain(
+    "It can be brought back for 30 days.",
+  );
+  const english = "It can be brought back for 30 days.";
+  const german = "Der Termin lässt sich 30 Tage lang zurückholen.";
+  const languages = [
+    [en.deleteEvent, english],
+    [de.deleteEvent, german],
+    [deFormal.deleteEvent, german],
+  ] as const;
+  for (const [said, sentence] of languages) {
+    for (const repeats of [true, false]) {
+      for (const who of ["you", "people", "household"] as const) {
+        expect(said.all(repeats, who)).toContain(sentence);
+      }
+    }
+    for (const who of ["you", "people", "household"] as const) {
+      expect(said.one(who)).not.toContain(sentence);
+      expect(said.following(who)).not.toContain(sentence);
+    }
+  }
+  cleanup();
+  const { view: day } = await open("Only this day");
+  expect(day.getByRole("dialog").textContent).not.toContain(
+    "It can be brought back for 30 days.",
+  );
 });

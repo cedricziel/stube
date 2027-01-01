@@ -2436,6 +2436,47 @@ class CalendarRepeat {
   };
 }
 
+/// An event after it was restored.
+class CalendarRestoredEvent {
+  const CalendarRestoredEvent({
+    required this.calendar,
+    required this.etag,
+    required this.event,
+    required this.hasReminder,
+    required this.ical,
+    required this.id,
+  });
+
+  factory CalendarRestoredEvent.fromJson(Map<String, dynamic> json) =>
+      CalendarRestoredEvent(
+        calendar: json['calendar'] as String,
+        etag: json['etag'] as String,
+        event: json['event'] == null
+            ? null
+            : CalendarEventFields.fromJson(
+                json['event'] as Map<String, dynamic>,
+              ),
+        hasReminder: json['has_reminder'] as bool,
+        ical: json['ical'] as String,
+        id: json['id'] as String,
+      );
+
+  final String calendar;
+  final String etag;
+  final CalendarEventFields? event;
+  final bool hasReminder;
+  final String ical;
+  final String id;
+  Map<String, dynamic> toJson() => {
+    'calendar': calendar,
+    'etag': etag,
+    'event': event?.toJson(),
+    'has_reminder': hasReminder,
+    'ical': ical,
+    'id': id,
+  };
+}
+
 class CalendarRevision {
   const CalendarRevision({required this.etag});
 
@@ -4196,6 +4237,64 @@ class EditChore {
     'due_on': dueOn,
     'revision': revision,
     'title': title,
+  };
+}
+
+/// An event that can come back from one calendar.
+class EventDeletion {
+  const EventDeletion({
+    required this.id,
+    required this.keptAt,
+    required this.name,
+    required this.reason,
+    required this.restorableUntil,
+    required this.startsAt,
+  });
+
+  factory EventDeletion.fromJson(Map<String, dynamic> json) => EventDeletion(
+    id: json['id'] as String,
+    keptAt: json['kept_at'] as String,
+    name: json['name'] as String,
+    reason: json['reason'] as String,
+    restorableUntil: json['restorable_until'] as String,
+    startsAt: json['starts_at'] == null ? null : json['starts_at'] as String,
+  );
+
+  final String id;
+  final String keptAt;
+  final String name;
+  final String reason;
+  final String restorableUntil;
+  final String? startsAt;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kept_at': keptAt,
+    'name': name,
+    'reason': reason,
+    'restorable_until': restorableUntil,
+    'starts_at': startsAt,
+  };
+}
+
+/// One page of deleted events.
+class EventDeletionPage {
+  const EventDeletionPage({required this.items, required this.nextCursor});
+
+  factory EventDeletionPage.fromJson(Map<String, dynamic> json) =>
+      EventDeletionPage(
+        items: (json['items'] as List<dynamic>)
+            .map((item) => EventDeletion.fromJson(item as Map<String, dynamic>))
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<EventDeletion> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
   };
 }
 

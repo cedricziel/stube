@@ -522,8 +522,12 @@ Open it as above and choose **Delete this day**, **Delete this and all following
 event**. Read the question and confirm. The day, the days from then on, or the event with all its days, goes away on connected
 phones at their next refresh, and for everyone who sees the calendar that it was in. If someone changed the event in the meantime, it
 stays and the form shows the newer version. If no answer arrives, the page says that it
-is not known whether the event was deleted. Confirm again: it is deleted only once.
-There is no undo.
+is not known whether the event was deleted. Confirm again: it is deleted only once. A whole
+event stays on the server for 30 days and can be brought back. An assistant connected to Stube
+can list the deleted events of a calendar and restore one. Stube has no page for that yet.
+Deleting one day, or this and all following days, is an edit: the event stays and nothing is
+kept for restoring. A calendar keeps at most 20 earlier versions of one event, and 20,000
+deleted events in all. When a new one comes, the oldest goes.
 
 <!-- contributors -->
 
@@ -598,9 +602,13 @@ reminder gets another time or is left out of the list.
 To delete an event with all its days, send DELETE to the same address with the
 current `etag` as If-Match. Add `?recurrence_id=` to delete one day. A repeated request
 with the same Idempotency-Key gets the first answer. Without a key, an event that is
-already gone answers 404. There is no undo. A caller with calendar:write and without
-calendar:read gets 412 for every deletion that finds nothing to delete, so the answer
-does not tell whether the event exists.
+already gone answers 404. A whole event stays on the server for 30 days:
+`GET /api/calendar/v1/calendars/{id}/deletions` and `calendar_list_deletions` list what can
+come back, and `POST /api/calendar/v1/calendars/{id}/deletions/{deletion}/restore` or
+`calendar_restore_event` brings it back. Deleting one day or this and all following days is
+an edit and keeps nothing. A caller with calendar:write and without calendar:read gets 412
+for every deletion that finds nothing to delete, so the answer does not tell whether the
+event exists.
 
 To move an event with all its days to another calendar, send `{"calendar": "<id>"}` with
 POST to `/api/calendar/v1/events/{id}/move`, with the current `etag` as If-Match, or call
