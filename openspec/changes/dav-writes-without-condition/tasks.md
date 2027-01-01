@@ -38,7 +38,7 @@ About 400 lines. A person finds and restores what Thunderbird replaced. Groups 3
 
 - [x] 4.1 Start with "restores a deleted contact", "says which version a row is", "asks before it replaces the current version", "says when it is too late" and "offers nothing where you can only see", on web at 360 pixels with an axe check, and the Hub test that opens the page. Add **Recently deleted** to the menu of each book, in English, German and formal German.
 - [x] 4.2 Update the contacts guide, with pictures at desktop and phone width and their command. Remove the warning.
-- [ ] 4.3 Repeat the Thunderbird check of 1 January 2027 on the same set-up: add, change, delete, online and offline, and a note with a semicolon. Record the result and its limits in #2635 and update the contacts row.
+- [x] 4.3 Repeat the Thunderbird check of 1 January 2027 on the same set-up: add, change, delete, online and offline, and a note with a semicolon. Record the result and its limits in #2635 and update the contacts row.
 
 ## 5. The same for events
 
