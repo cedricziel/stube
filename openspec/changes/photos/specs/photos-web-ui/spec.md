@@ -773,16 +773,16 @@ An open album and the choice of photos for an album SHALL read their next photos
 
 ### Requirement: Map runs under the shell's content security policy
 
-The map view SHALL use MapLibre GL's CSP build with its worker served as a same-origin file of the Photos bundle and its stylesheet as a bundle CSS file, so it works under the shell's `worker-src 'self'` and `style-src 'self'` without `blob:` workers or inline styles, and SHALL request tiles only from Photos' own routes or the admin-configured tile URL.
+The map view SHALL draw without a worker, `blob:` URLs or a stylesheet of its own, and SHALL request nothing but Photos' own routes.
 
 #### Scenario: Map under the shell CSP
 
 - **WHEN** the map view opens in the shell with its production CSP
-- **THEN** the map renders, the console reports no CSP violation, and no worker is created from a `blob:` URL
+- **THEN** the map renders and the console reports no CSP violation
 
-#### Scenario: No third-party requests by default
+#### Scenario: No third-party requests
 
-- **WHEN** no tile URL is configured and a member pans the map
+- **WHEN** a member pans the map
 - **THEN** every request goes to the Stube origin
 
 ### Requirement: Phone grid
