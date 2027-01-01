@@ -368,17 +368,22 @@ class FastlaneConfigTest(unittest.TestCase):
         )
         self.assertNotIn("com.apple.security.application-groups", hub)
 
-    def test_open_in_hub_is_offered_on_the_mac_only(self):
-        # An extension on iOS cannot open its app, so the entry would do nothing there.
+    def test_finder_gets_its_own_menu_entries(self):
+        # An extension on iOS can neither open its app nor keep a file downloaded.
         apps = ROOT / "clients/apps/general"
         ios, mac = (
             plistlib.loads((apps / f"{system}/FilesExtension/Info.plist").read_bytes()) for system in ("ios", "macos")
         )
-        [action] = mac["NSExtension"].pop("NSExtensionFileProviderActions")
+        actions = mac["NSExtension"].pop("NSExtensionFileProviderActions")
         self.assertEqual(ios, mac)
-        self.assertIn(
-            f'"{action["NSExtensionFileProviderActionIdentifier"]}"',
-            (ROOT / "clients/swift/StubeFiles/Sources/StubeFiles/ProviderActions.swift").read_text(),
+        source = (ROOT / "clients/swift/StubeFiles/Sources/StubeFiles/ProviderActions.swift").read_text()
+        german = (apps / "ios/FilesExtension/de.lproj/Localizable.strings").read_text()
+        for action in actions:
+            self.assertIn(f'"{action["NSExtensionFileProviderActionIdentifier"]}"', source)
+            self.assertIn(f'"{action["NSExtensionFileProviderActionName"]}" = ', german)
+        self.assertEqual(
+            ["Open in Hub", "Keep Downloaded", "Stop Keeping Downloaded"],
+            [action["NSExtensionFileProviderActionName"] for action in actions],
         )
         self.assertIn(
             "INFOPLIST_FILE = FilesExtension/Info.plist\n",

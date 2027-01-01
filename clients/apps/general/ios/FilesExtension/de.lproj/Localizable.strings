@@ -1,3 +1,5 @@
 "Home" = "Eigene Dateien";
 "edited on %@" = "bearbeitet auf %@";
 "Open in Hub" = "In Hub öffnen";
+"Keep Downloaded" = "Geladen lassen";
+"Stop Keeping Downloaded" = "Nicht mehr geladen lassen";

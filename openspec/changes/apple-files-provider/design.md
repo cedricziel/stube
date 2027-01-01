@@ -66,6 +66,12 @@ On the Mac the extension adds **Open in Hub** to the context menu as an action o
 
 iPhone and iPad do not get the entry. There an action would need a second extension with a screen of its own, and Apple documents opening the containing app only for Today widgets and iMessage apps.
 
+### Keep Downloaded
+
+On the Mac the extension adds **Keep Downloaded** and **Stop Keeping Downloaded** to the context menu. It stores the IDs of the chosen items in a file of its own on the device, and gives each the policy `downloadEagerlyAndKeepDownloaded`. Everything else has `inherited`, so the system passes the choice of a folder on to all it holds, also to what is added later. After **Stop Keeping Downloaded** the copies stay until the Mac needs the room.
+
+The anchor holds which items the system knows to keep. A change request reports those that differ, so the system hears of every choice once, also after a restart. The choice belongs to one device and is not sent to the server. An item that is gone is forgotten.
+
 ### Saving
 
 A save uploads the bytes in resumable parts and then attaches them with `createFile` or `replaceFileContent`. The `Idempotency-Key` is derived from the item, its base version and the BLAKE3 hash of the new bytes, so a repeat after a lost reply or a restarted extension changes nothing twice.
