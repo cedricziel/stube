@@ -7,6 +7,8 @@ struct StoredWatchSignIn: Codable, Equatable {
   var refreshToken: String
   /// When the token was first sent, while nobody knows whether the server used it up.
   var sent: Date?
+
+  var member: Member { Member(server: server, household: household, account: account) }
 }
 
 protocol WatchSignInStore: Sendable {
@@ -178,6 +180,15 @@ actor WatchSignIn {
   }
 
   func stored() throws -> StoredWatchSignIn? { try store.read() }
+
+  /// Whether the server is back. Asks without a token, because a reply lost while the sign-in is
+  /// renewed can end it.
+  func serverAnswers() async -> Bool {
+    guard let server = try? store.read()?.server, let url = URL(string: server),
+      let (_, response) = try? await session.data(from: url.appending(path: ".well-known/stube"))
+    else { return false }
+    return (response as? HTTPURLResponse)?.statusCode == 200
+  }
 
   /// A client with a working token. Ask for a `fresh` one when the server refused the last.
   func client(fresh: Bool = false) async throws -> StubeClient {
