@@ -189,8 +189,10 @@ class TablesServer extends NativeServer {
   String? _accountOf(http.BaseRequest request) {
     final header = request.headers['authorization'];
     for (final account in [subject, memberAccount]) {
-      if (header == 'Bearer ${accessFor(homeId, account: account)}') {
-        return account;
+      // A token minted by signing in again says so.
+      for (final fresh in [false, true]) {
+        final token = accessFor(homeId, account: account, fresh: fresh);
+        if (header == 'Bearer $token') return account;
       }
     }
     return null;
