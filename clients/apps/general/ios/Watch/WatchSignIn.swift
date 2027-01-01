@@ -183,8 +183,8 @@ actor WatchSignIn {
   /// Hub turned it off or it ended. A locked Keychain does not say so.
   func isGone() -> Bool { (try? store.read() == nil) ?? false }
 
-  /// Sends a change and returns the status. Throws `Unsent` only if nothing left the Watch.
-  func change(_ request: URLRequest) async throws -> Int { try await send(request).1 }
+  /// Sends a change. Throws `Unsent` only if nothing left the Watch.
+  func change(_ request: URLRequest) async throws -> (Data, Int) { try await send(request) }
 
   func stored() throws -> StoredWatchSignIn? { try store.read() }
 

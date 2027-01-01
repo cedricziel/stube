@@ -39,14 +39,14 @@ private final class FakeServer: URLProtocol {
   }
 }
 
-/// The example that Hub's `watch_shopping_test.dart` reads too.
+/// An example that Hub's `watch_*_test.dart` read too.
 struct Example {
   let fields: [String: Any]
   let answers: [String: Data]
 
-  init() throws {
+  init(_ name: String = "shared-list") throws {
     let file = URL(filePath: #filePath).deletingLastPathComponent()
-      .appending(path: "../../../../fixtures/watch/shared-list.json").standardizedFileURL
+      .appending(path: "../../../../fixtures/watch/\(name).json").standardizedFileURL
     fields = try #require(
       try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
     answers = try #require(fields["answers"] as? [String: Any])
@@ -54,6 +54,9 @@ struct Example {
   }
 
   var page: NSDictionary { fields["page"] as! NSDictionary }
+
+  func now() throws -> Date { try Date(fields["now"] as! String, strategy: .iso8601) }
+  var zone: TimeZone { TimeZone(identifier: fields["zone"] as! String)! }
 
   func today() throws -> Date {
     try Date(
@@ -238,7 +241,9 @@ struct WatchWayTests {
     // The phone answers nothing about a list before it gave its handle.
     #expect(way(reader, nil, false, true) == .phone)
     #expect(way(reader, "today", false, false) == .phone)
-    #expect(way(reader, "assigned", false, false) == .meeting)
+    #expect(way(reader, "assigned", false, false) == .server)
+    #expect(way(reader, "assigned", true, false) == .server)
+    #expect(way(reader, "assigned", true, true) == .meeting)
     #expect(way(reader, "l", false, true) == .meeting)
     #expect(way(reader, "l", true, true) == .meeting)
     #expect(way(reader, "l", true, false) == .server)
@@ -247,7 +252,7 @@ struct WatchWayTests {
     let met = reader.meet(response)
     #expect(met)
     #expect(way(reader, "l", true, true) == .phone)
-    #expect(way(reader, "assigned", false, false) == .phone)
+    #expect(way(reader, "assigned", false, true) == .phone)
     let refused = reader.meet(["status": "signedOut"])
     #expect(!refused)
   }

@@ -35,8 +35,8 @@ Only after a member turns on **Use the Watch without iPhone** SHALL the Watch ho
 #### Scenario: Only the phone is out of reach
 
 - **WHEN** a Watch with its own sign-in reaches the server and the phone stays unreachable for a second
-- **THEN** shared lists with their weekly tasks stay and refresh, and one-time items can be added, checked off and undone. Completing weekly tasks, **My due tasks** and Today are disabled, and the Watch says that they need the iPhone nearby
-- **AND** they become available again when the phone is back.
+- **THEN** shared lists with their weekly tasks stay and refresh, one-time items can be added, checked off and undone, and **My due tasks** and completing weekly tasks work. Today is disabled, and the Watch says that it needs the iPhone nearby
+- **AND** it becomes available again when the phone is back.
 
 ### Requirement: Shared shopping
 

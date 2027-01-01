@@ -1,8 +1,8 @@
 import Foundation
 import StubeAPI
 
-/// Reads and changes shared lists on the server, by the same rules as Hub
-/// (`lib/watch_shopping.dart`).
+/// Reads and changes shared lists and their weekly tasks on the server, by the same rules as Hub
+/// (`lib/watch_shopping.dart` and `lib/watch_chores.dart`).
 struct DirectLists {
   enum Answer {
     /// The server's answer, with the fields that the phone would send.
@@ -13,37 +13,48 @@ struct DirectLists {
     case ended
   }
 
+  /// Stands against a change, before anything is sent.
+  private struct Refusal: Error { let status: String }
+
   /// Stands for the phone's handle, which these pages do not have.
   private static let context = "server"
 
   let signIn: WatchSignIn
 
-  func read(_ list: String?, at now: Date) async -> Answer {
-    await answer(Shopping.Request(context: nil, list: list, direct: true), at: now)
+  func read(_ list: String?, at now: Date, in zone: TimeZone = .current) async -> Answer {
+    await answer(Shopping.Request(context: nil, list: list, direct: true), at: now, in: zone)
   }
 
   /// A change whose result is unknown is `unavailable`, never `phone`.
-  func answer(_ request: Shopping.Request, at now: Date) async -> Answer {
+  func answer(
+    _ request: Shopping.Request, at now: Date, in zone: TimeZone = .current
+  ) async -> Answer {
     var sent = request.repeated
-    let answer = await ask(request, at: now, sent: &sent)
+    let answer = await ask(request, at: now, in: zone, sent: &sent)
     return await signIn.isGone() ? .ended : answer
   }
 
-  private func ask(_ request: Shopping.Request, at now: Date, sent: inout Bool) async -> Answer {
+  private func ask(
+    _ request: Shopping.Request, at now: Date, in zone: TimeZone, sent: inout Bool
+  ) async -> Answer {
+    // An addition has no revision, and the due date that was shown stays good for a retry. For
+    // both a 409 may say that the first copy still runs. A new decision would get a new key.
+    let asksAgain = request.change != nil || request.completion != nil && !request.repeated
     do {
       do {
-        return .reply(try await page(request, at: now, fresh: false, sent: &sent))
+        return .reply(try await page(request, at: now, in: zone, fresh: false, sent: &sent))
       } catch let error as StubeResponseError where error.status == 401 {
-        return .reply(try await page(request, at: now, fresh: true, sent: &sent))
+        return .reply(try await page(request, at: now, in: zone, fresh: true, sent: &sent))
       }
+    } catch let refusal as Refusal {
+      return .reply(["status": refusal.status])
     } catch let error as StubeResponseError {
       switch error.status {
       case 401:
         try? await signIn.forget()
         return .ended
       case 403, 404: return .reply(["status": "denied"])
-      // An addition has no revision. For it a 409 says that its first copy still runs.
-      case 409 where request.change != nil, 412 where request.change != nil:
+      case 409 where asksAgain, 412 where asksAgain:
         return .reply(["status": "conflict"])
       default: return .reply(["status": "unavailable"])
       }
@@ -57,29 +68,52 @@ struct DirectLists {
   }
 
   private func page(
-    _ request: Shopping.Request, at now: Date, fresh: Bool, sent: inout Bool
+    _ request: Shopping.Request, at now: Date, in zone: TimeZone, fresh: Bool, sent: inout Bool
   ) async throws -> [String: Any] {
     let client = try await signIn.client(fresh: fresh)
     guard let member = try await signIn.stored() else { throw WatchSignIn.Failure.ended }
+    let today = now.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day())
     let lists = try await all {
       let page = try await client.listTaskLists(cursor: $0)
       return (page.items, page.nextCursor)
     }.filter { $0.kind == "shared" }
+    let assigned = request.list == Shopping.assigned
     let selected = request.list ?? (lists.first { $0.legacy == "shopping" } ?? lists.first)?.id
-    guard let selected else {
-      return try fields(member, lists, selected: nil, items: [], chores: [], at: now)
+    guard selected == nil || assigned || lists.contains(where: { $0.id == selected })
+    else { throw Refusal(status: "denied") }
+
+    var next: String?
+    if let completion = request.completion {
+      guard assigned || completion.source == selected,
+        lists.contains(where: { $0.id == completion.source })
+      else { throw Refusal(status: "denied") }
+      next = try await complete(completion, for: member.account, by: today, client, sent: &sent)
+    } else if let selected {
+      try await change(request, in: selected, client, sent: &sent)
     }
-    guard lists.contains(where: { $0.id == selected }) else { return ["status": "denied"] }
-    if let refusal = try await change(request, in: selected, client, sent: &sent) {
-      return ["status": refusal]
+
+    var items: [ShoppingItem] = []
+    var rows: [Shopping.Page.Chore] = []
+    if assigned {
+      rows = try await due(lists, for: member.account, by: today, client)
+        .map { row($0.chore, in: $0.list, for: member.account, by: today) }
+    } else if let selected {
+      async let shopping = self.items(selected, client)
+      async let chores = self.chores(selected, client)
+      items = try await shopping
+      rows = try await chores.map { row($0, in: selected, for: member.account, by: today) }
     }
-    async let items = items(selected, client)
-    async let chores = all {
-      let page = try await client.listChores(listId: selected, cursor: $0)
-      return (page.items, page.nextCursor)
-    }
-    return try await fields(
-      member, lists, selected: selected, items: items, chores: chores, at: now)
+    let page = Shopping.Page(
+      context: Self.context, household: member.name,
+      lists: lists.map { .init(id: $0.id, name: $0.name, legacy: $0.legacy) },
+      selected: selected,
+      items: items.map {
+        .init(
+          id: $0.id, label: $0.label, checked: $0.checked, revision: Int(clamping: $0.revision))
+      },
+      event: nil, zone: nil, calendarAvailable: nil, today: today, next: next, chores: rows,
+      member: member.member)
+    return try fields(page)
   }
 
   private func items(_ list: String, _ client: StubeClient) async throws -> [ShoppingItem] {
@@ -89,34 +123,95 @@ struct DirectLists {
     }
   }
 
-  /// Does what the request asks for. Returns what stands against it, before anything is sent.
+  private func chores(_ list: String, _ client: StubeClient) async throws -> [WeeklyChore] {
+    try await all {
+      let page = try await client.listChores(listId: list, cursor: $0)
+      return (page.items, page.nextCursor)
+    }
+  }
+
+  private func isDue(_ chore: WeeklyChore, for account: String, by today: String) -> Bool {
+    chore.assignee == account && chore.dueOn <= today
+  }
+
+  /// Names its list only if it can be completed here.
+  private func row(
+    _ chore: WeeklyChore, in list: String, for account: String, by today: String
+  ) -> Shopping.Page.Chore {
+    let repeats = chore.repeatsOnPhone == true
+    return .init(
+      id: chore.id, title: chore.title, dueOn: chore.dueOn,
+      list: isDue(chore, for: account, by: today) && !repeats ? list : nil,
+      repeatsOnPhone: repeats ? true : nil)
+  }
+
+  /// This member's weekly tasks of all `lists`, oldest first, each with its list.
+  private func due(
+    _ lists: [TaskList], for account: String, by today: String, _ client: StubeClient
+  ) async throws -> [(chore: WeeklyChore, list: String)] {
+    try await withThrowingTaskGroup(of: (Int, [WeeklyChore]).self) { group in
+      for (place, list) in lists.enumerated() {
+        group.addTask { (place, try await chores(list.id, client)) }
+      }
+      return try await group.reduce(into: []) { $0.append($1) }
+        .sorted { $0.0 < $1.0 }
+        .flatMap { place, chores in chores.map { ($0, lists[place].id) } }
+        .filter { isDue($0.0, for: account, by: today) }
+        .sorted { $0.0.dueOn < $1.0.dueOn }
+    }
+  }
+
+  /// Completes the date that was shown, and returns the next one. The server moves the date only
+  /// from that one, so a retry never completes the week after it.
+  private func complete(
+    _ completion: Shopping.Completion, for account: String, by today: String,
+    _ client: StubeClient, sent: inout Bool
+  ) async throws -> String? {
+    guard let chore = try await chores(completion.source, client)
+      .first(where: { $0.id == completion.chore }), chore.assignee == account
+    else { throw Refusal(status: "denied") }
+    // After a lost reply the date may already have moved. The server knows the key.
+    guard sent || chore.dueOn == completion.due && chore.dueOn <= today
+    else { throw Refusal(status: "conflict") }
+    let call = try client.completeChoreRequest(
+      id: chore.id, body: CompleteChore(dueOn: completion.due, takeOver: false),
+      key: completion.key)
+    let answer = try await send(call, sent: &sent)
+    return try? JSONDecoder().decode(WeeklyChore.self, from: answer).dueOn
+  }
+
+  /// Adds or ticks off what the request names, if anything.
   private func change(
     _ request: Shopping.Request, in list: String, _ client: StubeClient, sent: inout Bool
-  ) async throws -> String? {
+  ) async throws {
     let call: URLRequest
     if let addition = request.addition {
-      guard Shopping.Addition.valid(addition.label) else { return "denied" }
+      guard Shopping.Addition.valid(addition.label) else { throw Refusal(status: "denied") }
       call = try client.addShoppingItemRequest(
         body: AddShoppingItem(label: addition.label, listId: list), key: addition.key)
     } else if let change = request.change {
       guard let item = try await items(list, client).first(where: { $0.id == change.item })
-      else { return "denied" }
+      else { throw Refusal(status: "denied") }
       // After a lost reply the item may already have changed. The server knows the key.
       guard sent || item.revision == change.revision && item.checked != change.checked
-      else { return "conflict" }
+      else { throw Refusal(status: "conflict") }
       call = try client.setShoppingCheckedRequest(
         id: change.item,
         body: SetShoppingChecked(checked: change.checked, revision: Int64(change.revision)),
         key: change.key)
     } else {
-      return nil
+      return
     }
+    _ = try await send(call, sent: &sent)
+  }
+
+  private func send(_ call: URLRequest, sent: inout Bool) async throws -> Data {
     let before = sent
     sent = true
     do {
-      let status = try await signIn.change(call)
+      let (data, status) = try await signIn.change(call)
       guard (200...201).contains(status) else { throw StubeResponseError(status: status) }
-      return nil
+      return data
     } catch let error as WatchSignIn.Unsent {
       sent = before
       throw error.cause
@@ -135,27 +230,7 @@ struct DirectLists {
     return rows
   }
 
-  private func fields(
-    _ signIn: StoredWatchSignIn, _ lists: [TaskList], selected: String?, items: [ShoppingItem],
-    chores: [WeeklyChore], at now: Date
-  ) throws -> [String: Any] {
-    let today = now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
-    let page = Shopping.Page(
-      context: Self.context, household: signIn.name,
-      lists: lists.map { .init(id: $0.id, name: $0.name, legacy: $0.legacy) },
-      selected: selected,
-      items: items.map {
-        .init(
-          id: $0.id, label: $0.label, checked: $0.checked, revision: Int(clamping: $0.revision))
-      },
-      event: nil, zone: nil, calendarAvailable: nil, today: today, next: nil,
-      chores: chores.map { chore in
-        let repeats = chore.repeatsOnPhone == true
-        let due = chore.assignee == signIn.account && chore.dueOn <= today
-        return .init(
-          id: chore.id, title: chore.title, dueOn: chore.dueOn,
-          list: due && !repeats ? selected : nil, repeatsOnPhone: repeats ? true : nil)
-      }, member: signIn.member)
+  private func fields(_ page: Shopping.Page) throws -> [String: Any] {
     let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(page))
     guard var fields = encoded as? [String: Any] else { return ["status": "unavailable"] }
     fields["status"] = "ok"
