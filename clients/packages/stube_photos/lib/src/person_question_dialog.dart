@@ -17,6 +17,7 @@ class PersonQuestionDialog extends StatefulWidget {
     required this.send,
     required this.isCurrent,
     this.picture,
+    this.refused,
     super.key,
   });
 
@@ -37,6 +38,9 @@ class PersonQuestionDialog extends StatefulWidget {
 
   /// Whether the account that asked is still active.
   final bool Function() isCurrent;
+
+  /// What it means that the account may not do it, where trying again is no help.
+  final String Function(PeopleWords says)? refused;
 
   /// Above the words, such as who is meant.
   final Widget? picture;
@@ -62,9 +66,12 @@ class _PersonQuestionDialogState extends State<PersonQuestionDialog> {
       if (!mounted || !widget.isCurrent()) return;
       setState(() {
         _sending = false;
-        _message = error is StubeProblem && error.status == 404
-            ? widget.gone
-            : (says) => says.failedAgain;
+        final refused = widget.refused;
+        _message = switch (error) {
+          StubeProblem(status: 404) => widget.gone,
+          StubeProblem(status: 403) when refused != null => refused,
+          _ => (says) => says.failedAgain,
+        };
       });
     }
   }

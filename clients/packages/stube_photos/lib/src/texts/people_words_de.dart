@@ -150,8 +150,10 @@ class GermanPeopleWords extends PeopleWords {
       'Server ist der Foto-Dienst nicht eingerichtet.';
   @override
   String get facesWorkerGone =>
-      'Der Foto-Dienst antwortet seit einiger Zeit nicht. Solange werden auf '
+      'Der Foto-Dienst antwortet seit einiger Zeit nicht. So lange werden auf '
       'Fotos keine neuen Personen gefunden.';
+  @override
+  String get facesRefused => 'Das kann nur ändern, wer den Haushalt verwaltet.';
   @override
   String get facesOff => 'Personen nicht mehr erkennen';
   @override

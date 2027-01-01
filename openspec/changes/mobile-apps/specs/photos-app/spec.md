@@ -1390,12 +1390,12 @@ While Stube found somebody in photos the account may see, My albums SHALL show a
 
 ### Requirement: Switching face recognition in the app
 
-Somebody who manages the household SHALL find the row "People" also while nobody was found, if the server has a photo worker. With face recognition off, the page SHALL say what it does and offer "Switch on"; with it on, "Stop finding people" SHALL be behind More actions. Both SHALL ask first. After switching off, the page SHALL say that what was found is still stored and where to delete it. Nobody else SHALL be offered either.
+Somebody who manages the household SHALL find the row "People" also while nobody was found, if the server has a photo worker or recognition is on. With recognition off, the page SHALL say what it does and, with a worker, offer "Switch on"; with it on, "Stop finding people" SHALL be behind More actions. Both SHALL ask first. After switching off, the page SHALL say that what was found is still stored and where to delete it. Nobody else SHALL be offered either.
 
 #### Scenario: An admin switches it on
 
 - **WHEN** an admin opens People in the Photos app or Hub, chooses "Switch on" and confirms
-- **THEN** Stube starts to look for faces in the photos of the household, and the page shows the people once they are found
+- **THEN** Stube starts to look for faces in the photos of the household, and People shows them once they are found
 
 #### Scenario: An admin switches it off
 
@@ -1411,6 +1411,11 @@ Somebody who manages the household SHALL find the row "People" also while nobody
 
 - **WHEN** no answer to the switch comes
 - **THEN** the question says so, and after closing it the page shows how the household is set now
+
+#### Scenario: The server does not say how it is
+
+- **WHEN** nobody is shown and the state of face recognition cannot be read, also right after a switch
+- **THEN** the page offers to try again and claims neither that Stube looks for people nor that it does not
 
 ### Requirement: Correcting people in the app
 

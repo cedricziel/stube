@@ -51,6 +51,7 @@ class _Server {
   /// What the server says about faces; null for an older one.
   Map<String, Object?>? faces;
   String worker = 'ready';
+  bool statusOffline = false;
 
   /// The answers to the next switches, as for [naming].
   final switching = <int>[];
@@ -124,6 +125,7 @@ class _Server {
       return now;
     }
     if (path == '/api/photos/v1/status') {
+      if (statusOffline) throw http.ClientException('offline');
       return _json({
         'intelligence': {
           'semantic': {'enabled': false, 'reading': false},
@@ -444,9 +446,45 @@ void main() {
     await tap(tester, find.text('Switch on'));
     await tap(tester, find.widgetWithText(FilledButton, 'Switch on').last);
     expect(find.text('That did not work. Try again.'), findsOneWidget);
+    server.offline = server.statusOffline = true;
     await tap(tester, find.text('Cancel'));
+    server.offline = server.statusOffline = false;
+    await tap(tester, find.text('Try again'));
     expect(find.text('No people yet'), findsOneWidget);
     expect(find.text('Switch on'), findsNothing);
+  });
+
+  testWidgets('a_page_that_cannot_know_claims_nothing', (tester) async {
+    server
+      ..people = []
+      ..faces = {'enabled': true, 'data': 'stored'};
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Stop finding people'));
+    server.statusOffline = true;
+    await tap(tester, find.text('Switch off'));
+    expect(find.text('No people yet'), findsNothing);
+    expect(find.byTooltip('More actions'), findsNothing);
+    server.statusOffline = false;
+    await tap(tester, find.text('Try again'));
+    expect(find.textContaining('still stored'), findsOneWidget);
+    expect(find.text('Switch on'), findsOneWidget);
+  });
+
+  testWidgets('who_may_not_switch_any_more_is_told_so', (tester) async {
+    server
+      ..people = []
+      ..faces = {'enabled': false, 'data': 'none'}
+      ..switching.add(403);
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Switch on'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Switch on').last);
+    expect(
+      find.text('Only somebody who manages the household can change this.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('only_an_admin_with_a_worker_is_offered_recognition', (
@@ -463,6 +501,18 @@ void main() {
     await tap(tester, find.byTooltip('Album list options'));
     await tap(tester, find.text('Refresh albums'));
     expect(row, findsNothing);
+
+    // Switched on before the worker was taken away: it can be stopped, and not started again.
+    server.faces = {'enabled': true, 'data': 'stored'};
+    await tap(tester, find.byTooltip('Album list options'));
+    await tap(tester, find.text('Refresh albums'));
+    await tap(tester, row);
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Stop finding people'));
+    await tap(tester, find.text('Switch off'));
+    expect(find.textContaining('the photo worker is not'), findsOneWidget);
+    expect(find.textContaining('still stored'), findsOneWidget);
+    expect(find.text('Switch on'), findsNothing);
   });
 
   testWidgets('a_member_is_not_offered_to_stop_it', (tester) async {

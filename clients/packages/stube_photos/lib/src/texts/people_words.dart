@@ -148,6 +148,9 @@ abstract class PeopleWords {
   /// What finds people has not answered for a while.
   String get facesWorkerGone;
 
+  /// Only somebody who manages the household may do that.
+  String get facesRefused;
+
   /// Stops looking for people.
   String get facesOff;
 
@@ -294,6 +297,9 @@ class EnglishPeopleWords extends PeopleWords {
   String get facesWorkerGone =>
       'The photo worker has not answered for a while. Until it does, no new '
       'people are found in photos.';
+  @override
+  String get facesRefused =>
+      'Only somebody who manages the household can change this.';
   @override
   String get facesOff => 'Stop finding people';
   @override
