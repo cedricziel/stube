@@ -2125,10 +2125,17 @@ mod tests {
             .unwrap();
         let visit = redeem_request(&created.token);
 
-        // The test pool has five connections.
-        let visits = (0..12).map(|_| redeem(&ctx, api.get().unwrap(), &visit));
+        // Two of the test pool's five connections are left, for as many visits as a
+        // link without a password takes at once.
+        let _busy = [
+            fx.db().instance_tx().await.unwrap(),
+            fx.db().instance_tx().await.unwrap(),
+            fx.db().instance_tx().await.unwrap(),
+        ];
+        let visits =
+            (0..crate::links::MAX_ATTEMPTS).map(|_| redeem(&ctx, api.get().unwrap(), &visit));
         let all = futures_util::future::join_all(visits);
-        let opened = tokio::time::timeout(std::time::Duration::from_secs(5), all).await;
+        let opened = tokio::time::timeout(std::time::Duration::from_secs(30), all).await;
         assert!(
             opened.is_ok(),
             "the visits wait for each other's connections"

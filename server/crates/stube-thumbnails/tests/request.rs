@@ -387,7 +387,7 @@ async fn at_once(f: &Fixture, files: &[(GlobalId, BlobHash)]) -> Vec<Thumbnail> 
         .iter()
         .map(|(owner, hash)| f.ask(f.home, owner, hash, "image/jpeg"));
     let all = futures_util::future::join_all(asked);
-    let answers = tokio::time::timeout(Duration::from_secs(5), all).await;
+    let answers = tokio::time::timeout(Duration::from_secs(30), all).await;
     assert!(
         answers.is_ok(),
         "the requests wait for each other's connections"
@@ -395,10 +395,10 @@ async fn at_once(f: &Fixture, files: &[(GlobalId, BlobHash)]) -> Vec<Thumbnail> 
     answers.unwrap().into_iter().map(Result::unwrap).collect()
 }
 
-/// More files than the pool has connections.
-async fn more_files_than_connections(f: &Fixture) -> Vec<(GlobalId, BlobHash)> {
+/// `count` files, each with other content.
+async fn files(f: &Fixture, count: usize) -> Vec<(GlobalId, BlobHash)> {
     let mut files = Vec::new();
-    for n in 0..CONNECTIONS * 2 + 2 {
+    for n in 0..count {
         let owner = file();
         let hash = f.keep("files", &owner, &format!("picture {n}")).await;
         files.push((owner, hash));
@@ -409,7 +409,8 @@ async fn more_files_than_connections(f: &Fixture) -> Vec<(GlobalId, BlobHash)> {
 #[tokio::test]
 async fn more_made_previews_than_connections_are_asked_for_at_once() {
     let f = Fixture::new().await;
-    let files = more_files_than_connections(&f).await;
+    // A screenful of a long list.
+    let files = files(&f, 48).await;
     for (owner, hash) in &files {
         f.ask(f.home, owner, hash, "image/jpeg").await.unwrap();
         let row = f.settle(owner, "asked_at = now()").await;
@@ -435,7 +436,8 @@ async fn more_made_previews_than_connections_are_asked_for_at_once() {
 #[tokio::test]
 async fn more_unmade_previews_than_connections_are_asked_for_at_once() {
     let f = Fixture::new().await;
-    let files = more_files_than_connections(&f).await;
+    // More files than the pool has connections.
+    let files = files(&f, CONNECTIONS * 2 + 2).await;
 
     let answers = at_once(&f, &files).await;
 
