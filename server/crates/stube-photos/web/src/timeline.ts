@@ -11,10 +11,7 @@ type BucketItem = Schemas["PhotosTimelineBucketItem"];
 
 /** A list that does not say whether a photo is archived or moves leaves that out. */
 export type TimelineAsset = Omit<BucketItem, "archived" | "has_motion"> &
-  Partial<Pick<BucketItem, "archived" | "has_motion">> & {
-  /** Set when no capture date is known: the instant of the file, which `taken_local` then shows in UTC. */
-  readonly file_date?: string;
-};
+  Partial<Pick<BucketItem, "archived" | "has_motion">>;
 
 export interface TimelineResponse<T> {
   readonly unchanged: boolean;
@@ -165,12 +162,23 @@ export function takenText(
     : new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle }).format(wall);
 }
 
-/** What an asset is called: its kind and when it was taken, to the minute, in the viewer's locale. */
+/** The day `taken` names, which is the same for every viewer, in words; the text itself when it is no time. */
+function dayText(taken: string, locale?: string): string {
+  const day = new Date(`${taken.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(day.getTime())
+    ? taken
+    : new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(day);
+}
+
+/**
+ * What an asset is called: its kind and when it was taken, to the minute, in the viewer's locale.
+ * Without a capture date it is the day the timeline shows it under, never a time.
+ */
 export const assetLabel = (asset: TimelineAsset, locale?: string, texts: PhotosTexts = en): string => {
   const video = asset.kind === "video";
-  return asset.file_date === undefined
-    ? texts.asset.from(video, takenText(asset.taken_local, "short", locale))
-    : texts.asset.fileFrom(video, takenText(asset.file_date, "short", locale));
+  return asset.no_capture_date
+    ? texts.asset.fileFrom(video, dayText(asset.taken_local, locale))
+    : texts.asset.from(video, takenText(asset.taken_local, "short", locale));
 };
 
 /** The local part of a global asset id, as the timeline tile's DOM id uses it. */

@@ -96,6 +96,10 @@ pub(crate) struct PhotosTimelineBucketItem {
     #[serde(rename = "new", skip_serializing_if = "Option::is_none")]
     pub(crate) is_new: Option<bool>,
     pub(crate) taken_local: String,
+    /// True when no capture date is known: `taken_local` is then a time of the file in UTC, and
+    /// only its day is shown. Else absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) no_capture_date: Option<bool>,
     pub(crate) w: Option<i32>,
     pub(crate) h: Option<i32>,
     pub(crate) kind: String,
@@ -113,6 +117,7 @@ pub(crate) struct PhotosTimelineBucketItem {
 pub(crate) struct PhotosTimelineBucketItemRow {
     pub(crate) id: Uuid,
     pub(crate) taken_local: time::PrimitiveDateTime,
+    pub(crate) no_capture_date: bool,
     pub(crate) width: Option<i32>,
     pub(crate) height: Option<i32>,
     pub(crate) kind: String,
@@ -1599,7 +1604,7 @@ pub(crate) async fn bucket_items(
     let view_name = view.name();
     let kind_name = kind.map(AssetKind::name);
     let rows = sqlx::query_as::<_, PhotosTimelineBucketItemRow>(
-        "SELECT a.id, a.taken_local, \
+        "SELECT a.id, a.taken_local, a.taken_source = 'file-time' AS no_capture_date, \
            a.width, a.height, \
            a.kind, a.duration_ms, visible.favourite, visible.archived, a.thumbhash, \
             COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
@@ -1648,6 +1653,7 @@ pub(crate) fn item_of(
         added_by: None,
         is_new: None,
         taken_local: crate::meta::wall_clock_text(row.taken_local),
+        no_capture_date: row.no_capture_date.then_some(true),
         w: row.width,
         h: row.height,
         kind: row.kind,

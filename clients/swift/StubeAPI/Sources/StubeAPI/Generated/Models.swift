@@ -896,6 +896,9 @@ public struct PhotosTimelineBucketItem: Decodable, Sendable {
     public let kind: String
     /// In an album, true when somebody else added it since the caller's last look; else absent.
     public let new: Bool?
+    /// True when no capture date is known: `taken_local` is then a time of the file in UTC, and
+    /// only its day is shown. Else absent.
+    public let noCaptureDate: Bool?
     public let takenLocal: String
     public let thumbV: String
     public let thumbhash: String?
@@ -911,6 +914,7 @@ public struct PhotosTimelineBucketItem: Decodable, Sendable {
         case id = "id"
         case kind = "kind"
         case new = "new"
+        case noCaptureDate = "no_capture_date"
         case takenLocal = "taken_local"
         case thumbV = "thumb_v"
         case thumbhash = "thumbhash"

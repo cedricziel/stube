@@ -274,7 +274,8 @@ struct Opened {
 }
 
 /// What a statement of [`statement`] selects.
-const PAGED: &str = "a.id, a.taken_local, a.width, a.height, a.kind, a.duration_ms, \
+const PAGED: &str = "a.id, a.taken_local, a.taken_source = 'file-time' AS no_capture_date, \
+     a.width, a.height, a.kind, a.duration_ms, \
      shown.favourite, shown.archived, a.thumbhash, \
      COALESCE((SELECT LEFT(d.blob_hash, 12) FROM m_photos.derivatives d \
                WHERE d.household_id = a.household_id AND d.asset_id = a.id \
@@ -633,6 +634,67 @@ pub(crate) mod tests {
             ("photo", Some(320), Some(240), false)
         );
         assert_eq!(first.taken_local, "2026-07-12 12:00:00.0");
+    }
+
+    #[tokio::test]
+    async fn lists_say_which_photo_has_no_capture_date() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let owner = member(db, home, "member").await;
+        let h = harness(db);
+        let mut tx = begin(db, home).await;
+        let (album, [ten, eleven, noon]) = three(&h, &mut tx, &owner).await;
+        for (photo, source) in [(ten, "file-time"), (eleven, "file-name"), (noon, "exif")] {
+            sqlx::query("UPDATE assets SET taken_source = $2 WHERE id = $1")
+                .bind(photo)
+                .bind(source)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+
+        let in_album = list_assets(&h.ctx, &mut tx, &owner, album, &page(None, None), MAX_SET)
+            .await
+            .unwrap()
+            .items;
+        let authz = h.ctx.authz().unwrap();
+        let visible = library_ids(&mut tx, authz, &owner, MAX_SET).await.unwrap();
+        let listed = crate::copies::listed(&mut tx, authz, &owner, &visible)
+            .await
+            .unwrap();
+        let in_month = crate::http::bucket_items(
+            &mut tx,
+            &owner,
+            &visible,
+            &listed,
+            "2026-07",
+            crate::timeline::TimelineView::Timeline,
+            None,
+        )
+        .await
+        .unwrap();
+
+        for items in [in_album, in_month] {
+            let items: Vec<serde_json::Value> = items
+                .iter()
+                .map(|item| serde_json::to_value(item).unwrap())
+                .collect();
+            let said: Vec<_> = items
+                .iter()
+                .map(|item| (item["id"].as_str().unwrap(), item.get("no_capture_date")))
+                .collect();
+            let yes = serde_json::json!(true);
+            assert_eq!(
+                said,
+                [
+                    (global(noon).as_str(), None),
+                    (global(eleven).as_str(), None),
+                    (global(ten).as_str(), Some(&yes)),
+                ]
+            );
+            assert!(items[2].get("taken_source").is_none(), "{}", items[2]);
+        }
     }
 
     #[tokio::test]

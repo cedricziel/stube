@@ -59,11 +59,10 @@
         );
 
   function shown(wanted: string, details: AssetDetails): TimelineAsset {
-    const file = fileDate(details);
     return {
       id: wanted,
-      ...(file !== undefined && { file_date: file }),
       taken_local: details.taken_local,
+      ...(fileDate(details) !== undefined && { no_capture_date: true }),
       w: details.width ?? null,
       h: details.height ?? null,
       kind: details.kind,

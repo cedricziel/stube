@@ -49,6 +49,12 @@ The timeline SHALL lay out every month from the bucket list, sized by counts, lo
 - **WHEN** a folder is unshared from the member while the timeline is open
 - **THEN** the affected months reload and the assets disappear
 
+#### Scenario: A photo without a capture date
+
+- **WHEN** the time of a photo in the timeline, in an album or opened by its link is only its file's own time
+- **THEN** its tile and the viewer's title name the day it is listed under, the same in every time zone, and no time; the details panel keeps the file's time with its explanation
+- **AND** a photo dated from its file name keeps its time, and an item that does not say that the capture date is missing is named as before
+
 #### Scenario: Thumbnail cannot be shown
 
 - **WHEN** a tile's thumbnail fails to load, with or without a ThumbHash

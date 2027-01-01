@@ -75,7 +75,7 @@ describe("The timeline in German", () => {
       "Wird heruntergeladen: 2 Objekte, etwa 5\u00a0MB.",
     );
     expect(deFormal.download.notStarted).not.toBe(de.download.notStarted);
-    const filed = { kind: "video", file_date: "2026-07-12T10:00:00", taken_local: "" } as TimelineAsset;
-    expect(assetLabel(filed, "de", de)).toBe("Video, Datei vom 12. Juli 2026 um 10:00");
+    const filed = { kind: "video", no_capture_date: true, taken_local: "2026-07-12 10:00:00" } as TimelineAsset;
+    expect(assetLabel(filed, "de", de)).toBe("Video, Datei vom 12. Juli 2026");
   });
 });
