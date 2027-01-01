@@ -3,20 +3,21 @@
  * for household admins, Mounts. Each loads into a flat list of entries.
  */
 import {
+  type ApiAccess,
   type ModuleContext,
   type ObjectRef,
   type SessionInfo,
   fillRoute,
   matchRoute,
 } from "@stube/sdk";
-import type { IconName } from "@stube/ui";
+import { type IconName, listMembers } from "@stube/ui";
 import {
   type Share,
   type TrashedNode,
   listSharedWithMe,
   trashPage,
 } from "./api.ts";
-import { resolveObjects } from "./shared-space.ts";
+import { type Resolved, resolveObjects } from "./shared-space.ts";
 import { type Formats, iconOf } from "./format.ts";
 import type { More } from "./listing.ts";
 import { Pages, type Rows } from "./pages.ts";
@@ -115,18 +116,21 @@ export interface PlaceView {
 /** The object resolver takes at most this many ids per call. */
 const RESOLVE_BATCH = 100;
 
-/** What `read` says about global ids, asked in batches; unresolvable ids are missing. */
-async function resolve<T extends { readonly id: string }>(
-  read: (ids: readonly string[]) => Promise<readonly T[]>,
+/** What the server says about global ids, asked in batches; unresolvable ids are missing. */
+async function resolve(
+  api: ApiAccess,
   ids: readonly string[],
-): Promise<Map<string, T>> {
+  signal: AbortSignal,
+): Promise<Map<string, Resolved>> {
   const unique = [...new Set(ids)];
   const batches = Array.from(
     { length: Math.ceil(unique.length / RESOLVE_BATCH) },
     (_, i) => unique.slice(i * RESOLVE_BATCH, (i + 1) * RESOLVE_BATCH),
   );
-  const answers = await Promise.all(batches.map(read));
-  return new Map(answers.flat().map((ref) => [ref.id, ref]));
+  const answers = await Promise.all(
+    batches.map((batch) => resolveObjects(api, batch, signal)),
+  );
+  return new Map(answers.flat().map((item) => [item.id, item]));
 }
 
 const ACCOUNT_PREFIX = "stube:core:account:";
@@ -156,28 +160,30 @@ async function shared(
       : share.created_by.startsWith("stube:")
         ? share.created_by
         : ACCOUNT_PREFIX + share.created_by;
-  const [refs, sharers] = await Promise.all([
+  const [refs, members] = await Promise.all([
     // Asked here and not through the host, which hands on only the English title.
     resolve(
-      (ids) => resolveObjects(ctx.api, ids, signal),
+      ctx.api,
       shares.map((share) => share.object.id),
+      signal,
     ),
-    // Names are a nicety; the list stands without them.
-    resolve(
-      (ids) => ctx.objects.resolve(ids),
-      shares.flatMap((share) => sharerOf(share) ?? []),
-    ).catch((error: unknown) => {
-      console.error(error);
-      return new Map<string, ObjectRef>();
-    }),
+    // Names are a nicety; the list stands without them. Only the household's own list has them:
+    // no resolver answers for an account.
+    (shares.length === 0 ? Promise.resolve([]) : listMembers(ctx.api, signal)).catch(
+      (error: unknown) => {
+        if (!signal.aborted) console.error(error);
+        return [];
+      },
+    ),
   ]);
+  const names = new Map(members.map((who) => [who.id, who.display_name]));
   return {
     // A share the caller can no longer resolve, such as a trashed file, is left out.
     entries: shares.flatMap((share) => {
       const ref = refs.get(share.object.id);
       if (!ref) return [];
       const { id, type, title, mime, deep_link, shared_space: space } = ref;
-      const sharer = sharers.get(sharerOf(share) ?? "")?.title;
+      const sharer = names.get(sharerOf(share) ?? "");
       return {
         id: share.id,
         name: space?.itself ? filesOf(space.owner_name) : title || t.untitled,

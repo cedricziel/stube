@@ -7,12 +7,14 @@ const ROOT = "Home";
 
 type Owner = NonNullable<FileNode["shared_space"]>;
 
+export type Resolved = Schemas["ResolveResult"]["items"][number];
+
 /** The objects as the server describes them, with the space of somebody else they lie in. */
 export async function resolveObjects(
   api: ApiAccess,
   ids: readonly string[],
   signal?: AbortSignal,
-): Promise<Schemas["ResolveResult"]["items"]> {
+): Promise<Resolved[]> {
   const { data } = await clientOf(api).POST("/api/v1/objects/resolve", {
     body: { ids: [...ids] },
     ...(signal && { signal }),
