@@ -127,6 +127,17 @@ export const deFormal: Texts = {
     signedOut:
       "Sie sind abgemeldet. Laden Sie die Seite neu und melden Sie sich wieder an.",
   },
+  recent: {
+    ...de.recent,
+    full: (calendar) =>
+      `In ${calendar} ist kein Platz mehr. Löschen Sie dort einen Termin, bevor Sie einen wiederherstellen.`,
+    unreadable: (name) =>
+      `„${name}“ kann nicht gelesen werden und lässt sich deshalb nicht wiederherstellen.`,
+    signedOut:
+      "Sie sind abgemeldet. Laden Sie die Seite neu und melden Sie sich wieder an.",
+    unknown:
+      "Der Server hat nicht geantwortet. Deshalb ist nicht klar, ob der Termin wiederhergestellt wurde. Versuchen Sie es noch einmal: Wiederhergestellt wird nur einmal.",
+  },
   naming: {
     ...de.naming,
     nameMissing: "Geben Sie dem Kalender einen Namen.",

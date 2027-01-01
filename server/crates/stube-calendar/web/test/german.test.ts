@@ -135,7 +135,7 @@ test("asks before a shared calendar goes, with du and Sie", () => {
 });
 
 /** Everything it says to a person; the texts that take a unit or an audience get a real one. */
-const spoken = ({ reminders, deleteEvent, ...rest }: Texts) => [
+const spoken = ({ reminders, deleteEvent, recent, ...rest }: Texts) => [
   rest,
   reminders.rings(false),
   reminders.before(2, "day"),
@@ -145,6 +145,21 @@ const spoken = ({ reminders, deleteEvent, ...rest }: Texts) => [
     deleteEvent.one(who),
     deleteEvent.following(who),
   ]),
+  recent.title,
+  recent.in("x"),
+  recent.description("x"),
+  recent.deleted("2. Januar", "15. März", "1. Februar"),
+  recent.replaced("2. Januar", "14:05", "15. März", "1. Februar"),
+  recent.none,
+  recent.loadFailed,
+  recent.question("x"),
+  recent.replaces,
+  recent.confirm,
+  recent.tooLate("x"),
+  recent.full("x"),
+  recent.unreadable("x"),
+  recent.signedOut,
+  recent.unknown,
 ];
 
 test("says in German when events may be private", () => {

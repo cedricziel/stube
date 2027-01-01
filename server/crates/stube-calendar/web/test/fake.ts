@@ -97,6 +97,17 @@ export async function action(
   await fireEvent.click(button);
 }
 
+/** A kept event that can come back, with the event the fake puts back. */
+export interface Kept {
+  id: string;
+  name: string;
+  reason: "deleted" | "replaced";
+  kept_at: string;
+  restorable_until: string;
+  starts_at: string | null;
+  event?: Occurrence;
+}
+
 /** The calendars behind a page. */
 export class Fake {
   days: Occurrence[] = [];
@@ -107,6 +118,10 @@ export class Fake {
   ];
   /** Those that this person can bring back. */
   deleted: Calendar[] = [];
+  /** Kept events, by calendar. */
+  readonly deletions = new Map<string, Kept[]>();
+  /** How many kept rows one page of the fake answers. */
+  deletionPageSize = 50;
   /** A status for every request, once set. */
   denied = 0;
   pageSize = 200;
@@ -131,10 +146,12 @@ export class Fake {
   /** Answers an event itself, and every change. `undefined` answers 404. */
   event: (path: string, init?: RequestInit) => Response | undefined = () =>
     undefined;
+  /** Answers these requests first, in their place. */
+  readonly next: (() => Response | Promise<Response>)[] = [];
 
-  static problem(status: number, title: string) {
+  static problem(status: number, title: string, more: object = {}) {
     return Response.json(
-      { title },
+      { title, status, ...more },
       { status, headers: { "Content-Type": "application/problem+json" } },
     );
   }
@@ -142,6 +159,8 @@ export class Fake {
   private answer(path: string, init?: RequestInit) {
     if (init?.method) this.sent.push({ path, init });
     if (this.denied) return Fake.problem(this.denied, "Access revoked");
+    const reply = this.next.shift();
+    if (reply) return reply();
     const url = new URL(path, "https://stube.example");
     if (url.pathname === "/api/calendar/v1/calendars" && !init?.method) {
       const custom = this.calendarList(path, init);
@@ -182,6 +201,17 @@ export class Fake {
       return Response.json({ items: this.members, next_cursor: null });
     if (url.pathname.startsWith("/api/v1/"))
       return this.core(path, init) ?? Fake.problem(404, "Not found");
+    const kept =
+      /^\/api\/calendar\/v1\/calendars\/([^/]+)\/deletions(?:\/([^/]+)\/restore)?$/.exec(
+        url.pathname,
+      );
+    if (kept)
+      return this.kept(
+        init?.method ?? "GET",
+        kept[1] ?? "",
+        kept[2],
+        url.searchParams,
+      );
     if (url.pathname !== "/api/calendar/v1/occurrences")
       return this.event(path, init) ?? Fake.problem(404, "Not found");
     this.asked.push(url.searchParams);
@@ -219,10 +249,55 @@ export class Fake {
     );
   }
 
+  private kept(
+    method: string,
+    id: string,
+    deletion: string | undefined,
+    query: URLSearchParams,
+  ) {
+    const calendar = this.calendars.find((one) => one.id.endsWith(":" + id));
+    if (!calendar) return Fake.problem(404, "Not found");
+    if (!calendar.can_change) return Fake.problem(403, "Access revoked");
+    const list = this.deletions.get(calendar.id) ?? [];
+    if (deletion) {
+      if (method !== "POST") return Fake.problem(404, "Not found");
+      const at = list.findIndex((row) => row.id === deletion);
+      if (at < 0) return Fake.problem(404, "Not found");
+      const [row] = list.splice(at, 1);
+      this.deletions.set(calendar.id, list);
+      if (row?.event) {
+        this.days = [
+          ...this.days.filter((day) => day.id !== row.event?.id),
+          row.event,
+        ];
+      }
+      return Response.json({
+        id: row?.event?.id ?? "stube:calendar:event:restored",
+        etag: '"restored"',
+        calendar: calendar.id,
+        ical: "",
+        event: null,
+        has_reminder: false,
+      });
+    }
+    if (method !== "GET") return Fake.problem(404, "Not found");
+    const from = Number(query.get("cursor") ?? 0);
+    const limit = Math.min(
+      Number(query.get("limit") ?? 50),
+      this.deletionPageSize,
+    );
+    const end = from + limit;
+    const items = list.slice(from, end).map(({ event: _event, ...row }) => row);
+    return Response.json({
+      items,
+      next_cursor: end < list.length ? String(end) : null,
+    });
+  }
+
   /** The host of a page, for `open` or the module's own `mount`. */
-  host(locale: string, route = "/") {
+  host(locale: string, route = "/", timeZone = zone) {
     const base = createTestContext({
-      session: { locale, timeZone: zone, accountId: this.accountId },
+      session: { locale, timeZone, accountId: this.accountId },
       route,
     });
     this.ctx = Object.defineProperties(
@@ -261,7 +336,7 @@ export class Fake {
     return this.ctx;
   }
 
-  open(locale = "en-GB", route = "/") {
-    return render(Root, { ctx: this.host(locale, route) });
+  open(locale = "en-GB", route = "/", timeZone = zone) {
+    return render(Root, { ctx: this.host(locale, route, timeZone) });
   }
 }

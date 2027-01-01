@@ -17,8 +17,8 @@ Check your app or explore the [roadmap](roadmap.md).
 | Apple Calendar | CalDAV events | U | U | U | U | U | U | U | — |
 | Apple Contacts | CardDAV, vCard 3.0 | U | U | U | U | U | U | U | — |
 | Apple Reminders | CalDAV VTODO | U | U | U | U | U | U | U | — |
-| Thunderbird | CalDAV events | U | U | U | U | U | U | U | — |
-| Thunderbird | CardDAV contacts | U | U | U | U | U | U | U | — |
+| Thunderbird | CalDAV events | U | Verified | Verified | Verified | U | Verified | U | [Stube df641c22762c43c59efc1025096d91492cdd1cd9, app Thunderbird 153.9.0esr build 20261207181813, Debian 12.15 amd64, 2027-01-01](https://github.com/cedricziel/stube/issues/2635#issuecomment-8289166937) |
+| Thunderbird | CardDAV contacts | U | Verified | Verified | Verified | U | Partial | U | [Stube 0872f674848d44833c34546da4bc7949f4ffa1c0, app Thunderbird 153.9.0esr build 20261207181813, Debian 12.15 amd64, 2027-01-01](https://github.com/cedricziel/stube/issues/2635#issuecomment-8284514734) |
 | Thunderbird | CalDAV VTODO | Verified | Verified | Verified | Verified | U | U | Verified | [Stube f542fca65cc347fe4458efe76926380c9268f688, app Thunderbird 153.9.0esr build 20261207181813, Debian 12.15 amd64, 2026-12-31](https://github.com/cedricziel/stube/issues/2635#thunderbird-tasks-on-debian-12) |
 | DAVx⁵ on Android | CalDAV events | U | U | U | U | U | U | U | — |
 | DAVx⁵ on Android | CardDAV contacts | U | U | U | U | U | U | U | — |

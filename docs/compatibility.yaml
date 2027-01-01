@@ -69,10 +69,22 @@ clients:
     results: [U, U, U, U, U, U, U]
   - app: Thunderbird
     workflow: CalDAV events
-    results: [U, U, U, U, U, U, U]
+    results: [U, Verified, Verified, Verified, U, Verified, U]
+    evidence:
+      build: df641c22762c43c59efc1025096d91492cdd1cd9
+      version: Thunderbird 153.9.0esr build 20261207181813
+      os: Debian 12.15 amd64
+      date: "2027-01-01"
+      url: https://github.com/cedricziel/stube/issues/2635#issuecomment-8289166937
   - app: Thunderbird
     workflow: CardDAV contacts
-    results: [U, U, U, U, U, U, U]
+    results: [U, Verified, Verified, Verified, U, Partial, U]
+    evidence:
+      build: 0872f674848d44833c34546da4bc7949f4ffa1c0
+      version: Thunderbird 153.9.0esr build 20261207181813
+      os: Debian 12.15 amd64
+      date: "2027-01-01"
+      url: https://github.com/cedricziel/stube/issues/2635#issuecomment-8284514734
   - app: Thunderbird
     workflow: CalDAV VTODO
     results: [Verified, Verified, Verified, Verified, U, U, Verified]

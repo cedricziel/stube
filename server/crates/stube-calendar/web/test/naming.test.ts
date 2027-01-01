@@ -94,7 +94,7 @@ test("renames it and changes its colour", async () => {
       within(await view.findByRole("menu", { name: `More for ${name}` }))
         .getAllByRole("menuitem")
         .map((item) => item.textContent.trim()),
-    ).toEqual(["Change colour for you", "Save as a file"]);
+    ).toEqual(["Change colour for you", "Recently deleted", "Save as a file"]);
   }
 });
 
