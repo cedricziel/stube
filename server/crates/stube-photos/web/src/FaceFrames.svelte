@@ -50,8 +50,11 @@
         style:inset-block-start={part(y)}
         style:inline-size={part(wide)}
         style:block-size={part(high)}
-        onclick={() => {
-          onpick(face);
+        onclick={(event) => {
+          // On a laptop with a touchscreen a finger reaches frames that only the mouse shows.
+          const touched =
+            event instanceof PointerEvent && event.pointerType === "touch";
+          if (shown || !touched) onpick(face);
         }}
       >
         <span

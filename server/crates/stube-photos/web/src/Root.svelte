@@ -284,6 +284,8 @@
   }
   /** Counts the corrections made in a viewer, after which the page of a person reads them again. */
   let corrected = $state(0);
+  /** Whether the photo of a link closes because the page of a person takes its place. */
+  let toPerson = false;
   setContext(FACES, {
     get on() {
       return albumsAllowed && faces === true;
@@ -291,6 +293,7 @@
     show: (id: string) => {
       // The viewer of this page closes by itself only when the page changes.
       viewerOpen = false;
+      toPerson = assetRoute !== null;
       ctx.navigate(personPath(id));
     },
     changed: () => {
@@ -2299,7 +2302,8 @@
         canDownload={ctx.session.kind !== "link"}
         canAddToAlbum={albumsAllowed}
         onclose={() => {
-          ctx.navigate("/", { replace: true });
+          if (toPerson) toPerson = false;
+          else ctx.navigate("/", { replace: true });
         }}
       />
     {/if}

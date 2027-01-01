@@ -5,6 +5,7 @@
     Button,
     Cover,
     Dialog,
+    focusedElement,
     Icon,
     IconButton,
     TextField,
@@ -92,7 +93,8 @@
   /** Whether the member is asked before two become one person, which cannot be undone. */
   let joining = $state(false);
 
-  $effect(() => {
+  // Before the dialog opens, which gives the focus to the first thing in it.
+  $effect.pre(() => {
     if (!open) return;
     untrack(() => {
       asking = named === null;
@@ -145,10 +147,17 @@
     };
   });
 
-  async function ask(): Promise<void> {
-    asking = true;
+  /** Gives the focus back to the dialog when what had it is gone. */
+  async function keepFocus(): Promise<void> {
     await tick();
-    body?.querySelector<HTMLElement>("input")?.focus();
+    const dialog = body?.closest("dialog");
+    if (!dialog || dialog.contains(focusedElement())) return;
+    (body?.querySelector<HTMLElement>("input") ?? dialog).focus();
+  }
+
+  function ask(): Promise<void> {
+    asking = true;
+    return keepFocus();
   }
 
   async function refuse(why: string): Promise<void> {
@@ -164,7 +173,7 @@
     if (chosen) {
       if (group) {
         joining = true;
-        return;
+        return keepFocus();
       }
       return send({ is: "known", person: chosen });
     }
@@ -173,7 +182,9 @@
     if (Array.from(wanted).length > MAX_NAME)
       return refuse(all.name.long(MAX_NAME));
     fault = undefined;
-    if (warned !== fold(wanted)) {
+    const repeated =
+      unanswered?.request === asText({ is: "new", name: wanted });
+    if (!repeated && warned !== fold(wanted)) {
       saving = true;
       try {
         const same = (await find(wanted, signal)).filter(
@@ -223,13 +234,16 @@
     else await namePerson(api, read, answer.name, key, signal);
   }
 
-  async function send(answer: Answer): Promise<void> {
-    if (saving) return;
-    const wanted = JSON.stringify([
+  const asText = (answer: Answer): string =>
+    JSON.stringify([
       answer.is,
       answer.is === "new" ? answer.name : "",
       answer.is === "known" ? answer.person.id : "",
     ]);
+
+  async function send(answer: Answer): Promise<void> {
+    if (saving) return;
+    const wanted = asText(answer);
     if (unanswered?.request !== wanted)
       unanswered = { request: wanted, key: crypto.randomUUID() };
     saving = true;
@@ -251,6 +265,7 @@
     } finally {
       saving = false;
     }
+    if (open) await keepFocus();
   }
 
   function explain(error: unknown): void {
@@ -298,7 +313,6 @@
           error={fault}
           description={group ? texts.everywhere : texts.onlyHere}
           autocomplete="off"
-          disabled={saving}
           oninput={() => {
             fault = undefined;
             message = null;
@@ -357,7 +371,13 @@
   {#snippet actions()}
     {#if joining && chosen}
       {const person = $derived(chosen)}
-      <Button disabled={saving} onclick={() => (joining = false)}>
+      <Button
+        disabled={saving}
+        onclick={() => {
+          joining = false;
+          void keepFocus();
+        }}
+      >
         {all.same.back}
       </Button>
       <Button

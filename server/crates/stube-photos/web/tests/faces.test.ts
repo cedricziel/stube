@@ -2,7 +2,14 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { asset, json, open, problem, type Options } from "./albums-helpers.ts";
+import {
+  asset,
+  json,
+  open,
+  photo,
+  problem,
+  type Options,
+} from "./albums-helpers.ts";
 import { de } from "../src/texts/de.ts";
 
 beforeAll(polyfillDialog);
@@ -45,9 +52,10 @@ interface Server {
 function library(
   { on = true, faces = THREE, people = KNOWN, write }: Server = {},
   options: Options = {},
+  path = "/",
 ) {
   const sent: Sent[] = [];
-  const app = open("/", {
+  const app = open(path, {
     ...options,
     other: (url, init) => {
       const { pathname } = url;
@@ -58,6 +66,19 @@ function library(
             semantic: { enabled: false, reading: false },
             faces: { enabled: on },
           },
+        });
+      if (pathname.endsWith(`/assets/${uuid(1)}`))
+        return json({
+          ...photo(1),
+          width: 320,
+          height: 240,
+          file_name: "IMG_1.JPG",
+          media_type: "image/jpeg",
+          size: 1000,
+          revision: 1,
+          state: "ready",
+          camera: {},
+          sources: {},
         });
       if (pathname.endsWith(`/assets/${uuid(1)}/faces`))
         return json({ items: faces });
@@ -167,6 +188,18 @@ describe("Faces in the viewer", () => {
         replace: false,
       },
     ]);
+  });
+
+  it("opens_the_photos_of_somebody_from_a_photo_opened_by_its_link", async () => {
+    const app = library({}, {}, `/asset/${encodeURIComponent(asset(1))}`);
+    await fireEvent.click(await screen.findByRole("button", { name: "Info" }));
+    const list = await screen.findByRole("region", { name: "In this photo" });
+    await fireEvent.click(within(list).getByRole("button", { name: "Anna" }));
+    await save(await who("Anna"), "Show photos");
+
+    const path = `/person/${encodeURIComponent(personId(1))}`;
+    await new Promise((done) => setTimeout(done, 50));
+    expect(app.ctx.calls.navigate).toEqual([{ path, replace: false }]);
   });
 
   it("names_somebody_found_in_other_photos_too", async () => {
@@ -339,11 +372,15 @@ describe("Faces in the viewer", () => {
   });
 
   it("sends_the_same_answer_again_after_a_lost_one", async () => {
+    const people = [...KNOWN];
     const app = library({
-      write: (_, count) =>
-        count === 1
-          ? Promise.reject(new TypeError("offline"))
-          : json(person(2, "Lena")),
+      people,
+      write: (_, count) => {
+        if (count > 1) return json(person(2, "Lena"));
+        // It was done, and only the answer is lost.
+        people.push(person(4, "Lena"));
+        return Promise.reject(new TypeError("offline"));
+      },
     });
     await fireEvent.click(
       within(await openDetails()).getByRole("button", { name: /Face 3/ }),

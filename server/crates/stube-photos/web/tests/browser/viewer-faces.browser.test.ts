@@ -59,7 +59,7 @@ async function openPhoto() {
     thumbhash: null,
     thumb_v: "v1",
   }));
-  ctx.api.fetch = (path) => {
+  ctx.api.fetch = (path, init) => {
     const { pathname } = new URL(path, location.origin);
     if (pathname.endsWith("/status"))
       return Promise.resolve(
@@ -83,8 +83,41 @@ async function openPhoto() {
           })),
         }),
       );
+    if (init?.method === "PUT")
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            type: "urn:stube:problem:forbidden",
+            title: "Forbidden",
+            status: 403,
+          }),
+          {
+            status: 403,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
+      );
     if (pathname.endsWith("/persons"))
-      return Promise.resolve(json({ items: [], next_cursor: null }));
+      return Promise.resolve(
+        json({
+          items: path.includes("Ben")
+            ? [
+                {
+                  id: `stube:photos:person:${uuid(3)}`,
+                  name: "Ben",
+                  hidden: false,
+                  revision: 1,
+                  cover: {
+                    face: `stube:photos:face:${uuid(30)}`,
+                    asset: items[0]?.id,
+                    box: BOXES[0],
+                  },
+                },
+              ]
+            : [],
+          next_cursor: null,
+        }),
+      );
     return Promise.resolve(
       pathname === "/api/photos/v1/timeline/buckets"
         ? json({ buckets: [{ key: "2026-07", count: 2, etag: '"b"' }] })
@@ -143,7 +176,43 @@ function expectOnFaces(dialog: HTMLElement): void {
   });
 }
 
+/** What has the focus, also inside the window of the app. */
+function focused(): Element | null {
+  let at = document.activeElement;
+  while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+  return at;
+}
+
 describe("Frames in the viewer", () => {
+  it("the_question_keeps_the_keyboard", async () => {
+    await page.viewport(1000, 800);
+    const dialog = await openPhoto();
+    await userEvent.click(screen.getByRole("button", { name: "Show faces" }));
+    const [anna, nobody] = frames(dialog);
+    nobody?.focus();
+    await userEvent.keyboard("{Enter}");
+    const asked = await screen.findByRole("dialog", { name: "Who is this?" });
+    const field = () => asked.querySelector("input");
+    await waitFor(() => {
+      expect(focused()).toBe(field());
+    });
+    await userEvent.keyboard("Ben{Enter}");
+    await screen.findByText(/already somebody called Ben/);
+    expect(focused()).toBe(field());
+    await userEvent.keyboard("{Enter}");
+    await screen.findByText(/You can't change people/);
+    await waitFor(() => {
+      expect(asked.contains(focused())).toBe(true);
+    });
+    await userEvent.keyboard("{Escape}");
+    anna?.focus();
+    await userEvent.keyboard("{Enter}");
+    await screen.findByRole("dialog", { name: "Anna" });
+    await waitFor(() => {
+      expect(focused()?.textContent).toContain("Somebody else");
+    });
+  });
+
   it("stay_on_the_faces_in_a_wide_and_a_tall_window_and_beside_the_details", async () => {
     await page.viewport(1200, 500);
     const dialog = await openPhoto();
@@ -202,9 +271,15 @@ describe("Frames in the viewer", () => {
   it("a_finger_that_taps_a_face_opens_it_and_one_that_swipes_moves_on", async () => {
     await page.viewport(390, 844);
     const dialog = await openPhoto();
-    await userEvent.click(screen.getByRole("button", { name: "Show faces" }));
     const [anna] = frames(dialog);
     if (!anna) throw new Error("no frame");
+    // Also where a mouse is there too, as on a laptop with a touchscreen.
+    anna.dispatchEvent(
+      new PointerEvent("click", { bubbles: true, pointerType: "touch" }),
+    );
+    await new Promise((done) => setTimeout(done, 200));
+    expect(screen.queryByRole("dialog", { name: "Anna" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Show faces" }));
     const at = anna.getBoundingClientRect();
     const finger = (type: string, x: number) =>
       anna.dispatchEvent(
