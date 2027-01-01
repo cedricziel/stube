@@ -45,6 +45,12 @@ final class WatchShopping {
   /// Expected household ID in the server manifest.
   final String household;
 
+  /// A Watch with a sign-in of its own stores a list only if both are the same.
+  Map<String, String> get _member => {
+    'household': household,
+    'account': accountId,
+  };
+
   final _context = _generation();
   static String _generation() {
     final random = Random.secure();
@@ -98,6 +104,7 @@ final class WatchShopping {
         return {
           'status': 'ok',
           'context': _context,
+          'member': _member,
           'household': home['name'] as String,
           ...summary,
         };
@@ -112,6 +119,7 @@ final class WatchShopping {
       final directory = {
         'status': 'ok',
         'context': _context,
+        'member': _member,
         'household': home['name'] as String,
         'lists': [
           for (final row in lists)

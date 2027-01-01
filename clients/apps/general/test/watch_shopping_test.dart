@@ -423,6 +423,7 @@ void main() {
     ).read({});
     expect(page.remove('status'), 'ok');
     page.remove('context');
+    expect(page.remove('member'), {'household': 'home', 'account': 'me'});
     expect(jsonDecode(jsonEncode(page)), example['page']);
   });
 }

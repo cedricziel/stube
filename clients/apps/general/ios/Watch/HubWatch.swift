@@ -20,7 +20,9 @@ struct HubWatch: App {
 }
 
 final class Phone: NSObject, ObservableObject, WCSessionDelegate {
-  @Published private(set) var shopping = Shopping() {
+  @Published private(set) var shopping = Shopping(
+    StoredList(file: .applicationSupportDirectory.appending(path: "list.json"))
+  ) {
     didSet {
       if shopping.face != oldValue.face { publishCount() }
     }
@@ -170,11 +172,11 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
         refresh()
         return
       }
-      guard shopping.isPending(request) else { return }
+      let expected = shopping.isPending(request)
       if case .reply(let fields) = answer {
         shopping.receive(fields, for: request, at: .now)
-        followPhone()
-      } else {
+        if expected { followPhone() }
+      } else if expected {
         refresh(list: list, canRetry: canRetry, serverGone: true)
       }
     }
@@ -230,7 +232,9 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   private func readSignIn() {
     do {
-      signedIn = try keychain.read() != nil
+      let member = try keychain.read()?.member
+      signedIn = member != nil
+      shopping.belongs(to: member, at: .now)
     } catch {
       // The Watch is locked. What was known stays.
     }
@@ -247,14 +251,17 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   private func answer(_ message: [String: Any]) async -> String? {
+    if message["directOff"] != nil {
+      // Telling the server takes a while. A list still on its way must not be stored.
+      await MainActor.run { shopping.belongs(to: nil, at: .now) }
+    }
     guard let said = await lists.signIn.answer(message) else { return nil }
-    if said == "on" || said == "off" {
-      await MainActor.run {
-        readSignIn()
-        shopping = Shopping()
-        path = []
-        refresh()
-      }
+    await MainActor.run {
+      readSignIn()
+      guard said == "on" || said == "off" else { return }
+      shopping = Shopping(shopping.stored)
+      path = []
+      refresh()
     }
     return said
   }
@@ -296,6 +303,15 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   func expire() {
     shopping.expire(at: .now)
     if !shopping.loading { refresh() }
+  }
+
+  /// Reads again once the server is back, which nothing else reports.
+  @MainActor func followServer() async {
+    while !Task.isCancelled {
+      try? await Task.sleep(for: .seconds(30))
+      guard active, signedIn, await lists.signIn.serverAnswers() else { continue }
+      if shopping.offline, !shopping.loading { refresh() }
+    }
   }
 
   func session(
@@ -348,8 +364,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
     DispatchQueue.main.async {
-      if message["directOff"] != nil, self.signedIn {
-        Task { _ = await self.answer(["directOff": ""]) }
+      if message["directOff"] != nil {
+        // The app may run in the background and not have looked yet.
+        self.readSignIn()
+        if self.signedIn { Task { _ = await self.answer(["directOff": ""]) } }
       }
       if message["clockChanged"] != nil {
         self.shopping.clockChanged()
@@ -371,7 +389,7 @@ struct ShoppingView: View {
   var body: some View {
     NavigationStack(path: $phone.path) {
       List {
-        status
+        status()
         if shopping.accessEnded {
           Text("Access without iPhone ended. Turn on “Use the Watch without iPhone” again in Hub.")
             .font(.footnote)
@@ -381,12 +399,12 @@ struct ShoppingView: View {
           Label("Today", systemImage: "calendar")
         }
         .disabled(shopping.readOnly)
-        if let page = shopping.directory, shopping.message == nil {
+        if let page = shopping.directory, shopping.message == nil || shopping.restored {
           Section {
             NavigationLink(value: Shopping.assigned) {
               Label("My due tasks", systemImage: "checklist")
             }
-            .disabled(shopping.readOnly)
+            .disabled(shopping.readOnly || shopping.restored)
             ForEach(page.lists) { list in
               NavigationLink(value: list.id) {
                 Label {
@@ -421,7 +439,7 @@ struct ShoppingView: View {
           if id == Shopping.todayRoute {
             TodayRows(phone: phone)
           } else {
-            status
+            status(id)
             alone
           }
           if id != Shopping.todayRoute, let page = shopping.pageForList(id) {
@@ -473,9 +491,15 @@ struct ShoppingView: View {
     .task(id: shopping.deadline) {
       guard let deadline = shopping.deadline else { return }
       do {
-        try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
+        // The sleep can end a little early by the clock that the deadline uses.
+        while deadline > .now {
+          try await Task.sleep(for: .seconds(deadline.timeIntervalSinceNow))
+        }
         phone.expire()
       } catch {}
+    }
+    .task(id: shopping.offline) {
+      if shopping.offline { await phone.followServer() }
     }
   }
 
@@ -493,12 +517,13 @@ struct ShoppingView: View {
     }
   }
 
-  @ViewBuilder private var status: some View {
+  /// The time belongs to the rows, so a list without any shows none.
+  @ViewBuilder private func status(_ id: String? = nil) -> some View {
     if let message = shopping.message {
       VStack(alignment: .leading) {
         Text(LocalizedStringKey(message))
         if shopping.completion != nil { Text("Completion unconfirmed. Refresh to check.") }
-        if let updated = shopping.updated {
+        if let updated = shopping.updated, id == nil || shopping.page?.selected == id {
           Text("Updated \(updated, style: .time)").font(.footnote)
         }
       }

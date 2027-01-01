@@ -64,6 +64,8 @@ struct Shopping {
     let today: String?
     var next: String?
     var chores: [Chore]?
+    /// An older Hub does not say so.
+    var member: Member?
     var isEmpty: Bool { items.isEmpty && (chores ?? []).isEmpty }
     var remaining: [Item] { items.filter { !$0.checked } }
     var completed: [Item] { items.filter(\.checked) }
@@ -101,6 +103,8 @@ struct Shopping {
     let context, list: String?
     /// Goes to the server, and never changes anything.
     var direct = false
+    /// The member looks at this list. Hub also reads one by itself.
+    var opened = false
     var change: Change?
     var addition: Addition?
     var completion: Completion?
@@ -164,6 +168,10 @@ struct Shopping {
   private(set) var accessEnded = false
   /// Pages read since the app opened, so that going back does not start from nothing.
   private var kept: [String: (page: Page, updated: Date)] = [:]
+  /// What outlives the app, on a Watch with a sign-in of its own.
+  private(set) var stored: StoredList?
+  /// The page comes from there.
+  private(set) var restored = false
   private(set) var face: FaceCount?
   private(set) var page: Page?
   private(set) var updated: Date?
@@ -171,6 +179,7 @@ struct Shopping {
   var weeklyUnavailable: Bool { message == nil && page?.selected != nil && page?.chores == nil }
   var showsEmpty: Bool { message == nil && !weeklyUnavailable && page?.isEmpty == true }
   var loading: Bool { pending != nil }
+  var offline: Bool { message == "Offline" }
   /// The phone went out of reach and the Watch has not called itself offline yet.
   private(set) var interrupted = false
   /// A read may be replaced by a tap. A change may not.
@@ -183,7 +192,19 @@ struct Shopping {
     return known(at: .now).values.filter { $0.page.selected != Self.todayRoute }
       .max { $0.updated < $1.updated }?.page
   }
-  var deadline: Date? { updated.map { Self.expiry(of: page, read: $0) } }
+  var deadline: Date? {
+    updated.map {
+      restored ? $0.addingTimeInterval(StoredList.lifetime) : Self.expiry(of: page, read: $0)
+    }
+  }
+
+  init(_ stored: StoredList? = nil) { self.stored = stored }
+
+  /// Says who is signed in on this Watch. Nobody else may see the stored list.
+  mutating func belongs(to member: Member?, at now: Date) {
+    stored?.member = member
+    if member == nil { stored?.delete() } else { _ = stored?.read(at: now) }
+  }
 
   private static func expiry(of page: Page?, read updated: Date) -> Date {
     let expiry = updated.addingTimeInterval(FaceCount.lifetime)
@@ -283,11 +304,13 @@ struct Shopping {
   /// The server no longer accepts the Watch. Only a member can turn it on again, in Hub.
   mutating func endAccess() {
     clear()
+    belongs(to: nil, at: .now)
     accessEnded = true
   }
 
   mutating func begin(list: String? = nil, writing: Bool = false, direct: Bool = false) -> Request {
-    let request = Request(context: context, list: target(list), direct: direct)
+    let request = Request(
+      context: context, list: target(list), direct: direct, opened: list != nil)
     pending = (request.id, writing, false, direct)
     interrupted = false
     holding = false
@@ -326,7 +349,7 @@ struct Shopping {
 
   mutating func clear(_ reason: String? = nil) {
     let ended = accessEnded
-    self = Shopping()
+    self = Shopping(stored)
     accessEnded = ended
     message = reason
   }
@@ -344,6 +367,7 @@ struct Shopping {
     kept = [:]
     page = nil
     updated = nil
+    restored = false
     message = nil
   }
 
@@ -362,23 +386,33 @@ struct Shopping {
       close()
       message = "Offline"
     }
+    if let list = stored?.read(at: now) {
+      (page, updated) = list
+      selection = list.page.selected
+      restored = true
+    }
   }
 
   mutating func expire(at now: Date) {
     if face?.value(at: now) == nil { face = nil }
     kept = known(at: now)
-    guard let deadline, now >= deadline else { return }
+    let list = stored?.read(at: now)
+    guard restored ? list == nil : now >= deadline ?? .distantFuture else { return }
     draft = nil
     addition = nil
     page = nil
     updated = nil
+    restored = false
   }
 
   @discardableResult
   mutating func receive(_ result: [String: Any], for request: Request, at now: Date) -> Bool {
+    let status = result["status"] as? String
+    // A refusal counts even if the member left before it came.
+    if status == "denied" || status == "signedOut" { stored?.delete() }
     guard let pendingRequest = pending, pendingRequest.id == request.id else { return false }
     pending = nil
-    switch result["status"] as? String {
+    switch status {
     case "offline": disconnect(at: now)
     case "signedOut": clear("Sign in to Hub on iPhone.")
     case "reset":
@@ -431,7 +465,9 @@ struct Shopping {
       selection = incoming.selected
       page = incoming
       updated = now
+      restored = false
       keep(incoming, completed: completed, at: now)
+      store(incoming, opened: request.opened, at: now)
       face = incoming.name.map { _ in
         FaceCount(
           count: incoming.remaining.count, deadline: now.addingTimeInterval(FaceCount.lifetime))
@@ -456,6 +492,21 @@ struct Shopping {
       entry.page.lists.map(\.id) + (entry.page.chores ?? []).compactMap(\.list)
     }
     return !Set(known).isSubset(of: incoming.lists.map(\.id))
+  }
+
+  private func store(_ incoming: Page, opened: Bool, at now: Date) {
+    guard let stored, let member = stored.member else { return }
+    guard let owner = incoming.member, member.matches(owner) else {
+      stored.delete()
+      return
+    }
+    if opened, incoming.name != nil {
+      stored.save(incoming, at: now)
+    } else if incoming.selected != Self.todayRoute, let list = stored.read(at: now)?.page,
+      !incoming.lists.contains(where: { $0.id == list.selected })
+    {
+      stored.delete()
+    }
   }
 
   private mutating func keep(_ incoming: Page, completed: Bool, at now: Date) {
