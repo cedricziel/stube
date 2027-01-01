@@ -7,6 +7,7 @@
     NotificationClient,
     Page,
   } from "../context/notifications.ts";
+  import { titleOf } from "../place.ts";
   import { texts } from "../texts/index.ts";
 
   const t = texts();
@@ -113,7 +114,7 @@
   }
 
   const name = (notice: Notice): string =>
-    notice.subject?.title ?? notice.title;
+    notice.subject ? titleOf(notice.subject) : notice.title;
   const when = $derived(
     new Intl.DateTimeFormat(locale, {
       day: "numeric",
@@ -159,7 +160,7 @@
                 </span>{/if}
               <span class="title">{notice.title}</span>
               {#if notice.subject}
-                <span class="subject">{notice.subject.title}</span>
+                <span class="subject">{titleOf(notice.subject)}</span>
               {/if}
               {#if notice.body}<span class="body">{notice.body}</span>{/if}
               <span class="meta">

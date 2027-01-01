@@ -122,6 +122,15 @@ describe("notification tray", () => {
     expect(await axeViolations(document.body)).toEqual([]);
   });
 
+  it("names_whose_whole_space_was_shared", async () => {
+    const space = { owner_name: "Robin", folders: [], itself: true };
+    const shared = { ...notice(2), title: "A folder was shared with you" };
+    const subject = { ...shared.subject, title: "-", shared_space: space };
+    show(server([notice(1), { ...shared, subject }]));
+    await openList();
+    expect(panel()).toContain("Robin's files");
+  });
+
   it("opens_the_subject_and_marks_read", async () => {
     const { open, calls } = show();
     await openList();
