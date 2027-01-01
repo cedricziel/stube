@@ -179,8 +179,15 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     .build()
 }
 
-/// The schema of [`PhotosAsset`] as one document, its parts under `$defs`.
+/// The schema of [`PhotosAsset`] for its tool.
 fn output_schema() -> serde_json::Value {
+    let mut parts = components();
+    parts.schemas.remove("PhotosLinkAsset");
+    self_contained("PhotosAsset", parts)
+}
+
+/// The schema `name` of `parts` as one document, the other parts under `$defs`.
+pub(crate) fn self_contained(name: &str, parts: Components) -> serde_json::Value {
     fn local(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Object(map) => {
@@ -195,12 +202,11 @@ fn output_schema() -> serde_json::Value {
             _ => {}
         }
     }
-    let mut root = serde_json::to_value(PhotosAsset::schema()).unwrap_or_default();
-    let mut defs = serde_json::to_value(components().schemas).unwrap_or_default();
-    if let Some(defs) = defs.as_object_mut() {
-        defs.remove("PhotosAsset");
-        defs.remove("PhotosLinkAsset");
-    }
+    let mut defs = serde_json::to_value(parts.schemas).unwrap_or_default();
+    let mut root = defs
+        .as_object_mut()
+        .and_then(|defs| defs.remove(name))
+        .unwrap_or_default();
     if let Some(root) = root.as_object_mut() {
         root.insert("$defs".to_owned(), defs);
     }
@@ -540,6 +546,24 @@ pub(crate) fn plain_extension(file_name: &str) -> Option<&str> {
     .then_some(extension)
 }
 
+/// A stored place as the reader is told it; nothing when it has no part.
+pub(crate) fn place_of(
+    stored: crate::place::Stored,
+    language: Language,
+) -> Option<PhotosAssetPlace> {
+    if stored.city.is_none() && stored.region.is_none() && stored.country.is_none() {
+        return None;
+    }
+    let country = stored.country.clone();
+    let (city, region, country_name) = crate::place::said_in(stored, language);
+    Some(PhotosAssetPlace {
+        city,
+        region,
+        country,
+        country_name,
+    })
+}
+
 fn view(
     id: Uuid,
     row: AssetRow,
@@ -560,23 +584,15 @@ fn view(
         }),
         _ => None,
     };
-    let place =
-        (row.place_city.is_some() || row.place_region.is_some() || row.place_country.is_some())
-            .then(|| {
-                let stored = crate::place::Stored {
-                    city: row.place_city,
-                    region: row.place_region,
-                    country: row.place_country.clone(),
-                    geoname: row.place_geoname,
-                };
-                let (city, region, country_name) = crate::place::said_in(stored, language);
-                PhotosAssetPlace {
-                    city,
-                    region,
-                    country: row.place_country,
-                    country_name,
-                }
-            });
+    let place = place_of(
+        crate::place::Stored {
+            city: row.place_city,
+            region: row.place_region,
+            country: row.place_country,
+            geoname: row.place_geoname,
+        },
+        language,
+    );
     let file_path = library.then(|| {
         if row.folder_path.is_empty() {
             row.file_name.clone()

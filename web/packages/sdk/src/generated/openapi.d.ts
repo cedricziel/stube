@@ -1704,6 +1704,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/v1/map/clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMapClusters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/v1/persons": {
         parameters: {
             query?: never;
@@ -7319,6 +7335,38 @@ export interface components {
             own: {
                 [key: string]: string;
             };
+        };
+        /** @description Photos that were taken near each other. */
+        PhotosMapCluster: {
+            /**
+             * @description The smallest box around the photos, `west,south,east,north`, as `bbox` takes it. No photo
+             *     of another cluster lies in it.
+             */
+            area: string;
+            /** Format: int64 */
+            count: number;
+            cover: components["schemas"]["PhotosMapCover"];
+            /**
+             * Format: double
+             * @description The mean position of the photos.
+             */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+            /** @description The place that all the photos share: a city, or else only a region or a country. */
+            place?: components["schemas"]["PhotosAssetPlace"];
+        };
+        /** @description The photos in a box of the map, grouped by where they were taken. */
+        PhotosMapClusters: {
+            /** @description The biggest first. */
+            clusters: components["schemas"]["PhotosMapCluster"][];
+        };
+        /** @description The newest photo of a cluster. */
+        PhotosMapCover: {
+            /** @description The global asset id. */
+            id: string;
+            /** @description The `v` of its thumbnail's address. */
+            thumb_v: string;
         };
         /** @description Who is the same person. */
         PhotosMergePersons: {
@@ -17700,6 +17748,76 @@ export interface operations {
             };
             /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMapClusters: {
+        parameters: {
+            query: {
+                /** @description The box of the map in degrees: west,south,east,north. West is greater than east when it crosses the 180th meridian */
+                bbox: string;
+                /** @description 0 to 20. The world is 2^(zoom + 2) cells wide, and photos in one cell are one cluster. The cells are larger when the box holds more than 2000 of them */
+                zoom: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photos of the caller's library in the box, by where they were taken */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosMapClusters"];
+                };
+            };
+            /** @description The box or the zoom is invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Share links cannot see where photos were taken */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The visible library exceeds the configured limit */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
