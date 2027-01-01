@@ -216,6 +216,15 @@ class HouseholdServer {
   /// The households the codes were given for.
   final filesPlaceCodes = <String?>[];
 
+  /// A problem status for a sign-in of the Watch, or null to give a code.
+  int? watchStatus;
+
+  /// Answers such a sign-in only once this completes.
+  Completer<void>? holdWatch;
+
+  /// The households the Watch's codes were given for.
+  final watchCodes = <String?>[];
+
   /// Answers a revocation only once this completes.
   Completer<void>? holdRevocation;
 
@@ -546,6 +555,15 @@ class HouseholdServer {
           'code': 'place-code-${filesPlaceCodes.length}',
           'expires_in': 60,
           'server': home,
+        });
+      case '/api/v1/me/watch-sign-ins':
+        if (holdWatch case final gate?) await gate.future;
+        if (watchStatus case final status?) return _problem(status);
+        watchCodes.add(household);
+        return _json({
+          'code': 'watch-code-${watchCodes.length}',
+          'expires_in': 60,
+          'server': 'https://public.example.org',
         });
       case '/api/v1/me/sessions':
         if (household != homeId || request.method != 'GET') {

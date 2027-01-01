@@ -25,6 +25,11 @@ A Watch with its own sign-in SHALL ask the server directly and SHALL ask the pai
 - **WHEN** the server answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
 - **THEN** the Watch removes the affected data and does not ask the iPhone for it.
 
+#### Scenario: Only the server is reachable
+
+- **WHEN** the Watch reaches the server but not the iPhone, and what the member wants still needs the iPhone
+- **THEN** shared lists with their weekly tasks stay readable, and the Watch turns off what needs the iPhone and says so.
+
 #### Scenario: Sign-in ended
 
 - **WHEN** renewing access returns `invalid_grant` or a request returns 401 `urn:stube:problem:unauthenticated` after a renewal

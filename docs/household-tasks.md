@@ -186,6 +186,24 @@ Choose **Lists → Today** to see the next timed event starting today on a calen
 
 If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
 
+### Use the Watch without iPhone
+
+You can read shared lists on the Watch while your iPhone is at home or switched off. The Watch needs cellular or Wi-Fi, and your server needs a public address that starts with https.
+
+1. Open Hub on the Watch and keep it near your iPhone.
+2. In Hub on the iPhone, open **Settings → Use the Watch without iPhone**.
+3. Tap **Turn on** and wait until Hub says that your Watch is connected.
+
+The Watch then asks your server first, and your iPhone only when it cannot reach the server. Without the iPhone, you can read shared lists and their weekly tasks. To add or check off items, or to open **My due tasks** or **Today**, keep the iPhone nearby.
+
+If Hub says that the Watch cannot reach your server, check that the address works outside your home. If your server needs an update, the Watch keeps using your iPhone.
+
+To end this, tap **Turn off** on the same page. Signing out of Hub or switching the household ends it too. If you lose the Watch, open **Settings → Sessions and devices** in Hub or your sessions on the web, and end **Stube on Apple Watch**. Hub does not connect the Watch again by itself.
+
+If the Watch says that access without iPhone ended, turn it on again in Hub. This can happen when the connection drops while the Watch renews its sign-in.
+
+### More about Hub on the Watch
+
 Hub on the Watch is in German when your Watch uses German, and in English otherwise. The language you choose in Hub on the iPhone doesn’t change it.
 
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.

@@ -21,10 +21,11 @@ This unblocks reading lists in group 3 and changing them in group 5.
 
 Requires groups 1 and 2.
 
-- [ ] 3.1 Add **Use the Watch without iPhone** to Hub, in English and German, with its states: off, connecting, connected, server needs an update, Watch not reachable, address not reachable. Prove with failing tests in `clients/apps/general/test/watch_direct_test.dart`: `hands_the_code_to_the_watch`, `says_what_is_missing` and `never_sends_its_own_tokens`, also with large text.
-- [ ] 3.2 Redeem, store and renew the sign-in on the Watch. Prove with failing Swift tests: `redeemsOnce`, `oneRenewalAtATime`, `storesBeforeUse`, `lateRetryIsNotSent` and `endedSignInIsDeleted`.
-- [ ] 3.3 Read shared lists directly, with the iPhone as second path. Prove with failing Swift tests: `phoneOffReadsList`, `refusalStaysRefused`, `unreachableServerUsesPhone` and `privateListStaysAway`. Read the shared examples in `watch_shopping_test.dart` too.
-- [ ] 3.4 Amend `add-hub-watch-companion`, `docs/household-tasks.md` and the `stube-ui` skill. Compile the Watch target for release on a Mac, and check on a real Watch with the iPhone switched off.
+- [x] 3.1 Add **Use the Watch without iPhone** to Hub, in English and German, with its states: off, connecting, connected, server needs an update, Watch not reachable, address not reachable. Prove with failing tests in `clients/apps/general/test/watch_direct_test.dart`: `hands_the_code_to_the_watch`, `says_what_is_missing` and `never_sends_its_own_tokens`, also with large text.
+- [x] 3.2 Redeem, store and renew the sign-in on the Watch. Prove with failing Swift tests: `redeemsOnce`, `oneRenewalAtATime`, `storesBeforeUse`, `lateRetryIsNotSent` and `endedSignInIsDeleted`.
+- [x] 3.3 Read shared lists directly, with the iPhone as second path. Prove with failing Swift tests: `phoneOffReadsList`, `refusalStaysRefused`, `unreachableServerUsesPhone` and `privateListStaysAway`. Read the shared examples in `watch_shopping_test.dart` too.
+- [x] 3.4 Amend `add-hub-watch-companion`, `docs/household-tasks.md` and the `stube-ui` skill. Compile the Watch target for release on a Mac.
+- [ ] 3.5 Check on a real Watch with the iPhone switched off, and record the result in #2618.
 
 A member sees current shared lists with the iPhone switched off.
 

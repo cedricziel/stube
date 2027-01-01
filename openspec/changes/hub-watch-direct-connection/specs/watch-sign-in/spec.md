@@ -16,6 +16,22 @@ Give a member's Apple Watch its own limited sign-in from Hub on the iPhone, with
 - **THEN** Hub sends the server's public address and a code to the Watch, the Watch redeems the code, and Hub shows that the Watch is connected
 - **AND** neither the member's password nor Hub's own tokens leave the iPhone.
 
+#### Scenario: The Watch cannot be connected
+
+- **WHEN** the iPhone cannot reach the Watch, or the Watch cannot reach the server's public address
+- **THEN** Hub says which of the two it is, and the Watch keeps using the iPhone.
+
+#### Scenario: The Watch does not answer
+
+- **WHEN** Hub gave the Watch the code and gets no answer
+- **THEN** Hub ends a sign-in that the Watch may have made. It shows the setting as off only after the Watch confirms that, and otherwise says that the Watch may still have access and where to end it at once.
+- **AND** a Watch that is still redeeming the code when Hub turns it off ends the new sign-in and keeps nothing.
+
+#### Scenario: Turn it off while the Watch is out of reach
+
+- **WHEN** a member turns it off and the iPhone cannot reach the Watch
+- **THEN** Hub says that the Watch still has access and where to end it at once, and the Watch gives it up the next time it hears from the iPhone.
+
 #### Scenario: Another client asks
 
 - **WHEN** a token of `stube-web`, `stube-tv`, `stube-watch` or a third-party client calls the endpoint

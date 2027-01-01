@@ -93,7 +93,26 @@ private func handOver(_ code: String = "code", server: String = server) -> [Stri
   ]
 }
 
+/// Lets a test reach the sign-in from inside its own request.
+private final class Holder: @unchecked Sendable { var signIn: WatchSignIn? }
+
 struct WatchSignInTests {
+  @Test func turnedOffWhileRedeeming() async throws {
+    let (store, tokens, holder) = (WatchMemory(), WatchTokens(["code"]), Holder())
+    let signIn = WatchSignIn(store: store, now: { tokens.now }) { request in
+      let answer = try await tokens.send(request)
+      if request.url?.path == "/oauth/token" {
+        _ = await holder.signIn?.answer(["directOff": ""])
+      }
+      return answer
+    }
+    holder.signIn = signIn
+    #expect(await signIn.answer(handOver()) == "refused")
+    #expect(store.token == nil)
+    #expect(tokens.asked.last == "/oauth/revoke?client_id=stube-watch&token=r1")
+    holder.signIn = nil
+  }
+
   @Test func redeemsOnce() async throws {
     let (store, tokens) = (WatchMemory(), WatchTokens(["code"]))
     let signIn = signIn(store, tokens)
