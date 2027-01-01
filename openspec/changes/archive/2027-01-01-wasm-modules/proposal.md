@@ -47,7 +47,7 @@ The WIT corrections are additive for Rust modules and take the next free module 
 
 ## Non-goals
 
-Each of these needs its own change, in the order given in [Stube Apps](../../../docs/apps.md#from-independent-repositories-to-stube-contrib):
+Each of these needs its own change, in the order given in [Stube Apps](../../../../docs/apps.md#from-independent-repositories-to-stube-contrib):
 
 - Installing from GitHub Releases, signatures, permission approval, upgrades and rollback.
 - Screens on web or in Hub. Until then, a component is reachable only through REST and MCP.

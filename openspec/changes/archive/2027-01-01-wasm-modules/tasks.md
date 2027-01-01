@@ -26,7 +26,7 @@ Removes the risk that one module takes the server down with it.
 Ends with a member adding an item through REST and finding it through MCP.
 
 - [x] 4.1 Fail `action_parity_over_rest_and_mcp`, `missing_scope_hides_the_tool_and_forbids_the_route`, `module_that_is_off_is_unreachable`, `invalid_input_never_reaches_the_component`, `retried_change_runs_once` and `replay_after_revocation_reveals_nothing` on both transports before adding the `Module` adapter and its routes.
-- [ ] 4.2 Fail `folder_unset_changes_nothing`, `faulty_package_is_left_out_and_the_rest_starts` and `removed_package_keeps_its_records` before reading `[wasm_modules]` in the server and the worker. This first links `stube-wasm` into the server: record binary size and build time before and after.
+- [x] 4.2 Fail `folder_unset_changes_nothing`, `faulty_package_is_left_out_and_the_rest_starts` and `removed_package_keeps_its_records` before reading `[wasm_modules]` in the server and the worker. This first links `stube-wasm` into the server: record binary size and build time before and after.
 
 ## 5. Build one yourself
 
@@ -47,3 +47,18 @@ Ends with the outcome in the proposal.
 | A package that cannot be used | `faulty_package_is_left_out_and_the_rest_starts` |
 | A removal, declined and then accepted over MCP | `removal_waits_for_the_members_yes` |
 | The example module from build to use | `item_added_over_rest_is_found_over_mcp`, which CI builds with `wasm-tools` |
+
+### Size and build time
+
+Measured on the published images of `53d1a32d4`, the last one before the host, and `ada2a867f`, the first one with it. The second also holds other work that was merged in between, mostly for Workflows and Photos, so the difference is not the host alone.
+
+| | Before | After | Difference |
+| --- | --- | --- | --- |
+| Server binary, amd64 | 131.1 MB | 145.0 MB | 13.8 MB (11%) |
+| Server binary, arm64 | 116.9 MB | 127.1 MB | 10.2 MB (9%) |
+| Compressed image, amd64 | 337.9 MB | 342.9 MB | 5.0 MB (1.5%) |
+| Compressed image, arm64 | 330.6 MB | 334.8 MB | 4.2 MB (1.3%) |
+| Release compile, amd64 | 10 to 13 min | 15 min | 2 to 5.5 min |
+| Release compile, arm64 | 9.5 min | 12 min | 2.5 min |
+
+Shared runners vary: amd64 took between 10 and 13 minutes without the host.
