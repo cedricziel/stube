@@ -393,8 +393,8 @@ async fn replaced_attempt_never_reopens_a_finished_run() {
     // Attempt A opens the run (update 1), gets a final refusal because the household
     // is suspended, and blocks entering its stopped outcome update (update 2).
     wait_until_blocked(hold_guard.conn(), hold_pid, 1).await;
-    world.requeue_job(job).await;
     world.set_suspended(false).await;
+    world.requeue_job(job).await;
 
     // Attempt B claims the job, adds the item, and records succeeded.
     let finished = world.wait_job_terminal(job).await;
@@ -571,6 +571,7 @@ async fn transient_failure_retries_with_the_same_key_then_gives_up() {
         .iter()
         .max_by_key(|receipt| receipt.revision)
         .unwrap();
+    install_item_faults(&world.admin, 999_999).await;
     world.deliver(&world.pantry, &next).await.unwrap();
     let run2 = world
         .runs(world.home)
@@ -581,7 +582,6 @@ async fn transient_failure_retries_with_the_same_key_then_gives_up() {
         .unwrap();
     let job2 = world.job_for_run(world.home, run2).await;
     let key2 = world.execution_key(job2).await;
-    install_item_faults(&world.admin, 999_999).await;
     let finished2 = world.drive_retries(job2).await;
     assert_eq!(finished2.state, "dead");
     assert_eq!(finished2.attempt, 5);
