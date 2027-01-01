@@ -15,6 +15,7 @@
     focusedElement,
     Icon,
     itemMenu,
+    LineHeights,
     Menu,
     ProblemView,
     RadioGroup,
@@ -1021,16 +1022,28 @@
     });
   });
   const activeBucket = $derived(buckets[activeIndex]);
+  /** A line of body text in px; 0 until it is measured. */
+  let line = $state(0);
+  /** The height of a day's and of a month's title, which is a tenth larger than body text. */
+  const heading = $derived(Math.max(spaceUnit / 2, Math.ceil(line * 1.1) + 4));
   const rowOptions = $derived({
     // A scroller that measures nothing yet is laid out as a narrow one.
     width: viewportWidth > viewportInset ? viewportWidth - viewportInset : 320,
     target: spaceUnit * 2.75,
     gap: spaceUnit / 16,
-    heading: spaceUnit / 2,
+    heading,
     square: compact,
   });
+  /** How wide the title of a month with the longest name is in px; 0 until it is measured. */
+  let longestMonth = $state(0);
+  /** Every title is short when one could be too long, the box to select the month beside it. */
+  const monthStyle = $derived(
+    longestMonth > rowOptions.width - (selecting ? spaceUnit * 0.625 : 0)
+      ? "short"
+      : "long",
+  );
   /** What stands above a month's rows: its title line. */
-  const monthHead = $derived(spaceUnit / 2);
+  const monthHead = $derived(heading);
   // A month's rows are worked out once for its items at one width; the map lets them go with it.
   const rowsFor = $derived.by(() => {
     const options = rowOptions;
@@ -2486,6 +2499,16 @@
           />
         </div>
       {:else}
+        <LineHeights bind:body={line} />
+        <div class="months" aria-hidden="true">
+          <span bind:clientWidth={longestMonth}>
+            {#each { length: 12 }, month (month)}
+              <span>
+                {monthLabel(`2000-${String(month + 1)}`, texts.locale)}
+              </span>
+            {/each}
+          </span>
+        </div>
         <div class={["body", { narrow: compact }]}>
           <div
             bind:this={viewport}
@@ -2527,7 +2550,13 @@
                 style:height="{layout.height}px"
               >
                 <div class="month-head" style:block-size="{monthHead}px">
-                  <h2>{monthLabel(layout.bucket.key, texts.locale)}</h2>
+                  <h2
+                    aria-label={monthStyle === "short"
+                      ? monthLabel(layout.bucket.key, texts.locale)
+                      : undefined}
+                  >
+                    {monthLabel(layout.bucket.key, texts.locale, monthStyle)}
+                  </h2>
                   {#if selecting}
                     <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
                     <button
@@ -2585,7 +2614,10 @@
                         style:top="{day.top}px"
                         style:height="{day.height}px"
                       >
-                        <h3 style:inset-block-start="{monthHead}px">
+                        <h3
+                          style:inset-block-start="{monthHead}px"
+                          style:line-height="{heading}px"
+                        >
                           {dayLabel(day.date)}
                         </h3>
                       </div>
@@ -3073,11 +3105,30 @@
     block-size: 2px;
     background: var(--accent);
   }
-  .month h2 {
-    margin: 0;
-    color: var(--ink-muted);
+  .month h2,
+  .months {
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
+    white-space: nowrap;
+  }
+  .month h2 {
+    min-inline-size: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--ink-muted);
+    text-overflow: ellipsis;
+  }
+  /* Only measured: no wider than the page, so that it never scrolls. */
+  .months {
+    position: absolute;
+    inline-size: 0;
+    block-size: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+  .months > span {
+    display: grid;
+    inline-size: max-content;
   }
   .day {
     position: absolute;
@@ -3088,11 +3139,12 @@
     position: sticky;
     z-index: 1;
     margin: 0;
-    block-size: var(--space-8);
-    line-height: var(--space-8);
+    overflow: hidden;
     background: var(--surface);
     font: var(--type-body);
     font-weight: bold;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .tile-canvas {
     position: relative;

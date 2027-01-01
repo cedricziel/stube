@@ -55,6 +55,11 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+/** jsdom has no layout: a line of text has its usual height, all else fills the window. */
+function heightOf(this: HTMLElement): number {
+  return this.closest(".lines") ? 22 : 600;
+}
+
 function present<T>(value: T | null | undefined): T {
   if (value === null || value === undefined)
     throw new Error("expected the element to exist");
@@ -103,7 +108,7 @@ function open(
   for (const name of ["clientWidth", "clientHeight"] as const) {
     Object.defineProperty(HTMLElement.prototype, name, {
       configurable: true,
-      get: () => (name === "clientWidth" ? 960 : 600),
+      get: name === "clientWidth" ? () => 960 : heightOf,
     });
   }
   const element = document.createElement("div");
@@ -6743,7 +6748,7 @@ describe("Photos preview viewer", () => {
       expect(scroll.top).toBe(where);
       Object.defineProperty(HTMLElement.prototype, "clientHeight", {
         configurable: true,
-        get: () => 600,
+        get: heightOf,
       });
       await widen(390);
 

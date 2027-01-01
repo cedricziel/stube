@@ -14,6 +14,12 @@ The web timeline SHALL group a month's items by the day they were taken, under a
 - **WHEN** a member presses the down arrow on a photo
 - **THEN** the photo nearest below it, in the next row, becomes the active one
 
+#### Scenario: Large text
+
+- **WHEN** a member whose text is twice the usual size scrolls through a day
+- **THEN** the headings of the month and the day have the room their text needs, and no photo covers them
+- **AND** a month whose full name does not fit keeps one line and its year with a short name, while a screen reader says the full one
+
 ### Requirement: The place is kept
 
 The timeline SHALL give a month whose items are not yet read a height estimated from its count. When the real height is known, what the member sees SHALL stay where it is.
