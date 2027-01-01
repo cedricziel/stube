@@ -1,6 +1,7 @@
 import 'package:stube_core/stube_core.dart' show StepUpProblem;
 
 import '../files_place.dart' show FilesPlaceFailure, FilesPlaceStatus;
+import '../watch_direct.dart' show WatchDirectFailure, WatchDirectStatus;
 import 'members_texts.dart';
 
 /// The device whose steps are shown.
@@ -215,6 +216,21 @@ abstract class DevicesTexts {
 
   /// Why it did not work.
   String filesPlaceFailed(FilesPlaceFailure failure, {required bool finder});
+
+  /// Lets the Watch read shared lists without the iPhone.
+  String get watchDirect;
+
+  /// How that stands, in a word or two.
+  String watchDirectState(WatchDirectStatus status);
+
+  /// What it gives, or what it takes to turn it on.
+  String watchDirectMeaning(WatchDirectStatus status);
+
+  /// What the Watch may do, and what ends it.
+  String get watchDirectEnds;
+
+  /// Why it did not work.
+  String watchDirectFailed(WatchDirectFailure failure);
 
   /// Adds it.
   String get turnOn;
@@ -507,6 +523,32 @@ class EnglishDevicesTexts extends DevicesTexts {
         FilesPlaceFailure.device =>
           'Could not change this in ${_place(finder)}. Try again.',
       };
+  @override
+  String get watchDirect => 'Use the Watch without iPhone';
+  @override
+  String watchDirectState(WatchDirectStatus status) => switch (status) {
+    WatchDirectStatus.on => 'Connected',
+    WatchDirectStatus.connecting => connecting,
+    _ => 'Off',
+  };
+  @override
+  String watchDirectMeaning(WatchDirectStatus status) => switch (status) {
+    WatchDirectStatus.on || WatchDirectStatus.ending => 'Your Watch is connected to your server. It shows shared lists even when your iPhone is switched off. For changes, your tasks and Today, keep the iPhone nearby.',
+    _ => 'See shared lists on your Apple Watch while your iPhone is at home or switched off. To turn this on, open Hub on the Watch and keep it near your iPhone.',
+  };
+  @override
+  String get watchDirectEnds =>
+      'The Watch gets a sign-in of its own, only for tasks and calendars. Signing out of Hub or switching the household ends it. You can also end “Stube on Apple Watch” under $sessions.';
+  @override
+  String watchDirectFailed(WatchDirectFailure failure) => switch (failure) {
+    WatchDirectFailure.outdated => 'Your server needs an update before it can do this. Until then, the Watch keeps using your iPhone.',
+    WatchDirectFailure.watch => 'Your iPhone cannot reach the Watch. Open Hub on the Watch, keep it nearby and try again.',
+    WatchDirectFailure.address => 'The Watch cannot reach your server at its public address. Check that the address works outside your home and starts with https, then try again.',
+    WatchDirectFailure.later =>
+      'Your iPhone cannot reach the Watch. The Watch turns this off the next time Hub is open there with your iPhone nearby. To end its access now, end “Stube on Apple Watch” under $sessions.',
+    WatchDirectFailure.refused =>
+      'Your server or the Watch did not allow it. Try again.',
+  };
   @override
   String get turnOn => 'Turn on';
   @override

@@ -66,6 +66,8 @@ import '../signed_in_page.dart';
 import '../texts/hub_texts.dart';
 import '../texts/tasks_texts.dart';
 import '../universal_link.dart';
+import '../watch_direct.dart';
+import '../watch_direct_page.dart';
 import '../watch_shopping.dart';
 import '../web_session_cleanup.dart';
 import 'hosted_module_page.dart';
@@ -373,6 +375,58 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       );
     }
     unawaited(place.read());
+    _readWatch();
+  }
+
+  WatchDirect? _watch;
+
+  /// Reads whether the Watch has a sign-in of its own. One of another account or household ends.
+  void _readWatch() {
+    final session = widget.session;
+    final home = session.tokens.household;
+    if (!_ios || home == null) return;
+    final account = session.record.accountId;
+    var watch = _watch;
+    if (watch == null || watch.household != home || watch.account != account) {
+      watch?.dispose();
+      bool current() =>
+          identical(widget.session, session) &&
+          !_ended &&
+          _isCurrentHousehold(home);
+      _watch = watch = WatchDirect(
+        household: home,
+        account: account,
+        api: () => sessionApiClient(
+          session,
+          httpClient: _http,
+          isCurrent: current,
+          onAuthenticationFailure: _endSession,
+        ),
+        isCurrent: current,
+      );
+    }
+    unawaited(watch.read());
+  }
+
+  /// The setting, while a Watch with Hub is paired.
+  Widget _watchTile(List<ModuleItem> items) {
+    final watch = _watch;
+    if (watch == null) return const SizedBox.shrink();
+    final says = HubTexts.of(context).devices;
+    final offered = items.any((m) => m.id == _tasksId && m.enabled);
+    return ListenableBuilder(
+      listenable: watch,
+      builder: (context, _) => switch (watch.status) {
+        WatchDirectStatus.unknown => const SizedBox.shrink(),
+        WatchDirectStatus.off when !offered => const SizedBox.shrink(),
+        final status => StubeValueTile(
+          icon: 'list',
+          title: says.watchDirect,
+          value: says.watchDirectState(status),
+          onTap: () => _openAccountPage(watch: watch),
+        ),
+      },
+    );
   }
 
   /// The setting, where the Files app or Finder can show this household.
@@ -684,6 +738,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _copyLifetime?.stop();
     _stopChecks();
     _place?.dispose();
+    _watch?.dispose();
     if (_withdrawSignInOffer case final withdraw?) {
       WidgetsBinding.instance.addPostFrameCallback((_) => withdraw());
     }
@@ -1296,6 +1351,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     bool offline = false,
     bool copy = false,
     FilesPlace? place,
+    WatchDirect? watch,
     String? paired,
   }) {
     final confirmed = widget.session.tokens.household;
@@ -1352,6 +1408,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             )
           : place != null
           ? StubeTranslated(child: FilesPlacePage(place: place))
+          : watch != null
+          ? StubeTranslated(child: WatchDirectPage(watch: watch))
           : phone != null
           ? StubeTranslated(
               child: ConnectPhonePage(
@@ -2833,6 +2891,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             onTap: _openAccountPage,
           ),
           _placeTile(items),
+          _watchTile(items),
           if (defaultTargetPlatform == TargetPlatform.macOS &&
               widget.session.tokens.household != null)
             StubeValueTile(
