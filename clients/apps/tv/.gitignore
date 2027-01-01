@@ -1,3 +1,7 @@
 StubeTV.xcodeproj/
 .build/
 .swiftpm/
+/Info.plist
+/StubeTV.entitlements
+/TopShelf.plist
+/TopShelf.entitlements

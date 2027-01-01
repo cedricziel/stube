@@ -10,6 +10,19 @@ targets:
     sources: [Sources]
     dependencies:
       - package: StubeAPI
+      - target: TopShelf
+    entitlements:
+      path: StubeTV.entitlements
+      properties: &group
+        com.apple.security.application-groups: [group.dev.getstube.tv]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.getstube.tv
+            CFBundleURLSchemes: [stube-tv]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.getstube.tv
@@ -26,3 +39,32 @@ targets:
           CODE_SIGN_STYLE: Manual
           DEVELOPMENT_TEAM: WPW3QSLZ2F
           PROVISIONING_PROFILE_SPECIFIER: Stube TV App Store
+  TopShelf:
+    type: app-extension
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources: [TopShelf, Sources/HomeAlbums.swift]
+    entitlements:
+      path: TopShelf.entitlements
+      properties: *group
+    info:
+      path: TopShelf.plist
+      properties:
+        CFBundleDisplayName: Stube
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.tv-top-shelf
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ContentProvider
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.getstube.tv.topshelf
+        SWIFT_VERSION: "6.0"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+      configs:
+        Release:
+          CODE_SIGN_IDENTITY: Apple Distribution
+          CODE_SIGN_STYLE: Manual
+          DEVELOPMENT_TEAM: WPW3QSLZ2F
+          PROVISIONING_PROFILE_SPECIFIER: Stube TV Top Shelf App Store

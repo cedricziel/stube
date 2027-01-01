@@ -2,6 +2,10 @@ import Foundation
 import Observation
 import Security
 
+#if os(tvOS)
+    import TVServices
+#endif
+
 private enum Credential {
     static var query: [String: Any] {
         [
@@ -53,6 +57,7 @@ final class Connection {
     private let read: (String) throws -> String?
     private let save: (String, String?) throws -> Void
     private let oauth: OAuth
+    let home: HomeSetting?
     private var retryAfter: ContinuousClock.Instant?
     private var revoke: URL?
     private var suspended = false
@@ -61,12 +66,14 @@ final class Connection {
 
     init(
         server: String, read: @escaping (String) throws -> String?,
-        save: @escaping (String, String?) throws -> Void, oauth: OAuth
+        save: @escaping (String, String?) throws -> Void, oauth: OAuth,
+        home: HomeSetting? = nil
     ) {
         self.server = server
         self.read = read
         self.save = save
         self.oauth = oauth
+        self.home = home
         remembered = (try? read(server)) != nil
     }
 
@@ -85,7 +92,14 @@ final class Connection {
             save: { origin, token in
                 UserDefaults.standard.set(origin, forKey: "server")
                 try Credential.save(token.map { origin + "\n" + $0 })
-            }, oauth: OAuth())
+            }, oauth: OAuth(),
+            home: HomeAlbums.shared.map { home in
+                HomeSetting(home: home, defaults: .standard) {
+                    #if os(tvOS)
+                        TVTopShelfContentProvider.topShelfContentDidChange()
+                    #endif
+                }
+            })
     }
 
     func play(_ queue: TrackQueue) {
@@ -163,6 +177,7 @@ final class Connection {
                 try api.replace(server: server, token: grant.accessToken)
             } else {
                 api = try Media(server: server, token: grant.accessToken)
+                refreshHome()
             }
             timer = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(max(1, min(86400, grant.expiresIn) - 30))) } catch {
@@ -188,9 +203,26 @@ final class Connection {
         }
     }
 
+    /// Saves the current albums for the home screen, when it shows them.
+    func refreshHome() {
+        guard let home, let api, scopes.contains("photos:read") else { return }
+        Task {
+            do {
+                try await home.refresh {
+                    try await api.page(.albums).items
+                } picture: {
+                    try await api.read(.preview($0)).0
+                }
+            } catch MediaError.denied {
+                denied(api)
+            } catch {}
+        }
+    }
+
     private func forget() {
         clearMedia()
         person = nil
+        home?.turn(on: false)
         do {
             if remembered { try save(server, nil) }
             remembered = false
