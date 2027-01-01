@@ -13,15 +13,18 @@
 <span class="initial" aria-hidden="true">{letter}</span>
 
 <style>
+  /* Grows with the text until it fills the 44 px button it may stand in. */
   .initial {
+    --growth: min(1.375, var(--text-scale, 1));
     display: inline-grid;
     flex: none;
     place-items: center;
-    inline-size: var(--space-8);
-    block-size: var(--space-8);
+    inline-size: calc(var(--space-8) * max(1, var(--growth)));
+    block-size: calc(var(--space-8) * max(1, var(--growth)));
     border-radius: var(--radius-full);
     background: var(--accent);
     color: var(--on-accent);
     font: var(--type-label);
+    font-size: calc(14px * var(--growth));
   }
 </style>

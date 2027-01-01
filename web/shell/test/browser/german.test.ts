@@ -30,6 +30,7 @@ beforeEach(() => page.viewport(1280, 800));
 afterEach(async () => {
   if (view) await unmount(view);
   view = undefined;
+  document.documentElement.style.removeProperty("--text-scale");
   await loadTexts("en");
   document.body.replaceChildren();
 });
@@ -166,9 +167,21 @@ describe("the desktop in German", () => {
       new Set(controls().map((b) => b.getBoundingClientRect().top)).size;
     expect(rows()).toBe(1);
 
-    // On the narrowest one the bar may take a second row; nothing is cut off.
-    for (const width of [360, 320]) {
+    // Where the names do not fit, only what is in front keeps its name; nothing is cut off.
+    const named = () =>
+      controls()
+        .filter((b) => words(b)?.checkVisibility({ visibilityProperty: true }))
+        .map((b) => words(b)?.textContent);
+    for (const [width, scale] of [
+      [360, 1],
+      [320, 1],
+      [390, 2],
+      [320, 2],
+    ] as const) {
       await page.viewport(width, 640);
+      document.documentElement.style.setProperty("--text-scale", String(scale));
+      await expect.poll(rows).toBe(1);
+      if (scale === 2) await expect.poll(named).toEqual(["Apps"]);
       const boxes = controls().map((b) => b.getBoundingClientRect());
       for (const [i, box] of boxes.entries()) {
         expect(box.left).toBeGreaterThanOrEqual(0);
@@ -184,6 +197,9 @@ describe("the desktop in German", () => {
           ).toBe(true);
       }
     }
+    document.documentElement.style.removeProperty("--text-scale");
+    await page.viewport(390, 640);
+    await expect.poll(() => named().length).toBe(captions.length + 1);
     for (const control of controls()) {
       const shown = words(control);
       // The name a screen reader says holds the words on screen.

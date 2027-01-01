@@ -91,7 +91,11 @@
     white-space: nowrap;
   }
   .captioned .face {
-    block-size: var(--space-10);
+    block-size: clamp(
+      var(--space-10),
+      calc(var(--space-8) * var(--text-scale, 1)),
+      var(--touch-target)
+    );
   }
   .icon-button[aria-current="true"] {
     background: var(--accent-soft);

@@ -446,3 +446,12 @@ Below the compact breakpoint (720 CSS px) the shell SHALL show one app full scre
 
 - **WHEN** the viewport grows from 560 px to 900 px wide
 - **THEN** the open apps become windows without reloading their content
+
+### Requirement: The bottom bar stays one row
+
+The bottom bar SHALL be one row at any text size. Where the names of its controls do not fit side by side, only the control marked as current SHALL show its name. Every control SHALL keep its accessible name and a target of at least 44 px.
+
+#### Scenario: Large text on a narrow phone
+
+- **WHEN** a member whose text is twice the usual size opens Files in a 320 px wide viewport
+- **THEN** the bar is one row, only the open apps show their name, and a screen reader still says the name of every control

@@ -54,12 +54,48 @@
       ];
     });
   });
+
+  let bar: HTMLElement | undefined = $state();
+  /** The names do not fit side by side: only what is in front shows its own. */
+  let crowded = $state(false);
+
+  $effect(() => {
+    const row = bar?.querySelector<HTMLElement>("[role=toolbar]");
+    if (!bar || !row) return;
+    const nav = bar;
+    const measure = () => {
+      // With all names showing, for what they need.
+      nav.classList.remove("crowded");
+      let needed = 0;
+      for (const button of row.querySelectorAll(".captioned"))
+        needed += button.getBoundingClientRect().width;
+      crowded = needed > row.clientWidth;
+      nav.classList.toggle("crowded", crowded);
+    };
+    // The height follows the size of the text.
+    const resized = new ResizeObserver(measure);
+    resized.observe(row);
+    // Such as the button of a running task.
+    const changed = new MutationObserver(measure);
+    changed.observe(row, { childList: true, subtree: true });
+    document.fonts.addEventListener("loadingdone", measure);
+    return () => {
+      document.fonts.removeEventListener("loadingdone", measure);
+      resized.disconnect();
+      changed.disconnect();
+    };
+  });
 </script>
 
 {#snippet mark()}<Mark />{/snippet}
 
 <!-- Named like the dock, so F6 and focus restore find it in either mode. -->
-<nav class="bottom-bar" data-dock aria-label={t.dock.label}>
+<nav
+  bind:this={bar}
+  class={["bottom-bar", { crowded }]}
+  data-dock
+  aria-label={t.dock.label}
+>
   <Toolbar label={t.common.apps}>
     <IconButton
       label={t.common.home}
@@ -108,13 +144,20 @@
     z-index: var(--layer-dock);
   }
 
-  /* Spread out, so that the names keep apart. Where they do not fit one row, such as at 320 px
-     while a task runs, the bar takes a second. */
+  /* Spread out, so that the names keep apart. */
   .bottom-bar :global([role="toolbar"]) {
     flex: 1;
-    flex-wrap: wrap;
+    min-inline-size: 0;
     justify-content: space-around;
     column-gap: 0;
+  }
+  .bottom-bar :global(.captioned) {
+    flex: none;
+  }
+  /* The line stays, so that all icons are level. */
+  .crowded :global(.captioned:not([aria-current="true"]) .caption) {
+    inline-size: 0;
+    visibility: hidden;
   }
 
   /* Touch targets (design D14); `lg` controls are already `--touch-target` tall. */

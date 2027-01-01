@@ -2,7 +2,7 @@ import "@stube/tokens/tokens.css";
 import { render, screen } from "@testing-library/svelte";
 import { createRawSnippet } from "svelte";
 import { afterEach, expect, it } from "vitest";
-import { Tabs, TextField } from "../../src/index.ts";
+import { Initial, Tabs, TextField } from "../../src/index.ts";
 import { largeText } from "../large-text.ts";
 
 const STYLES = {
@@ -89,4 +89,24 @@ it("small_text_shrinks_no_control", () => {
   const sizes = Object.fromEntries(drawn().map(([name, size]) => [name, size]));
   expect(sizes["body"]).toBe(12.75);
   expect(sizes["body-touch"]).toBe(16);
+});
+
+it("the_letter_of_a_person_stays_inside_its_circle", () => {
+  const { container } = render(Initial, { name: "Wanda" });
+  const circle = container.querySelector<HTMLElement>(".initial");
+  if (!circle) throw new Error("no circle");
+  const sizes = [0.85, 1, 1.25, 2].map((scale) => {
+    largeText(scale);
+    const range = document.createRange();
+    range.selectNodeContents(circle);
+    const letter = range.getBoundingClientRect();
+    const { width, height } = circle.getBoundingClientRect();
+    expect(width).toBe(height);
+    // The corners of the letter as well: the circle is round.
+    const font = parseFloat(getComputedStyle(circle).fontSize);
+    expect(Math.hypot(letter.width, 0.75 * font)).toBeLessThanOrEqual(width);
+    return width;
+  });
+  // It never outgrows the 44 px button it stands in.
+  expect(sizes).toEqual([32, 32, 40, 44]);
 });
