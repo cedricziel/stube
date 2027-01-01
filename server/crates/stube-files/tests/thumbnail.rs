@@ -252,7 +252,7 @@ async fn an_ended_share_ends_the_preview_even_with_an_etag() {
 }
 
 #[tokio::test]
-async fn a_link_visitor_queues_nothing() {
+async fn a_link_visitor_gets_only_the_small_picture_of_a_jpeg() {
     let world = World::new().await;
     world.ready();
     let link = Uuid::now_v7();
@@ -264,14 +264,16 @@ async fn a_link_visitor_queues_nothing() {
         ["files:read"].into_iter().collect::<Scopes>(),
     );
 
-    // Even the large picture: a JPEG shows in every browser as it is.
-    for query in ["v=1", "size=large", "size=huge"] {
+    // No large picture: a JPEG shows in every browser as it is.
+    for query in ["size=large", "size=huge"] {
         let (status, _, body) = world.ask_with(&visitor, world.picture, query, &[]).await;
 
         assert_eq!(status, StatusCode::NOT_FOUND, "{query}");
         assert_eq!(problem(&body), "urn:stube:problem:not-found", "{query}");
     }
     assert_eq!(world.thumbnails.asked(), []);
+    let (status, ..) = world.ask_with(&visitor, world.picture, "v=1", &[]).await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]

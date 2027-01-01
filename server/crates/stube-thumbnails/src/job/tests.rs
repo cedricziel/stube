@@ -394,15 +394,20 @@ impl Fixture {
         self.answer_guest(file).await.unwrap()
     }
 
-    async fn answer_guest(
+    async fn answer_guest(&self, file: &(GlobalId, BlobHash)) -> Result<Thumbnail, BlobError> {
+        self.answer_guest_at(file, ThumbnailSize::Large).await
+    }
+
+    async fn answer_guest_at(
         &self,
         (file, hash): &(GlobalId, BlobHash),
+        size: ThumbnailSize,
     ) -> Result<Thumbnail, BlobError> {
         let link = GlobalId::from_parts("core", "share-link", Uuid::now_v7()).unwrap();
         let guest = Principal::mint_link(link, self.home, Jti::new("test"), Scopes::default());
         let scope = TxScope::from_principal(&guest).unwrap();
         ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
-            .request_sized(&scope, file, hash, "image/heic", ThumbnailSize::Large)
+            .request_sized(&scope, file, hash, "image/heic", size)
             .await
     }
 
@@ -771,6 +776,28 @@ async fn waiting_guests_do_not_hold_up_a_member() {
 }
 
 #[tokio::test]
+async fn small_pictures_for_guests_leave_room_for_opened_photos() {
+    let f = Fixture::new().await;
+    for picture in 0..31 {
+        let file = f.file(photo(picture)).await;
+        let answer = f.answer_guest_at(&file, ThumbnailSize::Small).await;
+        assert_eq!(answer.unwrap(), Thumbnail::Pending);
+    }
+    assert_eq!(f.count(JOBS).await, 30);
+
+    for picture in 100..121 {
+        let file = f.file(photo(picture)).await;
+        assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+    }
+    assert_eq!(f.count(JOBS).await, 50);
+
+    // The line of the members is not shorter for it.
+    f.scroll(AccountId::new(), 200).await;
+    assert_eq!(f.count(JOBS).await, 250);
+    assert_eq!(f.next_job().await.0, RENDER_JOB);
+}
+
+#[tokio::test]
 async fn a_member_takes_over_a_picture_that_waits_for_a_guest() {
     let f = Fixture::new().await;
     let mut files = Vec::new();
@@ -897,6 +924,103 @@ async fn a_guest_gets_the_picture_of_a_photo() {
     assert_eq!(picture(f.ask_as_guest(&file).await).1, wider(PREVIEW));
 }
 
+/// A photo of a phone with so much before the picture that its size comes after the part the
+/// service looks at.
+fn long_header() -> Vec<u8> {
+    let photo = include_bytes!("../../testdata/gps.jpg");
+    let mut file = photo[..2].to_vec();
+    for _ in 0..2 {
+        file.extend([0xff, 0xe5, 0xff, 0xff]);
+        file.resize(file.len() + 0xfffd, 0);
+    }
+    file.extend(&photo[2..]);
+    file
+}
+
+/// What a guest sees small in a list: the kinds of pictures a browser or a phone makes.
+fn small_pictures() -> Vec<Vec<u8>> {
+    vec![
+        include_bytes!("../../testdata/gps.jpg").to_vec(),
+        include_bytes!("../../testdata/sharp.png").to_vec(),
+        include_bytes!("../../testdata/gps.avif").to_vec(),
+        PREVIEW.to_vec(),
+        PICTURE.into(),
+        PHOTO.to_vec(),
+        long_header(),
+    ]
+}
+
+#[tokio::test]
+async fn a_guest_gets_the_small_picture_of_any_photo() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 100_000_000;
+    for (at, bytes) in small_pictures().iter().enumerate() {
+        let file = f.file(bytes).await;
+        let pending = f.answer_guest_at(&file, ThumbnailSize::Small).await;
+        assert_eq!(pending.unwrap(), Thumbnail::Pending, "{at}");
+
+        f.render_waiting_for(true).await;
+
+        let made = f.answer_guest_at(&file, ThumbnailSize::Small).await;
+        // What is stored of it says nothing about the place.
+        assert_eq!(&picture(made.unwrap()).1[..], PREVIEW, "{at}");
+    }
+}
+
+#[tokio::test]
+async fn a_guest_gets_no_small_picture_of_anything_else() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 1000;
+    let member = AccountId::new();
+    let mut page_too = b"GIF89a\x04\x00\x03\x00".to_vec();
+    page_too.extend_from_slice(b"%PDF-1.7");
+    let others = [
+        b"%PDF-1.7 a page".to_vec(),
+        b"\0\0\0\x14ftypisom a film".to_vec(),
+        b"\x1a\x45\xdf\xa3 another film".to_vec(),
+        renamed(b"heic\0\0\0\0mif1isom"),
+        renamed(b"isom\0\0\0\0mif1heic"),
+        page_too,
+        b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec(),
+        b"BM a bitmap".to_vec(),
+        Vec::new(),
+    ];
+    for bytes in others {
+        let file = f.file(&bytes).await;
+        // Also once a member has looked at it.
+        for looked in [false, true] {
+            if looked {
+                f.ask_large_as(member, &file).await;
+                f.render_waiting().await;
+            }
+            let answer = f.answer_guest_at(&file, ThumbnailSize::Small).await;
+            assert!(matches!(answer, Err(BlobError::NotFound)), "{bytes:?}");
+        }
+    }
+    assert_eq!(
+        f.count("SELECT count(*) FROM core.thumbnails WHERE size = 512")
+            .await,
+        0
+    );
+}
+
+/// A picture over the limit of pixels is refused to a guest as it is to a member, without a
+/// decoder.
+#[tokio::test]
+async fn a_guest_gets_no_small_picture_over_the_limit() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 10;
+    let file = f.file(PICTURE).await;
+    let asked = f.answer_guest_at(&file, ThumbnailSize::Small).await;
+    assert_eq!(asked.unwrap(), Thumbnail::Pending);
+
+    f.render_waiting_for(true).await;
+
+    let answer = f.answer_guest_at(&file, ThumbnailSize::Small).await;
+    assert_eq!(answer.unwrap(), Thumbnail::Unavailable);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn photos_of_other_programs_are_for_guests() {
     for photo in [
@@ -904,9 +1028,10 @@ fn photos_of_other_programs_are_for_guests() {
         include_bytes!("../../testdata/tiles.heic"),
         include_bytes!("../../../stube-image-size/testdata/no-exif-size.heic"),
     ] {
-        assert!(is_for_guests(photo));
+        assert!(is_for_guests(photo, ThumbnailSize::Large));
         // The answer to the visitor's request, from less of the file, is the same.
-        assert!(is_for_guests(&[photo, &vec![0; GUEST_HEADER]].concat()));
+        let long = [photo, &vec![0; GUEST_HEADER]].concat();
+        assert!(is_for_guests(&long, ThumbnailSize::Large));
     }
 }
 
@@ -926,6 +1051,32 @@ async fn real_guest_pictures_say_nothing_about_the_place() {
     assert!(says_where(PHOTO) && !says_where(&data));
     for chunk in [&b"EXIF"[..], b"XMP "] {
         assert!(!data.windows(4).any(|window| window == chunk), "{chunk:?}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Linux with Landlock, vips and the sandbox launcher; run with --ignored"]
+async fn real_small_guest_pictures_say_nothing_about_the_place() {
+    let mut f = Fixture::new().await;
+    f.renderer.decode = Arc::new(Vips(DecoderSettings::default()));
+    f.renderer.max_pixels = 100_000_000;
+    for original in [
+        &include_bytes!("../../testdata/gps.jpg")[..],
+        include_bytes!("../../testdata/gps.avif"),
+        PHOTO,
+    ] {
+        let file = f.file(original).await;
+        let asked = f.answer_guest_at(&file, ThumbnailSize::Small).await;
+        assert_eq!(asked.unwrap(), Thumbnail::Pending);
+
+        f.render_waiting_for(true).await;
+
+        let made = f.answer_guest_at(&file, ThumbnailSize::Small).await;
+        let (_, data) = picture(made.unwrap());
+        assert!(says_where(original) && !says_where(&data));
+        for chunk in [&b"EXIF"[..], b"XMP "] {
+            assert!(!data.windows(4).any(|window| window == chunk), "{chunk:?}");
+        }
     }
 }
 
@@ -1566,6 +1717,10 @@ impl Fixture {
 
     /// Makes the one preview that waits.
     async fn render_waiting(&self) {
+        self.render_waiting_for(false).await;
+    }
+
+    async fn render_waiting_for(&self, guest: bool) {
         let id = self
             .value("SELECT id FROM core.thumbnails WHERE state = 'pending'")
             .await;
@@ -1573,7 +1728,7 @@ impl Fixture {
             .render(
                 &self.scope(),
                 id,
-                false,
+                guest,
                 Box::pin(std::future::pending()),
                 false,
             )

@@ -211,6 +211,11 @@ impl View {
             .await
     }
 
+    /// The small picture of the file `id`.
+    async fn small(&self, token: &str, id: Uuid) -> (StatusCode, serde_json::Value) {
+        self.get(token, &format!("files/{id}/thumbnail")).await
+    }
+
     /// Every read a link has of the node `id`, whichever kind it is.
     async fn denied(&self, token: &str, id: Uuid, case: &str) {
         for path in [
@@ -219,6 +224,7 @@ impl View {
             format!("folders/{id}/children"),
             format!("folders/{id}/archive"),
             format!("files/{id}/content"),
+            format!("files/{id}/thumbnail"),
         ] {
             let (status, problem) = self.get(token, &path).await;
             assert!(
@@ -427,8 +433,13 @@ async fn a_withdrawn_or_expired_link_reads_nothing() {
                 .unwrap();
             tx.commit().await.unwrap();
         }
-        let (status, problem) = v.get(&token, &format!("nodes/{}", v.shared)).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}: {problem}");
+        for path in [
+            format!("nodes/{}", v.shared),
+            format!("files/{}/thumbnail", v.inside),
+        ] {
+            let (status, problem) = v.get(&token, &path).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}: {problem}");
+        }
     }
 }
 
@@ -471,15 +482,41 @@ async fn a_guest_sees_a_photo_below_the_link() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_guest_sees_small_pictures_of_the_photos_below_the_link() {
+    let v = view().await;
+    v.thumbnails.answer(drawn());
+    let (_, folder) = v.open("folder", v.shared).await;
+    for kind in ["jpeg", "png", "webp", "gif", "avif", "heic", "heif"] {
+        let photo = v.file(v.shared, kind, &format!("image/{kind}")).await;
+        let (_, alone) = v.open("file", photo).await;
+        for token in [&folder, &alone] {
+            assert_eq!(v.small(token, photo).await.0, StatusCode::OK, "{kind}");
+        }
+    }
+    let asked = v.thumbnails.asked();
+    assert_eq!(asked.len(), 14);
+    assert!(asked.iter().all(|(.., size)| *size == ThumbnailSize::Small));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_guest_gets_no_other_picture() {
     let v = view().await;
     v.thumbnails.answer(drawn());
     let heic = v.file(v.shared, "one.heic", "image/heic").await;
     let (_, token) = v.open("folder", v.shared).await;
 
-    for query in ["", "?size=huge"] {
-        let at = format!("files/{heic}/thumbnail{query}");
-        assert_eq!(v.get(&token, &at).await.0, StatusCode::NOT_FOUND, "{query}");
+    let at = format!("files/{heic}/thumbnail?size=huge");
+    assert_eq!(v.get(&token, &at).await.0, StatusCode::NOT_FOUND);
+    for media_type in [
+        "application/pdf",
+        "video/mp4",
+        "text/plain",
+        "image/svg+xml",
+    ] {
+        let name = format!("small {media_type}");
+        let id = v.file(v.shared, &name, media_type).await;
+        let (status, problem) = v.small(&token, id).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{media_type}: {problem}");
     }
     for media_type in ["image/jpeg", "application/pdf", "video/mp4", "text/plain"] {
         let id = v.file(v.shared, media_type, media_type).await;
@@ -516,9 +553,18 @@ async fn a_guest_gets_no_picture_outside_the_link() {
 
     // A file that is there and one that is nowhere look the same.
     for id in [beside, above, Uuid::now_v7()] {
-        let (status, problem) = v.picture(&token, id).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
-        assert_eq!(problem["type"], "urn:stube:problem:not-found");
+        for (status, problem) in [v.picture(&token, id).await, v.small(&token, id).await] {
+            assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+            assert_eq!(problem["type"], "urn:stube:problem:not-found");
+        }
+    }
+    let nowhere = v.small(&token, Uuid::now_v7()).await;
+    assert_eq!(v.small(&token, beside).await, nowhere);
+    // Nor does the time tell: checking the access to a file that is there takes longer.
+    for id in [beside, above, Uuid::now_v7()] {
+        let asked = std::time::Instant::now();
+        v.small(&token, id).await;
+        assert!(asked.elapsed() >= std::time::Duration::from_millis(50));
     }
     assert_eq!(v.thumbnails.asked().len(), 0);
 }
@@ -531,6 +577,7 @@ async fn an_upload_link_gets_no_picture() {
     let (_, token) = v.open_as("uploader", "folder", v.shared).await;
 
     let (status, problem) = v.picture(&token, heic).await;
+    assert_eq!(v.small(&token, heic).await, (status, problem.clone()));
 
     // Its token reads nothing at all, so this says nothing about the file.
     assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
@@ -539,6 +586,42 @@ async fn an_upload_link_gets_no_picture() {
         v.picture(&token, Uuid::now_v7()).await.1,
         "a file that is nowhere"
     );
+    assert_eq!(v.thumbnails.asked().len(), 0);
+}
+
+/// A link with a password hands out nothing to ask with until somebody knows it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_waiting_for_its_password_gets_no_picture() {
+    let v = view().await;
+    v.thumbnails.answer(drawn());
+    let photo = v.file(v.shared, "one.jpg", "image/jpeg").await;
+    let created = create(
+        &v.ctx,
+        &v.api,
+        &v.alice,
+        &LinkRequest {
+            object: format!("stube:files:folder:{}", v.shared),
+            role: "viewer".into(),
+            expires_at: None,
+            password: Some("a long password".into()),
+        },
+    )
+    .await
+    .unwrap();
+
+    let opened = redeem(
+        &v.ctx,
+        &v.api,
+        &RedeemRequest {
+            token: created.token.clone(),
+            password: None,
+        },
+    )
+    .await;
+    assert!(opened.is_err());
+    // Nor is the secret of the link itself taken.
+    let (status, problem) = v.small(&created.token, photo).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{problem}");
     assert_eq!(v.thumbnails.asked().len(), 0);
 }
 
@@ -556,6 +639,7 @@ async fn an_ended_link_gets_no_picture() {
         .unwrap();
     v.thumbnails.answer(drawn());
     let (status, problem) = v.picture(&token, heic).await;
+    assert_eq!(v.small(&token, heic).await.0, StatusCode::UNAUTHORIZED);
 
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{problem}");
     assert_eq!(problem["type"], "urn:stube:problem:unauthenticated");

@@ -84,3 +84,10 @@ Approved. Starts once its rules are agreed with the work on the share page (desi
 
 - [x] 10.1 Let a view link ask for the large picture of a file below it, with the shared limit and a lower priority than members; prove with `a_guest_sees_a_photo_below_the_link`, `a_guest_gets_no_other_picture`, `a_guest_gets_no_picture_of_a_file_that_is_only_called_a_photo`, `a_job_for_a_guest_starts_no_program_for_such_a_file`, `a_guest_gets_no_picture_outside_the_link`, `an_upload_link_gets_no_picture`, `an_ended_link_gets_no_picture`, `waiting_guests_do_not_hold_up_a_member`, `a_member_takes_over_a_picture_that_waits_for_a_guest` and, with the real decoder, `real_guest_pictures_say_nothing_about_the_place`. Amend `shared-thumbnails`.
 - [x] 10.2 Show it on the share page; prove with `web/test/link-mode.test.ts` `a_guest_opens_an_iphone_photo` and `a_guest_still_downloads_a_pdf`. Run the `verify` skill.
+
+## 11. Small pictures for guests (scope `files`)
+
+Approved on 1 January 2027: a guest finds a photo in a long folder by looking, not by opening one file after another.
+
+- [x] 11.1 Hand out the small picture of a photo below a view link, with a share of 30 of the guests' waiting places; prove with `a_guest_sees_small_pictures_of_the_photos_below_the_link`, `a_guest_gets_no_other_picture`, `a_guest_gets_no_picture_outside_the_link`, `a_link_waiting_for_its_password_gets_no_picture`, `a_withdrawn_or_expired_link_reads_nothing`, `a_guest_gets_no_small_picture_of_anything_else`, `a_guest_gets_no_small_picture_over_the_limit`, `small_pictures_for_guests_leave_room_for_opened_photos` and, with the real decoder, `real_small_guest_pictures_say_nothing_about_the_place`. Amend `shared-thumbnails`.
+- [ ] 11.2 Measure a folder with 1,000 photos, including how long a member's own pictures wait meanwhile, and record it in design D7. Then show the small pictures in the list of the share page; prove with a case in `web/test/link-mode.test.ts` and the `verify` skill.
