@@ -10,6 +10,8 @@ export const en = {
     action: "Restore",
     item: (name: string) => `Restore ${name}`,
     close: "Close",
+    cancel: "Cancel",
+    more: "Show more",
   },
   share: {
     title: (name: string) => `Share “${name}”`,
