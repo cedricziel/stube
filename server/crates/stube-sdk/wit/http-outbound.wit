@@ -1,4 +1,4 @@
-package stube:core@1.65.0;
+package stube:core@1.66.0;
 
 // Guarded outbound HTTP (change calendar-ics-subscriptions, design decision 1). The
 // calling module is implicit in the host call context: the host checks its manifest's

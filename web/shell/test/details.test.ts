@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Details, type Hit } from "../src/launcher/details.ts";
 import { resultLine } from "../src/launcher/line.ts";
-import { folderOf } from "../src/place.ts";
+import { folderOf, placeOf, titleOf } from "../src/place.ts";
 import { loadTexts } from "../src/texts/index.ts";
 
 const uuid = (n: number) => `0190aa00-0000-7000-8000-00000000000${String(n)}`;
@@ -95,6 +95,39 @@ describe("what a search row can say more", () => {
     // A file with nothing above it that this person may view stays plain.
     expect(await lineOf(details, hit("files/file", 2))).toBeUndefined();
     expect(asked).toEqual([]);
+  });
+
+  it("names_whose_space_it_is_without_reading_the_path", async () => {
+    const { api } = server({});
+    const details = new Details(api, "de");
+    const owner_name = "Robin › K/S";
+    const deep = hit("files/file", 1, {
+      subtitle: "what an older page shows",
+      shared_space: { owner_name, folders: ["Verträge", "K: 1 › 2"] },
+    });
+    const top = { shared_space: { owner_name, folders: [] } };
+    const unnamed = { shared_space: { folders: [] } };
+    const below = { shared_space: { folders: ["Docs"] } };
+    const whole = {
+      title: "x",
+      shared_space: { ...top.shared_space, itself: true },
+    };
+    expect(details.of(deep).line).toBe("Robin › K/S › Verträge › K: 1 › 2");
+    expect(folderOf(deep)).toBe("K: 1 › 2");
+    expect(folderOf(top)).toBe("Robin › K/S's files");
+    expect(folderOf(unnamed)).toBe("Shared files");
+    expect(titleOf(whole)).toBe("Robin › K/S's files");
+    expect(titleOf({ ...top, title: "Brief" })).toBe("Brief");
+    await loadTexts("de");
+    try {
+      expect(details.of(deep).line).toBe("Robin › K/S › Verträge › K: 1 › 2");
+      expect(folderOf(top)).toBe("Dateien von Robin › K/S");
+      expect(folderOf(unnamed)).toBe("Geteilte Dateien");
+      expect(placeOf(below)).toBe("Geteilte Dateien › Docs");
+      expect(titleOf(whole)).toBe("Dateien von Robin › K/S");
+    } finally {
+      await loadTexts("en");
+    }
   });
 
   it("names_the_own_space_in_the_language_of_the_person", async () => {

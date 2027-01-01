@@ -1,4 +1,4 @@
-package stube:core@1.65.0;
+package stube:core@1.66.0;
 
 // The host binds actor, module, household and replay ticket at dispatch.
 interface records {

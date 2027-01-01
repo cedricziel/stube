@@ -11,7 +11,7 @@ use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
 use crate::ctx::ModuleCtx;
-use crate::ids::GlobalId;
+use crate::ids::{AccountId, GlobalId};
 use crate::problem::Problem;
 use crate::scope::TxScope;
 
@@ -32,6 +32,8 @@ pub struct ObjectSummary {
     /// Whether the subtitle is a path that starts in the caller's own space, so a client can
     /// name that space in the caller's language. Never `true` for somebody else's own space.
     pub in_own_space: bool,
+    /// Where the object lies, when that is in the own space of somebody else.
+    pub shared_space: Option<SharedSpace>,
     /// What the title and the subtitle are made of, when the module says it.
     pub line: Option<SummaryLine>,
     /// An icon name from [`crate::icons::NAMES`].
@@ -68,6 +70,7 @@ impl ObjectSummary {
             title: title.into(),
             subtitle: None,
             in_own_space: false,
+            shared_space: None,
             line: None,
             icon: icon.into(),
             mime: None,
@@ -89,6 +92,21 @@ impl ObjectSummary {
     #[must_use]
     pub fn with_in_own_space(mut self, in_own_space: bool) -> Self {
         self.in_own_space = in_own_space;
+        self
+    }
+
+    /// Says that the object lies in the own space of somebody else, and words the subtitle
+    /// (for the space itself the title) accordingly.
+    #[must_use]
+    pub fn with_shared_space(mut self, space: SharedSpace) -> Self {
+        if space.itself {
+            self.title = space.title();
+            self.subtitle = None;
+        } else {
+            self.subtitle = Some(space.path());
+        }
+        self.in_own_space = false;
+        self.shared_space = Some(space);
         self
     }
 
@@ -120,6 +138,77 @@ impl ObjectSummary {
         self
     }
 }
+
+/// The own space of somebody else, and where in it an object lies. A module names the owner's
+/// account; the host adds the name for a reader who may see it. No client gets the account.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedSpace {
+    /// Whose space it is, when somebody still owns it.
+    pub owner: Option<AccountId>,
+    /// The owner's name. Only the host sets it.
+    pub owner_name: Option<String>,
+    /// The folders from the space down to the object.
+    pub folders: Vec<String>,
+    /// Whether the object is the space itself.
+    pub itself: bool,
+}
+
+impl SharedSpace {
+    /// An object below `folders` in the space of `owner`.
+    #[must_use]
+    pub const fn new(owner: Option<AccountId>, folders: Vec<String>) -> Self {
+        Self {
+            owner,
+            owner_name: None,
+            folders,
+            itself: false,
+        }
+    }
+
+    /// The whole space of `owner`.
+    #[must_use]
+    pub const fn itself(owner: Option<AccountId>) -> Self {
+        Self {
+            owner,
+            owner_name: None,
+            folders: Vec::new(),
+            itself: true,
+        }
+    }
+
+    /// Sets the owner's name.
+    #[must_use]
+    pub fn with_owner_name(mut self, name: impl Into<String>) -> Self {
+        self.owner_name = Some(name.into());
+        self
+    }
+
+    /// The path in English, such as `Robin › Contracts`, or what the space is called for an
+    /// object directly in it.
+    #[must_use]
+    pub fn path(&self) -> String {
+        if self.folders.is_empty() {
+            return self.title();
+        }
+        let space = self.owner_name.as_deref().unwrap_or(SHARED_FILES);
+        std::iter::once(space)
+            .chain(self.folders.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" › ")
+    }
+
+    /// What the space is called in English where it stands alone.
+    #[must_use]
+    pub fn title(&self) -> String {
+        self.owner_name
+            .as_deref()
+            .map_or_else(|| SHARED_FILES.to_owned(), |name| format!("{name}'s files"))
+    }
+}
+
+/// What a space is called whose owner the reader is not told.
+const SHARED_FILES: &str = "Shared files";
 
 /// The parts of a summary's English subtitle, so that a client can say them in the reader's
 /// language. It holds only what the subtitle shows, and the subtitle stays as it is for

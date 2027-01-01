@@ -133,7 +133,7 @@ Files SHALL set `in_own_space` in a summary when the path in its subtitle starts
 #### Scenario: Somebody else's home
 
 - **WHEN** member A shares their whole home with member B, and B resolves a file in it
-- **THEN** the subtitle starts with `Home`, and the summary does not carry `in_own_space`
+- **THEN** the summary does not carry `in_own_space`, and the subtitle starts with A's name, or with `Shared files` when B may not see that name
 
 #### Scenario: A shared space named Home
 

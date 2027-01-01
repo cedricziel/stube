@@ -14,6 +14,9 @@ export const en = {
     apps: "Apps",
     /** The person's own space in Files; the server calls it "Home" in every language. */
     ownFiles: "Home",
+    /** Somebody else's own space; without a name when the person may not see it. */
+    filesOf: (owner?: string | null) =>
+      owner ? `${owner}'s files` : "Shared files",
   },
   systemApps: { search: "Search", settings: "Settings", admin: "Admin" },
   home: {

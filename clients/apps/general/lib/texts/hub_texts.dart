@@ -364,6 +364,10 @@ abstract class HubTexts {
   /// The person's own space in Files, where a file lies.
   String get ownFiles;
 
+  /// The own space of somebody else, where a file lies; [owner] is null when the person may
+  /// not see the name.
+  String filesOf(String? owner);
+
   /// When something changed; [age] comes from [ago] or is a date.
   String changed(String age);
 

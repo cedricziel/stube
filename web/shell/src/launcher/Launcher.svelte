@@ -18,6 +18,7 @@
   import { type LauncherApp, filterApps } from "./apps.ts";
   import type { DynamicApps } from "./dynamic.ts";
   import { type Hit, Details, isNote, shapeOf, splitPath } from "./details.ts";
+  import { titleOf } from "../place.ts";
   import { texts } from "../texts/index.ts";
 
   const t = texts();
@@ -473,7 +474,7 @@
               ? text
               : item.line?.untitled
                 ? t.launcher.untitled
-                : item.title}
+                : titleOf(item)}
           {@const found = list ? "" : text}
           {@const icon =
             ICON_NAMES.find((name) => name === item.icon) ?? "search"}

@@ -22,7 +22,26 @@ A summary SHALL carry `in_own_space` with the value `true` when its `subtitle` i
 #### Scenario: One file, two people
 
 - **WHEN** a member resolves a file in their own space, and another member whom that whole space is shared with resolves the same file
-- **THEN** only the first summary has `in_own_space`, and both have the same `subtitle`
+- **THEN** only the first summary has `in_own_space`
+
+### Requirement: A summary says whose space somebody else's files are in
+
+A summary of an object in the own space of somebody else SHALL carry `shared_space` with the `folders` from that space down to the object and, for the whole space, `itself`. It SHALL carry `owner_name` only when the person asking may see the names of the household's members and the owner is a member; the visitor of a link SHALL never get it. Without it `title` and `subtitle` SHALL name nobody and say `Shared files`. No part SHALL hold an account ID. A client SHALL word the space from these parts and SHALL NOT take `subtitle` apart.
+
+#### Scenario: A file in the space of another member
+
+- **WHEN** Robin shares their whole space with another member, who resolves a file in its folder `Contracts`
+- **THEN** the `subtitle` is `Robin › Contracts`, `owner_name` is `Robin` and `folders` is `["Contracts"]`
+
+#### Scenario: The owner is gone or unknown
+
+- **WHEN** the account of the owner is deleted, or is not a member of the household
+- **THEN** the `subtitle` is `Shared files › Contracts` and there is no `owner_name`
+
+#### Scenario: A link's visitor
+
+- **WHEN** the visitor of a link to the whole space resolves an object in it
+- **THEN** neither the name nor the ID of the owner is in the answer
 
 ### Requirement: A summary can carry the parts of its subtitle
 

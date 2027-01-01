@@ -10454,6 +10454,17 @@
             "format": "float",
             "type": "number"
           },
+          "shared_space": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SharedSpaceDto",
+                "description": "Where the object lies, when that is in somebody else's own space; `subtitle` says the\nsame in English. Absent otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "snippet": {
             "description": "An untrusted excerpt from the indexed text.",
             "type": "string"
@@ -10746,6 +10757,36 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "SharedSpaceDto": {
+        "description": "The own space of somebody else, for a client that names it in the reader's language.",
+        "properties": {
+          "folders": {
+            "description": "The folders from the space down to the object.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "itself": {
+            "description": "`true` when the object is the whole space, so `title` names it too. Absent otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "owner_name": {
+            "description": "The name of whose space it is. Absent when the reader may not see it or nobody owns the\nspace any more.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "folders"
+        ],
         "type": "object"
       },
       "SharesPage": {
@@ -11098,6 +11139,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "shared_space": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SharedSpaceDto",
+                "description": "Where the object lies, when that is in somebody else's own space; `subtitle` says the\nsame in English. Absent otherwise."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "subtitle": {
