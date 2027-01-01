@@ -612,7 +612,7 @@ fn reason_schema() -> Value {
         "description":"deleted when the contact was removed, replaced for an earlier version."})
 }
 
-fn deletion_schema(reason: Value) -> Value {
+fn deletion_schema(reason: &Value) -> Value {
     json!({"type":"object","required":["id","name","reason","kept_at","restorable_until"],"properties":{
         "id":{"type":"string","format":"uuid","description":"The deletion ID that brings it back."},
         "name":{"type":"string","description":"The name that the list shows."},
@@ -630,14 +630,14 @@ fn page_schema(items: &Value) -> Value {
 fn components() -> Result<Components, ModuleError> {
     serde_json::from_value(json!({"schemas":{
         "ContactDeletionReason":reason_schema(),
-        "ContactDeletion":deletion_schema(json!({"$ref":"#/components/schemas/ContactDeletionReason"})),
+        "ContactDeletion":deletion_schema(&json!({"$ref":"#/components/schemas/ContactDeletionReason"})),
         "ContactDeletionPage":page_schema(&json!({"$ref":"#/components/schemas/ContactDeletion"}))
     }}))
     .map_err(|e| ModuleError(e.to_string()))
 }
 
 pub(crate) fn contribute(out: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {
-    let deletion = deletion_schema(reason_schema());
+    let deletion = deletion_schema(&reason_schema());
     let components = components()?;
     let id = json!({"type":"string","format":"uuid"});
     let limit = json!({"type":"integer","minimum":0});
