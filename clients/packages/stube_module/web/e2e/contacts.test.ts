@@ -1,8 +1,15 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium } from "playwright";
 import { expect, test } from "vitest";
-import { startBackend } from "./backend.ts";
-import { contactsAsset, contactsBuilt, contactsHostPage } from "./contacts-host.ts";
+import { SHELL_DIST, startBackend } from "./backend.ts";
+import {
+  contactsAsset,
+  contactsBuilt,
+  contactsHostPage,
+} from "./contacts-host.ts";
 import { openFilesHost } from "./files-host.ts";
+import { hostScript, renderHostPage } from "./render-host-page.ts";
 
 const CARDS = "/api/contacts/v1/cards";
 /** Every request names the address book in its query. */
@@ -182,6 +189,258 @@ test.skipIf(!contactsBuilt)("moves a contact to the private book inside Hub", as
 });
 
 const club = { id: "stube:contacts:added:2222", kind: "added", name: "Sailing club", contacts: 0, seen_by: "you", can_change: true };
+
+const CONTACTS_DIST = new URL(
+  "../../../../../server/crates/stube-contacts/web/dist/",
+  import.meta.url,
+).pathname;
+
+/** The page Hub renders for the real Contacts bundle, in one language. */
+function contactsPageIn(locale: string): string {
+  const bundle = JSON.parse(
+    readFileSync(join(CONTACTS_DIST, "stube-bundle.json"), "utf8"),
+  ) as { entry: string; css: string[]; contract: string };
+  const at = (name: string) => "/ui/modules/contacts/" + name;
+  return renderHostPage({
+    bridge: hostScript(),
+    importMap: (
+      JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as {
+        imports: Record<string, string>;
+      }
+    ).imports,
+    config: {
+      contractVersion: "1.5.0",
+      module: { id: "contacts", version: "0.1.0" },
+      bundle: {
+        entry: at(bundle.entry),
+        css: bundle.css.map(at),
+        contract: bundle.contract,
+      },
+      route: "/",
+      locale,
+      theme: { scheme: "light", contrast: "normal", reducedMotion: true },
+    },
+  }).html;
+}
+
+const keptAt = "2027-01-02T13:05:00Z";
+const restorableUntil = "2027-02-01T13:05:00Z";
+const deletions = [
+  {
+    id: "0190aa00-0000-7000-8000-000000000001",
+    name: "Corner shop",
+    reason: "deleted",
+    kept_at: keptAt,
+    restorable_until: restorableUntil,
+  },
+  {
+    id: "0190aa00-0000-7000-8000-000000000002",
+    name: "Ada Example",
+    reason: "replaced",
+    kept_at: keptAt,
+    restorable_until: restorableUntil,
+  },
+];
+const shopRow = {
+  ...row,
+  book: club.id,
+  href: "shop.vcf",
+  name: "Corner shop",
+  sort_name: "Corner shop",
+  phone: "+1 202 555 0110",
+  phones: ["+1 202 555 0110"],
+  emails: [],
+  company: null,
+};
+
+test.skipIf(!contactsBuilt)(
+  "restores a deleted contact from Recently deleted inside Hub",
+  async () => {
+    const books = [...both.body.items, club];
+    let restored = false;
+    let pageReads = 0;
+    const backend = await startBackend({
+      hostPage: contactsHostPage(),
+      api: ({ path, method }) => {
+        const asset = contactsAsset(path);
+        if (asset) return asset;
+        const pathname = new URL(path, "http://stube.test").pathname;
+        if (pathname === "/api/contacts/v1/books") return { body: { items: books } };
+        if (pathname === "/api/contacts/v1/books/2222/deletions") {
+          pageReads++;
+          return { body: { items: deletions, next_cursor: null } };
+        }
+        if (
+          method === "POST" &&
+          pathname ===
+            `/api/contacts/v1/books/2222/deletions/${deletions[0]?.id ?? ""}/restore`
+        ) {
+          restored = true;
+          return {
+            body: {
+              book: club.id,
+              href: "shop.vcf",
+              revision: "one",
+              contact,
+            },
+          };
+        }
+        if (bare(path) === CARDS)
+          return {
+            body: {
+              items: restored ? [row, shopRow] : [row],
+              next_cursor: null,
+            },
+          };
+        return undefined;
+      },
+    });
+    const browser = await chromium.launch();
+    try {
+      const { page, errors } = await openFilesHost(browser, backend, {
+        width: 360,
+        height: 740,
+        timezoneId: "Europe/Berlin",
+      });
+      await page.getByRole("button", { name: "All 3 address books" }).click();
+      await page.getByRole("button", { name: "More for Sailing club" }).click();
+      await page.getByRole("menuitem", { name: "Recently deleted" }).click();
+      const dialog = page.getByRole("dialog", { name: "Recently deleted" });
+      await dialog.getByText("Corner shop").waitFor();
+      await dialog.getByText(/Version before the change/).waitFor();
+      expect(pageReads).toBe(1);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(360);
+      await dialog.getByRole("button", { name: "Restore Corner shop" }).click();
+      await dialog.waitFor({ state: "detached" });
+      await page.getByRole("option", { name: /Corner shop/ }).waitFor();
+      expect(restored).toBe(true);
+      const post = backend.requests.find(({ method }) => method === "POST");
+      expect(post?.path).toBe(
+        `/api/contacts/v1/books/2222/deletions/${deletions[0]?.id ?? ""}/restore`,
+      );
+      expect(post?.headers["idempotency-key"]).toBeTruthy();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(360);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+      await backend.close();
+    }
+  },
+);
+
+const deletedShots = process.env["CONTACTS_DELETED_SHOTS"];
+
+test.skipIf(!contactsBuilt || !deletedShots)(
+  "draws the recently deleted screens for review",
+  async () => {
+    const dir = deletedShots ?? "";
+    mkdirSync(dir, { recursive: true });
+    const browser = await chromium.launch();
+    try {
+      for (const locale of ["en-GB", "de"] as const) {
+        for (const width of [1000, 360]) {
+          for (const state of ["list", "question", "empty"] as const) {
+            const backend = await startBackend({
+              hostPage: contactsPageIn(locale),
+              api: ({ path }) => {
+                const asset = contactsAsset(path);
+                if (asset) return asset;
+                const pathname = new URL(path, "http://stube.test").pathname;
+                if (pathname === "/api/contacts/v1/books")
+                  return { body: { items: [...both.body.items, club] } };
+                if (pathname === "/api/contacts/v1/books/2222/deletions")
+                  return {
+                    body: {
+                      items: state === "empty" ? [] : deletions,
+                      next_cursor: null,
+                    },
+                  };
+                if (bare(path) === CARDS)
+                  return { body: { items: [row], next_cursor: null } };
+                return undefined;
+              },
+            });
+            try {
+              const { page, errors } = await openFilesHost(browser, backend, {
+                width,
+                height: 740,
+                timezoneId: "Europe/Berlin",
+              });
+              const german = locale === "de";
+              await page
+                .getByRole("button", {
+                  name: german ? "Alle 3 Adressbücher" : "All 3 address books",
+                })
+                .click();
+              await page
+                .getByRole("button", {
+                  name: german ? "Mehr zu Sailing club" : "More for Sailing club",
+                })
+                .click();
+              await page
+                .getByRole("menuitem", {
+                  name: german ? "Zuletzt gelöscht" : "Recently deleted",
+                })
+                .click();
+              const dialog = page.getByRole("dialog", {
+                name: german ? "Zuletzt gelöscht" : "Recently deleted",
+              });
+              if (state === "empty") {
+                await dialog
+                  .getByText(
+                    german
+                      ? "In den letzten 30 Tagen wurde aus diesem Adressbuch nichts gelöscht oder ersetzt."
+                      : "Nothing was deleted or replaced in this address book in the last 30 days.",
+                  )
+                  .waitFor();
+              } else {
+                await dialog
+                  .getByText(
+                    german
+                      ? "Fassung vor der Änderung am 2. Januar, 14:05. Bis 1. Februar."
+                      : "Version before the change on 2 January, 14:05. Until 1 February.",
+                  )
+                  .waitFor();
+                if (state === "question") {
+                  await dialog
+                    .getByRole("button", {
+                      name: german
+                        ? "Ada Example wiederherstellen"
+                        : "Restore Ada Example",
+                    })
+                    .click();
+                  await page
+                    .getByRole("dialog", {
+                      name: german
+                        ? "Frühere Fassung von „Ada Example“ wiederherstellen?"
+                        : "Restore the earlier version of “Ada Example”?",
+                    })
+                    .waitFor();
+                }
+              }
+              await page.screenshot({
+                path: join(
+                  dir,
+                  `${state}-${width === 360 ? "360" : "desktop"}-${german ? "de" : "en"}.png`,
+                ),
+                animations: "disabled",
+              });
+              expect(errors).toEqual([]);
+            } finally {
+              await backend.close();
+            }
+          }
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+);
 
 test.skipIf(!contactsBuilt)("adds a contact to an added book inside Hub", async () => {
   const items = [...both.body.items] as object[];
