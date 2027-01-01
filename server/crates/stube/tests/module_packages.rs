@@ -12,6 +12,7 @@ use std::time::Duration;
 use github::{API, COMPONENT, FILES, GitHub, hex, manifest};
 use serde_json::{Value, json};
 use stube::module_packages::{ATTEMPTS, ApiHandle, Beside, FETCH_JOB, Installer, contribute};
+use stube::wasm_modules::AtStart;
 use stube_db::module_packages;
 use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx;
@@ -82,7 +83,7 @@ impl Fixture {
             outbound: github.clone(),
             beside: Arc::new(beside),
         };
-        handle.set(test.db().clone(), Some(installer));
+        handle.set(test.db().clone(), Some(installer), AtStart::default());
         let mut registry = Registry::default();
         registry.register_core(Box::new(Core(handle))).unwrap();
         let order = registry.resolve(&ModulesConfig::default()).unwrap();

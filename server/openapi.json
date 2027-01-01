@@ -6679,6 +6679,13 @@
               "null"
             ]
           },
+          "not_running": {
+            "description": "Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,\n`damaged`, `replaced-by-folder`, `folder-unreadable` or `cannot-run`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "repository": {
             "description": "The repository, as `owner/name`.",
             "type": "string"
@@ -6687,6 +6694,10 @@
             "description": "When somebody asked for it.",
             "format": "date-time",
             "type": "string"
+          },
+          "running": {
+            "description": "Whether the server runs it now.",
+            "type": "boolean"
           },
           "sha256": {
             "description": "The SHA-256 over both files in hexadecimal, once they were checked.",
@@ -6710,6 +6721,7 @@
           "version",
           "state",
           "actions",
+          "running",
           "requested_at"
         ],
         "type": "object"

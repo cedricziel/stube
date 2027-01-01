@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use super::{ApiHandle, FETCH_JOB, Failure, Fetch, Services};
 use crate::household_jobs::{described, id_parameter, problem_response, require_instance_admin};
+use crate::wasm_modules::LeftOut;
 
 /// Versions that were never approved, at once. Each can hold a file of 16 MiB.
 const WAITING: i64 = 5;
@@ -89,6 +90,11 @@ pub(super) struct ModulePackage {
     sha256: Option<String>,
     /// What the module can do; empty until it was checked.
     actions: Vec<ModulePackageAction>,
+    /// Whether the server runs it now.
+    running: bool,
+    /// Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,
+    /// `damaged`, `replaced-by-folder`, `folder-unreadable` or `cannot-run`.
+    not_running: Option<&'static str>,
     /// When somebody asked for it.
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
@@ -102,10 +108,21 @@ pub(super) struct ModulePackages {
     items: Vec<ModulePackage>,
 }
 
-impl TryFrom<Entry> for ModulePackage {
-    type Error = Problem;
-
-    fn try_from(entry: Entry) -> Result<Self, Problem> {
+impl ModulePackage {
+    fn of(entry: Entry, services: &Services) -> Result<Self, Problem> {
+        let at_start = &services.at_start;
+        let running = at_start.running.contains_key(&entry.id);
+        let not_running = (entry.state == State::Approved && !running).then(|| {
+            match at_start.left_out.get(&entry.id) {
+                Some(LeftOut::Damaged) => "damaged",
+                Some(LeftOut::Folder) => "replaced-by-folder",
+                Some(LeftOut::FolderUnread) => "folder-unreadable",
+                Some(LeftOut::Disabled) => "disabled",
+                Some(LeftOut::Unfit) => "cannot-run",
+                None if services.installer.is_none() => "installing-off",
+                None => "restart-needed",
+            }
+        });
         let (state, failure) = if entry.abandoned {
             (State::Failed, Some(Failure::Interrupted.code().to_owned()))
         } else {
@@ -125,6 +142,8 @@ impl TryFrom<Entry> for ModulePackage {
             module_name: entry.module_name,
             sha256: entry.sha256,
             actions: actions.map_err(internal)?,
+            running,
+            not_running,
             requested_at: entry.requested_at,
         })
     }
@@ -135,9 +154,16 @@ fn internal(error: impl std::error::Error + 'static) -> Problem {
 }
 
 /// The versions, newest first; only `id` if it is given.
-async fn packages(tx: &mut InstanceTx, id: Option<Uuid>) -> Result<Vec<ModulePackage>, Problem> {
+async fn packages(
+    services: &Services,
+    tx: &mut InstanceTx,
+    id: Option<Uuid>,
+) -> Result<Vec<ModulePackage>, Problem> {
     let entries = module_packages::list(tx, id).await.map_err(internal)?;
-    entries.into_iter().map(ModulePackage::try_from).collect()
+    entries
+        .into_iter()
+        .map(|entry| ModulePackage::of(entry, services))
+        .collect()
 }
 
 fn invalid(field: &'static str, reason: &'static str) -> Problem {
@@ -169,8 +195,9 @@ async fn list(
     principal: Principal,
 ) -> Result<Json<ModulePackages>, Problem> {
     require_instance_admin(&principal)?;
-    let mut tx = handle.get()?.db.instance_tx().await.map_err(internal)?;
-    let items = packages(&mut tx, None).await?;
+    let services = handle.get()?;
+    let mut tx = services.db.instance_tx().await.map_err(internal)?;
+    let items = packages(services, &mut tx, None).await?;
     tx.commit().await.map_err(internal)?;
     Ok(Json(ModulePackages { items }))
 }
@@ -219,17 +246,18 @@ async fn request(
     module_packages::request(&mut tx, id, repository, &asked.version, job.uuid(), account)
         .await
         .map_err(internal)?;
-    answer(tx, id, StatusCode::ACCEPTED, completion).await
+    answer(services, tx, id, StatusCode::ACCEPTED, completion).await
 }
 
 /// Ends `tx` and answers with the version, in the same transaction also to a repeat.
 async fn answer(
+    services: &Services,
     mut tx: InstanceTx,
     id: Uuid,
     status: StatusCode,
     completion: Option<Extension<IdempotencyCompletion>>,
 ) -> Result<(StatusCode, Json<ModulePackage>), Problem> {
-    let item = packages(&mut tx, Some(id))
+    let item = packages(services, &mut tx, Some(id))
         .await?
         .pop()
         .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
@@ -276,13 +304,13 @@ async fn approve(
             ));
         }
     }
-    let answer = packages(&mut tx, Some(id)).await?.pop();
-    let module = answer.and_then(|package| package.module_id);
+    let approved = packages(services, &mut tx, Some(id)).await?.pop();
+    let module = approved.and_then(|package| package.module_id);
     // The operator can have added one since the check.
     if module.is_none_or(|module| installer.beside.has(&module)) {
         return Err(conflict("Another module on this server has this ID."));
     }
-    self::answer(tx, id, StatusCode::OK, completion).await
+    answer(services, tx, id, StatusCode::OK, completion).await
 }
 
 fn switched_off() -> Problem {

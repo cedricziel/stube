@@ -80,7 +80,7 @@ pub async fn main(args: Vec<OsString>, modules: fn() -> Vec<Box<dyn Module>>) ->
             return ExitCode::from(EXIT_CONFIG);
         }
     };
-    let (loaded, telemetry) = match server::prepare(&sources, outside.beside(modules())) {
+    let (loaded, telemetry) = match server::prepare(&sources, &outside, modules()) {
         Ok(prepared) => prepared,
         Err(error) => {
             report(&error);

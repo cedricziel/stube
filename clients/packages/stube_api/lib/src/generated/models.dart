@@ -6822,8 +6822,10 @@ class ModulePackage {
     required this.id,
     this.moduleId,
     this.moduleName,
+    this.notRunning,
     required this.repository,
     required this.requestedAt,
+    required this.running,
     this.sha256,
     required this.state,
     required this.version,
@@ -6844,8 +6846,12 @@ class ModulePackage {
     moduleName: json['module_name'] == null
         ? null
         : json['module_name'] as String,
+    notRunning: json['not_running'] == null
+        ? null
+        : json['not_running'] as String,
     repository: json['repository'] as String,
     requestedAt: DateTime.parse(json['requested_at'] as String),
+    running: json['running'] as bool,
     sha256: json['sha256'] == null ? null : json['sha256'] as String,
     state: json['state'] as String,
     version: json['version'] as String,
@@ -6857,8 +6863,10 @@ class ModulePackage {
   final String id;
   final String? moduleId;
   final String? moduleName;
+  final String? notRunning;
   final String repository;
   final DateTime requestedAt;
+  final bool running;
   final String? sha256;
   final String state;
   final String version;
@@ -6869,8 +6877,10 @@ class ModulePackage {
     'id': id,
     if (moduleId != null) 'module_id': moduleId!,
     if (moduleName != null) 'module_name': moduleName!,
+    if (notRunning != null) 'not_running': notRunning!,
     'repository': repository,
     'requested_at': requestedAt.toUtc().toIso8601String(),
+    'running': running,
     if (sha256 != null) 'sha256': sha256!,
     'state': state,
     'version': version,

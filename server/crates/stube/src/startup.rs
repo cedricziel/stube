@@ -23,6 +23,7 @@ use stube_sdk::{CoreProblem, Problem};
 
 use crate::config::CoreConfig;
 use crate::update_record;
+use crate::wasm_modules::AtStart;
 
 const STARTING: u8 = 0;
 const READY: u8 = 1;
@@ -201,6 +202,11 @@ pub enum StartupError {
     /// The database role or schema is unsafe.
     #[error("{0}")]
     Invariant(#[from] InvariantError),
+    /// The database answered too late for its approved modules to be loaded.
+    #[error(
+        "the database was not ready when the installed modules were read; the next start loads them"
+    )]
+    InstalledUnread,
     /// Migrations failed.
     #[error("migrations: {0}")]
     Migrate(#[from] MigrateError),
@@ -270,6 +276,19 @@ pub async fn start(
     stube_search::ensure_trigram(&db).await;
 
     open_services(db, core, blobs).await
+}
+
+/// Ends a start that could not read the installed modules although there are some: households
+/// would be served without them. The service manager starts the process again.
+///
+/// # Errors
+///
+/// [`StartupError::InstalledUnread`], or the database failed.
+pub(crate) async fn refuse_unread(db: &Db, at_start: &AtStart) -> Result<(), StartupError> {
+    if at_start.unread && stube_db::module_packages::any_approved(db).await? {
+        return Err(StartupError::InstalledUnread);
+    }
+    Ok(())
 }
 
 /// Opens the instance key and blob backend over an already-connected database.
