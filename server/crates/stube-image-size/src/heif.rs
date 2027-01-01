@@ -109,6 +109,10 @@ fn item_place(body: &[u8], item: u32) -> Option<(usize, usize)> {
     let width = |shift: u32| usize::try_from((sizes >> shift) & 0xf).ok();
     let (offset_size, length_size, base_size) = (width(12)?, width(8)?, width(4)?);
     let index_size = if version == 0 { 0 } else { width(0)? };
+    // Pieces that take no bytes say nothing, and a file could claim any number of them.
+    if length_size == 0 {
+        return None;
+    }
     let id_size = if wide { 4 } else { 2 };
     for _ in 0..rest.number(id_size)? {
         let id = rest.number(id_size)?;
@@ -641,6 +645,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Without the bound this goes around 65 535 times for each of 400 000 items: for minutes.
+    #[test]
+    fn pieces_that_take_no_bytes_are_not_counted_out() {
+        let item = [0, 0, 0, 3, 0, 0, 0, 0, 0xff, 0xff];
+        let items: u32 = 400_000;
+        let mut body = vec![0, 0];
+        body.extend(items.to_be_bytes());
+        body.extend(item.repeat(items as usize));
+        let infe = full(*b"infe", 2, 0, b"\0\x07\0\0Exif\0");
+        let meta = [
+            full(*b"iinf", 0, 0, &[&[0, 1], &infe[..]].concat()),
+            full(*b"iloc", 2, 0, &body),
+        ]
+        .concat();
+        let file = [
+            boxed(*b"ftyp", b"heic\0\0\0\0mif1"),
+            full(*b"meta", 0, 0, &meta),
+        ]
+        .concat();
+        let started = std::time::Instant::now();
+
+        assert_eq!(exif(&file), None);
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[test]
