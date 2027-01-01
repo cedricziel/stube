@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use super::people::{self, UPDATED};
 use super::people_api::{PhotosPerson, TOO_LARGE, faces_are_on, find, gate, id_parameter};
+use super::people_search;
 use crate::album_edit::precondition_required;
 use crate::albums_rest::with_etag;
 use crate::http::{json_response, problem_response, string_schema};
@@ -175,6 +176,7 @@ pub(super) async fn update(
         .map_err(|error| Problem::internal(&error))?;
         let data = people::state(row.revision, row.hidden);
         people::publish(ctx, &mut tx, UPDATED, person, &data).await?;
+        people_search::follow(ctx, &mut tx, &[person]).await?;
     }
     let person = row.into_person()?;
     if let Some(completion) = completion {

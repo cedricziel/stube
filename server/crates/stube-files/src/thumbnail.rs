@@ -10,6 +10,8 @@
 //! file with `files_read`. `ParityExemption` names a tool without a route, so it cannot
 //! record this.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
@@ -27,6 +29,7 @@ use stube_sdk::thumbnails::{Thumbnail, ThumbnailSize};
 use stube_sdk::{
     CoreProblem, FieldError, ModuleCtx, Principal, PrincipalKind, Problem, RouteMeta, RouteSpec,
 };
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::describe::{bytes, query, request_header, with_header};
@@ -35,6 +38,10 @@ use crate::scan::problem_response;
 
 /// How long a client waits before it asks for a preview that is being made.
 const RETRY: HeaderValue = HeaderValue::from_static("3");
+
+/// A refusal to a link's visitor takes this long, or a multiple of it: a file that is nowhere is
+/// refused before its access is checked, and the time would tell.
+const REFUSAL: Duration = Duration::from_millis(50);
 
 /// The query of a preview.
 #[derive(Debug, Deserialize)]
@@ -63,21 +70,36 @@ async fn thumbnail_route(
     Query(query): Query<ThumbnailQuery>,
     if_none_match: IfNoneMatch,
 ) -> Result<Response, Problem> {
-    let scope = TxScope::from_principal(&principal)?;
+    let asked = Instant::now();
+    let answer = preview(&ctx, &principal, id, &query, &if_none_match).await;
+    if answer.is_err() && principal.kind() == PrincipalKind::Link {
+        tokio::time::sleep_until(even(asked, Instant::now())).await;
+    }
+    answer
+}
+
+async fn preview(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    query: &ThumbnailQuery,
+    if_none_match: &IfNoneMatch,
+) -> Result<Response, Problem> {
+    let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let file = live_file(&mut tx, id).await?;
     let allowed = ctx
         .authz()?
         .check(
             &mut tx,
-            &principal,
+            principal,
             "view",
             &ObjectRef::new("files/file", id),
         )
         .await?;
     tx.rollback().await?;
     let guest = principal.kind() == PrincipalKind::Link;
-    if !allowed || guest && !for_guests(&query, file.as_ref().map(|(_, kind)| kind.as_str())) {
+    if !allowed || guest && !for_guests(query, file.as_ref().map(|(_, kind)| kind.as_str())) {
         return Err(Problem::core(CoreProblem::NotFound));
     }
     // After the check: whoever cannot see the file gets `404`, never `400`.
@@ -93,21 +115,38 @@ async fn thumbnail_route(
         .await
         .map_err(Problem::from)?;
     match thumbnail {
-        Thumbnail::Ready { hash, data, .. } => {
-            ready(&hash.to_string(), data.into(), &if_none_match)
-        }
+        Thumbnail::Ready { hash, data, .. } => ready(&hash.to_string(), data.into(), if_none_match),
         Thumbnail::Pending => Ok((StatusCode::ACCEPTED, [(RETRY_AFTER, RETRY)]).into_response()),
         _ => Err(no_preview()),
     }
 }
 
-/// What a link's visitor gets (design D7 of `files-open-known-types`): the large picture of an
-/// iPhone photo, which few browsers draw. Everything else stays a download. The stored type can
-/// be a guess from the file's name, so the core looks into the file before it makes or gives a
-/// picture to a visitor.
+/// The first multiple of [`REFUSAL`] after `asked` that is not before `now`.
+fn even(asked: Instant, now: Instant) -> Instant {
+    let steps = (now - asked)
+        .as_micros()
+        .div_ceil(REFUSAL.as_micros())
+        .max(1);
+    asked + REFUSAL * u32::try_from(steps).unwrap_or(u32::MAX)
+}
+
+/// What a link's visitor gets (design D7 of `files-open-known-types`): the small picture of a
+/// photo for the list, and the large one of an iPhone photo, which few browsers draw. Everything
+/// else stays a download. The stored type can be a guess from the file's name, so the core looks
+/// into the file before it makes or gives a picture to a visitor.
 fn for_guests(query: &ThumbnailQuery, media_type: Option<&str>) -> bool {
-    matches!(query.wanted(), Ok(ThumbnailSize::Large))
-        && matches!(media_type, Some("image/heic" | "image/heif"))
+    let of_a_phone = matches!(media_type, Some("image/heic" | "image/heif"));
+    match query.wanted() {
+        Ok(ThumbnailSize::Large) => of_a_phone,
+        Ok(ThumbnailSize::Small) => {
+            of_a_phone
+                || matches!(
+                    media_type,
+                    Some("image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif")
+                )
+        }
+        _ => false,
+    }
 }
 
 fn ready(hash: &str, data: Body, if_none_match: &IfNoneMatch) -> Result<Response, Problem> {
@@ -143,8 +182,8 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         .operation_id(Some("fileThumbnail"))
         .description(Some(
             "A small picture of what a file shows: of a picture, a PDF or a video. A share \
-             link gets only the large picture of a HEIC or HEIF photo, decided by the file's \
-             content.",
+             link gets only the small picture of a photo and the large one of a HEIC or HEIF \
+             photo, decided by the file's content.",
         ))
         .tag("files")
         .parameter(query(
@@ -189,4 +228,18 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         )
         .with_meta(meta),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_refusal_is_evened_out_as_well() {
+        let asked = Instant::now();
+        for (took, answered) in [(0, 50), (7, 50), (50, 50), (51, 100), (120, 150)] {
+            let now = asked + Duration::from_millis(took);
+            assert_eq!(even(asked, now), asked + Duration::from_millis(answered));
+        }
+    }
 }

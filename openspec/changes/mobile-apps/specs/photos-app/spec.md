@@ -795,6 +795,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the top bar, or the buttons on an album's cover, become Cancel and the count, and one row of actions, an icon over a short word, replaces the navigation bar: Share, Add to album, then in an album Remove, then saving as a ZIP
 - **AND** what does not fit is under More, the row is never two rows and never lies over the photos, and each action keeps its full accessible name
 - **AND** Cancel and the system Back end the selection and keep the scroll position
+- **AND** no photo of the Library moves when selecting starts, also in large text, where a month's Select button has a line of its own
 
 #### Scenario: A selection contains unavailable photos
 

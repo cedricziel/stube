@@ -579,7 +579,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description A small picture of what a file shows: of a picture, a PDF or a video. A share link gets only the large picture of a HEIC or HEIF photo, decided by the file's content. */
+        /** @description A small picture of what a file shows: of a picture, a PDF or a video. A share link gets only the small picture of a photo and the large one of a HEIC or HEIF photo, decided by the file's content. */
         get: operations["fileThumbnail"];
         put?: never;
         post?: never;

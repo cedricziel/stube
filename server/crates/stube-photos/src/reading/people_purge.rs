@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use super::people::{self, DELETED};
 use super::people_api::faces_are_on;
+use super::people_search;
 use super::{Reading, database};
 use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
@@ -208,6 +209,9 @@ async fn step(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<bool, JobOutcome>
             .map_err(|_| retry("event-publish"))?;
     }
     if !people.is_empty() {
+        people_search::follow(ctx, tx, &people)
+            .await
+            .map_err(|_| retry("search"))?;
         return Ok(false);
     }
     let photos = "DELETE FROM m_photos.ml_face_asset_state \

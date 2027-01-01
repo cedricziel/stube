@@ -10,6 +10,7 @@ import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/src/people_page.dart';
 import 'package:stube_photos/src/person_page.dart';
+import 'package:stube_photos/src/photos_linked_person.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -1037,6 +1038,39 @@ void main() {
       );
       expectReadable(tester);
       await tap(tester, find.text('Maximiliane von Hohenstein'));
+      expectReadable(tester);
+    });
+
+    testWidgets('a_person_from_a_link_fits_large_text, ${language.name}', (
+      tester,
+    ) async {
+      useLargeTextPhone(tester);
+      final session = await albumSession(
+        tester,
+        accountId: subject,
+        locks: locks,
+      );
+      Future<void> open(int person) => show(
+        tester,
+        PhotosLinkedPerson(
+          key: ValueKey(person),
+          id: '${_Server._person(person, null)['id']}',
+          session: session,
+          httpClient: server.client,
+          isCurrent: () => active,
+          onAuthenticationFailure: (_) async {},
+        ),
+        language,
+      );
+      await open(2);
+      expectReadable(tester);
+      await settle(tester);
+      expect(find.byType(PersonPage), findsOneWidget);
+      expectReadable(tester);
+      await open(99);
+      await settle(tester);
+      expect(find.byType(PersonPage), findsNothing);
+      expect(find.byType(StubeEmptyState), findsOneWidget);
       expectReadable(tester);
     });
 

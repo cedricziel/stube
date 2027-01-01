@@ -184,6 +184,30 @@ Files lists SHALL show the first page of a PDF and one frame of a video in place
 - **WHEN** a member without access asks for the preview of a PDF or a video
 - **THEN** the answer is `404` `urn:stube:problem:not-found` and nothing is queued
 
+### Requirement: Guests get small pictures of photos
+
+A view link SHALL hand out the small preview of a JPEG, PNG, WebP, GIF, AVIF, HEIC or HEIF photo below its root, under every check and answer of the large picture for guests. The content of the file SHALL decide whether it is a photo, before a preview is served, queued or made. The preview SHALL hold no metadata of the original, and the limits for members SHALL apply. PDFs, videos and every other type SHALL have none for guests.
+
+#### Scenario: The small picture of a photo
+
+- **WHEN** a guest asks for the small preview of a photo below the link
+- **THEN** it is served or made like a member's, and it names neither the place nor the camera
+
+#### Scenario: No link, no picture
+
+- **WHEN** the link has expired or was withdrawn, still waits for its password, or only takes uploads
+- **THEN** no small preview is served and nothing is queued
+
+#### Scenario: A file outside the folder
+
+- **WHEN** a guest asks for the small preview of a file outside the link and of one that does not exist
+- **THEN** both answers are the same `404` `urn:stube:problem:not-found`, given before the file's type or content is looked at and after the same time
+
+#### Scenario: A long list and an opened photo
+
+- **WHEN** guests have 30 small previews waiting
+- **THEN** a further small one queues nothing and is asked to come back, and the large picture of an opened iPhone photo is still queued
+
 ### Requirement: Guests see iPhone photos
 
 A view link SHALL show a HEIC or HEIF photo below its root as the large picture, and SHALL keep every other rule of the share page. The picture SHALL hold no place or other metadata of the original. The content of the file SHALL decide whether it is such a photo, not its name or stored type, and SHALL be checked before a picture is served, queued or made. A PDF and active content SHALL stay downloads for guests.

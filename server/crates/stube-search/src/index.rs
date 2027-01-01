@@ -934,8 +934,8 @@ impl SearchService {
 
     /// The titles to add after the word hits `lexical`: one that contains the query while
     /// fewer than five word hits are viewable, a similar one only when neither a word hit nor
-    /// a containing title is. Only what the caller may view counts: hits they may not see must
-    /// not decide what they are shown. A prefiltered list holds nothing else.
+    /// a containing title is. Only what the caller would be shown counts: hits they may not see
+    /// must not decide what they are shown.
     async fn near_titles(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -944,11 +944,17 @@ impl SearchService {
         candidate_limit: usize,
     ) -> Result<Vec<Candidate>, Problem> {
         let post_filter = context.visible.is_none();
-        let word_hits = if post_filter {
-            self.viewable(tx, context.principal, lexical).await?.len()
+        let viewable;
+        let hits = if post_filter {
+            viewable = self.viewable(tx, context.principal, lexical).await?;
+            &viewable
         } else {
-            lexical.len()
+            lexical
         };
+        let word_hits = self
+            .shown(context, hits, crate::query::NEAR_BELOW)
+            .await?
+            .len();
         if word_hits >= crate::query::NEAR_BELOW {
             return Ok(Vec::new());
         }
@@ -956,21 +962,13 @@ impl SearchService {
             .iter()
             .map(|candidate| candidate.object_id)
             .collect();
-        // A post-filter search checks what it retrieved before it keeps the first
-        // `NEAR_LIMIT`, so titles the caller may not view never take a place from one they may.
-        // A misspelling is decided on the titles the index returns, so it looks at all of them.
-        let scan = if post_filter {
-            candidate_limit
-        } else {
-            candidate_limit.min(crate::query::NEAR_LIMIT)
-        };
         let mut titles = self
             .viewable_titles(
                 tx,
                 context,
                 crate::query::Near::Contained,
                 &found,
-                scan,
+                candidate_limit,
                 post_filter,
             )
             .await?;
@@ -989,7 +987,50 @@ impl SearchService {
         Ok(titles)
     }
 
-    /// The first `NEAR_LIMIT` titles of one kind that the caller may view.
+    /// The first `most` of `candidates`, which the caller may view, that they would be shown.
+    /// A source's summaries can leave out more than the permission does, such as a person in
+    /// none of the caller's photos.
+    async fn shown(
+        &self,
+        context: &QueryContext<'_>,
+        candidates: &[Candidate],
+        most: usize,
+    ) -> Result<Vec<Candidate>, Problem> {
+        let mut shown = Vec::new();
+        for batch in candidates.chunks(most) {
+            let asked: Vec<_> = batch
+                .iter()
+                .filter(|candidate| search_summaries_of(context.runtime, &candidate.kind).is_some())
+                .filter_map(global_id)
+                .collect();
+            let told: BTreeSet<_> = if asked.is_empty() {
+                BTreeSet::new()
+            } else {
+                self.render_search_summaries(context.runtime, context.scope, &asked)
+                    .await?
+                    .into_iter()
+                    .map(|summary| summary.id.uuid())
+                    .collect()
+            };
+            let asked: BTreeSet<_> = asked.iter().map(GlobalId::uuid).collect();
+            shown.extend(
+                batch
+                    .iter()
+                    .filter(|candidate| {
+                        !asked.contains(&candidate.object_id) || told.contains(&candidate.object_id)
+                    })
+                    .cloned(),
+            );
+            if shown.len() >= most {
+                break;
+            }
+        }
+        shown.truncate(most);
+        Ok(shown)
+    }
+
+    /// The first `NEAR_LIMIT` titles of one kind that the caller would be shown, among the
+    /// first `scan` of the index, so that none they may not see takes a place from one they may.
     async fn viewable_titles(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -1019,8 +1060,7 @@ impl SearchService {
         if post_filter {
             titles = self.viewable(tx, context.principal, &titles).await?;
         }
-        titles.truncate(crate::query::NEAR_LIMIT);
-        Ok(titles)
+        self.shown(context, &titles, crate::query::NEAR_LIMIT).await
     }
 
     async fn ranked_candidates(

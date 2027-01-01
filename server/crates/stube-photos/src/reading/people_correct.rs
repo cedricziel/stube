@@ -31,6 +31,7 @@ use super::people_api::{
 use super::people_edit::{
     NAME_FAULT, again, faces_disabled, json_body, still_theirs, stored, tag, trimmed,
 };
+use super::people_search;
 use crate::albums_rest::with_etag;
 use crate::http::{json_response, problem_response};
 use crate::intelligence::PhotosStore;
@@ -195,6 +196,9 @@ pub(super) async fn split(
     let row = row_of(&mut tx, &seen, new).await?;
     let created = people::state(row.revision, row.hidden);
     people::publish(ctx, &mut tx, CREATED, new, &created).await?;
+    if name.is_some() {
+        people_search::follow(ctx, &mut tx, &[new]).await?;
+    }
     people::lost_faces(ctx, &mut tx, person, (*revision, *hidden)).await?;
     let new = row.into_person()?;
     if let Some(completion) = completion {

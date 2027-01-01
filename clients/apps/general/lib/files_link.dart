@@ -212,12 +212,12 @@ String? eventPath(String id, String deepLink) {
 }
 
 final RegExp _photosId = RegExp(
-  r'^stube:photos:(album|asset):'
+  r'^stube:photos:(album|asset|person):'
   r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
 );
 
-/// The path inside Photos of a canonical album or photo link on [serverOrigin],
-/// `<server origin>/app/photos/{album|asset}/<global id>` or the `albums/<global id>` the web app's
+/// The path inside Photos of a canonical album, photo or person link on [serverOrigin],
+/// `<server origin>/app/photos/{album|asset|person}/<global id>` or the `albums/<global id>` the web app's
 /// address bar shows, or null for any other text. Checked like
 /// [FilesLink.parse], without the network.
 String? photosLinkPath(String text, Uri serverOrigin) {

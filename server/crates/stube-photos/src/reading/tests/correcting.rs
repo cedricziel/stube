@@ -31,7 +31,12 @@ impl World {
         (status.as_u16(), body)
     }
 
-    async fn split(&self, principal: &Principal, person: Uuid, body: &Value) -> (u16, Value) {
+    pub(super) async fn split(
+        &self,
+        principal: &Principal,
+        person: Uuid,
+        body: &Value,
+    ) -> (u16, Value) {
         let path = format!("/persons/{person}/split");
         self.correct(principal, Method::POST, &path, body).await
     }

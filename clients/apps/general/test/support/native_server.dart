@@ -69,6 +69,27 @@ class NativeServer extends http.BaseClient {
   /// Whether the household lets Stube look for people; null for an older server.
   bool? faces;
 
+  /// Refuses to read one person.
+  int? personStatus;
+
+  /// Reads one person without an answer.
+  bool personOffline = false;
+
+  /// Answers the next read of one person only once this completes.
+  Completer<void>? holdPerson;
+
+  Map<String, Object?> get _person => {
+    'id': 'stube:photos:person:$albumUuid',
+    'name': person,
+    'hidden': false,
+    'revision': 1,
+    'cover': {
+      'face': 'stube:photos:face:$albumUuid',
+      'asset': photosAsset,
+      'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2},
+    },
+  };
+
   /// Lists enough further albums for the list to have its filter.
   bool manyAlbums = false;
   String albumDescription = '';
@@ -313,20 +334,7 @@ class NativeServer extends http.BaseClient {
         }, request);
       case '/api/photos/v1/persons':
         return _json({
-          'items': [
-            if (person.isNotEmpty)
-              {
-                'id': 'stube:photos:person:$albumUuid',
-                'name': person,
-                'hidden': false,
-                'revision': 1,
-                'cover': {
-                  'face': 'stube:photos:face:$albumUuid',
-                  'asset': photosAsset,
-                  'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2},
-                },
-              },
-          ],
+          'items': [if (person.isNotEmpty) _person],
           'next_cursor': null,
         }, request);
       case '/api/photos/v1/status':
@@ -346,6 +354,13 @@ class NativeServer extends http.BaseClient {
           'household': body,
           'account': <String, Object>{},
         }, request);
+      case '/api/photos/v1/persons/$albumUuid':
+        await holdPerson?.future;
+        if (personOffline) throw http.ClientException('offline');
+        final status = personStatus ?? (person.isEmpty ? 404 : null);
+        return status == null
+            ? _json(_person, request)
+            : _problem(status, request);
       case '/api/photos/v1/album-handoff':
         await holdSuggestion?.future;
         if (suggestion == null) return _problem(404, request);

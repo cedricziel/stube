@@ -1045,6 +1045,7 @@ pub(crate) fn core_module(
             search.clone(),
             household_jobs.clone(),
             notify.clone(),
+            settings.clone(),
             activity_public_url,
         ))
 }

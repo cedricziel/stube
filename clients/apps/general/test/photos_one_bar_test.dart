@@ -234,10 +234,36 @@ void main() {
     expect(tester.widget<Text>(month).data, 'September 2026');
   });
 
+  // In large text the month's Select button has a line of its own.
+  for (final text in [1.0, 2.0]) {
+    testWidgets('selecting photos at $text times the text moves none of them', (
+      tester,
+    ) async {
+      september();
+      await tester.runAsync(loadBundledFont);
+      await open(tester, const Size(320, 700), text: text);
+      await photos(tester, tab('Photos'));
+      await tester.pumpAndSettle();
+      final tile = find.byType(StubeMediaTile).first;
+      final before = tester.getRect(tile);
+      final name = find.text('September 2026');
+      final heading = tester.getRect(name);
+
+      await tester.longPressAt(before.topLeft + const Offset(8, 8));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(StubeSelectionBar), findsOneWidget);
+      expect(tester.getRect(tile), before);
+      expect(tester.getRect(name), heading);
+      expect(find.text('Select'), findsNothing);
+    });
+  }
+
   testWidgets('selecting photos puts the row away for the selection bar', (
     tester,
   ) async {
     september();
+    await tester.runAsync(loadBundledFont);
     await open(tester, const Size(320, 700));
     await photos(tester, tab('Photos'));
     await tester.pumpAndSettle();
