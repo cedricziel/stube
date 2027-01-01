@@ -17,6 +17,9 @@ export const handed: HandedTexts = {
     unsure:
       "Im ZIP fehlen vielleicht einige Dateien. Eine Liste im ZIP nennt sie.",
     empty: "In diesem Ordner ist nichts geteilt.",
+    files: "Dateien in diesem Ordner",
+    previous: "Vorherige Datei",
+    next: "Nächste Datei",
   },
   save: {
     title: "In „Dateien“ speichern",

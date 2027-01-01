@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { type ModuleContext, fillRoute, matchRoute } from "@stube/sdk";
+  import { type ModuleContext, matchRoute } from "@stube/sdk";
   import {
     ProblemView,
     provideUiTexts,
@@ -75,19 +75,21 @@
   {/await}
 {:else if link?.startsWith("stube:files:file:") && !file}
   <Viewer {ctx} id={link} />
-{:else if file}
-  <Viewer
-    bind:this={page}
-    {ctx}
-    id={file}
-    back={link && from ? fillRoute("/folder/{id}", { id: from }) : undefined}
-  />
+{:else if file && !(link && from)}
+  <Viewer bind:this={page} {ctx} id={file} />
 {:else if link}
   <!-- Only a visitor with a link needs it, so it stays out of the start of Files. -->
-  {#await import("./LinkView.svelte")}
+  {#await import("./LinkPages.svelte")}
     <Spinner />
-  {:then { default: LinkView }}
-    <LinkView {ctx} root={link} id={folder ?? link} {came} />
+  {:then { default: LinkPages }}
+    <LinkPages
+      {ctx}
+      root={link}
+      folder={folder ?? from ?? link}
+      {file}
+      {came}
+      {Viewer}
+    />
   {:catch error}
     <ProblemView problem={toProblem(error, unread)} />
   {/await}

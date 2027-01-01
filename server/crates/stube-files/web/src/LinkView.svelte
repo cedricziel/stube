@@ -23,11 +23,11 @@
     crumbsOf,
     nextSort,
     sortItems,
-    sortNodes,
   } from "./format.ts";
   import { filesTexts } from "./texts/files.ts";
   import { frameTexts } from "./texts/frame.ts";
   import { handedTexts } from "./texts/handed.ts";
+  import { type Left, rowsOf } from "./link-rows.ts";
   import { type Listed, Listing } from "./listing.ts";
   import FolderDownload from "./FolderDownload.svelte";
   import { mounted } from "./open.ts";
@@ -45,6 +45,8 @@
     root,
     id,
     came,
+    left,
+    onleave,
   }: {
     ctx: ModuleContext;
     /** The linked folder; the trail never goes above it. */
@@ -53,6 +55,10 @@
     id: string;
     /** What the window showed before. */
     came?: string | undefined;
+    /** The list a file was opened from, to show it in the same order again. */
+    left?: Left | undefined;
+    /** Hears of the list when a file is opened from it. */
+    onleave?: (left: Left) => void;
   } = $props();
 
   const FOLDER = "/folder/{id}";
@@ -86,8 +92,8 @@
   let shown = $state.raw<Shown>({ kind: "loading" });
   let attempt = $state(0);
   let mode = $state<"list" | "grid">("list");
-  let sort = $state<SortKey>("name");
-  let descending = $state(false);
+  let sort = $state<SortKey>(untrack(() => left?.order.sort ?? "name"));
+  let descending = $state(untrack(() => left?.order.descending ?? false));
   let selected = $state<readonly string[]>([]);
 
   /** What to load; a retry makes a new target for the same folder. */
@@ -136,11 +142,11 @@
     };
   });
 
-  const items = $derived.by(() => {
-    if (shown.kind !== "folder") return [];
-    const seen = shown.items.filter((item) => !item.name.startsWith("."));
-    return shown.whole ? sortNodes(seen, sort, descending, formats.collator) : seen;
-  });
+  const items = $derived(
+    shown.kind === "folder"
+      ? rowsOf(shown, { sort, descending }, formats.collator)
+      : [],
+  );
   const trail = $derived(shown.kind === "folder" ? shown.trail : []);
   const crumbs: BreadcrumbItem[] = $derived(
     crumbsOf(
@@ -219,6 +225,8 @@
       item.child_count.shown + (item.child_count.hidden ?? 0) > 0);
 
   function open(item: FileNode): void {
+    if (item.kind === "file")
+      onleave?.({ order: { sort, descending }, kept: listing?.keep() });
     ctx.navigate(
       item.kind === "folder"
         ? fillRoute(FOLDER, { id: item.id })
