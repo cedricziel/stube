@@ -87,7 +87,15 @@ void main() {
       ),
       '/asset/stube:photos:asset:$uuid',
     );
+    expect(
+      photosLinkPath(
+        'https://home.example.org/app/photos/person/stube:photos:person:$uuid',
+        origin,
+      ),
+      '/person/stube:photos:person:$uuid',
+    );
     for (final text in [
+      'https://home.example.org/app/photos/person/$album',
       'https://other.example.org/app/photos/album/$album',
       'http://home.example.org/app/photos/album/$album',
       'https://me@home.example.org/app/photos/album/$album',

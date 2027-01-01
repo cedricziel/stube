@@ -1556,6 +1556,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           _photosPath(url) == '/album/${item.id}') {
         return row('photos', says.photos, says.album);
       }
+      if (item.type_ == 'photos/person' &&
+          _photosPath(url) == '/person/${item.id}') {
+        return row('user', says.photos, says.person);
+      }
       final music = switch (item.type_) {
         'music/track' => says.track,
         'music/album' => says.album,
@@ -1960,7 +1964,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// Objects whose links have a reader of their own, which also refuses a malformed id.
   static final _readElsewhere = RegExp(
-    '^/(files/(file|folder)|photos/(asset|album)|music/track)/',
+    '^/(files/(file|folder)|photos/(asset|album|person)|music/track)/',
   );
 
   /// The page of an enabled app that [text] names, unless its link has its own reader.

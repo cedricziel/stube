@@ -635,6 +635,9 @@ abstract class HubTexts {
   /// An album of photos or music.
   String get album;
 
+  /// Somebody in the photos.
+  String get person;
+
   /// A piece of music.
   String get track;
 

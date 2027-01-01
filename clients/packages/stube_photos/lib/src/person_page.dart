@@ -29,8 +29,12 @@ class PersonPage extends StatefulWidget {
     this.onSignInAgain,
     this.copies,
     this.now,
+    this.fromPeople = true,
     super.key,
   });
+
+  /// Whether Back leads to the list of people, or else to the photos.
+  final bool fromPeople;
 
   /// The person as last read.
   final PhotosPerson person;
@@ -356,7 +360,7 @@ class _PersonPageState extends State<PersonPage> {
             ? null
             : StubePageBar(
                 title: _person.name ?? says.unnamed,
-                backLabel: says.back,
+                backLabel: widget.fromPeople ? says.back : says.backToPhotos,
                 autofocusBack: true,
                 onBack: () => Navigator.pop(context),
                 actions: [

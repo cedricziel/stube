@@ -216,6 +216,8 @@ Stube is sometimes wrong. You can correct that on the page of the person, on the
 
 Every change is for the whole household.
 
+In Hub you also reach somebody with a name through the search: type the name and tap the person to see their photos.
+
 Stube stores the place of each face in the photo, a list of numbers that describes how it looks, and the names you give. All of this stays in Stube's database. Members see a person only in photos that they may see anyway. Guests and people with a link see nobody.
 
 When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. In the apps, this is **More actions → Stop finding people** in **People**. To delete that too, choose **Delete all face data** under **System → Search** on the web. This removes all faces, people and names of the household and cannot be undone.
