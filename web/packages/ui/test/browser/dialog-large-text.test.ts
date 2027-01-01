@@ -1,8 +1,8 @@
 import "@stube/tokens/fonts.css";
 import "@stube/tokens/tokens.css";
 import { cleanup, render, screen } from "@testing-library/svelte";
-import { afterEach, beforeEach, expect, it } from "vitest";
-import { page } from "vitest/browser";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { largeText } from "../large-text.ts";
 import LongDialogHarness from "./LongDialogHarness.svelte";
 
@@ -13,16 +13,17 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   cleanup();
+  vi.restoreAllMocks();
   root.lang = "en";
   root.style.fontSize = "";
   root.style.removeProperty("--text-scale");
   await page.viewport(1280, 800);
 });
 
-function open(scale: number, body = false): HTMLElement {
+function open(scale: number, body = false, field = false): HTMLElement {
   root.style.fontSize = `${String(16 * scale)}px`;
   largeText(scale);
-  render(LongDialogHarness, { body });
+  render(LongDialogHarness, { body, field });
   return screen.getByRole("dialog");
 }
 
@@ -57,3 +58,35 @@ it.each([1, 1.5, 2])(
     expect(dialog.scrollWidth).toBe(dialog.clientWidth);
   },
 );
+
+/** A field below the edge of the screen, which has the focus. */
+async function fieldOutOfSight(): Promise<HTMLElement> {
+  await page.viewport(320, 480);
+  const dialog = open(2, false, true);
+  const field = screen.getByLabelText("Name");
+  expect(document.activeElement).toBe(field);
+  expect(dialog.scrollTop).toBe(0);
+  expect(field.getBoundingClientRect().top).toBeGreaterThan(480);
+  return field;
+}
+
+it("typing_brings_the_field_into_view", async () => {
+  const field = await fieldOutOfSight();
+  await userEvent.keyboard("M");
+  await expect
+    .poll(() => field.getBoundingClientRect().bottom)
+    .toBeLessThanOrEqual(480);
+  expect(field).toHaveProperty("value", "M");
+});
+
+it("the_phones_keyboard_brings_the_field_into_view", async () => {
+  const field = await fieldOutOfSight();
+  const seen = window.visualViewport;
+  if (!seen) throw new Error("No visual viewport");
+  vi.spyOn(seen, "height", "get").mockReturnValue(280);
+  seen.dispatchEvent(new Event("resize"));
+  await expect
+    .poll(() => field.getBoundingClientRect().bottom)
+    .toBeLessThanOrEqual(280);
+  expect(field.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+});

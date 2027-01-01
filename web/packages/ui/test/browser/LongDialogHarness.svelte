@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { Button, Dialog } from "../../src/index.ts";
+  import { Button, Dialog, TextField } from "../../src/index.ts";
 
-  let { body = false }: { body?: boolean } = $props();
+  let { body = false, field = false }: { body?: boolean; field?: boolean } =
+    $props();
+  let name = $state("");
   let open = $state(true);
 </script>
 
@@ -12,6 +14,9 @@
 >
   {#if body}
     <p>Du kannst ihn 30 Tage lang wiederherstellen.</p>
+  {/if}
+  {#if field}
+    <TextField label="Name" bind:value={name} />
   {/if}
   {#snippet actions()}
     <Button onclick={() => (open = false)}>Abbrechen</Button>

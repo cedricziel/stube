@@ -76,6 +76,16 @@ A dialog SHALL open at its title, also when it is taller than the screen and the
 - **WHEN** a person with twice the usual text size deletes a contact on a 320 px wide phone
 - **THEN** the dialog shows its title and the start of the question, and "Cancel" has the focus
 
+#### Scenario: A field further down
+
+- **WHEN** a dialog opens with the focus on a field below the edge of the screen, and the person types or the phone's keyboard opens
+- **THEN** the field comes into view
+
+#### Scenario: A date in a narrow field
+
+- **WHEN** a date with its year does not fit its field at twice the usual text size
+- **THEN** the year stands on a second line instead of being cut off
+
 #### Scenario: Shortcuts on a narrow phone
 
 - **WHEN** the same person opens the shortcut overview

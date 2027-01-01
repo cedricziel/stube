@@ -120,6 +120,12 @@
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
   }
+  /* With large text a date may be wider than its field. The year then takes the next line. */
+  .input[type="date"]::-webkit-datetime-edit-fields-wrapper {
+    display: flex;
+    flex-wrap: wrap;
+    white-space: pre;
+  }
   .lines {
     padding-block: var(--space-2);
     resize: vertical;

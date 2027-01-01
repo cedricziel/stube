@@ -98,6 +98,8 @@
    * so that its content gives up room as well.
    */
   const LOW = 260;
+  /** What a phone opens its keyboard for. */
+  const WRITTEN = "input, textarea, [contenteditable='true']";
   let low = $state(false);
 
   /**
@@ -108,21 +110,25 @@
     const seen = window.visualViewport;
     if (!open || !dialog || !seen) return;
     const { style } = dialog;
+    let covered = 0;
     const fit = (): void => {
       if (zoomedIn(seen)) return;
       const all = document.documentElement.clientHeight;
-      const covered = Math.max(0, Math.round(all - seen.height));
+      covered = Math.max(0, Math.round(all - seen.height));
       const above = Math.min(covered, Math.max(0, Math.round(seen.offsetTop)));
       style.setProperty("--above", `${String(above)}px`);
       style.setProperty("--below", `${String(covered - above)}px`);
       low = covered > 0 && seen.height < LOW;
     };
-    // Little is seen of the dialog, and it has to be the field that somebody is about to fill in.
+    // Less is seen of the dialog, and it has to be the field that somebody is about to fill in.
     const resized = (): void => {
+      const before = covered;
       fit();
+      const opened = covered > before;
       void tick().then(() => {
-        if (low)
-          dialog?.querySelector(":focus")?.scrollIntoView({ block: "nearest" });
+        const focused = dialog?.querySelector(":focus");
+        if (low || (opened && focused?.matches(WRITTEN)))
+          focused?.scrollIntoView({ block: "nearest" });
       });
     };
     const over = new AbortController();
