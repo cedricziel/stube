@@ -50,7 +50,11 @@ void main() {
     matching: find.text(label),
   );
 
-  Future<void> backgroundAndBack(WidgetTester tester) async {
+  /// With [settles] false the caller waits itself, as for a sign-out over real files.
+  Future<void> backgroundAndBack(
+    WidgetTester tester, {
+    bool settles = true,
+  }) async {
     for (final state in [
       AppLifecycleState.inactive,
       AppLifecycleState.hidden,
@@ -61,7 +65,7 @@ void main() {
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    await tester.pumpAndSettle();
+    if (settles) await tester.pumpAndSettle();
   }
 
   /// Starts the real app on a phone with no account, connects to the server and signs in.
@@ -404,14 +408,14 @@ void main() {
       await openModulesFromSettings(tester);
       expect(openButton('Files'), findsOneWidget);
 
-      server.modulesStatus = 401;
-      await backgroundAndBack(tester);
-      await settle(
+      server
+        ..modulesStatus = 401
+        ..signInEnded = true;
+      await backgroundAndBack(tester, settles: false);
+      await settleOrFail(
         tester,
-        done: () => find
-            .widgetWithText(FilledButton, 'Sign in with browser')
-            .evaluate()
-            .isNotEmpty,
+        done: () => find.text('Modules').evaluate().isEmpty,
+        what: 'the sign-out',
       );
 
       expect(find.text('Modules'), findsNothing);

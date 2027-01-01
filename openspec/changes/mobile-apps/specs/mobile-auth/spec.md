@@ -231,6 +231,35 @@ When an API call returns 401 with problem type `urn:stube:problem:unauthenticate
 - **WHEN** the person used "Sign out everywhere" or removed the device, and the refresh answers `invalid_grant`
 - **THEN** Photos signs the account out at once
 
+### Requirement: Hub keeps its pages while a sign-in is refused
+
+While a sign-in is refused but not ended, Hub SHALL keep its tabs, open page and last app list, with its banner the only "Sign in again". Without an app list the page SHALL offer it instead, never both. A page that never loaded SHALL offer "Try again". After "Close" the banner SHALL stay away until the person does something; once everything refused loads again it SHALL go. A 403, a left household, a switched-off app and an ended sign-in SHALL still remove content.
+
+#### Scenario: The app list is refused on returning to Hub
+
+- **WHEN** Hub comes back to the foreground and the server refuses the app list with 401 although the sign-in has not ended
+- **THEN** the tabs and the open page stay, under the one banner
+
+#### Scenario: Cold start
+
+- **WHEN** Hub starts and has no app list, and the server refuses it
+- **THEN** the page offers "Sign in again" and no banner shows
+
+#### Scenario: Closed
+
+- **WHEN** the person closed the banner and a read nobody asked for is refused
+- **THEN** the banner stays away, and it returns with the next refusal after the person does something
+
+#### Scenario: Accepted again
+
+- **WHEN** the server accepts the sign-in again and what was refused loads
+- **THEN** the banner goes, and stays while another app's page is still refused
+
+#### Scenario: Access is taken away
+
+- **WHEN** the app list answers 403
+- **THEN** the pages are gone
+
 ### Requirement: Photos keeps what a refused load was to replace
 
 While the sign-in has not ended, Photos' Library, albums, and an open photo or video SHALL keep what they show when a read is refused with 401 or fails, say why and offer "Try again", and after a 401 also "Sign in again". A 403 or 404 for the content and an ended sign-in SHALL remove it. A first read with nothing to show SHALL say so in its place. One account SHALL NOT see what another one's screen kept. Hub is unchanged.

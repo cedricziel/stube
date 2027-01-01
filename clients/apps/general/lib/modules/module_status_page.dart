@@ -67,6 +67,13 @@ class ModuleStatusPage extends StatelessWidget {
   }
 }
 
+/// What the shared words say about a refused sign-in, for a page under the banner that offers
+/// to sign in again.
+String refusedSignInDetail(BuildContext context) =>
+    StubeTexts.ofScreen(context)
+        .problem('urn:stube:problem:unauthenticated', title: '')
+        .detail!;
+
 /// The filled "Try again" button of a [ModuleStatusPage].
 class ModuleTryAgain extends StatelessWidget {
   /// Creates the button.

@@ -28,6 +28,7 @@ class HostedModulePage extends StatefulWidget {
     required this.openInBrowser,
     required this.holdsReadScope,
     required this.onSignInAgain,
+    this.refused = false,
     super.key,
   });
 
@@ -51,6 +52,9 @@ class HostedModulePage extends StatefulWidget {
 
   /// Starts sign-in again.
   final VoidCallback onSignInAgain;
+
+  /// The server refused the sign-in although it has not ended: the shell offers to sign in again.
+  final bool refused;
 
   @override
   State<HostedModulePage> createState() => _HostedModulePageState();
@@ -158,7 +162,16 @@ class _HostedModulePageState extends State<HostedModulePage> {
           ),
         );
       case ModuleWebViewState.signInRequired:
-        return _signInPage(_says.appSignInEnded(_name));
+        if (!widget.refused) {
+          return _signInPage(_says.appSignInEnded(_name));
+        }
+        return ModulePageSurface(
+          child: _page(
+            title: _says.appCannotOpen(_name),
+            description: refusedSignInDetail(context),
+            actions: <Widget>[_tryAgain(() => unawaited(mount.retry()))],
+          ),
+        );
       case ModuleWebViewState.forbidden:
         if (!widget.holdsReadScope()) {
           return _signInPage(_says.appAddedLater(_name));
