@@ -35,8 +35,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     didSet {
       guard path != oldValue else { return }
       shopping.draft = nil
-      // Today reads itself again each time it opens.
-      if let id = path.last, shopping.reopen(id, at: .now), id != Shopping.todayRoute {
+      guard let id = path.last else { return }
+      let reopened = shopping.reopen(id, at: .now)
+      // Today reads itself again each time it opens. A change to this list answers with its rows.
+      if id != Shopping.todayRoute, reopened || !shopping.writing || shopping.page?.selected != id {
         refresh(list: id)
       }
     }
@@ -47,6 +49,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   private var phase = ScenePhase.background
   private var active: Bool { phase == .active }
   private var retry: Task<Void, Never>?
+  /// What the retry will do. The phone coming back does it at once.
+  private var waiting: (() -> Void)?
   private var lastInvalidation: String?
   private let session = WCSession.default
 
@@ -58,7 +62,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   func transition(to phase: ScenePhase) {
-    retry?.cancel()
+    stopWaiting()
     self.phase = phase
     switch phase {
     case .active: refresh()
@@ -75,11 +79,19 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     completing chore: Shopping.Page.Chore? = nil
   ) {
     guard active else { return }
-    retry?.cancel()
+    stopWaiting()
     shopping.expire(at: .now)
+    // Nothing was sent yet, so the same tap can go out when the phone is back.
+    let again = { [weak self] in
+      guard let self else { return }
+      let here = list == nil || self.path.last == list
+      self.refresh(
+        list: list, canRetry: false, toggling: here ? item : nil, adding: here && adding,
+        completing: here ? chore : nil)
+    }
     guard session.activationState == .activated else {
       if session.activationState == .notActivated && canRetry { session.activate() }
-      disconnected(list: list, canRetry: canRetry)
+      disconnected(canRetry: canRetry, retrying: again)
       return
     }
     guard session.isCompanionAppInstalled else {
@@ -87,22 +99,22 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       return
     }
     guard session.isReachable else {
-      disconnected(list: list, canRetry: canRetry)
+      disconnected(canRetry: canRetry, retrying: again)
       return
     }
-    let request: Shopping.Request
-    if adding {
-      guard let list, path.last == list, let edit = shopping.confirmAdd(list: list) else { return }
-      request = edit
-    } else if let chore {
-      guard let list, path.last == list, let edit = shopping.complete(chore, list: list) else { return }
-      request = edit
-    } else if let item {
-      guard let list, path.last == list, let edit = shopping.toggle(item, list: list) else { return }
-      request = edit
-    } else {
-      request = shopping.begin(list: list ?? path.last)
+    var edit: Shopping.Request?
+    if let list, path.last == list {
+      if adding {
+        edit = shopping.confirmAdd(list: list)
+      } else if let chore {
+        edit = shopping.complete(chore, list: list)
+      } else if let item {
+        edit = shopping.toggle(item, list: list)
+      }
     }
+    // A tap that is no longer possible after an interruption still needs fresh rows.
+    if edit == nil, adding || chore != nil || item != nil, !shopping.interrupted { return }
+    let request = edit ?? shopping.begin(list: list ?? path.last)
     session.sendMessage(request.arguments) { response in
       DispatchQueue.main.async {
         let rediscover = self.shopping.receive(response, for: request, at: .now)
@@ -111,24 +123,41 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     } errorHandler: { _ in
       DispatchQueue.main.async {
         guard self.shopping.isPending(request) else { return }
-        self.disconnected(list: list, canRetry: canRetry)
+        // The change may have arrived, so only read.
+        self.disconnected(canRetry: canRetry) { [weak self] in
+          self?.refresh(list: list, canRetry: false)
+        }
       }
     }
   }
 
   /// The phone is often out of reach for a moment while the Watch wakes up or the wrist is down.
-  private func disconnected(list: String? = nil, canRetry: Bool = true) {
+  private func disconnected(canRetry: Bool = true, retrying: @escaping () -> Void) {
     guard canRetry, phase != .background else {
       shopping.disconnect(at: .now)
       return
     }
     shopping.interrupt()
     guard active else { return }
-    retry?.cancel()
+    stopWaiting()
+    waiting = retrying
     retry = Task { @MainActor in
       try? await Task.sleep(for: .seconds(1))
       guard !Task.isCancelled else { return }
-      self.refresh(list: list, canRetry: false)
+      self.reconnect()
+    }
+  }
+
+  private func stopWaiting() {
+    retry?.cancel()
+    waiting = nil
+  }
+
+  private func reconnect() {
+    if let waiting {
+      waiting()
+    } else if !shopping.loading {
+      refresh()
     }
   }
 
@@ -142,16 +171,16 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     error: Error?
   ) {
     DispatchQueue.main.async {
-      if activationState == .activated && !self.shopping.loading { self.refresh() }
+      if activationState == .activated { self.reconnect() }
     }
   }
 
   func sessionReachabilityDidChange(_ session: WCSession) {
     DispatchQueue.main.async {
       if !session.isReachable {
-        self.disconnected()
-      } else if !self.shopping.loading {
-        self.refresh()
+        self.disconnected { [weak self] in self?.refresh(canRetry: false) }
+      } else {
+        self.reconnect()
       }
     }
   }
@@ -259,9 +288,6 @@ struct ShoppingView: View {
         }
         .navigationTitle(title(id))
         .modifier(WatchControls(phone: phone, list: id))
-        .onAppear {
-          if id != Shopping.todayRoute && shopping.pageForList(id) == nil { phone.refresh(list: id) }
-        }
       }
     }
     .onChange(of: phone.path) { old, path in

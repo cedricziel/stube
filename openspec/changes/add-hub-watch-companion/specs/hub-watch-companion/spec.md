@@ -149,7 +149,7 @@ The Watch SHALL display its own marketing version and build number at the bottom
 
 - **WHEN** a member opens a list, **My due tasks** or Today again within five minutes of its last successful refresh and without leaving the app
 - **THEN** the Watch shows that page at once and reads it again. A full loading view appears only when it has nothing to show.
-- **AND** a tap on a row during that read is sent and replaces the read, while a second tap during a change is not sent.
+- **AND** a tap on a row during that read is sent and replaces the read, while a second tap during a change is not sent. A tap that could not leave the Watch is tried once more after a second.
 - **AND** the Watch drops every kept page when the app closes, goes offline or loses access, and a kept list as soon as Hub no longer names it. Chores on kept pages go after a completion.
 
 #### Scenario: Scan a mixed list
