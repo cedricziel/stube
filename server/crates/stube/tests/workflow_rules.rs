@@ -20,10 +20,14 @@ mod activation_runs;
 mod activation_support;
 #[path = "workflow_rules/concurrency.rs"]
 mod concurrency;
+#[path = "workflow_rules/concurrent_retry_parity_one_effect.rs"]
+mod concurrent_retry_parity_one_effect;
 #[path = "workflow_rules/definition.rs"]
 mod definition;
 #[path = "workflow_rules/delete.rs"]
 mod delete;
+#[path = "workflow_rules/ended_job_shows_as_failed_and_uncertain.rs"]
+mod ended_job_shows_as_failed_and_uncertain;
 #[path = "workflow_rules/export.rs"]
 mod export;
 #[path = "common/fixture.rs"]
@@ -54,14 +58,28 @@ mod net;
 mod parity;
 #[path = "workflow_rules/purge.rs"]
 mod purge;
+#[path = "workflow_rules/refused_run_shows_not_accepted.rs"]
+mod refused_run_shows_not_accepted;
 #[path = "workflow_rules/replay.rs"]
 mod replay;
 #[path = "workflow_rules/replay_change.rs"]
 mod replay_change;
+#[path = "workflow_rules/retry_locked_recheck.rs"]
+mod retry_locked_recheck;
+#[path = "workflow_rules/retry_refuses_ended_approval.rs"]
+mod retry_refuses_ended_approval;
+#[path = "workflow_rules/retry_refuses_final_and_hidden_runs.rs"]
+mod retry_refuses_final_and_hidden_runs;
+#[path = "workflow_rules/retry_replay_after_access.rs"]
+mod retry_replay_after_access;
+#[path = "workflow_rules/retry_support.rs"]
+mod retry_support;
 #[path = "workflow_rules/rollback.rs"]
 mod rollback;
 #[path = "workflow_rules/setup.rs"]
 mod setup;
+#[path = "workflow_rules/stale_attempt_cannot_end_a_retried_run.rs"]
+mod stale_attempt_cannot_end_a_retried_run;
 #[path = "workflow_rules/stale_change.rs"]
 mod stale_change;
 #[path = "workflow_rules/stale_edit_conflicts.rs"]
