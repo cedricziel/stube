@@ -111,7 +111,6 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
-  import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
@@ -1766,6 +1765,8 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  let FolderExport =
+    $state.raw<(typeof import("./FolderExport.svelte"))["default"]>();
   // A live refresh can change the selection while the copy is running.
   let exporting = $state<{
     folder: string;
@@ -2527,12 +2528,17 @@
                 {#if item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
                   <Button
                     variant="secondary"
-                    onclick={() => {
-                      exporting = {
+                    onclick={async () => {
+                      const chosen = {
                         folder: item.id,
                         label: labelOf(item),
                         space: currentSpace,
                       };
+                      FolderExport ??= await lazily(
+                        w.pages.export,
+                        import("./FolderExport.svelte"),
+                      );
+                      if (FolderExport) exporting = chosen;
                     }}
                   >
                     {w.tools.exportFolder}
@@ -2605,7 +2611,7 @@
       }}
     />
   {/if}
-  {#if exporting}
+  {#if FolderExport && exporting}
     <FolderExport
       {ctx}
       {...exporting}
