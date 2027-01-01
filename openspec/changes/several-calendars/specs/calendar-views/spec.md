@@ -214,6 +214,12 @@ without sideways scrolling of the page.
 - **THEN** a short date, **Calendars** and the menu share a line, with one line for moving and one for the views below it
 - **AND** the time zone is named only when the device has changed it since the page opened
 
+#### Scenario: Large text
+
+- **WHEN** the browser or the phone shows text at twice its size
+- **THEN** a phone of 320 pixels has the date in one line of its own, a plus in place of the words of **New event**, which a screen reader still says, and Save and Cancel at the end of the form
+- **AND** the column of the hours grows only as much as its words, and the calendars are beside the week only where the text leaves room for them
+
 #### Scenario: Save on a phone
 
 - **WHEN** a member opens the form at 390 or 320 pixels, or the keyboard of the phone opens over it

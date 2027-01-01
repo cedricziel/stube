@@ -5,6 +5,7 @@
   import {
     Button,
     Dialog,
+    Icon,
     IconButton,
     itemMenu,
     listMembers,
@@ -115,11 +116,18 @@
   let selected = $state(todayIn(deviceZone()));
   // svelte-ignore state_referenced_locally
   let view = $state<View>(lastView(ctx.session) ?? "week");
+  let root = $state<HTMLElement>();
   let width = $state(0);
   /** No room for a line of buttons. Its scrollbar does not count, or it could flicker. */
   const narrow = $derived(width > 0 && width < 560);
+  /** How large the text is beside its usual size. A new width measures it again. */
+  const scale = $derived(
+    width > 0 && root ? parseFloat(getComputedStyle(root).fontSize) / 15 : 1,
+  );
   /** Room for the calendars at the side. Else they are behind a button. */
-  const wide = $derived(width >= 860);
+  const wide = $derived(width >= 860 * Math.max(1, scale));
+  /** Large text on a small phone: the date needs a line of its own. */
+  const tight = $derived(narrow && width < 240 * scale);
   /**
    * The view on screen. A narrow window has no room for a work week and shows the week; what
    * they chose is kept for a wide one.
@@ -242,7 +250,6 @@
   let holding = $state(false);
   /** Counts local changes of the calendar list, so that an older read cannot undo one. */
   let listVersion = 0;
-  let root = $state<HTMLElement>();
   let notice = $state<string>();
   /** The calendar whose requested read is followed. */
   let watching = $state.raw<readonly string[]>([]);
@@ -1414,11 +1421,12 @@
     <Button
       variant="primary"
       disabled={!writable}
+      aria-label={tight ? t.page.newEvent : undefined}
       onclick={() => {
         openForm({});
       }}
     >
-      {t.page.newEvent}
+      {#if tight}<Icon name="plus" />{:else}{t.page.newEvent}{/if}
     </Button>
   </span>
 {/snippet}
@@ -1558,7 +1566,7 @@
       </aside>
     {/if}
     <div class="main">
-      <header class={{ narrow }}>
+      <header class={{ narrow, tight }}>
         <h2 aria-live="polite">{narrow ? shortName : name}</h2>
         {#if narrow && !problem}
           {@render list()}
@@ -1924,7 +1932,7 @@
     /* The month takes the height the window has left, and scrolls where its rows do not fit. */
     .view {
       flex: 1 0 auto;
-      grid-template-columns: minmax(0, 1fr) 18rem;
+      grid-template-columns: minmax(0, 1fr) min(18rem, 35%);
       align-items: start;
     }
   }
@@ -1935,6 +1943,10 @@
   .narrow h2 {
     flex-basis: 0;
     text-wrap: balance;
+  }
+  .tight h2 {
+    flex-basis: 100%;
+    font: var(--type-heading);
   }
   .narrow > .actions {
     flex-basis: 100%;

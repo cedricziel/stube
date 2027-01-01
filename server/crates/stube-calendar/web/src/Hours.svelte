@@ -494,9 +494,9 @@
   .frame {
     position: relative;
     display: flex;
-    flex: 1 1 24rem;
+    flex: 1 1 384px;
     flex-direction: column;
-    min-height: 24rem;
+    min-height: 384px;
   }
   /* Over the hours, so that nothing moves when it comes or goes. */
   .edge {
@@ -516,16 +516,17 @@
     inset-block-end: 0;
   }
   .hours {
-    /* What holds words grows with them, and is never smaller than at the normal size. */
+    /* What holds words grows with them, and is never smaller than at the normal size. In pixels:
+       a browser with a larger font widens every `rem` too, and they would grow twice. */
     --grow: max(1, var(--text-scale, 1));
-    --hour: calc(3rem * var(--grow));
-    --line-height: calc(1.75rem * var(--grow));
-    --head: calc(3.25rem * var(--grow));
+    --hour: calc(48px * var(--grow));
+    --line-height: calc(28px * var(--grow));
+    --head: calc(52px * var(--grow));
     display: flex;
     /* The columns are as high as a day, so that the row above the hours stays in view. */
     align-items: flex-start;
-    flex: 1 1 24rem;
-    min-height: 24rem;
+    flex: 1 1 384px;
+    min-height: 384px;
     overflow: hidden auto;
     /* The levels of the days count only in here. */
     isolation: isolate;
@@ -539,7 +540,7 @@
   }
   .clock {
     flex: none;
-    width: calc(3.5rem + 2.75rem * (var(--grow) - 1));
+    width: calc(56px + 44px * (var(--grow) - 1));
     color: var(--ink-muted);
   }
   .column {
@@ -798,8 +799,8 @@
   /* The least block is half an hour: 44 pixels for a finger. */
   @media (pointer: coarse) {
     .single {
-      --hour: 5.5rem;
-      --line-height: max(2.75rem, calc(1.75rem * var(--grow)));
+      --hour: max(88px, calc(48px * var(--grow)));
+      --line-height: max(44px, calc(28px * var(--grow)));
     }
   }
 </style>
