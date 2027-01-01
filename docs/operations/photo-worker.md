@@ -212,6 +212,8 @@ Stube stores the place of each face in the photo, a list of numbers that describ
 
 When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. To delete that too, choose **Delete all face data** at the same place. This removes all faces, people and names of the household and cannot be undone.
 
+An assistant that you connected to Stube can switch it on or off for you too, if you manage the household and gave it access to Photos. Stube asks you first. An assistant cannot delete the face data.
+
 ## Switch it off for a household
 
 To stop finding photos by what they show, open **System → Search** and switch off **Find photos by what they show**. You need to manage the household. Stube asks first, and then deletes what it read in the photos within a few minutes. The photos stay, and you still find them by their words. When you switch it on again, Stube reads all photos again.

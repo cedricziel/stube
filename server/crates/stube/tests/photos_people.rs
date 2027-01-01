@@ -218,6 +218,7 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
 
     let albums = "/api/photos/v1/albums";
     let album = f.rest(&owner, "POST", albums, Some(json!({"title": "Anna"})));
+    assert_eq!(album.status, 201, "{}", album.text);
     let album = album.body["id"].as_str().unwrap().to_owned();
     let items = format!("{albums}/{}/assets", album.rsplit(':').next().unwrap());
     let added = f.rest(&owner, "POST", &items, Some(json!({"assets": [&all[0]]})));
@@ -425,8 +426,13 @@ async fn assistants_read_and_name_people_as_their_member_may() {
     f.approve_account(guest).await;
     let owner = f.token("user", SCOPES, "/api", f.home);
     let settings = "/api/v1/settings/photos/household";
-    let faces = json!({"face_recognition": true});
-    assert_eq!(f.rest(&owner, "PATCH", settings, Some(faces)).status, 200);
+    let on = json!({
+        "module": "photos", "applies_to": "household", "changes": {"face_recognition": true},
+        "idempotency_key": "switch-on",
+    });
+    let assistant = f.token("agent", SCOPES, "/mcp", f.home);
+    let switched = f.mcp_agreed(&assistant, "core_update_settings", &on);
+    assert_eq!(switched.structured()["household"]["face_recognition"], true);
     let anna = anna_in_three_photos(&f).await;
     let photo = photos(&f, f.account, &anna).remove(0);
     let (id, photo_id) = (
@@ -450,7 +456,6 @@ async fn assistants_read_and_name_people_as_their_member_may() {
         json!("urn:stube:problem:not-found"),
     );
 
-    let assistant = f.token("agent", SCOPES, "/mcp", f.home);
     let [listed, one, faces, in_photo] = ask(f.account);
     assert_eq!((&listed["items"][0], &one["id"]), (&one, &json!(anna)));
     assert_eq!(faces["next_cursor"], "sealed");

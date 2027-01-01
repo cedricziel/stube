@@ -14,8 +14,8 @@ mod net;
 mod parity;
 
 use parity::{
-    Fixture, Reply, SearchNotes, create_item, item_id, project, route_extra_scopes, tool_names,
-    tools,
+    Fixture, Preferences, Reply, SearchNotes, create_item, item_id, project, route_extra_scopes,
+    tool_names, tools,
 };
 use serde_json::{Value, json};
 use stube_sdk::time::OffsetDateTime;
@@ -38,6 +38,8 @@ const CASES: &[&str] = &[
     "core_unshare",
     "core_list_my_links",
     "core_revoke_share_link",
+    "core_get_settings",
+    "core_update_settings",
 ];
 
 /// The tools covered by another case or by `tests/api_*` instead.
@@ -866,4 +868,210 @@ mod mcp {
             f.stop().await;
         }
     }
+}
+
+const SETTINGS: &str = "/api/v1/settings/notes";
+
+/// Tokens of `account` for both surfaces, with access to the core and to `notes`.
+fn preference_tokens(f: &Fixture, account: stube_sdk::AccountId) -> [String; 2] {
+    let scopes = "core:read core:write notes:read notes:write";
+    [("user", "/api"), ("agent", "/mcp")]
+        .map(|(kind, audience)| f.token_for(account, kind, scopes, audience))
+}
+
+fn settings_of(f: &Fixture, token: &str) -> Value {
+    let reply = f.rest(token, "GET", SETTINGS, None);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    reply.body
+}
+
+/// What `core_update_settings` takes, with a key of its own.
+fn change(applies_to: &str, changes: &Value) -> Value {
+    json!({
+        "module": "notes", "applies_to": applies_to, "changes": changes,
+        "idempotency_key": uuid::Uuid::now_v7().to_string(),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn core_get_settings_matches_rest() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    let [user, agent] = preference_tokens(&f, f.account);
+    let patched = f.rest(
+        &user,
+        "PATCH",
+        &format!("{SETTINGS}/account"),
+        Some(json!({"view": "week"})),
+    );
+    assert_eq!(patched.status, 200, "{}", patched.text);
+
+    let mcp = f.mcp_call(&agent, "core_get_settings", &json!({"module": "notes"}));
+
+    let stored = json!({"household": {"reminders": false}, "account": {"view": "week"}});
+    assert_eq!(mcp.structured(), &stored);
+    assert_eq!(mcp.structured(), &settings_of(&f, &user));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn core_update_settings_matches_rest() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    f.own_home().await;
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let [user, agent] = preference_tokens(&f, f.account);
+    let [other_user, other_agent] = preference_tokens(&f, other);
+
+    let update = |token: &str, input: &Value| f.mcp_agreed(token, "core_update_settings", input);
+
+    let mcp = update(&agent, &change("household", &json!({"reminders": true})));
+    let everyone = json!({"household": {"reminders": true}, "account": {"view": "day"}});
+    assert_eq!(mcp.structured(), &everyone);
+    assert_eq!(settings_of(&f, &other_user), everyone);
+
+    let mcp = update(&other_agent, &change("account", &json!({"view": "week"})));
+    let own = json!({"household": {"reminders": true}, "account": {"view": "week"}});
+    assert_eq!(mcp.structured(), &own);
+    assert_eq!(settings_of(&f, &other_user), own);
+    assert_eq!(settings_of(&f, &user), everyone);
+
+    let back = update(&other_agent, &change("account", &json!({"view": null})));
+    assert_eq!(back.structured(), &everyone);
+
+    let wrong = json!({"reminders": "yes"});
+    let rest = f.rest(
+        &user,
+        "PATCH",
+        &format!("{SETTINGS}/household"),
+        Some(wrong.clone()),
+    );
+    let mcp = update(&agent, &change("household", &wrong));
+    for problem in [&rest.body, mcp.tool_problem()] {
+        assert_eq!(problem["type"], "urn:stube:problem:validation");
+        assert_eq!(problem["errors"][0]["pointer"], "/reminders");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_changes_no_household_settings() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    let [user, agent] = preference_tokens(&f, f.account);
+    let on = json!({"reminders": true});
+
+    let rest = f.rest(
+        &user,
+        "PATCH",
+        &format!("{SETTINGS}/household"),
+        Some(on.clone()),
+    );
+    let mcp = f.mcp_agreed(&agent, "core_update_settings", &change("household", &on));
+
+    assert_eq!(rest.problem(), "urn:stube:problem:forbidden");
+    assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:forbidden");
+    assert_eq!(settings_of(&f, &user)["household"]["reminders"], false);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_need_access_to_their_app() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    f.own_home().await;
+    let [user, _] = preference_tokens(&f, f.account);
+    let core = f.token("agent", "core:read core:write", "/mcp", f.home);
+    let reader = f.token("agent", "core:read core:write notes:read", "/mcp", f.home);
+    let on = change("household", &json!({"reminders": true}));
+
+    let refused = [
+        f.mcp_call(&core, "core_get_settings", &json!({"module": "notes"})),
+        f.mcp_agreed(&core, "core_update_settings", &on),
+        f.mcp_agreed(&reader, "core_update_settings", &on),
+    ];
+
+    for reply in &refused {
+        assert_eq!(reply.tool_problem()["type"], "urn:stube:problem:forbidden");
+    }
+    assert_eq!(settings_of(&f, &user)["household"]["reminders"], false);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_change_only_after_the_person_agreed() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    f.own_home().await;
+    let [user, agent] = preference_tokens(&f, f.account);
+    let on = change("household", &json!({"reminders": true}));
+    let no = json!({"action": "decline"});
+
+    let cannot_ask = f.mcp_call(&agent, "core_update_settings", &on);
+    let asked = f.mcp_call_as(
+        &agent,
+        "core_update_settings",
+        &on,
+        &json!({"elicitation": {}}),
+    );
+    f.mcp_answered(&agent, "core_update_settings", &on, &no);
+
+    assert_eq!(
+        cannot_ask.tool_problem()["type"],
+        "urn:stube:problem:mcp:confirmation-required"
+    );
+    assert_eq!(
+        asked.body["result"]["inputRequests"]["confirm"]["params"]["message"],
+        "Change an app's settings: \"1 setting of notes, for everyone in the household: \
+         reminders = true\""
+    );
+    assert_eq!(settings_of(&f, &user)["household"]["reminders"], false);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_settings_change_applies_once() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    f.own_home().await;
+    let [user, agent] = preference_tokens(&f, f.account);
+    let on = change("household", &json!({"reminders": true}));
+    let path = format!("{SETTINGS}/household");
+
+    let first = f.mcp_agreed(&agent, "core_update_settings", &on);
+    let off = f.rest(&user, "PATCH", &path, Some(json!({"reminders": false})));
+    let again = f.mcp_agreed(&agent, "core_update_settings", &on);
+
+    assert_eq!(off.status, 200, "{}", off.text);
+    assert_eq!(again.structured(), first.structured());
+    assert_eq!(settings_of(&f, &user)["household"]["reminders"], false);
+
+    f.admin_sql(&["UPDATE core.memberships SET role = 'member'"])
+        .await;
+    let as_member = f.mcp_agreed(&agent, "core_update_settings", &on);
+    assert_eq!(
+        as_member.tool_problem()["type"],
+        "urn:stube:problem:forbidden"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_of_an_app_that_is_off_are_not_found() {
+    let f = Fixture::with_modules(vec![Box::new(Preferences)]).await;
+    f.own_home().await;
+    let [user, agent] = preference_tokens(&f, f.account);
+    f.admin_sql(&[
+        "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+         SELECT DISTINCT household_id, 'notes', false FROM core.memberships",
+    ])
+    .await;
+
+    let rest = f.rest(&user, "GET", SETTINGS, None);
+    let read = f.mcp_call(&agent, "core_get_settings", &json!({"module": "notes"}));
+    let write = f.mcp_agreed(
+        &agent,
+        "core_update_settings",
+        &change("household", &json!({"reminders": true})),
+    );
+
+    for problem in [&rest.body, read.tool_problem(), write.tool_problem()] {
+        assert_eq!(problem["type"], "urn:stube:problem:not-found");
+    }
+    f.stop().await;
 }

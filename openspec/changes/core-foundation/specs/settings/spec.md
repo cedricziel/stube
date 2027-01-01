@@ -17,7 +17,7 @@ A module SHALL be able to contribute a JSON Schema 2020-12 document for househol
 
 ### Requirement: Effective settings combine stored values and defaults
 
-`GET /api/v1/settings/{module}` SHALL return `{"household": {...}, "account": {...}}` for the caller's household and account, filling every key without a stored value from the schema default. A stored value that no longer validates SHALL be replaced by the default and logged. MCP `core_get_settings` SHALL return the same object.
+`GET /api/v1/settings/{module}` SHALL return `{"household": {...}, "account": {...}}` for the caller's household and account, filling every key without a stored value from the schema default. A stored value that no longer validates SHALL be replaced by the default and logged. MCP `core_get_settings` SHALL return the same object to an assistant that also holds the module's read scope.
 
 #### Scenario: Defaults only
 
@@ -67,6 +67,21 @@ A module SHALL be able to contribute a JSON Schema 2020-12 document for househol
 
 - **WHEN** the member sends the same patch with `core_update_settings`
 - **THEN** the stored settings and the returned object equal those of the REST call
+
+### Requirement: An assistant changes settings only with access and agreement
+
+Besides `core:write`, `core_update_settings` SHALL need the module's own write scope. It SHALL run only after the person agreed to that change, whatever they allowed the assistant to do without asking.
+
+#### Scenario: The person is asked first
+
+- **WHEN** an assistant of an admin calls `core_update_settings` for the household
+- **THEN** the question names the module, each changed setting with its new value and that it is for everyone in the household
+- **AND** nothing changes unless the person agrees
+
+#### Scenario: Assistant without access to the module
+
+- **WHEN** an assistant with `core:write` but not `calendar:write` calls `core_update_settings` for `calendar`
+- **THEN** the result is the problem `urn:stube:problem:forbidden` and nothing changes
 
 ### Requirement: Settings of a module that is off cannot be written
 

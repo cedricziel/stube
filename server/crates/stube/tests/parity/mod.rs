@@ -758,6 +758,7 @@ impl Fixture {
             "demo:read".to_owned(),
             "demo:write".to_owned(),
             "notes:read".to_owned(),
+            "notes:write".to_owned(),
             "calendar:read".to_owned(),
             "calendar:write".to_owned(),
             "files:read".to_owned(),
@@ -1252,6 +1253,29 @@ impl Fixture {
             ("Content-Length".to_owned(), body.len().to_string()),
         ];
         request(&self.addr, "POST", "/mcp", &headers, Some(&body))
+    }
+}
+
+/// A module `notes` with one setting for the household and one for each account.
+pub struct Preferences;
+
+impl stube_sdk::Module for Preferences {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        stube_sdk::Manifest::new("notes", "0.1.0")
+            .contract("^1")
+            .default_enabled(true)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        let one = |key: &str, schema: Value| json!({"type": "object", "properties": {key: schema}, "additionalProperties": false});
+        contributions.add(stube_sdk::SettingsSchema::new(
+            one("reminders", json!({"type": "boolean", "default": false})),
+            one("view", json!({"enum": ["day", "week"], "default": "day"})),
+        ));
+        Ok(())
     }
 }
 

@@ -146,7 +146,7 @@ Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope
 
 - [x] 20.1 `SettingsSchema` contribution (compile, validate defaults), migration `core/db` 4 (`core.settings`), `SettingsStore`, `ctx.settings(&scope)`; prove with failing tests `contributions::tests::invalid_settings_default_fails_startup`, `tests/settings.rs::defaults_fill_missing_keys`, `tests/settings.rs::invalid_stored_value_falls_back_to_default`
 - [x] 20.2 `GET` and `PATCH` endpoints with merge patch and schema validation; prove with failing tests `tests/settings_api.rs::member_patches_own_account_settings`, `tests/settings_api.rs::member_cannot_patch_household_settings`, `tests/settings_api.rs::invalid_value_points_at_key`, `tests/settings_api.rs::disabled_module_settings_not_found` (GET and PATCH), `tests/settings_api.rs::patch_for_disabled_module_stores_nothing`, `tests/settings_api.rs::link_principal_is_forbidden`, `tests/settings_api.rs::idempotent_retry_replays`
-- [ ] 20.3 MCP `core_get_settings`, `core_update_settings` with parity cases; prove with failing tests `tests/parity.rs::core_get_settings_matches_rest`, `tests/parity.rs::core_update_settings_matches_rest`
+- [x] 20.3 MCP `core_get_settings`, `core_update_settings` with parity cases, the module's own scope and a question before each change; prove with failing tests `tests/parity.rs::core_get_settings_matches_rest`, `tests/parity.rs::core_update_settings_matches_rest`, `::a_member_changes_no_household_settings`, `::settings_need_access_to_their_app`, `::settings_change_only_after_the_person_agreed`, `::a_repeated_settings_change_applies_once`, `::settings_of_an_app_that_is_off_are_not_found`
 
 ## 21. Exports (`stube-sdk`, `stube-db`, `stube`)
 
