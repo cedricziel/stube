@@ -551,7 +551,6 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   var _imagesGeneration = 0;
   var _toldOfRefusal = false;
 
-  /// Rebuilds, and drops every image of results that are gone.
   /// An app that offers sign-in elsewhere is told of a refusal: this screen has no button to
   /// tell it with.
   void _tellOfRefusal() {
@@ -562,6 +561,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     _toldOfRefusal = refused;
   }
 
+  /// Rebuilds, and drops every image of results that are gone.
   void _changed() {
     if (_controller.phase != PhotosSearchPhase.results &&
         _controller.phase != PhotosSearchPhase.loading) {

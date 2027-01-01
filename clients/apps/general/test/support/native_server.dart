@@ -51,6 +51,9 @@ class NativeServer extends http.BaseClient {
   String infoId = photosAsset;
   int lostCreates = 0;
   List<String> libraryIds = [photosAsset];
+
+  /// Raised by a test that changes [libraryIds], so that the month is read again.
+  var libraryVersion = 0;
   String? existingAsset;
   String? unavailableAsset;
   String? suggestion = 'stube:photos:album:$albumUuid';
@@ -584,7 +587,7 @@ class NativeServer extends http.BaseClient {
           'buckets': [
             {
               'count': libraryIds.length,
-              'etag': 'july-$household',
+              'etag': 'july-$household-$libraryVersion',
               'key': '2026-07',
             },
           ],
