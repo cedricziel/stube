@@ -386,6 +386,7 @@ export const de: Texts = {
   /** Was aus einem Adressbuch gelöscht oder dort ersetzt wurde. */
   recent: {
     title: "Zuletzt gelöscht",
+    in: (book) => `Zuletzt gelöscht in ${book}`,
     description: (book) =>
       `In ${book} gelöschte oder ersetzte Kontakte lassen sich 30 Tage lang wiederherstellen.`,
     deleted: (day, until) => `Gelöscht am ${day}. Bis ${until}.`,

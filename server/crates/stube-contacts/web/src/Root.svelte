@@ -870,6 +870,15 @@
                   ]
                 : []),
               // With more, each has a menu of its own beside its name.
+              ...(many
+                ? []
+                : (places ?? [])
+                    .filter(({ can_change }) => can_change)
+                    .map((book): MenuItem => ({
+                      id: "recent-" + book.id,
+                      label: t.recent.in(nameOf(book)),
+                      onselect: () => (recent = book),
+                    }))),
               ...(many ? [] : (places ?? []).map(saveOf)),
               {
                 id: "refresh",
@@ -1114,8 +1123,10 @@
       {ctx}
       book={recent}
       done={(outcome: RecentOutcome) => {
+        const book = recent?.id;
         recent = undefined;
         if (outcome.result === "restored") {
+          reveal(book);
           ctx.toast(t.did.restored);
           void refresh();
         } else if (outcome.result === "gone") {

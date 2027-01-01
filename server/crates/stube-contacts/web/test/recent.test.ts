@@ -402,3 +402,31 @@ test("only one deleted contact in a private book is offered too", async () => {
   const { dialog } = await openRecent(fake, { book: "Private" });
   await dialog.findByText("Dr. Ada Example");
 });
+
+test("is in the page's menu with two address books", async () => {
+  const fake = new Fake({ "ada.vcf": ada, "shop.vcf": shop });
+  const card = fake.cards.get("shop.vcf");
+  const own = fake.books.find(({ kind }) => kind === "private");
+  if (!card || !own) throw new Error("no card or book");
+  own.can_change = false;
+  keep(fake, card, "deleted", "d1");
+  const { view } = show(fake);
+  await view.findByRole("option", { name: /Ada/ });
+  // What comes back is shown, also in an address book that was hidden.
+  await userEvent.click(view.getByRole("checkbox", { name: "Household" }));
+  await waitFor(() => {
+    expect(view.queryByRole("option", { name: /Ada/ })).toBeNull();
+  });
+  await userEvent.click(view.getByRole("button", { name: "More actions" }));
+  await view.findByRole("menuitem", { name: "Recently deleted in Household" });
+  expect(
+    view.queryByRole("menuitem", { name: "Recently deleted in Private" }),
+  ).toBeNull();
+  await userEvent.click(
+    view.getByRole("menuitem", { name: "Recently deleted in Household" }),
+  );
+  await userEvent.click(
+    await view.findByRole("button", { name: "Restore Corner shop" }),
+  );
+  await view.findByRole("option", { name: /Corner shop/ });
+});

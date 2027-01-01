@@ -384,6 +384,7 @@ export const en = {
   /** What was deleted from or replaced in one address book. */
   recent: {
     title: "Recently deleted",
+    in: (book: string) => `Recently deleted in ${book}`,
     description: (book: string) =>
       `Contacts deleted or replaced in ${book} can be restored for 30 days.`,
     deleted: (day: string, until: string) =>
