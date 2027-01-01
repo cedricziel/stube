@@ -108,6 +108,25 @@ void main() {
     expect(find.text('Retry'), findsNothing);
   });
 
+  for (final (status, kept) in [(401, true), (403, false), (404, false)]) {
+    testWidgets(
+      'a_reload_answered_$status ${kept ? 'keeps' : 'removes'}_them',
+      (tester) async {
+        notices.items = [notice(1, read: true)];
+        await open(tester);
+        notices.failure = StubeProblem(
+          type: 'urn:stube:problem:refused',
+          title: 'Refused',
+          status: status,
+        );
+        await open(tester);
+
+        expect(find.text('1 new photos'), kept ? findsOneWidget : findsNothing);
+        expect(controller.items, kept ? hasLength(1) : isNull);
+      },
+    );
+  }
+
   testWidgets('a_failed_next_page_is_the_one_retried', (tester) async {
     notices
       ..items = [notice(2)]

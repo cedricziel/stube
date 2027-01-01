@@ -242,7 +242,8 @@ The search screen SHALL distinguish no matches, denied access, a disabled Photos
 #### Scenario: Session expired
 
 - **WHEN** a search, the probe, a thumbnail or the preview returns `401` with `urn:stube:problem:unauthenticated`
-- **THEN** only the active session's results, decoded images and preview are cleared, the scoped reauthentication state is shown, no retry repeats the request and no account is signed out
+- **THEN** the preview closes, results already shown stay with a sign-in notice and a retry the person starts, and no account is signed out; with none shown the scoped reauthentication state is shown
+- **AND** when the sign-in has ended, or the phone keeps no token, the active session's results, decoded images and preview are cleared
 
 #### Scenario: Transient failure
 
@@ -320,7 +321,7 @@ An `image/*` result SHALL open one still in a new single-result preview that rea
 
 - **WHEN** a person opens a `video/*` result, whether or not its thumbnail loaded
 - **THEN** the app asks the server for that video, then streams it as from the Library, and Back returns to the same results without a new search
-- **AND** a denial removes only that result, a refused sign-in clears the results and asks to sign in again, and a return to the foreground, a new session or Photos turning off closes the video
+- **AND** a denial removes only that result, a refused sign-in closes the video and asks to sign in again, keeping the results while the sign-in has not ended, and a return to the foreground, a new session or Photos turning off closes the video
 
 #### Scenario: Open and return
 

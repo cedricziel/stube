@@ -89,7 +89,7 @@ Failure matrix; every row is tested by name in tasks 6.1, 7.2, 7.3 and 8.1, and 
 
 | Condition | Search request and probe | One asset's thumbnail or preview |
 | --- | --- | --- |
-| `401 urn:stube:problem:unauthenticated` | screen generation increments; results, decoded images and any preview cleared; scoped reauthentication state; no sign-out | same, through the shared callback; no retry |
+| `401 urn:stube:problem:unauthenticated` | screen generation increments; preview closed; results kept under a sign-in notice while the sign-in has not ended, cleared otherwise; no sign-out | same, through the shared callback; no retry |
 | `403` typed `forbidden` or `household-required` | **denied**, results cleared, no retry (the probe's `403` `forbidden` for a link principal or `household-required` without a household, `household_modules.rs:205-208`: 205 `refuse_link`, 206-208 `HouseholdRequired`, too) | typed `forbidden`: remove only that asset, no retry; untyped 403: retry that item |
 | `404` | any 404 is the generic unknown row below, never disabled or denied | typed `not-found`: remove only that asset; `derivative-unavailable`: keep with retry, no fallback; untyped: retry that item |
 | `429 urn:stube:problem:rate-limited` | only that request waits for `Retry-After`; shown results stay; never no matches | only that asset's retry waits; other tiles and the search request go on |

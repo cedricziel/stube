@@ -61,7 +61,7 @@ final class NotificationsController extends ChangeNotifier {
     }
   }, throttled: throttled);
 
-  /// Reads the first page again. What was read before stays when this fails.
+  /// Reads the first page again. What was read before stays when this fails, unless access is gone.
   Future<void> load() => _read(null);
 
   /// Reads what was read before again, as the titles depend on the app's language.
@@ -100,6 +100,14 @@ final class NotificationsController extends ChangeNotifier {
     } on StubeProblem catch (problem) {
       if (_disposed) return;
       _problem = problem;
+      // No longer shown to this account, so not kept either. A refused sign-in that has not ended
+      // keeps them, and an ended one closes the page.
+      if (problem.status == 403 || problem.status == 404) {
+        _items = null;
+        _nextCursor = null;
+        _asked = null;
+        unread.report(0);
+      }
     } on Object {
       if (_disposed) return;
       _problem = const StubeProblem(

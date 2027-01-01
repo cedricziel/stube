@@ -52,7 +52,12 @@ class PhotosSearchController extends ChangeNotifier {
     required this.client,
     DateTime Function()? now,
     this.typingDelay = typingPause,
+    this.signInEnded,
   }) : _now = now ?? DateTime.now;
+
+  /// Whether the sign-in is over, asked when a request is refused: then no
+  /// result stays.
+  final bool Function()? signInEnded;
 
   /// The pause after the last keystroke before a typed query is sent.
   static const typingPause = Duration(milliseconds: 200);
@@ -357,7 +362,17 @@ class PhotosSearchController extends ChangeNotifier {
     if (_disposed || busy || _pauseRemaining() != null) return;
     _photosEnabled = false;
     _loud = true;
-    if (_probePage?.retryProbe != null && _failure != null) {
+    if (_refused) {
+      // The results stay until the answer replaces them. What the field says now is asked.
+      final query = _typed.isEmpty ? _query : _typed;
+      if (_isHeld(PhotosSearchHolds.first(query))) return;
+      _requests++;
+      _abortInFlight();
+      _pending = query;
+      _nextCursor = null;
+      notifyListeners();
+      unawaited(_first(query));
+    } else if (_probePage?.retryProbe != null && _failure != null) {
       if (_isHeld(PhotosSearchHolds.probe(_query))) return;
       unawaited(_retryProbe());
     } else if (_pageFailure?.retryable ?? false) {
@@ -378,6 +393,7 @@ class PhotosSearchController extends ChangeNotifier {
         busy ||
         _phase != PhotosSearchPhase.results ||
         _nextCursor == null ||
+        _refused ||
         _pageFailure != null ||
         _invalidCursor) {
       return;
@@ -407,8 +423,8 @@ class PhotosSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A result's image says the session must sign in again: every result goes at once, as for a
-  /// search that answers 401, and the account is not signed out.
+  /// A result's image says the session must sign in again: the results stay, as for a later
+  /// page that answers 401, and the account is not signed out.
   ///
   /// [generation] is the one the image belonged to; an image of an older search says nothing about
   /// the results shown now and is ignored.
@@ -418,19 +434,38 @@ class PhotosSearchController extends ChangeNotifier {
         _phase != PhotosSearchPhase.results) {
       return;
     }
-    _bump();
+    if (_mayKeep) {
+      if (_refused) return;
+      _requests++;
+      _abortInFlight();
+      _keepRefused();
+    } else {
+      _bump();
+      _pending = null;
+      _reset();
+      _fail(
+        PhotosSearchFailure(
+          PhotosSearchFailureKind.reauthenticationRequired,
+          StateError('a thumbnail was refused as unauthenticated'),
+        ),
+      );
+    }
+    notifyListeners();
+  }
+
+  bool get _mayKeep => _hits.isNotEmpty && !(signInEnded?.call() ?? false);
+
+  /// Whether the server refused the sign-in, which has not ended, while these
+  /// results stay on screen.
+  bool get refused => _refused;
+
+  var _refused = false;
+
+  void _keepRefused() {
+    _refused = true;
     _pending = null;
-    _hits.clear();
-    _nextCursor = null;
     _loadingMore = false;
     _pageFailure = null;
-    _fail(
-      PhotosSearchFailure(
-        PhotosSearchFailureKind.reauthenticationRequired,
-        StateError('a thumbnail was refused as unauthenticated'),
-      ),
-    );
-    notifyListeners();
   }
 
   /// Asks the retained query again from the first page, once.
@@ -488,6 +523,7 @@ class PhotosSearchController extends ChangeNotifier {
     _loadingMore = false;
     _probeRetrying = false;
     _invalidCursor = false;
+    _refused = false;
   }
 
   /// The first page of [query]. A [typed] query that fails with a wait from the server stays
@@ -508,6 +544,7 @@ class PhotosSearchController extends ChangeNotifier {
       _settleQuery(query);
       _pausedUntil = null;
       _quietWaits = 0;
+      _refused = false;
       _hits.addAll(page.hits);
       _nextCursor = page.nextCursor;
       if (page.hits.isNotEmpty) {
@@ -529,6 +566,13 @@ class PhotosSearchController extends ChangeNotifier {
       _inFlight = null;
       _holdFor(failure, PhotosSearchHolds.first(query));
       if (_waitQuietly(failure, query, typed: typed)) return;
+      if (_mayKeep &&
+          (failure.kind == PhotosSearchFailureKind.reauthenticationRequired ||
+              _refused && failure.kind != PhotosSearchFailureKind.denied)) {
+        _keepRefused();
+        _settled();
+        return;
+      }
       _settleQuery(query);
       _fail(failure);
     } on Object catch (error, stack) {
@@ -655,6 +699,10 @@ class PhotosSearchController extends ChangeNotifier {
       if (failure.kind == PhotosSearchFailureKind.invalidCursor) {
         _invalidCursor = true;
         _nextCursor = null;
+      } else if (failure.kind ==
+              PhotosSearchFailureKind.reauthenticationRequired &&
+          _mayKeep) {
+        _keepRefused();
       } else if (failure.kind == PhotosSearchFailureKind.denied ||
           failure.kind == PhotosSearchFailureKind.reauthenticationRequired) {
         // Access is gone for the whole search, not for one page: nothing stays that the server may

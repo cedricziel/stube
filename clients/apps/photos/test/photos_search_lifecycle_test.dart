@@ -369,7 +369,7 @@ void main() {
     );
 
     testWidgets(
-      'photos_search_unauthenticated_on_a_later_page_clears_every_result',
+      'photos_search_unauthenticated_on_a_later_page_keeps_the_results',
       (tester) async {
         await open(tester);
         rig.thumbnail = (_) async => http.Response('', 404);
@@ -383,7 +383,7 @@ void main() {
         await tester.drag(find.byType(StubeMediaGrid), const Offset(0, -4000));
         await rig.settle(until: find.text('Sign in again to search'));
         expect(find.text('Sign in again to search'), findsOneWidget);
-        expect(find.byType(StubeMediaGrid), findsNothing);
+        expect(find.byType(StubeMediaGrid), findsOneWidget);
         expect(
           rig.reauthentications,
           0,

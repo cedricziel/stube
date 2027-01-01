@@ -381,6 +381,67 @@ void main() {
       },
     );
 
+    testWidgets('a_refused_next_page_keeps_the_results_and_try_again_works', (
+      tester,
+    ) async {
+      await open(tester);
+      var refusing = true;
+      var firstPages = 0;
+      rig.answer = (request) async {
+        final first = request.url.queryParameters['cursor'] == null;
+        if (first && firstPages++ == 0) return searchPage(0, 3, next: 'next');
+        return refusing
+            ? searchProblem(401, 'unauthenticated')
+            : searchPage(3, 5);
+      };
+      await rig.submit('sunset', until: find.text('Sign in again to search'));
+      expect(find.byType(StubeMediaTile), findsWidgets);
+
+      // Still refused: what was found stays.
+      final asked = rig.searches.length;
+      await tester.tap(find.text('Try again'));
+      await rig.until(() => rig.searches.length > asked, 'another first page');
+      await rig.settle();
+      expect(find.byType(StubeMediaTile), findsWidgets);
+
+      refusing = false;
+      await tester.tap(find.text('Try again'));
+      await rig.settle(
+        until: find.byWidgetPredicate((widget) => widget is StubeMediaGrid),
+      );
+      await rig.until(
+        () => find.text('Sign in again to search').evaluate().isEmpty,
+        'the notice to go',
+      );
+      expect(find.byType(StubeMediaTile), findsWidgets);
+    });
+
+    testWidgets('try_again_after_a_refused_typed_search_asks_what_was_typed', (
+      tester,
+    ) async {
+      await open(tester);
+      var refusing = false;
+      rig.answer = (_) async =>
+          refusing ? searchProblem(401, 'unauthenticated') : searchPage(0, 3);
+      await rig.submit('sunset');
+
+      refusing = true;
+      await tester.enterText(find.byType(TextField), 'beach');
+      await tester.pump(PhotosSearchController.typingPause);
+      await rig.settle(until: find.text('Sign in again to search'));
+
+      refusing = false;
+      final asked = rig.searches.length;
+      await tester.tap(find.text('Try again'));
+      await rig.until(() => rig.searches.length > asked, 'another first page');
+      await rig.settle();
+
+      expect(
+        rig.searches.elementAt(asked).url.queryParameters['query'],
+        'beach',
+      );
+    });
+
     testWidgets('a_probe_failure_retries_only_the_probe_and_keeps_the_search', (
       tester,
     ) async {
