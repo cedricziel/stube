@@ -1001,6 +1001,7 @@ void main() {
     );
 
     expect(server.grantOf(seed.tableId, TablesServer.memberAccount), isNull);
+    expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('Sam Reed'), findsNothing);
     expect(find.text('Only you can see this table.'), findsNothing);
   });
@@ -1011,9 +1012,16 @@ void main() {
     await openSharedPanel(tester);
 
     server.memberWriteStatus = 503;
+    server.calls.clear();
     await tapText(tester, 'Reader');
-    await settle(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.text('unavailable').evaluate().isNotEmpty,
+      what: 'the refused change',
+    );
 
+    expect(server.calls.where((c) => c.method == 'PUT'), hasLength(1));
+    expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('Sam Reed'), findsOneWidget);
     expect(roleChip(tester, 'Editor').selected, isTrue);
     expect(roleChip(tester, 'Reader').selected, isFalse);
@@ -1069,7 +1077,11 @@ void main() {
       done: () => find.text('Jo Park').evaluate().isNotEmpty,
       what: 'every candidate again',
     );
-    expect(find.widgetWithText(ChoiceChip, 'Sam Reed'), findsOneWidget);
+    final again = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, 'Sam Reed'),
+    );
+    expect(again.selected, isTrue);
+    expect(again.onSelected, isNotNull);
   });
 
   for (final (name, status, ended) in [
@@ -1080,15 +1092,17 @@ void main() {
     testWidgets('hub_share_goes_on_$name', (tester) async {
       await openSharedPanel(tester);
 
+      expect(find.byType(AlertDialog), findsOneWidget);
       server
         ..memberReadStatus = status
         ..revoked = ended;
       await tapText(tester, 'Reader');
       await settleOrFail(
         tester,
-        done: () => find.text('Sam Reed').evaluate().isEmpty,
+        done: () => find.byType(AlertDialog).evaluate().isEmpty,
         what: 'the closed share dialog',
       );
+      expect(find.text('Sam Reed'), findsNothing);
     });
   }
 
