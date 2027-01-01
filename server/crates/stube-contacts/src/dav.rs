@@ -409,11 +409,45 @@ async fn finish_put(
 /// edit. Only a stored card that has `\;` and no `\\;` is repaired, so a real backslash before
 /// a semicolon is left alone. The separators of structured values have no backslash.
 fn needs_backslash_repair(stored: &str) -> bool {
-    stored.contains(r"\;") && !stored.contains(r"\\;")
+    stored
+        .match_indices('\\')
+        .any(|(at, _)| after_folds(&stored[at + 1..]).starts_with(';'))
+        && !stored
+            .match_indices('\\')
+            .any(|(at, _)| is_doubled(&stored[at..]))
 }
 
+/// Takes one backslash out of each `\\;`.
 fn repair_backslash_escapes(source: &str) -> String {
-    source.replace(r"\\;", r"\;")
+    let mut repaired = String::with_capacity(source.len());
+    let mut from = 0;
+    for (at, _) in source.match_indices('\\') {
+        if is_doubled(&source[at..]) {
+            repaired.push_str(&source[from..at]);
+            from = at + 1;
+        }
+    }
+    repaired.push_str(&source[from..]);
+    repaired
 }
+
+/// Whether the text starts with `\\;`, also when a long line is folded in between.
+fn is_doubled(text: &str) -> bool {
+    text.strip_prefix('\\')
+        .and_then(|rest| after_folds(rest).strip_prefix('\\'))
+        .is_some_and(|rest| after_folds(rest).starts_with(';'))
+}
+
+/// The text behind the line breaks of a folded line, if it starts with some.
+fn after_folds(mut text: &str) -> &str {
+    while let Some(rest) = ["\r\n ", "\r\n\t", "\n ", "\n\t"]
+        .iter()
+        .find_map(|fold| text.strip_prefix(fold))
+    {
+        text = rest;
+    }
+    text
+}
+
 mod discovery;
 mod report;

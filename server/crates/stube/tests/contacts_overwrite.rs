@@ -1091,3 +1091,44 @@ async fn conditions_answer_as_before() {
     conditional_deletions_stay_as_before(&f, &phone).await;
     f.stop().await;
 }
+
+/// A long line is folded, and the fold can come between the backslashes and the semicolon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn semicolon_at_a_fold_stays() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = anna.book(&f, "shared");
+    let note = |name: &str, text: &str| {
+        card_3_with(
+            "folded",
+            "Folded",
+            &format!("NICKNAME:{name}\r\nNOTE:{text}\r\n"),
+        )
+    };
+    for (round, (stored, sent)) in [
+        ("Tea\\\r\n ; milk", "Tea\\\\\r\n ; milk"),
+        ("Tea\\; milk", "Tea\\\r\n \\; milk"),
+        ("Tea\\; milk", "Tea\\\r\n \\\r\n ; milk"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let href = format!("folded-{round}.vcf");
+        let path = format!("{BOOK}{href}");
+        create_dav(&anna.phone, &path, &note("Before", stored));
+        let reply = put_without_condition(&anna.phone, &path, &note("After", sent));
+        assert_eq!(reply.status, 204, "{}", reply.text);
+        let read = anna.send(&f, "GET", &at(&href, &shared), "", &Value::Null);
+        assert_eq!(read.body["contact"]["notes"], "Tea; milk", "round {round}");
+        assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    }
+
+    // A real backslash before a semicolon is left alone at a fold, too.
+    let path = format!("{BOOK}real.vcf");
+    let real = note("Before", "C:\\\r\n \\; and \\; more");
+    create_dav(&anna.phone, &path, &real);
+    let edit = note("After", "C:\\\\; and \\; more");
+    assert_eq!(put_without_condition(&anna.phone, &path, &edit).status, 204);
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, edit);
+    f.stop().await;
+}

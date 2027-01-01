@@ -28,6 +28,7 @@ type DeletedRow = (
 );
 
 /// The card at an address, locked for an unconditional write.
+#[derive(Debug, sqlx::FromRow)]
 pub(crate) struct LockedCard {
     pub(crate) id: Option<Uuid>,
     pub(crate) etag: Uuid,
@@ -36,15 +37,6 @@ pub(crate) struct LockedCard {
     pub(crate) summary: Option<Json<serde_json::Value>>,
     pub(crate) revision: i64,
 }
-
-type LockedRow = (
-    Option<Uuid>,
-    Uuid,
-    String,
-    String,
-    Option<Json<serde_json::Value>>,
-    i64,
-);
 
 /// A request transaction with household membership and token scopes checked, and the address
 /// books that the caller may use. Every query names one of them.
@@ -273,7 +265,7 @@ impl Books {
         href: &str,
     ) -> Result<Option<LockedCard>, Problem> {
         self.lock(place).await?;
-        let row: Option<LockedRow> = sqlx::query_as(
+        sqlx::query_as(
             "SELECT id,etag,uid,payload,summary,revision FROM cards
              WHERE household_id=$1 AND href=$2 AND book_id IS NOT DISTINCT FROM $3
              FOR UPDATE",
@@ -283,17 +275,7 @@ impl Books {
         .bind(place.column())
         .fetch_optional(self.tx.conn())
         .await
-        .map_err(database_error)?;
-        Ok(
-            row.map(|(id, etag, uid, payload, summary, revision)| LockedCard {
-                id,
-                etag,
-                uid,
-                payload,
-                summary,
-                revision,
-            }),
-        )
+        .map_err(database_error)
     }
 
     /// Replace the locked card, keeping the version that was there as a replaced version.
