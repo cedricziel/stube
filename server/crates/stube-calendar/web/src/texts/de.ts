@@ -72,13 +72,6 @@ const spans: Record<Span, [one: string, many: string]> = {
 const span = (count: number, unit: Span) =>
   `${String(count)} ${spans[unit][count === 1 ? 0 : 1]}`;
 
-const units = {
-  daily: "Tage",
-  weekly: "Wochen",
-  monthly: "Monate",
-  yearly: "Jahre",
-};
-
 const amount = (count: number, one: string, many: string) =>
   `${String(count)} ${count === 1 ? one : many}`;
 const duration = (seconds: number) => {
@@ -86,6 +79,44 @@ const duration = (seconds: number) => {
   return all >= 60
     ? amount(Math.ceil(all / 60), "Minute", "Minuten")
     : amount(all, "Sekunde", "Sekunden");
+};
+
+const shareSubject = ({ who, household }: AccessGained) =>
+  household ? "Alle im Haushalt außer Gästen" : who;
+
+/** Die Frage vor dem Teilen eines Abos. */
+function gainsSubscription(
+  gained: AccessGained,
+  name: string,
+  count: number | undefined,
+  shown: string,
+): string {
+  const { who, household, guest } = gained;
+  const subject = shareSubject(gained);
+  const opening = guest ? `${who} ist Gast und sieht „${name}“ jetzt nicht. ` : "";
+  const lead = guest
+    ? `Als Mitglied sieht ${who}`
+    : `${subject} ${household ? "sehen" : "sieht"}`;
+  if (count === 0)
+    return `${opening || `In „${name}“ sind noch keine Termine. `}${lead} dann alles, was dazukommt.${household ? " Das gilt auch für alle, die später beitreten." : ""}`;
+  const all =
+    count === undefined
+      ? "alle Termine"
+      : count === 1
+        ? "den einen Termin"
+        : `alle ${shown} Termine`;
+  const tail =
+    count === 1
+      ? "auch was später hinzugefügt wird"
+      : "auch die, die später hinzugefügt werden";
+  return `${opening}${lead} ${all} in „${name}“, ${tail}.${household ? " Das gilt auch für alle, die später beitreten." : ""}`;
+}
+
+const units = {
+  daily: "Tage",
+  weekly: "Wochen",
+  monthly: "Monate",
+  yearly: "Jahre",
 };
 
 /** Calendar in German with "du"; `de-formal.ts` has the texts that differ with "Sie". */
@@ -201,6 +232,7 @@ export const de: Texts = {
     deleteCalendar: "Kalender löschen",
     refreshNow: "Jetzt aktualisieren",
     newAddress: "Neue Adresse",
+    unsubscribe: "Abo beenden",
   },
   list: {
     label: "Kalender, die zu sehen sind",
@@ -314,6 +346,24 @@ export const de: Texts = {
         ...(shared ? ["Nach dem Wiederherstellen siehst nur du ihn."] : []),
       ].join(" "),
   },
+  unsubscribe: {
+    title: (name) => `„${name}“ nicht mehr folgen?`,
+    description: (count, shown, shared) => {
+      const go =
+        count === 1
+          ? "Der eine Termin verschwindet aus Stube."
+          : count
+            ? `${shown ?? "Die Termine"} verschwinden aus Stube.`
+            : "Die Termine verschwinden aus Stube.";
+      return [
+        go,
+        "Der Kalender selbst bleibt, wie er ist.",
+        ...(shared ? ["Die anderen sehen ihn dann nicht mehr."] : []),
+        "Du kannst ihn 30 Tage lang unter „Weitere Aktionen“, „Gelöschte Kalender“ wiederherstellen.",
+        ...(shared ? ["Nach dem Wiederherstellen siehst nur du ihn."] : []),
+      ].join(" ");
+    },
+  },
   leave: {
     title: (name) => `„${name}“ verlassen?`,
     household: (name, change) =>
@@ -332,6 +382,8 @@ export const de: Texts = {
       `Die Person, der dieser Kalender gehörte, ist nicht mehr da. Er gehört dann dir. Du kannst ${
         canChange ? "ihn" : "seine Termine ändern und ihn"
       } teilen, umbenennen und löschen. Sonst ändert sich für niemanden der Zugriff.`,
+    subscription:
+      "Die Person, der dieser Kalender gehörte, ist nicht mehr da. Er gehört dann dir. Du kannst ihn teilen, umbenennen und das Abo beenden. Seine Termine bleiben schreibgeschützt. Er wird erst wieder aktualisiert, wenn du eine neue Adresse eingibst. Sonst ändert sich für niemanden der Zugriff.",
     conflict: "Dieser Kalender gehört jetzt schon jemandem.",
     full: "Du hast 20 Kalender. Mehr kann eine Person nicht haben. Ein gelöschter zählt mit, bis er endgültig weg ist.",
   },
@@ -478,6 +530,11 @@ export const de: Texts = {
       waiting: (name) => `Stube liest „${name}“ noch.`,
       checked: (name) => `Bisher nichts Neues von „${name}“.`,
     },
+    sharing: {
+      description:
+        "Wer den Kalender sieht, sieht nur seine Termine. Teilen, umbenennen und das Abo beenden kann nur, wem er gehört.",
+      gains: gainsSubscription,
+    },
   },
   event: {
     onlyDay: (day) => `Nur ${day}`,
@@ -490,6 +547,8 @@ export const de: Texts = {
       "Stube kann die Einzelheiten dieses Termins nicht zeigen. Ändere ihn in der App, aus der er kommt. Löschen kannst du ihn hier.",
     readOnly: (calendar) =>
       `Termine in ${calendar} kannst du sehen, aber nicht ändern.`,
+    subscribed:
+      "Dieser Termin stammt aus einem abonnierten Kalender und kann hier nicht geändert werden.",
     ask: (owner) => `Frag ${owner}, wenn du etwas ändern möchtest.`,
     askOwner: "Frag die Person, die den Kalender teilt.",
   },

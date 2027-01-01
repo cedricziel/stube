@@ -1,7 +1,13 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Menu, type MenuItem, type Point } from "@stube/ui";
-  import type { Calendar, Days, Opened, Outcome } from "./api.ts";
+  import {
+    canChange,
+    type Calendar,
+    type Days,
+    type Opened,
+    type Outcome,
+  } from "./api.ts";
   import Delete from "./Delete.svelte";
   import {
     calendarActions,
@@ -106,7 +112,7 @@
         items: calendarActions(place, calendar),
         at,
       };
-    else if (day && places.some(({ can_change }) => can_change)) asked = {
+    else if (day && places.some(canChange)) asked = {
         ...ofDay(day, hours ? timeAt(item, at) : undefined),
         at,
       };

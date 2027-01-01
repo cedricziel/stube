@@ -120,7 +120,7 @@ About 450 lines. A person sees the state, refreshes, enters a new address and st
 
 - [x] 9.1 Start with "says when it was last refreshed", "tells only the owner why", "names the server that answered only to the owner", "counts private events apart from unreadable ones and only for the owner", "refreshes on request and shows the result", "says when to ask again" and "says that nobody's address is in use" in the tests of the calendar page, at 360 pixels, with an axe check. Add the state and the menu.
 - [x] 9.2 Start with "asks for a new address when it is needed", "keeps the old one when the new one is wrong", "says that a feed can lead to another server" and "forgets the address when it closes". Add the form for a new address.
-- [ ] 9.3 Start with "shows a subscribed event without a way to change it", "is no choice for a new event, a move or an import", "shares only to see", "tells of later events before a share and of no private ones", "a subscribed cancelled event is shown as cancelled" and "asks before it stops following". Adapt form, menus, share panel and question.
+- [x] 9.3 Start with "shows a subscribed event without a way to change it", "is no choice for a new event, a move or an import", "shares only to see", "tells of later events before a share and of no private ones", "a subscribed cancelled event is shown as cancelled" and "asks before it stops following". Adapt form, menus, share panel and question.
 
 ## 10. Subscribe on the web and in Hub
 

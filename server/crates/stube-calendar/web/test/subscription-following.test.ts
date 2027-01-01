@@ -274,3 +274,42 @@ test("keeps the notice of a new address over an earlier refresh", async () => {
     "The address was changed. Stube is reading “School”.",
   ]);
 });
+
+test("leaves an unsubscribed calendar away when an older list arrives", async () => {
+  const fake = household(school(), school({}, choir, "Choir"));
+  const view = await start(fake);
+  await choose(view, "Refresh now", "Choir");
+  await choose(view, "Unsubscribe");
+  const list = hold();
+  fake.late = (path, init) =>
+    /\/calendars(\?|$)/.test(path) && (init?.method ?? "GET") === "GET" ? list.held : undefined;
+  await settle(2_000);
+  fake.late = () => undefined;
+  await fireEvent.click(inDialog(view, "Unsubscribe"));
+  await settle();
+  expect(view.queryByRole("checkbox", { name: "School" })).toBeNull();
+  list.release();
+  await settle();
+  expect(view.queryByRole("checkbox", { name: "School" })).toBeNull();
+});
+
+test("does not report their own unsubscribing as a surprise", async () => {
+  const fake = household(school());
+  const view = await start(fake);
+  await choose(view, "Refresh now");
+  await choose(view, "Unsubscribe");
+  const answer = hold();
+  const first = hold();
+  fake.late = (_path, init) =>
+    init?.method === "DELETE" ? answer.held : undefined;
+  await fireEvent.click(inDialog(view, "Unsubscribe"));
+  await settle();
+  fake.late = (path) => (days(path) ? first.held : undefined);
+  await settle(2_000);
+  fake.late = () => undefined;
+  answer.release();
+  await settle();
+  first.release();
+  await settle();
+  expect(notices(view)).toEqual([]);
+});

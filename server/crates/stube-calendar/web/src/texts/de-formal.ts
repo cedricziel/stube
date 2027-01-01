@@ -89,6 +89,14 @@ export const deFormal: Texts = {
         .replace("Du kannst ihn", "Sie können ihn")
         .replace("siehst nur du ihn", "sehen nur Sie ihn"),
   },
+  unsubscribe: {
+    ...de.unsubscribe,
+    description: (count, shown, shared) =>
+      de.unsubscribe
+        .description(count, shown, shared)
+        .replace("Du kannst ihn", "Sie können ihn")
+        .replace("siehst nur du ihn", "sehen nur Sie ihn"),
+  },
   leave: {
     ...de.leave,
     household: (name, change) =>
@@ -107,6 +115,8 @@ export const deFormal: Texts = {
       `Die Person, der dieser Kalender gehörte, ist nicht mehr da. Er gehört dann Ihnen. Sie können ${
         canChange ? "ihn" : "seine Termine ändern und ihn"
       } teilen, umbenennen und löschen. Sonst ändert sich für niemanden der Zugriff.`,
+    subscription:
+      "Die Person, der dieser Kalender gehörte, ist nicht mehr da. Er gehört dann Ihnen. Sie können ihn teilen, umbenennen und das Abo beenden. Seine Termine bleiben schreibgeschützt. Er wird erst wieder aktualisiert, wenn Sie eine neue Adresse eingeben. Sonst ändert sich für niemanden der Zugriff.",
     full: "Sie haben 20 Kalender. Mehr kann eine Person nicht haben. Ein gelöschter zählt mit, bis er endgültig weg ist.",
   },
   deleted: {

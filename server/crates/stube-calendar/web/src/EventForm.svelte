@@ -15,6 +15,7 @@
   import {
     alsoFor,
     audience,
+    canChange,
     daysOf,
     FORM,
     lost as lostOne,
@@ -121,7 +122,7 @@
   /** Whether what was typed may be thrown away. Waits for the person. */
   let leaving = $state.raw<(discard: boolean) => void>();
   /** The calendars that an event can go to. */
-  const targets = $derived(places.filter(({ can_change }) => can_change));
+  const targets = $derived(places.filter(canChange));
   /** Where the event is, or where a new one goes. */
   let chosen = $state(untrack(() => first?.calendar ?? targets[0]?.id ?? ""));
   const place = $derived(places.find(({ id }) => id === chosen));

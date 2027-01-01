@@ -33,10 +33,8 @@ function gains(
     : change
       ? "will see and can change"
       : "will see";
-  const subject = household ? "Everyone in your household except guests" : who;
-  const now = guest
-    ? `${who} is a guest and can’t see “${name}” now. As a member, `
-    : "";
+  const subject = shareSubject({ who, household, guest, role, raised });
+  const now = shareGuest({ who, household, guest, role, raised }, name);
   if (events === 0)
     return `${now || `“${name}” has no events yet. `}${subject} ${can} what is added.${household ? " That includes people who join later." : ""}`;
   const all =
@@ -76,6 +74,36 @@ const duration = (seconds: number) => {
     ? amount(Math.ceil(all / 60), "minute", "minutes")
     : amount(all, "second", "seconds");
 };
+
+const shareSubject = ({ who, household }: AccessGained) =>
+  household ? "Everyone in your household except guests" : who;
+const shareGuest = ({ who, guest }: AccessGained, name: string) =>
+  guest ? `${who} is a guest and can’t see “${name}” now. As a member, ` : "";
+
+/** The question before a share of a subscription. */
+function gainsSubscription(
+  gained: AccessGained,
+  name: string,
+  events: number | undefined,
+  shown: string,
+): string {
+  const { household } = gained;
+  const subject = shareSubject(gained);
+  const now = shareGuest(gained, name);
+  if (events === 0)
+    return `${now || `“${name}” has no events yet. `}${subject} will see what is added${household ? ". That includes people who join later" : ""}.`;
+  const all =
+    events === undefined
+      ? "all events"
+      : events === 1
+        ? "the 1 event"
+        : `all ${shown} events`;
+  const later =
+    events === 1
+      ? ", also what is added later"
+      : ", also those that are added later";
+  return `${now}${subject} will see ${all} in “${name}”${later}${household ? ", and people who join later too" : ""}.`;
+}
 
 /** Calendar in English. */
 export const en = {
@@ -196,6 +224,7 @@ export const en = {
     deleteCalendar: "Delete calendar",
     refreshNow: "Refresh now",
     newAddress: "New address",
+    unsubscribe: "Unsubscribe",
   },
   /** The list of calendars. */
   list: {
@@ -321,6 +350,28 @@ export const en = {
         ...(shared ? ["Then only you see it."] : []),
       ].join(" "),
   },
+  unsubscribe: {
+    title: (name: string) => `Stop following “${name}”?`,
+    description: (
+      count: number | undefined,
+      shown: string | undefined,
+      shared: boolean,
+    ) => {
+      const go =
+        count === 1
+          ? "Its 1 event goes from Stube."
+          : count
+            ? `Its ${shown ?? "events"} go from Stube.`
+            : "Its events go from Stube.";
+      return [
+        go,
+        "The calendar itself stays as it is.",
+        ...(shared ? ["The others no longer see it."] : []),
+        "You can restore it for 30 days under More actions, Deleted calendars.",
+        ...(shared ? ["Then only you see it."] : []),
+      ].join(" ");
+    },
+  },
   leave: {
     title: (name: string) => `Leave “${name}”?`,
     household: (name: string, change: boolean) =>
@@ -336,6 +387,8 @@ export const en = {
       `Its owner has left. You become its owner, so you can ${
         canChange ? "" : "change its events, and "
       }share, rename and delete it. Nobody else gets or loses access.`,
+    subscription:
+      "Its owner has left. You become its owner, so you can share, rename and unsubscribe it. Its events stay read-only. It refreshes again only after you enter a new address. Nobody else gets or loses access.",
     conflict: "This calendar has an owner now.",
     full: "You have 20 calendars, which is the most that one person can have. A deleted one counts until it is gone for good.",
   },
@@ -486,6 +539,11 @@ export const en = {
       waiting: (name: string) => `Stube is still reading “${name}”.`,
       checked: (name: string) => `Nothing new from “${name}” so far.`,
     },
+    sharing: {
+      description:
+        "People you share it with can only see its events. Only you can share, rename or unsubscribe.",
+      gains: gainsSubscription,
+    },
   },
   /** An event, as the form and its details name it. */
   event: {
@@ -499,6 +557,8 @@ export const en = {
       "Stube cannot show the details of this event. Change it in the app that made it. You can delete it here.",
     readOnly: (calendar: string) =>
       `You can see events in ${calendar}, but not change them.`,
+    subscribed:
+      "This event comes from a subscribed calendar, so it cannot be changed here.",
     ask: (owner: string) => `Ask ${owner} if you need to.`,
     askOwner: "Ask the person who shares it.",
   },

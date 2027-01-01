@@ -2,7 +2,14 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button } from "@stube/ui";
   import { onMount } from "svelte";
-  import { audience, FORM, ofOther, type Calendar, type Opened } from "./api.ts";
+  import {
+    audience,
+    FORM,
+    ofOther,
+    subscribed,
+    type Calendar,
+    type Opened,
+  } from "./api.ts";
   import { draftOf, emptyDraft, inWords } from "./form.ts";
   import { dateFormat } from "./month.ts";
   import { texts } from "./texts/index.ts";
@@ -70,6 +77,9 @@
     </p>
   {/if}
   <div class="end">
+    {#if subscribed(place)}
+      <p class="note">{t.event.subscribed}</p>
+    {:else}
     <p class="note">
       {t.event.readOnly(place.name)}
       {#if place.whose}
@@ -78,6 +88,7 @@
         {t.event.askOwner}
       {/if}
     </p>
+    {/if}
     <p class="note">{audience(place, "event")}</p>
     <div><Button onclick={done}>{t.close}</Button></div>
   </div>
