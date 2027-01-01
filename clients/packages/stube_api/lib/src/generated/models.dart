@@ -9258,6 +9258,78 @@ class PhotosLookupResult {
   };
 }
 
+/// Photos that were taken near each other.
+class PhotosMapCluster {
+  const PhotosMapCluster({
+    required this.area,
+    required this.count,
+    required this.cover,
+    required this.latitude,
+    required this.longitude,
+    this.place,
+  });
+
+  factory PhotosMapCluster.fromJson(Map<String, dynamic> json) =>
+      PhotosMapCluster(
+        area: json['area'] as String,
+        count: json['count'] as int,
+        cover: PhotosMapCover.fromJson(json['cover'] as Map<String, dynamic>),
+        latitude: json['latitude'] as double,
+        longitude: json['longitude'] as double,
+        place: json['place'] == null
+            ? null
+            : PhotosAssetPlace.fromJson(json['place'] as Map<String, dynamic>),
+      );
+
+  final String area;
+  final int count;
+  final PhotosMapCover cover;
+  final double latitude;
+  final double longitude;
+  final PhotosAssetPlace? place;
+  Map<String, dynamic> toJson() => {
+    'area': area,
+    'count': count,
+    'cover': cover.toJson(),
+    'latitude': latitude,
+    'longitude': longitude,
+    if (place != null) 'place': place!.toJson(),
+  };
+}
+
+/// The photos in a box of the map, grouped by where they were taken.
+class PhotosMapClusters {
+  const PhotosMapClusters({required this.clusters});
+
+  factory PhotosMapClusters.fromJson(Map<String, dynamic> json) =>
+      PhotosMapClusters(
+        clusters: (json['clusters'] as List<dynamic>)
+            .map(
+              (item) => PhotosMapCluster.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<PhotosMapCluster> clusters;
+  Map<String, dynamic> toJson() => {
+    'clusters': clusters.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// The newest photo of a cluster.
+class PhotosMapCover {
+  const PhotosMapCover({required this.id, required this.thumbV});
+
+  factory PhotosMapCover.fromJson(Map<String, dynamic> json) => PhotosMapCover(
+    id: json['id'] as String,
+    thumbV: json['thumb_v'] as String,
+  );
+
+  final String id;
+  final String thumbV;
+  Map<String, dynamic> toJson() => {'id': id, 'thumb_v': thumbV};
+}
+
 /// Who is the same person.
 class PhotosMergePersons {
   const PhotosMergePersons({required this.sources});

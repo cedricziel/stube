@@ -258,6 +258,16 @@ class PhotosApi {
         PhotosLeftBehindAlbum.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listMapClusters
+  Future<PhotosMapClusters> listMapClusters({
+    required String bbox,
+    required int zoom,
+  }) => _client.get<PhotosMapClusters>(
+    '/api/photos/v1/map/clusters',
+    query: {'bbox': bbox.toString(), 'zoom': zoom.toString()},
+    decode: (json) => PhotosMapClusters.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listPersonFaces
   Future<PhotosPersonFacePage> listPersonFaces({
     required String id,

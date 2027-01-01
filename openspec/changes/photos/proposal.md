@@ -14,7 +14,7 @@ A new feature **module** `photos` (crate `server/crates/stube-photos`, `kind = "
 - **Timeline.** Month buckets with counts and per-bucket ETags for the scrubber and for client sync, bucket contents with aspect ratios and ThumbHashes for fast scrolling, and a keyset-paginated asset listing with filters; views `timeline`, `favourites`, `archive` and `hidden` (assets whose file is in Files' trash disappear until restored).
 - **Per-account state.** Favourite, archive and hide per account; the hidden view needs recent authentication.
 - **Albums.** Manual albums with owner, editors and viewers, shared with members, groups, the whole household or share links (through authorization's share endpoints), with per-album link options (download originals, show location). Single photos are shared by link too (`viewer` with `core/link` on the asset, location stripped).
-- **Map.** Server-side clusters over a bounding box and zoom, offline reverse geocoding from a GeoNames extract fetched by distribution's geo-data one-shot (decision: offline, in scope), and a basemap that works offline with an optional admin-configured tile source.
+- **Map.** Server-side clusters over a bounding box and zoom, offline place names, and a world map that ships inside the server, on the web and in the apps. No download, setting or tile server (design SA-14).
 - **People surfaces.** The people UI on photo-intelligence's `/persons` API, the route `/photos/person/{id}`, the `person=` filter, MWG face regions in sidecars and export, and the household settings `face_recognition` and `semantic_search`. Persons and faces (data, type, API, tools, events, opt-out purge) are photo-intelligence's (reconciliation F2).
 - **Intelligence hook.** A Rust extension point inside the photos crate (`PhotoIntelligence`) that photo-intelligence implements: `preview_ready()` in Photos' transaction, search-document extras, named regions, the person filter and the `intelligence` section of `GET /status`. It is the only coupling between the two changes. Photos defines no ML.
 - **Search.** A `SearchSource` for `photos/asset` and `photos/album` (place names, camera, description, facets, no person data; embeddings when photo-intelligence supplies them) and a Photos search endpoint that is a thin facade over core search returning timeline-ready items.
@@ -26,7 +26,7 @@ A new feature **module** `photos` (crate `server/crates/stube-photos`, `kind = "
 
 - Assets: `GET /assets`, `GET /assets/{id}`, `PATCH /assets/{id}`, `POST /assets/state`, `POST /assets/lookup` (BLAKE3), `GET /assets/by-file/{file_id}`, `POST /assets/{id}/reprocess`, `GET /assets/{id}/thumbnail/{variant}`, `GET /assets/{id}/original`, `GET /assets/{id}/motion`
 - Timeline: `GET /timeline/buckets`, `GET /timeline/buckets/{key}`
-- Map: `GET /map/clusters`, `GET /map/config`, `GET /map/basemap`
+- Map: `GET /map/clusters`, `GET /map/basemap`, and `bbox` on `GET /timeline/buckets` and `/{key}`
 - Albums: `GET /albums`, `POST /albums`, `GET /albums/{id}`, `PATCH /albums/{id}`, `DELETE /albums/{id}`, `GET /albums/{id}/assets`, `POST /albums/{id}/assets`, `POST /albums/{id}/assets/remove`
 - Search and status: `GET /search`, `GET /status`
 
@@ -58,7 +58,7 @@ Tools `photos_list_assets`, `photos_get_asset`, `photos_update_asset`, `photos_s
 - `photo-library`: ingestion from Files events with backfill and external mounts, asset lifecycle, metadata extraction and precedence, XMP sidecars, asset reads and edits, per-account state, originals, content-hash lookup, events, object resolution, export.
 - `photo-derivatives`: thumbnails, previews, poster frames, ThumbHash, formats and negotiation, sandboxed decoding, caching, failure states.
 - `photo-timeline`: month buckets, bucket contents, ETag sync, keyset listing and filters, view semantics.
-- `photo-map`: GPS clusters, offline reverse geocoding, map configuration and basemap.
+- `photo-map`: GPS clusters, offline reverse geocoding and basemap.
 - `photo-albums`: album CRUD, membership, sharing roles and share-link behaviour (albums and single assets), activity and events.
 - `photo-people`: the person filter, MWG face export, face settings and the intelligence hook's person surfaces (data and API owned by photo-intelligence).
 - `photo-search`: search source documents, the Photos search facade, and the semantic half of the intelligence hook.
