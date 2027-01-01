@@ -47,7 +47,7 @@ A `[modules.<id>]` section stops the server today if no module has that ID. The 
 | `approved` | `retired`, when another version is approved or the module is stopped |
 | `retired` | `approved`, to go back |
 
-Every version that was never approved can be discarded, in any state. At most five of them exist at once; a sixth request is refused. At most one version of a module is `approved`. The two that were approved last stay, also when the module is stopped; older ones are deleted with their files, and the audit log keeps the history. So every row that can be approved has its files, and each module that was ever approved keeps one row that names its repository.
+Every version that was never approved can be discarded, in any state. At most five of them exist at once; a sixth request is refused. At most one version of a module is `approved`. The two that were approved last stay, also when the module is stopped or the clock went back; older ones are deleted with their files, and the audit log keeps the history. So every row that can be approved has its files, and each module that was ever approved keeps one row that names its repository.
 
 A job that starts and finds `checking` marks the version `failed`: the server ended while it checked that version, and trying again could end it again. A row whose job is dead counts as `failed` too.
 

@@ -315,9 +315,31 @@ pub async fn other_publisher(
     .await
 }
 
+/// Lets nobody else approve or stop a version of `module` until `tx` ends.
+async fn lock(tx: &mut InstanceTx, module: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('core.module_packages:' || $1, 0))")
+        .bind(module)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+async fn note(
+    tx: &mut InstanceTx,
+    action: &'static str,
+    id: Uuid,
+    details: &Value,
+    account: AccountId,
+) -> Result<(), sqlx::Error> {
+    let entry = InstanceAuditEntry::new(action, id.to_string(), details)
+        .map_err(|_| sqlx::Error::Encode("the audit entry is no JSON object".into()))?;
+    instance_audit::record(tx.conn(), CORE_ID, account, &entry).await
+}
+
 /// Approves `id` for `account` if its [`digest`] is still `sha256`, in place of the version
 /// that is approved now, and notes it in the audit log. Approvals of one module wait for each
-/// other until `tx` ends; roll it back unless the answer is [`Approval::Done`].
+/// other until `tx` ends; roll it back unless the answer is [`Approval::Done`]. Only the
+/// version approved before it stays too, to go back.
 ///
 /// The first approval of a module turns it off in every household: nobody knows who published
 /// the code that it was turned on for.
@@ -341,10 +363,7 @@ pub async fn approve(
         Some(None) => return Ok(Approval::Changed),
         Some(Some(module)) => module,
     };
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('core.module_packages:' || $1, 0))")
-        .bind(&module)
-        .execute(tx.conn())
-        .await?;
+    lock(tx, &module).await?;
     let shown: Option<(i64, String, String)> = sqlx::query_as(
         "SELECT repository_id, repository, version FROM core.module_packages \
          WHERE id = $1 AND state IN ('ready', 'retired') AND encode(sha256, 'hex') = $2 \
@@ -379,12 +398,27 @@ pub async fn approve(
     .bind(&module)
     .execute(tx.conn())
     .await?;
+    // Later than every approval before, also after the clock went back: the order decides
+    // which versions stay.
     sqlx::query(
         "UPDATE core.module_packages \
-         SET state = 'approved', approved_by = $2, approved_at = now() WHERE id = $1",
+         SET state = 'approved', approved_by = $2, approved_at = greatest(now(), \
+             (SELECT max(approved_at) + interval '1 microsecond' \
+              FROM core.module_packages WHERE module_id = $3)) \
+         WHERE id = $1",
     )
     .bind(id)
     .bind(account)
+    .bind(&module)
+    .execute(tx.conn())
+    .await?;
+    sqlx::query(
+        "DELETE FROM core.module_packages WHERE id IN ( \
+           SELECT id FROM core.module_packages \
+           WHERE module_id = $1 AND approved_at IS NOT NULL \
+           ORDER BY approved_at DESC OFFSET 2)",
+    )
+    .bind(&module)
     .execute(tx.conn())
     .await?;
     let details = json!({
@@ -394,10 +428,55 @@ pub async fn approve(
         "sha256": sha256,
         "households_turned_off": turned_off,
     });
-    let entry = InstanceAuditEntry::new("module.approved", id.to_string(), &details)
-        .map_err(|_| sqlx::Error::Encode("the audit entry is no JSON object".into()))?;
-    instance_audit::record(tx.conn(), CORE_ID, account, &entry).await?;
+    note(tx, "module.approved", id, &details, account).await?;
     Ok(Approval::Done)
+}
+
+/// What became of a request to stop a version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// It does not run from the next start on. Its files and the module's records stay.
+    Done,
+    /// There is no such version.
+    Unknown,
+    /// It is not the approved one.
+    NotApproved,
+}
+
+/// Takes the approval of `id` back for `account` and notes it in the audit log.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn stop(
+    tx: &mut InstanceTx,
+    id: Uuid,
+    account: AccountId,
+) -> Result<Stopped, sqlx::Error> {
+    let found: Option<(Option<String>, String, String)> = sqlx::query_as(
+        "SELECT module_id, repository, version FROM core.module_packages WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await?;
+    let (module, repository, version) = match found {
+        None => return Ok(Stopped::Unknown),
+        Some((None, ..)) => return Ok(Stopped::NotApproved),
+        Some((Some(module), repository, version)) => (module, repository, version),
+    };
+    lock(tx, &module).await?;
+    let stopped = sqlx::query(
+        "UPDATE core.module_packages SET state = 'retired' WHERE id = $1 AND state = 'approved'",
+    )
+    .bind(id)
+    .execute(tx.conn())
+    .await?;
+    if stopped.rows_affected() == 0 {
+        return Ok(Stopped::NotApproved);
+    }
+    let details = json!({ "module": module, "repository": repository, "version": version });
+    note(tx, "module.stopped", id, &details, account).await?;
+    Ok(Stopped::Done)
 }
 
 /// Turns `module` off in every household that has it on, and returns how many. Instance scope

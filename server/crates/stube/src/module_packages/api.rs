@@ -12,7 +12,7 @@ use axum::http::{Method, StatusCode};
 use axum::routing::{delete, get, post};
 use serde::{Deserialize, Serialize};
 use stube_db::InstanceTx;
-use stube_db::module_packages::{self, Approval, Discarded, Entry, State};
+use stube_db::module_packages::{self, Approval, Discarded, Entry, State, Stopped};
 use stube_gateway::IdempotencyCompletion;
 use stube_jobs::{KindRegistry, enqueue_instance};
 use stube_sdk::jobs::EnqueueRequest;
@@ -313,6 +313,29 @@ async fn approve(
     answer(services, tx, id, StatusCode::OK, completion).await
 }
 
+/// Works with installing off too: it only takes something away.
+async fn stop(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, Problem> {
+    require_instance_admin(&principal)?;
+    let account = principal
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let mut tx = handle.get()?.db.instance_tx().await.map_err(internal)?;
+    match module_packages::stop(&mut tx, id, account)
+        .await
+        .map_err(internal)?
+    {
+        Stopped::Done => {}
+        Stopped::Unknown => return Err(Problem::core(CoreProblem::NotFound)),
+        Stopped::NotApproved => return Err(conflict("This version is not approved.")),
+    }
+    tx.commit().await.map_err(internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 fn switched_off() -> Problem {
     conflict("The operator switched off installing modules.")
 }
@@ -339,7 +362,7 @@ async fn discard(
 }
 
 /// The routes, which enqueue by `kinds`.
-pub(super) fn routes(handle: &ApiHandle, kinds: KindRegistry) -> [RouteSpec; 4] {
+pub(super) fn routes(handle: &ApiHandle, kinds: KindRegistry) -> [RouteSpec; 5] {
     let mut components = Components::new();
     for (name, schema) in [
         ("ModulePackageRequest", ModulePackageRequest::schema()),
@@ -415,6 +438,19 @@ pub(super) fn routes(handle: &ApiHandle, kinds: KindRegistry) -> [RouteSpec; 4] 
                         "Not the version that was shown, or its ID belongs to another module",
                     ),
                 ),
+        ),
+        route(
+            Method::DELETE,
+            "/module-packages/{id}/approval",
+            delete(stop).layer(Extension(handle.clone())),
+            operation("coreAdminStopModulePackage")
+                .parameter(id_parameter("The version's UUID"))
+                .response(
+                    "204",
+                    Response::new("The version does not run after a restart; records stay"),
+                )
+                .response("404", problem_response("No such version"))
+                .response("409", problem_response("The version is not approved")),
         ),
         route(
             Method::DELETE,

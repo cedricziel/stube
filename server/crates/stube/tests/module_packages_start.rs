@@ -156,6 +156,79 @@ async fn approved_version_runs_after_a_restart_without_github() {
     f.stop().await;
 }
 
+fn change(f: &Fixture, method: &str, id: Uuid, body: Option<Value>) -> parity::Reply {
+    let admin = f.instance_admin_token(Duration::ZERO);
+    let path = format!("/api/v1/admin/module-packages/{id}/approval");
+    f.rest(&admin, method, &path, body)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn previous_version_runs_again() {
+    let mut f = started().await;
+    let (first, sha256) = waiting(&f, "1.0.0").await;
+    let shown = || Some(json!({"sha256": sha256}));
+    restart(&mut f, &[]).await;
+    assert_eq!(change(&f, "POST", first, shown()).status, 200);
+    restart(&mut f, &[]).await;
+    turn_on(&f);
+    let made = call(&f, "new_list", json!({"title": "Pantry"}));
+    assert_eq!(made.status, 200, "{}", made.text);
+    let second = approved(&f, "1.1.0").await;
+    restart(&mut f, &[]).await;
+    assert_eq!(seen(&f, second), (true, Value::Null));
+
+    let back = change(&f, "POST", first, shown());
+    assert_eq!(back.status, 200, "{}", back.text);
+    restart(&mut f, &[]).await;
+    assert_eq!(seen(&f, first), (true, Value::Null));
+    assert_eq!(seen(&f, second), (false, Value::Null));
+    assert_eq!(entry(&f).unwrap()["version"], "1.0.0");
+    let items = call(&f, "list_items", json!({"id": made.body["id"]}));
+    assert_eq!(items.status, 200, "{}", items.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopped_module_keeps_its_records() {
+    let mut f = started().await;
+    let (id, sha256) = waiting(&f, "1.0.0").await;
+    restart(&mut f, &[]).await;
+    let shown = || Some(json!({"sha256": sha256}));
+    assert_eq!(change(&f, "POST", id, shown()).status, 200);
+    restart(&mut f, &[]).await;
+    turn_on(&f);
+    let made = call(&f, "new_list", json!({"title": "Pantry"}));
+    assert_eq!(made.status, 200, "{}", made.text);
+
+    // The operator can still stop it after switching installing off.
+    let off = ("STUBE_WASM_MODULES__INSTALL", "false".to_owned());
+    restart(&mut f, &[off]).await;
+    let old = f.instance_admin_token(Duration::from_mins(11));
+    let path = format!("/api/v1/admin/module-packages/{id}/approval");
+    assert_eq!(f.rest(&old, "DELETE", &path, None).status, 401);
+    let owner = f.token("user", "core:read core:write core:admin", "/api", f.home);
+    assert_eq!(f.rest(&owner, "DELETE", &path, None).status, 403);
+    let stopped = change(&f, "DELETE", id, None);
+    assert_eq!(stopped.status, 204, "{}", stopped.text);
+    assert_eq!(change(&f, "DELETE", id, None).status, 409);
+    assert_eq!(change(&f, "DELETE", Uuid::now_v7(), None).status, 404);
+    let admin = f.instance_admin_token(Duration::ZERO);
+    let log = f.rest(&admin, "GET", "/api/v1/admin/audit", None);
+    let entries = log.body["items"].as_array().unwrap();
+    let noted = entries.iter().filter(|e| e["action"] == "module.stopped");
+    assert_eq!(noted.count(), 1, "{}", log.text);
+    restart(&mut f, &[]).await;
+    assert_eq!(seen(&f, id), (false, Value::Null));
+    assert_eq!(entry(&f), None);
+
+    assert_eq!(change(&f, "POST", id, shown()).status, 200);
+    restart(&mut f, &[]).await;
+    assert_eq!(entry(&f).unwrap()["enabled"], true);
+    let items = call(&f, "list_items", json!({"id": made.body["id"]}));
+    assert_eq!(items.status, 200, "{}", items.text);
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn damaged_package_is_left_out() {
     let mut f = started().await;
@@ -275,17 +348,29 @@ async fn late_database_restarts_the_server() {
     let late = ("STUBE_DATABASE__URL", closed);
     let installing = find(&f.sources(std::slice::from_ref(&late)), built_in).await;
     let installing = installing.unwrap();
-    let ends = async |found: &Found, after: u64| {
+    // Stops the server once it is ready.
+    let ends = async |found: &Found| {
         let addr = format!("127.0.0.1:{}", net::closed_port());
-        let sources = f.sources(&[("STUBE_SERVER__LISTEN", addr)]);
+        let sources = f.sources(&[("STUBE_SERVER__LISTEN", addr.clone())]);
         let loaded = server::load_with(&sources, found, built_in()).unwrap();
-        let stop = tokio::time::sleep(Duration::from_secs(after));
-        server::serve(loaded, axum::Router::new(), stop).await
+        let stop = async move {
+            loop {
+                let addr = addr.clone();
+                let asked = tokio::task::spawn_blocking(move || net::get(&addr, "/readyz"));
+                if asked.await.unwrap().is_some_and(|r| r.contains(" 200 ")) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let serving = server::serve(loaded, axum::Router::new(), stop);
+        let ended = tokio::time::timeout(Duration::from_secs(60), serving).await;
+        ended.expect("the server ends or is ready")
     };
     // Nothing is installed, so nothing is missing.
-    ends(&installing, 5).await.unwrap();
+    ends(&installing).await.unwrap();
     approved(&f, "1.0.0").await;
-    let error = ends(&installing, 60).await.unwrap_err().to_string();
+    let error = ends(&installing).await.unwrap_err().to_string();
     assert!(error.contains("the next start loads them"), "{error}");
 
     let sources = f.sources(&[]);
@@ -301,7 +386,7 @@ async fn late_database_restarts_the_server() {
     // With installing off, no start would load it.
     let off = ("STUBE_WASM_MODULES__INSTALL", "false".to_owned());
     let off = find(&f.sources(&[late.clone(), off]), built_in).await;
-    ends(&off.unwrap(), 5).await.unwrap();
+    ends(&off.unwrap()).await.unwrap();
 
     // A section of the installed module is not taken for a typing mistake.
     let section = ("STUBE_MODULES__SHELF__ENABLED", "true".to_owned());
