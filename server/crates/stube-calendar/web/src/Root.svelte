@@ -1034,6 +1034,7 @@
           {hidden}
           hide={(place: Calendar, away: boolean) => void hide(place, away)}
           {steps}
+          {locale}
           add={member ? () => (naming = {}) : undefined}
         />
       </aside>
@@ -1178,6 +1179,7 @@
             {hidden}
             hide={(place: Calendar, away: boolean) => void hide(place, away)}
             steps={panelSteps}
+            {locale}
             add={member
               ? () => void closePanel().then(() => (naming = {}))
               : undefined}

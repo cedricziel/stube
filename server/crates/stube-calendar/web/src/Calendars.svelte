@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Button, Checkbox, MenuButton } from "@stube/ui";
+  import { Button, Checkbox, Icon, MenuButton } from "@stube/ui";
   import { ofOther, ownerless, type Calendar } from "./api.ts";
   import { calendarActions, type CalendarSteps } from "./item-actions.ts";
+  import { problemText, refreshedText, stateText } from "./subscription.ts";
   import { texts } from "./texts/index.ts";
 
   let {
@@ -10,6 +11,7 @@
     hide,
     steps,
     add,
+    locale,
   }: {
     places: Calendar[];
     /** The IDs of those that this person does not want to see. */
@@ -18,6 +20,7 @@
     steps: CalendarSteps;
     /** Asks for a new calendar. None for a guest, who adds none. */
     add: (() => void) | undefined;
+    locale: string;
   } = $props();
 
   const t = texts();
@@ -56,26 +59,73 @@
       <p id="{id}-{who}">{title}</p>
       {#each places as place (place.id)}
         {@const note = about(place)}
+        {@const sub = place.subscription}
+        {@const refreshed = sub ? refreshedText(sub, locale) : undefined}
         <div class="calendar" data-calendar={place.id}>
-          <span class="name">
-            <Checkbox
-              label={place.name}
-              {...note ? { description: note } : {}}
-              swatch={place.colour}
-              bind:checked={
-                () => !hidden.includes(place.id),
-                (show) => {
-                  hide(place, !show);
+          <div class="head">
+            <span class="name">
+              <Checkbox
+                label={place.name}
+                {...note ? { description: note } : {}}
+                swatch={place.colour}
+                bind:checked={
+                  () => !hidden.includes(place.id),
+                  (show) => {
+                    hide(place, !show);
+                  }
                 }
-              }
+              />
+            </span>
+            <MenuButton
+              label={t.list.more(place.name)}
+              icon="more"
+              variant="quiet"
+              items={calendarActions(place, steps)}
             />
-          </span>
-          <MenuButton
-            label={t.list.more(place.name)}
-            icon="more"
-            variant="quiet"
-            items={calendarActions(place, steps)}
-          />
+          </div>
+          {#if sub}
+            <div class="subscription">
+              <p>{t.subscription.label}</p>
+              {#if sub.state !== "current"}
+                {@const warning =
+                  sub.state === "failing" || sub.state === "stopped"}
+                <p class="state" class:warning class:info={!warning}>
+                  <Icon name={warning ? "warning" : "info"} size="sm" />
+                  <span>{stateText(sub.state)}</span>
+                </p>
+              {/if}
+              {#if place.mine}
+                {#if sub.state === "failing" || sub.problem}
+                  <p>{problemText(sub.problem)}</p>
+                {/if}
+                {#if sub.state === "stopped"}
+                  <p>{t.subscription.stoppedOwner}</p>
+                {/if}
+                {#if refreshed}<p>{refreshed}</p>{/if}
+                {#if sub.server}
+                  <p>{t.subscription.server(sub.server, sub.answered_by)}</p>
+                {/if}
+                {#if sub.private && sub.private > 0}
+                  <p>
+                    {t.subscription.privateEvents(
+                      sub.private,
+                      sub.private.toLocaleString(locale),
+                    )}
+                  </p>
+                {/if}
+                {#if sub.skipped && sub.skipped > 0}
+                  <p>
+                    {t.subscription.skippedEvents(
+                      sub.skipped,
+                      sub.skipped.toLocaleString(locale),
+                    )}
+                  </p>
+                {/if}
+              {:else if refreshed}
+                <p>{refreshed}</p>
+              {/if}
+            </div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -102,6 +152,10 @@
     font: var(--type-meta);
   }
   .calendar {
+    display: grid;
+    gap: var(--space-1);
+  }
+  .head {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -110,5 +164,33 @@
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .subscription {
+    display: grid;
+    gap: var(--space-1);
+    padding-inline-start: calc(var(--icon-md) + var(--space-2));
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    overflow-wrap: anywhere;
+  }
+  .subscription p {
+    margin: 0;
+  }
+  .state {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-1);
+    width: fit-content;
+  }
+  .state.warning {
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-xs);
+    background: var(--warning-soft);
+    color: var(--warning);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+  }
+  .state.info {
+    color: var(--info);
   }
 </style>

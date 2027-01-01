@@ -389,6 +389,52 @@ export const de: Texts = {
     gains,
     loses,
   },
+  subscription: {
+    label: "Abonniert",
+    state: {
+      waiting: "Die erste Abfrage läuft",
+      failing: "Aktualisierung fehlgeschlagen",
+      stopped: "Wird nicht mehr aktualisiert",
+      unknown: "Status unbekannt",
+    },
+    stoppedOwner: "Gib im Menü des Kalenders eine neue Adresse ein.",
+    refreshed: (day, time) => `Zuletzt aktualisiert ${day} um ${time}`,
+    today: "heute",
+    yesterday: "gestern",
+    on: (date) => `am ${date}`,
+    server: (server, answeredBy) =>
+      answeredBy ? `${server}, beantwortet von ${answeredBy}` : server,
+    privateEvents: (count, shown) =>
+      `${shown} private ${count === 1 ? "Termin wird" : "Termine werden"} nicht angezeigt`,
+    skippedEvents: (count, shown) =>
+      `${shown} ${count === 1 ? "Termin konnte" : "Termine konnten"} nicht gelesen werden`,
+    problems: {
+      address:
+        "Stube liest diese Adresse nicht. Es liest nur öffentliche HTTPS-Adressen. Bitte im Menü des Kalenders eine neue Adresse eingeben.",
+      unreachable:
+        "Stube konnte den Server nicht erreichen. Es versucht es jede Stunde erneut. Bitte die Adresse beim Herausgeber prüfen oder im Menü des Kalenders eine neue Adresse eingeben.",
+      answer:
+        "Der Server hat mit einem Fehler geantwortet. Stube versucht es jede Stunde erneut. Bitte später noch einmal mit „Jetzt aktualisieren“ versuchen oder die Adresse beim Herausgeber prüfen.",
+      not_calendar:
+        "Die Adresse führt nicht zu einem Kalender. Die Antwort ist vielleicht eine Webseite. Bitte im Menü des Kalenders die Adresse der Kalenderdatei eingeben.",
+      too_large:
+        "Der Kalender ist zu groß für Stube. Bitte beim Herausgeber einen kleineren Kalender anfragen oder eine andere Adresse eingeben.",
+      damaged:
+        "Dieser Kalender kann nicht vollständig gelesen werden. Es wurde nichts geändert. Der Herausgeber sollte die Datei prüfen.",
+      no_uid:
+        "Im Kalender gibt es einen Termin ohne brauchbare ID. Es wurde nichts geändert. Der Herausgeber sollte jedem Termin eine UID geben.",
+      private:
+        "Stube kann nicht erkennen, welche Termine privat sind, und hat diesen Kalender deshalb nicht gelesen. Es wurde nichts geändert. Der Herausgeber sollte private Termine klar kennzeichnen.",
+      empty:
+        "Der Kalender ist leer, deshalb hat Stube die Termine behalten. Der Herausgeber hat ihn vielleicht versehentlich geleert. Bitte beim Herausgeber nachfragen oder das Abo im Menü des Kalenders beenden.",
+      delayed:
+        "Stube konnte diesen Kalender längere Zeit nicht lesen. Es versucht es jede Stunde erneut.",
+      sealed:
+        "Stube kann die gespeicherte Adresse nicht öffnen. Die Termine bleiben. Bitte im Menü des Kalenders eine neue Adresse eingeben.",
+      unknown:
+        "Stube konnte diesen Kalender nicht aktualisieren. Bitte später noch einmal mit „Jetzt aktualisieren“ versuchen oder im Menü des Kalenders eine neue Adresse eingeben.",
+    },
+  },
   event: {
     onlyDay: (day) => `Nur ${day}`,
     allDays: "Alle Tage dieses Termins. Das Datum ist das des ersten Tages.",
