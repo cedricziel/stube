@@ -74,7 +74,7 @@ Approve and stop change the row and write the audit entry in one transaction. On
 
 A household that turned the module on is not asked again for an update.
 
-An assistant needs a stricter rule. A member's approval of an assistant lists tools by name and can allow changes without a question, deletions included. An action that only changed things, and deletes in the new version, would then run unasked. So the host sets `always_confirm` on every deleting action of a module from outside, from a release or from the folder. No standing approval covers such a tool, whatever an update or a consent page says. Members lose the choice to let an assistant delete unasked in these modules. Tools with a new name need a new approval already.
+An assistant needs a stricter rule. A member's approval of an assistant lists tools by name and can allow changes without a question, deletions included. An action that only changed things, and deletes in the new version, would then run unasked. So the host sets `always_confirm` on every deleting action of a module from outside, from a release or from the folder. No standing approval covers such a tool, whatever an update or a consent page says. Members lose the choice to let an assistant delete unasked in these modules, and an app that cannot ask can no longer call these actions. Tools with a new name need a new approval already.
 
 *Alternative: remove changed tools from the approvals.* A consent given between the approval and the restart would put them back.
 

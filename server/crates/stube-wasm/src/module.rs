@@ -343,7 +343,8 @@ fn action(tool: Tool) -> Result<Action, PackageError> {
         spec = spec.title_in(tag, title);
     }
     // The host does not ask the component about single calls, so it asks the person every time.
-    if tool.always_confirm || tool.may_always_confirm.is_some() {
+    // An update can make an allowed action delete, so a deletion always asks.
+    if rights == Rights::Delete || tool.always_confirm || tool.may_always_confirm.is_some() {
         spec = spec.always_confirm();
     }
     let spec = spec.build().map_err(|error| refuse(error.to_string()))?;
