@@ -1482,7 +1482,7 @@
   bind:this={root}
   bind:offsetWidth={width}
   aria-label={t.calendar}
-  class:beside={beside && !form && !subscribing}
+  class={{ beside: beside && !form && !subscribing }}
 >
   {#if subscribing}
     {#if problem}
@@ -1558,7 +1558,7 @@
       </aside>
     {/if}
     <div class="main">
-      <header class:narrow>
+      <header class={{ narrow }}>
         <h2 aria-live="polite">{narrow ? shortName : name}</h2>
         {#if narrow && !problem}
           {@render list()}

@@ -24,8 +24,7 @@
   aria-valuenow={percent}
 >
   <div
-    class="bar"
-    class:indeterminate={percent === undefined}
+    class={["bar", { indeterminate: percent === undefined }]}
     style:width={percent === undefined ? undefined : `${String(percent)}%`}
   ></div>
 </div>

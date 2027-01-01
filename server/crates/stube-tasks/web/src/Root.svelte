@@ -1460,11 +1460,12 @@
             {t.state.stale}
           </p>{/if}
         {#each [false, true] as done (done)}
-          {const group =
-            $derived(rows?.filter(
+          {const group = $derived(
+            rows?.filter(
               (row) =>
                 (row.id === edited?.id ? editedDone : isDone(row)) === done,
-            ) ?? [])}
+            ) ?? [],
+          )}
           {#if group.length}
             {#if done}
               <div class="completed">
@@ -1483,7 +1484,9 @@
             {/if}
             <ul>
               {#each group as item (("title" in item ? "weekly" : "once") + item.id)}
-                {const title = $derived("title" in item ? item.title : item.label)}
+                {const title = $derived(
+                  "title" in item ? item.title : item.label,
+                )}
                 {const action = $derived(completeWord(item))}
                 <li
                   data-item={looks || edited?.id === item.id
@@ -1523,16 +1526,18 @@
                       oncancel={() => void closeEditor()}
                     />
                   {:else}
-                    <span class:done>
+                    <span class={{ done }}>
                       <b>{title}</b>
                       {#if "title" in item}
-                        {const when = $derived(dueWords(
-                          item.due_on,
-                          new Date(),
-                          ctx.session.timeZone,
-                          ctx.session.locale,
-                          t.due,
-                        ))}
+                        {const when = $derived(
+                          dueWords(
+                            item.due_on,
+                            new Date(),
+                            ctx.session.timeZone,
+                            ctx.session.locale,
+                            t.due,
+                          ),
+                        )}
                         <small>
                           {t.task.due_on(
                             mine ? undefined : name(item.assignee),

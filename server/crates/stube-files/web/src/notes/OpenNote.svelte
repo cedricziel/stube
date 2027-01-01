@@ -158,8 +158,7 @@
     <div
       bind:this={list}
       id="{id}-list"
-      class="list"
-      class:empty={!ids.length}
+      class={["list", { empty: !ids.length }]}
       role="listbox"
       aria-label={t.title}
     >
@@ -181,7 +180,7 @@
         </div>
       {/if}
     </div>
-    <div class="said" class:silent={!said}>
+    <div class={["said", { silent: !said }]}>
       <p role="status">{said}</p>
       {#if inText === "failed"}
         <Button

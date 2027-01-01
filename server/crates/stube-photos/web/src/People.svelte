@@ -143,9 +143,13 @@
   bind:this={section}
   aria-busy={!off && !people && !problem ? "true" : undefined}
 >
-  <header class:phone={tabs !== undefined}>
+  <header class={{ phone: tabs !== undefined }}>
     {@render tabs?.()}
-    <h1 data-people-heading class:unseen={tabs !== undefined} tabindex="-1">
+    <h1
+      data-people-heading
+      class={{ unseen: tabs !== undefined }}
+      tabindex="-1"
+    >
       {texts.title}
     </h1>
     {#if off === false}

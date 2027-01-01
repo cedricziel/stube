@@ -481,7 +481,7 @@
 {#snippet playable(item: Entry, list: Entry[])}
   {const held = $derived(now?.id === item.id)}
   {const sounds = $derived(held && !now?.paused)}
-  <div class="track" class:held data-item={item.id}>
+  <div class={["track", { held }]} data-item={item.id}>
     <IconButton
       label={sounds ? t.pauseOne(item.title) : t.playOne(item.title)}
       icon={sounds ? "pause" : "play"}

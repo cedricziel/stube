@@ -880,7 +880,7 @@
     {#if asset}
       {const src = $derived(previewUrl(api, asset))}
       {const placeholder = $derived(thumbHashDataUrl(asset.thumbhash))}
-      <div class="viewer" class:withInfo={infoOpen} bind:this={root}>
+      <div class={["viewer", { withInfo: infoOpen }]} bind:this={root}>
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="stage"
@@ -911,8 +911,7 @@
           {:else}
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
             <div
-              class="canvas"
-              class:actual={originalStatus === "ready"}
+              class={["canvas", { actual: originalStatus === "ready" }]}
               style:--zoom-w={asset.w}
               style:--zoom-h={asset.h}
               role={originalStatus === "ready" ? "region" : undefined}

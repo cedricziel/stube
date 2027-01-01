@@ -466,7 +466,7 @@
   ondrop={drop}
   use:measured
 >
-  <div class="head" class:narrow data-album-actions>
+  <div class={["head", { narrow }]} data-album-actions>
     {#if narrow}
       <span>
         <IconButton label={texts.back} icon="chevron-left" onclick={onback} />

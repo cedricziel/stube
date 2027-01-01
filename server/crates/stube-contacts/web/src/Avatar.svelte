@@ -16,7 +16,7 @@
   const letters = $derived(initials(name));
 </script>
 
-<span class="avatar" class:large aria-hidden="true">
+<span class={["avatar", { large }]} aria-hidden="true">
   {#if photo && photo !== failed}
     <img
       src={photo}

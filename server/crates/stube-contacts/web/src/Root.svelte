@@ -813,7 +813,7 @@
   {#if problem}
     <ProblemView {problem} onretry={() => void refresh()} />
   {:else}
-    <div class="panes" class:open={form ?? selected} class:beside>
+    <div class={["panes", { open: form ?? selected, beside }]}>
       <div class="people">
         <header>
           <h2>{t.contacts}</h2>

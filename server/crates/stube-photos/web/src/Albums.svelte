@@ -784,11 +784,10 @@
         {/snippet}
       </Lazy>
     {:else}
-      <div class="head" class:tabbed={tabs} class:long={translated()}>
+      <div class={["head", { tabbed: tabs, long: translated() }]}>
         {@render tabs?.()}
         <h1
-          class="heading"
-          class:unseen={tabs}
+          class={["heading", { unseen: tabs }]}
           tabindex="-1"
           data-albums-heading
           bind:this={heading}

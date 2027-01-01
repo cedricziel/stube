@@ -259,8 +259,7 @@
   {const src = $derived(previews?.url(item))}
   {#if src}
     <img
-      class="preview"
-      class:page={item.media_type === "application/pdf"}
+      class={["preview", { page: item.media_type === "application/pdf" }]}
       {src}
       alt=""
     />
@@ -283,10 +282,14 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   bind:this={host}
-  class="items {view}"
+  class={[
+    `items ${view}`,
+    {
+      headed: view === "list" && items.length > 0,
+      sharing: view === "list" && sharing !== undefined,
+    },
+  ]}
   bind:clientWidth={width}
-  class:headed={view === "list" && items.length > 0}
-  class:sharing={view === "list" && sharing !== undefined}
   onclick={ontap}
   onpointerdown={press}
   onpointerup={lift}
@@ -337,7 +340,7 @@
               </span>
               <span class="names">
                 <span class="name">{item.name}</span>
-                <span class="under" class:noted={said}>
+                <span class={["under", { noted: said }]}>
                   {said ??
                     [formats.day(item.modified_at), amount(item)]
                       .filter(Boolean)

@@ -67,7 +67,9 @@
       {#each places as place (place.id)}
         {const note = $derived(about(place))}
         {const sub = $derived(place.subscription)}
-        {const refreshed = $derived(sub ? refreshedText(sub, locale) : undefined)}
+        {const refreshed = $derived(
+          sub ? refreshedText(sub, locale) : undefined,
+        )}
         <div class="calendar" data-calendar={place.id}>
           <div class="head">
             <span class="name">
@@ -94,9 +96,10 @@
             <div class="subscription">
               <p>{t.subscription.label}</p>
               {#if sub.state !== "current"}
-                {const warning =
-                  $derived(sub.state === "failing" || sub.state === "stopped")}
-                <p class="state" class:warning class:info={!warning}>
+                {const warning = $derived(
+                  sub.state === "failing" || sub.state === "stopped",
+                )}
+                <p class={["state", { warning, info: !warning }]}>
                   <Icon name={warning ? "warning" : "info"} size="sm" />
                   <span>{stateText(sub.state)}</span>
                 </p>

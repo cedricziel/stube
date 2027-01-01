@@ -25,8 +25,7 @@
 </script>
 
 <ul
-  class="grid"
-  class:people={shape === "round"}
+  class={["grid", { people: shape === "round" }]}
   use:itemMenu={{
     items: "li > button",
     ask: (tile, at) => {
@@ -39,8 +38,7 @@
     <li>
       <button
         type="button"
-        class="tile"
-        class:round={shape === "round"}
+        class={["tile", { round: shape === "round" }]}
         {...{ [keyAttribute]: item.key }}
         onclick={() => {
           onopen(item.key);

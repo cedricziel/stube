@@ -41,12 +41,12 @@
     {#each events as event, index (index)}
       {const title = $derived(event.title || t.untitled)}
       {const place = $derived(places.find(({ id }) => id === event.calendar))}
-      <li class:chosen={keyOf(event) === chosen}>
+      <li class={{ chosen: keyOf(event) === chosen }}>
         <button
           type="button"
           data-event={keyOf(event)}
           aria-current={keyOf(event) === chosen ? "true" : undefined}
-          class:cancelled={event.cancelled}
+          class={{ cancelled: event.cancelled }}
           aria-label={event.cancelled ? `${title}, ${t.cancelled}` : undefined}
           onclick={() => {
             open(event);

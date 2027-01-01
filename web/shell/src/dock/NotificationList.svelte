@@ -149,7 +149,7 @@
     {#if inbox.items.length}
       <ul>
         {#each inbox.items as notice, index (notice.id)}
-          <li class:unread={!notice.read_at}>
+          <li class={{ unread: !notice.read_at }}>
             <button
               type="button"
               class="open"

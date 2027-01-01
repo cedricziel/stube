@@ -426,7 +426,7 @@
   {/if}
   <ul
     id="{id}-apps"
-    class:touch={fullscreen}
+    class={{ touch: fullscreen }}
     role="listbox"
     aria-label={t.launcher.list}
   >
@@ -469,15 +469,17 @@
           <!-- A list has no text of its own: the search sends the German name of a
                first list that nobody renamed, and nothing for any other. -->
           {const list = $derived(item.type === "tasks/list")}
-          {const title =
-            $derived(list && t.launcher.firstLists[item.title] === text
+          {const title = $derived(
+            list && t.launcher.firstLists[item.title] === text
               ? text
               : item.line?.untitled
                 ? t.launcher.untitled
-                : titleOf(item))}
+                : titleOf(item),
+          )}
           {const found = $derived(list ? "" : text)}
-          {const icon =
-            $derived(ICON_NAMES.find((name) => name === item.icon) ?? "search")}
+          {const icon = $derived(
+            ICON_NAMES.find((name) => name === item.icon) ?? "search",
+          )}
           {#if shape === "tile" || shape === "card"}
             <span class="picture">
               {#if detail.picture && !broken.includes(item.id)}
@@ -497,7 +499,7 @@
             <Icon name={icon} />
           {/if}
           <span class="hit">
-            <span class:visually-hidden={shape === "tile"}>
+            <span class={{ "visually-hidden": shape === "tile" }}>
               {title}
               {#if isNote(item)}<span class="snippet">
                   {t.launcher.note}

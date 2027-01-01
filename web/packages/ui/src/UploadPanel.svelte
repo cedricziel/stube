@@ -90,9 +90,7 @@
 
 {#if rows.length > 0}
   <section
-    class="uploads"
-    class:collapsible
-    class:sending
+    class={["uploads", { collapsible, sending }]}
     aria-label={t.uploads.title}
   >
     <header>

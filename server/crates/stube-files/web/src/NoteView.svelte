@@ -125,8 +125,9 @@
         picture?.({ path: part.path }),
         part.words,
         part.path,
-      )}{:else if part.is === "note" && part.link.embed}{const width =
-        $derived(/^\d{1,4}$/.exec(part.link.text ?? "")?.[0])}{@render image(
+      )}{:else if part.is === "note" && part.link.embed}{const width = $derived(
+        /^\d{1,4}$/.exec(part.link.text ?? "")?.[0],
+      )}{@render image(
         picture?.({ name: part.link.name }),
         width ? part.link.name : words(part.link),
         part.link.name,
@@ -135,8 +136,7 @@
           $derived(known !== undefined && !known(part.link))}<button
           type="button"
           role="link"
-          class="note"
-          class:missing
+          class={["note", { missing }]}
           title={missing ? t.missing : undefined}
           onclick={() => {
             onfollow(part.link);
@@ -167,7 +167,7 @@
         </button>{:else}#{part.tag}{/if}{:else if part.is === "ol"}
       <ol start={part.start}>{@render show(part.parts)}</ol>
     {:else if part.is === "li"}
-      <li class:task={part.done !== null}>
+      <li class={{ task: part.done !== null }}>
         {#if part.done !== null && part.at !== undefined && ticks}
           {const { at, done } = $derived(part)}
           <span class="tick">
@@ -183,8 +183,7 @@
           <div class="ticked">{@render show(part.parts)}</div>
         {:else if part.done !== null}
           <span
-            class="box"
-            class:done={part.done}
+            class={["box", { done: part.done }]}
             role="img"
             aria-label={part.done ? t.done : t.notDone}
           >

@@ -491,7 +491,7 @@
   bind:this={form}
   novalidate
   aria-labelledby="event-form-title"
-  class:pinned
+  class={{ pinned }}
   onfocusin={({ target }) => {
     // The browser brings only the line with the cursor into view.
     if (target instanceof HTMLTextAreaElement)

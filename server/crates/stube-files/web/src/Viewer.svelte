@@ -544,12 +544,12 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {const { node, preview, body, offer, note, letter, paper } = $derived(shown)}
+    {const { node, preview, body, offer, note, letter, paper } =
+      $derived(shown)}
     {const saying = $derived(writing && pane?.saying())}
     {const url = $derived(preview === "text" ? null : body)}
     <header
-      class="bar"
-      class:many={preview === "text" && (letter ?? isNote(node))}
+      class={["bar", { many: preview === "text" && (letter ?? isNote(node)) }]}
     >
       {@render backButton()}
       <Icon name={iconOf(node)} />

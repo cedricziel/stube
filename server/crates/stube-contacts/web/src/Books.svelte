@@ -25,7 +25,7 @@
   }
 </script>
 
-<div class="books" class:managed={actions} role="group" aria-label={t.label}>
+<div class={["books", { managed: actions }]} role="group" aria-label={t.label}>
   {#each places as book (book.id)}
     <div class="book" data-book={book.id}>
       <span class="name">

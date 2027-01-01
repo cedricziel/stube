@@ -249,7 +249,7 @@
   </div>
 {/snippet}
 
-<section class:card={!phone} aria-labelledby="app-passwords-heading">
+<section class={{ card: !phone }} aria-labelledby="app-passwords-heading">
   {#if phone}
     <h2 id="app-passwords-heading" class="type-title">
       {t.phone.title(named(phone.id))}

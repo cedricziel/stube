@@ -209,7 +209,7 @@
 <p
   role="status"
   tabindex="-1"
-  class:hidden={outcome?.hidden && rows !== null}
+  class={{ hidden: outcome?.hidden && rows !== null }}
   bind:this={announcement}
 >
   {outcome?.text}

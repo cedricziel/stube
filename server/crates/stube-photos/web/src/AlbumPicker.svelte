@@ -319,7 +319,7 @@
 </script>
 
 {#snippet row(album: AlbumSummary, caption: string)}
-  <label class="row" class:stacked={mayContribute(album)}>
+  <label class={["row", { stacked: mayContribute(album) }]}>
     <input
       type="radio"
       name={group}

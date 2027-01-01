@@ -2041,9 +2041,10 @@
   {/snippet}
 
   <div
-    class="layout"
-    class:details={details && focus !== null}
-    class:alone={alone && !compact}
+    class={[
+      "layout",
+      { details: details && focus !== null, alone: alone && !compact },
+    ]}
     inert={previewing !== null}
   >
     <Sidebar
@@ -2060,7 +2061,9 @@
         <div class="location">
           {#if canGoBack}
             <!-- The app's bar has its own Back, so here the way to the parent says where it goes. -->
-            {const up = $derived(!details && typeof ctx.objects.save === "function")}
+            {const up = $derived(
+              !details && typeof ctx.objects.save === "function",
+            )}
             <span class="back">
               <IconButton
                 label={up ? w.upFolder : w.back}
@@ -2224,10 +2227,11 @@
         </div>
       {/if}
       <div
-        class="content"
+        class={[
+          "content",
+          { dropping, lined: view.kind === "folder" && shared.line !== "" },
+        ]}
         hidden={searching !== null}
-        class:dropping
-        class:lined={view.kind === "folder" && shared.line !== ""}
         {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
       >
         {#if view.kind === "loading"}
@@ -2338,7 +2342,7 @@
           {/if}
         {/if}
       </div>
-      <div class="status" class:gathering={gathering !== null}>
+      <div class={["status", { gathering: gathering !== null }]}>
         {#if view.kind === "folder" && searching === null}
           <p data-summary>{summary}</p>
           {#if gathering}

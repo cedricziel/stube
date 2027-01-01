@@ -133,10 +133,7 @@
 <div
   bind:this={element}
   id={tileId(asset)}
-  class="tile"
-  class:active
-  class:selected={picked}
-  class:flush={corners !== undefined}
+  class={["tile", { active, selected: picked, flush: corners !== undefined }]}
   style:--corners={corners}
   role="option"
   aria-selected={picked}

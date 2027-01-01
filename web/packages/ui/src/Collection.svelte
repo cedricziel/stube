@@ -302,8 +302,7 @@
           {const isSelected = $derived(chosen.has(k))}
           <div
             id="{id}-{index}"
-            class="item"
-            class:active={index === active}
+            class={["item", { active: index === active }]}
             role="option"
             aria-selected={isSelected}
             aria-setsize={more === undefined ? items.length : -1}

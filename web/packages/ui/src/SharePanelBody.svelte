@@ -645,10 +645,11 @@
             {#each access.shares as share (share.id)}
               {const who = $derived(subjectOf(share, access.names))}
               {const more = $derived(householdGives(share))}
-              {const asked =
-                $derived(asking && asking.about !== "share" && asking.id === share.id
+              {const asked = $derived(
+                asking && asking.about !== "share" && asking.id === share.id
                   ? asking
-                  : null)}
+                  : null,
+              )}
               {#if asked?.about === "remove" && confirmRemove}
                 <li class="asking">
                   {@render question(
@@ -681,7 +682,7 @@
                 </li>
               {:else}
                 {const editable = $derived(canChange(share))}
-                <li class:changes={editable} data-share={share.id}>
+                <li class={{ changes: editable }} data-share={share.id}>
                   <span class="who">{who}</span>
                   {#if editable}
                     <Select

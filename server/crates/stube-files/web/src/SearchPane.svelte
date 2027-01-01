@@ -107,8 +107,7 @@
     {/if}
   {:else}
     <ul
-      class="results"
-      class:stale={search.phase === "loading"}
+      class={["results", { stale: search.phase === "loading" }]}
       bind:this={list}
       aria-label={t.results}
     >

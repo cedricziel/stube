@@ -83,9 +83,13 @@
           {const anchor = $derived(`--${id}-${item.module.id}`)}
           {const several = $derived(item.windows.length > 1)}
           <span
-            class="item"
-            class:running={item.windows.length > 0}
-            class:active={item.module.id === active}
+            class={[
+              "item",
+              {
+                running: item.windows.length > 0,
+                active: item.module.id === active,
+              },
+            ]}
           >
             <IconButton
               id={buttonId(item)}
