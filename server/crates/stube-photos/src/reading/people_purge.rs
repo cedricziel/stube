@@ -31,6 +31,7 @@ use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
 use crate::http::{json_response, problem_response};
 use crate::intelligence::PhotosStore;
+use crate::status::PhotosFaceData;
 
 pub(super) const PURGE: &str = "photos.faces-purge";
 
@@ -128,6 +129,25 @@ async fn is_purging(tx: &mut HouseholdTx, lock: &'static str) -> Result<bool, Jo
         .await
         .map_err(|_| database())?;
     Ok(purging == Some(true))
+}
+
+/// What is stored about faces in the household.
+pub(super) async fn what_is_stored(tx: &mut HouseholdTx) -> Result<PhotosFaceData, Problem> {
+    let (deleting, stored): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT FROM m_photos.ml_face_household_state \
+             WHERE household_id = $1 AND purging), \
+           EXISTS (SELECT FROM m_photos.ml_faces WHERE household_id = $1) \
+             OR EXISTS (SELECT FROM m_photos.ml_persons WHERE household_id = $1)",
+    )
+    .bind(tx.household())
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(match (deleting, stored) {
+        (true, _) => PhotosFaceData::Deleting,
+        (false, true) => PhotosFaceData::Stored,
+        (false, false) => PhotosFaceData::None,
+    })
 }
 
 pub(super) struct Handler(pub(super) Reading);

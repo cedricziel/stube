@@ -53,6 +53,10 @@ pub(crate) struct MountedPhotos {
 pub struct PhotosIntelligence {
     /// Finding photos by what they show.
     pub semantic: PhotosSemantic,
+    /// Finding the people in photos. A server from before leaves it out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub faces: Option<PhotosFaces>,
     /// Only for people who manage the household.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -67,6 +71,29 @@ pub struct PhotosSemantic {
     /// Whether the photos that were there before are still being read for the first time, so
     /// that a search can miss some.
     pub reading: bool,
+}
+
+/// Finding the people in photos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PhotosFaces {
+    /// Whether the household has it switched on.
+    pub enabled: bool,
+    /// Only for people who manage the household.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub data: Option<PhotosFaceData>,
+}
+
+/// What is stored about faces, also while it is switched off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhotosFaceData {
+    /// Nothing.
+    None,
+    /// Faces or people.
+    Stored,
+    /// All of it is being deleted.
+    Deleting,
 }
 
 /// The photo worker.
@@ -139,6 +166,8 @@ pub(crate) fn route(hook: &Hook) -> RouteSpec {
         ("MountedPhotos", MountedPhotos::schema()),
         ("PhotosIntelligence", PhotosIntelligence::schema()),
         ("PhotosSemantic", PhotosSemantic::schema()),
+        ("PhotosFaces", PhotosFaces::schema()),
+        ("PhotosFaceData", PhotosFaceData::schema()),
         ("PhotosWorker", PhotosWorker::schema()),
         ("PhotosWorkerState", PhotosWorkerState::schema()),
     ] {
@@ -178,8 +207,8 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Check how photos are read",
         "Says whether photos are found by what they show (`semantic.enabled`), and whether the \
          library is still being read for the first time (`semantic.reading`), so that a search \
-         can miss photos. For people who manage the household `worker.state` says how the photo \
-         worker is, and `mounted` how many photos and videos in mounted folders there are (`total`), how \
+         can miss photos. `faces.enabled` says whether people are recognised in photos. For people who manage the household `faces.data` says whether faces are stored, `worker.state` how the \
+         photo worker is, and `mounted` how many photos and videos in mounted folders there are (`total`), how \
          many are not read yet (`waiting`), and whether they wait until the server has more room \
          (`waits_for_room`).",
     ).title_in("de", "Prüfen, wie Fotos ausgewertet werden")
@@ -196,6 +225,14 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
                         "reading": {"type": "boolean"},
                     },
                     "required": ["enabled", "reading"],
+                },
+                "faces": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": {"type": "boolean"},
+                        "data": {"type": "string", "enum": ["none", "stored", "deleting"]},
+                    },
+                    "required": ["enabled"],
                 },
                 "worker": {
                     "type": "object",
