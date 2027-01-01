@@ -1,6 +1,7 @@
 <script lang="ts">
   import Cover from "./Cover.svelte";
   import { itemMenu, type Point } from "./item-menu.ts";
+  import LineHeights from "./LineHeights.svelte";
   import type { CoverItem, IconName } from "./types.ts";
 
   /** Albums as tiles: cover, title and one line under them. People have a round cover. */
@@ -22,10 +23,14 @@
     /** Carries the key on the tile's button, so that a screen can give the focus back to it. */
     keyAttribute?: `data-${string}`;
   } = $props();
+  let body = $state(0);
+  /** A line of body text is 22 px at the usual size. */
+  const large = $derived(body > 22);
 </script>
 
+<LineHeights bind:body />
 <ul
-  class={["grid", { people: shape === "round" }]}
+  class={["grid", { large, people: shape === "round" }]}
   {@attach itemMenu({
     items: "li > button",
     ask: (tile, at) => {
@@ -61,9 +66,13 @@
   }
   .grid {
     display: grid;
+    /* A tile is as much wider as its name is larger, up to the room there is. */
     grid-template-columns: repeat(
       auto-fill,
-      minmax(calc(var(--space-16) * 2), 1fr)
+      minmax(
+        min(100%, calc(var(--space-16) * 2 * max(1, var(--text-scale, 1)))),
+        1fr
+      )
     );
     gap: var(--space-4);
     margin: 0;
@@ -74,7 +83,13 @@
   .people {
     grid-template-columns: repeat(
       auto-fill,
-      minmax(calc(var(--space-16) + var(--space-8)), 1fr)
+      minmax(
+        calc(
+          (var(--space-16) + var(--space-8)) *
+            clamp(1, var(--text-scale, 1), 1.375)
+        ),
+        1fr
+      )
     );
   }
   .tile {
@@ -101,6 +116,12 @@
     letter-spacing: var(--type-label-tracking);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* Large text leaves few letters beside each other, so a name takes the lines it needs. */
+  .large .title {
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    white-space: normal;
   }
   .new {
     position: absolute;

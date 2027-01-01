@@ -71,6 +71,11 @@ Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note
 - **WHEN** a member whose text is twice the usual size opens Notes on a phone
 - **THEN** each row of the list has room around its name, and a long word in a note's title breaks with a hyphen where the language allows it
 
+#### Scenario: Large text beside the folders
+
+- **WHEN** a member whose text is twice the usual size opens a note in a window less than 1,120 pixels wide
+- **THEN** the note has the window alone with a way back to the folders, as in a window of less than 560 pixels with text of the usual size
+
 #### Scenario: Open by a word in the text
 
 - **WHEN** a member types `yeast`, which only the text of `Bread` holds, and typing rests

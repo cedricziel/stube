@@ -76,7 +76,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
         contrast: MediaQuery.highContrastOf(context)
             ? host.ThemeContrast.more
             : host.ThemeContrast.normal,
-        reducedMotion: MediaQuery.disableAnimationsOf(context),
+        reducedMotion: reducedMotionOf(context),
       ),
     );
     widget.mount.updateLocale(StubeLanguageScope.tagOf(context));

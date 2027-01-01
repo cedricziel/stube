@@ -10,6 +10,7 @@ const mounted: (() => void)[] = [];
 
 afterEach(async () => {
   document.documentElement.style.removeProperty("--text-scale");
+  document.documentElement.style.fontSize = "";
   for (const cleanup of mounted.splice(0)) cleanup();
   document.body.replaceChildren();
   await page.viewport(414, 896);
@@ -194,6 +195,29 @@ describe("The rows of the timeline", () => {
       });
       const { scrollWidth, clientWidth } = document.documentElement;
       expect(scrollWidth).toBe(clientWidth);
+    },
+  );
+
+  it.each([1, 1.5, 2])(
+    "the_sidebar_shows_its_views_in_full_at_text_times_%s",
+    async (scale) => {
+      document.documentElement.style.fontSize = `${String(16 * scale)}px`;
+      document.documentElement.style.setProperty("--text-scale", String(scale));
+      await page.viewport(760, 800);
+      const { element } = september();
+      const names = await waitFor(() => {
+        const found = [
+          ...element.querySelectorAll<HTMLElement>(".sidebar .name"),
+        ];
+        expect(found.map((name) => name.textContent.trim())).toContain(
+          "Mediathek",
+        );
+        return found;
+      });
+      for (const name of names)
+        expect(name.scrollWidth, name.textContent).toBeLessThanOrEqual(
+          name.clientWidth,
+        );
     },
   );
 });

@@ -111,6 +111,11 @@ For owners and admins the Admin app SHALL manage the household's name, members a
 - **THEN** nothing is cut or scrolls sideways, and only a word that is wider than its card, such as an address, continues on the next line
 - **AND** the storage figures take one column, and each account's button is below its name
 
+#### Scenario: Large text in a window of a tablet's width
+
+- **WHEN** a member opens Settings or Admin with text of twice its size in a window less than 1,440 pixels wide
+- **THEN** the sections and the chosen section take turns, as in a window of less than 720 pixels with text of the usual size
+
 #### Scenario: Member opens Admin by deep link
 
 - **WHEN** a `member` opens `/app/system/admin/members`

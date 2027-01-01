@@ -16,6 +16,7 @@
     sharesWithMe,
     Spinner,
     TextField,
+    textGrowth,
     type MenuItem,
     type Point,
     type UiTexts,
@@ -160,7 +161,7 @@
   let generation = 0;
   let loading = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const beside = $derived(width >= 720);
+  const beside = $derived(width >= 720 * textGrowth());
 
   /** Everything that a person without access must not see any more. */
   function clear() {

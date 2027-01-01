@@ -67,6 +67,30 @@ Closing a window SHALL move focus to the next window in most-recently-used order
 - **WHEN** the user opens the launcher from the dock and presses Escape
 - **THEN** focus returns to the launcher button
 
+### Requirement: Dialogs fit a phone with large text
+
+A dialog SHALL open at its title, also when it is taller than the screen and the focus is on a button further down. At 320 px and twice the usual text size it SHALL NOT scroll sideways, and the space beside it SHALL stay as it is at the usual size.
+
+#### Scenario: A long question
+
+- **WHEN** a person with twice the usual text size deletes a contact on a 320 px wide phone
+- **THEN** the dialog shows its title and the start of the question, and "Cancel" has the focus
+
+#### Scenario: A field further down
+
+- **WHEN** a dialog opens with the focus on a field below the edge of the screen, and the person types or the phone's keyboard opens
+- **THEN** the field comes into view
+
+#### Scenario: A date in a narrow field
+
+- **WHEN** a date with its year does not fit its field at twice the usual text size
+- **THEN** the year stands on a second line instead of being cut off
+
+#### Scenario: Shortcuts on a narrow phone
+
+- **WHEN** the same person opens the shortcut overview
+- **THEN** each shortcut stands above its action and both can be read without scrolling sideways
+
 ### Requirement: Screen readers get structure and announcements
 
 Windows SHALL be labelled regions named by their titles, the dock a labelled navigation toolbar, launcher and tray labelled dialogs, and minimised windows inert. A polite live region SHALL announce window open, close, focus and snap, and new notifications.

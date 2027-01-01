@@ -164,10 +164,12 @@
   }
 
   ul {
+    /* The names need wider cells as the text grows. */
+    --grow: max(1, var(--text-scale, 1));
     display: grid;
     grid-template-columns: repeat(
       auto-fill,
-      calc(var(--space-16) + var(--space-8))
+      calc((var(--space-16) + var(--space-8)) * var(--grow))
     );
     gap: var(--space-4) var(--space-2);
     margin: 0;
@@ -179,12 +181,21 @@
     min-inline-size: 0;
   }
 
-  /* Four to a row on a phone as in Hub, three where a long German name needs the width. */
+  /* Four to a row on a phone as in Hub, three where a long German name needs the width, and two
+     with large text. */
   @media (max-width: 719px) {
     ul {
       grid-template-columns: repeat(
         auto-fill,
-        minmax(calc(var(--space-16) + var(--space-6) + var(--space-1)), 1fr)
+        minmax(
+          min(
+            calc(
+              (var(--space-16) + var(--space-6) + var(--space-1)) * var(--grow)
+            ),
+            50%
+          ),
+          1fr
+        )
       );
       column-gap: 0;
       margin-inline: calc(-1 * var(--space-2));

@@ -209,7 +209,7 @@ class _PhotosLibraryTimelineHandleState
         ignoring: !_shown,
         child: AnimatedOpacity(
           opacity: _shown ? 1 : 0,
-          duration: MediaQuery.disableAnimationsOf(context)
+          duration: reducedMotionOf(context)
               ? Duration.zero
               : tokens.motion.base,
           child: GestureDetector(

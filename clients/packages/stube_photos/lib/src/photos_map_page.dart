@@ -258,7 +258,7 @@ class _PhotosMapPageState extends State<PhotosMapPage>
   /// Goes to another view, in a moment unless the person wants less motion.
   void _go(PhotosMapView to) {
     final from = _view;
-    if (from == null || MediaQuery.disableAnimationsOf(context)) {
+    if (from == null || reducedMotionOf(context)) {
       return _take(to);
     }
     _way = (from.settledIn(_size), to);

@@ -67,6 +67,11 @@ replaces a card that holds `\;` and holds `\\;` nowhere, each `\\;` in the new c
 the parts of `N` and `ADR` have no backslash and are never touched. The cost:
 a person who types exactly `\;` into such a card loses the backslash.
 
+The same holds when the contact was deleted in the meantime and the write adds it again. Then
+the new card is compared with the version of that contact that was last deleted from the same
+book. Only a version that the caller could restore counts, so nobody learns of a deletion
+that they may not see. Without one, the card is stored as sent.
+
 ### 4. Nothing changed, nothing kept
 
 A `PUT` with neither header whose card, after decisions 2 and 3, says the same as the stored
