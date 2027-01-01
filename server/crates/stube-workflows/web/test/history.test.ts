@@ -1552,8 +1552,13 @@ test("web_history_fix_8_retry_after_30s_follows_again", async () => {
       ).length;
     const before = followReads();
     await fireEvent.click(view.getByRole("button", { name: "Try again" }));
-    await answered(fake);
-    expect(view.queryByRole("button", { name: "Refresh" })).toBeNull();
+    // `answered` can be done before the request has started.
+    await vi.waitFor(
+      () => {
+        expect(view.queryByRole("button", { name: "Refresh" })).toBeNull();
+      },
+      { interval: 1 },
+    );
     await vi.advanceTimersByTimeAsync(2000);
     await answered(fake);
     expect(followReads()).toBeGreaterThan(before);
