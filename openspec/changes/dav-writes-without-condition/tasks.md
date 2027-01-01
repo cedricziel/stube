@@ -14,7 +14,7 @@ About 300 lines. Overwrites nothing and needs no migration.
 
 - [x] 1.1 Start with `thunderbird_adds_a_contact` in `tests/contacts.rs`, with the recorded 4.0 card under synthetic names, and `a_converted_card_has_no_etag`. Create without a condition, and convert 4.0 only there.
 - [x] 1.2 Start with `two_creations_at_once_keep_one`, `an_existing_card_still_needs_a_condition`, `same_uid_elsewhere_stays_refused`, `conditional_writes_answer_as_before` (each condition with 3.0 and 4.0) and `creating_without_a_condition_is_denied_like_with_one`.
-- [ ] 1.3 Amend `shared-address-book`. Change the warning in `docs/household-contacts.md`: new contacts arrive, changes and deletions do not.
+- [x] 1.3 Amend `shared-address-book`. Change the warning in `docs/household-contacts.md`: new contacts arrive, changes and deletions do not.
 
 ## 2. Deleted contacts are kept
 
