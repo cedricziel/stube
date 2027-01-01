@@ -1,4 +1,4 @@
-package stube:core@1.66.0;
+package stube:core@1.67.0;
 
 // Comparison authority across Records deliveries, Jobs and target actions
 // (household-workflows D7, contract 1.57). The host binds the authenticated member,
@@ -30,6 +30,7 @@ interface workflow-authority {
     dedup-key: option<string>,
     max-attempts: option<u32>,
   }
+  enum execution-state { waiting, running, ended }
   // Confirms an approval under the authenticated member's current access.
   confirm: func(tx: borrow<household-tx>, approval: comparison-approval) -> result<_, problem>;
   // Checks the source, action, target and input under the authenticated member's current access.
@@ -43,4 +44,11 @@ interface workflow-authority {
   // Enqueues for a host-issued handle from the current delivery; the host checks provenance.
   enqueue-matched: func(tx: borrow<household-tx>, matched: borrow<record-match-handle>,
                           request: enqueue-request) -> result<string, problem>;
+  // Reports waiting, running or ended for Jobs that hold this module's executions; an
+  // unknown, pruned, foreign or execution-less Job answers ended.
+  execution-states: func(tx: borrow<household-tx>, jobs: list<string>)
+    -> result<list<execution-state>, problem>;
+  // Starts a dead or cancelled Job of this module's execution again under its live
+  // approval; a Job that is not dead or cancelled cannot repeat.
+  repeat-execution: func(tx: borrow<household-tx>, job: string) -> result<_, problem>;
 }

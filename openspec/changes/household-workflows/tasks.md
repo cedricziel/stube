@@ -154,7 +154,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 14b. Let the host repeat an approved execution
 
-- [ ] 14b.1 Fail `repeat_keeps_the_execution_identity`, `repeat_refuses_ended_consent` and `ended_job_is_reported` before the host lets a module ask whether the Job of its execution ended and start that Job again (D10). Change the public contract additively.
+- [x] 14b.1 Fail `repeat_keeps_the_execution_identity`, `repeat_refuses_ended_consent` and `ended_job_is_reported` before the host lets a module ask whether the Job of its execution ended and start that Job again (D10). Change the public contract additively.
 
 ## 14c. Retry a run
 

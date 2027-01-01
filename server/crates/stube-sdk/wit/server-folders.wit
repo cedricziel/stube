@@ -1,4 +1,4 @@
-package stube:core@1.66.0;
+package stube:core@1.67.0;
 
 // The folders the server keeps its own data in, which no module may offer to people. A
 // guest passes the folder it opened, never a path; the answer names no folder.

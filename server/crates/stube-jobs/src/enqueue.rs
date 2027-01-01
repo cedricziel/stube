@@ -7,7 +7,9 @@ use std::sync::Arc;
 use sqlx::PgConnection;
 use stube_db::InstanceTx;
 use stube_sdk::events::{DeliveryTx, RecordMatch};
-use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
+use stube_sdk::jobs::{
+    EnqueueRequest, ExecutionState, JobError, JobId, Jobs, ScheduleId, ScheduleRequest,
+};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::scope::module_lock_name;
 use stube_sdk::{BoxFuture, CORE_ID, HouseholdId};
@@ -100,6 +102,28 @@ impl Jobs for ModuleJobs {
             matched,
             req,
         ))
+    }
+
+    fn execution_states<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        jobs: &'a [JobId],
+    ) -> BoxFuture<'a, Result<Vec<ExecutionState>, JobError>> {
+        let household = tx.household();
+        Box::pin(
+            async move { crate::execution::states(tx.conn(), self.module, household, jobs).await },
+        )
+    }
+
+    fn repeat_execution<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        job: JobId,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        let household = tx.household();
+        Box::pin(async move {
+            crate::execution::repeat(tx.conn(), &self.registry, self.module, household, job).await
+        })
     }
 }
 
