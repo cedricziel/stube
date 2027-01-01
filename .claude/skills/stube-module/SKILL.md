@@ -264,7 +264,9 @@ give it the event subscriber's name, the `Added`, and `DeletionTable { table, co
 people }` entries. `seen_by` answers the audience of an added collection, owner included,
 `None` for a private or household one, and `not-found` for an unknown or deleted collection.
 `contribute` adds the subscriber that hides older rows from people whose access ended, was
-given anew, or who left.
+given anew, or who left. When the module deletes rows from that table itself, such as in a
+purge or a per-collection limit, select them with `FOR UPDATE SKIP LOCKED`: the subscriber
+updates rows in no fixed order, so waiting could deadlock, and a skipped row goes next time.
 To make the items of a collection searchable, name the collection types with
 `SearchSource::audience` (module contract 1.28) and the collection of each document with
 `IndexDocument::audience`. An item without one is a mistake and an error, so index the items
