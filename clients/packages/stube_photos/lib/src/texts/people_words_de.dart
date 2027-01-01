@@ -80,8 +80,8 @@ class GermanPeopleWords extends PeopleWords {
   String get notThemConfirm => 'Von dieser Seite nehmen';
   @override
   String notThemDone(int photos) => photos == 1
-      ? '1 Foto ist nicht mehr auf dieser Seite'
-      : '$photos Fotos sind nicht mehr auf dieser Seite';
+      ? '1 Foto gehört nicht mehr zu dieser Person'
+      : '$photos Fotos gehören nicht mehr zu dieser Person';
   @override
   String get same => 'Dieselbe Person wie …';
   @override

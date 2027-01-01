@@ -7,6 +7,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
 const _anna = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+const _ben = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
 
 void main() {
   late Directory temp;
@@ -136,7 +137,14 @@ void main() {
     final takeOff = PersonTakeOff(read, ['stube:photos:asset:$_anna']);
     await expectLater(people.takeOff(takeOff), throwsA(anything));
     await people.takeOff(takeOff);
-    await people.join(PersonJoin(read, read));
+    final ben = PhotosPerson(
+      cover: read.cover,
+      hidden: false,
+      id: 'stube:photos:person:$_ben',
+      name: 'Ben',
+      revision: 3,
+    );
+    await people.join(PersonJoin(read, ben));
 
     final posts = sent.where((request) => request.method == 'POST').toList();
     final merge = posts.removeLast();
@@ -151,7 +159,7 @@ void main() {
     }, hasLength(1));
     expect(merge.url.path, '/api/photos/v1/persons/$_anna/merge');
     expect(jsonDecode(merge.body), {
-      'sources': [read.id],
+      'sources': [ben.id],
     });
     expect(merge.headers['idempotency-key'], isNotNull);
   });

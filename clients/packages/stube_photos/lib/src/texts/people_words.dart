@@ -191,8 +191,8 @@ class EnglishPeopleWords extends PeopleWords {
   String get notThemConfirm => 'Take off this page';
   @override
   String notThemDone(int photos) => photos == 1
-      ? '1 photo is no longer on this page'
-      : '$photos photos are no longer on this page';
+      ? '1 photo taken off this person'
+      : '$photos photos taken off this person';
   @override
   String get same => 'Same person as…';
   @override

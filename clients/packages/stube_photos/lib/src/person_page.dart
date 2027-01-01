@@ -130,7 +130,8 @@ class _PersonPageState extends State<PersonPage> {
   }
 
   void _now(PhotosPerson person) {
-    if (!_current) return;
+    // An answer that was asked for before the last change is older than what is shown.
+    if (!_current || person.revision < _person.revision) return;
     setState(() => _person = person);
     widget.onChanged(person);
   }
@@ -147,6 +148,7 @@ class _PersonPageState extends State<PersonPage> {
   /// Takes this person off [assets] after a question, and answers whether it did.
   Future<bool> _notThem(List<String> assets) async {
     PersonTakeOff? sent;
+    var gone = false;
     final done = await _ask<bool>(
       (_) => PersonQuestionDialog(
         title: (says) => says.notThemTitle(assets.length),
@@ -160,12 +162,17 @@ class _PersonPageState extends State<PersonPage> {
             await _people.takeOff(request);
           } on Object catch (error) {
             if (!PhotosPeopleClient.mayBeDone(error)) sent = null;
+            gone = _isGone(error);
             rethrow;
           }
         },
       ),
     );
     if (!_current) return false;
+    if (gone) {
+      _leave();
+      return false;
+    }
     if (done ?? false) {
       showStubeToast(
         ScaffoldMessenger.of(context),
@@ -204,6 +211,7 @@ class _PersonPageState extends State<PersonPage> {
         httpClient: widget.httpClient,
         isCurrent: () => _current,
         onAuthenticationFailure: widget.onAuthenticationFailure,
+        onSignInAgain: widget.onSignInAgain,
         now: widget.now,
         choice: (
           except: _person.id,
@@ -217,6 +225,7 @@ class _PersonPageState extends State<PersonPage> {
 
   Future<void> _join(PhotosPerson other) async {
     PhotosPerson? joined;
+    var gone = false;
     await _ask<bool>(
       (_) => PersonQuestionDialog(
         title: (says) => says.sameQuestion,
@@ -237,20 +246,39 @@ class _PersonPageState extends State<PersonPage> {
             joined = await _people.join(request);
           } on Object catch (error) {
             if (!PhotosPeopleClient.mayBeDone(error)) _joins.remove(other.id);
+            gone = _isGone(error);
             rethrow;
           }
         },
       ),
     );
-    final person = joined;
-    if (person == null || !_current) return;
+    if (!_current) return;
+    if (joined case final person?) {
+      _now(person);
+      _without(other);
+    } else if (gone || _joins.containsKey(other.id)) {
+      // One of them is gone, or both may be one person already.
+      unawaited(_readAgain());
+      try {
+        await _people.read(other.id);
+      } on Object catch (error) {
+        if (_current && _isGone(error)) _without(other);
+      }
+    }
+  }
+
+  /// Ends the choice after [other] went away, here and in the list.
+  void _without(PhotosPerson other) {
+    _joins.remove(other.id);
     if (_chooser case final chooser? when chooser.isActive) {
       chooser.navigator?.removeRoute(chooser);
     }
-    _now(person);
     widget.onGone(other.id);
     setState(() => _refreshes++);
   }
+
+  static bool _isGone(Object error) =>
+      error is StubeProblem && error.status == 404;
 
   /// The server knows nobody here any more, so there is nothing to show or to name.
   void _leave() {
@@ -298,7 +326,7 @@ class _PersonPageState extends State<PersonPage> {
     createPreviewClient: ({required session, required isCurrent}) =>
         _client(() => _current && isCurrent()),
     sendCopy: widget.copies,
-    keepsContent: widget.onSignInAgain != null,
+    keepsContent: true,
     now: widget.now,
     onNotThisPerson: _notThem,
     refreshRequest: _refreshes,
