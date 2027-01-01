@@ -43,6 +43,12 @@ class TablesServer extends NativeServer {
   int failedMemberReads = 0;
   var _failNextMemberRead = false;
 
+  /// Answers every member read with this status.
+  int? memberReadStatus;
+
+  /// Answers every grant or removal with this status and changes nothing.
+  int? memberWriteStatus;
+
   /// The next export emits a prefix, then fails; the retry succeeds.
   bool failExportAfterBytes = false;
 
@@ -152,6 +158,8 @@ class TablesServer extends NativeServer {
     failedMemberReads = 0;
     failMemberReadAfterGrant = false;
     _failNextMemberRead = false;
+    memberReadStatus = null;
+    memberWriteStatus = null;
     holdExport = false;
     holdExportBeforeFirstChunk = false;
     exportListened = false;
@@ -260,7 +268,9 @@ class TablesServer extends NativeServer {
     final account = _accountOf(request);
     // A refused read refreshes the token first, which works until the sign-in has ended.
     if (path == '/oauth/token' &&
-        (tablesStatus == 401 || rowListStatus == 401) &&
+        (tablesStatus == 401 ||
+            rowListStatus == 401 ||
+            memberReadStatus == 401) &&
         !revoked &&
         request is http.Request &&
         request.bodyFields['grant_type'] == 'refresh_token') {
@@ -441,6 +451,12 @@ class TablesServer extends NativeServer {
     if (tail[1] == 'members') {
       if (role != 'owner') return _problem(403, 'forbidden');
       if (tail.length == 2 && request.method == 'GET') {
+        if (memberReadStatus case final status?) {
+          return _problem(
+            status,
+            status == 401 ? 'unauthenticated' : 'unavailable',
+          );
+        }
         if (_failNextMemberRead) {
           _failNextMemberRead = false;
           failedMemberReads++;
@@ -453,6 +469,18 @@ class TablesServer extends NativeServer {
               {'account_id': accountId, 'role': _grants[id]![accountId]},
           ],
         });
+      }
+      if (memberWriteStatus case final status?
+          when tail.length == 3 && request.method != 'GET') {
+        return _problem(status, 'unavailable');
+      }
+      if (tail.length == 3 && request.method == 'DELETE') {
+        if (_revision(request) != revisionOf(id)) {
+          return _problem(412, 'precondition-failed');
+        }
+        _grants[id]!.remove(tail[2]);
+        _tables[id]!['revision'] = revisionOf(id) + 1;
+        return _ok(_table(id, account), etag: revisionOf(id));
       }
       if (tail.length == 3 && request.method == 'PUT') {
         if (_revision(request) != revisionOf(id)) {

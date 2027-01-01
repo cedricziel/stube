@@ -324,12 +324,6 @@ class _TablesCopy {
   String get couldNotLoadMembers => german
       ? 'Die Mitglieder des Haushalts konnten nicht geladen werden.'
       : 'Could not load household members.';
-  String get sharingNotRefreshed => german
-      ? _you(
-          'Es konnte nicht nachgesehen werden, wer die Tabelle jetzt sieht. Lade neu, um noch einmal nachzusehen.',
-          'Es konnte nicht nachgesehen werden, wer die Tabelle jetzt sieht. Laden Sie neu, um noch einmal nachzusehen.',
-        )
-      : 'Sharing could not be refreshed, so who has access is unconfirmed. Reload to check again.';
   String get sharingChanged => german
       ? _you(
           'Jemand hat diese Tabelle inzwischen geändert. Jetzt ist der neue Stand zu sehen. Versuche es noch einmal.',
@@ -342,7 +336,6 @@ class _TablesCopy {
           'Der Zugriff konnte nicht geändert werden. Prüfen Sie die Verbindung und versuchen Sie es noch einmal.',
         )
       : 'Could not change sharing. Check your connection and try again.';
-  String get reload => german ? 'Neu laden' : 'Reload';
   String get reloadMembers =>
       german ? 'Mitglieder neu laden' : 'Reload members';
   String get peopleWithAccess =>

@@ -202,6 +202,7 @@ Iterable<Directory> _scratches(Directory root) => root.existsSync()
     : const [];
 
 void main() {
+  const old = 'Couldn’t refresh. This may be out of date.';
   late Phone phone;
   late ServerRegistry registry;
   late HouseholdServer households;
@@ -853,6 +854,15 @@ void main() {
     expect(server.unauthorized, isEmpty);
   });
 
+  ChoiceChip roleChip(WidgetTester tester, String role) =>
+      tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, role).first);
+
+  IconButton removeSam(WidgetTester tester) => tester.widget<IconButton>(
+    find.byWidgetPredicate(
+      (w) => w is IconButton && (w.tooltip?.contains('Sam Reed') ?? false),
+    ),
+  );
+
   testWidgets('hub_share_refresh_failure_recovers_without_regrant', (
     tester,
   ) async {
@@ -868,15 +878,10 @@ void main() {
     server.failMemberReadAfterGrant = true;
     await tapText(tester, 'Share', last: true);
 
-    final unconfirmed = RegExp(
-      r'unconfirmed|could not (be )?refresh',
-      caseSensitive: false,
-    );
     await settleOrFail(
       tester,
       done: () =>
-          server.failedMemberReads == 1 &&
-          find.textContaining(unconfirmed).evaluate().isNotEmpty,
+          server.failedMemberReads == 1 && find.text(old).evaluate().isNotEmpty,
       what: 'unconfirmed membership after failed refresh',
     );
     expect(server.memberWrites.single.account, TablesServer.memberAccount);
@@ -887,7 +892,7 @@ void main() {
     expect(put.key, isNotNull);
     expect(put.match, '"$revision"');
 
-    // Unreadable membership is not rendered as private or as stale grants.
+    // Unread membership is not rendered as private.
     expect(
       find.textContaining(
         RegExp(
@@ -898,20 +903,22 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.text('Sam Reed'), findsNothing);
-    expect(find.text('Editor'), findsNothing);
-    expect(find.text('Reload'), findsOneWidget);
+    // The confirmed grant shows, with changes off.
+    expect(find.text('Sam Reed'), findsOneWidget);
+    expect(roleChip(tester, 'Editor').selected, isTrue);
+    expect(roleChip(tester, 'Editor').onSelected, isNull);
+    expect(find.text('Retry'), findsOneWidget);
 
     final memberPath = '/api/tables/v1/tables/${seed.tableId}/members';
     final beforeCalls = server.calls.length;
     final beforeWrites = server.memberWrites.length;
-    await tapText(tester, 'Reload');
+    await tapText(tester, 'Retry');
     await settleOrFail(
       tester,
       done: () =>
           find.text('Sam Reed').evaluate().isNotEmpty &&
           find.text('Editor').evaluate().isNotEmpty &&
-          find.text('Reload').evaluate().isEmpty,
+          find.text('Retry').evaluate().isEmpty,
       what: 'confirmed membership after reload',
     );
 
@@ -933,6 +940,172 @@ void main() {
     expect(server.unauthorized, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  /// Opens sharing for a table that Sam can edit.
+  Future<_Seed> openSharedPanel(WidgetTester tester) async {
+    final seed = await _seedInventory(server);
+    server.setGrantOnServer(seed.tableId, TablesServer.memberAccount, 'editor');
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openSharePanel(tester);
+    return seed;
+  }
+
+  for (final status in [503, 401]) {
+    testWidgets('hub_share_list_stays_when_reading_it_answers_$status', (
+      tester,
+    ) async {
+      await openSharedPanel(tester);
+
+      server.memberReadStatus = status;
+      await tapText(tester, 'Reader');
+      await settleOrFail(
+        tester,
+        done: () => find.text(old).evaluate().isNotEmpty,
+        what: 'the stale notice',
+      );
+
+      expect(find.text('Sam Reed'), findsOneWidget);
+      expect(find.text('Only you can see this table.'), findsNothing);
+      expect(roleChip(tester, 'Reader').selected, isTrue);
+      expect(roleChip(tester, 'Editor').onSelected, isNull);
+      expect(removeSam(tester).onPressed, isNull);
+
+      server.memberReadStatus = null;
+      await tapText(tester, 'Retry', last: true);
+      await settleOrFail(
+        tester,
+        done: () => find.text(old).evaluate().isEmpty,
+        what: 'the list read again',
+      );
+      expect(roleChip(tester, 'Editor').onSelected, isNotNull);
+      expect(removeSam(tester).onPressed, isNotNull);
+    });
+  }
+
+  testWidgets('hub_share_drops_a_removed_person_when_reading_again_fails', (
+    tester,
+  ) async {
+    final seed = await openSharedPanel(tester);
+
+    server.memberReadStatus = 503;
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is IconButton && (w.tooltip?.contains('Sam Reed') ?? false),
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.text(old).evaluate().isNotEmpty,
+      what: 'the stale notice',
+    );
+
+    expect(server.grantOf(seed.tableId, TablesServer.memberAccount), isNull);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Sam Reed'), findsNothing);
+    expect(find.text('Only you can see this table.'), findsNothing);
+  });
+
+  testWidgets('hub_share_keeps_the_list_after_a_change_without_an_answer', (
+    tester,
+  ) async {
+    await openSharedPanel(tester);
+
+    server.memberWriteStatus = 503;
+    server.calls.clear();
+    await tapText(tester, 'Reader');
+    await settleOrFail(
+      tester,
+      done: () => find.text('unavailable').evaluate().isNotEmpty,
+      what: 'the refused change',
+    );
+
+    expect(server.calls.where((c) => c.method == 'PUT'), hasLength(1));
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Sam Reed'), findsOneWidget);
+    expect(roleChip(tester, 'Editor').selected, isTrue);
+    expect(roleChip(tester, 'Reader').selected, isFalse);
+  });
+
+  testWidgets('hub_share_keeps_the_pick_while_sharing_is_off', (tester) async {
+    households.roster.add(
+      rosterMember(
+        'stube:core:account:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6',
+        'jo',
+        'Jo Park',
+        'member',
+      ),
+    );
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openSharePanel(tester);
+    expect(find.widgetWithText(ChoiceChip, 'Jo Park'), findsOneWidget);
+    await tapText(tester, 'Sam Reed');
+
+    server.memberReadStatus = 503;
+    final current = await _api(server).getTable(id: seed.tableId);
+    await _api(server).renameTable(
+      id: seed.tableId,
+      ifMatch: current.etag,
+      body: const TableTitle(title: 'Tools'),
+    );
+    await tapText(tester, 'Share', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find.text(old).evaluate().isNotEmpty,
+      what: 'the stale notice',
+    );
+
+    final chip = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, 'Sam Reed'),
+    );
+    expect(chip.selected, isTrue);
+    expect(chip.onSelected, isNull);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Share'))
+          .onPressed,
+      isNull,
+    );
+    expect(find.widgetWithText(ChoiceChip, 'Jo Park'), findsNothing);
+
+    server.memberReadStatus = null;
+    await tapText(tester, 'Retry', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Jo Park').evaluate().isNotEmpty,
+      what: 'every candidate again',
+    );
+    final again = tester.widget<ChoiceChip>(
+      find.widgetWithText(ChoiceChip, 'Sam Reed'),
+    );
+    expect(again.selected, isTrue);
+    expect(again.onSelected, isNotNull);
+  });
+
+  for (final (name, status, ended) in [
+    ('403', 403, false),
+    ('404', 404, false),
+    ('an_ended_sign_in', 401, true),
+  ]) {
+    testWidgets('hub_share_goes_on_$name', (tester) async {
+      await openSharedPanel(tester);
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      server
+        ..memberReadStatus = status
+        ..revoked = ended;
+      await tapText(tester, 'Reader');
+      await settleOrFail(
+        tester,
+        done: () => find.byType(AlertDialog).evaluate().isEmpty,
+        what: 'the closed share dialog',
+      );
+      expect(find.text('Sam Reed'), findsNothing);
+    });
+  }
+
   testWidgets('hub_export_stream_failure_cleans_scratch_and_retries', (
     tester,
   ) async {
@@ -1514,8 +1687,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  const old = 'Couldn’t refresh. This may be out of date.';
-
   testWidgets('hub_rows_stay_when_reading_them_again_fails', (tester) async {
     final seed = await _seedInventory(server);
     await openHub(tester);
@@ -1916,31 +2087,27 @@ void main() {
     await settleOrFail(
       tester,
       done: () =>
-          server.failedMemberReads == 1 &&
-          find
-              .textContaining('Sharing could not be refreshed')
-              .evaluate()
-              .isNotEmpty,
+          server.failedMemberReads == 1 && find.text(old).evaluate().isNotEmpty,
       what: 'failed share refresh in English',
     );
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
     expect(
-      find.textContaining('Es konnte nicht nachgesehen werden'),
+      find.text('Nicht aktualisiert. Der Stand ist vielleicht veraltet.'),
       findsOneWidget,
     );
-    expect(find.textContaining('Sharing could not be refreshed'), findsNothing);
-    expect(find.text('Neu laden'), findsOneWidget);
+    expect(find.text(old), findsNothing);
+    expect(find.text('Noch einmal versuchen'), findsOneWidget);
     final writes = server.memberWrites.length;
     final before = server.calls.length;
-    await tapText(tester, 'Neu laden');
+    await tapText(tester, 'Noch einmal versuchen');
     await settleOrFail(
       tester,
       done: () =>
           find.text('Sam Reed').evaluate().isNotEmpty &&
           find.text('Ändern').evaluate().isNotEmpty &&
-          find.text('Neu laden').evaluate().isEmpty,
+          find.text('Noch einmal versuchen').evaluate().isEmpty,
       what: 'reload share after language switch',
     );
     final retry = server.calls.skip(before).toList();
