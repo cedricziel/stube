@@ -21,9 +21,11 @@ Authors have the same gap from the other side. They can build a module, but have
 
 **Bounded stop.** One public repository, one module, one exact version at a time. No catalogue, no search and no update notices.
 
-## Decisions to confirm
+## Decisions
 
-1. **No author signatures yet.** [Stube Apps](../../../docs/apps.md) asks for a signed digest. This change proposes GitHub's immutable releases instead: GitHub then refuses to change the files or the tag of a published version, and reports their SHA-256. Stube requires that, checks the hash, and ties the module to that one repository. It does not protect against someone who takes over the author's GitHub account and publishes a *new* version. The approval of every version is the protection there. A signature of the author's own would cover that case only if authors keep a separate key safe, and it needs rules for lost keys. It can be added later without breaking installed modules.
+The owner left these to the implementer on 2027-01-01.
+
+1. **No author signatures yet.** [Stube Apps](../../../docs/apps.md) asks for a signed digest. This change uses GitHub's immutable releases instead: GitHub then refuses to change the files or the tag of a published version, and reports their SHA-256. Stube requires that, checks the hash, and ties the module to that one repository. It does not protect against someone who takes over the author's GitHub account and publishes a *new* version. The approval of every version is the protection there. A signature of the author's own would cover that case only if authors keep a separate key safe, and it needs rules for lost keys. It can be added later without breaking installed modules.
 2. **Available by default.** The administrator needs no settings file. An operator who does not want this sets `[wasm_modules] install = false`.
 3. **A restart finishes the installation.** Stube has no button for it. The page says what is waiting.
 

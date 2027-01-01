@@ -125,4 +125,4 @@ To roll back the feature, set `install = false` and restart. Installed modules t
 
 ## Open Questions
 
-The three decisions in the proposal. Nothing else blocks group 1.
+None.
