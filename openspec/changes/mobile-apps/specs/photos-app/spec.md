@@ -1359,6 +1359,35 @@ While the person has a live link to a photo, the foot of My albums SHALL show "S
 - **WHEN** the page is opened without a connection
 - **THEN** it says so and offers "Try again"
 
+### Requirement: People in Albums
+
+While Stube found somebody in photos the account may see, My albums SHALL show a row "People" in the Photos app and Hub. It opens the people as round pictures with their name or "Who is this?", those in the most photos first, and each opens their photos by month. There a member SHALL add, change or take away the name. A guest, a household with faces switched off and an older server get no row and no message.
+
+#### Scenario: A member names somebody
+
+- **WHEN** a member opens "Who is this?", chooses "Add name" and saves "Anna"
+- **THEN** the page and the list of people say "Anna", and the page shows only photos of her that the member may see
+
+#### Scenario: The answer is lost
+
+- **WHEN** no answer to a new name comes and the member saves it again
+- **THEN** the same request is sent again, so the name is set once
+
+#### Scenario: Somebody was faster
+
+- **WHEN** another member changed the person meanwhile
+- **THEN** the app says so, and saving again sets the name over what is there now
+
+#### Scenario: The person is gone
+
+- **WHEN** a member opens somebody who was joined with another person, or whose last photo went, meanwhile
+- **THEN** the page says that this person isn't here any more, offers no name, and the list of people leaves them out
+
+#### Scenario: A guest looks at Albums
+
+- **WHEN** a guest opens My albums
+- **THEN** there is no row "People" and nothing says that people exist
+
 ### Requirement: Save to device
 
 The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add. The action SHALL be named after the device the person holds ("Save to iPhone", "Save to iPad", "Save to phone" or "Save to tablet"), and its question SHALL be at most two sentences.
