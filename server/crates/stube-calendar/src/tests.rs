@@ -2067,3 +2067,30 @@ async fn share_question_without_a_count_says_all_its_events() {
     let changed = format!("All 2 events can be seen and changed, {end}");
     assert_eq!(said.await, Some(changed));
 }
+#[tokio::test]
+async fn second_writer_waits_for_event_lock() {
+    use std::time::Duration;
+    let (db, ctx) = setup().await;
+    let home = Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let member = joined(&db, home, Role::Member).await;
+    let init = Store::open(&ctx, &member, true).await.unwrap();
+    init.commit().await.unwrap();
+    let mut holder = Store::open(&ctx, &member, true).await.unwrap();
+    let place = holder.shared.unwrap();
+    crate::lock_events(&mut holder.tx, place).await.unwrap();
+    let mut second = Store::open(&ctx, &member, false).await.unwrap();
+    let waited = tokio::time::timeout(Duration::from_millis(200), second.lock(place)).await;
+    assert!(waited.is_err(), "a second writer did not wait for the lock");
+    drop(second);
+    holder.commit().await.unwrap();
+    let mut third = Store::open(&ctx, &member, false).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), third.lock(place))
+        .await
+        .expect("the lock was not released")
+        .unwrap();
+    third.commit().await.unwrap();
+}

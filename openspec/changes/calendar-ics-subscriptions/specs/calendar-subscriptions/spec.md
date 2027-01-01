@@ -328,7 +328,7 @@ shared or not. Only the owner SHALL learn how many events are left out for this 
 #### Scenario: A public event becomes private
 
 - **WHEN** an event that was visible, found by search and copied to a phone is `PRIVATE` in the next good read
-- **THEN** it is gone from REST, MCP, web, Hub, search and `objects/resolve`, a new export does not have it, its CalDAV address is 404, and the calendar's tag changes so that the phone drops its copy
+- **THEN** it is gone from REST, MCP, web, Hub and search, a new export does not have it, its CalDAV address is 404, and the calendar's tag changes so that the phone drops its copy
 - **AND** a person with whom the calendar is shared, and the owner, get the answer for an unknown event
 
 #### Scenario: Private and damaged

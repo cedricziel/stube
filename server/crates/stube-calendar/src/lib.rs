@@ -7,6 +7,7 @@ mod deleted;
 mod display;
 mod edit;
 mod export;
+mod feed;
 mod fields;
 mod import;
 mod index;
@@ -88,6 +89,7 @@ impl Module for Calendar {
         COLLECTIONS.contribute(c, self.0.clone());
         ADDED.contribute(c, self.0.clone());
         display::contribute(c, self.0.clone());
+        feed::contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         search::contribute(c, &self.0);
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
@@ -242,6 +244,17 @@ struct Event {
 // A database diagnostic can contain the submitted event.
 fn database_error(_: sqlx::Error) -> Problem {
     Problem::core(CoreProblem::Internal)
+}
+
+/// Serializes writers that add or replace events in one calendar.
+pub(crate) async fn lock_events(tx: &mut HouseholdTx, place: Place) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("calendar:events:{household}:{}", place.id()))
+        .execute(tx.conn())
+        .await
+        .map_err(database_error)?;
+    Ok(())
 }
 
 /// The range columns, as seconds for `to_timestamp`. An event without a first start is
@@ -494,13 +507,7 @@ impl Store {
     /// Lets one request at a time add events to a calendar, so that it stays within what a
     /// newly connected phone can list.
     async fn lock(&mut self, place: Place) -> Result<(), Problem> {
-        let household = self.tx.household().uuid();
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("calendar:events:{household}:{}", place.id()))
-            .execute(self.tx.conn())
-            .await
-            .map_err(database_error)?;
-        Ok(())
+        lock_events(&mut self.tx, place).await
     }
 
     /// Why a write found no room. An ID that somebody else's calendar has taken gets the

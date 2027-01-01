@@ -104,6 +104,16 @@ impl Fixture {
         modules: Vec<Box<dyn stube_sdk::Module>>,
         extra_env: &[(&str, &str)],
     ) -> Self {
+        Self::with_modules_env_and_egress(modules, extra_env, None).await
+    }
+
+    /// [`Self::with_modules_and_env`] with the guarded outbound client that the server hands
+    /// to its modules.
+    pub async fn with_modules_env_and_egress(
+        modules: Vec<Box<dyn stube_sdk::Module>>,
+        extra_env: &[(&str, &str)],
+        egress: Option<Arc<dyn stube_sdk::HttpOutbound>>,
+    ) -> Self {
         let db = TestDb::new().await.unwrap();
         let dir = TempDir::new().unwrap();
         let addr = format!("127.0.0.1:{}", net::closed_port());
@@ -116,6 +126,10 @@ impl Fixture {
                 .map(|(key, value)| (*key, (*value).to_owned())),
         );
         let loaded = server::load(&sources(&env, &dir), modules).unwrap();
+        let loaded = match egress {
+            Some(egress) => loaded.with_egress(egress),
+            None => loaded,
+        };
         let running = serve(loaded, Router::new());
         running.wait_ready(&addr).await;
 
@@ -974,6 +988,21 @@ impl Fixture {
             "exp": now + 600, "iat": now, "jti": Uuid::now_v7(), "client_id": "stube-web",
             "scope": scopes, "kind": "user", "sid": Uuid::now_v7(), "auth_time": now,
             "hh": self.home.to_string(),
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
+    /// A web session of `account` in `household`, at this server.
+    pub fn web_token_in(&self, household: HouseholdId, account: AccountId, scopes: &str) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": account.to_string(),
+            "aud": format!("http://{}/api", self.addr), "exp": now + 600, "iat": now,
+            "jti": Uuid::now_v7(), "client_id": "stube-web", "scope": scopes,
+            "kind": "user", "sid": Uuid::now_v7(), "auth_time": now,
+            "hh": household.to_string(),
         });
         jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
     }

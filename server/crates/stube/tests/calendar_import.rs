@@ -226,6 +226,59 @@ async fn import_parity() {
     f.stop().await;
 }
 
+/// The answers of an import, fixed so that the shared writing code keeps them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn import_reports_are_unchanged() {
+    let f = enabled().await;
+    let ben = Person::new(&f, f.account, callers(&f));
+    let source = mixed();
+    let expected = |dry_run: bool, new: u64, same: u64, different: u64, replaced: u64| {
+        json!({
+            "calendar": "CALENDAR",
+            "dry_run": dry_run,
+            "new": new,
+            "same": same,
+            "different": different,
+            "replaced": replaced,
+            "private": 1,
+            "private_unclear": false,
+            "left_out": [{
+                "reason": "task",
+                "count": 1,
+                "parts": [{"line": 26, "title": "Buy milk"}],
+            }],
+        })
+    };
+    let plain = |body: &Value| {
+        let mut body = body.clone();
+        assert_eq!(body["calendar"], ben.private);
+        body["calendar"] = json!("CALENDAR");
+        body
+    };
+
+    let preview = ben.import(&f, &ben.private, PREVIEW, &source);
+    assert_eq!(preview.status, 200, "{}", preview.text);
+    assert_eq!(plain(&preview.body), expected(true, 3, 0, 0, 0));
+
+    let done = ben.import(&f, &ben.private, PLAIN, &source);
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(plain(&done.body), expected(false, 3, 0, 0, 0));
+
+    let changed = source.replace("SUMMARY:Dentist", "SUMMARY:New dentist");
+    let kept = ben.import(&f, &ben.private, PLAIN, &changed);
+    assert_eq!(kept.status, 200, "{}", kept.text);
+    assert_eq!(plain(&kept.body), expected(false, 0, 2, 1, 0));
+
+    let replaced = ben.import(&f, &ben.private, "?replace=true", &changed);
+    assert_eq!(replaced.status, 200, "{}", replaced.text);
+    assert_eq!(plain(&replaced.body), expected(false, 0, 2, 1, 1));
+
+    let again = ben.import(&f, &ben.private, "?replace=true", &changed);
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(plain(&again.body), expected(false, 0, 3, 0, 0));
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refused_files_store_nothing_and_match() {
     let f = enabled().await;
