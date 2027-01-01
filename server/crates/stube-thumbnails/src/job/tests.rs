@@ -757,6 +757,75 @@ async fn one_accounts_pending_previews_do_not_cap_another() {
     assert_eq!(f.count(JOBS).await, 201);
 }
 
+/// `count` files, each with other content.
+async fn pictures(f: &Fixture, count: usize) -> Vec<(GlobalId, BlobHash)> {
+    let mut files = Vec::new();
+    for number in 0..count {
+        files.push(f.file(&format!("{PICTURE} {number}")).await);
+    }
+    files
+}
+
+#[tokio::test]
+async fn a_burst_queues_no_more_than_an_account_may_have() {
+    let f = Fixture::new().await;
+    let account = AccountId::from_uuid(Uuid::now_v7()).unwrap();
+    let files = pictures(&f, 210).await;
+
+    let asked = files.iter().map(|file| f.ask_as(account, file));
+    futures_util::future::join_all(asked).await;
+
+    assert!(f.count(JOBS).await <= 200);
+    // Some may have been told to ask again before their turn came.
+    for file in &files {
+        f.ask_as(account, file).await;
+    }
+    assert_eq!(f.count(JOBS).await, 200);
+}
+
+#[tokio::test]
+async fn a_burst_of_guests_queues_no_more_than_guests_may_have() {
+    let f = Fixture::new().await;
+    let files = pictures(&f, 40).await;
+
+    let asked = files
+        .iter()
+        .map(|file| f.answer_guest_at(file, ThumbnailSize::Small));
+    futures_util::future::join_all(asked).await;
+
+    assert!(f.count(JOBS).await <= 30);
+    for file in &files {
+        f.answer_guest_at(file, ThumbnailSize::Small).await.unwrap();
+    }
+    assert_eq!(f.count(JOBS).await, 30);
+}
+
+#[tokio::test]
+async fn while_another_request_queues_one_is_told_to_ask_again() {
+    let f = Fixture::new().await;
+    let (made, new) = (
+        f.file(PICTURE).await,
+        f.file(&format!("{PICTURE} new")).await,
+    );
+    f.ask(&made).await;
+    f.render().await;
+    let mut thumbnails = ModuleThumbnails::new(f.store.clone(), "files", Arc::new(NoAuthz));
+    thumbnails.queueing = Arc::default();
+    let _another = Arc::clone(&thumbnails.queueing).lock_owned().await;
+    let ask = async |(file, hash): &(GlobalId, BlobHash)| {
+        let scope = f.scope();
+        let answer = thumbnails.request(&scope, file, hash, "image/gif");
+        tokio::time::timeout(Duration::from_secs(30), answer)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+
+    assert!(matches!(ask(&made).await, Thumbnail::Ready { .. }));
+    assert_eq!(ask(&new).await, Thumbnail::Pending);
+    assert_eq!(f.count("SELECT count(*) FROM core.thumbnails").await, 1);
+}
+
 #[tokio::test]
 async fn waiting_guests_do_not_hold_up_a_member() {
     let f = Fixture::new().await;
