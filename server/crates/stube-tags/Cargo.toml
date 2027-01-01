@@ -1,0 +1,27 @@
+[package]
+name = "stube-tags"
+description = "Private and household tags for the Stube core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+axum = { workspace = true, default-features = false }
+caseless = { workspace = true }
+serde = { workspace = true }
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["derive", "postgres", "uuid"] }
+stube-db.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
+tracing.workspace = true
+unicode-normalization = { workspace = true }
+utoipa = { workspace = true, default-features = false, features = ["macros"] }
+uuid = { workspace = true, features = ["v7"] }
+
+[lints]
+workspace = true

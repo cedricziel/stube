@@ -372,6 +372,7 @@ fn core_migration_sources() -> Vec<migrate::MigrationSource> {
         stube_mcp::migrations(),
         // After identity: `send` reads `core.memberships`.
         stube_notify::migrations(),
+        stube_tags::migrations(),
     ]
 }
 

@@ -1134,6 +1134,7 @@ pub(crate) fn core_module(
         )
         .with_part("mcp", stube_mcp::contribute)
         .with_part("notify", stube_notify::http::contribute(notify))
+        .with_part("tags", stube_tags::contribute)
         .with_tools(crate::core_module::CoreTools::new(
             authz_http.clone(),
             identity_api.clone(),

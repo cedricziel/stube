@@ -213,6 +213,13 @@ class CoreApi {
         decode: (json) => CreatedLink.fromJson(json as Map<String, dynamic>),
       );
 
+  /// createTag
+  Future<Tag> createTag({required NewTag body}) => _client.post<Tag>(
+    '/api/v1/tags',
+    body: body.toJson(),
+    decode: (json) => Tag.fromJson(json as Map<String, dynamic>),
+  );
+
   /// createUpload
   Future<void> createUpload() => _client.post<void>('/api/v1/uploads');
 
@@ -249,6 +256,10 @@ class CoreApi {
   /// deleteServiceAccount
   Future<void> deleteServiceAccount({required String id}) =>
       _client.delete<void>('/api/v1/household/service-accounts/${id}');
+
+  /// deleteTag
+  Future<void> deleteTag({required String id}) =>
+      _client.delete<void>('/api/v1/tags/${id}');
 
   /// dismissNotification
   Future<void> dismissNotification({required String id}) =>
@@ -673,6 +684,12 @@ class CoreApi {
     item: (json) => AccountQuota.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listTags
+  Future<TagList> listTags() => _client.get<TagList>(
+    '/api/v1/tags',
+    decode: (json) => TagList.fromJson(json as Map<String, dynamic>),
+  );
+
   /// markNotificationsRead
   Future<MarkedRead> markNotificationsRead({required MarkRead body}) =>
       _client.post<MarkedRead>(
@@ -951,4 +968,12 @@ class CoreApi {
     ifMatch: ifMatch,
     decode: (json) => ShareItem.fromJson(json as Map<String, dynamic>),
   );
+
+  /// updateTag
+  Future<Tag> updateTag({required String id, required TagChange body}) =>
+      _client.patch<Tag>(
+        '/api/v1/tags/${id}',
+        body: body.toJson(),
+        decode: (json) => Tag.fromJson(json as Map<String, dynamic>),
+      );
 }

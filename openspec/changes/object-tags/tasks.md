@@ -14,9 +14,9 @@ take along. Nobody is offered an update between them.
 
 Scope `core`. About 490 lines. A person or an assistant makes, lists, changes and deletes tags.
 
-- [ ] 1.1 Start with `a_private_tag_is_unknown_to_owner_admin_and_member`, `another_household_finds_no_tag` and `a_name_that_someone_has_privately_is_free`. Add the crate `stube-tags`, the migration and the service with its one access check.
-- [ ] 1.2 Start with `tags_rest_mcp_parity`, `retried_creation_makes_one_tag`, `a_guest_makes_private_tags_only`, `misleading_names_are_refused`, `tag_201_is_refused`, `only_maker_and_managers_change_a_household_tag` and `a_standing_approval_cannot_delete_a_tag`. Add the four routes and tools.
-- [ ] 1.3 Start with `private_tags_leave_no_trace`, which reads the audit log, feed, events, search index and server log. Later groups extend it.
+- [x] 1.1 Start with `a_private_tag_is_unknown_to_owner_admin_and_member`, `another_household_finds_no_tag` and `a_name_that_someone_has_privately_is_free`. Add the crate `stube-tags`, the migration and the service with its one access check.
+- [x] 1.2 Start with `tags_rest_mcp_parity`, `retried_creation_makes_one_tag`, `a_guest_makes_private_tags_only`, `misleading_names_are_refused`, `tag_201_is_refused`, `only_maker_and_managers_change_a_household_tag` and `a_standing_approval_cannot_delete_a_tag`. Add the four routes and tools.
+- [x] 1.3 Start with `private_tags_leave_no_trace`, which reads the audit log, feed, events, search index and server log. Later groups extend it.
 
 ## 2. Put tags on things and list them
 

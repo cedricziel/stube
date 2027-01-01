@@ -207,6 +207,15 @@ impl CoreTools {
         serde_json::to_value(document).map_err(|error| Problem::internal(&error))
     }
 
+    async fn tags(
+        &self,
+        ctx: &dyn ToolCallCtx,
+        action: &str,
+        args: Value,
+    ) -> Result<Value, Problem> {
+        stube_tags::tools::call(self.context()?, ctx, action, args).await
+    }
+
     /// Answers one core tool call.
     fn call<'a>(
         &'a self,
@@ -310,6 +319,7 @@ impl CoreTools {
                 }
                 stube_mcp::core_tools::GET_SETTINGS => self.read_settings(principal, &args).await,
                 stube_mcp::core_tools::UPDATE_SETTINGS => self.update_settings(ctx, &args).await,
+                _ if stube_tags::tools::has(action) => self.tags(ctx, action, args).await,
                 _ => Err(Problem::core(CoreProblem::NotFound)),
             }
         })
@@ -393,13 +403,19 @@ impl Module for CoreModule {
     }
     fn call_target<'a>(
         &'a self,
-        _ctx: &'a dyn ToolCallCtx,
+        ctx: &'a dyn ToolCallCtx,
         action: &'a str,
         args: &'a Value,
     ) -> BoxFuture<'a, Option<String>> {
-        let words = (action == stube_mcp::core_tools::UPDATE_SETTINGS)
-            .then(|| crate::settings::change_in_words(args))
-            .flatten();
-        Box::pin(async { words })
+        Box::pin(async move {
+            match action {
+                stube_mcp::core_tools::UPDATE_SETTINGS => crate::settings::change_in_words(args),
+                _ if stube_tags::tools::has(action) => {
+                    let context = self.tools.as_ref()?.context().ok()?;
+                    stube_tags::tools::target(context, ctx, args).await
+                }
+                _ => None,
+            }
+        })
     }
 }

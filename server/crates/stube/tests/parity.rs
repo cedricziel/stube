@@ -40,6 +40,11 @@ const CASES: &[&str] = &[
     "core_revoke_share_link",
     "core_get_settings",
     "core_update_settings",
+    // The four tags tools: tags_api::tags_rest_mcp_parity
+    "core_list_tags",
+    "core_create_tag",
+    "core_update_tag",
+    "core_delete_tag",
 ];
 
 /// The tools covered by another case or by `tests/api_*` instead.

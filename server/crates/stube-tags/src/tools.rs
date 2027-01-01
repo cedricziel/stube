@@ -1,0 +1,208 @@
+//! The tools for tags. They run the same service as the routes.
+
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use stube_sdk::mcp::{
+    IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec,
+};
+use stube_sdk::{CoreProblem, FieldError, ModuleCtx, Problem};
+
+use crate::service::{Replay, Tags};
+
+/// Lists the tags that exist for the caller.
+const LIST: &str = "list_tags";
+/// Makes a tag.
+const CREATE: &str = "create_tag";
+/// Renames or recolours a tag.
+const UPDATE: &str = "update_tag";
+/// Deletes a tag. The person is always asked.
+const DELETE: &str = "delete_tag";
+
+const ID: &str =
+    "^stube:core:tag:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+
+/// Whether `action` is one of the tools for tags.
+#[must_use]
+pub fn has(action: &str) -> bool {
+    [LIST, CREATE, UPDATE, DELETE].contains(&action)
+}
+
+pub(crate) fn deleted() -> Value {
+    json!({"deleted": true})
+}
+
+/// Answers the call of `action`, which [`has`] knows.
+///
+/// # Errors
+///
+/// As the route of the same name, and `not-found` for another action.
+pub async fn call(
+    ctx: &ModuleCtx,
+    call: &dyn ToolCallCtx,
+    action: &str,
+    mut args: Value,
+) -> Result<Value, Problem> {
+    let tags = Tags::open(ctx, call.principal()).await?;
+    if action == LIST {
+        return answer(&tags.list().await?);
+    }
+    let replay = call
+        .replay()
+        .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+    // The same person asked before, and a tag that they could change never turns private for
+    // someone else, so the first answer tells them nothing new.
+    if let ToolReplay::Stored(value) = replay {
+        return Ok(value.clone());
+    }
+    let replay = Replay::Tool(replay);
+    if action == CREATE {
+        return answer(&tags.create(arguments(args)?, replay).await?);
+    }
+    let id = args.as_object_mut().and_then(|args| args.remove("id"));
+    let id = id.as_ref().and_then(Value::as_str).unwrap_or_default();
+    match action {
+        UPDATE => answer(&tags.update(id, arguments(args)?, replay).await?),
+        DELETE => tags.delete(id, replay).await.map(|()| deleted()),
+        _ => Err(Problem::core(CoreProblem::NotFound)),
+    }
+}
+
+/// The tag of a call, who sees it and what changes, for the question before it runs. None for
+/// a tag that the caller does not see.
+pub async fn target(ctx: &ModuleCtx, call: &dyn ToolCallCtx, args: &Value) -> Option<String> {
+    let tags = Tags::open(ctx, call.principal()).await.ok()?;
+    let (name, household) = tags.named(args["id"].as_str()?).await?;
+    let whose = if household {
+        "for everyone in the household"
+    } else {
+        "only for you"
+    };
+    let colour = args.get("colour").map(|colour| match colour.as_str() {
+        Some(colour) => format!("colour {colour}"),
+        None => "no colour".to_owned(),
+    });
+    let name_after = args["name"].as_str().map(|name| format!("new name {name}"));
+    let changes: Vec<String> = name_after.into_iter().chain(colour).collect();
+    let what = format!("{name}, {whose}");
+    Some(if changes.is_empty() {
+        what
+    } else {
+        format!("{what}: {}", changes.join(", "))
+    })
+}
+
+fn arguments<T: DeserializeOwned>(args: Value) -> Result<T, Problem> {
+    serde_json::from_value(args)
+        .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))
+}
+
+pub(crate) fn answer(value: &impl serde::Serialize) -> Result<Value, Problem> {
+    serde_json::to_value(value).map_err(|error| Problem::internal(&error))
+}
+
+fn colour(description: &str) -> Value {
+    json!({
+        "enum": ["red", "orange", "green", "teal", "blue", "purple", "grey", null],
+        "description": description
+    })
+}
+
+fn tag() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            "colour": colour("null: none"),
+            "household": {"type": "boolean", "description": "true: everyone in the household sees it. false: only you"},
+            "can_change": {"type": "boolean", "description": "Whether you may rename, recolour and delete it"}
+        },
+        "required": ["id", "name", "colour", "household", "can_change"],
+        "additionalProperties": false
+    })
+}
+
+fn object(properties: &Value, required: &[&str]) -> Value {
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false
+    })
+}
+
+pub(crate) fn specs() -> Result<[ToolSpec; 4], IncompleteTool> {
+    let change = ToolAnnotations::new(false, true, true, false);
+    let id = json!({"type": "string", "pattern": ID, "description": "The id from core_list_tags"});
+    let name = json!({"type": "string", "description": "1 to 50 characters"});
+    Ok([
+        ToolSpec::builder(
+            LIST,
+            "List tags",
+            "Lists your private tags and the tags of the household.",
+        )
+        .title_in("de", "Schlagwörter auflisten")
+        .input_schema(object(&json!({}), &[]))
+        .output_schema(object(
+            &json!({"items": {"type": "array", "items": tag()}}),
+            &["items"],
+        ))
+        .annotations(ToolAnnotations::new(true, false, true, false))
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("GET", "/tags")
+        .build()?,
+        ToolSpec::builder(
+            CREATE,
+            "Make a tag",
+            "Makes a tag. It is private unless household is true; then everyone in the household sees its name. Look in core_list_tags first, because a name can be used once.",
+        )
+        .title_in("de", "Schlagwort anlegen")
+        .input_schema(object(
+            &json!({
+                "name": name,
+                "colour": colour("Left out or null: none"),
+                "household": {"type": "boolean", "description": "true: everyone in the household sees and uses it. Left out: only you"}
+            }),
+            &["name"],
+        ))
+        .output_schema(tag())
+        .annotations(ToolAnnotations::new(false, false, false, false))
+        .transactional_replay()
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("POST", "/tags")
+        .build()?,
+        ToolSpec::builder(
+            UPDATE,
+            "Rename or recolour a tag",
+            "Changes the name or the colour of a tag everywhere. What is left out stays as it is. A tag of the household can be changed by who made it and by who manages the household.",
+        )
+        .title_in("de", "Schlagwort umbenennen oder umfärben")
+        .input_schema(object(
+            &json!({"id": id, "name": name, "colour": colour("null: none")}),
+            &["id"],
+        ))
+        .output_schema(tag())
+        .annotations(change)
+        .transactional_replay()
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("PATCH", "/tags/{id}")
+        .build()?,
+        ToolSpec::builder(
+            DELETE,
+            "Delete a tag for good",
+            "Deletes a tag and takes it off everything. It cannot be brought back. What had the tag stays. The person confirms every call.",
+        )
+        .title_in("de", "Schlagwort endgültig löschen")
+        .input_schema(object(&json!({"id": id}), &["id"]))
+        .output_schema(object(
+            &json!({"deleted": {"type": "boolean", "const": true}}),
+            &["deleted"],
+        ))
+        .annotations(change)
+        .always_confirm()
+        .transactional_replay()
+        .output_trust(OutputTrust::Trusted)
+        .rest_counterpart("DELETE", "/tags/{id}")
+        .build()?,
+    ])
+}
