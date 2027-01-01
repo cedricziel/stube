@@ -203,6 +203,10 @@ void main() {
     );
   }
 
+  /// The open form shows the typed text too, so only its closing says a save went through.
+  Future<void> saved(WidgetTester t) =>
+      settleOrFail(t, done: () => name().evaluate().isEmpty, what: 'the save');
+
   Iterable<TableCall> writes() =>
       server.calls.where((call) => call.method != 'GET');
 
@@ -219,7 +223,12 @@ void main() {
     expect(writes(), isEmpty, reason: 'nothing is sent by itself');
 
     await press(t, find.widgetWithText(FilledButton, 'Save'));
-    await until(t, find.text('Hammer drill'), 'the saved row');
+    await saved(t);
+    final stored = await t.runAsync(() => api.getTableRow(id: table, row: row));
+    expect(
+      stored!.cells.values.whereType<TableCellText>().single.value,
+      'Hammer drill',
+    );
     // The revision is the one the row was read with, not one read since.
     expect(writes().single.match, refused.match);
   });
@@ -238,7 +247,7 @@ void main() {
     await openTables(t);
     await until(t, name(), 'the row form');
     await press(t, find.widgetWithText(FilledButton, 'Add row'));
-    await until(t, find.text('Drill'), 'the rows');
+    await saved(t);
 
     expect(writes().single.key, refused.key);
     final rows = await t.runAsync(() => api.listTableRows(id: table));
@@ -285,6 +294,7 @@ void main() {
     await openTables(t);
     await until(t, find.text('not-found'), 'that the table is gone');
 
+    expect(name(), findsNothing);
     expect(find.text('Hammer drill'), findsNothing);
   });
 
@@ -477,6 +487,8 @@ void main() {
     await press(t, save());
     await until(t, find.text('Retry'), 'the problem page');
 
+    expect(find.text('not-found'), findsOneWidget);
+    expect(name(), findsNothing);
     expect(find.text('Hammer drill'), findsNothing);
   });
 
