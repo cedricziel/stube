@@ -25,6 +25,7 @@ import 'device_word.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
+import 'photo_faces.dart';
 import 'photo_zoom_pivot.dart';
 import 'photos_kept_notice.dart';
 import 'photos_link_problem.dart' show ViewerProblemView;
@@ -33,6 +34,7 @@ import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
 import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
+import 'texts/people_words.dart';
 import 'texts/viewer_words.dart';
 
 /// Where to move among the Library's stills.
@@ -464,6 +466,24 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _saveFocus = FocusNode(debugLabel: 'save to device');
   final _sendKey = GlobalKey();
   PhotosSendCopyController? _sendCopy;
+
+  /// Who is in the photo.
+  late final _faces = PhotoFaces(
+    session: widget.session,
+    httpClient: () => widget
+        .createClient(
+          session: widget.session,
+          isCurrent: () => _isCurrent(_generation),
+        )
+        .httpClient,
+    isCurrent: () => _isCurrent(_generation),
+    onAuthenticationFailure: (_) async => _endForSignIn(),
+    onSignInAgain: widget.onSignInAgain == null
+        ? null
+        : (_) async => widget.onSignInAgain?.call(),
+    copies: widget.sendCopy,
+    now: widget.now,
+  );
   final _positionFocus = FocusNode(
     debugLabel: 'still position',
     skipTraversal: true,
@@ -511,8 +531,20 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         onSignInRequired: _endForSignIn,
       );
     }
+    _faces.addListener(_facesChanged);
     _announce();
     _start();
+  }
+
+  void _facesChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Asks who a face is, over the photo and its details.
+  void _askWho(PhotosAssetFace face) {
+    final page = _content.currentContext;
+    if (page == null || !_isCurrent(_generation)) return;
+    unawaited(_faces.ask(page, widget.item.id, face));
   }
 
   /// Requests [PhotosLibraryStillPreview.item] once, unless a server-requested wait
@@ -839,6 +871,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _mayShare = false;
     _linking = false;
     _linkHeld = false;
+    _faces.leave();
     ++_generation;
     _cancelRequest();
     _dropOriginal();
@@ -899,6 +932,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         _loading = false;
       });
       if (!widget.viewOnly) unawaited(_askMayShare(generation));
+      unawaited(_faces.read(widget.item.id));
     } on Object catch (error) {
       if (!_isCurrent(generation)) return;
       final problem = error is StubeProblem ? error : ViewerProblem.preview;
@@ -994,9 +1028,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             isCurrent: () => _isCurrent(generation),
           )
           .photoInfo(widget.item.id);
-      if (_isCurrent(generation) && !widget.viewOnly) {
-        unawaited(_askMayShare(generation));
-      }
+      if (!_isCurrent(generation)) return;
+      if (!widget.viewOnly) unawaited(_askMayShare(generation));
+      unawaited(_faces.read(widget.item.id));
     } on Object catch (error) {
       if (!_isCurrent(generation)) return;
       if (error is StubeProblem) _handleReadProblem(error);
@@ -1163,6 +1197,12 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
               ],
             ),
           ),
+        if (_faces.items.isNotEmpty)
+          FaceList(
+            faces: _faces.items,
+            pictures: _faces.pictures,
+            onPick: _askWho,
+          ),
         if (info.camera.isNotEmpty)
           ListTile(
             leading: const Icon(Icons.photo_camera_outlined),
@@ -1279,6 +1319,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (!mounted || _closed || _retired || _handlingTerminalResult) return;
     if (widget.onSignInAgain != null && !photosSignInEnded(widget.session)) {
       _sendCopy?.stop();
+      _faces.leave();
       setState(() {
         _refused = true;
         _loading = false;
@@ -1413,6 +1454,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (_retired) return;
     _retired = true;
     _clearInfo();
+    _faces.leave();
     ++_generation;
     _cancelRequest();
     _dropOriginal();
@@ -1462,6 +1504,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     widget.ownershipChanges.removeListener(_onOwnershipChanged);
     _retirePreview(rebuild: false);
     _sendCopy?.dispose();
+    _faces.dispose();
     _evictRetiredImage();
     _paintRevocation.dispose();
     _zoom.dispose();
@@ -1748,6 +1791,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
     if (showImage && _choosingAlbum) return _albumPicker();
     final motion = showImage && widget.item.hasMotion;
+    // While zoomed only to hide them again, and never under a notice.
+    final facesButton =
+        showImage &&
+        _faces.items.isNotEmpty &&
+        (!_zoomed || (_faces.shown && _originalNotice == null));
     final showReset = showImage && _zoomed;
     final beside = widget.beside;
     // A narrow bar shrinks the date to make room for its buttons, unreadably so with large
@@ -1902,16 +1950,30 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                                           ),
                                           child: ClipRect(
                                             key: _surface,
-                                            child: ListenableBuilder(
-                                              listenable: _zoom,
-                                              builder: (_, image) =>
-                                                  Transform.scale(
-                                                    scale: _zoom.value.scale,
-                                                    alignment:
-                                                        _zoom.value.pivot,
-                                                    child: image,
+                                            child: Stack(
+                                              children: [
+                                                ListenableBuilder(
+                                                  listenable: _zoom,
+                                                  builder: (_, image) =>
+                                                      Transform.scale(
+                                                        scale:
+                                                            _zoom.value.scale,
+                                                        alignment:
+                                                            _zoom.value.pivot,
+                                                        child: image,
+                                                      ),
+                                                  child: _pixels(),
+                                                ),
+                                                if (_faces.items.isNotEmpty)
+                                                  Positioned.fill(
+                                                    child: FaceFrames(
+                                                      faces: _faces.items,
+                                                      zoom: _zoom,
+                                                      shown: _faces.shown,
+                                                      onPick: _askWho,
+                                                    ),
                                                   ),
-                                              child: _pixels(),
+                                              ],
                                             ),
                                           ),
                                         ),
@@ -1928,7 +1990,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     Align(
                       alignment: AlignmentDirectional.topStart,
                       child: Padding(
-                        padding: EdgeInsets.all(tokens.space2),
+                        padding: EdgeInsetsDirectional.only(
+                          start: tokens.space2,
+                          top: tokens.space2,
+                          bottom: tokens.space2,
+                          // The button for the faces keeps its corner.
+                          end: facesButton
+                              ? tokens.space2 * 2 + tokens.touchTarget
+                              : tokens.space2,
+                        ),
                         child: PhotosLibraryPreviewPaintGate(
                           revocation: _paintRevocation,
                           child: FilledButton.tonalIcon(
@@ -1936,6 +2006,17 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                             icon: const Icon(Icons.motion_photos_on),
                             label: Text(_says.playMotion),
                           ),
+                        ),
+                      ),
+                    ),
+                  if (facesButton)
+                    Align(
+                      alignment: AlignmentDirectional.topEnd,
+                      child: Padding(
+                        padding: EdgeInsets.all(tokens.space2),
+                        child: PhotosLibraryPreviewPaintGate(
+                          revocation: _paintRevocation,
+                          child: _facesButton(context, tokens),
                         ),
                       ),
                     ),
@@ -1989,6 +2070,19 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         ),
         if (sheet) _infoSheet(context),
       ],
+    );
+  }
+
+  /// Shows and hides the frames, for who has no mouse to point with.
+  Widget _facesButton(BuildContext context, StubeTokens tokens) {
+    final says = PeopleWords.of(context);
+    return IconButton.filledTonal(
+      tooltip: _faces.shown ? says.hideFaces : says.showFaces,
+      isSelected: _faces.shown,
+      style: IconButton.styleFrom(minimumSize: Size.square(tokens.touchTarget)),
+      onPressed: () => _faces.shown = !_faces.shown,
+      icon: const Icon(Icons.face_outlined),
+      selectedIcon: const Icon(Icons.face),
     );
   }
 

@@ -84,6 +84,12 @@ To check when a photo was taken, open it in the Library and tap **Photo info** (
 
 ![Photo info on a 390 dp wide screen, in a sheet over the lower part of the photo: the date and time, the place, the camera, and the file name with its dimensions and size. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-info.png)
 
+### See who is in a photo
+
+If your household lets Stube recognise people, a photo with faces has a round button with a face over its upper corner. Tap **Show faces** to frame each face with the name below it, or with a question mark if nobody gave it a name. With a mouse, point at a face instead. **Photo info** lists the same people under **In this photo**.
+
+Tap a face to open that person's photos, to name them, or to say that it is **Somebody else**. A name for somebody new to you goes to all photos that Stube found of them. Any other answer changes only this face. If somebody already has the name you type, Stube offers that person first, so you don't get two of them. Stube asks before it makes one person of two, because that cannot be undone. Everyone in the household who sees the photo sees the name. Guests and people with a link see no faces.
+
 To leave the preview, use **Back to Library**, your system Back, or Escape on a keyboard. All three return you to the Library tile you were on:
 
 - If you stayed on the same photo, keyboard focus returns to the tile you opened. You keep the same scroll position unless resizing the window put the tile out of view. In that case the Library scrolls just enough to show it.

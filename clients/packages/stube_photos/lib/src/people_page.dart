@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'person_face.dart';
 import 'person_page.dart';
 import 'person_question_dialog.dart';
+import 'photo_faces.dart' show peopleCorrected;
 import 'photos_kept_notice.dart';
 import 'photos_send_copy.dart';
 import 'texts/album_words.dart';
@@ -110,14 +111,21 @@ class _PeoplePageState extends State<PeoplePage> {
     now: widget.now,
   );
 
+  /// Whether somebody was named or corrected in a photo above this page.
+  bool _stale = false;
+
   @override
   void initState() {
     super.initState();
+    peopleCorrected.addListener(_corrected);
     unawaited(_readAgain());
   }
 
+  void _corrected() => _stale = true;
+
   @override
   void dispose() {
+    peopleCorrected.removeListener(_corrected);
     _faces.dispose();
     for (final route in [?_question, ?_personRoute]) {
       // The tree is being torn down, so the route leaves after this frame.
@@ -171,10 +179,12 @@ class _PeoplePageState extends State<PeoplePage> {
   Future<void> _switch({required bool on}) async {
     if (!_current || _question != null) return;
     var sent = false;
+    var open = true;
     await showStubeDialog<bool>(
       context: context,
       builder: (dialog) {
-        _question = ModalRoute.of(dialog);
+        // Built again while it closes, which must not hold the next one back.
+        if (open) _question = ModalRoute.of(dialog);
         return PersonQuestionDialog(
           title: (says) => on ? says.facesOnQuestion : says.facesOffQuestion,
           about: (says) => on ? says.facesOnDetail : says.facesOffDetail,
@@ -189,6 +199,7 @@ class _PeoplePageState extends State<PeoplePage> {
         );
       },
     );
+    open = false;
     _question = null;
     if (!sent || !_current) return;
     // Also without an answer: it may have been done.
@@ -248,6 +259,9 @@ class _PeoplePageState extends State<PeoplePage> {
     );
     await Navigator.of(context).push(route);
     _personRoute = null;
+    if (!_stale || !_current) return;
+    _stale = false;
+    await _readAgain();
   }
 
   void _changed(PhotosPerson person) {
