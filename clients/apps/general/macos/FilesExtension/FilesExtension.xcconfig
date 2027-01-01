@@ -1,0 +1,17 @@
+#include "Switch.xcconfig"
+CODE_SIGNING_ALLOWED = $(STUBE_FILES_EXTENSION)
+// Hub itself still runs on macOS 12, where it doesn't offer the place.
+MACOSX_DEPLOYMENT_TARGET = 14.0
+SWIFT_VERSION = 5.0
+SKIP_INSTALL = YES
+PRODUCT_BUNDLE_IDENTIFIER = dev.stube.general.files
+PRODUCT_NAME = FilesExtension
+APPLICATION_EXTENSION_API_ONLY = YES
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = ../ios/FilesExtension/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = Stube
+CURRENT_PROJECT_VERSION = $(FLUTTER_BUILD_NUMBER)
+MARKETING_VERSION = $(FLUTTER_BUILD_NAME)
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_ENTITLEMENTS = FilesExtension/FilesExtension.entitlements
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks

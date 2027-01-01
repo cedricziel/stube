@@ -1,7 +1,12 @@
-import Flutter
+#if os(macOS)
+  import FlutterMacOS
+#else
+  import Flutter
+#endif
 import StubeFiles
 
-/// Lets Dart show Stube in the Files app (`lib/files_place.dart`).
+/// Lets Dart show Stube in the Files app or Finder (`lib/files_place.dart`).
+@available(macOS 14, *)
 final class FilesPlaceHandler {
   private let keeper: PlaceKeeper
 

@@ -45,6 +45,7 @@ typealias Digest = @Sendable (URL) throws -> Data
 
 /// Answers what the Files app and Finder ask about a household's files. Keeps no index: the
 /// system stores the items, and the server is asked each time.
+@available(macOS 14, *)
 public actor FilesPlace {
     /// The most IDs the server takes at once.
     private static let batch = 100

@@ -8,6 +8,7 @@ public struct TrashCursor: Sendable {
 }
 
 /// The trash of all spaces, as one. Each function may be repeated after any error.
+@available(macOS 14, *)
 extension FilesPlace {
     /// Part of the trash. `next` asks for the rest.
     public func trashed(after cursor: TrashCursor?) async throws -> (items: [PlaceItem], next: TrashCursor?) {

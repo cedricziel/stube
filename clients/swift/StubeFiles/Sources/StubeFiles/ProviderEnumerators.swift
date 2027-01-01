@@ -5,6 +5,7 @@
     struct Unchecked<Value>: @unchecked Sendable { let value: Value }
 
     /// Lists one folder, or the spaces.
+    @available(macOS 14, *)
     final class FolderEnumerator: NSObject, NSFileProviderEnumerator {
         private let place: FilesPlace
         private let folder: NSFileProviderItemIdentifier
@@ -41,6 +42,7 @@
     }
 
     /// Lists the trash of all spaces.
+    @available(macOS 14, *)
     final class TrashEnumerator: NSObject, NSFileProviderEnumerator {
         private let place: FilesPlace
 
@@ -67,6 +69,7 @@
     }
 
     /// Tells the system what changed. Changes of all folders arrive here.
+    @available(macOS 14, *)
     final class ChangesEnumerator: NSObject, NSFileProviderEnumerator {
         private let place: FilesPlace
         private let shelf: AnchorShelf

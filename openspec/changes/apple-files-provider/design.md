@@ -38,6 +38,12 @@ The extension implements the replicated File Provider protocol: the system owns 
 
 `clients/swift/StubeFiles` holds the translation between Files and the File Provider types, the change states, the saves and the sign-in. It depends on `StubeAPI` only. The iOS and macOS extension targets hold the principal class and their entitlements. Tests call the package against a fake HTTP server, without a device.
 
+Hub runs on macOS 12 and later, and the package compiles for it, but the place exists only from macOS 14. On older versions Hub registers no channel for it, so it is not offered.
+
+The Mac extension shares the principal class, the `Info.plist` and the German strings with iOS by reference. Its own entitlements add the app sandbox, which macOS requires of an extension, and the network client. It has no app group: that is for a shared document folder, and the system keeps the copies here. Whether Finder accepts the extension without one is checked with the first signed build.
+
+macOS kills a program that names a Keychain group without a provisioning profile. So the build setting `STUBE_FILES_EXTENSION` is off by default: every build compiles the extension, and only a signed build that turns the setting on contains it. Hub's Keychain groups join `AppStore.entitlements` in the same change as the Mac profile and the signing lane, so that no release changes its signing before the extension ships. Hub's first group then has the name of its application identifier, the group its tokens are already in, so an installed Hub stays signed in; the first signed build checks that.
+
 ### Item identity
 
 An item's identifier is its global ID, so a rename or move keeps it. The root lists the spaces: a space's folder has the identifier of its root folder, and its name is the space's name, or **Home**. Nothing can be created, renamed or trashed at the top level, because a space is made in Hub.

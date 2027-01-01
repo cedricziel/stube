@@ -578,6 +578,24 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertEqual("$(AppIdentifierPrefix)dev.stube.general", hub[0])
         self.assertEqual(hub[1:], files)
 
+    def test_mac_files_extension_stays_out_of_hubs_own_sign_in(self):
+        mac = ROOT / "clients/apps/general/macos"
+
+        def read(path):
+            return plistlib.loads((mac / path).read_bytes())
+
+        files = read("FilesExtension/FilesExtension.entitlements")
+        self.assertEqual([read("Runner/Info.plist")["StubeKeychainGroup"]], files["keychain-access-groups"])
+        self.assertNotEqual("$(AppIdentifierPrefix)dev.stube.general", files["keychain-access-groups"][0])
+        self.assertTrue(files["com.apple.security.app-sandbox"])
+        self.assertTrue(files["com.apple.security.network.client"])
+        self.assertIn("dev.stube.general.files\n", (mac / "FilesExtension/FilesExtension.xcconfig").read_text())
+        # macOS refuses to start a program with Keychain groups and no profile, so builds
+        # without a team leave them and the extension out.
+        for name in ("DebugProfile", "Release"):
+            self.assertNotIn("keychain-access-groups", read(f"Runner/{name}.entitlements"))
+        self.assertIn("STUBE_FILES_EXTENSION = NO\n", (mac / "FilesExtension/Switch.xcconfig").read_text())
+
     def test_match_targets_the_existing_team_and_apps(self):
         matchfile = MATCHFILE.read_text()
 

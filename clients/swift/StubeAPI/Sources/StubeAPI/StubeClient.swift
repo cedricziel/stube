@@ -36,12 +36,20 @@ public struct StubeClient: Sendable {
     }
 
     private static func checked(_ origin: String) throws -> String {
-        guard let url = URL(string: origin, encodingInvalidCharacters: false),
+        guard let url = strictURL(origin),
             url.scheme == "https", let host = url.host, !host.isEmpty,
             url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
             ["", "/"].contains(url.path)
         else { throw StubeClientError.origin }
         return origin.hasSuffix("/") ? String(origin.dropLast()) : origin
+    }
+
+    private static func strictURL(_ text: String) -> URL? {
+        #if os(macOS)
+            // Before macOS 14 this initializer refuses invalid characters itself.
+            guard #available(macOS 14, *) else { return URL(string: text) }
+        #endif
+        return URL(string: text, encodingInvalidCharacters: false)
     }
 
     func request(_ path: [String], query: [(String, String?)]) throws -> URLRequest {
@@ -61,6 +69,8 @@ public struct StubeClient: Sendable {
 
     /// Sends `request` and stores the answer in a file, which then belongs to the caller.
     /// `started` gets the task, to follow or cancel it.
+    /// From macOS 13, because before that the system does not say when the task starts.
+    @available(macOS 13, *)
     public func download(
         _ request: URLRequest, started: @escaping @Sendable (URLSessionTask) -> Void = { _ in }
     ) async throws -> URL {
