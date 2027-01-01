@@ -59,7 +59,7 @@ enum WatchDirectFailure {
   refused,
 }
 
-/// Lets the paired Watch read shared lists without the iPhone, for one account in one household.
+/// Lets the paired Watch work without the iPhone, for one account in one household.
 ///
 /// It hands the Watch a code that works once, never a token of Hub.
 final class WatchDirect extends ChangeNotifier {

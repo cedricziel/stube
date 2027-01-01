@@ -176,7 +176,7 @@ struct Shopping {
   private var context: String?
   private var selection: String?
   private var pending: (id: UUID, writing: Bool, suspended: Bool, direct: Bool)?
-  /// Only the server answers. What needs the phone is turned off.
+  /// Only the server answers.
   private(set) var phoneAway = false
   /// The Watch had a sign-in of its own and lost it.
   private(set) var accessEnded = false
@@ -255,8 +255,14 @@ struct Shopping {
   /// The waiting tap is about to be sent or is given up.
   mutating func release() { holding = false }
 
-  /// The day or the time zone of a kept Today may be wrong now.
-  mutating func clockChanged() { kept[Self.todayRoute] = nil }
+  /// The day or the time zone of Today may be wrong now.
+  mutating func clockChanged() {
+    kept[Self.todayRoute] = nil
+    if page?.selected == Self.todayRoute {
+      page = nil
+      updated = nil
+    }
+  }
 
   /// Gives up waiting for a reply without calling the Watch offline yet.
   mutating func interrupt(holding: Bool = false) {
@@ -273,13 +279,12 @@ struct Shopping {
     case meeting
   }
 
-  /// The phone reads Today. The rest goes there only when the server is gone. A change that was
-  /// sent stays on its way.
+  /// The phone is asked only when the server is gone. A change that was sent stays on its way.
   func way(to list: String?, tapped: Bool, signedIn: Bool, serverGone: Bool) -> Way {
     if tapped, let sentBy { return sentBy }
     guard signedIn else { return .phone }
+    if !serverGone { return .server }
     let list = target(list)
-    if !serverGone, list != Self.todayRoute { return .server }
     return context == nil && (tapped || list != nil && list != Self.todayRoute) ? .meeting : .phone
   }
 
@@ -299,18 +304,12 @@ struct Shopping {
   /// Something waits for the phone.
   var needsPhone: Bool { holding || pending?.direct == false }
 
-  /// The server still answers, so shared lists stay. What only the phone reads goes.
+  /// The server still answers, so what was read stays.
   mutating func losePhone() {
     phoneAway = true
     interrupted = false
     holding = false
     if pending?.direct == false { pending = nil }
-    kept[Self.todayRoute] = nil
-    if selection == Self.todayRoute {
-      page = nil
-      updated = nil
-      selection = nil
-    }
   }
 
   /// Who may have got the change that has no answer yet.

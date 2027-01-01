@@ -72,6 +72,18 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     publishCount()
     session.delegate = self
     session.activate()
+    for change in [Notification.Name.NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
+      NotificationCenter.default.addObserver(forName: change, object: nil, queue: .main) {
+        [weak self] _ in
+        // Otherwise the phone says so.
+        if let self, self.signedIn { self.clockChanged() }
+      }
+    }
+  }
+
+  private func clockChanged() {
+    shopping.clockChanged()
+    if path.last == Shopping.todayRoute { refresh() }
   }
 
   func transition(to phase: ScenePhase) {
@@ -163,7 +175,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   private func askServer(_ request: Shopping.Request, orPhone: @escaping () -> Void) {
     Task { @MainActor in
-      let answer = await lists.answer(request, at: .now)
+      let asked = Date.now
+      let answer = await lists.answer(request, at: asked)
       if case .ended = answer {
         // False if Hub turned it off in the meantime, which needs no notice.
         let expected = signedIn
@@ -177,9 +190,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       }
       let expected = shopping.isPending(request)
       if case .reply(let fields) = answer {
-        let reread = shopping.receive(fields, for: request, at: .now)
+        let reread = shopping.receive(fields, for: request, at: asked)
         if expected { followPhone() }
-        if reread { refresh() }
+        // Midnight may have passed since it asked for Today.
+        if reread || expected && shopping.deadline.map({ $0 <= .now }) == true { refresh() }
       } else if expected {
         shopping.unsent(request)
         orPhone()
@@ -210,7 +224,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  /// Without the phone for a second, a Watch with its own sign-in turns off what needs it.
+  /// Without the phone for a second, a Watch with its own sign-in goes on with the server alone.
   private func followPhone() {
     missing?.cancel()
     missing = nil
@@ -231,7 +245,6 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   private func losePhone() {
     shopping.losePhone()
-    if path.last == Shopping.todayRoute { path = [] }
     if shopping.page == nil, !shopping.loading { refresh() }
   }
 
@@ -378,8 +391,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
         if self.signedIn { Task { _ = await self.answer(["directOff": ""]) } }
       }
       if message["clockChanged"] != nil {
-        self.shopping.clockChanged()
-        if self.path.last == Shopping.todayRoute { self.refresh() }
+        self.clockChanged()
         return
       }
       guard let id = message["invalidate"] as? String, id != self.lastInvalidation else { return }
@@ -406,7 +418,6 @@ struct ShoppingView: View {
         NavigationLink(value: Shopping.todayRoute) {
           Label("Today", systemImage: "calendar")
         }
-        .disabled(shopping.phoneAway)
         if let page = shopping.directory, shopping.message == nil || shopping.restored {
           Section {
             NavigationLink(value: Shopping.assigned) {
@@ -520,11 +531,8 @@ struct ShoppingView: View {
   }
 
   @ViewBuilder private var alone: some View {
-    if shopping.phoneAway && shopping.message == nil {
-      Text("Today needs the iPhone nearby.").font(.footnote)
-      if shopping.changeNeedsPhone {
-        Text("The last change went through the iPhone. Bring it nearby to check.").font(.footnote)
-      }
+    if shopping.changeNeedsPhone && shopping.message == nil {
+      Text("The last change went through the iPhone. Bring it nearby to check.").font(.footnote)
     }
   }
 

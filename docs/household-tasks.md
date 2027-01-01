@@ -182,19 +182,19 @@ Add **Hub Tasks** to a circular complication slot on your watch face. Open a sha
 
 If Hub is missing on the Watch, open the Watch app on the paired iPhone and install Hub under **My Watch → Available Apps**. Open Hub on the iPhone again after signing in or switching households.
 
-Choose **Lists → Today** to see the next timed event starting today on a calendar you show, plus weekly chores assigned to you that are due or overdue in shared lists. Today uses the iPhone’s local time. Tap a chore to open its shared list. Go back to Today to see what’s still due.
+Choose **Lists → Today** to see the next timed event starting today on a calendar you show, plus weekly chores assigned to you that are due or overdue in shared lists. Today uses the iPhone’s local time, or the Watch’s own if you use the [Watch without iPhone](#use-the-watch-without-iphone). Tap a chore to open its shared list. Go back to Today to see what’s still due.
 
-If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
+If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Check that Hub can reach your server, bring the iPhone nearby unless you use the Watch without it, and tap the circular arrow to refresh.
 
 ### Use the Watch without iPhone
 
-You can go shopping and finish a chore with only the Watch, while your iPhone is at home or switched off: read shared lists, add items, check them off and undo that, and open **My due tasks** and complete a weekly task. The Watch needs cellular or Wi-Fi, and your server needs a public address that starts with https.
+Everything in Hub on the Watch then works while your iPhone is at home or switched off: you can go shopping with a shared list, complete a weekly task and check **Today**. The Watch needs cellular or Wi-Fi, and your server needs a public address that starts with https.
 
 1. Open Hub on the Watch and keep it near your iPhone.
 2. In Hub on the iPhone, open **Settings → Use the Watch without iPhone**.
 3. Tap **Turn on** and wait until Hub says that your Watch is connected.
 
-The Watch then asks your server first, and your iPhone only when it cannot reach the server. To open **Today**, keep the iPhone nearby.
+The Watch then asks your server first, and your iPhone only when it cannot reach the server. Keep the iPhone nearby only if the Watch says that the last change went through it. The Watch then checks there whether the change arrived.
 
 #### Read a list without a connection
 

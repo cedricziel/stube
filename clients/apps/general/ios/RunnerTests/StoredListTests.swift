@@ -194,7 +194,8 @@ struct StoredListTests {
     #expect(watch.shopping.deadline == watch.after(600 + 4 * 3600))
   }
 
-  @Test func storesNoChores() throws {
+  @Test(arguments: [true, false])
+  func storesNoChores(direct: Bool) throws {
     let watch = Watch()
     watch.read("l")
     #expect(watch.text.contains("Milk"))
@@ -208,7 +209,7 @@ struct StoredListTests {
       page["items"] = [] as [Any]
       page["zone"] = "Europe/Berlin"
       page["calendarAvailable"] = true
-      watch.read(id, page, direct: false)
+      watch.read(id, page, direct: direct)
       #expect(watch.shopping.page?.selected == id)
       #expect(!watch.text.contains("Bins"))
       #expect(watch.text.contains("Milk"))

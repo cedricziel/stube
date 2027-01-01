@@ -1,8 +1,8 @@
 import Foundation
 import StubeAPI
 
-/// Reads and changes shared lists and their weekly tasks on the server, by the same rules as Hub
-/// (`lib/watch_shopping.dart` and `lib/watch_chores.dart`).
+/// Reads and changes shared lists and their weekly tasks on the server, and reads Today, by the
+/// same rules as Hub (`lib/watch_shopping.dart`, `watch_chores.dart` and `watch_today.dart`).
 struct DirectLists {
   enum Answer {
     /// The server's answer, with the fields that the phone would send.
@@ -13,7 +13,7 @@ struct DirectLists {
     case ended
   }
 
-  /// Stands against a change, before anything is sent.
+  /// Stands against a change before anything is sent, or against a part of Today.
   private struct Refusal: Error { let status: String }
 
   /// Stands for the phone's handle, which these pages do not have.
@@ -73,10 +73,10 @@ struct DirectLists {
     let client = try await signIn.client(fresh: fresh)
     guard let member = try await signIn.stored() else { throw WatchSignIn.Failure.ended }
     let today = now.formatted(Date.ISO8601FormatStyle(timeZone: zone).year().month().day())
-    let lists = try await all {
-      let page = try await client.listTaskLists(cursor: $0)
-      return (page.items, page.nextCursor)
-    }.filter { $0.kind == "shared" }
+    if request.list == Shopping.todayRoute {
+      return try fields(await day(for: member, at: now, in: zone, client))
+    }
+    let lists = try await shared(client)
     let assigned = request.list == Shopping.assigned
     let selected = request.list ?? (lists.first { $0.legacy == "shopping" } ?? lists.first)?.id
     guard selected == nil || assigned || lists.contains(where: { $0.id == selected })
@@ -114,6 +114,78 @@ struct DirectLists {
       event: nil, zone: nil, calendarAvailable: nil, today: today, next: next, chores: rows,
       member: member.member)
     return try fields(page)
+  }
+
+  /// The weekly tasks and the calendar of one day. Each may be missing without the other.
+  private func day(
+    for member: StoredWatchSignIn, at now: Date, in zone: TimeZone, _ client: StubeClient
+  ) async throws -> Shopping.Page {
+    let window = ShoppingBridge.todayWindow(at: now, zone: zone)
+    guard let today = window["from"], let end = window["to"] else {
+      throw Refusal(status: "unavailable")
+    }
+    async let tasks = part {
+      try await due(shared(client), for: member.account, by: today, client).map {
+        Shopping.Page.Chore(
+          id: $0.chore.id, title: $0.chore.title, dueOn: $0.chore.dueOn, list: $0.list,
+          repeatsOnPhone: nil)
+      }
+    }
+    async let calendar = part { try await event(from: today, to: end, at: now, in: zone, client) }
+    let (chores, event) = try await (tasks, calendar)
+    if case .failure(let lost as URLError) = chores, case .failure(is URLError) = event {
+      throw lost
+    }
+    var available = false
+    if case .success = event { available = true }
+    return Shopping.Page(
+      context: Self.context, household: member.name, lists: [], selected: Shopping.todayRoute,
+      items: [], event: try? event.get(), zone: zone.identifier,
+      calendarAvailable: available, today: today, chores: try? chores.get(),
+      member: member.member)
+  }
+
+  /// A part that cannot be read stays missing. It never counts as empty.
+  private func part<Part: Sendable>(
+    _ read: @Sendable () async throws -> Part
+  ) async throws -> Result<Part, any Error> {
+    do {
+      return .success(try await read())
+    } catch let error as StubeResponseError where [401, 410].contains(error.status) {
+      throw error
+    } catch {
+      return .failure(error)
+    }
+  }
+
+  /// The next one that starts today. Without `shown`, the server would name hidden calendars too.
+  private func event(
+    from today: String, to end: String, at now: Date, in zone: TimeZone, _ client: StubeClient
+  ) async throws -> Shopping.Page.Event? {
+    var cursor: String?
+    repeat {
+      let page = try await client.listCalendarOccurrences(
+        from: today, to: end, timeZone: zone.identifier, shown: true, cursor: cursor)
+      guard !page.incomplete else { throw Refusal(status: "unavailable") }
+      for event in page.items where event.cancelled != true {
+        if event.allDay { continue }
+        guard !event.tooOften else { throw Refusal(status: "unavailable") }
+        // Hub compares whole seconds.
+        guard event.start.hasPrefix(today + "T"),
+          try Date(event.start, strategy: .iso8601).timeIntervalSince(now) > -1
+        else { continue }
+        return .init(title: event.title, start: event.start)
+      }
+      cursor = page.nextCursor
+    } while cursor != nil
+    return nil
+  }
+
+  private func shared(_ client: StubeClient) async throws -> [TaskList] {
+    try await all {
+      let page = try await client.listTaskLists(cursor: $0)
+      return (page.items, page.nextCursor)
+    }.filter { $0.kind == "shared" }
   }
 
   private func items(_ list: String, _ client: StubeClient) async throws -> [ShoppingItem] {

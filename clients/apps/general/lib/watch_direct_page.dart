@@ -7,7 +7,7 @@ import 'texts/devices_texts.dart';
 import 'texts/hub_texts.dart';
 import 'watch_direct.dart';
 
-/// Lets the Watch read shared lists without the iPhone, or ends that.
+/// Lets the Watch work without the iPhone, or ends that.
 class WatchDirectPage extends StatelessWidget {
   /// Creates the page for [watch].
   const WatchDirectPage({required this.watch, super.key});
