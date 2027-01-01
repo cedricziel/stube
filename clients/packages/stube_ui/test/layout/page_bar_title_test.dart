@@ -114,6 +114,31 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a_title_that_fits_only_without_bold_text_takes_two_lines', (
+    tester,
+  ) async {
+    // 231 px in the normal weight and 234 in bold, in 232 px of room.
+    const words = 'Geteilte Fotos ansehen';
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(boldText: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await _opened(tester, const StubeAppBar(title: words));
+    expect(_cut(tester, words), isFalse);
+    _inTheBar(tester, words);
+  });
+
+  testWidgets('a_grown_bar_keeps_room_above_and_below_its_words', (
+    tester,
+  ) async {
+    await _opened(tester, const StubeAppBar(title: long), textScale: 2);
+    final bar = tester.getRect(find.byType(AppBar));
+    final words = tester.getRect(find.text(long));
+    final room = StubeTheme.light().extension<StubeTokens>()!.space1;
+    expect(bar.height, greaterThan(kToolbarHeight));
+    expect(words.top - bar.top, greaterThanOrEqualTo(room));
+    expect(bar.bottom - words.bottom, greaterThanOrEqualTo(room));
+  });
+
   testWidgets('a_short_title_keeps_the_bar_low', (tester) async {
     await _opened(
       tester,

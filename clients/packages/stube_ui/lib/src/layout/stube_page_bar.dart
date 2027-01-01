@@ -172,6 +172,32 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
+/// [words] laid out in [width] as a [Text] would draw them: bold when the person asks for
+/// bold text. Says how high they are and whether they end in an ellipsis.
+({double height, bool cut}) _measure(
+  BuildContext context,
+  String words,
+  TextStyle? style, {
+  required double width,
+  required int lines,
+  required TextScaler scaler,
+}) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: words,
+      style: MediaQuery.boldTextOf(context)
+          ? (style ?? const TextStyle()).copyWith(fontWeight: FontWeight.bold)
+          : style,
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: scaler,
+    maxLines: lines,
+  )..layout(maxWidth: math.max(0, width));
+  final result = (height: painter.height, cut: painter.didExceedMaxLines);
+  painter.dispose();
+  return result;
+}
+
 /// [bar] at its own height: the scaffold allows the tallest one, which it would otherwise fill.
 Widget _sized(
   BuildContext context,
@@ -282,17 +308,14 @@ class StubeBarTitle extends StatelessWidget {
       String words,
       TextStyle? style,
       int lines,
-    ) {
-      final painter = TextPainter(
-        text: TextSpan(text: words, style: style),
-        textDirection: Directionality.of(context),
-        textScaler: scaler,
-        maxLines: lines,
-      )..layout(maxWidth: math.max(0, width));
-      final result = (height: painter.height, cut: painter.didExceedMaxLines);
-      painter.dispose();
-      return result;
-    }
+    ) => _measure(
+      context,
+      words,
+      style,
+      width: width,
+      lines: lines,
+      scaler: scaler,
+    );
 
     final text = theme.textTheme;
     final large = theme.appBarTheme.titleTextStyle ?? text.titleLarge;
@@ -302,7 +325,9 @@ class StubeBarTitle extends StatelessWidget {
     final height =
         measure(title, text.titleMedium, 2).height +
         (subtitle == null ? 0 : measure(subtitle, text.bodySmall, 1).height);
-    return math.max(kToolbarHeight, height.ceilToDouble());
+    // A bar that grows for its words leaves them some room above and below.
+    final room = theme.extension<StubeTokens>()?.space1 ?? 0;
+    return math.max(kToolbarHeight, height.ceilToDouble() + 2 * room);
   }
 
   @override
@@ -313,17 +338,14 @@ class StubeBarTitle extends StatelessWidget {
       if (!whole) {
         return LayoutBuilder(
           builder: (context, constraints) {
-            final line = TextPainter(
-              text: TextSpan(
-                text: title,
-                style: DefaultTextStyle.of(context).style,
-              ),
-              textDirection: Directionality.of(context),
-              textScaler: MediaQuery.textScalerOf(context),
-              maxLines: 1,
-            )..layout(maxWidth: constraints.maxWidth);
-            final fits = !line.didExceedMaxLines;
-            line.dispose();
+            final fits = !_measure(
+              context,
+              title,
+              DefaultTextStyle.of(context).style,
+              width: constraints.maxWidth,
+              lines: 1,
+              scaler: MediaQuery.textScalerOf(context),
+            ).cut;
             if (fits) return Text(title, semanticsLabel: titleLabel);
             return FittedBox(
               fit: BoxFit.scaleDown,
