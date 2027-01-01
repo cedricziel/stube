@@ -144,9 +144,11 @@ Restoring takes the book's lock and then:
 2. **The contact is still or again there:** its current version becomes a `replaced` row, then
    the kept one takes its place. When both say the same, nothing is written.
 
-Then the restored row goes. A book that is full answers 507 and the row stays. Search, sync
-and birthdays follow as with any creation or edit, and an event gets its reminders back; one
-whose time has passed does not ring.
+Then the restored row goes. A book that is full answers 507 and the row stays. A kept contact
+that cannot be read answers 409 `urn:stube:problem:conflict` with a detail that it cannot be
+restored, whether or not a contact with its UID is there; the row stays and nothing else
+changes. Search, sync and birthdays follow as with any creation or edit, and an event gets its
+reminders back; one whose time has passed does not ring.
 
 A repeated request with the same `Idempotency-Key` gets the first answer. Without one it
 answers 404, because the row is gone.

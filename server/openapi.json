@@ -15132,6 +15132,9 @@
           "404": {
             "description": "Unknown or hidden address book or deletion, or the 30 days are over"
           },
+          "409": {
+            "description": "The kept contact cannot be read and so cannot be restored"
+          },
           "422": {
             "content": {
               "application/problem+json": {

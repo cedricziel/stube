@@ -10184,6 +10184,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The kept contact cannot be read and so cannot be restored */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Invalid request */
             422: {
                 headers: {
