@@ -22,6 +22,7 @@ mod library;
 mod people;
 mod people_api;
 mod people_correct;
+mod people_correct_mcp;
 mod people_delete;
 mod people_edit;
 mod people_mcp;
@@ -337,7 +338,10 @@ impl PhotoIntelligence for Reading {
             );
         }
         cluster::contribute(contributions, self);
-        for tool in people_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
+        let read = people_mcp::tools().map_err(|error| ModuleError(error.to_string()))?;
+        let correct =
+            people_correct_mcp::tools().map_err(|error| ModuleError(error.to_string()))?;
+        for tool in read.into_iter().chain(correct) {
             contributions.add(tool);
         }
         for route in people_api::routes(&self.store) {
@@ -366,7 +370,22 @@ impl PhotoIntelligence for Reading {
         action: &'a str,
         args: serde_json::Value,
     ) -> BoxFuture<'a, Option<Result<serde_json::Value, Problem>>> {
-        Box::pin(people_mcp::call(&self.store, tool, action, args))
+        Box::pin(async move {
+            let done = people_correct_mcp::call(&self.store, tool, action, args.clone()).await;
+            match done {
+                Some(done) => Some(done),
+                None => people_mcp::call(&self.store, tool, action, args).await,
+            }
+        })
+    }
+
+    fn call_target<'a>(
+        &'a self,
+        tool: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(people_correct_mcp::target(&self.store, tool, action, args))
     }
 
     fn preview_ready<'a>(

@@ -21,12 +21,14 @@ use crate::intelligence::PhotosStore;
 
 /// Deletes `person`, whom the caller must see, with all their faces, also those in photos that
 /// the caller does not see. Only the places stay, so that the faces are not found there again.
-async fn remove(
+/// `completion` keeps `answer` for a retry.
+pub(super) async fn remove(
     store: &PhotosStore,
     scope: &TxScope,
     principal: &Principal,
     person: Uuid,
     completion: Option<&IdempotencyCompletion>,
+    answer: &StoredResponse,
 ) -> Result<(), Problem> {
     let ctx = store.ctx()?;
     let who = [person];
@@ -51,12 +53,7 @@ async fn remove(
     }
     people::publish(ctx, &mut tx, DELETED, person, &serde_json::json!({})).await?;
     if let Some(completion) = completion {
-        let stored = StoredResponse {
-            status: StatusCode::NO_CONTENT.as_u16(),
-            headers: Vec::new(),
-            body: Vec::new().into(),
-        };
-        completion.complete(tx.conn(), &stored).await?;
+        completion.complete(tx.conn(), answer).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -72,7 +69,13 @@ pub(super) fn route(store: &PhotosStore) -> RouteSpec {
         async move {
             let scope = TxScope::from_principal(&principal)?;
             let completion = completion.map(|Extension(completion)| completion);
-            remove(&store, &scope, &principal, id, completion.as_ref()).await?;
+            let answer = StoredResponse {
+                status: StatusCode::NO_CONTENT.as_u16(),
+                headers: Vec::new(),
+                body: Vec::new().into(),
+            };
+            let completion = completion.as_ref();
+            remove(&store, &scope, &principal, id, completion, &answer).await?;
             Ok::<_, Problem>(StatusCode::NO_CONTENT)
         }
     };
