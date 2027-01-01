@@ -178,6 +178,17 @@ const NAME = "Set as album cover";
 /** What keeps the focus after a choice: the button itself, or "More" where it is behind that. */
 const coverOpener = (width: number) => button(width < 496 ? "More" : NAME);
 
+/** Goes to the cover in the open menu, the last action before "Remove from album". */
+async function toCoverInMenu() {
+  await waitFor(() => {
+    expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+  });
+  await userEvent.keyboard("{End}{ArrowUp}");
+  await waitFor(() => {
+    expect(document.activeElement).toBe(button(NAME));
+  });
+}
+
 /** Chooses the cover with the keyboard. */
 async function chooseCover(width: number) {
   await waitFor(() => {
@@ -188,16 +199,14 @@ async function chooseCover(width: number) {
   coverOpener(width).focus();
   await userEvent.keyboard("{Enter}");
   if (width >= 496) return;
-  await waitFor(() => {
-    expect(document.activeElement).toBe(button(NAME));
-  });
+  await toCoverInMenu();
   await userEvent.keyboard("{Enter}");
 }
 const CONFLICT = "The album was changed elsewhere. Choose the cover again.";
 
 describe("The album actions of the viewer on a phone", () => {
   it.each([320, 390])(
-    "sit_behind_more_at_%i_and_the_buttons_keep_to_two_rows",
+    "sit_behind_more_at_%i_and_the_buttons_keep_to_one_row",
     async (width) => {
       const server = await openViewerOnSecond(width);
 
@@ -225,7 +234,7 @@ describe("The album actions of the viewer on a phone", () => {
           .filter((box) => box.height > 0)
           .map((box) => Math.round(box.top)),
       );
-      expect(rows.size).toBeLessThanOrEqual(2);
+      expect(rows.size).toBe(1);
 
       await userEvent.click(button("More"));
       await userEvent.click(page.getByRole("menuitem", { name: NAME }));
@@ -247,9 +256,7 @@ describe("The menu of the viewer on a phone", () => {
     });
     button("More").focus();
     await userEvent.keyboard("{Enter}");
-    await waitFor(() => {
-      expect(document.activeElement).toBe(button(NAME));
-    });
+    await toCoverInMenu();
 
     // The viewer loses its zoom with the picture, and looks for a focus that was left without a control.
     preview.dispatchEvent(new Event("error"));

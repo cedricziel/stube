@@ -205,6 +205,7 @@ export const de: PhotosTexts = {
     info: "Fotoinfos",
     play: "Bewegung abspielen",
     zoom: "Vergrößern",
+    zoomOut: "Verkleinern",
     zoomed: "Vergrößertes Foto, mit den Pfeiltasten verschieben",
     favourite: "Favorit",
     archive: "Archivieren",

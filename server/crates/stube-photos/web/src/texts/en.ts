@@ -163,6 +163,7 @@ export const en = {
     info: "Info",
     play: "Play Live Photo",
     zoom: "Zoom",
+    zoomOut: "Zoom out",
     zoomed: "Zoomed photo, use arrow keys to pan",
     favourite: "Favourite",
     archive: "Archive",
