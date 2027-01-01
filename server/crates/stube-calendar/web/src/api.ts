@@ -49,6 +49,9 @@ export function people({ people, named = [] }: Calendar) {
   const shown = named.slice(0, 3);
   return t.people(shown, people.length - shown.length);
 }
+/** A calendar that follows a published feed. Nobody may change its events. */
+export const subscribed = (place: Calendar | undefined) =>
+  place?.subscription != null;
 /** Someone else added it and is still its owner. */
 export const ofOther = ({ owner, mine }: Calendar) =>
   Boolean(owner) && !mine;

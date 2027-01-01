@@ -122,6 +122,9 @@ export class Fake {
   /** Answers the core about shares. */
   core: (path: string, init?: RequestInit) => Response | undefined = () =>
     undefined;
+  /** Answers `GET /calendars` itself, to show what changes between reads. */
+  calendarList: (path: string, init?: RequestInit) => Response | undefined = () =>
+    undefined;
   /** Answers an event itself, and every change. `undefined` answers 404. */
   event: (path: string, init?: RequestInit) => Response | undefined = () =>
     undefined;
@@ -137,7 +140,9 @@ export class Fake {
     if (init?.method) this.sent.push({ path, init });
     if (this.denied) return Fake.problem(this.denied, "Access revoked");
     const url = new URL(path, "https://stube.example");
-    if (url.pathname === "/api/calendar/v1/calendars" && !init?.method)
+    if (url.pathname === "/api/calendar/v1/calendars" && !init?.method) {
+      const custom = this.calendarList(path, init);
+      if (custom) return custom;
       return Response.json({
         items: (url.searchParams.has("deleted")
           ? this.deleted
@@ -148,6 +153,7 @@ export class Fake {
           ...(this.older ? {} : { hidden }),
         })),
       });
+    }
     const chosen = /\/calendars\/([^/]+)\/display$/.exec(url.pathname)?.[1];
     if (chosen && !this.older) {
       if (!this.display) throw new TypeError("Failed to fetch");

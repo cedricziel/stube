@@ -3,6 +3,15 @@ import type { Texts } from "./index.ts";
 
 const unanswered = "Der Server hat nicht geantwortet. Deshalb ist nicht klar,";
 
+const duration = (seconds: number) => {
+  const all = Math.max(1, Math.ceil(seconds));
+  const part = (count: number, one: string, many: string) =>
+    `${String(count)} ${count === 1 ? one : many}`;
+  return all >= 60
+    ? part(Math.ceil(all / 60), "Minute", "Minuten")
+    : part(all, "Sekunde", "Sekunden");
+};
+
 /** The one place where a deletion speaks to the person. */
 const formal = (words: string) => words.replace("deinem Handy", "Ihrem Handy");
 
@@ -140,6 +149,21 @@ export const deFormal: Texts = {
   subscription: {
     ...de.subscription,
     stoppedOwner: "Geben Sie im Menü des Kalenders eine neue Adresse ein.",
+    addressNote:
+      "Der Server kann Stube an einen anderen öffentlichen Server weiterreichen. Jeder davon erfährt die Internetadresse Ihres Zuhauses.",
+    newAddress: {
+      ...de.subscription.newAddress,
+      invalid:
+        "Geben Sie die HTTPS-Adresse eines öffentlichen Kalenders ein. Sie darf keinen Benutzernamen und kein Passwort brauchen und nicht im Heimnetz liegen.",
+      signedOut:
+        "Sie sind abgemeldet. Deshalb lässt sich die Adresse hier nicht speichern. Laden Sie die Seite neu und melden Sie sich wieder an.",
+    },
+    rateLimited: (seconds) =>
+      `Sie haben Stube zu oft Kalender lesen lassen. Sie können es in ${duration(seconds)} erneut versuchen.`,
+    refreshFailed:
+      "Die Aktualisierung konnte nicht gestartet werden. Bitte die Verbindung prüfen und noch einmal versuchen.",
+    followFailed:
+      "Die Kalender konnten nicht geladen werden, während auf die neuen Termine gewartet wurde.",
   },
   event: {
     ...de.event,

@@ -68,6 +68,15 @@ const units = {
 const span = (count: number, unit: Span) =>
   `${String(count)} ${unit}${count === 1 ? "" : "s"}`;
 
+const amount = (count: number, one: string, many: string) =>
+  `${String(count)} ${count === 1 ? one : many}`;
+const duration = (seconds: number) => {
+  const all = Math.max(1, Math.ceil(seconds));
+  return all >= 60
+    ? amount(Math.ceil(all / 60), "minute", "minutes")
+    : amount(all, "second", "seconds");
+};
+
 /** Calendar in English. */
 export const en = {
   calendar: "Calendar",
@@ -185,6 +194,8 @@ export const en = {
     share: "Share calendar",
     rename: "Rename or change colour",
     deleteCalendar: "Delete calendar",
+    refreshNow: "Refresh now",
+    newAddress: "New address",
   },
   /** The list of calendars. */
   list: {
@@ -441,6 +452,39 @@ export const en = {
         "Stube cannot open the stored address. The events stay. Enter a new address in the calendar’s menu.",
       unknown:
         "Stube could not refresh this calendar. Try again later with Refresh now, or enter a new address in the calendar’s menu.",
+    },
+    address: "Address",
+    addressNote:
+      "The server can pass Stube on to another public server. Each of them learns your home's internet address.",
+    newAddress: {
+      title: (name: string) => `New address for “${name}”`,
+      description:
+        "The name, colour and shares stay. Stube stops reading the old address and reads the new one. Until the first good read, the old events stay; after it, they are those of the new address.",
+      save: "Change address",
+      invalid:
+        "Give the HTTPS address of a public calendar. It must not need a user name or password, and it must not be in the home network.",
+      signedOut:
+        "You are signed out, so the address cannot be saved here. Reload the page and sign in again.",
+      tooOld:
+        "This attempt is too old to repeat, and may have worked. Check whether the new address is in use before you try again.",
+      unknown:
+        "Could not confirm the change. The address may already be saved. Try again: it is changed only once.",
+    },
+    refreshing: "Refreshing…",
+    rateLimited: (seconds: number) =>
+      `You asked Stube to read calendars too often. You can ask again in ${duration(seconds)}.`,
+    refreshFailed:
+      "Could not ask Stube to read the calendar. Check your connection and try again.",
+    followFailed:
+      "Could not load the calendars while waiting for the new events.",
+    announce: {
+      reading: (name: string) => `Stube is reading “${name}”.`,
+      address: (name: string) =>
+        `The address was changed. Stube is reading “${name}”.`,
+      updated: (name: string) => `“${name}” was updated.`,
+      failed: (name: string) => `“${name}” could not be updated.`,
+      waiting: (name: string) => `Stube is still reading “${name}”.`,
+      checked: (name: string) => `Nothing new from “${name}” so far.`,
     },
   },
   /** An event, as the form and its details name it. */

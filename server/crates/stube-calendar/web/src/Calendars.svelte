@@ -12,6 +12,7 @@
     steps,
     add,
     locale,
+    watching,
   }: {
     places: Calendar[];
     /** The IDs of those that this person does not want to see. */
@@ -21,6 +22,8 @@
     /** Asks for a new calendar. None for a guest, who adds none. */
     add: (() => void) | undefined;
     locale: string;
+    /** The calendars whose requested reads are followed. */
+    watching: readonly string[];
   } = $props();
 
   const t = texts();
@@ -93,6 +96,9 @@
                   <Icon name={warning ? "warning" : "info"} size="sm" />
                   <span>{stateText(sub.state)}</span>
                 </p>
+              {/if}
+              {#if watching.includes(place.id)}
+                <p class="refreshing">{t.subscription.refreshing}</p>
               {/if}
               {#if place.mine}
                 {#if sub.state === "failing" || sub.problem}
@@ -192,5 +198,8 @@
   }
   .state.info {
     color: var(--info);
+  }
+  .refreshing {
+    color: var(--ink);
   }
 </style>

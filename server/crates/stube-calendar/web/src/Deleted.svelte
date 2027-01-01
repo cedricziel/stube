@@ -9,7 +9,7 @@
     signedOut,
     type Calendar,
   } from "./api.ts";
-  import { clientOf, local, newKey } from "./client.ts";
+  import { clientOf, local, newKey, retryAfter } from "./client.ts";
   import { texts } from "./texts/index.ts";
 
   const t = texts();
@@ -43,7 +43,13 @@
       failed = t.deleted.signedOut;
     else if (error instanceof ProblemError && error.status === 403)
       done(undefined, error);
-    else failed = words;
+    else if (error instanceof ProblemError && error.status === 429) {
+      const wait = retryAfter(error);
+      failed =
+        wait !== undefined
+          ? t.subscription.rateLimited(wait)
+          : (error.detail ?? error.title);
+    } else failed = words;
   }
 
   async function load() {
