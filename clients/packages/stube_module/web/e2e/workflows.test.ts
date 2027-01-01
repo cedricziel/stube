@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { SHELL_DIST, startBackend } from "./backend.ts";
 import { openFilesHost } from "./files-host.ts";
 import { hostScript, renderHostPage } from "./render-host-page.ts";
+import { workflowsBundle, workflowsHost } from "./workflows-host.ts";
 
 const shots = process.env["WORKFLOWS_SHOTS"];
 const root = new URL("../../../../../", import.meta.url).pathname;
@@ -946,55 +947,6 @@ test.skipIf(!built)(
   },
 );
 
-type WorkflowsBundle = {
-  entry: string;
-  css: string[];
-  contract: string;
-  files: string[];
-};
-
-function workflowsBundle(): WorkflowsBundle {
-  return JSON.parse(readFileSync(manifest, "utf8")) as WorkflowsBundle;
-}
-
-function workflowsHost(
-  bundle: WorkflowsBundle,
-  options: {
-    scheme?: "light" | "dark";
-    route?: string;
-    textScale?: number;
-  } = {},
-): string {
-  const at = (name: string) => "/ui/modules/workflows/" + name;
-  const importMap = (
-    JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as {
-      imports: Record<string, string>;
-    }
-  ).imports;
-  return renderHostPage({
-    bridge: hostScript(),
-    importMap,
-    config: {
-      contractVersion: "1.5.0",
-      module: { id: "workflows", version: "0.1.0" },
-      bundle: {
-        entry: at(bundle.entry),
-        css: bundle.css.map(at),
-        contract: bundle.contract,
-      },
-      route: options.route ?? "/",
-      theme: {
-        scheme: options.scheme ?? "light",
-        contrast: "normal",
-        reducedMotion: true,
-        ...(options.textScale === undefined
-          ? {}
-          : { textScale: options.textScale }),
-      },
-    },
-  }).html;
-}
-
 async function touchTarget(page: Page): Promise<number> {
   return page.evaluate(() => {
     const value = getComputedStyle(document.documentElement)
@@ -1258,7 +1210,7 @@ test.skipIf(!built)(
     let runs: Record<string, unknown>[] = [elsewhere, toRetry];
     let revoked = false;
     let dropNextRetry = 1;
-    const hostPage = workflowsHost(bundle, {
+    const hostPage = workflowsHost({
       route: `/rule/${uuid(50)}/history`,
     });
     const backend = await startBackend({
@@ -1449,7 +1401,7 @@ for (const [name, textScale, fits] of [
 ] as const) {
   test.skipIf(!built)(name, async () => {
     const bundle = workflowsBundle();
-    const hostPage = workflowsHost(bundle, {
+    const hostPage = workflowsHost({
       ...(textScale === undefined ? {} : { textScale }),
     });
     const rules = [offRule, onRule];
