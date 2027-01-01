@@ -22,7 +22,7 @@ use stube_sdk::{
     authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite},
     collections::{
         Collections, Opened,
-        added::{Added, Deletions, LIMIT, NameRefused, Row, valid_name},
+        added::{Added, DeletionTable, Deletions, LIMIT, NameRefused, Row, valid_name},
         hold_access,
     },
     ctx::{ModuleCtxBuilder, ModuleMetrics},
@@ -40,7 +40,12 @@ const BOXES: Added = Added::new("books", "box", "boxes");
 const DELETIONS: Deletions = Deletions::new(
     "books.deletions",
     BOXES,
-    &[("cards", "book_id", "kept_at", "seen_by")],
+    &[DeletionTable {
+        table: "cards",
+        collection: "book_id",
+        time: "kept_at",
+        people: "seen_by",
+    }],
 );
 
 const MIGRATIONS: &[Migration] = &[Migration {
@@ -507,164 +512,619 @@ async fn too_long_a_wait_says_try_again() {
     assert_eq!(refused.unwrap_err().status().as_u16(), 503);
 }
 
-macro_rules! run {
-    ($sql:expr, $conn:expr $(, $arg:expr)* $(,)?) => {
-        sqlx::query($sql)$(.bind($arg))*.execute($conn).await
-    };
-}
-macro_rules! one {
-    ($sql:expr, $conn:expr $(, $arg:expr)* $(,)?) => {
-        sqlx::query_scalar($sql)$(.bind($arg))*.fetch_optional($conn).await
-    };
-}
-const CREATED: &str = "dev.stube.core.share.created";
-const DELETED: &str = "dev.stube.core.share.deleted";
-const LEFT: &str = "dev.stube.core.membership.removed";
-const JOIN: &str = "INSERT INTO core.memberships (household_id,account_id,role,created_at) VALUES ($1,$2,'member',now())";
-const LEAVE: &str = "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2";
-type Time = OffsetDateTime;
-type Handler = Arc<dyn EventHandler>;
+const SUBSCRIBER: &str = "books.deletions";
+const SHARE_CREATED: &str = "dev.stube.core.share.created";
+const SHARE_DELETED: &str = "dev.stube.core.share.deleted";
+const MEMBERSHIP_REMOVED: &str = "dev.stube.core.membership.removed";
+const JOIN_MEMBERSHIP: &str =
+    "INSERT INTO core.memberships (household_id,account_id,role,created_at)
+     VALUES ($1,$2,'member',now())";
+const LEAVE_MEMBERSHIP: &str =
+    "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2";
+
 struct DeletionModule(Arc<OnceLock<ModuleCtx>>);
+
 impl Module for DeletionModule {
     fn manifest(&self) -> Manifest {
-        let m = Manifest::new("books", "1.0.0").contract("^1");
-        m.capabilities(&[Capability::Events])
+        Manifest::new("books", "1.0.0")
+            .contract("^1")
+            .capabilities(&[Capability::Events])
     }
+
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         DELETIONS.contribute(contributions, self.0.clone());
         Ok(())
     }
 }
-fn sorted(mut accounts: Vec<Uuid>) -> Vec<Uuid> {
-    accounts.sort_unstable();
-    accounts
+
+struct DeletionFixture {
+    db: TestDb,
+    ctx: ModuleCtx,
+    home: HouseholdId,
+    handler: Arc<dyn EventHandler>,
+    anna: Principal,
+    ben: Principal,
+    eve: Principal,
+    anna_account: Uuid,
+    ben_account: Uuid,
+    cleo_account: Uuid,
+    eve_account: Uuid,
+    book: Row,
+    other_book: Row,
 }
-async fn check(ctx: &ModuleCtx, who: &Principal, cards: &[Uuid], want: &[Uuid]) {
-    let mut tx = begin(ctx, who).await;
-    for card in cards {
-        let sql = "SELECT seen_by FROM cards WHERE id=$1";
-        let row: Option<Option<Vec<Uuid>>> = one!(sql, tx.conn(), card).unwrap();
-        assert_eq!(row.flatten().map(sorted), Some(sorted(want.to_vec())));
-    }
-}
-async fn kept(c: &ModuleCtx, u: &Principal, book: Option<Uuid>, t: Time, w: &[Uuid]) -> Uuid {
-    let mut tx = begin(c, u).await;
-    let people = DELETIONS.seen_by(c, &mut tx, book).await.unwrap();
-    assert_eq!(people.clone().map(sorted), Some(sorted(w.to_vec())));
-    let id = Uuid::now_v7();
-    let sql = "INSERT INTO cards(household_id,id,book_id,kept_at,seen_by)
-               VALUES ($1,$2,$3,$4,$5)";
-    run!(sql, tx.conn(), tx.household().uuid(), id, book, t, people).unwrap();
-    tx.commit().await.unwrap();
-    id
-}
-async fn tuple(c: &ModuleCtx, a: &Principal, book: Uuid, r: &str, s: SubjectRef, add: bool) {
-    let mut tx = begin(c, a).await;
-    let key = TupleKey::new(BOXES.object(book), r, s);
-    let authz = c.authz().unwrap();
-    let done = if add {
-        let writes = [TupleWrite::permanent(key)];
-        authz.write(&mut tx, a, &writes, &[]).await
-    } else {
-        authz.write(&mut tx, a, &[], &[key]).await
-    };
-    done.unwrap();
-    tx.commit().await.unwrap();
-}
-fn share(book: Uuid, gained: &[Uuid]) -> Value {
-    let g: Vec<_> = gained
-        .iter()
-        .map(|i| format!("stube:core:account:{i}"))
-        .collect();
-    json!({"object": format!("stube:books:box:{book}"), "newly_viewing": g})
-}
-async fn send(c: &ModuleCtx, h: &Handler, who: &Principal, kind: &str, data: Value, at: Time) {
-    let scope = TxScope::from_principal(who).unwrap();
-    let home = scope.household();
-    let tx = c.begin(&scope).await.unwrap();
-    let mut delivery = DeliveryTx::household(tx, scope);
-    let subject = GlobalId::from_parts("core", "event", Uuid::now_v7()).unwrap();
-    let event = EventEnvelope::new(EventId::new(), home, "core", kind, subject, data, at);
-    h.handle(&mut delivery, &event).await.unwrap();
-    delivery.into_household().unwrap().commit().await.unwrap();
-}
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn who_saw_a_deletion() {
+
+async fn deletion_fixture() -> DeletionFixture {
     let (db, ctx, home) = setup().await;
+
     let cell = Arc::new(OnceLock::new());
     cell.set(ctx.clone()).unwrap();
     let mut registry = Registry::default();
     registry.provide(Capability::Events);
     registry.register(Box::new(DeletionModule(cell))).unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
-    let all = stube_sdk::contributions::collect(&order, &Validators::new()).unwrap();
-    let mut subs = all.contributions.get::<EventSubscriber>();
-    let (_, subscriber) = subs.next().unwrap();
-    assert_eq!(subscriber.name, "books.deletions");
-    let h: Handler = subscriber.handler.clone();
+    let collected = stube_sdk::contributions::collect(&order, &Validators::new()).unwrap();
+    let mut subscribers = collected.contributions.get::<EventSubscriber>();
+    let (_, subscriber) = subscribers.next().unwrap();
+    assert_eq!(subscriber.name, SUBSCRIBER);
+    let handler = subscriber.handler.clone();
+
     let anna = person(&db, home, Role::Member).await;
     let ben = person(&db, home, Role::Member).await;
     let cleo = person(&db, home, Role::Member).await;
-    let other = Households::new(db.db().clone())
+    let other_home = Households::new(db.db().clone())
         .create("Other")
         .await
         .unwrap()
         .id;
-    let eve = person(&db, other, Role::Member).await;
-    let [a, b, c, ev] = [&anna, &ben, &cleo, &eve].map(|p| p.account_id().unwrap().uuid());
-    let b_who = SubjectRef::new("core/account", b);
-    let c_who = SubjectRef::new("core/account", c);
+    let eve = person(&db, other_home, Role::Member).await;
+    let anna_account = anna.account_id().unwrap().uuid();
+    let ben_account = ben.account_id().unwrap().uuid();
+    let cleo_account = cleo.account_id().unwrap().uuid();
+    let eve_account = eve.account_id().unwrap().uuid();
     let book = add(&ctx, &anna, "Attic").await.unwrap();
     let other_book = add(&ctx, &eve, "Other attic").await.unwrap();
+
+    DeletionFixture {
+        db,
+        ctx,
+        home,
+        handler,
+        anna,
+        ben,
+        eve,
+        anna_account,
+        ben_account,
+        cleo_account,
+        eve_account,
+        book,
+        other_book,
+    }
+}
+
+fn sorted(mut accounts: Vec<Uuid>) -> Vec<Uuid> {
+    accounts.sort_unstable();
+    accounts
+}
+
+async fn stored_seen_by(
+    fixture: &DeletionFixture,
+    actor: &Principal,
+    card: Uuid,
+) -> Option<Vec<Uuid>> {
+    let mut tx = begin(&fixture.ctx, actor).await;
+    let row: Option<Option<Vec<Uuid>>> =
+        sqlx::query_scalar("SELECT seen_by FROM cards WHERE id=$1")
+            .bind(card)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    row.flatten()
+}
+
+async fn assert_seen_by(
+    fixture: &DeletionFixture,
+    actor: &Principal,
+    cards: &[Uuid],
+    expected: &[Uuid],
+) {
+    for card in cards {
+        let stored = stored_seen_by(fixture, actor, *card).await;
+        assert_eq!(stored.map(sorted), Some(sorted(expected.to_vec())));
+    }
+}
+
+async fn keep_deleted_card(
+    fixture: &DeletionFixture,
+    actor: &Principal,
+    book: Option<Uuid>,
+    kept_at: OffsetDateTime,
+    expected: &[Uuid],
+) -> Uuid {
+    let mut tx = begin(&fixture.ctx, actor).await;
+    let people = DELETIONS
+        .seen_by(&fixture.ctx, &mut tx, book)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sorted(people.clone()), sorted(expected.to_vec()));
+    let card = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO cards(household_id,id,book_id,kept_at,seen_by) VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(tx.household().uuid())
+    .bind(card)
+    .bind(book)
+    .bind(kept_at)
+    .bind(Some(people))
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    card
+}
+
+async fn change_tuple(
+    fixture: &DeletionFixture,
+    actor: &Principal,
+    book: Uuid,
+    relation: &str,
+    subject: SubjectRef,
+    add: bool,
+) {
+    let mut tx = begin(&fixture.ctx, actor).await;
+    let key = TupleKey::new(BOXES.object(book), relation, subject);
+    let authz = fixture.ctx.authz().unwrap();
+    if add {
+        let writes = [TupleWrite::permanent(key)];
+        authz.write(&mut tx, actor, &writes, &[]).await.unwrap();
+    } else {
+        authz.write(&mut tx, actor, &[], &[key]).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+async fn grant_editor(
+    fixture: &DeletionFixture,
+    actor: &Principal,
+    book: Uuid,
+    account: Uuid,
+    time: OffsetDateTime,
+) {
+    change_tuple(
+        fixture,
+        actor,
+        book,
+        "editor",
+        SubjectRef::new("core/account", account),
+        true,
+    )
+    .await;
+    deliver_event(
+        fixture,
+        actor,
+        SHARE_CREATED,
+        share_event(book, &[account]),
+        time,
+    )
+    .await;
+}
+
+async fn revoke_editor(
+    fixture: &DeletionFixture,
+    actor: &Principal,
+    book: Uuid,
+    account: Uuid,
+    time: OffsetDateTime,
+) {
+    change_tuple(
+        fixture,
+        actor,
+        book,
+        "editor",
+        SubjectRef::new("core/account", account),
+        false,
+    )
+    .await;
+    deliver_event(fixture, actor, SHARE_DELETED, share_event(book, &[]), time).await;
+}
+
+fn share_event(book: Uuid, gained: &[Uuid]) -> Value {
+    let newly_viewing: Vec<String> = gained
+        .iter()
+        .map(|account| format!("stube:core:account:{account}"))
+        .collect();
+    json!({"object": format!("stube:books:box:{book}"), "newly_viewing": newly_viewing})
+}
+
+fn membership_event(account: Uuid) -> Value {
+    json!({"account": format!("stube:core:account:{account}")})
+}
+
+async fn deliver_event(
+    fixture: &DeletionFixture,
+    actor: &Principal,
+    kind: &str,
+    data: Value,
+    time: OffsetDateTime,
+) {
+    let scope = TxScope::from_principal(actor).unwrap();
+    let home = scope.household();
+    let tx = fixture.ctx.begin(&scope).await.unwrap();
+    let mut delivery = DeliveryTx::household(tx, scope);
+    let subject = GlobalId::from_parts("core", "event", Uuid::now_v7()).unwrap();
+    let event = EventEnvelope::new(EventId::new(), home, "core", kind, subject, data, time);
+    fixture.handler.handle(&mut delivery, &event).await.unwrap();
+    delivery.into_household().unwrap().commit().await.unwrap();
+}
+
+fn next_time(clock: &mut OffsetDateTime) -> OffsetDateTime {
+    let now = *clock;
+    *clock += TimeDuration::seconds(10);
+    now
+}
+
+async fn assert_collection_refused(fixture: &DeletionFixture, collection: Uuid) {
+    let mut tx = begin(&fixture.ctx, &fixture.anna).await;
+    let error = DELETIONS
+        .seen_by(&fixture.ctx, &mut tx, Some(collection))
+        .await
+        .unwrap_err();
+    assert_eq!(error.status().as_u16(), 404);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_and_viewers_are_stored() {
+    let fixture = deletion_fixture().await;
     let mut clock = OffsetDateTime::now_utc() - TimeDuration::minutes(10);
-    let mut at = || {
-        let now = clock;
-        clock += TimeDuration::seconds(10);
-        now
-    };
-    let mut tx = begin(&ctx, &anna).await;
-    assert_eq!(DELETIONS.seen_by(&ctx, &mut tx, None).await.unwrap(), None);
+    let gift = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[fixture.anna_account],
+    )
+    .await;
+    assert_seen_by(&fixture, &fixture.anna, &[gift], &[fixture.anna_account]).await;
+
+    grant_editor(
+        &fixture,
+        &fixture.anna,
+        fixture.book.id,
+        fixture.ben_account,
+        next_time(&mut clock),
+    )
+    .await;
+    assert_seen_by(&fixture, &fixture.anna, &[gift], &[fixture.anna_account]).await;
+    let seen = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[fixture.anna_account, fixture.ben_account],
+    )
+    .await;
+    assert_seen_by(
+        &fixture,
+        &fixture.anna,
+        &[seen],
+        &[fixture.anna_account, fixture.ben_account],
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn access_that_ended_hides_older_deletions() {
+    let fixture = deletion_fixture().await;
+    let mut clock = OffsetDateTime::now_utc() - TimeDuration::minutes(10);
+    let gift = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[fixture.anna_account],
+    )
+    .await;
+    let other_card = keep_deleted_card(
+        &fixture,
+        &fixture.eve,
+        Some(fixture.other_book.id),
+        next_time(&mut clock),
+        &[fixture.eve_account],
+    )
+    .await;
+
+    grant_editor(
+        &fixture,
+        &fixture.anna,
+        fixture.book.id,
+        fixture.ben_account,
+        next_time(&mut clock),
+    )
+    .await;
+    assert_seen_by(&fixture, &fixture.anna, &[gift], &[fixture.anna_account]).await;
+    let seen = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[fixture.anna_account, fixture.ben_account],
+    )
+    .await;
+    assert_seen_by(
+        &fixture,
+        &fixture.anna,
+        &[seen],
+        &[fixture.anna_account, fixture.ben_account],
+    )
+    .await;
+
+    revoke_editor(
+        &fixture,
+        &fixture.anna,
+        fixture.book.id,
+        fixture.ben_account,
+        next_time(&mut clock),
+    )
+    .await;
+    assert_seen_by(
+        &fixture,
+        &fixture.anna,
+        &[gift, seen],
+        &[fixture.anna_account],
+    )
+    .await;
+
+    grant_editor(
+        &fixture,
+        &fixture.anna,
+        fixture.book.id,
+        fixture.ben_account,
+        next_time(&mut clock),
+    )
+    .await;
+    assert_seen_by(
+        &fixture,
+        &fixture.anna,
+        &[gift, seen],
+        &[fixture.anna_account],
+    )
+    .await;
+    let back = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[fixture.anna_account, fixture.ben_account],
+    )
+    .await;
+    assert_seen_by(
+        &fixture,
+        &fixture.anna,
+        &[back],
+        &[fixture.anna_account, fixture.ben_account],
+    )
+    .await;
+
+    assert_seen_by(
+        &fixture,
+        &fixture.eve,
+        &[other_card],
+        &[fixture.eve_account],
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn who_left_finds_nothing_older() {
+    let fixture = deletion_fixture().await;
+    let mut clock = OffsetDateTime::now_utc() - TimeDuration::minutes(10);
+    let everyone = SubjectRef::new("core/household", fixture.home.uuid()).with_relation("edit");
+    change_tuple(
+        &fixture,
+        &fixture.anna,
+        fixture.book.id,
+        "editor",
+        everyone,
+        true,
+    )
+    .await;
+    deliver_event(
+        &fixture,
+        &fixture.anna,
+        SHARE_CREATED,
+        share_event(
+            fixture.book.id,
+            &[fixture.ben_account, fixture.cleo_account],
+        ),
+        next_time(&mut clock),
+    )
+    .await;
+    let rope = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[
+            fixture.anna_account,
+            fixture.ben_account,
+            fixture.cleo_account,
+        ],
+    )
+    .await;
+
+    change(&fixture.db, fixture.home, &fixture.ben, LEAVE_MEMBERSHIP).await;
+    deliver_event(
+        &fixture,
+        &fixture.anna,
+        MEMBERSHIP_REMOVED,
+        membership_event(fixture.ben_account),
+        next_time(&mut clock),
+    )
+    .await;
+    assert_seen_by(
+        &fixture,
+        &fixture.anna,
+        &[rope],
+        &[fixture.anna_account, fixture.cleo_account],
+    )
+    .await;
+
+    change(&fixture.db, fixture.home, &fixture.ben, JOIN_MEMBERSHIP).await;
+    let back = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[
+            fixture.anna_account,
+            fixture.ben_account,
+            fixture.cleo_account,
+        ],
+    )
+    .await;
+    assert_seen_by(
+        &fixture,
+        &fixture.anna,
+        &[rope],
+        &[fixture.anna_account, fixture.cleo_account],
+    )
+    .await;
+    assert_seen_by(
+        &fixture,
+        &fixture.anna,
+        &[back],
+        &[
+            fixture.anna_account,
+            fixture.ben_account,
+            fixture.cleo_account,
+        ],
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_later_owner_sees_only_what_they_saw() {
+    let fixture = deletion_fixture().await;
+    let mut clock = OffsetDateTime::now_utc() - TimeDuration::minutes(10);
+    let before = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[fixture.anna_account],
+    )
+    .await;
+    grant_editor(
+        &fixture,
+        &fixture.anna,
+        fixture.book.id,
+        fixture.ben_account,
+        next_time(&mut clock),
+    )
+    .await;
+    assert_seen_by(&fixture, &fixture.anna, &[before], &[fixture.anna_account]).await;
+    let while_ben = keep_deleted_card(
+        &fixture,
+        &fixture.anna,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[fixture.anna_account, fixture.ben_account],
+    )
+    .await;
+
+    let mut tx = begin(&fixture.ctx, &fixture.anna).await;
+    sqlx::query(
+        "WITH owner AS (
+             DELETE FROM core.authz_tuples WHERE object_id=$1 AND relation='owner'
+         )
+         UPDATE boxes SET account_id=NULL WHERE id=$1",
+    )
+    .bind(fixture.book.id)
+    .execute(tx.conn())
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
-    let gift = kept(&ctx, &anna, Some(book.id), at(), &[a]).await;
-    let other_card = kept(&ctx, &eve, Some(other_book.id), at(), &[ev]).await;
-    tuple(&ctx, &anna, book.id, "editor", b_who.clone(), true).await;
-    send(&ctx, &h, &anna, CREATED, share(book.id, &[b]), at()).await;
-    let seen = kept(&ctx, &anna, Some(book.id), at(), &[a, b]).await;
-    check(&ctx, &anna, &[seen], &[a, b]).await;
-    tuple(&ctx, &anna, book.id, "editor", b_who.clone(), false).await;
-    send(&ctx, &h, &anna, DELETED, share(book.id, &[]), at()).await;
-    check(&ctx, &anna, &[gift, seen], &[a]).await;
-    tuple(&ctx, &anna, book.id, "editor", b_who.clone(), true).await;
-    send(&ctx, &h, &anna, CREATED, share(book.id, &[b]), at()).await;
-    check(&ctx, &anna, &[gift, seen], &[a]).await;
-    let hall = add(&ctx, &anna, "Hall").await.unwrap();
-    let everyone = SubjectRef::new("core/household", home.uuid()).with_relation("edit");
-    tuple(&ctx, &anna, hall.id, "editor", everyone, true).await;
-    send(&ctx, &h, &anna, CREATED, share(hall.id, &[b, c]), at()).await;
-    let rope = kept(&ctx, &anna, Some(hall.id), at(), &[a, b, c]).await;
-    change(&db, home, &ben, LEAVE).await;
-    let left = json!({"account": format!("stube:core:account:{b}")});
-    send(&ctx, &h, &anna, LEFT, left, at()).await;
-    change(&db, home, &ben, JOIN).await;
-    let back = kept(&ctx, &anna, Some(hall.id), at(), &[a, b, c]).await;
-    check(&ctx, &anna, &[rope], &[a, c]).await;
-    check(&ctx, &anna, &[back], &[a, b, c]).await;
-    let club = add(&ctx, &anna, "Club").await.unwrap();
-    let before = kept(&ctx, &anna, Some(club.id), at(), &[a]).await;
-    tuple(&ctx, &anna, club.id, "editor", b_who, true).await;
-    send(&ctx, &h, &anna, CREATED, share(club.id, &[b]), at()).await;
-    let while_ben = kept(&ctx, &anna, Some(club.id), at(), &[a, b]).await;
-    let mut tx = begin(&ctx, &anna).await;
-    let sql = "WITH d AS (DELETE FROM core.authz_tuples WHERE object_id=$1 AND relation='owner') UPDATE boxes SET account_id=NULL WHERE id=$1";
-    run!(sql, tx.conn(), club.id).unwrap();
+    let mut tx = begin(&fixture.ctx, &fixture.ben).await;
+    BOXES
+        .take_over(&fixture.ctx, &mut tx, &fixture.ben, fixture.book.id)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    let mut tx = begin(&ctx, &ben).await;
-    BOXES.take_over(&ctx, &mut tx, &ben, club.id).await.unwrap();
+    let after = keep_deleted_card(
+        &fixture,
+        &fixture.ben,
+        Some(fixture.book.id),
+        next_time(&mut clock),
+        &[fixture.ben_account],
+    )
+    .await;
+
+    grant_editor(
+        &fixture,
+        &fixture.ben,
+        fixture.book.id,
+        fixture.cleo_account,
+        next_time(&mut clock),
+    )
+    .await;
+    assert_seen_by(&fixture, &fixture.ben, &[before], &[]).await;
+    assert_seen_by(
+        &fixture,
+        &fixture.ben,
+        &[while_ben, after],
+        &[fixture.ben_account],
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unknown_or_deleted_collection_is_refused() {
+    let fixture = deletion_fixture().await;
+
+    assert_collection_refused(&fixture, Uuid::now_v7()).await;
+
+    let deleted = add(&fixture.ctx, &fixture.anna, "Gone").await.unwrap();
+    let mut tx = begin(&fixture.ctx, &fixture.anna).await;
+    BOXES
+        .delete(&fixture.ctx, &mut tx, &fixture.anna, deleted.id)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
-    let after = kept(&ctx, &ben, Some(club.id), at(), &[b]).await;
-    tuple(&ctx, &ben, club.id, "editor", c_who, true).await;
-    send(&ctx, &h, &ben, CREATED, share(club.id, &[c]), at()).await;
-    check(&ctx, &ben, &[before], &[]).await;
-    check(&ctx, &ben, &[while_ben, after], &[b]).await;
-    check(&ctx, &eve, &[other_card], &[ev]).await;
+    assert_collection_refused(&fixture, deleted.id).await;
+
+    assert_collection_refused(&fixture, fixture.other_book.id).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_default_collection_stores_nobody() {
+    let fixture = deletion_fixture().await;
+    let mut tx = begin(&fixture.ctx, &fixture.anna).await;
+    assert_eq!(
+        DELETIONS
+            .seen_by(&fixture.ctx, &mut tx, None)
+            .await
+            .unwrap(),
+        None
+    );
+
+    let default_book = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO boxes(household_id,id,account_id,added,name)
+         VALUES ($1,$2,NULL,false,'Shared')",
+    )
+    .bind(fixture.home.uuid())
+    .bind(default_book)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(
+        DELETIONS
+            .seen_by(&fixture.ctx, &mut tx, Some(default_book))
+            .await
+            .unwrap(),
+        None
+    );
+    tx.commit().await.unwrap();
 }
