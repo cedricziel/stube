@@ -171,11 +171,13 @@
     if (saving) return;
     message = null;
     if (chosen) {
-      if (group) {
+      const answer: Answer = { is: "known", person: chosen };
+      // Asked once: the same answer again was confirmed before.
+      if (group && unanswered?.request !== asText(answer)) {
         joining = true;
         return keepFocus();
       }
-      return send({ is: "known", person: chosen });
+      return send(answer);
     }
     const wanted = name.trim();
     if (wanted === "") return refuse(all.name.missing);
@@ -199,7 +201,9 @@
           return;
         }
       } catch (error) {
-        if (!signal.aborted) explain(error);
+        if (signal.aborted) return;
+        explain(error);
+        await keepFocus();
         return;
       } finally {
         saving = false;
@@ -244,8 +248,10 @@
   async function send(answer: Answer): Promise<void> {
     if (saving) return;
     const wanted = asText(answer);
-    if (unanswered?.request !== wanted)
+    if (unanswered?.request !== wanted) {
       unanswered = { request: wanted, key: crypto.randomUUID() };
+      read = null;
+    }
     saving = true;
     message = null;
     try {

@@ -165,6 +165,7 @@ function drawn(dialog: HTMLElement): DOMRect {
 function expectOnFaces(dialog: HTMLElement): void {
   const photo = drawn(dialog);
   expect(photo.width).toBeGreaterThan(50);
+  expect(frames(dialog)).toHaveLength(BOXES.length);
   frames(dialog).forEach((frame, n) => {
     const box = BOXES[n];
     if (!box) throw new Error("no box");

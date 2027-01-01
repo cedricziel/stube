@@ -1170,7 +1170,8 @@
               onmark={(face: string | null) => (marked = face)}
               onpick={pick}
             />
-          {:else if unread !== null && unread === withFaces}
+          {/if}
+          {#if unread !== null && unread === withFaces}
             <p class="problem">{texts.viewer.facesFailed}</p>
           {/if}
           {#if loading}

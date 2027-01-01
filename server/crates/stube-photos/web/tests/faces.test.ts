@@ -49,11 +49,8 @@ interface Server {
   people?: readonly ReturnType<typeof person>[];
   write?: (sent: Sent, count: number) => Response | Promise<Response>;
 }
-function library(
-  { on = true, faces = THREE, people = KNOWN, write }: Server = {},
-  options: Options = {},
-  path = "/",
-) {
+function library(server: Server = {}, options: Options = {}, path = "/") {
+  const { on = true, people = KNOWN, write } = server;
   const sent: Sent[] = [];
   const app = open(path, {
     ...options,
@@ -81,7 +78,7 @@ function library(
           sources: {},
         });
       if (pathname.endsWith(`/assets/${uuid(1)}/faces`))
-        return json({ items: faces });
+        return json({ items: server.faces ?? THREE });
       if (method !== "GET" && /\/(faces|persons)\//.test(pathname)) {
         const one: Sent = {
           call: `${method} ${pathname.replace("/api/photos/v1", "")}`,
@@ -308,6 +305,58 @@ describe("Faces in the viewer", () => {
     ]);
   });
 
+  it("looks_again_before_another_answer_than_the_one_that_failed", async () => {
+    const people = [...KNOWN];
+    const app = library({
+      people,
+      write: () => {
+        people[1] = person(2, "Clara");
+        return Promise.reject(new TypeError("offline"));
+      },
+    });
+    await fireEvent.click(
+      within(await openDetails()).getByRole("button", { name: /Face 2/ }),
+    );
+    const dialog = await who("Who is this?");
+    await typeName(dialog, "Lena");
+    await save(dialog);
+    await within(dialog).findByText("That did not work. Try again.");
+    await typeName(dialog, "An");
+    await fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Anna" }),
+    );
+    await save(dialog);
+    await save(await who("Are they the same person?"), "Make one person");
+
+    await screen.findByText(/This has changed in the meantime/);
+    expect(app.sent).toHaveLength(1);
+  });
+
+  it("says_that_the_names_may_be_old_when_reading_them_again_fails", async () => {
+    const faces = [...THREE];
+    let fails = false;
+    library({
+      get faces() {
+        if (fails) throw new TypeError("offline");
+        return faces;
+      },
+      write: () => {
+        fails = true;
+        return json(person(2, "Lena"));
+      },
+    });
+    const list = await openDetails();
+    await fireEvent.click(within(list).getByRole("button", { name: /Face 2/ }));
+    const dialog = await who("Who is this?");
+    await typeName(dialog, "Lena");
+    await save(dialog);
+
+    expect(
+      await screen.findByText("The people in this photo could not be loaded."),
+    ).toBeTruthy();
+    expect(within(list).getByRole("button", { name: "Anna" })).toBeTruthy();
+  });
+
   it.each(["Lena", "Anna"])(
     "keeps_a_name_given_in_the_meantime_from_%s",
     async (name) => {
@@ -335,6 +384,30 @@ describe("Faces in the viewer", () => {
       });
     },
   );
+
+  it("joins_two_after_a_lost_answer_without_asking_twice", async () => {
+    const app = library({
+      write: (_, count) =>
+        count === 1
+          ? Promise.reject(new TypeError("offline"))
+          : json(person(1, "Anna")),
+    });
+    await fireEvent.click(
+      within(await openDetails()).getByRole("button", { name: /Face 2/ }),
+    );
+    const dialog = await who("Who is this?");
+    await fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Anna" }),
+    );
+    await save(dialog);
+    await save(await who("Are they the same person?"), "Make one person");
+    await within(dialog).findByText("That did not work. Try again.");
+    await save(dialog);
+
+    await screen.findByText("Saved as Anna");
+    expect(app.sent).toHaveLength(2);
+    expect(app.sent[1]).toEqual(app.sent[0]);
+  });
 
   it("says_that_it_is_somebody_else", async () => {
     const app = library();
