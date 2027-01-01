@@ -3898,6 +3898,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/v1/runs/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Retry a failed run of one of your own workflow rules. An item already on the list is not added twice. Only a run shown as failed for a temporary failure or interrupted can be retried while its rule is on and unchanged since the run and the run is still kept. If access to the source was removed and given back, retry can be refused. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. */
+        post: operations["retryRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -29566,8 +29583,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: {
-                            /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, created_at and updated_at are omitted. */
+                            /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
                             available: boolean;
+                            /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
+                            can_retry?: boolean;
                             /**
                              * Format: date-time
                              * @description When the run was created. Omitted when available is false.
@@ -29576,10 +29595,10 @@ export interface operations {
                             /** @description Global run ID in the form stube:workflows:run:<UUID> */
                             id: string;
                             /**
-                             * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; not_accepted when the action did not accept the request. Null while waiting or after success. Omitted when available is false.
+                             * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; interrupted when its work ended before the run could report a result, for example because the work was cancelled or the worker stopped; not_accepted when the action did not accept the request or refused it. Null while waiting or after success. Omitted when available is false.
                              * @enum {string|null}
                              */
-                            reason?: "rule_changed" | "access_ended" | "temporary_failure" | "not_accepted" | null;
+                            reason?: "rule_changed" | "access_ended" | "temporary_failure" | "interrupted" | "not_accepted" | null;
                             /** @description Global rule ID in the form stube:workflows:rule:<UUID> */
                             rule_id: string;
                             /**
@@ -29665,8 +29684,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, created_at and updated_at are omitted. */
+                        /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
                         available: boolean;
+                        /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
+                        can_retry?: boolean;
                         /**
                          * Format: date-time
                          * @description When the run was created. Omitted when available is false.
@@ -29675,10 +29696,10 @@ export interface operations {
                         /** @description Global run ID in the form stube:workflows:run:<UUID> */
                         id: string;
                         /**
-                         * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; not_accepted when the action did not accept the request. Null while waiting or after success. Omitted when available is false.
+                         * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; interrupted when its work ended before the run could report a result, for example because the work was cancelled or the worker stopped; not_accepted when the action did not accept the request or refused it. Null while waiting or after success. Omitted when available is false.
                          * @enum {string|null}
                          */
-                        reason?: "rule_changed" | "access_ended" | "temporary_failure" | "not_accepted" | null;
+                        reason?: "rule_changed" | "access_ended" | "temporary_failure" | "interrupted" | "not_accepted" | null;
                         /** @description Global rule ID in the form stube:workflows:rule:<UUID> */
                         rule_id: string;
                         /**
@@ -29716,6 +29737,117 @@ export interface operations {
             };
             /** @description Unknown, hidden or another member's run */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retryRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Run UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, now waiting for a new attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
+                        available: boolean;
+                        /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
+                        can_retry?: boolean;
+                        /**
+                         * Format: date-time
+                         * @description When the run was created. Omitted when available is false.
+                         */
+                        created_at?: string;
+                        /** @description Global run ID in the form stube:workflows:run:<UUID> */
+                        id: string;
+                        /**
+                         * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; interrupted when its work ended before the run could report a result, for example because the work was cancelled or the worker stopped; not_accepted when the action did not accept the request or refused it. Null while waiting or after success. Omitted when available is false.
+                         * @enum {string|null}
+                         */
+                        reason?: "rule_changed" | "access_ended" | "temporary_failure" | "interrupted" | "not_accepted" | null;
+                        /** @description Global rule ID in the form stube:workflows:rule:<UUID> */
+                        rule_id: string;
+                        /**
+                         * @description The run's state. When available is false this is always stopped.
+                         * @enum {string}
+                         */
+                        status: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "stopped";
+                        /** @description True means the item may already be on the list. False on a succeeded run means it was added; on any other run it was not added. Omitted when available is false. */
+                        uncertain?: boolean;
+                        /**
+                         * Format: date-time
+                         * @description When the run last changed. Omitted when available is false.
+                         */
+                        updated_at?: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing workflow scope, the source or list of the run is not available, or access to the source was removed and given back, which ended the run's permission. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown, hidden or another member's run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The rule is off or changed since the run, the run cannot be retried, or it is no longer kept */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

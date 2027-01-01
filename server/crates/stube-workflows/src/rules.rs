@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::{ACTION, MODULE};
 
 mod contribute;
-pub(super) use contribute::contribute;
+pub(super) use contribute::{contribute, stored_response};
 
 pub(super) const PATH: &str = "/rules";
 pub(super) const ITEM: &str = "/rules/{id}";
@@ -321,22 +321,12 @@ async fn create_rule(
         },
         true,
     )?;
-    if let Some(ticket) = completion {
-        // A replay only needs the rule ID; never keep the label or source IDs.
-        let saved = StoredResponse {
-            status: 201,
-            headers: vec![("content-type".into(), "application/json".into())],
-            body: serde_json::to_vec(&json!({"id": view.id}))
-                .map_err(|error| Problem::internal(&error))?
-                .into(),
-        };
-        ticket.complete(tx.conn(), &saved).await?;
-    }
+    complete_id(completion, tx.conn(), view.id.clone(), 201).await?;
     tx.commit().await?;
     Ok(view)
 }
 
-async fn complete_rule_id(
+pub(super) async fn complete_id(
     ticket: Option<&IdempotencyCompletion>,
     conn: &mut sqlx::PgConnection,
     id: GlobalId,
@@ -438,7 +428,7 @@ async fn update_rule(
     )
     .await?;
     let view = RuleView::from_row(updated, allowed[0])?;
-    complete_rule_id(completion, tx.conn(), view.id.clone(), 200).await?;
+    complete_id(completion, tx.conn(), view.id.clone(), 200).await?;
     tx.commit().await?;
     Ok(view)
 }
@@ -563,7 +553,7 @@ async fn disable_rule(
     )
     .await?;
     let view = RuleView::from_row(updated, allowed[0])?;
-    complete_rule_id(completion, tx.conn(), view.id.clone(), 200).await?;
+    complete_id(completion, tx.conn(), view.id.clone(), 200).await?;
     tx.commit().await?;
     Ok(view)
 }
@@ -638,7 +628,7 @@ async fn enable_rule(
     )
     .await?;
     let view = RuleView::from_row(updated, allowed[0])?;
-    complete_rule_id(completion, tx.conn(), view.id.clone(), 200).await?;
+    complete_id(completion, tx.conn(), view.id.clone(), 200).await?;
     tx.commit().await?;
     Ok(view)
 }
@@ -672,7 +662,7 @@ async fn delete_rule(
     ctx.authz()?
         .remove_object(&mut tx, actor, &ObjectRef::new("workflows/rule", id))
         .await?;
-    complete_rule_id(completion, tx.conn(), rule_id(id)?, 204).await?;
+    complete_id(completion, tx.conn(), rule_id(id)?, 204).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -809,18 +799,18 @@ pub(super) fn enable_target(args: &Value) -> Option<String> {
     Some(format!("Others see when stock is low. Adds: {label}"))
 }
 
-fn stored_id(value: &Value) -> Result<Uuid, Problem> {
+pub(super) fn stored_id(value: &Value, type_name: &str) -> Result<Uuid, Problem> {
     let id = value
         .get("id")
         .and_then(Value::as_str)
         .and_then(|text| text.parse::<GlobalId>().ok())
-        .filter(|id| id.module() == MODULE && id.type_name() == "rule")
+        .filter(|id| id.module() == MODULE && id.type_name() == type_name)
         .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
     Ok(id.uuid())
 }
 
 async fn replay(ctx: &ModuleCtx, actor: &Principal, saved: &Value) -> Result<RuleView, Problem> {
-    read(ctx, actor, stored_id(saved)?).await
+    read(ctx, actor, stored_id(saved, "rule")?).await
 }
 
 #[derive(Clone, Copy)]

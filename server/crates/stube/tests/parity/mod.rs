@@ -920,6 +920,7 @@ impl Fixture {
                     "workflows_enable".to_owned(),
                     "workflows_list_runs".to_owned(),
                     "workflows_get_run".to_owned(),
+                    "workflows_retry_run".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
         )

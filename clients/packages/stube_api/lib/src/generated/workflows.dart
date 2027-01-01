@@ -71,6 +71,12 @@ class WorkflowsApi {
     decode: (json) => json as Object,
   );
 
+  /// retryRun
+  Future<Object> retryRun({required String id}) => _client.post<Object>(
+    '/api/workflows/v1/runs/${id}/retry',
+    decode: (json) => json as Object,
+  );
+
   /// updateRule
   Future<Object> updateRule({
     required String id,

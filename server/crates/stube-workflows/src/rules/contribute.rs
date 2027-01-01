@@ -75,7 +75,7 @@ async fn rest_create(
     Ok(tagged(StatusCode::CREATED, view))
 }
 
-fn stored_response(stored: StoredResponse) -> Result<Response, Problem> {
+pub(crate) fn stored_response(stored: StoredResponse) -> Result<Response, Problem> {
     let status =
         StatusCode::from_u16(stored.status).map_err(|_| Problem::core(CoreProblem::Internal))?;
     let mut builder = Response::builder().status(status);
