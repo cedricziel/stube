@@ -125,18 +125,18 @@
         picture?.({ path: part.path }),
         part.words,
         part.path,
-      )}{:else if part.is === "note" && part.link.embed}{@const width =
-        /^\d{1,4}$/.exec(part.link.text ?? "")?.[0]}{@render image(
+      )}{:else if part.is === "note" && part.link.embed}{const width = $derived(
+        /^\d{1,4}$/.exec(part.link.text ?? "")?.[0],
+      )}{@render image(
         picture?.({ name: part.link.name }),
         width ? part.link.name : words(part.link),
         part.link.name,
         width,
-      )}{:else if part.is === "note"}{#if onfollow && (!opens || opens(part.link))}{@const missing =
-          known !== undefined && !known(part.link)}<button
+      )}{:else if part.is === "note"}{#if onfollow && (!opens || opens(part.link))}{const missing =
+          $derived(known !== undefined && !known(part.link))}<button
           type="button"
           role="link"
-          class="note"
-          class:missing
+          class={["note", { missing }]}
           title={missing ? t.missing : undefined}
           onclick={() => {
             onfollow(part.link);
@@ -167,24 +167,27 @@
         </button>{:else}#{part.tag}{/if}{:else if part.is === "ol"}
       <ol start={part.start}>{@render show(part.parts)}</ol>
     {:else if part.is === "li"}
-      <li class:task={part.done !== null}>
-        {#if part.done !== null && part.at !== undefined && ticks}
-          {@const { at, done } = part}
+      <li class={{ task: part.done !== null }}>
+        {const box = $derived(
+          part.done !== null && part.at !== undefined
+            ? { at: part.at, done: part.done }
+            : undefined,
+        )}
+        {#if box && ticks}
           <span class="tick">
             <Checkbox
               hideLabel
               label={itemWords(part.parts)}
-              checked={ticks.of(at, done)}
+              checked={ticks.of(box.at, box.done)}
               onchange={(now: boolean) => {
-                ticks.set(at, now);
+                ticks.set(box.at, now);
               }}
             />
           </span>
           <div class="ticked">{@render show(part.parts)}</div>
         {:else if part.done !== null}
           <span
-            class="box"
-            class:done={part.done}
+            class={["box", { done: part.done }]}
             role="img"
             aria-label={part.done ? t.done : t.notDone}
           >

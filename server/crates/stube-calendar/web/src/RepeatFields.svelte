@@ -71,7 +71,7 @@
       <fieldset>
         <legend>{t.weekdays}</legend>
         {#each week as { value, label } (value)}
-          {@const starts = value === weekday(draft.startDay)}
+          {const starts = $derived(value === weekday(draft.startDay))}
           <Checkbox
             {label}
             checked={chosenDays(draft).includes(value)}

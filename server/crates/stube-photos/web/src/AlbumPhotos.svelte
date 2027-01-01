@@ -1151,11 +1151,11 @@
       tabindex="0"
       style:height="{laid.height}px"
       onkeydown={onKeydown}
-      use:itemMenu={{ items: "[role=option]", ask: askMenu }}
+      {@attach itemMenu({ items: "[role=option]", ask: askMenu })}
       onclick={onClick}
     >
       {#each items as asset, index (asset.id)}
-        {@const place = laid.boxes[index]}
+        {const place = $derived(laid.boxes[index])}
         {#if place}
           <PhotoTile
             {asset}

@@ -2,7 +2,7 @@
 
 ## D1. One helper on the web
 
-`itemMenu` in `@stube/ui` is a Svelte action on the element that holds the items. It knows
+`itemMenu` in `@stube/ui` is a Svelte attachment on the element that holds the items. It knows
 the right click, the long press and the keys, finds the item, and calls `ask(item, at)`.
 The screen answers with `Menu` and its `at`. It came out of Photos, which uses it from
 there. Contacts is the second user.

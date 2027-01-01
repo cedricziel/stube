@@ -132,8 +132,7 @@
 <div
   bind:this={menu}
   {id}
-  class="menu"
-  class:at={at !== undefined}
+  class={["menu", { at: at !== undefined }]}
   popover={at === undefined ? "auto" : "manual"}
   role="menu"
   tabindex="-1"
@@ -169,7 +168,7 @@
       role="menuitem"
       tabindex="-1"
       aria-keyshortcuts={item.hint}
-      class:danger={item.danger}
+      class={{ danger: item.danger }}
       disabled={item.disabled}
       onclick={() => {
         close(true);

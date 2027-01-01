@@ -265,12 +265,14 @@
     {#if mounts.length > 0}
       <ul aria-label={t.attached}>
         {#each mounts as mount (mount.id)}
-          {@const name = nameFor(mount)}
-          {@const place = found[mount.folder]}
-          {@const advice = isWaiting(mount)
-            ? null
-            : adviceOf(mount, locale, t.advice)}
-          {@const skipped = leftOut(mount.last_scan, formats, locale, t)}
+          {const name = $derived(nameFor(mount))}
+          {const place = $derived(found[mount.folder])}
+          {const advice = $derived(
+            isWaiting(mount) ? null : adviceOf(mount, locale, t.advice),
+          )}
+          {const skipped = $derived(
+            leftOut(mount.last_scan, formats, locale, t),
+          )}
           <li data-mount={mount.id}>
             <div class="head">
               <Icon name={advice ? "warning" : "folder"} />
@@ -326,7 +328,7 @@
               />
               <div class="actions">
                 {#if advice?.action}
-                  {@const action = advice.action}
+                  {const action = $derived(advice.action)}
                   <Button
                     size="sm"
                     loading={busy === mount.id}
@@ -422,7 +424,7 @@
 {/if}
 
 {#if asking}
-  {@const { kind, mount } = asking}
+  {const { kind, mount } = $derived(asking)}
   <Dialog
     open
     locked={answering}

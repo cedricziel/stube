@@ -109,7 +109,7 @@
   {#if top === undefined}{@render empty?.()}{/if}
   <!-- Windows render in the order they opened, so focusing one never moves a module's DOM. -->
   {#each windows.entries() as entry (entry.id)}
-    {@const state = states.get(entry.id)}
+    {const state = $derived(states.get(entry.id))}
     {#if state}
       <WindowFrame
         {windows}

@@ -19,9 +19,7 @@
 </script>
 
 <span
-  class="tile {appColour(app)}"
-  class:small
-  class:large
+  class={[`tile ${appColour(app)}`, { small, large }]}
   data-app-tile
   aria-hidden="true"
 >

@@ -2216,11 +2216,15 @@
       hidden={away || (assetRoute !== null && assetStatus !== "ready")}
     >
       <header
-        class="topbar"
-        class:narrow={compact}
-        class:slim
-        class:tight={pageWidth > 0 && pageWidth < 340}
-        class:crowded={pageWidth > 0 && pageWidth < 370}
+        class={[
+          "topbar",
+          {
+            narrow: compact,
+            slim,
+            tight: pageWidth > 0 && pageWidth < 340,
+            crowded: pageWidth > 0 && pageWidth < 370,
+          },
+        ]}
       >
         <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
         <div
@@ -2297,7 +2301,7 @@
                 onclick={() => picker?.click()}
               >
                 {#if slim}<Icon name="upload" />{/if}
-                <span class:unseen={slim}>{texts.timeline.upload}</span>
+                <span class={{ unseen: slim }}>{texts.timeline.upload}</span>
               </Button>
               <input
                 bind:this={picker}
@@ -2369,11 +2373,10 @@
           />
         </div>
       {:else}
-        <div class="body" class:narrow={compact}>
+        <div class={["body", { narrow: compact }]}>
           <div
             bind:this={viewport}
-            class="timeline"
-            class:phone={compact}
+            class={["timeline", { phone: compact }]}
             role="listbox"
             aria-label={texts.timeline.grid}
             aria-multiselectable={selecting ? "true" : undefined}
@@ -2383,15 +2386,17 @@
             tabindex="0"
             onscroll={onScroll}
             onkeydown={onTimelineKeydown}
-            use:itemMenu={{ items: "[role=option]", ask: askMenu }}
+            {@attach itemMenu({ items: "[role=option]", ask: askMenu })}
             onclick={onTimelineClick}
           >
             {#each monthLayouts as layout (layout.bucket.key)}
-              {@const state = contents[layout.bucket.key]}
-              {@const { firstItem, lastItem } = itemWindow(layout)}
-              {@const covered = selecting
-                ? coverage(selection, monthIdsOf(layout.bucket))
-                : "none"}
+              {const state = $derived(contents[layout.bucket.key])}
+              {const { firstItem, lastItem } = $derived(itemWindow(layout))}
+              {const covered = $derived(
+                selecting
+                  ? coverage(selection, monthIdsOf(layout.bucket))
+                  : "none",
+              )}
               <section
                 id="month-{layout.bucket.key}"
                 class="month"
@@ -2453,7 +2458,7 @@
                 {:else if showsTiles(state) && state?.items.length === 0}
                   <p class="month-state">{texts.timeline.emptyMonth}</p>
                 {:else if state?.items.length}
-                  {@const rows = layout.rows}
+                  {const rows = $derived(layout.rows)}
                   <div
                     class="tile-canvas"
                     role="presentation"
@@ -2473,10 +2478,11 @@
                       </div>
                     {/each}
                     {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
-                      {@const index = firstItem + offset}
-                      {@const box = rows?.boxes[index]}
-                      {@const picked =
-                        selecting && isSelected(selection, asset.id)}
+                      {const index = $derived(firstItem + offset)}
+                      {const box = $derived(rows?.boxes[index])}
+                      {const picked = $derived(
+                        selecting && isSelected(selection, asset.id),
+                      )}
                       {#if rows && box}
                         <PhotoTile
                           {asset}
@@ -2502,11 +2508,10 @@
             {/each}
           </div>
           {#if compact}
-            <div class="rail" class:shown={stripShown}>
+            <div class={["rail", { shown: stripShown }]}>
               {@render scrubber()}
               <span
-                class="bubble"
-                class:shown={stripShown}
+                class={["bubble", { shown: stripShown }]}
                 aria-hidden="true"
                 style:top="calc(var(--touch-target) / 2 + (100% -
                 var(--touch-target)) * {activeIndex /
@@ -2605,7 +2610,7 @@
     />
   {/if}
   {#if notThem && notThem.person === person && !away}
-    {@const about = notThem}
+    {const about = $derived(notThem)}
     <Lazy load={loadNotThem}>
       {#snippet children({ default: NotThisPerson })}
         <NotThisPerson

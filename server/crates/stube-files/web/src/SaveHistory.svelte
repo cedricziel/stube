@@ -281,8 +281,8 @@
       {#if history.items?.length}
         <ul aria-label={t.title}>
           {#each groups as group (keyOf(group))}
-            {@const [last] = group.saves}
-            {@const key = keyOf(group)}
+            {const [last] = $derived(group.saves)}
+            {const key = $derived(keyOf(group))}
             {#if last && group.whole && group.saves.length === 1}
               <li>{@render line(last, saved(last))}</li>
             {:else if last}
@@ -364,8 +364,8 @@
 {/if}
 
 <Dialog bind:open {title}>
-  {#if open && chosen?.version !== undefined}
-    {@const { version } = chosen}
+  {const version = $derived(chosen?.version)}
+  {#if open && version !== undefined}
     {#await import("./SavedText.svelte") then { default: SavedText }}
       <SavedText {ctx} {id} {version} />
     {:catch}

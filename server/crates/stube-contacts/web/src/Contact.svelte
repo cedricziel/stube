@@ -125,7 +125,7 @@
   </div>
   <header>
     {#if card}
-      {@const { has_photo, name } = card.contact}
+      {const { has_photo, name } = $derived(card.contact)}
       <Avatar {name} photo={photoOf(ctx, { ...card, has_photo })} large />
     {/if}
     <h2 id="contact-name" bind:this={heading} tabindex="-1">
@@ -134,7 +134,7 @@
     {#if work}<p class="work"><bdi>{work}</bdi></p>{/if}
   </header>
   {#if card && book}
-    {@const action = move(card)}
+    {const action = $derived(move(card))}
     <div class="seen">
       <p><b>{nameOf(book)}.</b> {audience(book)}</p>
       {#if action}
@@ -153,7 +153,7 @@
         <dd>
           {#if link}
             <!-- A page opens beside the app. A call or a message leaves it in place. -->
-            {@const page = /^http/i.test(link)}
+            {const page = $derived(/^http/i.test(link))}
             <a
               href={link}
               target={page ? "_blank" : undefined}
@@ -167,7 +167,7 @@
         </dd>
       </div>
     {/snippet}
-    {@const kept = t.otherApp}
+    {const kept = $derived(t.otherApp)}
     <div class="groups">
       {#if contact.phones.length}
         <section aria-label={t.phones}>

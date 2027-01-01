@@ -293,8 +293,8 @@
 </script>
 
 {#snippet face(event: Occurrence, day: string, height: number)}
-  {@const where = place(event)}
-  <span class="text" class:short={height < 50}>
+  {const where = $derived(place(event))}
+  <span class={["text", { short: height < 50 }]}>
     <span class="title">
       {#if isPrivate(where)}<Icon name="lock" size="sm" />{/if}
       {#if event.cancelled}
@@ -325,8 +325,7 @@
   <!-- The hours scroll with the arrow keys, also when no event is there to focus. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
-    class="hours"
-    class:single={days.length === 1}
+    class={["hours", { single: days.length === 1 }]}
     bind:this={scroller}
     role="region"
     onscroll={measure}
@@ -349,9 +348,10 @@
           <div class="head">
             <button
               type="button"
-              class="name"
-              class:today={day === today}
-              class:selected={day === selected}
+              class={[
+                "name",
+                { today: day === today, selected: day === selected },
+              ]}
               data-day={day}
               tabindex={day === stop ? 0 : -1}
               aria-label={named(day, today, events, incomplete)}
@@ -372,10 +372,8 @@
               <div role="listitem" class="bar" style:--line={line}>
                 <button
                   type="button"
-                  class:before
-                  class:after
+                  class={{ before, after, chosen: keyOf(event) === chosen }}
                   style={colours(place(event))}
-                  class:chosen={keyOf(event) === chosen}
                   data-event={keyOf(event)}
                   aria-current={keyOf(event) === chosen ? "true" : undefined}
                   tabindex={span ? 0 : -1}
@@ -386,8 +384,7 @@
                 >
                   {#if span}
                     <span
-                      class="over"
-                      class:cancelled-bar={event.cancelled}
+                      class={["over", { "cancelled-bar": event.cancelled }]}
                       style:--span={span}
                     >
                       {#if event.birthday}
@@ -444,10 +441,8 @@
               >
                 <button
                   type="button"
-                  class:before
-                  class:after
+                  class={{ before, after, chosen: keyOf(event) === chosen }}
                   style={colours(place(event))}
-                  class:chosen={keyOf(event) === chosen}
                   data-event={keyOf(event)}
                   aria-current={keyOf(event) === chosen ? "true" : undefined}
                   aria-label={words(event, day, before, after)}

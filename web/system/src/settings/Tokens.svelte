@@ -203,7 +203,7 @@
   {/if}
   {#snippet actions()}
     {#if created}
-      {@const token = created.token}
+      {const token = $derived(created.token)}
       <Button onclick={() => void copy(token)}>{t.tokens.copy}</Button>
       <Button
         variant="primary"

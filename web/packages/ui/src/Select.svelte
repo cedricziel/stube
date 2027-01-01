@@ -141,7 +141,7 @@
 </script>
 
 <div class="select">
-  <span id="{id}-label" class="label" class:hidden={hideLabel}>{label}</span>
+  <span id="{id}-label" class={["label", { hidden: hideLabel }]}>{label}</span>
   <div
     bind:this={combobox}
     class="combobox"
@@ -161,7 +161,7 @@
       open = false;
     }}
   >
-    <span class:placeholder={selected < 0}>
+    <span class={{ placeholder: selected < 0 }}>
       {options[selected]?.label ?? placeholder}
     </span>
     <Icon name="chevron-down" size="sm" />
@@ -187,7 +187,7 @@
         <li
           id="{id}-option-{i}"
           role="option"
-          class:active={i === active}
+          class={{ active: i === active }}
           aria-selected={option.value === value}
           aria-disabled={option.disabled === true || undefined}
           data-index={i}

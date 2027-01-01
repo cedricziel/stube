@@ -813,7 +813,7 @@
   {#if problem}
     <ProblemView {problem} onretry={() => void refresh()} />
   {:else}
-    <div class="panes" class:open={form ?? selected} class:beside>
+    <div class={["panes", { open: form ?? selected, beside }]}>
       <div class="people">
         <header>
           <h2>{t.contacts}</h2>
@@ -886,7 +886,7 @@
           </span>
         {:else if places && places.length > 1}
           <div
-            use:itemMenu={{
+            {@attach itemMenu({
               items: "[data-book]",
               ask: (item, at) => {
                 const of = places.find(
@@ -895,7 +895,7 @@
                 if (of) asked = { of, at };
                 return of !== undefined;
               },
-            }}
+            })}
           >
             <Books {places} {hidden} show={setShown} />
           </div>
@@ -992,8 +992,8 @@
               opened={({ book, href }: Card) => (linked = { book, href })}
             >
               {#snippet actions(card: Card)}
-                {@const items = actionsOf(card, card)}
-                {@const rare = items.filter(({ danger }) => danger)}
+                {const items = $derived(actionsOf(card, card))}
+                {const rare = $derived(items.filter(({ danger }) => danger))}
                 {#each items as action (action.id)}
                   {#if action.id === "edit"}
                     <Button onclick={action.onselect}>{action.label}</Button>
@@ -1040,7 +1040,7 @@
     </Dialog>
   {/if}
   {#if naming}
-    {@const { book } = naming}
+    {const { book } = $derived(naming)}
     <Naming
       {ctx}
       {book}
@@ -1075,7 +1075,7 @@
     <TakeOver {ctx} book={taking} done={tookOver} />
   {/if}
   {#if sharing}
-    {@const { id, name } = sharing}
+    {const { id, name } = $derived(sharing)}
     <ShareDialog
       {ctx}
       object={id}
@@ -1096,7 +1096,7 @@
     />
   {/if}
   {#if moving}
-    {@const { card } = moving}
+    {const { card } = $derived(moving)}
     <Dialog
       bind:open={
         () => true,

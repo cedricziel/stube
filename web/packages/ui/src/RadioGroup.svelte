@@ -29,8 +29,7 @@
 </script>
 
 <fieldset
-  class="group"
-  class:chips={variant === "chips"}
+  class={["group", { chips: variant === "chips" }]}
   role="radiogroup"
   aria-labelledby="{id}-legend"
 >

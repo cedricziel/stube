@@ -18,8 +18,7 @@
 </script>
 
 <span
-  class="line"
-  class:failed={coming.error !== undefined}
+  class={["line", { failed: coming.error !== undefined }]}
   role="group"
   aria-label={coming.name}
 >

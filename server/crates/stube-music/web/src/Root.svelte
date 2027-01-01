@@ -362,10 +362,8 @@
       { root: button.closest(".view"), rootMargin: "600px" },
     );
     observer.observe(button);
-    return {
-      destroy: () => {
-        observer.disconnect();
-      },
+    return () => {
+      observer.disconnect();
     };
   }
 
@@ -450,7 +448,7 @@
 {/snippet}
 
 {#snippet entry(item: Entry, current = false)}
-  {@const artwork = item.album ? item.album.artwork : item.artwork}
+  {const artwork = $derived(item.album ? item.album.artwork : item.artwork)}
   <Button
     class="music-item"
     variant="quiet"
@@ -479,9 +477,9 @@
 {/snippet}
 
 {#snippet playable(item: Entry, list: Entry[])}
-  {@const held = now?.id === item.id}
-  {@const sounds = held && !now?.paused}
-  <div class="track" class:held data-item={item.id}>
+  {const held = $derived(now?.id === item.id)}
+  {const sounds = $derived(held && !now?.paused)}
+  <div class={["track", { held }]} data-item={item.id}>
     <IconButton
       label={sounds ? t.pauseOne(item.title) : t.playOne(item.title)}
       icon={sounds ? "pause" : "play"}
@@ -499,7 +497,7 @@
   <div
     class="view"
     bind:this={view}
-    use:itemMenu={{
+    {@attach itemMenu({
       items: "[data-item]",
       ask: (element, at) => {
         const id = element.getAttribute("data-item");
@@ -507,7 +505,7 @@
         if (item) asked = { item, at };
         return item !== undefined;
       },
-    }}
+    })}
   >
     <nav aria-label={t.views.label}>
       {#each views as view (view)}
@@ -613,7 +611,7 @@
         {#if stalled}<p role="alert">{t.moreFailed}</p>{/if}
         {#key cursor}
           <!-- A new one for each page: an observer says nothing while its button stays in sight. -->
-          <div use:near>
+          <div {@attach near}>
             <Button onclick={() => void more()}>{t.more}</Button>
           </div>
         {/key}

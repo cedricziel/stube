@@ -176,15 +176,13 @@
 </script>
 
 <section
-  class="window"
-  class:focused
-  class:maximised
-  class:adjusting
+  class={[
+    "window",
+    { focused, maximised, adjusting, compact, low: low.current },
+  ]}
   data-window={state.id}
   tabindex="-1"
   aria-labelledby="{uid}-title"
-  class:compact
-  class:low={low.current}
   hidden={away}
   inert={away}
   style:left="{state.rect.x}px"

@@ -169,13 +169,17 @@
 
 <dialog
   bind:this={dialog}
-  class="dialog"
-  class:fullscreen
-  class:low
+  class={[
+    "dialog",
+    {
+      fullscreen,
+      low,
+      fill: fullscreen && fill,
+      bottom: placement === "bottom",
+      panel: variant === "panel",
+    },
+  ]}
   data-low={low ? "" : undefined}
-  class:fill={fullscreen && fill}
-  class:bottom={placement === "bottom"}
-  class:panel={variant === "panel"}
   aria-labelledby="{id}-title"
   aria-describedby={description === undefined ? undefined : `${id}-description`}
   tabindex="-1"

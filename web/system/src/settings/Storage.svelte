@@ -39,13 +39,12 @@
 <p class="intro type-body">{t.storage.intro}</p>
 <Loaded {load}>
   {#snippet children(usage: StorageUsage)}
-    {@const room = space(usage)}
+    {const room = $derived(space(usage))}
     <section class="card">
       <h3 class="type-heading">{t.storage.yours}</h3>
       {#if room}
-        {@const words = t.storage.usedOf(
-          size(usage.account.used_bytes),
-          size(room.limit),
+        {const words = $derived(
+          t.storage.usedOf(size(usage.account.used_bytes), size(room.limit)),
         )}
         <p class="type-body">{words}</p>
         <ProgressBar label={words} value={room.fraction} />
@@ -61,7 +60,7 @@
         </p>
       {/if}
       {#if room?.nearly}
-        <div class="notice" class:full={room.full}>
+        <div class={["notice", { full: room.full }]}>
           <Icon name={room.full ? "error" : "warning"} />
           <div>
             <p class="type-body">

@@ -491,7 +491,7 @@
   bind:this={form}
   novalidate
   aria-labelledby="event-form-title"
-  class:pinned
+  class={{ pinned }}
   onfocusin={({ target }) => {
     // The browser brings only the line with the cursor into view.
     if (target instanceof HTMLTextAreaElement)
@@ -565,7 +565,7 @@
         {audience(place, "event")}
       </p>
       {#if others[0]}
-        {@const only = others.length === 1 ? others[0] : undefined}
+        {const only = $derived(others.length === 1 ? others[0] : undefined)}
         <div class="move">
           {#if only !== undefined || locked || typed}
             <Button
@@ -803,7 +803,7 @@
   </Dialog>
 {/if}
 {#if leaving}
-  {@const answer = leaving}
+  {const answer = $derived(leaving)}
   <Dialog
     bind:open={
       () => true,

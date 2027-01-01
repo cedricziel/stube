@@ -654,11 +654,10 @@
   }
 </script>
 
-<div class="writer" class:source bind:this={frame}>
+<div class={["writer", { source }]} bind:this={frame}>
   {#if choices.length > 0 || target !== undefined || pictures}
     <div
-      class="layer"
-      class:list={asked !== undefined}
+      class={["layer", { list: asked !== undefined }]}
       style:left="{place.x}px"
       style:top={place.top === undefined ? undefined : `${String(place.top)}px`}
       style:bottom={place.bottom === undefined
@@ -697,7 +696,7 @@
           {t.noPicture}
         </p>
       {:else if target}
-        {@const to = target}
+        {const to = $derived(target)}
         <button
           type="button"
           class="open"
@@ -724,8 +723,7 @@
   {/if}
   {#if over !== undefined || (touch && focusedNow && !source)}
     <div
-      class="bar"
-      class:over={over !== undefined}
+      class={["bar", { over: over !== undefined }]}
       role="toolbar"
       aria-label={t.format}
       tabindex="-1"

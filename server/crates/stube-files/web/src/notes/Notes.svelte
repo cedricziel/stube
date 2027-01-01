@@ -572,7 +572,7 @@
   {/key}
 {/if}
 
-<div class="notes" class:narrow bind:clientWidth={width}>
+<div class={["notes", { narrow }]} bind:clientWidth={width}>
   {#if problem && !books}
     <ProblemView {problem} onretry={() => void start()} />
   {:else if !books}

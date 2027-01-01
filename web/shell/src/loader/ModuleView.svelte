@@ -5,9 +5,6 @@
   import type { ManifestModule } from "../boot/types.ts";
   import { errorMessage } from "../context/http.ts";
   import { LoadError, type ModuleLoader, unmountWithin } from "./loader.ts";
-  import { texts } from "../texts/index.ts";
-
-  const t = texts();
 
   let {
     module,
@@ -26,8 +23,18 @@
     unmountTimeoutMs?: number;
     /** How long a mount may take before it counts as failed; without it, as long as it needs. */
     mountTimeoutMs?: number | undefined;
-    /** For a page that is not a desktop: it says when it is loading and offers no window to close. */
-    words?: { loading: string; failed: string; advice: string } | undefined;
+    /** Given, not imported: a link's page does without the desktop's texts. */
+    words: {
+      /** Shown until the module is there. */
+      loading?: string;
+      failed: string;
+      /** Said instead of what went wrong when trying again may help. */
+      advice?: string;
+      unfit: string;
+      tryAgain: string;
+      /** Without it there is no window to close. */
+      closeWindow?: string;
+    };
   } = $props();
 
   let host: HTMLDivElement;
@@ -120,7 +127,7 @@
   });
 </script>
 
-{#if words && !mounted && failure === null}
+{#if words.loading && !mounted && failure === null}
   <p role="status">{words.loading}</p>
 {/if}
 <!-- An app in another language than English says so on its own elements. -->
@@ -130,18 +137,17 @@
     <EmptyState
       icon="error"
       tone="danger"
-      title={failure.retryable
-        ? (words?.failed ?? t.opening.stopped)
-        : t.opening.unfit}
-      description={words && failure.retryable ? words.advice : failure.message}
+      title={failure.retryable ? words.failed : words.unfit}
+      description={(failure.retryable ? words.advice : undefined) ??
+        failure.message}
     >
       {#snippet actions()}
         {#if failure?.retryable}
-          <Button variant="primary" onclick={retry}>{t.common.tryAgain}</Button>
+          <Button variant="primary" onclick={retry}>{words.tryAgain}</Button>
         {/if}
-        {#if !words}<Button onclick={onclose}>
-            {t.common.closeWindow}
-          </Button>{/if}
+        {#if words.closeWindow}
+          <Button onclick={onclose}>{words.closeWindow}</Button>
+        {/if}
       {/snippet}
     </EmptyState>
   </div>

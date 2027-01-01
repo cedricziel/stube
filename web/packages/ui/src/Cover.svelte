@@ -19,7 +19,7 @@
   } = $props();
 </script>
 
-<span class="cover" class:round={shape === "round"}>
+<span class={["cover", { round: shape === "round" }]}>
   {#if src}
     <img {src} alt="" loading="lazy" />
   {:else}

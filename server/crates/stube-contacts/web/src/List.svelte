@@ -98,7 +98,7 @@
             : (contact.phone ?? contact.emails[0] ?? "")}
         </bdi>
       </span>
-      {@const book = mark(contact)}
+      {const book = $derived(mark(contact))}
       {#if book}
         <span class="own">
           {#if alone(contact)}<Icon name="lock" size="sm" />{/if}

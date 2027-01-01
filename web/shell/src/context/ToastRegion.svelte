@@ -1,17 +1,17 @@
 <script lang="ts">
   import { Button, IconButton } from "@stube/ui";
   import type { Toast, Toasts } from "./toasts.ts";
-  import { texts } from "../texts/index.ts";
+  import type { Texts } from "../texts/index.ts";
 
   let {
     toasts,
     timeoutMs = 6_000,
-    words = texts().toasts,
+    words,
   }: {
     toasts: Toasts;
     timeoutMs?: number;
-    /** Set where the desktop's texts are not loaded, as on a link's page. */
-    words?: ReturnType<typeof texts>["toasts"];
+    /** Given, not imported: a link's page does without the desktop's texts. */
+    words: Texts["toasts"];
   } = $props();
 
   let list: readonly Toast[] = $state([]);
@@ -44,7 +44,7 @@
     <div class="toast" data-kind={toast.kind} role="status">
       <span class="message">{toast.message}</span>
       {#if toast.action}
-        {@const action = toast.action}
+        {const action = $derived(toast.action)}
         <Button
           variant="quiet"
           onclick={() => {

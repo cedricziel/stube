@@ -170,7 +170,7 @@
   {:else}
     <div class="reports">
       {#each reports as report (report.device_id)}
-        {@const last = report.last_completed_ms}
+        {const last = $derived(report.last_completed_ms)}
         <section>
           <h3>
             {words.phone(report.device_id.slice(-6), date(report.observed_ms))}

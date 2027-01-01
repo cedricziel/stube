@@ -80,12 +80,16 @@
       <!-- Scrolls when there are more apps than room, so search stays in reach. -->
       <span class="apps">
         {#each items as item (item.module.id)}
-          {@const anchor = `--${id}-${item.module.id}`}
-          {@const several = item.windows.length > 1}
+          {const anchor = $derived(`--${id}-${item.module.id}`)}
+          {const several = $derived(item.windows.length > 1)}
           <span
-            class="item"
-            class:running={item.windows.length > 0}
-            class:active={item.module.id === active}
+            class={[
+              "item",
+              {
+                running: item.windows.length > 0,
+                active: item.module.id === active,
+              },
+            ]}
           >
             <IconButton
               id={buttonId(item)}
