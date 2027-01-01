@@ -41,15 +41,18 @@ export const throwProblem = async (
 
 const LOAD_FAILED = "The timeline could not be loaded";
 
+/** A view of the timeline, or one person, whose photos the server lists in every view. */
+export type Shown = string | { readonly person: string };
+
 /** What the lists of the timeline are asked with; the server answers 304 while `etag` holds. */
 const listOptions = (
-  view: string,
+  shown: Shown,
   kind: string | null,
   etag: string | null,
   signal: AbortSignal,
   failure: string,
 ) => ({
-  query: { view, ...(kind ? { kind } : {}) },
+  query: { ...(typeof shown === "string" ? { view: shown } : shown), ...(kind ? { kind } : {}) },
   rest: { signal, failure: said(failure), ...(etag ? { init: { headers: { "If-None-Match": etag } } } : {}) },
 });
 
@@ -57,13 +60,13 @@ const unchanged = (error: unknown): boolean => error instanceof ProblemError && 
 
 export async function fetchBuckets(
   api: ApiAccess,
-  view: string,
+  shown: Shown,
   kind: string | null,
   etag: string | null,
   signal: AbortSignal,
   failure = LOAD_FAILED,
 ): Promise<TimelineResponse<readonly TimelineBucket[]>> {
-  const { query, rest } = listOptions(view, kind, etag, signal, failure);
+  const { query, rest } = listOptions(shown, kind, etag, signal, failure);
   try {
     const { data, response } = await clientOf(api).GET("/api/photos/v1/timeline/buckets", {
       params: { query },
@@ -79,13 +82,13 @@ export async function fetchBuckets(
 export async function fetchBucketContents(
   api: ApiAccess,
   bucket: TimelineBucket,
-  view: string,
+  shown: Shown,
   kind: string | null,
   etag: string | null,
   signal: AbortSignal,
   failure = LOAD_FAILED,
 ): Promise<TimelineResponse<readonly TimelineAsset[]>> {
-  const { query, rest } = listOptions(view, kind, etag, signal, failure);
+  const { query, rest } = listOptions(shown, kind, etag, signal, failure);
   try {
     const { data, response } = await clientOf(api).GET("/api/photos/v1/timeline/buckets/{key}", {
       params: { path: { key: bucket.key }, query },

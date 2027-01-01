@@ -1602,6 +1602,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/v1/faces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Deletes all faces, people and names of the household, also those that the caller does not see. The photos stay. This cannot be undone. Face recognition must be off. It can be switched on again at any time, but no photo is looked at before the deletion has ended. Only who manages the household may do it. */
+        delete: operations["deleteAllFaces"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/v1/faces/{id}/person": {
         parameters: {
             query?: never;
@@ -1664,7 +1681,8 @@ export interface paths {
         get: operations["getPerson"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** @description Deletes a person with the name and all faces, for the whole household. The photos stay, and Stube does not look for these faces in them again. This cannot be undone. Only who manages the household may do it. */
+        delete: operations["deletePerson"];
         options?: never;
         head?: never;
         /** @description Names or hides a person for the whole household, and answers them with the new `ETag`. A request that changes nothing answers them as they are. */
@@ -6916,6 +6934,11 @@ export interface components {
             /** Format: float */
             y: number;
         };
+        /**
+         * @description What is stored about faces, also while it is switched off.
+         * @enum {string}
+         */
+        PhotosFaceData: "none" | "stored" | "deleting";
         /** @description A face and where it is. */
         PhotosFaceInPhoto: {
             /** @description The global id of the photo, `stube:photos:asset:<uuid>`. */
@@ -6931,8 +6954,22 @@ export interface components {
             /** @description `null` until somebody names them. */
             name?: string | null;
         };
+        /** @description Finding the people in photos. */
+        PhotosFaces: {
+            /** @description Only for people who manage the household. */
+            data?: components["schemas"]["PhotosFaceData"];
+            /** @description Whether the household has it switched on. */
+            enabled: boolean;
+        };
+        /** @description The deletion that was asked for. */
+        PhotosFacesDeletion: {
+            /** @description The global id of the job that deletes, `stube:core:job:<uuid>`. */
+            job: string;
+        };
         /** @description What reads the photos, so that they are found by what they show. */
         PhotosIntelligence: {
+            /** @description Finding the people in photos. A server from before leaves it out. */
+            faces?: components["schemas"]["PhotosFaces"];
             /** @description Finding photos by what they show. */
             semantic: components["schemas"]["PhotosSemantic"];
             /** @description Only for people who manage the household. */
@@ -16882,6 +16919,74 @@ export interface operations {
             };
         };
     };
+    deleteAllFaces: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deletion is queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosFacesDeletion"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller does not manage the household */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `faces-enabled`: face recognition is on */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     assignFace: {
         parameters: {
             query?: never;
@@ -17179,6 +17284,93 @@ export interface operations {
             };
             /** @description `not-found`: the caller sees no such person, or faces are not recognised */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deletePerson: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The local UUID of the person */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person is deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller does not manage the household */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not-found`: the caller does not see the person */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `faces-disabled`: faces are not recognised in this household; `conflict`: the person got faces all the time, so try again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

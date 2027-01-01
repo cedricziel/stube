@@ -30,6 +30,25 @@ Face detection SHALL run for a household only while its photos household setting
 - **WHEN** face recognition is off and Alice posts to `/api/photos/v1/intelligence/recluster`
 - **THEN** the response is 409 with problem type `urn:stube:problem:photos:faces-disabled`
 
+### Requirement: Switching face recognition on the web
+
+System → Search SHALL offer people who manage the household, and nobody else, a switch for `face_recognition`. Before switching on it SHALL say that all photos of the household are looked at, what is stored and where, who sees people, and that all of it can be deleted. While the switch is off and face data is stored, it SHALL offer to delete all face data, ask first, and say when the deletion has ended.
+
+#### Scenario: Alice switches it on
+
+- **WHEN** Alice, a household admin, turns the switch on
+- **THEN** nothing changes until she confirms the question, and then `face_recognition` is `true`
+
+#### Scenario: Alice deletes what was found
+
+- **WHEN** Alice has switched it off and confirms the deletion
+- **THEN** the page says that the data is being deleted, and after the job ended that it was deleted
+
+#### Scenario: Bob looks for the switch
+
+- **WHEN** Bob, a member without `manage`, opens System → Search
+- **THEN** there is no switch and nothing about face data
+
 ### Requirement: Turning face recognition off stops face processing
 
 When `face_recognition` becomes `false`, photo-intelligence SHALL stop sending the household's images to face models within 10 minutes, discard detection results that arrive after the switch, and answer person and face reads as for a household that never opted in. Existing face data SHALL stay until it is deleted with `DELETE /api/photos/v1/faces`.
@@ -66,7 +85,12 @@ When `face_recognition` becomes `false`, photo-intelligence SHALL stop sending t
 #### Scenario: Retried request
 
 - **WHEN** Alice repeats the delete with the same `Idempotency-Key`
-- **THEN** the first 202 with the same job is replayed and only one purge runs
+- **THEN** the first 202 with the same job is replayed
+
+#### Scenario: Switched on again too early
+
+- **WHEN** Alice turns face recognition on again while the deletion still runs
+- **THEN** the deletion goes on, and photos are looked at again only after it has ended
 
 #### Scenario: Not an MCP tool
 

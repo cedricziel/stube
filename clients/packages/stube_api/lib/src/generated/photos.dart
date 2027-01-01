@@ -57,9 +57,21 @@ class PhotosApi {
   Future<void> deleteAlbum({required String id}) =>
       _client.delete<void>('/api/photos/v1/albums/${id}');
 
+  /// deleteAllFaces
+  Future<PhotosFacesDeletion> deleteAllFaces() =>
+      _client.delete<PhotosFacesDeletion>(
+        '/api/photos/v1/faces',
+        decode: (json) =>
+            PhotosFacesDeletion.fromJson(json as Map<String, dynamic>),
+      );
+
   /// deleteLeftBehindAlbum
   Future<void> deleteLeftBehindAlbum({required String id}) =>
       _client.delete<void>('/api/photos/v1/albums/left-behind/${id}');
+
+  /// deletePerson
+  Future<void> deletePerson({required String id}) =>
+      _client.delete<void>('/api/photos/v1/persons/${id}');
 
   /// getAlbum
   Future<PhotosAlbum> getAlbum({required String id}) =>

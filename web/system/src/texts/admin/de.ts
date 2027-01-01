@@ -260,6 +260,26 @@ export const de: AdminTexts = {
         "Stube löscht, was es in den Fotos dieses Haushalts gelesen hat. Die Fotos bleiben, und Namen, Orte und Daten finden sie weiterhin. Wenn du es wieder einschaltest, liest Stube alle Fotos neu. Das kann Stunden dauern.",
       off: "Ausschalten",
     },
+    faces: {
+      label: "Personen auf Fotos erkennen",
+      about:
+        "Stube findet die Gesichter auf den Fotos des Haushalts. Mitglieder können dann in Fotos unter „Personen“ Namen vergeben und die Fotos einer Person öffnen.",
+      noWorker:
+        "Personen lassen sich auf Fotos noch nicht finden, denn auf diesem Server ist der Foto-Dienst nicht eingerichtet.",
+      workerGone:
+        "Der Foto-Dienst antwortet seit einiger Zeit nicht. Solange werden auf Fotos keine neuen Personen gefunden.",
+      onQuestion: "Personen auf Fotos erkennen?",
+      onDetail:
+        "Stube sucht in allen Fotos dieses Haushalts nach Gesichtern, auch in denen anderer Mitglieder, und speichert, wie jedes Gesicht aussieht. Frage vorher die Menschen auf deinen Fotos. Alles bleibt auf diesem Server. Mitglieder sehen nur Personen auf Fotos, die sie sehen dürfen, und Gäste sehen niemanden. Du kannst es jederzeit ausschalten und alles davon löschen.",
+      on: "Einschalten",
+      kept: "Die bisher gefundenen Gesichter und Namen sind noch gespeichert.",
+      delete: "Alle Gesichtsdaten löschen",
+      deleteQuestion: "Alle Gesichtsdaten löschen?",
+      deleteDetail:
+        "Stube löscht alle Gesichter, Personen und Namen dieses Haushalts. Das lässt sich nicht rückgängig machen. Deine Fotos bleiben, wie sie sind.",
+      deleting: "Alle Gesichtsdaten werden gelöscht …",
+      deleted: "Alle Gesichtsdaten wurden gelöscht.",
+    },
   },
   providers: {
     title: "Anbieter für die Anmeldung",

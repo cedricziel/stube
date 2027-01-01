@@ -4,6 +4,9 @@
  * one path segment.
  */
 
+/** The screens that a narrow window reaches by its tabs. */
+export type Section = "timeline" | "albums" | "people";
+
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ASSET_ID = new RegExp(`^stube:photos:asset:${UUID}$`);
 

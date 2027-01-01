@@ -134,7 +134,7 @@ fn update_tool(person: &Value) -> Result<ToolSpec, IncompleteTool> {
         .build()
 }
 
-fn object(properties: &Value, required: &[&str]) -> Value {
+pub(super) fn object(properties: &Value, required: &[&str]) -> Value {
     json!({
         "type": "object",
         "properties": properties,
@@ -144,7 +144,7 @@ fn object(properties: &Value, required: &[&str]) -> Value {
 }
 
 /// The schema `name` of the API document, complete in itself: a tool cannot refer to others.
-fn output(name: &str) -> Value {
+pub(super) fn output(name: &str) -> Value {
     let schemas = serde_json::to_value(components().schemas).unwrap_or_default();
     let mut schema = schemas[name].clone();
     inline(&mut schema, &schemas);
@@ -234,7 +234,7 @@ fn parsed<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
 }
 
 /// Takes the argument `kind` out of `args`: the global id of one.
-fn take_id(args: &mut Value, kind: &str) -> Result<Uuid, Problem> {
+pub(super) fn take_id(args: &mut Value, kind: &str) -> Result<Uuid, Problem> {
     let id = args.as_object_mut().and_then(|args| args.remove(kind));
     id.as_ref()
         .and_then(Value::as_str)
@@ -251,7 +251,8 @@ fn take_id(args: &mut Value, kind: &str) -> Result<Uuid, Problem> {
 mod tests {
     #[test]
     fn no_tool_schema_refers_to_a_component() {
-        for tool in super::tools().unwrap() {
+        let correct = super::super::people_correct_mcp::tools().unwrap();
+        for tool in super::tools().unwrap().into_iter().chain(correct) {
             let schemas = format!("{}{}", tool.input_schema, tool.output_schema);
             assert!(!schemas.contains("$ref"), "{}: {schemas}", tool.action);
             // What a component that is missing would leave.

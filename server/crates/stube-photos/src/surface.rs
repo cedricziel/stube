@@ -4,8 +4,8 @@
 
 use stube_sdk::surface::{ClientSurface, NavEntry};
 
-/// The Photos navigation entry and deep-link routes. The asset and album routes take the
-/// global id as `{id}`, as the bundle reads it.
+/// The Photos navigation entry and deep-link routes. The asset, album and person routes
+/// take the global id as `{id}`, as the bundle reads it.
 #[must_use]
 pub fn surface() -> ClientSurface {
     ClientSurface::new()
@@ -14,6 +14,8 @@ pub fn surface() -> ClientSurface {
         .route("/photos/asset/{id}")
         .route("/photos/albums")
         .route("/photos/album/{id}")
+        .route("/photos/people")
+        .route("/photos/person/{id}")
 }
 
 #[cfg(test)]
@@ -32,7 +34,9 @@ mod tests {
                 "/photos",
                 "/photos/asset/{id}",
                 "/photos/albums",
-                "/photos/album/{id}"
+                "/photos/album/{id}",
+                "/photos/people",
+                "/photos/person/{id}"
             ]
         );
     }

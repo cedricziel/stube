@@ -3,15 +3,17 @@
   import type { ApiAccess } from "@stube/sdk";
   import { countNew, listEvery, LIST_PAGE } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
+  import type { Section } from "./routes.ts";
   import NewCount from "./NewCount.svelte";
   import { photosTexts } from "./texts/index.ts";
 
-  /** The two tabs of a narrow window, where the title would be; a wide one has the sidebar. */
+  /** The tabs of a narrow window, where the title would be; a wide one has the sidebar. */
   let {
     api,
     signal,
     changes,
     current,
+    people,
     onselect,
     onshown,
     news = $bindable(0),
@@ -21,8 +23,10 @@
     /** Counts what may have changed the lists; they are read again when it moves. */
     changes: number;
     /** The section on screen. */
-    current: "timeline" | "albums";
-    onselect: (section: "timeline" | "albums") => void;
+    current: Section;
+    /** Whether the People screen is offered. */
+    people: boolean;
+    onselect: (section: Section) => void;
     /** The tabs are on the screen. */
     onshown?: () => void;
     /** The new photos in all albums, kept by the owner while the tabs move from one title line to the other. */
@@ -30,10 +34,11 @@
   } = $props();
 
   const texts = photosTexts();
-  const sections = [
+  const sections: readonly { id: Section; label: string }[] = $derived([
     { id: "timeline", label: texts.nav.timeline },
     { id: "albums", label: texts.nav.albums },
-  ] as const;
+    ...(people ? [{ id: "people" as const, label: texts.nav.people }] : []),
+  ]);
 
   let reads = 0;
 

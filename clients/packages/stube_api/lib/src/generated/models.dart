@@ -8810,6 +8810,27 @@ class PhotosFaceBox {
   };
 }
 
+/// What is stored about faces, also while it is switched off.
+enum PhotosFaceData {
+  none('none'),
+  stored('stored'),
+  deleting('deleting');
+
+  const PhotosFaceData(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static PhotosFaceData fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown PhotosFaceData: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// A face and where it is.
 class PhotosFaceInPhoto {
   const PhotosFaceInPhoto({
@@ -8850,12 +8871,45 @@ class PhotosFaceOwner {
   Map<String, dynamic> toJson() => {'id': id, if (name != null) 'name': name!};
 }
 
+/// Finding the people in photos.
+class PhotosFaces {
+  const PhotosFaces({this.data, required this.enabled});
+
+  factory PhotosFaces.fromJson(Map<String, dynamic> json) => PhotosFaces(
+    data: json['data'] == null
+        ? null
+        : PhotosFaceData.fromJson(json['data'] as String),
+    enabled: json['enabled'] as bool,
+  );
+
+  final PhotosFaceData? data;
+  final bool enabled;
+  Map<String, dynamic> toJson() => {
+    if (data != null) 'data': data!.toJson(),
+    'enabled': enabled,
+  };
+}
+
+/// The deletion that was asked for.
+class PhotosFacesDeletion {
+  const PhotosFacesDeletion({required this.job});
+
+  factory PhotosFacesDeletion.fromJson(Map<String, dynamic> json) =>
+      PhotosFacesDeletion(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
 /// What reads the photos, so that they are found by what they show.
 class PhotosIntelligence {
-  const PhotosIntelligence({required this.semantic, this.worker});
+  const PhotosIntelligence({this.faces, required this.semantic, this.worker});
 
   factory PhotosIntelligence.fromJson(Map<String, dynamic> json) =>
       PhotosIntelligence(
+        faces: json['faces'] == null
+            ? null
+            : PhotosFaces.fromJson(json['faces'] as Map<String, dynamic>),
         semantic: PhotosSemantic.fromJson(
           json['semantic'] as Map<String, dynamic>,
         ),
@@ -8864,9 +8918,11 @@ class PhotosIntelligence {
             : PhotosWorker.fromJson(json['worker'] as Map<String, dynamic>),
       );
 
+  final PhotosFaces? faces;
   final PhotosSemantic semantic;
   final PhotosWorker? worker;
   Map<String, dynamic> toJson() => {
+    if (faces != null) 'faces': faces!.toJson(),
     'semantic': semantic.toJson(),
     if (worker != null) 'worker': worker!.toJson(),
   };

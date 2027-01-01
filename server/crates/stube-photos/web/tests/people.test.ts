@@ -1,0 +1,404 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
+import { polyfillDialog } from "./dialog-polyfill.ts";
+import { asset, json, open, photo, problem, type Options } from "./albums-helpers.ts";
+import { de } from "../src/texts/de.ts";
+
+beforeAll(polyfillDialog);
+
+const uuid = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const person = (n: number, name: string | null, revision = 1) => ({
+  id: `stube:photos:person:${uuid(n)}`,
+  name,
+  hidden: false,
+  revision,
+  cover: { face: `stube:photos:face:${uuid(n + 100)}`, asset: asset(n), box: { x: 0, y: 0, width: 1, height: 1 } },
+});
+const ANNA = person(1, "Anna");
+const STRANGER = person(2, null);
+const pathOf = (who: { id: string }) => `/person/${encodeURIComponent(who.id)}`;
+const PERSONS = "/api/photos/v1/persons";
+
+const status = (enabled: boolean | null) =>
+  json({ intelligence: { semantic: { enabled: false, reading: false }, ...(enabled === null ? {} : { faces: { enabled } }) } });
+
+interface Server {
+  /** `null` for an older server, which says nothing about faces. */
+  faces?: boolean | null;
+  people?: (url: URL) => Response;
+  one?: (init?: RequestInit) => Response;
+}
+/** A server whose household recognises faces, unless told otherwise. */
+const server =
+  ({ faces = true, people, one }: Server = {}): NonNullable<Options["other"]> =>
+  (url, init) => {
+    if (url.pathname === "/api/photos/v1/status") return status(faces);
+    if (url.pathname === PERSONS) return people?.(url) ?? json({ items: [ANNA, STRANGER], next_cursor: null });
+    if (url.pathname.startsWith(`${PERSONS}/`)) return one?.(init) ?? json(url.pathname.endsWith(uuid(2)) ? STRANGER : ANNA);
+    return undefined;
+  };
+const asked = (app: ReturnType<typeof open>, prefix: string) => app.requests.filter((request) => request.startsWith(prefix));
+const sections = () => screen.findByRole("navigation", { name: "Photos sections" });
+
+describe("The People screen", () => {
+  it("shows_the_people_and_opens_the_photos_of_one", async () => {
+    const app = open("/people", { other: server() });
+
+    const anna = await screen.findByRole("button", { name: "Anna" });
+    expect(screen.getByRole("button", { name: "Who is this?" })).toBeTruthy();
+    expect(anna.querySelector("img")?.getAttribute("src")).toContain(`/faces/${uuid(101)}/thumbnail`);
+
+    await fireEvent.click(anna);
+    expect(app.ctx.calls.navigate).toEqual([{ path: pathOf(ANNA), replace: false }]);
+  });
+
+  it("is_offered_where_faces_are_recognised", async () => {
+    const app = open("/", { other: server() });
+
+    await fireEvent.click(await within(await sections()).findByRole("button", { name: "People" }));
+
+    expect(app.ctx.calls.navigate).toEqual([{ path: "/people", replace: false }]);
+  });
+
+  it.each([
+    ["faces_off", false],
+    ["hidden_without_intelligence", null],
+  ])("is_not_offered_%s", async (_, faces) => {
+    const app = open("/", { other: server({ faces }) });
+    await waitFor(() => {
+      expect(asked(app, "/api/photos/v1/status")).toHaveLength(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(within(await sections()).queryByRole("button", { name: "People" })).toBeNull();
+  });
+
+  it("faces_off_shows_explanation", async () => {
+    open("/people", { other: server({ faces: false, people: () => json({ items: [], next_cursor: null }) }) });
+
+    expect(await screen.findByText("Face recognition is off")).toBeTruthy();
+    expect(screen.getByText(/An admin of the household can turn it on/)).toBeTruthy();
+  });
+
+  it("says_that_nobody_was_found_yet", async () => {
+    open("/people", { other: server({ people: () => json({ items: [], next_cursor: null }) }) });
+
+    expect(await screen.findByText("No people yet")).toBeTruthy();
+  });
+
+  it.each([
+    ["guest", "/people"],
+    ["guest", pathOf(ANNA)],
+  ])("hidden_for_%s_at_%s", async (role, path) => {
+    const app = open(path, { other: server(), session: { kind: "user", role } });
+
+    await screen.findByRole("listbox", { name: "Photo timeline" });
+
+    expect(app.ctx.calls.navigate).toEqual([{ path: "/", replace: true }]);
+    expect(screen.queryByRole("button", { name: "People" })).toBeNull();
+    expect(asked(app, "/api/photos/v1/status")).toEqual([]);
+    expect(asked(app, PERSONS)).toEqual([]);
+    expect(app.requests.filter((request) => request.includes("person="))).toEqual([]);
+  });
+
+  it("offers_another_try_when_the_people_could_not_be_read", async () => {
+    let works = false;
+    const people = () => (works ? json({ items: [ANNA], next_cursor: null }) : problem("Broken", 500));
+    open("/people", { other: server({ people }) });
+    const retry = await screen.findByRole("button", { name: /Try again|Retry/ });
+    works = true;
+
+    await fireEvent.click(retry);
+
+    expect(await screen.findByRole("button", { name: "Anna" })).toBeTruthy();
+  });
+
+  it("gives_the_focus_back_to_the_person_who_was_open", async () => {
+    const app = open(pathOf(STRANGER), { other: server() });
+    await fireEvent.click(await screen.findByRole("button", { name: "Back to People" }));
+    expect(app.ctx.calls.navigate).toEqual([{ path: "/people", replace: false }]);
+
+    await waitFor(() => {
+      expect(document.activeElement?.textContent).toContain("Who is this?");
+    });
+  });
+
+  it("notices_that_faces_were_turned_on_meanwhile", async () => {
+    let on = false;
+    const other: NonNullable<Options["other"]> = (url, init) => server({ faces: on })(url, init);
+    const app = open("/", { other });
+    await waitFor(() => {
+      expect(asked(app, "/api/photos/v1/status")).toHaveLength(1);
+    });
+    on = true;
+
+    app.ctx.navigate("/people");
+
+    expect(await screen.findByRole("button", { name: "Anna" })).toBeTruthy();
+    expect(screen.queryByText("Face recognition is off")).toBeNull();
+  });
+
+  it("does_not_say_that_nobody_was_found_before_it_knows_whether_faces_are_on", async () => {
+    const waiting: ((response: Response) => void)[] = [];
+    const nobody = server({ people: () => json({ items: [], next_cursor: null }) });
+    const other: NonNullable<Options["other"]> = (url, init) =>
+      url.pathname === "/api/photos/v1/status"
+        ? new Promise<Response>((resolve) => {
+            waiting.push(resolve);
+          })
+        : nobody(url, init);
+    const app = open("/people", { other });
+    await waitFor(() => {
+      expect(asked(app, PERSONS)).toHaveLength(1);
+      expect(waiting.length).toBeGreaterThan(0);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText("No people yet")).toBeNull();
+
+    for (const answer of waiting) answer(status(false));
+    expect(await screen.findByText("Face recognition is off")).toBeTruthy();
+  });
+
+  it("speaks_german", async () => {
+    open("/people", { other: server(), texts: de });
+
+    expect(await screen.findByRole("heading", { name: "Personen" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Wer ist das?" })).toBeTruthy();
+  });
+});
+
+describe("The photos of a person", () => {
+  it("asks_for_the_photos_of_this_person_only", async () => {
+    const app = open(pathOf(ANNA), { other: server() });
+
+    expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
+    await screen.findByRole("option");
+
+    const timeline = asked(app, "/api/photos/v1/timeline/");
+    expect(timeline.length).toBeGreaterThan(1);
+    for (const request of timeline) {
+      const { searchParams } = new URL(request, "http://stube.test");
+      expect(searchParams.get("person")).toBe(ANNA.id);
+      // The server refuses a view together with a person.
+      expect(searchParams.has("view")).toBe(false);
+    }
+  });
+
+  it("goes_from_one_person_to_another_and_to_all_photos", async () => {
+    const timeline = (url: URL) => {
+      if (!url.pathname.endsWith("/2026-07")) return undefined;
+      const who = url.searchParams.get("person");
+      return json({ items: [photo(who === ANNA.id ? 11 : who === STRANGER.id ? 12 : 13)] });
+    };
+    const app = open(pathOf(ANNA), { other: server(), timeline });
+    const shown = (n: number) =>
+      waitFor(() => {
+        expect(app.element.querySelector("[role=option] img")?.getAttribute("src")).toContain(uuid(n));
+      });
+    await shown(11);
+
+    app.ctx.navigate(pathOf(STRANGER));
+    await shown(12);
+    expect(await screen.findByRole("heading", { name: "Who is this?", level: 1 })).toBeTruthy();
+
+    await fireEvent.click(within(await sections()).getByRole("button", { name: "Timeline" }));
+    await shown(13);
+    expect(app.ctx.calls.navigate.at(-1)).toEqual({ path: "/", replace: false });
+  });
+
+  it("says_that_a_person_is_gone", async () => {
+    const gone = () => problem("Not found", 404, "urn:stube:problem:not-found");
+    open(pathOf(ANNA), { other: server({ one: gone }), timeline: gone });
+
+    expect(await screen.findByText("This person isn't here")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Back to People" })).toBeTruthy();
+  });
+
+  it("shows_no_photos_for_an_address_of_nobody", async () => {
+    const app = open("/person/garbage", { other: server() });
+
+    expect(await screen.findByText("This person isn't here")).toBeTruthy();
+    await fireEvent.click(await screen.findByRole("button", { name: "Back to People" }));
+    expect(app.ctx.calls.navigate).toEqual([{ path: "/people", replace: false }]);
+    expect(asked(app, "/api/photos/v1/timeline/")).toEqual([]);
+  });
+
+  it("takes_everything_off_the_screen_when_the_person_goes_meanwhile", async () => {
+    let gone = false;
+    const missing = () => problem("Not found", 404, "urn:stube:problem:not-found");
+    const app = open(pathOf(ANNA), {
+      other: server({ one: () => (gone ? missing() : json(ANNA)) }),
+      timeline: () => (gone ? missing() : undefined),
+    });
+    await screen.findByRole("heading", { name: "Anna", level: 1 });
+    await screen.findByRole("option");
+    gone = true;
+
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    expect(await screen.findByText("This person isn't here")).toBeTruthy();
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(screen.queryByText("Anna")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(app.ctx.calls.navigate).toEqual([]);
+  });
+
+  it("reads_a_person_again_who_is_opened_again", async () => {
+    let now = ANNA;
+    const app = open(pathOf(ANNA), { other: server({ one: () => json(now) }) });
+    await screen.findByRole("heading", { name: "Anna", level: 1 });
+    now = person(1, "Annika", 2);
+
+    app.ctx.navigate("/people");
+    await fireEvent.click(await screen.findByRole("button", { name: "Anna" }));
+
+    const title = await screen.findByRole("heading", { name: "Annika", level: 1 });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(title);
+    });
+  });
+});
+
+describe("Naming a person", () => {
+  interface Sent {
+    readonly body: unknown;
+    readonly match: string | null;
+    readonly key: string | null;
+  }
+  /** Opens the page of the stranger and its dialog; `answer` is what a save gets. */
+  async function naming(answer: (count: number) => Response | undefined, now = () => STRANGER, read?: () => Response | undefined) {
+    const sent: Sent[] = [];
+    const one = (init?: RequestInit) => {
+      if (init?.method !== "PATCH") return read?.() ?? json(now());
+      const headers = new Headers(init.headers);
+      const body = JSON.parse(init.body as string) as { name: string | null };
+      sent.push({ body, match: headers.get("if-match"), key: headers.get("idempotency-key") });
+      return answer(sent.length) ?? json({ ...now(), name: body.name, revision: now().revision + 1 });
+    };
+    open(pathOf(STRANGER), { other: server({ one }) });
+    await fireEvent.click(await screen.findByRole("button", { name: "Add name" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add name" });
+    const save = async (name: string) => {
+      await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: name } });
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    };
+    return { sent, dialog, save };
+  }
+
+  it("names_somebody_and_shows_the_name", async () => {
+    const { sent, save, dialog } = await naming(() => undefined);
+    expect(within(dialog).getByText(/Everyone in the household who sees a photo of this person/)).toBeTruthy();
+
+    await save("  Ben ");
+
+    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Rename" })).toBeTruthy();
+    expect(sent).toMatchObject([{ body: { name: "Ben" }, match: '"1"' }]);
+  });
+
+  it.each([
+    ["", "Enter a name"],
+    ["x".repeat(101), "Use at most 100 characters"],
+  ])("refuses_%s", async (name, why) => {
+    const { sent, save, dialog } = await naming(() => undefined);
+
+    await save(name);
+
+    expect(await within(dialog).findByText(why)).toBeTruthy();
+    expect(sent).toEqual([]);
+  });
+
+  it("sends_the_same_request_again_after_a_lost_answer", async () => {
+    const { sent, save, dialog } = await naming((count) => (count === 1 ? problem("Broken", 500) : undefined));
+    await save("Ben");
+    expect(await within(dialog).findByText("The name could not be saved. Try again.")).toBeTruthy();
+
+    await save("Ben");
+
+    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[0]?.key).toBeTruthy();
+  });
+
+  it("says_that_somebody_was_faster_and_saves_over_it_when_asked_again", async () => {
+    let now = STRANGER;
+    const { sent, save, dialog } = await naming(
+      (count) => {
+        if (count > 1) return undefined;
+        now = person(2, "Benjamin", 5);
+        return problem("Changed", 412, "urn:stube:problem:precondition-failed");
+      },
+      () => now,
+    );
+    await save("Ben");
+    expect(await within(dialog).findByText(/Somebody changed this person in the meantime/)).toBeTruthy();
+
+    await save("Ben");
+
+    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    expect(sent.map(({ match }) => match)).toEqual(['"1"', '"5"']);
+  });
+
+  it("keeps_what_was_typed_when_the_person_cannot_be_read_again", async () => {
+    let broken = false;
+    const { save, dialog } = await naming(
+      () => {
+        broken = true;
+        return problem("Changed", 412, "urn:stube:problem:precondition-failed");
+      },
+      () => STRANGER,
+      () => (broken ? problem("Broken", 500) : undefined),
+    );
+
+    await save("Ben");
+
+    expect(await within(dialog).findByText("The name could not be saved. Try again.")).toBeTruthy();
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Name").value).toBe("Ben");
+  });
+
+  it("is_held_against_the_person_that_the_form_showed", async () => {
+    const sent: (string | null)[] = [];
+    let held: ((response: Response) => void) | undefined;
+    let slow = false;
+    const normal = server({
+      one: (init) => {
+        if (init?.method !== "PATCH") return json(STRANGER);
+        sent.push(new Headers(init.headers).get("if-match"));
+        return json(person(2, "Ben", 3));
+      },
+    });
+    const other: NonNullable<Options["other"]> = (url, init) =>
+      slow && url.pathname.startsWith(`${PERSONS}/`) && init?.method !== "PATCH"
+        ? new Promise<Response>((resolve) => {
+            held = resolve;
+          })
+        : normal(url, init);
+    open(pathOf(STRANGER), { other });
+    const add = await screen.findByRole("button", { name: "Add name" });
+    slow = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => {
+      expect(held).toBeTruthy();
+    });
+
+    await fireEvent.click(add);
+    held?.(json(person(2, "Benjamin", 2)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const dialog = await screen.findByRole("dialog", { name: "Add name" });
+    await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "Ben" } });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(sent).toEqual(['"1"']);
+    });
+  });
+
+  it("says_that_a_name_cannot_be_used", async () => {
+    const { save, dialog } = await naming(() => problem("Invalid", 400, "urn:stube:problem:validation-failed"));
+
+    await save("B\u0000n");
+
+    expect(await within(dialog).findByText("This name cannot be used. Try another one.")).toBeTruthy();
+  });
+});

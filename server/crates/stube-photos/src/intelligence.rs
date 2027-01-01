@@ -103,6 +103,17 @@ pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
         Box::pin(async { None })
     }
 
+    /// Whom a call of the tool `action` changes, for the question before it runs; see
+    /// [`stube_sdk::Module::call_target`].
+    fn call_target<'a>(
+        &'a self,
+        _tool: &'a dyn ToolCallCtx,
+        _action: &'a str,
+        _args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
     /// The people whose faces are in `asset`, asked before it is deleted.
     fn people_in<'a>(
         &'a self,

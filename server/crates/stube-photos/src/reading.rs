@@ -22,9 +22,12 @@ mod library;
 mod people;
 mod people_api;
 mod people_correct;
+mod people_correct_mcp;
+mod people_delete;
 mod people_edit;
 mod people_mcp;
 mod people_merge;
+mod people_purge;
 mod query;
 mod seed;
 mod work;
@@ -50,7 +53,9 @@ use crate::PhotosConfig;
 use crate::extract::{permanent, retry};
 use crate::intelligence::{AssetRef, PersonPhotos, PhotoIntelligence, PhotosStore, Wants};
 use crate::ml::{Worker, WorkerState};
-use crate::status::{PhotosIntelligence, PhotosSemantic, PhotosWorker, PhotosWorkerState};
+use crate::status::{
+    PhotosFaces, PhotosIntelligence, PhotosSemantic, PhotosWorker, PhotosWorkerState,
+};
 use crate::timeline::AssetKind;
 
 const KICK: &str = "photos.ml-kick";
@@ -151,6 +156,9 @@ async fn follow(
     work: Work,
     on: bool,
 ) -> Result<bool, JobOutcome> {
+    if work == Work::Faces && people_purge::goes_on(ctx, tx).await? {
+        return Ok(false);
+    }
     let was_on: Option<bool> =
         sqlx::query_scalar(work.sql("SELECT is_on FROM {households} WHERE household_id = $1"))
             .bind(tx.household())
@@ -215,7 +223,7 @@ async fn forget_search(
 async fn switch_faces(tx: &mut HouseholdTx, on: bool) -> Result<(), JobOutcome> {
     let statement = if on {
         "UPDATE {households} SET is_on = true, library_after = NULL, library_read_at = NULL, \
-           updated_at = now() WHERE household_id = $1"
+           updated_at = now() WHERE household_id = $1 AND NOT purging"
     } else {
         "UPDATE {households} SET is_on = false, updated_at = now() \
          WHERE household_id = $1 AND is_on"
@@ -336,7 +344,19 @@ impl PhotoIntelligence for Reading {
             );
         }
         cluster::contribute(contributions, self);
-        for tool in people_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
+        contributions.add(
+            JobKind::new(
+                people_purge::PURGE,
+                Arc::new(people_purge::Handler(self.clone())),
+            )
+            .household_visible()
+            .lease(Duration::from_secs(300))
+            .max_attempts(20),
+        );
+        let read = people_mcp::tools().map_err(|error| ModuleError(error.to_string()))?;
+        let correct =
+            people_correct_mcp::tools().map_err(|error| ModuleError(error.to_string()))?;
+        for tool in read.into_iter().chain(correct) {
             contributions.add(tool);
         }
         for route in people_api::routes(&self.store) {
@@ -365,7 +385,22 @@ impl PhotoIntelligence for Reading {
         action: &'a str,
         args: serde_json::Value,
     ) -> BoxFuture<'a, Option<Result<serde_json::Value, Problem>>> {
-        Box::pin(people_mcp::call(&self.store, tool, action, args))
+        Box::pin(async move {
+            let done = people_correct_mcp::call(&self.store, tool, action, args.clone()).await;
+            match done {
+                Some(done) => Some(done),
+                None => people_mcp::call(&self.store, tool, action, args).await,
+            }
+        })
+    }
+
+    fn call_target<'a>(
+        &'a self,
+        tool: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(people_correct_mcp::target(&self.store, tool, action, args))
     }
 
     fn preview_ready<'a>(
@@ -467,7 +502,8 @@ impl PhotoIntelligence for Reading {
     ) -> BoxFuture<'a, Result<PhotosIntelligence, Problem>> {
         Box::pin(async move {
             let ctx = self.store.ctx()?;
-            let enabled = crate::settings::wants(ctx, scope).await?.embedding;
+            let wants = crate::settings::wants(ctx, scope).await?;
+            let enabled = wants.embedding;
             let worker = self
                 .workers
                 .get()
@@ -482,6 +518,11 @@ impl PhotoIntelligence for Reading {
             .fetch_one(tx.conn())
             .await
             .map_err(|error| Problem::internal(&error))?;
+            let data = if manages {
+                Some(people_purge::what_is_stored(&mut tx).await?)
+            } else {
+                None
+            };
             tx.commit().await?;
             let state = match worker {
                 _ if !manages => None,
@@ -497,6 +538,10 @@ impl PhotoIntelligence for Reading {
                     enabled,
                     reading: enabled && worker.is_some() && !is_read,
                 },
+                faces: Some(PhotosFaces {
+                    enabled: wants.faces,
+                    data,
+                }),
                 worker: state.map(|state| PhotosWorker { state }),
             })
         })

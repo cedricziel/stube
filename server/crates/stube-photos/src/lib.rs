@@ -197,6 +197,18 @@ impl Module for Photos {
         })
     }
 
+    fn call_target<'a>(
+        &'a self,
+        ctx: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        match &self.2 {
+            Some(intelligence) => intelligence.call_target(ctx, action, args),
+            None => Box::pin(async { None }),
+        }
+    }
+
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
             config_with_tools(&ctx)?.validate_decoder_formats().await?;
