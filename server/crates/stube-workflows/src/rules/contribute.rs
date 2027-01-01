@@ -8,13 +8,16 @@ use axum::{
         rejection::{PathRejection, QueryRejection},
     },
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
 };
-use http::{Method, StatusCode};
+use http::{
+    HeaderMap, Method, StatusCode,
+    header::{ETAG, IF_MATCH},
+};
 use serde_json::{Value, json};
 use stube_sdk::{
-    Contributions, CoreProblem, IdempotencyCompletion, ModuleCtx, ModuleError, Page, PageRequest,
-    Principal, Problem, RouteMeta, RouteSpec, StoredResponse,
+    Contributions, CoreProblem, ETAG_CODINGS, ETag, IdempotencyCompletion, ModuleCtx, ModuleError,
+    Page, PageRequest, Principal, Problem, RouteMeta, RouteSpec, StoredResponse,
     http::{HouseholdPrincipal, Json},
     mcp::{OutputTrust, ToolAnnotations, ToolSpec},
     openapi::openapi::path::Operation,
@@ -22,7 +25,10 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use super::{ITEM, PATH, RuleView, create_rule, list, missing, read, replay};
+use super::{
+    DISABLE, ITEM, PATH, RuleView, create_rule, delete_rule, disable_rule, list, missing, read,
+    replay, update_rule,
+};
 
 async fn rest_list(
     State(ctx): State<ModuleCtx>,
@@ -33,6 +39,17 @@ async fn rest_list(
     list(&ctx, &p, request).await.map(Json)
 }
 
+fn tagged(status: StatusCode, view: RuleView) -> Response {
+    let revision = u64::try_from(view.revision).ok();
+    let mut response = (status, Json(view)).into_response();
+    if let Some(revision) = revision {
+        response
+            .headers_mut()
+            .insert(ETAG, ETag::strong(revision).header_value());
+    }
+    response
+}
+
 async fn rest_get(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
@@ -40,7 +57,7 @@ async fn rest_get(
 ) -> Result<Response, Problem> {
     let Path(id) = path.map_err(|_| missing())?;
     let view = read(&ctx, &p, id).await?;
-    Ok(Json(view).into_response())
+    Ok(tagged(StatusCode::OK, view))
 }
 
 async fn rest_create(
@@ -55,7 +72,7 @@ async fn rest_create(
     }
     let ticket = completion.as_ref().map(|Extension(ticket)| ticket);
     let view = create_rule(&ctx, &p, input, ticket).await?;
-    Ok((StatusCode::CREATED, Json(view)).into_response())
+    Ok(tagged(StatusCode::CREATED, view))
 }
 
 fn stored_response(stored: StoredResponse) -> Result<Response, Problem> {
@@ -77,7 +94,12 @@ async fn replay_response(
     actor: &Principal,
     stored: StoredResponse,
 ) -> Result<Response, Problem> {
-    if !(200..300).contains(&stored.status) {
+    if stored.status == StatusCode::NO_CONTENT.as_u16() {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        response.extensions_mut().insert(stored);
+        return Ok(response);
+    }
+    if stored.status < 200 || stored.status >= 300 {
         return stored_response(stored);
     }
     let body: Value =
@@ -85,9 +107,81 @@ async fn replay_response(
     let view = replay(ctx, actor, &body).await?;
     let status =
         StatusCode::from_u16(stored.status).map_err(|_| Problem::core(CoreProblem::Internal))?;
-    let mut response = (status, Json(view)).into_response();
+    let mut response = tagged(status, view);
     response.extensions_mut().insert(stored);
     Ok(response)
+}
+
+fn revision(headers: &HeaderMap) -> Result<i64, Problem> {
+    let mut tags = headers.get_all(IF_MATCH).iter();
+    tags.next()
+        .and_then(ETag::parse)
+        .as_ref()
+        .map(ETag::opaque)
+        .map(|s| {
+            ETAG_CODINGS
+                .iter()
+                .find_map(|coding| s.strip_suffix(coding)?.strip_suffix('-'))
+                .unwrap_or(s)
+        })
+        .and_then(|s| s.parse::<i64>().ok().filter(|n| n.to_string() == s))
+        .filter(|_| tags.next().is_none())
+        .ok_or_else(|| Problem::core(CoreProblem::PreconditionFailed))
+}
+
+async fn rest_update(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<super::NewRule>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| missing())?;
+    if let Some(Extension(stored)) = saved {
+        return replay_response(&ctx, &p, stored).await;
+    }
+    let revision = revision(&headers)?;
+    let ticket = completion.as_ref().map(|Extension(ticket)| ticket);
+    let view = update_rule(&ctx, &p, id, revision, input, ticket).await?;
+    Ok(tagged(StatusCode::OK, view))
+}
+
+async fn rest_disable(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| missing())?;
+    if let Some(Extension(stored)) = saved {
+        return replay_response(&ctx, &p, stored).await;
+    }
+    let revision = revision(&headers)?;
+    let ticket = completion.as_ref().map(|Extension(ticket)| ticket);
+    let view = disable_rule(&ctx, &p, id, revision, ticket).await?;
+    Ok(tagged(StatusCode::OK, view))
+}
+
+async fn rest_delete(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| missing())?;
+    if let Some(Extension(stored)) = saved {
+        return replay_response(&ctx, &p, stored).await;
+    }
+    let revision = revision(&headers)?;
+    let ticket = completion.as_ref().map(|Extension(ticket)| ticket);
+    delete_rule(&ctx, &p, id, revision, ticket).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 fn rule_schema() -> Value {
@@ -158,16 +252,58 @@ fn get_input_schema() -> Value {
     })
 }
 
+fn update_input_schema() -> Value {
+    let mut schema = new_rule_schema();
+    schema["required"] = json!([
+        "id",
+        "revision",
+        "collection_id",
+        "row_id",
+        "stock_field_id",
+        "minimum_field_id",
+        "list_id",
+        "label"
+    ]);
+    schema["properties"]["id"] = json!({"type": "string", "format": "uuid", "description": "Rule UUID, the last part of its global ID"});
+    schema["properties"]["revision"] =
+        json!({"type": "integer", "format": "int64", "description": "The revision the member saw"});
+    schema
+}
+
+fn change_input_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "revision"],
+        "properties": {
+            "id": {"type": "string", "format": "uuid", "description": "Rule UUID, the last part of its global ID"},
+            "revision": {"type": "integer", "format": "int64", "description": "The revision the member saw"}
+        }
+    })
+}
+
+fn delete_output_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["deleted"],
+        "properties": {
+            "deleted": {"type": "boolean", "description": "True after the rule is deleted"}
+        }
+    })
+}
+
+fn problem(description: &str) -> Value {
+    json!({
+        "description": description,
+        "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}
+    })
+}
+
 fn operation(value: Value) -> Result<Operation, ModuleError> {
     serde_json::from_value(value).map_err(|error| ModuleError(error.to_string()))
 }
 
-pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
-    let rule = rule_schema();
-    let page = page_schema();
-    let new_rule = new_rule_schema();
-    let list_input = list_input_schema();
-    let get_input = get_input_schema();
+fn add_read_routes(out: &mut Contributions, rule: &Value, page: &Value) -> Result<(), ModuleError> {
     let list_op = operation(json!({
         "operationId": "listRules",
         "tags": ["workflows"],
@@ -186,18 +322,8 @@ pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             {"in": "path", "required": true, "name": "id", "description": "Rule UUID, the last part of its global ID", "schema": {"type": "string", "format": "uuid"}}
         ],
         "responses": {
-            "200": {"description": "One of your own workflow rules", "content": {"application/json": {"schema": rule.clone()}}},
-            "404": {"description": "Unknown, hidden or another member's rule", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
-        }
-    }))?;
-    let create_op = operation(json!({
-        "operationId": "createRule",
-        "tags": ["workflows"],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": new_rule.clone()}}},
-        "responses": {
-            "201": {"description": "The new rule, switched off", "content": {"application/json": {"schema": rule.clone()}}},
-            "400": {"description": "Invalid label or comparison fields", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}},
-            "404": {"description": "Hidden source, list or action", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+            "200": {"description": "One of your own workflow rules", "headers": {"ETag": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": rule.clone()}}},
+            "404": problem("Unknown, hidden or another member's rule")
         }
     }))?;
     out.add(
@@ -208,11 +334,114 @@ pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         RouteSpec::new(1, Method::GET, ITEM, get(rest_get), get_op)
             .with_meta(RouteMeta::rest(&Method::GET)),
     );
+    Ok(())
+}
+
+fn add_create_route(
+    out: &mut Contributions,
+    rule: &Value,
+    new_rule: &Value,
+) -> Result<(), ModuleError> {
+    let create_op = operation(json!({
+        "operationId": "createRule",
+        "tags": ["workflows"],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": new_rule.clone()}}},
+        "responses": {
+            "201": {"description": "The new rule, switched off", "headers": {"ETag": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": rule.clone()}}},
+            "400": problem("Invalid label or comparison fields"),
+            "404": problem("Hidden source, list or action")
+        }
+    }))?;
     out.add(
         RouteSpec::new(1, Method::POST, PATH, post(rest_create), create_op).with_meta(
             RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
         ),
     );
+    Ok(())
+}
+
+fn add_update_route(
+    out: &mut Contributions,
+    rule: &Value,
+    new_rule: &Value,
+) -> Result<(), ModuleError> {
+    let update_op = operation(json!({
+        "operationId": "updateRule",
+        "tags": ["workflows"],
+        "parameters": [
+            {"in": "path", "required": true, "name": "id", "description": "Rule UUID, the last part of its global ID", "schema": {"type": "string", "format": "uuid"}},
+            {"in": "header", "required": true, "name": "If-Match", "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": new_rule.clone()}}},
+        "responses": {
+            "200": {"description": "The changed rule, still off", "headers": {"ETag": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": rule.clone()}}},
+            "400": problem("Invalid label or comparison fields"),
+            "404": problem("Unknown, hidden or another member's rule, or a hidden new source or list"),
+            "409": problem("The revision is stale or the rule is on"),
+            "412": problem("If-Match is missing or not a revision")
+        }
+    }))?;
+    out.add(
+        RouteSpec::new(1, Method::PUT, ITEM, put(rest_update), update_op).with_meta(
+            RouteMeta::rest(&Method::PUT).with_idempotency(IdempotencyMode::ReplayAuthorized),
+        ),
+    );
+    Ok(())
+}
+
+fn add_disable_route(out: &mut Contributions, rule: &Value) -> Result<(), ModuleError> {
+    let disable_op = operation(json!({
+        "operationId": "disableRule",
+        "tags": ["workflows"],
+        "parameters": [
+            {"in": "path", "required": true, "name": "id", "description": "Rule UUID, the last part of its global ID", "schema": {"type": "string", "format": "uuid"}},
+            {"in": "header", "required": true, "name": "If-Match", "schema": {"type": "string"}}
+        ],
+        "responses": {
+            "200": {"description": "The rule, now off", "headers": {"ETag": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": rule.clone()}}},
+            "404": problem("Unknown, hidden or another member's rule"),
+            "409": problem("The revision or binding moved"),
+            "412": problem("If-Match is missing or not a revision")
+        }
+    }))?;
+    out.add(
+        RouteSpec::new(1, Method::POST, DISABLE, post(rest_disable), disable_op).with_meta(
+            RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
+        ),
+    );
+    Ok(())
+}
+
+fn add_delete_route(out: &mut Contributions) -> Result<(), ModuleError> {
+    let delete_op = operation(json!({
+        "operationId": "deleteRule",
+        "tags": ["workflows"],
+        "parameters": [
+            {"in": "path", "required": true, "name": "id", "description": "Rule UUID, the last part of its global ID", "schema": {"type": "string", "format": "uuid"}},
+            {"in": "header", "required": true, "name": "If-Match", "schema": {"type": "string"}}
+        ],
+        "responses": {
+            "204": {"description": "The rule is gone"},
+            "404": problem("Unknown, hidden or another member's rule"),
+            "409": problem("The revision or binding moved"),
+            "412": problem("If-Match is missing or not a revision")
+        }
+    }))?;
+    out.add(
+        RouteSpec::new(1, Method::DELETE, ITEM, delete(rest_delete), delete_op).with_meta(
+            RouteMeta::rest(&Method::DELETE).with_idempotency(IdempotencyMode::ReplayAuthorized),
+        ),
+    );
+    Ok(())
+}
+
+fn add_read_tools(
+    out: &mut Contributions,
+    rule: &Value,
+    page: &Value,
+    list_input: Value,
+    get_input: Value,
+) -> Result<(), ModuleError> {
     out.add(
         ToolSpec::builder(
             "list",
@@ -243,6 +472,17 @@ pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         .build()
         .map_err(|error| ModuleError(error.to_string()))?,
     );
+    Ok(())
+}
+
+fn add_write_tools(
+    out: &mut Contributions,
+    rule: &Value,
+    new_rule: Value,
+    update_input: Value,
+    change_input: Value,
+    deleted: Value,
+) -> Result<(), ModuleError> {
     out.add(
         ToolSpec::builder(
             "create",
@@ -259,5 +499,73 @@ pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         .build()
         .map_err(|error| ModuleError(error.to_string()))?,
     );
+    out.add(
+        ToolSpec::builder(
+            "update",
+            "Change workflow rule",
+            "Replace the source, shopping list and label of one of your own workflow rules that is off. Name the revision you saw; a stale revision fails with 409. A rule that is on cannot be changed. Changing the definition starts a new generation; the rule stays off.",
+        )
+        .title_in("de", "Eigene Regel ändern")
+        .input_schema(update_input)
+        .output_schema(rule.clone())
+        .output_trust(OutputTrust::UserControlled)
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false, false, false, false))
+        .rest_counterpart("PUT", ITEM)
+        .build()
+        .map_err(|error| ModuleError(error.to_string()))?,
+    );
+    out.add(
+        ToolSpec::builder(
+            "disable",
+            "Turn off workflow rule",
+            "Turn off one of your own workflow rules at the revision you saw. This also works after you lost access to its source or list. Turning off a rule that is already off changes nothing; pending runs stop without acting.",
+        )
+        .title_in("de", "Eigene Regel ausschalten")
+        .input_schema(change_input.clone())
+        .output_schema(rule.clone())
+        .output_trust(OutputTrust::UserControlled)
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false, false, true, false))
+        .rest_counterpart("POST", DISABLE)
+        .build()
+        .map_err(|error| ModuleError(error.to_string()))?,
+    );
+    out.add(
+        ToolSpec::builder(
+            "delete",
+            "Delete workflow rule",
+            "Delete one of your own workflow rules and its run history at the revision you saw. This works after access to its source or list ended and cannot be undone. A rule that is on is turned off first.",
+        )
+        .title_in("de", "Eigene Regel löschen")
+        .input_schema(change_input)
+        .output_schema(deleted)
+        .output_trust(OutputTrust::Trusted)
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false, true, true, false))
+        .rest_counterpart("DELETE", ITEM)
+        .build()
+        .map_err(|error| ModuleError(error.to_string()))?,
+    );
     Ok(())
+}
+
+pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
+    let rule = rule_schema();
+    let page = page_schema();
+    let new_rule = new_rule_schema();
+    add_read_routes(out, &rule, &page)?;
+    add_create_route(out, &rule, &new_rule)?;
+    add_update_route(out, &rule, &new_rule)?;
+    add_disable_route(out, &rule)?;
+    add_delete_route(out)?;
+    add_read_tools(out, &rule, &page, list_input_schema(), get_input_schema())?;
+    add_write_tools(
+        out,
+        &rule,
+        new_rule,
+        update_input_schema(),
+        change_input_schema(),
+        delete_output_schema(),
+    )
 }

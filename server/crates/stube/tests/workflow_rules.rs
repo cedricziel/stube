@@ -2,12 +2,18 @@
 #![cfg(all(feature = "tables", feature = "tasks", feature = "workflows"))]
 #![expect(clippy::unwrap_used, reason = "fixture failures abort the test")]
 
+#[path = "workflow_rules/concurrency.rs"]
+mod concurrency;
 #[path = "workflow_rules/definition.rs"]
 mod definition;
+#[path = "workflow_rules/delete.rs"]
+mod delete;
 #[path = "workflow_rules/export.rs"]
 mod export;
 #[path = "common/fixture.rs"]
 mod fixture;
+#[path = "workflow_rules/harness.rs"]
+mod harness;
 #[path = "workflow_rules/hiding.rs"]
 mod hiding;
 #[path = "common/inprocess.rs"]
@@ -20,11 +26,20 @@ mod net;
 mod parity;
 #[path = "workflow_rules/replay.rs"]
 mod replay;
+#[path = "workflow_rules/replay_change.rs"]
+mod replay_change;
 #[path = "workflow_rules/rollback.rs"]
 mod rollback;
 #[path = "workflow_rules/setup.rs"]
 mod setup;
+#[path = "workflow_rules/stale_change.rs"]
+mod stale_change;
+#[path = "workflow_rules/stale_edit_conflicts.rs"]
+mod stale_edit_conflicts;
+#[path = "workflow_rules/turn_off.rs"]
+mod turn_off;
 
+use harness::*;
 use parity::Reply;
 use serde_json::{Value, json};
 use stube_sdk::db::sqlx;

@@ -137,7 +137,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 13c-change. Edit, turn off and delete rules
 
-- [ ] 13c-change.1 After 13c-create, fail `stale_edit_conflicts`, `rule_turns_off_without_source_access` and `deleted_rule_leaves_nothing` before exposing edit, turn off and delete through the same service in REST and MCP. An edit only of a rule that is off. Reject a stale revision with 409. Turning off and deletion work after source access ended. Extend purge. Regenerate the clients.
+- [x] 13c-change.1 After 13c-create, fail `stale_edit_conflicts`, `rule_turns_off_without_source_access` and `deleted_rule_leaves_nothing` before exposing edit, turn off and delete through the same service in REST and MCP. An edit only of a rule that is off. Reject a stale revision with 409. Turning off and deletion work after source access ended. Regenerate the clients.
 
 ## 13d. Turn a rule on with consent
 

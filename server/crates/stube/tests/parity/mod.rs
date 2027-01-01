@@ -913,6 +913,9 @@ impl Fixture {
                     "workflows_list".to_owned(),
                     "workflows_create".to_owned(),
                     "workflows_get".to_owned(),
+                    "workflows_update".to_owned(),
+                    "workflows_disable".to_owned(),
+                    "workflows_delete".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
         )
