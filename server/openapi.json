@@ -15078,7 +15078,7 @@
             }
           },
           {
-            "description": "The deletion ID from the list of deletions",
+            "description": "The deletion's UUID from the list of deletions",
             "in": "path",
             "name": "deletion",
             "required": true,

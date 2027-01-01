@@ -10141,7 +10141,7 @@ export interface operations {
                 "Idempotency-Key"?: string;
             };
             path: {
-                /** @description The deletion ID from the list of deletions */
+                /** @description The deletion's UUID from the list of deletions */
                 deletion: string;
                 /** @description The address book's module-local UUID, the last part of its global ID */
                 id: string;

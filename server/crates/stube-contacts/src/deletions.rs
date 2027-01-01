@@ -676,7 +676,7 @@ pub(crate) fn contribute(out: &mut stube_sdk::Contributions) -> Result<(), Modul
             {"in":"path","required":true,"name":"id","schema":id,
              "description":"The address book's module-local UUID, the last part of its global ID"},
             {"in":"path","required":true,"name":"deletion","schema":id,
-             "description":"The deletion ID from the list of deletions"}],
+             "description":"The deletion's UUID from the list of deletions"}],
         "responses":{
             "200":{"description":"The restored contact. The quoted ETag is its new revision",
                 "headers":{"ETag":{"schema":{"type":"string"},"description":"The new revision"}},
