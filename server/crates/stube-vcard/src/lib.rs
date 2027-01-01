@@ -19,7 +19,7 @@ mod tests;
 
 pub use change::{ContactAddressChange, ContactChange, ContactEntryChange, Fault, Refused};
 pub use edit::create;
-pub use file::{Cards, Filled, Found, LeftOut, MAX_CARD_LINES, Ready, cards, same_lines};
+pub use file::{Cards, Filled, Found, LeftOut, MAX_CARD_LINES, Ready, cards, one_4_0, same_lines};
 pub use photo::Photo;
 pub use read::{ContactAddress, ContactEntry, ContactExtra, ContactFields, Summary};
 
