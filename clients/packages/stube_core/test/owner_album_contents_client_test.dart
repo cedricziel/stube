@@ -366,9 +366,11 @@ void main() {
         ),
         ({'city': 'Konstanz', 'region': null, 'country': null}, 'Konstanz'),
       ]) {
+        final asked = <String?>[];
         final contents = client(
-          MockClient(
-            (_) async => http.Response(
+          MockClient((request) async {
+            asked.add(request.headers['accept-language']);
+            return http.Response(
               jsonEncode({
                 'account_state': {
                   'archived': false,
@@ -391,11 +393,13 @@ void main() {
               }),
               200,
               headers: {'content-type': 'application/json'},
-            ),
-          ),
+            );
+          }),
         );
 
         expect((await contents.photoInfo(assetUuid)).place, shown);
+        await contents.photoInfo(assetUuid, language: 'de-x-formal');
+        expect(asked, [null, 'de-x-formal']);
       }
     },
   );

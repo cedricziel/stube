@@ -7,6 +7,7 @@ import 'package:stube_api/stube_api.dart';
 
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
+import 'in_language.dart';
 import 'photos_bucket_etag.dart';
 
 /// Opens a backing file only if [current] still holds after checking access.
@@ -433,10 +434,19 @@ class OwnerAlbumContentsClient {
   }
 
   /// Reads metadata for the exact Library still without requesting hidden items.
-  Future<LibraryPhotoInfo> photoInfo(String assetId) async {
+  ///
+  /// The server names the place in [language], a tag such as `de`, unless the account chose one.
+  Future<LibraryPhotoInfo> photoInfo(String assetId, {String? language}) async {
     final id = _localId(assetId, 'asset');
     await _prepareRequest();
-    final api = PhotosApi(_client(transport: _guardedTransport(isCurrent)));
+    final transport = _guardedTransport(isCurrent);
+    final api = PhotosApi(
+      _client(
+        transport: language == null
+            ? transport
+            : InLanguage(transport, () => language),
+      ),
+    );
     final asset = await api.getAsset(id: id);
     _checkCurrent();
     if (asset.id != 'stube:photos:asset:$id' ||

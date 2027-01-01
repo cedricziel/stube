@@ -187,6 +187,17 @@ SHALL NOT fail a request. A tool gets the stored English.
 - **WHEN** another member lists the contacts of a book that they may not see
 - **THEN** they get no contact, in any language
 
+#### Scenario: The place of a photo
+
+- **WHEN** a member reads Stube in German and opens the details of a photo taken in Munich
+- **THEN** the place is "München, Bayern, Deutschland", and a part that the shipped place data
+  does not know keeps its stored name
+
+#### Scenario: The place of somebody else's photo
+
+- **WHEN** a member asks for the details of a photo that they may not view
+- **THEN** they get no place, in any language
+
 ### Requirement: Name MCP tools in the person's language on the consent page
 
 The consent page SHALL show the title of an MCP tool, and when Stube always asks before it,

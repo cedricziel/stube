@@ -38,7 +38,6 @@ const _details = {
   'id': _id,
   'kind': 'photo',
   'media_type': 'image/heic',
-  'place': {'city': 'Hamburg', 'country': 'DE', 'country_name': 'Deutschland'},
   'revision': 1,
   'size': 3214567,
   'source': {'file': 'stube:files:file:0190aa00-0000-7000-8000-000000000001'},
@@ -154,7 +153,23 @@ void main() {
         }
         if (!details) throw http.ClientException('offline');
         return http.Response(
-          jsonEncode(_details),
+          jsonEncode({
+            ..._details,
+            // The server names the place in the language that the app asks for.
+            'place': (request.headers['accept-language'] ?? '').startsWith('de')
+                ? const {
+                    'city': 'München',
+                    'region': 'Bayern',
+                    'country': 'DE',
+                    'country_name': 'Deutschland',
+                  }
+                : const {
+                    'city': 'Munich',
+                    'region': 'Bavaria',
+                    'country': 'DE',
+                    'country_name': 'Germany',
+                  },
+          }),
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
@@ -280,6 +295,7 @@ void main() {
       check(tester);
       expect(find.text('Samstag, 4. Juli 2026 · 12:00'), findsOneWidget);
       expect(find.textContaining('3,2 MB'), findsOneWidget);
+      expect(find.text('München, Bayern, Deutschland'), findsOneWidget);
       final open = find.text('In Dateien öffnen', skipOffstage: false);
       await tester.ensureVisible(open);
       await tester.pumpAndSettle();

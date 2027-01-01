@@ -6850,10 +6850,11 @@ export interface components {
             longitude: number;
         };
         PhotosAssetPlace: {
+            /** @description In the language of the reader, as the region and the country's name; a tool gets English. */
             city?: string | null;
             /** @description The ISO 3166-1 alpha-2 code. */
             country?: string | null;
-            /** @description The English name of the country, for people to read; absent when the data has none. */
+            /** @description The name of the country, for people to read; absent when the data has none. */
             country_name?: string | null;
             region?: string | null;
         };
