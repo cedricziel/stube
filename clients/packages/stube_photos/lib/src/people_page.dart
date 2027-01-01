@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'person_face.dart';
 import 'person_page.dart';
 import 'person_question_dialog.dart';
+import 'photo_faces.dart' show peopleCorrected;
 import 'photos_kept_notice.dart';
 import 'photos_send_copy.dart';
 import 'texts/album_words.dart';
@@ -110,14 +111,21 @@ class _PeoplePageState extends State<PeoplePage> {
     now: widget.now,
   );
 
+  /// Whether somebody was named or corrected in a photo above this page.
+  bool _stale = false;
+
   @override
   void initState() {
     super.initState();
+    peopleCorrected.addListener(_corrected);
     unawaited(_readAgain());
   }
 
+  void _corrected() => _stale = true;
+
   @override
   void dispose() {
+    peopleCorrected.removeListener(_corrected);
     _faces.dispose();
     for (final route in [?_question, ?_personRoute]) {
       // The tree is being torn down, so the route leaves after this frame.
@@ -248,6 +256,9 @@ class _PeoplePageState extends State<PeoplePage> {
     );
     await Navigator.of(context).push(route);
     _personRoute = null;
+    if (!_stale || !_current) return;
+    _stale = false;
+    await _readAgain();
   }
 
   void _changed(PhotosPerson person) {

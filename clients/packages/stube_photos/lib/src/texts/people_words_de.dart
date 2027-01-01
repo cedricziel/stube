@@ -166,4 +166,59 @@ class GermanPeopleWords extends PeopleWords {
       'Die Fotos bleiben, wie sie sind.';
   @override
   String get facesOffConfirm => 'Ausschalten';
+  @override
+  String get inPhoto => 'Auf diesem Foto';
+  @override
+  String facePlace(int place) => 'Wer ist das? Gesicht $place von links';
+  @override
+  String facesWithout(int faces) => faces == 1
+      ? '1 Gesicht hat keinen Namen'
+      : '$faces Gesichter haben keinen Namen';
+  @override
+  String get showFaces => 'Gesichter zeigen';
+  @override
+  String get hideFaces => 'Gesichter ausblenden';
+  @override
+  String get close => 'Schließen';
+  @override
+  String get showPhotos => 'Fotos zeigen';
+  @override
+  String get somebodyElse => 'Jemand anderes';
+  @override
+  String get known => 'Personen mit Namen';
+  @override
+  String get nameEverywhere =>
+      'Den Namen bekommen alle Fotos, die Stube von dieser Person gefunden '
+      'hat, für alle im Haushalt, die sie sehen.';
+  @override
+  String get onlyThisFace =>
+      'Das ändert nur dieses Gesicht. Wer im Haushalt das Foto sieht, sieht '
+      'auch den Namen.';
+  @override
+  String joinsInto(String name) =>
+      'Alle Fotos dieser Person stehen dann für alle im Haushalt unter $name. '
+      'Das lässt sich nicht rückgängig machen.';
+  @override
+  String nameExists(String name) =>
+      '$name gibt es schon. ${_say('Wähle die Person unten aus oder speichere', 'Wählen Sie die Person unten aus oder speichern Sie')} '
+      'noch einmal, um jemand anderen mit diesem Namen hinzuzufügen.';
+  @override
+  String alreadyIs(String name) =>
+      'Dieses Gesicht gehört schon zu $name. '
+      '${_say('Speichere', 'Speichern Sie')} noch einmal, um jemand anderen '
+      'mit diesem Namen hinzuzufügen.';
+  @override
+  String notKnown(String name) => 'Nicht $name, ich weiß nicht, wer';
+  @override
+  String savedAs(String name) => 'Als $name gespeichert';
+  @override
+  String takenFrom(String name) => 'Steht nicht mehr unter $name';
+  @override
+  String get faceChanged =>
+      'Das hat sich inzwischen geändert. ${_say('Schließe das Fenster und sieh', 'Schließen Sie das Fenster und sehen Sie')} '
+      'noch einmal nach.';
+  @override
+  String get faceRefused =>
+      '${_say('Du kannst', 'Sie können')} in diesem Haushalt keine Personen '
+      'ändern.';
 }

@@ -40,6 +40,46 @@ PhotosLibraryThumbnailLoader personFaceLoader({
   );
 }
 
+/// The round picture of one face.
+class FacePicture extends StatelessWidget {
+  /// Shows the face with the global id [face], which [loader] reads, [size] wide.
+  const FacePicture({
+    required this.face,
+    required this.loader,
+    required this.size,
+    super.key,
+  });
+
+  /// Whose picture.
+  final String face;
+
+  /// Where the picture comes from, as from [personFaceLoader].
+  final PhotosLibraryThumbnailLoader loader;
+
+  /// How wide and high the picture is.
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: PhotosAlbumCoverSlot(
+      loader: loader,
+      item: PhotosTimelineBucketItem(
+        archived: false,
+        favourite: false,
+        hasMotion: false,
+        id: face,
+        kind: 'image',
+        takenLocal: '',
+        thumbV: '',
+      ),
+      waiting: false,
+      builder: (_, image) =>
+          ClipOval(child: PhotosAlbumCover.fill(image: image)),
+    ),
+  );
+}
+
 /// The round picture of a person over their name, or over the question who they are.
 class PersonFace extends StatelessWidget {
   /// Shows [person], whose face [loader] reads, [size] wide.
@@ -68,24 +108,7 @@ class PersonFace extends StatelessWidget {
     final theme = Theme.of(context);
     return Column(
       children: [
-        SizedBox.square(
-          dimension: size,
-          child: PhotosAlbumCoverSlot(
-            loader: loader,
-            item: PhotosTimelineBucketItem(
-              archived: false,
-              favourite: false,
-              hasMotion: false,
-              id: person.cover.face,
-              kind: 'image',
-              takenLocal: '',
-              thumbV: '',
-            ),
-            waiting: false,
-            builder: (_, image) =>
-                ClipOval(child: PhotosAlbumCover.fill(image: image)),
-          ),
-        ),
+        FacePicture(face: person.cover.face, loader: loader, size: size),
         SizedBox(height: theme.extension<StubeTokens>()!.space2),
         Text(
           person.name ?? PeopleWords.of(context).unnamed,

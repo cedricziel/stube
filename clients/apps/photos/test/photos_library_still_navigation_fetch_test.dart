@@ -652,6 +652,12 @@ class _HeldHttp extends http.BaseClient {
         ),
       );
     }
+    // Nor is whether faces are recognised.
+    if (request.url.path == '/api/photos/v1/status') {
+      return Future.value(
+        http.StreamedResponse(Stream.value(utf8.encode('{}')), 200),
+      );
+    }
     final local = request.url.path.split('/assets/').last.split('/').first;
     final id = 'stube:photos:asset:$local';
     requestedIds.add(id);

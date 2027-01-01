@@ -9,6 +9,7 @@ import 'people_page.dart';
 import 'person_face.dart';
 import 'person_name_dialog.dart';
 import 'person_question_dialog.dart';
+import 'photo_faces.dart' show peopleCorrected;
 import 'photos_part_library.dart';
 import 'photos_send_copy.dart';
 import 'texts/people_words.dart';
@@ -90,8 +91,38 @@ class _PersonPageState extends State<PersonPage> {
     onAuthenticationFailure: widget.onAuthenticationFailure,
   );
 
+  /// Whether somebody was named or corrected in a photo above this page.
+  bool _stale = false;
+
+  @override
+  void initState() {
+    super.initState();
+    peopleCorrected.addListener(_corrected);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Once the photo above is closed: reading earlier could close it.
+    if (_stale && (ModalRoute.of(context)?.isCurrent ?? true)) _readStale();
+  }
+
+  void _corrected() {
+    _stale = true;
+    if (_current && (ModalRoute.of(context)?.isCurrent ?? true)) {
+      setState(_readStale);
+    }
+  }
+
+  void _readStale() {
+    _stale = false;
+    _refreshes++;
+    unawaited(_readAgain());
+  }
+
   @override
   void dispose() {
+    peopleCorrected.removeListener(_corrected);
     final open = [?_question, ?_chooser];
     if (open.isNotEmpty) {
       // The tree is being torn down, so the routes leave after this frame.

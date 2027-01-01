@@ -164,6 +164,61 @@ void main() {
     expect(merge.headers['idempotency-key'], isNotNull);
   });
 
+  test('who_a_face_is_goes_out_as_it_was_meant', () async {
+    final sent = <http.Request>[];
+    final people = client(
+      MockClient((request) async {
+        sent.add(request);
+        if (sent.length < 3) throw http.ClientException('offline');
+        return json({
+          'id': 'stube:photos:face:$_ben',
+          'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2},
+        });
+      }),
+    );
+    const face = 'stube:photos:face:$_ben';
+    final known = FaceAnswer.known(face, 'stube:photos:person:$_anna');
+    await expectLater(people.assign(known), throwsA(anything));
+    await people.assign(known);
+    expect({
+      for (final request in sent) request.headers['idempotency-key'],
+    }, hasLength(1));
+    await people.assign(FaceAnswer.somebodyNew(face, 'Lena'));
+    await people.assign(FaceAnswer.nobody(face));
+    final asked = sent.sublist(sent.length - 3);
+    for (final request in asked) {
+      expect(request.method, 'PUT');
+      expect(request.url.path, '/api/photos/v1/faces/$_ben/person');
+    }
+    expect(asked.map((request) => jsonDecode(request.body)), [
+      {'person': 'stube:photos:person:$_anna'},
+      {'person': null, 'name': 'Lena'},
+      {'person': null},
+    ]);
+    expect(
+      () => people.assign(FaceAnswer.nobody('stube:photos:person:$_ben')),
+      throwsFormatException,
+    );
+  });
+
+  test('the_faces_in_a_photo_and_people_by_name_are_asked_for', () async {
+    final sent = <Uri>[];
+    final people = client(
+      MockClient((request) async {
+        sent.add(request.url);
+        return json({'items': <Object>[], 'next_cursor': null});
+      }),
+    );
+    expect((await people.facesIn('stube:photos:asset:$_anna')).items, isEmpty);
+    await people.list(name: 'An', hidden: true, limit: 200);
+    expect(sent.first.path, '/api/photos/v1/assets/$_anna/faces');
+    expect(sent.last.queryParameters, {
+      'q': 'An',
+      'include_hidden': 'true',
+      'limit': '200',
+    });
+  });
+
   test('only_an_undecided_request_may_be_done', () {
     StubeProblem problem(int status, [String type = 'about:blank']) =>
         StubeProblem(type: type, title: 'x', status: status);

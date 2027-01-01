@@ -1425,6 +1425,39 @@ Somebody who manages the household SHALL find the row "People" also while nobody
 - **WHEN** nobody is shown and the state of face recognition cannot be read, also right after a switch
 - **THEN** the page offers to try again and claims neither that Stube looks for people nor that it does not
 
+### Requirement: Who is in a photo in the app
+
+While the household recognises faces, the photo viewer of the Photos app and Hub SHALL let a member see who is in the photo: a button shows and hides a frame with the name around each face, a mouse shows the one it points at, and Photo info lists them with the number of faces without a name. Frames SHALL stay on the faces while the photo is zoomed, moved or turned. Guests, older servers and households without face recognition SHALL see none of it, and no message.
+
+#### Scenario: Show who is who
+
+- **WHEN** a member taps "Show faces" on a photo of Anna and somebody without a name
+- **THEN** Anna's face has a frame with her name, the other one a frame with "?", and a screen reader says "Who is this?" with its place from the left
+
+#### Scenario: A guest looks at a photo
+
+- **WHEN** a guest opens a photo with faces
+- **THEN** there is no button, no frame and no list
+
+### Requirement: Naming people from a photo in the app
+
+From a face a member SHALL open the person's photos, name them, or say that it is somebody else, as on the web: a name for somebody whom nobody named goes to all their photos, any other answer changes this face alone, and a name that exists offers that person first. An answer without a reply SHALL be sent again as the same one. Pages of people below the photo SHALL read again once the photo is closed.
+
+#### Scenario: The name exists
+
+- **WHEN** a member types "anna" for a face while there is a person "Anna" and saves
+- **THEN** nothing is sent, the dialog says that there is somebody with this name and offers her, and saving again adds another person
+
+#### Scenario: No right to change people
+
+- **WHEN** the server refuses the change with 403
+- **THEN** nothing is changed, and the dialog says so and keeps only "Show photos"
+
+#### Scenario: The photo is gone
+
+- **WHEN** the session ends or the photo leaves while the dialog or the person's photos are open
+- **THEN** they close with it
+
 ### Requirement: Correcting people in the app
 
 On a person's page in the Photos app and Hub a member SHALL take chosen photos off it with "Not this person", also a photo alone in its month, and make one person of this and another one with "Same person as…". Both SHALL ask first and say that the change is for everyone in the household; the second SHALL say that it cannot be undone and which name goes away. A request without an answer SHALL be sent again as the same one, a joining also after going back.

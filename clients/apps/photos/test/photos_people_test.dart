@@ -86,6 +86,17 @@ class _Server {
     requests.add(request);
     final url = request.url;
     final path = url.path;
+    if (path.startsWith('/api/photos/v1/assets/') && path.endsWith('/faces')) {
+      return _json({
+        'items': [
+          {
+            'id': 'stube:photos:face:${_uuid(1)}',
+            'box': {'x': 0.1, 'y': 0.1, 'width': 0.5, 'height': 0.5},
+            'person': {'id': people.first['id'], 'name': people.first['name']},
+          },
+        ],
+      });
+    }
     if (path.contains('/thumbnail')) {
       return http.Response.bytes(jpegBaseline420, 200);
     }
@@ -669,6 +680,29 @@ void main() {
   }
 
   final takeOff = find.widgetWithText(FilledButton, 'Take off this page');
+
+  testWidgets('a_name_given_in_a_photo_is_on_the_page_below', (tester) async {
+    server.faces = {'enabled': true};
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Who is this?'));
+    await tap(tester, photo(9));
+    await tap(tester, find.byTooltip('Show faces'));
+    await tap(
+      tester,
+      find.bySemanticsLabel('Who is this? Face 1 from the left'),
+    );
+    await settle(tester);
+    await enter(tester, 'Lena');
+    await tap(tester, find.byTooltip('Back to Library'));
+    await settle(tester);
+    expect(find.byTooltip('Rename'), findsOneWidget);
+    expect(find.text('Lena'), findsOneWidget);
+    await tap(tester, find.byTooltip('Back to People'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Lena'), findsOneWidget);
+    expect(find.text('Who is this?'), findsNothing);
+  });
 
   testWidgets('photos_of_somebody_else_leave_the_page', (tester) async {
     await start(tester);
