@@ -1678,7 +1678,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Says whose face it is, for the whole household. With `null` it is not the person it was given to, and Stube never gives it to them again. A person without a name who has no face left is gone. */
+        /** @description Says whose face it is, for the whole household. With `null` alone it is not the person it was given to, and Stube never gives it to them again. With `null` and a `name` it is somebody new, called so. A person without a name who has no face left is gone. */
         put: operations["assignFace"];
         post?: never;
         delete?: never;
@@ -7232,6 +7232,8 @@ export interface components {
         };
         /** @description Whose face it is. */
         PhotosAssignFace: {
+            /** @description With `person` as `null`: it is somebody new, called so. 1 to 100 characters, trimmed. */
+            name?: string | null;
             /**
              * @description The global id, `stube:photos:person:<uuid>`; `null` when it is not the person it was
              *     given to, nor anybody the caller could name.

@@ -86,14 +86,17 @@ pub(super) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
                 "assign_face",
                 "Say whose face it is",
                 "Gives a face to a person, for the whole household, and returns the face. With \
-                 `person` as `null` it is not the person it was given to, and Stube never gives \
-                 it to them again. A person without a name who has no face left is gone.",
+                 `person` as `null` alone it is not the person it was given to, and Stube never \
+                 gives it to them again. With a `name` as well it is somebody new, called so. A \
+                 person without a name who has no face left is gone. Use only a name the user \
+                 gave.",
             )
             .title_in("de", "Gesicht einer Person zuordnen")
             .input_schema(object(
                 &json!({
                     "face": face,
                     "person": {"type": ["string", "null"], "description": "The global person id, or `null`."},
+                    "name": {"type": ["string", "null"], "description": "Only with `person` as `null`: the new person's name, 1 to 100 characters, trimmed."},
                 }),
                 &["face", "person"],
             ))
@@ -205,9 +208,9 @@ async fn change(
         }
         "assign_face" => {
             let face = take_id(&mut args, "face")?;
-            let person = PhotosAssignFace::parse(&body(&args)?)?;
+            let whose = PhotosAssignFace::parse(&body(&args)?)?;
             let face =
-                people_correct::assign(store, scope, principal, face, person, completion).await?;
+                people_correct::assign(store, scope, principal, face, &whose, completion).await?;
             as_json(&face)
         }
         "take_off_person" => {
