@@ -5,7 +5,7 @@ import type { PhotosTexts } from "./texts/index.ts";
 export type MediaKind = "all" | "photo" | "video";
 
 export interface EmptyText {
-  readonly icon: "archive" | "photos";
+  readonly icon: "archive" | "map" | "photos";
   readonly title: string;
   readonly description: string;
 }
@@ -21,5 +21,6 @@ export function emptyState(
   if (view === "favourites")
     return { icon: "photos", ...texts.empty.favourites(kind) };
   if (view === "person") return { icon: "photos", ...texts.empty.person };
+  if (view === "area") return { icon: "map", ...texts.empty.area };
   return { icon: "photos", ...texts.empty.timeline(kind) };
 }

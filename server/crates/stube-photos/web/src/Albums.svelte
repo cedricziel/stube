@@ -961,9 +961,11 @@
     justify-content: space-between;
     gap: var(--space-4);
   }
-  /* Tabs and actions share one line at 390 px. */
+  /* Tabs and actions share one line on a phone. They reach into the margin, so that the tabs are
+     where the other screens have them. */
   .head.tabbed {
     gap: var(--space-2);
+    margin-inline: calc(-1 * var(--space-3));
   }
   .actions {
     display: flex;
@@ -975,8 +977,8 @@
   .plus {
     display: none;
   }
-  /* The title line of a phone under 390 px: the icon stands for the words, which stay the name. */
-  @container head (max-width: 341px) {
+  /* The title line of a phone: the icon stands for the words, which stay the name. */
+  @container head (max-width: 424px) {
     .tabbed .plus {
       display: grid;
     }
@@ -987,6 +989,12 @@
       overflow: hidden;
       clip-path: inset(50%);
       white-space: nowrap;
+    }
+  }
+  /* The tabs move closer together, so that the actions stay beside them. */
+  @container head (max-width: 366px) {
+    .tabbed > :global([data-photos-sections] button) {
+      padding-inline: var(--space-1);
     }
   }
   /* A translation's words are longer: they give way on any phone. */

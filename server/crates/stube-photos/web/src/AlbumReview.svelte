@@ -176,7 +176,7 @@
     display: none;
   }
   /* The width the title and both named buttons need; `head` is the Albums title line. */
-  @container head (max-width: 26rem) {
+  @container head (max-width: 31rem) {
     .named {
       display: none;
     }

@@ -285,6 +285,16 @@ If some photos could not be added, the ZIP ends with a file `_stube-skipped.txt`
 
 If the connection breaks while the file is saved, the download ends with an error in your browser instead of looking finished. Start it again.
 
+## See your photos on a map on the web
+
+Current `main`, unreleased: Photos on the web can show where your photos were taken. Choose **Map** in the sidebar (in a narrow window, the **Map** tab). A small picture on the world map marks a spot with photos, and its number says how many it stands for.
+
+Choose a picture to move closer. When it is a single photo or one spot, its photos open as a timeline, newest first; the back arrow returns you to the map where you left it. Drag or use the arrow keys to move. Zoom with the mouse wheel, two fingers, or the plus and minus buttons or keys. The map button shows the whole world again.
+
+The map shows your library, including archived photos but not hidden ones. A photo appears only if its file says where it was taken, which cameras and phones save only with location turned on. If no photo has a place, the screen says so. You see countries, lakes and towns but no streets, and you can zoom in to about the size of a town.
+
+The map is part of Stube, so there is nothing to set up or download, and nobody outside learns which places you look at. Guests and people who open a shared link do not have it.
+
 <!-- contributors -->
 
 The pictures are real renders of the web page with synthetic photos. Regenerate them from the repository root with `VITE_CAPTURE=1 pnpm exec vitest run server/crates/stube-photos/web/tests/browser/download.browser.test.ts`.
