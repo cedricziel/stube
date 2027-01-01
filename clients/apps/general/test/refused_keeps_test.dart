@@ -39,19 +39,31 @@ class _Apps extends http.BaseClient {
 
   final http.BaseClient inner;
 
+  /// The person administers the server, which has a good backup.
+  var admin = false;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.url.path != '/api/tables/v1/apps') return inner.send(request);
+    final body = switch (request.url.path) {
+      '/api/tables/v1/apps' => {
+        'items': [
+          {'id': _app, 'name': 'Pantry', 'icon': 'grid'},
+        ],
+      },
+      '/api/v1/me' when admin => {'username': 'alex', 'instance_admin': true},
+      '/api/v1/system/backup' when admin => {
+        'backup': {
+          'last_attempt_at': '2026-03-19T09:00:00Z',
+          'last_success_at': '2026-03-19T09:00:00Z',
+          'last_outcome': 'ok',
+        },
+        'alert': null,
+      },
+      _ => null,
+    };
+    if (body == null) return inner.send(request);
     return http.StreamedResponse(
-      Stream.value(
-        utf8.encode(
-          jsonEncode({
-            'items': [
-              {'id': _app, 'name': 'Pantry', 'icon': 'grid'},
-            ],
-          }),
-        ),
-      ),
+      Stream.value(utf8.encode(jsonEncode(body))),
       200,
       headers: {'content-type': 'application/json'},
     );
@@ -62,12 +74,14 @@ bool _recent(String path) => path == '/api/v1/search';
 bool _albums(String path) => path.startsWith('/api/photos/v1/albums');
 bool _apps(String path) => path == '/api/tables/v1/apps';
 bool _mine(String path) => path == '/api/v1/me/households';
+bool _report(String path) => path == '/api/v1/system/backup';
 
 void main() {
   late Phone phone;
   late HouseholdServer households;
   late NativeServer native;
   late RefusingClient server;
+  late _Apps apps;
   late AccountSession session;
   late AccountSessions sessions;
   var signedOut = 0;
@@ -131,7 +145,7 @@ void main() {
           'added_by': null,
         },
       ];
-    server = RefusingClient(_Apps(native));
+    server = RefusingClient(apps = _Apps(native));
     final signed = await signInTo(
       phone,
       server,
@@ -163,13 +177,13 @@ void main() {
   Future<void> shown(WidgetTester tester, Finder finder) => settleOrFail(
     tester,
     done: () => finder.evaluate().isNotEmpty,
-    what: '$finder',
+    what: 'the expected widget',
   );
 
   Future<void> left(WidgetTester tester, Finder finder) => settleOrFail(
     tester,
     done: () => finder.evaluate().isEmpty,
-    what: '$finder to go',
+    what: 'the widget to go',
   );
 
   Future<void> start(WidgetTester tester) async {
@@ -464,6 +478,61 @@ void main() {
       await open(tester);
       await end(tester, () => again(tester));
       expect(signedOut, greaterThan(0));
+    });
+  });
+
+  group('the backup card', () {
+    final last = find.textContaining('Last good backup');
+    final again = find.text('Check again');
+
+    Future<void> open(WidgetTester tester) async {
+      apps.admin = true;
+      await start(tester);
+      await chooseSettings(tester);
+      await answered(tester);
+      await shown(tester, last);
+    }
+
+    Future<void> press(WidgetTester tester, Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await answered(tester);
+    }
+
+    Future<void> refused(WidgetTester tester) async {
+      server.refuses = _report;
+      await press(tester, again);
+      await shown(tester, find.text(_stale));
+    }
+
+    testWidgets('stays, marked as possibly out of date', (tester) async {
+      await open(tester);
+      await refused(tester);
+      expect(last, findsOneWidget);
+
+      server.refuses = (_) => false;
+      await press(tester, find.text('Retry'));
+      await shown(tester, last);
+      expect(find.text(_stale), findsNothing);
+    });
+
+    for (final status in [403, 404]) {
+      testWidgets('goes at once on $status', (tester) async {
+        await open(tester);
+        await refused(tester);
+        server.refuses = (_) => false;
+        status == 403 ? server.forbids = _report : server.misses = _report;
+        await press(tester, find.text('Retry'));
+        await left(tester, last);
+        expect(find.text(_stale), findsNothing);
+      });
+    }
+
+    testWidgets('goes when the sign-in has ended', (tester) async {
+      await open(tester);
+      await end(tester, () => press(tester, again));
+      expect(signedOut, greaterThan(0));
+      expect(last, findsNothing);
     });
   });
 }

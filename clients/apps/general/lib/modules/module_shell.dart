@@ -2545,6 +2545,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _dropSignInOffer();
     _stopChecks();
     _dropAccountWork();
+    // A page over this one would keep showing what the account could read.
+    _closeModules();
     _retireMounts();
     final custom = widget.onAuthenticationFailure;
     if (custom != null) return custom(session);

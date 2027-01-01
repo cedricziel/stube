@@ -17,6 +17,7 @@ import 'support/fixture.dart';
 import 'support/german_screen.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
+import 'support/refusing_client.dart';
 
 typedef _Row = Map<String, Object?>;
 
@@ -369,6 +370,8 @@ void main() {
   late _Server server;
   late AccountSessions sessions;
   late AccountSession session;
+  late RefusingClient refusing;
+  var signedOut = 0;
   setUp(() async {
     phone = await Phone.create();
     final home = HouseholdServer();
@@ -387,7 +390,9 @@ void main() {
       'content_reads': [],
     });
     server = _Server(home);
-    final signed = await signInTo(phone, server);
+    refusing = RefusingClient(server);
+    signedOut = 0;
+    final signed = await signInTo(phone, refusing);
     sessions = signed.sessions;
     session = signed.session;
   });
@@ -413,11 +418,11 @@ void main() {
         home: ModuleShell(
           session: session,
           sessions: sessions,
-          httpClient: server,
+          httpClient: refusing,
           webSession: WebSessionCleanup(FakeCookieStore()),
           openInBrowser: (_) => fail('browser handoff'),
           onSignInAgain: () {},
-          onSignedOut: (_, _) {},
+          onSignedOut: (_, _) => signedOut++,
         ),
       ),
     );
@@ -1283,6 +1288,83 @@ void main() {
         _sharedWith(server.me, role: change ? 'editor' : 'viewer'),
       );
     }
+
+    group('refused', () {
+      final stale = find.text('Couldn’t refresh. This may be out of date.');
+      final alex = find.byKey(const ValueKey('alex'));
+      bool members(String path) => path == '/api/v1/household/members';
+
+      Future<void> shown(WidgetTester t, Finder finder) => settleOrFail(
+        t,
+        done: () => finder.evaluate().isNotEmpty,
+        what: 'the expected widget',
+      );
+
+      Future<void> retry(WidgetTester t) async {
+        await t.ensureVisible(find.text('Retry'));
+        await t.tap(find.text('Retry'));
+        await t.pump();
+      }
+
+      /// Shares the list, and has the page's next read of the members refused.
+      Future<void> refused(WidgetTester t) async {
+        await go(t);
+        await tap(t, 'Share');
+        refusing.refuses = members;
+        await tap(t, 'Everyone in the household');
+        await tap(t, 'Can see');
+        // The refused read renews the token over real files: nothing settles at once.
+        await t.tap(find.text('Share'));
+        await t.pump();
+        await shown(t, stale);
+        await t.pumpAndSettle();
+      }
+
+      testWidgets('keeps who sees the list, and changes nothing', (t) async {
+        await refused(t);
+        expect(alex, findsOneWidget);
+        expect(find.text('Nobody yet'), findsOneWidget);
+        expect(t.widget<ListTile>(alex).onTap, isNull);
+
+        refusing.refuses = (_) => false;
+        await retry(t);
+        await settleOrFail(
+          t,
+          done: () => stale.evaluate().isEmpty,
+          what: 'the fresh read',
+        );
+        expect(find.text('Nobody yet'), findsNothing);
+        expect(t.widget<ListTile>(alex).onTap, isNotNull);
+      });
+
+      for (final status in [403, 404]) {
+        testWidgets('goes at once on $status', (t) async {
+          await refused(t);
+          refusing.refuses = (_) => false;
+          status == 403
+              ? refusing.forbids = members
+              : refusing.misses = members;
+          await retry(t);
+          await settleOrFail(
+            t,
+            done: () => alex.evaluate().isEmpty,
+            what: 'the list of people to go',
+          );
+          expect(stale, findsNothing);
+        });
+      }
+
+      testWidgets('goes when the sign-in has ended', (t) async {
+        await refused(t);
+        refusing
+          ..ended = true
+          ..refuses = (path) => path.startsWith('/api/');
+        await retry(t);
+        await settleOrFail(t, done: () => signedOut > 0, what: 'sign-out');
+        await t.pump(const Duration(seconds: 1));
+        expect(alex, findsNothing);
+      });
+    });
 
     testWidgets('names_who_gains_sight_and_how_many', (t) async {
       final semantics = t.ensureSemantics();
