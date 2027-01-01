@@ -119,7 +119,7 @@
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		F11E50000000000000000001 /* FilesExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FilesExtension.swift; path = ../../ios/FilesExtension/FilesExtension.swift; sourceTree = "<group>"; };
-		F11E50000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = ../../ios/FilesExtension/Info.plist; sourceTree = "<group>"; };
+		F11E50000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F11E50000000000000000003 /* FilesExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FilesExtension.entitlements; sourceTree = "<group>"; };
 		F11E50000000000000000004 /* FilesExtension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = FilesExtension.xcconfig; sourceTree = "<group>"; };
 		F11E50000000000000000005 /* FilesExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FilesExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };

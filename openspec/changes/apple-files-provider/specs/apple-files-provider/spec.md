@@ -100,7 +100,7 @@ A member SHALL be able to create folders, rename, move and trash. Trashing SHALL
 
 ### Requirement: More than a list
 
-The place SHALL show previews and the trash. On a Mac whose system offers it, it SHALL also keep chosen files and folders downloaded, read only the needed parts of a large file and find files by name. A file SHALL offer **Open in Hub**, which opens it where its versions and sharing are.
+The place SHALL show previews and the trash. On a Mac whose system offers it, it SHALL also keep chosen files and folders downloaded, read only the needed parts of a large file and find files by name. On the Mac, one selected file or folder outside the trash SHALL offer **Open in Hub**, which opens it where its versions and sharing are.
 
 #### Scenario: Keep a folder for a flight
 

@@ -60,6 +60,12 @@ An anchor holds IDs and states, never names.
 
 The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens or comes back to the front, and once a minute while it runs, also behind other windows on the Mac. The server has no event stream yet; once it has one, Hub can signal from it instead of by the clock. There is no push through Apple, because that would tell Apple when a household changes files.
 
+### Open in Hub
+
+On the Mac the extension adds **Open in Hub** to the context menu as an action of its own (`NSFileProviderCustomAction`). It hands Hub the documented link `dev.stube.general:/open?url=<web address>`, so Hub checks it like any other link and says when the file is not available. The extension opens the Hub that contains it by its path, so no other app that claims the same scheme gets the link.
+
+iPhone and iPad do not get the entry. There an action would need a second extension with a screen of its own, and Apple documents opening the containing app only for Today widgets and iMessage apps.
+
 ### Saving
 
 A save uploads the bytes in resumable parts and then attaches them with `createFile` or `replaceFileContent`. The `Idempotency-Key` is derived from the item, its base version and the BLAKE3 hash of the new bytes, so a repeat after a lost reply or a restarted extension changes nothing twice.

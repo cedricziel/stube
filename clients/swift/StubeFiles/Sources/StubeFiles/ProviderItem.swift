@@ -48,6 +48,8 @@
         var documentSize: NSNumber? { item.size.map { NSNumber(value: $0) } }
         var creationDate: Date? { item.created }
         var contentModificationDate: Date? { item.modified }
+        /// Read by the rule for **Open in Hub** in the Mac extension's `Info.plist`.
+        var userInfo: [AnyHashable: Any]? { ["opensInHub": !item.isTrashed] }
     }
 
     /// The answer to a change that stays on the device, such as a tag. `changed` holds only what
