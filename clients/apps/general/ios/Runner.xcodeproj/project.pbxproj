@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		ABC261800000000000000242 /* StubeAPI in Frameworks */ = {isa = PBXBuildFile; productRef = ABC261800000000000000252 /* StubeAPI */; };
+		ABC261800000000000000241 /* StubeAPI in Frameworks */ = {isa = PBXBuildFile; productRef = ABC261800000000000000251 /* StubeAPI */; };
+		ABC261800000000000000233 /* WatchSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000203 /* WatchSignInTests.swift */; };
+		ABC261800000000000000221 /* WatchSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000201 /* WatchSignIn.swift */; };
+		ABC261800000000000000211 /* WatchSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000201 /* WatchSignIn.swift */; };
 		D5E0000000000000000000C3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000C2 /* Localizable.strings */; };
 		D5E0000000000000000000B3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000B2 /* Localizable.strings */; };
 		D5E0000000000000000000A3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000A2 /* InfoPlist.strings */; };
@@ -121,6 +126,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		ABC261800000000000000203 /* WatchSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSignInTests.swift; sourceTree = "<group>"; };
+		ABC261800000000000000201 /* WatchSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSignIn.swift; sourceTree = "<group>"; };
 		D5E0000000000000000000C1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
 		D5E0000000000000000000B1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
 		D5E0000000000000000000A1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -170,12 +177,21 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		ABC261800000000000000270 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ABC261800000000000000242 /* StubeAPI in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		97C146EB1CF9000F007C117D /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
 				F11E50000000000000000015 /* StubeFiles in Frameworks */,
+				ABC261800000000000000241 /* StubeAPI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -194,6 +210,7 @@
 			isa = PBXGroup;
 			children = (
 				ABC261800000000000000024 /* ShoppingTests.swift */,
+				ABC261800000000000000203 /* WatchSignInTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				27A100062F00000100000001 /* PrivateLinkTests.swift */,
 				27A1000A2F00000100000001 /* PageHandoffTests.swift */,
@@ -264,6 +281,7 @@
 			isa = PBXGroup;
 			children = (
 				ABC261800000000000000020 /* Shopping.swift */,
+				ABC261800000000000000201 /* WatchSignIn.swift */,
 				ABC261800000000000000120 /* FaceCount.swift */,
 				ABC261800000000000000123 /* Shared.entitlements */,
 				ABC261800000000000000021 /* HubWatch.swift */,
@@ -336,6 +354,7 @@
 			packageProductDependencies = (
 				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
 				F11E5000000000000000002B /* StubeFiles */,
+				ABC261800000000000000251 /* StubeAPI */,
 			);
 			productName = Runner;
 			productReference = 97C146EE1CF9000F007C117D /* Runner.app */;
@@ -346,12 +365,16 @@
 			buildConfigurationList = ABC261800000000000000007 /* Build configuration list for HubWatch */;
 			buildPhases = (
 				ABC261800000000000000004 /* Sources */,
+				ABC261800000000000000270 /* Frameworks */,
 				ABC261800000000000000005 /* Resources */,
 				ABC261800000000000000108 /* Embed App Extensions */,
 			);
 			buildRules = ();
 			dependencies = (ABC261800000000000000109,);
 			name = HubWatch;
+			packageProductDependencies = (
+				ABC261800000000000000252 /* StubeAPI */,
+			);
 			productName = HubWatch;
 			productReference = ABC261800000000000000002 /* HubWatch.app */;
 			productType = "com.apple.product-type.application";
@@ -420,6 +443,7 @@
 			packageReferences = (
 				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */,
 				F11E5000000000000000002A /* XCLocalSwiftPackageReference "../../../swift/StubeFiles" */,
+				ABC261800000000000000260 /* XCLocalSwiftPackageReference "../../../swift/StubeAPI" */,
 			);
 			productRefGroup = 97C146EF1CF9000F007C117D /* Products */;
 			projectDirPath = "";
@@ -521,6 +545,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				ABC261800000000000000034 /* ShoppingTests.swift in Sources */,
+				ABC261800000000000000233 /* WatchSignInTests.swift in Sources */,
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				27A100052F00000100000001 /* PrivateLinkTests.swift in Sources */,
 				27A100092F00000100000001 /* PageHandoffTests.swift in Sources */,
@@ -534,6 +559,7 @@
 				ABC261800000000000000033 /* WatchHandler.swift in Sources */,
 				F11E50000000000000000014 /* FilesPlaceHandler.swift in Sources */,
 				ABC261800000000000000030 /* Shopping.swift in Sources */,
+				ABC261800000000000000221 /* WatchSignIn.swift in Sources */,
 				ABC261800000000000000130 /* FaceCount.swift */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				27A100012F00000100000001 /* AuthenticationSessionCoordinator.swift in Sources */,
@@ -549,6 +575,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				ABC261800000000000000041 /* Shopping.swift in Sources */,
+				ABC261800000000000000211 /* WatchSignIn.swift in Sources */,
 				ABC261800000000000000131 /* FaceCount.swift */,
 				ABC261800000000000000042 /* HubWatch.swift in Sources */,
 				ABC261800000000000000062 /* Chores.swift in Sources */,
@@ -1071,6 +1098,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		ABC261800000000000000260 /* XCLocalSwiftPackageReference "../../../swift/StubeAPI" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../../swift/StubeAPI;
+		};
 		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage;
@@ -1082,6 +1113,16 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		ABC261800000000000000252 /* StubeAPI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = ABC261800000000000000260 /* XCLocalSwiftPackageReference "../../../swift/StubeAPI" */;
+			productName = StubeAPI;
+		};
+		ABC261800000000000000251 /* StubeAPI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = ABC261800000000000000260 /* XCLocalSwiftPackageReference "../../../swift/StubeAPI" */;
+			productName = StubeAPI;
+		};
 		78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FlutterGeneratedPluginSwiftPackage;
