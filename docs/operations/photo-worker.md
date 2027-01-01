@@ -208,9 +208,9 @@ Stube can also find the people in your photos. This is off until somebody who ma
 2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
 3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums.
 
-Stube is sometimes wrong. You can correct that on the web, on the page of the person:
+Stube is sometimes wrong. You can correct that on the page of the person, on the web and in the apps:
 
-- **Somebody else is in a photo.** Choose **Select**, then the photos, then **Not this person**.
+- **Somebody else is in a photo.** Choose **Select**, then the photos, then **Not this person**. In the apps, press and hold a photo to start.
 - **Somebody is there twice.** Open **More actions → Same person as…**, choose the other one and confirm. This cannot be undone.
 
 Every change is for the whole household.

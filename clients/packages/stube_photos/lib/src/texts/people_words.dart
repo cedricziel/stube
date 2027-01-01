@@ -78,6 +78,48 @@ abstract class PeopleWords {
 
   /// Does it once more.
   String get tryAgain;
+
+  /// Asks whether chosen photos show somebody else.
+  String notThemTitle(int photos);
+
+  /// What happens to those photos.
+  String notThemAbout(int photos);
+
+  /// Takes the photos off the page.
+  String get notThemConfirm;
+
+  /// The photos are off the page.
+  String notThemDone(int photos);
+
+  /// Says that somebody else here is the same person.
+  String get same;
+
+  /// Above the people to choose from.
+  String get sameTitle;
+
+  /// What choosing somebody does.
+  String get sameAbout;
+
+  /// There is nobody to choose.
+  String get sameNobody;
+
+  /// Returns to the photos of the person.
+  String get backToPhotos;
+
+  /// Asks before two entries become one person.
+  String get sameQuestion;
+
+  /// What becomes of both, when the one who stays is called [name].
+  String sameDetail(String? name, String? other);
+
+  /// Makes one person of both.
+  String get sameConfirm;
+
+  /// One of the two is gone.
+  String get sameGone;
+
+  /// A correction did not work.
+  String get failedAgain;
 }
 
 /// English.
@@ -135,4 +177,50 @@ class EnglishPeopleWords extends PeopleWords {
   String get cancel => 'Cancel';
   @override
   String get tryAgain => 'Try again';
+  @override
+  String notThemTitle(int photos) => photos == 1
+      ? 'Is this somebody else?'
+      : 'Do these $photos photos show somebody else?';
+  @override
+  String notThemAbout(int photos) => photos == 1
+      ? 'Stube takes this photo off the page for everyone in the household '
+            'and does not put it back. It stays in the library.'
+      : 'Stube takes these photos off the page for everyone in the household '
+            'and does not put them back. They stay in the library.';
+  @override
+  String get notThemConfirm => 'Take off this page';
+  @override
+  String notThemDone(int photos) => photos == 1
+      ? '1 photo is no longer on this page'
+      : '$photos photos are no longer on this page';
+  @override
+  String get same => 'Same person as…';
+  @override
+  String get sameTitle => 'Who is the same person?';
+  @override
+  String get sameAbout =>
+      'Choose somebody who is the same person. Stube then shows all their '
+      'photos on one page.';
+  @override
+  String get sameNobody => 'There is nobody else yet.';
+  @override
+  String get backToPhotos => 'Back to the photos';
+  @override
+  String get sameQuestion => 'Are they the same person?';
+  @override
+  String sameDetail(String? name, String? other) {
+    final who = name ?? other;
+    final lost = name != null && other != null && name != other
+        ? ' The name $other goes away.'
+        : '';
+    return 'All photos are then shown ${who == null ? 'on one page' : 'as $who'}, '
+        'for everyone in the household.$lost This cannot be undone.';
+  }
+
+  @override
+  String get sameConfirm => 'Make one person';
+  @override
+  String get sameGone => "One of them isn't here any more.";
+  @override
+  String get failedAgain => 'That did not work. Try again.';
 }

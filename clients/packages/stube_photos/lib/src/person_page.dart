@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'people_page.dart';
+import 'person_face.dart';
 import 'person_name_dialog.dart';
+import 'person_question_dialog.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
@@ -47,8 +50,8 @@ class PersonPage extends StatefulWidget {
   /// Called with the person each time the server told how they are now.
   final ValueChanged<PhotosPerson> onChanged;
 
-  /// Called when the person is in no photo the account sees any more.
-  final VoidCallback onGone;
+  /// Called with the id of a person who is not there any more: this one or one joined to them.
+  final ValueChanged<String> onGone;
 
   /// Asks the person to sign in again from the photos here.
   final Future<void> Function(AccountSession session)? onSignInAgain;
@@ -66,6 +69,11 @@ class PersonPage extends StatefulWidget {
 class _PersonPageState extends State<PersonPage> {
   late PhotosPerson _person = widget.person;
   ModalRoute<Object?>? _question;
+  Route<void>? _chooser;
+
+  /// What was sent without an answer, by who was chosen; the same one is sent again.
+  final _joins = <String, PersonJoin>{};
+  int _refreshes = 0;
 
   /// How many parts of the page show a selection; its bar then takes the place of this one's.
   int _selecting = 0;
@@ -75,6 +83,13 @@ class _PersonPageState extends State<PersonPage> {
   bool get _current => mounted && widget.isCurrent();
 
   late final _photos = _client(() => _current);
+
+  late final _people = PhotosPeopleClient(
+    session: widget.session,
+    httpClient: widget.httpClient,
+    isCurrent: () => _current,
+    onAuthenticationFailure: widget.onAuthenticationFailure,
+  );
 
   /// The photos end no session by themselves: the page offers to sign in again.
   OwnerAlbumContentsClient _client(bool Function() isCurrent) =>
@@ -88,46 +103,160 @@ class _PersonPageState extends State<PersonPage> {
 
   @override
   void dispose() {
-    if (_question case final question?) {
-      // The tree is being torn down, so the route leaves after this frame.
+    final open = [?_question, ?_chooser];
+    if (open.isNotEmpty) {
+      // The tree is being torn down, so the routes leave after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (question.isActive) question.navigator?.removeRoute(question);
+        for (final route in open) {
+          if (route.isActive) route.navigator?.removeRoute(route);
+        }
       });
     }
     super.dispose();
   }
 
-  Future<void> _name() async {
-    if (!_current || _question != null) return;
-    await showStubeDialog<void>(
+  /// Shows one question at a time and closes it with this page.
+  Future<T?> _ask<T>(WidgetBuilder builder) async {
+    if (!_current || _question != null) return null;
+    final answer = await showStubeDialog<T>(
       context: context,
       builder: (dialog) {
         _question = ModalRoute.of(dialog);
-        return PersonNameDialog(
-          person: _person,
-          client: PhotosPeopleClient(
-            session: widget.session,
-            httpClient: widget.httpClient,
-            isCurrent: () => _current,
-            onAuthenticationFailure: widget.onAuthenticationFailure,
-          ),
-          onChanged: (person) {
-            if (!_current) return;
-            setState(() => _person = person);
-            widget.onChanged(person);
-          },
-          onGone: _leave,
-        );
+        return builder(dialog);
       },
     );
     _question = null;
+    return answer;
+  }
+
+  void _now(PhotosPerson person) {
+    if (!_current) return;
+    setState(() => _person = person);
+    widget.onChanged(person);
+  }
+
+  Future<void> _name() => _ask<void>(
+    (_) => PersonNameDialog(
+      person: _person,
+      client: _people,
+      onChanged: _now,
+      onGone: _leave,
+    ),
+  );
+
+  /// Takes this person off [assets] after a question, and answers whether it did.
+  Future<bool> _notThem(List<String> assets) async {
+    PersonTakeOff? sent;
+    final done = await _ask<bool>(
+      (_) => PersonQuestionDialog(
+        title: (says) => says.notThemTitle(assets.length),
+        about: (says) => says.notThemAbout(assets.length),
+        confirm: (says) => says.notThemConfirm,
+        gone: (says) => says.nameGone,
+        isCurrent: () => _current,
+        send: () async {
+          final request = sent ??= PersonTakeOff(_person, assets);
+          try {
+            await _people.takeOff(request);
+          } on Object catch (error) {
+            if (!PhotosPeopleClient.mayBeDone(error)) sent = null;
+            rethrow;
+          }
+        },
+      ),
+    );
+    if (!_current) return false;
+    if (done ?? false) {
+      showStubeToast(
+        ScaffoldMessenger.of(context),
+        PeopleWords.of(context).notThemDone(assets.length),
+        says: StubeTexts.of(context),
+      );
+    } else if (sent == null) {
+      return false;
+    }
+    // Also without an answer: the photos may be gone.
+    setState(() => _refreshes++);
+    unawaited(_readAgain());
+    return done ?? false;
+  }
+
+  /// Reads the person after photos left. Without one that the account sees, the page closes.
+  Future<void> _readAgain() async {
+    try {
+      _now(await _people.read(_person.id));
+    } on StubeProblem catch (problem) {
+      if (problem.status != 404 || !_current) return;
+      _leave();
+      final page = ModalRoute.of(context);
+      if (page != null && page.isActive) page.navigator?.removeRoute(page);
+    } on Object {
+      // The photos are read anyway, and the name is as it was.
+    }
+  }
+
+  /// Chooses who else is this person.
+  Future<void> _same() async {
+    if (!_current || _chooser != null) return;
+    final route = _chooser = MaterialPageRoute<void>(
+      builder: (_) => PeoplePage(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: () => _current,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        now: widget.now,
+        choice: (
+          except: _person.id,
+          onChosen: (other) => unawaited(_join(other)),
+        ),
+      ),
+    );
+    await Navigator.of(context).push(route);
+    _chooser = null;
+  }
+
+  Future<void> _join(PhotosPerson other) async {
+    PhotosPerson? joined;
+    await _ask<bool>(
+      (_) => PersonQuestionDialog(
+        title: (says) => says.sameQuestion,
+        about: (says) => says.sameDetail(_person.name, other.name),
+        confirm: (says) => says.sameConfirm,
+        gone: (says) => says.sameGone,
+        isCurrent: () => _current,
+        picture: _Both(
+          people: [_person, other],
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isCurrent: () => _current,
+          now: widget.now,
+        ),
+        send: () async {
+          final request = _joins[other.id] ??= PersonJoin(_person, other);
+          try {
+            joined = await _people.join(request);
+          } on Object catch (error) {
+            if (!PhotosPeopleClient.mayBeDone(error)) _joins.remove(other.id);
+            rethrow;
+          }
+        },
+      ),
+    );
+    final person = joined;
+    if (person == null || !_current) return;
+    if (_chooser case final chooser? when chooser.isActive) {
+      chooser.navigator?.removeRoute(chooser);
+    }
+    _now(person);
+    widget.onGone(other.id);
+    setState(() => _refreshes++);
   }
 
   /// The server knows nobody here any more, so there is nothing to show or to name.
   void _leave() {
     if (!_current || _gone) return;
     setState(() => _gone = true);
-    widget.onGone();
+    widget.onGone(_person.id);
   }
 
   Future<PhotosTimelineBucketList> _readMonths() async {
@@ -171,6 +300,8 @@ class _PersonPageState extends State<PersonPage> {
     sendCopy: widget.copies,
     keepsContent: widget.onSignInAgain != null,
     now: widget.now,
+    onNotThisPerson: _notThem,
+    refreshRequest: _refreshes,
     onRefreshStarted: () => _generation++,
     onDestinationVisibilityChanged: (visible) {
       if (!visible) _generation++;
@@ -207,6 +338,13 @@ class _PersonPageState extends State<PersonPage> {
                       icon: const Icon(Icons.edit_outlined),
                       onPressed: _name,
                     ),
+                  if (!_gone)
+                    StubeBarAction(
+                      label: says.same,
+                      icon: const Icon(Icons.people_outline),
+                      onPressed: _same,
+                      menuOnly: true,
+                    ),
                 ],
               ),
         body: SafeArea(
@@ -240,5 +378,62 @@ class _PersonPageState extends State<PersonPage> {
         ),
       ),
     );
+  }
+}
+
+/// The pictures of two people side by side.
+class _Both extends StatefulWidget {
+  const _Both({
+    required this.people,
+    required this.session,
+    required this.httpClient,
+    required this.isCurrent,
+    required this.now,
+  });
+
+  final List<PhotosPerson> people;
+  final AccountSession session;
+  final http.Client httpClient;
+  final bool Function() isCurrent;
+  final DateTime Function()? now;
+
+  @override
+  State<_Both> createState() => _BothState();
+}
+
+class _BothState extends State<_Both> {
+  late final _faces = personFaceLoader(
+    session: widget.session,
+    httpClient: widget.httpClient,
+    isCurrent: () => mounted && widget.isCurrent(),
+    now: widget.now,
+  );
+
+  @override
+  void dispose() {
+    _faces.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final faces = [
+      for (final person in widget.people)
+        PersonFace(
+          person: person,
+          loader: _faces,
+          size: tokens.touchTarget * 2,
+          lines: null,
+        ),
+    ];
+    // Side by side, large text would break the names.
+    return stubeLargeText(context)
+        ? Column(spacing: tokens.space4, children: faces)
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: tokens.space4,
+            children: [for (final face in faces) Expanded(child: face)],
+          );
   }
 }

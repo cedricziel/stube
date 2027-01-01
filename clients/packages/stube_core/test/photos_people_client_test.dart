@@ -118,6 +118,44 @@ void main() {
     expect(jsonDecode(sent.body), {'name': null});
   });
 
+  test('a_correction_is_sent_again_as_it_was', () async {
+    final sent = <http.Request>[];
+    final people = client(
+      MockClient((request) async {
+        sent.add(request);
+        if (request.method == 'GET') return json(person);
+        if (sent.length < 4) throw http.ClientException('offline');
+        return request.url.path.endsWith('/merge')
+            ? json(person)
+            : json({
+                'assets': ['stube:photos:asset:$_anna'],
+              });
+      }),
+    );
+    final read = await people.read(_anna);
+    final takeOff = PersonTakeOff(read, ['stube:photos:asset:$_anna']);
+    await expectLater(people.takeOff(takeOff), throwsA(anything));
+    await people.takeOff(takeOff);
+    await people.join(PersonJoin(read, read));
+
+    final posts = sent.where((request) => request.method == 'POST').toList();
+    final merge = posts.removeLast();
+    for (final post in posts) {
+      expect(post.url.path, '/api/photos/v1/persons/$_anna/assets/remove');
+      expect(jsonDecode(post.body), {
+        'assets': ['stube:photos:asset:$_anna'],
+      });
+    }
+    expect({
+      for (final post in posts) post.headers['idempotency-key'],
+    }, hasLength(1));
+    expect(merge.url.path, '/api/photos/v1/persons/$_anna/merge');
+    expect(jsonDecode(merge.body), {
+      'sources': [read.id],
+    });
+    expect(merge.headers['idempotency-key'], isNotNull);
+  });
+
   test('only_an_undecided_request_may_be_done', () {
     StubeProblem problem(int status, [String type = 'about:blank']) =>
         StubeProblem(type: type, title: 'x', status: status);

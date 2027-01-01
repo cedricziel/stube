@@ -1388,6 +1388,30 @@ While Stube found somebody in photos the account may see, My albums SHALL show a
 - **WHEN** a guest opens My albums
 - **THEN** there is no row "People" and nothing says that people exist
 
+### Requirement: Correcting people in the app
+
+On a person's page in the Photos app and Hub a member SHALL take chosen photos off it with "Not this person", also a photo alone in its month, and make one person of this and another one with "Same person as…". Both SHALL ask first and say that the change is for everyone in the household; the second SHALL say that it cannot be undone and which name goes away. A request without an answer SHALL be sent again as the same one, a joining also after going back.
+
+#### Scenario: Somebody else in a photo
+
+- **WHEN** a member chooses a photo on Anna's page, "Not this person" and confirms
+- **THEN** the photo leaves her page for everybody and stays in the library
+
+#### Scenario: The last photo
+
+- **WHEN** the photo was the only one the member saw of that person
+- **THEN** the page closes, and the list of people leaves the person out
+
+#### Scenario: Two entries of one person
+
+- **WHEN** a member opens "Who is this?", chooses "Same person as…", then Anna, and confirms
+- **THEN** the page shows the photos of both as Anna, and People shows her once
+
+#### Scenario: The answer is lost
+
+- **WHEN** no answer comes
+- **THEN** the question stays and says so, nothing says that it worked, and trying again sends the same request
+
 ### Requirement: Save to device
 
 The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add. The action SHALL be named after the device the person holds ("Save to iPhone", "Save to iPad", "Save to phone" or "Save to tablet"), and its question SHALL be at most two sentences.

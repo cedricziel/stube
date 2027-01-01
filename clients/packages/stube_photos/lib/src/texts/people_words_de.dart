@@ -64,4 +64,55 @@ class GermanPeopleWords extends PeopleWords {
   String get cancel => 'Abbrechen';
   @override
   String get tryAgain => 'Noch einmal versuchen';
+  @override
+  String notThemTitle(int photos) => photos == 1
+      ? 'Ist das jemand anderes?'
+      : 'Zeigen diese $photos Fotos jemand anderen?';
+  @override
+  String notThemAbout(int photos) => photos == 1
+      ? 'Stube nimmt dieses Foto für alle im Haushalt von der Seite und '
+            'ordnet es dieser Person nicht wieder zu. In der Mediathek bleibt '
+            'es.'
+      : 'Stube nimmt diese Fotos für alle im Haushalt von der Seite und '
+            'ordnet sie dieser Person nicht wieder zu. In der Mediathek '
+            'bleiben sie.';
+  @override
+  String get notThemConfirm => 'Von dieser Seite nehmen';
+  @override
+  String notThemDone(int photos) => photos == 1
+      ? '1 Foto ist nicht mehr auf dieser Seite'
+      : '$photos Fotos sind nicht mehr auf dieser Seite';
+  @override
+  String get same => 'Dieselbe Person wie …';
+  @override
+  String get sameTitle => 'Wer ist dieselbe Person?';
+  @override
+  String get sameAbout =>
+      '${_say('Wähle', 'Wählen Sie')} jemanden, der dieselbe Person ist. '
+      'Stube zeigt dann alle Fotos auf einer Seite.';
+  @override
+  String get sameNobody => 'Es gibt noch niemand anderen.';
+  @override
+  String get backToPhotos => 'Zurück zu den Fotos';
+  @override
+  String get sameQuestion => 'Ist das dieselbe Person?';
+  @override
+  String sameDetail(String? name, String? other) {
+    final who = name ?? other;
+    final lost = name != null && other != null && name != other
+        ? ' Der Name $other fällt weg.'
+        : '';
+    return 'Alle Fotos stehen dann für alle im Haushalt '
+        '${who == null ? 'auf einer Seite' : 'unter $who'}.$lost '
+        'Das lässt sich nicht rückgängig machen.';
+  }
+
+  @override
+  String get sameConfirm => 'Ja, dieselbe Person';
+  @override
+  String get sameGone => 'Eine der beiden Personen gibt es hier nicht mehr.';
+  @override
+  String get failedAgain =>
+      'Das hat nicht geklappt. ${_say('Versuche', 'Versuchen Sie')} es noch '
+      'einmal.';
 }

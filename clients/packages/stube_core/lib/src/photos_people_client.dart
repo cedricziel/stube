@@ -20,6 +20,35 @@ final class PersonNaming {
   final String _key = newIdempotencyKey();
 }
 
+/// Photos that show somebody else than one person. Send the same one again after a lost answer.
+final class PersonTakeOff {
+  /// Takes [person] off the photos [assets], given by their global ids.
+  PersonTakeOff(this.person, List<String> assets)
+    : assets = List.unmodifiable(assets);
+
+  /// Who is not in them.
+  final PhotosPerson person;
+
+  /// The photos, at most 500.
+  final List<String> assets;
+
+  final String _key = newIdempotencyKey();
+}
+
+/// Two entries of one person. Send the same one again after a lost answer.
+final class PersonJoin {
+  /// Gives all photos of [other] to [person].
+  PersonJoin(this.person, this.other);
+
+  /// Who stays.
+  final PhotosPerson person;
+
+  /// Who is gone afterwards.
+  final PhotosPerson other;
+
+  final String _key = newIdempotencyKey();
+}
+
 /// The people that Stube recognised in photos the account sees.
 final class PhotosPeopleClient {
   /// Creates a client bound to one account session.
@@ -71,6 +100,23 @@ final class PhotosPeopleClient {
       body: PhotosUpdatePerson(
         name: name == null ? const Patch.clear() : Patch.set(name),
       ),
+    );
+  }
+
+  /// Sends [takeOff], which also changes the copies of the photos that the account sees. The
+  /// photos that changed come back.
+  Future<PhotosTakenOffPerson> takeOff(PersonTakeOff takeOff) =>
+      PhotosApi(_client.forMutation(takeOff._key)).takeOffPerson(
+        id: _localId(takeOff.person.id),
+        body: PhotosTakeOffPerson(assets: takeOff.assets),
+      );
+
+  /// Sends [join]; the person who stays comes back. Status 404 means that one of them is gone.
+  Future<PhotosPerson> join(PersonJoin join) {
+    _localId(join.other.id);
+    return PhotosApi(_client.forMutation(join._key)).mergePersons(
+      id: _localId(join.person.id),
+      body: PhotosMergePersons(sources: [join.other.id]),
     );
   }
 

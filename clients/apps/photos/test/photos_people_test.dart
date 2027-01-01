@@ -7,6 +7,8 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/signed_in_screen.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/src/people_page.dart';
+import 'package:stube_photos/src/person_page.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -31,6 +33,15 @@ class _Server {
   /// The answers to the next names, 0 for a lost one and 1 for one that was saved and lost;
   /// then 200.
   final naming = <int>[];
+
+  /// The same for the next corrections.
+  final correcting = <int>[];
+
+  /// The photos of each person.
+  final photos = {
+    1: [9],
+    2: [9, 10],
+  };
   int perPage = 50;
   late List<Map<String, Object?>> people = [
     _person(1, null),
@@ -80,6 +91,10 @@ class _Server {
       final at = people.indexWhere(
         (person) => '${person['id']}'.endsWith(path.split('/').last),
       );
+      if (path.endsWith('/remove') || path.endsWith('/merge')) {
+        return _correct(request);
+      }
+      if (at < 0) return _problem(404);
       if (request.method == 'PATCH') {
         final status = naming.isEmpty ? 200 : naming.removeAt(0);
         if (status == 0) throw http.ClientException('offline');
@@ -102,7 +117,8 @@ class _Server {
       }
       return _json({
         'buckets': [
-          {'count': 1, 'etag': 'july', 'key': '2026-07'},
+          if (_shown(url) case final shown when shown.isNotEmpty)
+            {'count': shown.length, 'etag': '$shown', 'key': '2026-07'},
         ],
       });
     }
@@ -110,15 +126,16 @@ class _Server {
       return _json({
         'key': '2026-07',
         'items': [
-          {
-            'archived': false,
-            'favourite': false,
-            'has_motion': false,
-            'id': 'stube:photos:asset:${_uuid(9)}',
-            'kind': 'photo',
-            'taken_local': '2026-07-04T12:00:00',
-            'thumb_v': '1',
-          },
+          for (final n in _shown(url))
+            {
+              'archived': false,
+              'favourite': false,
+              'has_motion': false,
+              'id': 'stube:photos:asset:${_uuid(n)}',
+              'kind': 'photo',
+              'taken_local': '2026-07-04T${n.toString().padLeft(2, '0')}:00:00',
+              'thumb_v': '1',
+            },
         ],
       });
     }
@@ -138,6 +155,45 @@ class _Server {
       'next_cursor': null,
     });
   });
+
+  static int _n(String id) => int.parse(id.split('-').last);
+
+  List<int> _shown(Uri url) =>
+      photos[_n(url.queryParameters['person']!)] ?? const [];
+
+  http.Response _correct(http.Request request) {
+    final status = correcting.isEmpty ? 200 : correcting.removeAt(0);
+    if (status == 0) throw http.ClientException('offline');
+    if (status != 200) return _problem(status);
+    final parts = request.url.path.split('/');
+    final n = _n(parts[5]);
+    final body = jsonDecode(request.body) as Map<String, Object?>;
+    void forget(int gone) {
+      photos.remove(gone);
+      people.removeWhere((person) => _n('${person['id']}') == gone);
+    }
+
+    if (parts.last == 'remove') {
+      final assets = (body['assets']! as List).cast<String>();
+      photos[n]!.removeWhere(assets.map(_n).contains);
+      if (photos[n]!.isEmpty) forget(n);
+      return _json({'assets': assets});
+    }
+    final other = _n((body['sources']! as List).single as String);
+    final at = people.indexWhere((person) => _n('${person['id']}') == n);
+    final source = people.firstWhere(
+      (person) => _n('${person['id']}') == other,
+    );
+    photos[n] = {...photos[n]!, ...photos[other]!}.toList();
+    people[at] = {
+      ...people[at],
+      'name': people[at]['name'] ?? source['name'],
+      'revision': 2,
+    };
+    final joined = people[at];
+    forget(other);
+    return _json(joined);
+  }
 
   static http.Response _json(Object body) => http.Response(
     jsonEncode(body),
@@ -413,6 +469,143 @@ void main() {
     expect(find.text('Add name'), findsOneWidget);
   });
 
+  Finder photo(int n) => find.byWidgetPredicate(
+    (widget) => widget is StubeMediaTile && widget.item.id.endsWith(_uuid(n)),
+  );
+
+  /// Chooses the photo [n] on the page of Ben and asks to take him off it.
+  Future<void> notThem(WidgetTester tester, int n) async {
+    await tester.longPress(photo(n));
+    await settle(tester);
+    await tap(tester, find.bySemanticsLabel('Not this person').first);
+  }
+
+  final takeOff = find.widgetWithText(FilledButton, 'Take off this page');
+
+  testWidgets('photos_of_somebody_else_leave_the_page', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await notThem(tester, 9);
+    expect(find.text('Is this somebody else?'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(server.where('POST', '/persons/'), isEmpty);
+
+    await tap(tester, find.bySemanticsLabel('Not this person').first);
+    await tap(tester, takeOff);
+    expect(find.text('1 photo is no longer on this page'), findsOneWidget);
+    expect(photo(9), findsNothing);
+    expect(photo(10), findsOneWidget);
+    // The selection is over.
+    expect(find.byTooltip('Back to People'), findsOneWidget);
+    expect(jsonDecode(server.where('POST', '/remove').single.body), {
+      'assets': ['stube:photos:asset:${_uuid(9)}'],
+    });
+  });
+
+  testWidgets('the_page_closes_when_nobody_is_left_on_it', (tester) async {
+    server.photos[2] = [9];
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await notThem(tester, 9);
+    await tap(tester, takeOff);
+    expect(find.byType(PersonPage), findsNothing);
+    expect(find.byType(PeoplePage), findsOneWidget);
+    expect(find.text('Ben'), findsNothing);
+  });
+
+  testWidgets('a_lost_correction_is_asked_for_with_the_same_key', (
+    tester,
+  ) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await notThem(tester, 9);
+    server.correcting.addAll([0, 0]);
+    await tap(tester, takeOff);
+    expect(find.text('That did not work. Try again.'), findsOneWidget);
+    expect(find.text('1 photo is no longer on this page'), findsNothing);
+    await tap(tester, takeOff);
+    expect(photo(9), findsNothing);
+    final sent = server.where('POST', '/remove');
+    expect(sent, hasLength(3));
+    expect({
+      for (final request in sent) request.headers['idempotency-key'],
+    }, hasLength(1));
+  });
+
+  testWidgets('two_entries_become_one_person', (tester) async {
+    server.photos[1] = [11];
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Who is this?'));
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Same person as…'));
+    await settle(tester);
+    expect(find.text('Who is the same person?'), findsOneWidget);
+    // Nobody is the same as themselves.
+    expect(find.text('Who is this?'), findsNothing);
+
+    await tap(tester, find.text('Ben'));
+    expect(find.textContaining('shown as Ben'), findsOneWidget);
+    expect(find.textContaining('cannot be undone'), findsOneWidget);
+    server.correcting.addAll([0, 0]);
+    final confirm = find.widgetWithText(FilledButton, 'Make one person');
+    await tap(tester, confirm);
+    expect(find.text('That did not work. Try again.'), findsOneWidget);
+    // Also after going back it is the same request.
+    await tap(tester, find.text('Cancel'));
+    await tap(tester, find.text('Ben'));
+    await tap(tester, confirm);
+
+    expect(find.text('Who is the same person?'), findsNothing);
+    expect(find.widgetWithText(StubePageBar, 'Ben'), findsOneWidget);
+    for (final n in [9, 10, 11]) {
+      expect(photo(n), findsOneWidget);
+    }
+    expect({
+      for (final request in server.where('POST', '/merge'))
+        request.headers['idempotency-key'],
+    }, hasLength(1));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('Ben'), findsOneWidget);
+    expect(find.text('Who is this?'), findsNothing);
+  });
+
+  testWidgets('says_which_name_goes_away_and_that_one_is_gone', (tester) async {
+    server.people[0] = _Server._person(1, 'Benny');
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Same person as…'));
+    await tap(tester, find.text('Benny'));
+    expect(find.textContaining('The name Benny goes away.'), findsOneWidget);
+    server.correcting.add(404);
+    await tap(tester, find.widgetWithText(FilledButton, 'Make one person'));
+    expect(find.text("One of them isn't here any more."), findsOneWidget);
+  });
+
+  testWidgets('the_choice_leaves_with_the_session', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Same person as…'));
+    await tap(tester, find.text('Who is this?'));
+    active = false;
+    await tester.pumpWidget(
+      MaterialApp(theme: StubeTheme.light(), home: const Text('Signed out')),
+    );
+    await settle(tester);
+    expect(find.text('Signed out'), findsOneWidget);
+    expect(find.byType(PeoplePage, skipOffstage: false), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
   testWidgets('the_pages_leave_with_the_session', (tester) async {
     await start(tester);
     await tap(tester, row);
@@ -501,13 +694,13 @@ void main() {
     await start(tester, albumsOnly: true);
     await tap(tester, row);
     await tap(tester, find.text('Ben'));
-    expect(find.byType(StubeMediaTile), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsNWidgets(2));
     server.offline = true;
     tester.binding
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
       ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle(tester);
-    expect(find.byType(StubeMediaTile), findsOneWidget);
+    expect(find.byType(StubeMediaTile), findsNWidgets(2));
   });
 
   testWidgets('a_refused_sign_in_can_be_renewed_from_the_list', (tester) async {
@@ -545,6 +738,23 @@ void main() {
       expectReadable(tester);
       await tap(tester, find.text(german ? 'Namen hinzufügen' : 'Add name'));
       await tap(tester, find.text(german ? 'Speichern' : 'Save'));
+      expectReadable(tester);
+      await tap(tester, find.text(german ? 'Abbrechen' : 'Cancel'));
+      await tester.longPress(photo(9));
+      await settle(tester);
+      expectReadable(tester);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+      await tap(
+        tester,
+        find.byTooltip(german ? 'Weitere Aktionen' : 'More actions'),
+      );
+      await tap(
+        tester,
+        find.text(german ? 'Dieselbe Person wie …' : 'Same person as…'),
+      );
+      expectReadable(tester);
+      await tap(tester, find.text('Maximiliane von Hohenstein'));
       expectReadable(tester);
     });
   }
