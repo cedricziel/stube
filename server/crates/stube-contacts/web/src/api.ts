@@ -1,7 +1,7 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
-import { inPageLanguage } from "@stube/ui";
+import { inPageLanguage, type RecentlyDeletedOutcome } from "@stube/ui";
 import { texts } from "./texts/index.ts";
 
 export type Schemas = components["schemas"];
@@ -217,11 +217,7 @@ export const signedOut = (error: unknown) =>
   (error.status === 401 || error.type === "urn:stube:problem:web:csrf-failed");
 
 /** How the list of one address book's deleted contacts ended. */
-export type RecentOutcome =
-  | { result: "closed" }
-  | { result: "restored" }
-  | { result: "gone" }
-  | { result: "denied"; problem: ProblemError };
+export type RecentOutcome = RecentlyDeletedOutcome;
 
 /** How a question before a move or a deletion ends. */
 export type Outcome =

@@ -980,24 +980,30 @@ class _TasksState extends State<_Tasks> {
   bool canName(_ListInfo list) => !isFixed(list) && !ofOther(list);
 
   Future<void> shareList(_ListInfo list) async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => StubeTranslated(
-          child: TaskSharePage(
-            api: widget.api,
-            object: objectOf(list),
-            name: list.name,
-            tasks: () async {
-              final now = <_ListInfo>[];
-              await readLists(now);
-              return now.where((row) => row.id == list.id).firstOrNull?.tasks;
-            },
-            account: widget.ctx.session.accountId,
-            household: widget.ctx.session.householdId,
-          ),
+    final navigator = Navigator.of(context);
+    final route = MaterialPageRoute<void>(
+      builder: (_) => StubeTranslated(
+        child: TaskSharePage(
+          api: widget.api,
+          object: objectOf(list),
+          name: list.name,
+          tasks: () async {
+            final now = <_ListInfo>[];
+            await readLists(now);
+            return now.where((row) => row.id == list.id).firstOrNull?.tasks;
+          },
+          account: widget.ctx.session.accountId,
+          household: widget.ctx.session.householdId,
         ),
       ),
     );
+    // The page goes with the module, as when the sign-in ended.
+    unawaited(
+      widget.ctx.disposed.then((_) {
+        if (route.isActive) navigator.removeRoute(route);
+      }),
+    );
+    await navigator.push(route);
     if (mounted) await refresh();
   }
 

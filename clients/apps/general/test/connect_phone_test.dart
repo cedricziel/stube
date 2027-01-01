@@ -12,6 +12,7 @@ import 'package:general/modules/module_shell.dart';
 import 'package:general/texts/devices_texts.dart';
 import 'package:general/texts/devices_texts_de.dart';
 import 'package:general/web_session_cleanup.dart';
+import 'package:http/http.dart' as http;
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -24,6 +25,7 @@ import 'support/fixture.dart';
 import 'support/german_screen.dart';
 import 'support/home.dart';
 import 'support/household_server.dart';
+import 'support/refusing_client.dart';
 import 'support/webview_platform.dart';
 
 const secret = 'stube_app_SECRET';
@@ -42,6 +44,8 @@ void main() {
   late HostWebViewPlatform platform;
   late HostPageAssets assets;
   late List<String?> copied;
+  late RefusingClient refusing;
+  var signedOut = 0;
 
   setUpAll(() => key = JsonWebKey.generate('RS256', keyBitLength: 2048));
 
@@ -88,7 +92,9 @@ void main() {
       appPassword('3', 'Address phone', 'contacts'),
       appPassword('4', 'Cabin phone', 'calendar', household: cabinId),
     ]);
-    final signedIn = await signInTo(phone, server.client, revokes: true);
+    refusing = RefusingClient(server.client as http.BaseClient);
+    signedOut = 0;
+    final signedIn = await signInTo(phone, refusing, revokes: true);
     session = signedIn.session;
     sessions = signedIn.sessions;
     const folder = '../../packages/stube_module/assets/host';
@@ -145,11 +151,11 @@ void main() {
         home: ModuleShell(
           session: session,
           sessions: sessions,
-          httpClient: server.client,
+          httpClient: refusing,
           webSession: WebSessionCleanup(FakeCookieStore()),
           loadHostPage: () async => assets,
           onSignInAgain: () {},
-          onSignedOut: (_, _) {},
+          onSignedOut: (_, _) => signedOut++,
           stepUp: sessions.stepUp(
             session,
             app: generalOAuthApp,
@@ -508,6 +514,104 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byType(ConnectPhonePage), findsNothing);
+  });
+
+  group('a refused phone list', () {
+    final stale = find.text('Couldn’t refresh. This may be out of date.');
+    final kitchen = find.text('Kitchen phone');
+    bool list(String path) => path == '/api/v1/me/app-passwords';
+
+    Future<void> shown(WidgetTester tester, Finder finder) => settleOrFail(
+      tester,
+      done: () => finder.evaluate().isNotEmpty,
+      what: 'the expected widget',
+    );
+
+    Future<void> press(WidgetTester tester, String label) async {
+      await tester.pump(const Duration(seconds: 10));
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pump();
+    }
+
+    ButtonStyleButton button(WidgetTester tester, String label) =>
+        tester.widget<ButtonStyleButton>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.bySubtype<ButtonStyleButton>(),
+          ),
+        );
+
+    /// Creates a password, and has the list refused when it is read again.
+    Future<void> refused(WidgetTester tester) async {
+      await connect(tester);
+      await create(tester);
+      refusing.refuses = list;
+      expect(find.text(secret), findsOneWidget);
+      await press(tester, 'Done');
+      await shown(tester, stale);
+    }
+
+    testWidgets('keeps the setup, and changes nothing', (tester) async {
+      await refused(tester);
+      expect(kitchen, findsOneWidget);
+      expect(find.text('$home/dav/calendar/'), findsOneWidget);
+      expect(find.text(secret), findsNothing);
+      expect(button(tester, 'Create app password').onPressed, isNull);
+      for (final disconnect in tester.widgetList<TextButton>(
+        find.widgetWithText(TextButton, 'Disconnect'),
+      )) {
+        expect(disconnect.onPressed, isNull);
+      }
+
+      refusing.refuses = (_) => false;
+      await press(tester, 'Retry');
+      await shown(tester, find.text('New phone'));
+      expect(stale, findsNothing);
+      expect(button(tester, 'Create app password').onPressed, isNotNull);
+    });
+
+    testWidgets('is kept when a lost reply cannot be checked', (tester) async {
+      server
+        ..recentSignIn = true
+        ..lostPasswords = 2;
+      await connect(tester);
+      // Only reading is refused: the creation shares the path.
+      await tap(tester, find.text('Create app password'));
+      await tester.enterText(find.byType(TextField), 'New phone');
+      await tester.pump();
+      refusing.refusesReads = list;
+      await tap(tester, find.text('Create'));
+      await shown(tester, stale);
+      expect(kitchen, findsOneWidget);
+      expect(button(tester, 'Create').onPressed, isNull);
+    });
+
+    for (final status in [403, 404]) {
+      testWidgets('goes at once on $status', (tester) async {
+        await refused(tester);
+        refusing.refuses = (_) => false;
+        status == 403 ? refusing.forbids = list : refusing.misses = list;
+        await press(tester, 'Retry');
+        await settleOrFail(
+          tester,
+          done: () => kitchen.evaluate().isEmpty && stale.evaluate().isEmpty,
+          what: 'the setup to go',
+        );
+      });
+    }
+
+    testWidgets('goes when the sign-in has ended', (tester) async {
+      await refused(tester);
+      refusing
+        ..ended = true
+        ..refuses = (path) => path.startsWith('/api/');
+      await press(tester, 'Retry');
+      await settleOrFail(tester, done: () => signedOut > 0, what: 'sign-out');
+      await tester.pump(const Duration(seconds: 1));
+      expect(kitchen, findsNothing);
+    });
   });
 
   testWidgets('disconnects_one_phone_after_a_confirmation', (tester) async {

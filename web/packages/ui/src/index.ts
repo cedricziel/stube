@@ -6,6 +6,13 @@ export { default as Cover } from "./Cover.svelte";
 export { default as CoverGrid } from "./CoverGrid.svelte";
 export { default as Dialog } from "./Dialog.svelte";
 export { default as RestoreDialog } from "./RestoreDialog.svelte";
+export { default as RecentlyDeleted } from "./RecentlyDeleted.svelte";
+export type {
+  RecentlyDeletedOutcome,
+  RecentlyDeletedPage,
+  RecentlyDeletedRow,
+  RecentlyDeletedTexts,
+} from "./recently-deleted.ts";
 export { default as EmptyState } from "./EmptyState.svelte";
 export { default as GridView } from "./GridView.svelte";
 export { default as Icon } from "./Icon.svelte";

@@ -23,6 +23,7 @@ export const en = {
 
   /** On the buttons of several dialogs. */
   buttons: {
+    more: "More actions",
     cancel: "Cancel",
     close: "Close",
     save: "Save",
@@ -209,7 +210,6 @@ export const en = {
     checking: "Checking published apps",
     checkAgain: "Check published apps again",
     remove: "Remove app",
-    removeThis: (app: string) => `Remove app “${app}”`,
     removeAsk: (app: string) => `Remove app “${app}”?`,
     aboutRemove:
       "The app disappears from launchers and its link stops working. The table and its sharing stay unchanged.",

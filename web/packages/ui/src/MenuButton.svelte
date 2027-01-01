@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { createAttachmentKey } from "svelte/attachments";
   import Button from "./Button.svelte";
   import Icon from "./Icon.svelte";
   import IconButton from "./IconButton.svelte";
@@ -36,11 +37,20 @@
   const id = $props.id();
   let open = $state(false);
   let focus: "first" | "last" = $state("first");
+  /** Kept, because an app is in a shadow root, where `document` finds nothing by its ID. */
+  let button: HTMLElement | undefined;
+  const menu = (): HTMLElement | null | undefined =>
+    (
+      button?.getRootNode() as Document | ShadowRoot | undefined
+    )?.getElementById(`${id}-menu`);
 </script>
 
 {#snippet trigger()}
   {const attributes = $derived({
     id: `${id}-button`,
+    [createAttachmentKey()]: (node: HTMLElement) => {
+      button = node;
+    },
     size,
     popovertarget: `${id}-menu`,
     "aria-haspopup": "menu" as const,
@@ -51,7 +61,7 @@
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       event.preventDefault();
       focus = event.key === "ArrowDown" ? "first" : "last";
-      document.getElementById(`${id}-menu`)?.showPopover();
+      menu()?.showPopover();
     },
     onclick: () => {
       focus = "first";
@@ -79,8 +89,9 @@
   {label}
   anchor="--{id}"
   {focus}
+  invoker={() => button}
   ontoggle={(isOpen: boolean, restore: boolean) => {
     open = isOpen;
-    if (restore) document.getElementById(`${id}-button`)?.focus();
+    if (restore) button?.focus();
   }}
 />

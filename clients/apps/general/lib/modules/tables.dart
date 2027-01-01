@@ -1781,9 +1781,16 @@ class _TablesState extends State<_Tables> {
               if (_sortOpen) _buildSortPanel(context, copy, table),
             ],
             if (owner) _buildColumns(context, copy, table),
-            if ((_rowsProblem != null || _rowsProblemKind != null) && _rowsKept)
+            if (_publication.stale ||
+                ((_rowsProblem != null || _rowsProblemKind != null) &&
+                    _rowsKept))
               StubeStaleNotice(
-                onRetry: () => unawaited(_loadRows(reset: true)),
+                onRetry: () {
+                  if (_publication.stale) _reloadPublication();
+                  if (_rowsProblem != null || _rowsProblemKind != null) {
+                    unawaited(_loadRows(reset: true));
+                  }
+                },
               ),
             if ((_rowsProblem != null || _rowsProblemKind != null) &&
                 !_rowsKept)

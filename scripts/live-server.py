@@ -7,11 +7,14 @@ a synthetic household with one member, and signs them in as Hub, as a browser an
 in an assistant.
 COMMAND reads the address, tokens and cookies from the JSON file named by
 STUBE_LIVE. Everything is removed afterwards. The exit status is COMMAND's.
+Set STUBE_TEST_DATABASE_URL to create the database and role on that server instead of in a container.
 Set STUBE_LIVE_HOST=localhost for a server that offers passkeys: an address has none.
 Set STUBE_LIVE_MEMBERS=2 for a second member, whose tokens and cookies are in "other", or to 3 for one
 more in "third".
 Set STUBE_LIVE_TABLES=1 to enable Tables for the household and give the members'
 web sessions, Hub tokens and MCP tokens tables:read and tables:write.
+Set STUBE_LIVE_WORKFLOWS=1 to enable Tables, Tasks and Workflows, give the members all their scopes,
+and run a worker for the default queue.
 """
 import base64
 import contextlib
@@ -31,7 +34,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 HUB = "dev.stube.general.auth:/oauth/callback"
@@ -39,28 +42,44 @@ AGENT = "http://127.0.0.1:33418/callback"
 SCOPES = "openid offline_access core:read core:write files:read files:write"
 AGENT_SCOPES = "core:read core:write files:read files:write"
 TABLES_SCOPES = "tables:read tables:write"
+TASKS_SCOPES = "tasks:read tasks:write"
+WORKFLOWS_SCOPES = "workflows:read workflows:write"
 # PUT /api/v1/household/modules/{id} is RouteMeta::rest(PUT): core:write only.
 TOGGLE_SCOPES = "core:write"
 
 
+def workflows_live():
+    return os.environ.get("STUBE_LIVE_WORKFLOWS") == "1"
+
+
+def tables_live():
+    return os.environ.get("STUBE_LIVE_TABLES") == "1" or workflows_live()
+
+
 def live_scopes(base):
-    return f"{base} {TABLES_SCOPES}" if os.environ.get("STUBE_LIVE_TABLES") == "1" else base
+    extra = []
+    if tables_live():
+        extra.append(TABLES_SCOPES)
+    if workflows_live():
+        extra.extend([TASKS_SCOPES, WORKFLOWS_SCOPES])
+    return " ".join([base, *extra])
 
 
-def enable_tables(browser):
-    """Turn on the optional Tables module through the household admin route."""
+def enable_modules(browser, module_ids):
+    """Turn on optional modules through the household admin route."""
     token = browser.tokens("stube-app", HUB, TOGGLE_SCOPES, "/api")["access_token"]
-    body = browser.request(
-        "/api/v1/household/modules/tables",
-        json.dumps({"enabled": True}).encode(),
-        {
-            "Authorization": "Bearer " + token,
-            "Content-Type": "application/json",
-            "Idempotency-Key": '"live-tables"',
-        },
-        method="PUT",
-    )
-    assert json.loads(body)["enabled"] is True
+    for module_id in module_ids:
+        body = browser.request(
+            f"/api/v1/household/modules/{module_id}",
+            json.dumps({"enabled": True}).encode(),
+            {
+                "Authorization": "Bearer " + token,
+                "Content-Type": "application/json",
+                "Idempotency-Key": f'"live-{module_id}"',
+            },
+            method="PUT",
+        )
+        assert json.loads(body)["enabled"] is True
 
 
 def free_port():
@@ -86,6 +105,33 @@ def ready(origin):
     except OSError:
         return False
     return True
+
+
+def healthy(port):
+    try:
+        with build_opener().open(f"http://127.0.0.1:{port}/healthz", timeout=5) as response:
+            return json.loads(response.read())["status"] == "ok"
+    except (OSError, ValueError):
+        return False
+
+
+def with_database(url, database, user, password):
+    parts = urlsplit(url)
+    host = parts.netloc.rsplit("@", 1)[-1]
+    return urlunsplit(parts._replace(netloc=f"{user}:{password}@{host}", path="/" + database))
+
+
+def psql_command(url, *statements):
+    return ["psql", url, "-q", "-v", "ON_ERROR_STOP=1",
+            *(arg for s in statements for arg in ("-c", s))]
+
+
+def run_psql(command):
+    try:
+        subprocess.run(command, check=True)
+    except subprocess.CalledProcessError as error:
+        print(f"psql failed with exit status {error.returncode}", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -182,26 +228,50 @@ class Browser:
 def server(binary):
     """A ready server and its data directory."""
     name, password = "stube_live_" + secrets.token_hex(6), secrets.token_hex(16)
-    db_port, port = free_port(), free_port()
+    port, worker_port = free_port(), free_port()
     with tempfile.TemporaryDirectory(prefix="stube-live-") as work, contextlib.ExitStack() as undo:
-        undo.callback(subprocess.run, ["docker", "rm", "-fv", name], stdout=subprocess.DEVNULL)
-        subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=postgres",
-                        "--tmpfs", "/var/lib/postgresql/data", "-p", f"127.0.0.1:{db_port}:5432",
-                        "pgvector/pgvector:pg16", "-c", "fsync=off"],
-                       check=True, stdout=subprocess.DEVNULL)
+        admin_url = os.environ.get("STUBE_TEST_DATABASE_URL")
+        if admin_url:
+            def local_psql(url, *statements):
+                run_psql(psql_command(url, *statements))
 
-        def psql(database, *statements):
-            subprocess.run(["docker", "exec", name, "psql", "-qU", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1",
-                            *(arg for s in statements for arg in ("-c", s))], check=True)
+            def drop():
+                try:
+                    subprocess.run(psql_command(admin_url,
+                                                f"DROP DATABASE IF EXISTS {name} WITH (FORCE)",
+                                                f"DROP ROLE IF EXISTS {name}"), check=True)
+                except subprocess.CalledProcessError:
+                    print(f"database {name} could not be removed", file=sys.stderr)
 
-        # Over TCP: the image's init-time server listens on the socket only, then restarts.
-        for _ in range(150):
-            if subprocess.run(["docker", "exec", name, "pg_isready", "-qh", "127.0.0.1"], check=False).returncode == 0:
-                break
-            time.sleep(0.2)
-        psql("postgres", f"CREATE ROLE {name} LOGIN PASSWORD '{password}'", f"CREATE DATABASE {name}",
-             f"GRANT CONNECT, CREATE ON DATABASE {name} TO {name}", f"REVOKE TEMPORARY ON DATABASE {name} FROM PUBLIC")
-        psql(name, "CREATE EXTENSION vector")
+            undo.callback(drop)
+            local_psql(admin_url, f"CREATE ROLE {name} LOGIN PASSWORD '{password}'",
+                       f"CREATE DATABASE {name}",
+                       f"GRANT CONNECT, CREATE ON DATABASE {name} TO {name}",
+                       f"REVOKE TEMPORARY ON DATABASE {name} FROM PUBLIC")
+            admin_db = urlunsplit(urlsplit(admin_url)._replace(path="/" + name))
+            local_psql(admin_db, "CREATE EXTENSION IF NOT EXISTS vector")
+            db_url = with_database(admin_url, name, name, password)
+        else:
+            db_port = free_port()
+            undo.callback(subprocess.run, ["docker", "rm", "-fv", name], stdout=subprocess.DEVNULL)
+            subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=postgres",
+                            "--tmpfs", "/var/lib/postgresql/data", "-p", f"127.0.0.1:{db_port}:5432",
+                            "pgvector/pgvector:pg16", "-c", "fsync=off"],
+                           check=True, stdout=subprocess.DEVNULL)
+
+            def psql(database, *statements):
+                run_psql(["docker", "exec", name, "psql", "-qU", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1",
+                          *(arg for s in statements for arg in ("-c", s))])
+
+            # Over TCP: the image's init-time server listens on the socket only, then restarts.
+            for _ in range(150):
+                if subprocess.run(["docker", "exec", name, "pg_isready", "-qh", "127.0.0.1"], check=False).returncode == 0:
+                    break
+                time.sleep(0.2)
+            psql("postgres", f"CREATE ROLE {name} LOGIN PASSWORD '{password}'", f"CREATE DATABASE {name}",
+                 f"GRANT CONNECT, CREATE ON DATABASE {name} TO {name}", f"REVOKE TEMPORARY ON DATABASE {name} FROM PUBLIC")
+            psql(name, "CREATE EXTENSION vector")
+            db_url = f"postgres://{name}:{password}@127.0.0.1:{db_port}/{name}"
         origin = f"http://{os.environ.get('STUBE_LIVE_HOST', '127.0.0.1')}:{port}"
         # No developer configuration may leak in, except how this host runs a module's tools.
         env = {k: v for k, v in os.environ.items() if not k.startswith("STUBE_") or k.startswith("STUBE_MODULES__")}
@@ -209,7 +279,7 @@ def server(binary):
                    STUBE_OBSERVABILITY__ADMIN_LISTEN=f"127.0.0.1:{free_port()}",
                    STUBE_SERVER__DATA_DIR=f"{work}/data",
                    STUBE_MCP__ENABLED="true",
-                   STUBE_DATABASE__URL=f"postgres://{name}:{password}@127.0.0.1:{db_port}/{name}")
+                   STUBE_DATABASE__URL=db_url)
         log = undo.enter_context(open(f"{work}/server.log", "w+", encoding="utf-8"))
         process = subprocess.Popen([binary], cwd=work, env=env, stdout=log, stderr=log)
         undo.callback(process.wait)
@@ -221,6 +291,22 @@ def server(binary):
         if not ready(origin):
             log.seek(0)
             sys.exit("The server did not become ready.\n" + log.read())
+        if workflows_live():
+            worker_env = {k: v for k, v in env.items()
+                          if k not in ("STUBE_SERVER__LISTEN", "STUBE_SERVER__PUBLIC_URL")}
+            worker_env["STUBE_OBSERVABILITY__ADMIN_LISTEN"] = f"127.0.0.1:{worker_port}"
+            worker_log = undo.enter_context(open(f"{work}/worker.log", "w+", encoding="utf-8"))
+            worker = subprocess.Popen([binary, "worker", "--queues", "default"], cwd=work, env=worker_env,
+                                      stdout=worker_log, stderr=worker_log)
+            undo.callback(worker.wait)
+            undo.callback(worker.kill)
+            for _ in range(150):
+                if healthy(worker_port) or worker.poll() is not None:
+                    break
+                time.sleep(0.2)
+            if not healthy(worker_port):
+                worker_log.seek(0)
+                sys.exit("The worker did not become ready.\n" + worker_log.read())
         yield origin, Path(work)
 
 
@@ -233,9 +319,14 @@ def main():
     with server(os.path.abspath(sys.argv[1])) as (origin, work):
         alex = Browser(origin)
         alex.enrol("alex", (work / "data/setup-token").read_text().strip())
-        if os.environ.get("STUBE_LIVE_TABLES") == "1":
-            enable_tables(alex)
-            # Sign in after enabling so the web session's grant includes the Tables scopes.
+        modules = []
+        if tables_live():
+            modules.append("tables")
+        if workflows_live():
+            modules.extend(["tasks", "workflows"])
+        if modules:
+            enable_modules(alex, modules)
+            # Sign in after enabling so the web session's grant includes the module scopes.
             alex.sign_in()
         live = {"origin": origin, **alex.live()}
         members = int(os.environ.get("STUBE_LIVE_MEMBERS", "1"))

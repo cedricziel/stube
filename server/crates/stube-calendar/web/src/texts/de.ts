@@ -257,6 +257,7 @@ export const de: Texts = {
     calendarLeft: "Du hast den Kalender verlassen",
     calendarTaken: "Der Kalender gehört jetzt dir",
     calendarRestored: "Kalender wiederhergestellt",
+    eventRestored: "Termin wiederhergestellt",
   },
   notices: {
     linkedDayGone: "Diesen Termin gibt es an diesem Tag nicht mehr.",
@@ -401,6 +402,32 @@ export const de: Texts = {
     tooLate: (name) => `„${name}“ lässt sich nicht mehr wiederherstellen.`,
     signedOut:
       "Du bist abgemeldet. Lade die Seite neu und melde dich wieder an.",
+  },
+  /** Was aus einem Kalender gelöscht oder dort ersetzt wurde. */
+  recent: {
+    title: "Zuletzt gelöscht",
+    in: (calendar) => `Zuletzt gelöscht in ${calendar}`,
+    description: (calendar) =>
+      `In ${calendar} gelöschte oder ersetzte Termine lassen sich 30 Tage lang wiederherstellen.`,
+    deleted: (day, event, until) =>
+      `${event ? `Termin am ${event}. ` : ""}Gelöscht am ${day}. Bis ${until}.`,
+    replaced: (day, time, event, until) =>
+      `${event ? `Termin am ${event}. ` : ""}Fassung vor der Änderung am ${day}, ${time}. Bis ${until}.`,
+    none: "In den letzten 30 Tagen wurde aus diesem Kalender nichts gelöscht oder ersetzt.",
+    loadFailed: "Die gelöschten Termine konnten nicht geladen werden.",
+    question: (name) => `Frühere Fassung von „${name}“ wiederherstellen?`,
+    replaces:
+      "Falls es den Termin noch gibt, wird seine aktuelle Fassung ersetzt. Die aktuelle Fassung bleibt unter „Zuletzt gelöscht“ erhalten.",
+    confirm: "Frühere Fassung wiederherstellen",
+    tooLate: (name) => `„${name}“ lässt sich nicht mehr wiederherstellen.`,
+    full: (calendar) =>
+      `In ${calendar} ist kein Platz mehr. Lösche dort einen Termin, bevor du einen wiederherstellst.`,
+    unreadable: (name) =>
+      `„${name}“ kann nicht gelesen werden und lässt sich deshalb nicht wiederherstellen.`,
+    signedOut:
+      "Du bist abgemeldet. Lade die Seite neu und melde dich wieder an.",
+    unknown:
+      "Der Server hat nicht geantwortet. Deshalb ist nicht klar, ob der Termin wiederhergestellt wurde. Versuche es noch einmal: Wiederhergestellt wird nur einmal.",
   },
   naming: {
     new: "Neuer Kalender",

@@ -1115,6 +1115,38 @@ Hub SHALL keep the notifications it read when reading them again fails, a refuse
 - **WHEN** reading the notifications again answers 403 or 404
 - **THEN** no earlier notice is shown and the problem is shown with "Retry"
 
+### Requirement: Home, search and households stay under a refused sign-in
+While the sign-in has not ended, a read of Home, household search or the household list refused with 401 SHALL keep what was shown, say that it may be out of date and offer a retry. A 403, a 404, an ended sign-in, sign-out, another account or another server SHALL remove it, and nothing kept SHALL show in another household.
+
+#### Scenario: Home is refused
+- **WHEN** reading the recent files, the new photos or the household apps answers 401
+- **THEN** Home keeps them and says they may be out of date
+
+#### Scenario: Search is refused
+- **WHEN** the same words are searched again and the server answers 401
+- **THEN** the earlier results stay, without a further page
+- **AND** other words show none of them
+
+#### Scenario: The household list is refused
+- **WHEN** reading the households again answers 401
+- **THEN** the list stays and switching is off until a read works
+
+#### Scenario: Access is gone
+- **WHEN** the next read answers 403 or 404, or the sign-in ended
+- **THEN** what was kept is gone
+
+### Requirement: Hub's own pages stay under a refused sign-in
+While the sign-in has not ended, a read refused with 401 on the task list sharing page, the published app of a table, the backup report or the phone setup SHALL keep what was shown, say that it may be out of date and offer a retry. Nothing SHALL be changed from that content until a read works. A 403, a 404 or an ended sign-in SHALL remove it, and an ended sign-in SHALL close the pages opened over Hub. A new phone password SHALL stay until the person is done with it.
+
+#### Scenario: A page is refused
+- **WHEN** one of these reads answers 401
+- **THEN** what was read stays, marked as possibly out of date
+- **AND** sharing, publishing, removing an app, connecting and disconnecting are off
+
+#### Scenario: Access to a page is gone
+- **WHEN** the next read answers 403 or 404, or the sign-in ended
+- **THEN** what was kept is gone
+
 ### Requirement: Tables stay under a refused sign-in
 
 A 401 in Tables, while the sign-in has not ended, SHALL keep the page, table, rows and typed input. A 403 or 404 SHALL remove them, and an ended sign-in closes Tables. The way to further rows SHALL stay with the rows it belongs to when reads fail or replace each other.

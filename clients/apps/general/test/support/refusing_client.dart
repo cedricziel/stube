@@ -17,8 +17,17 @@ class RefusingClient extends http.BaseClient {
   /// Paths the server no longer lets this person read.
   bool Function(String path) forbids = (_) => false;
 
+  /// [refuses], for reads only.
+  bool Function(String path) refusesReads = (_) => false;
+
   /// Runs before each refusal.
   void Function()? onRefused;
+
+  /// Paths whose object is gone.
+  bool Function(String path) misses = (_) => false;
+
+  /// The household a renewed token is bound to.
+  var household = homeId;
 
   final asked = <String>[];
 
@@ -32,7 +41,7 @@ class RefusingClient extends http.BaseClient {
       return ended
           ? _json(400, {'error': 'invalid_grant'})
           : _json(200, {
-              'access_token': accessFor(homeId),
+              'access_token': accessFor(household),
               'refresh_token': 'refresh-SECRET-2',
               'expires_in': 3600,
             });
@@ -44,7 +53,14 @@ class RefusingClient extends http.BaseClient {
         'status': 403,
       }, 'application/problem+json');
     }
-    if (refuses(path)) {
+    if (misses(path)) {
+      return _json(404, {
+        'type': 'urn:stube:problem:not-found',
+        'title': 'Not found',
+        'status': 404,
+      }, 'application/problem+json');
+    }
+    if (refuses(path) || (request.method == 'GET' && refusesReads(path))) {
       onRefused?.call();
       return _json(401, {
         'type': 'urn:stube:problem:unauthenticated',

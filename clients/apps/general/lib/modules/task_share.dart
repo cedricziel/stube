@@ -54,6 +54,9 @@ class _TaskSharePageState extends State<TaskSharePage> {
   String? _notice;
   bool _failed = false;
 
+  /// A later read was refused, so what is shown may be old and nothing is changed.
+  bool _stale = false;
+
   ListShareTexts get _says => HubTexts.ofScreen(context).listShare;
 
   @override
@@ -74,15 +77,35 @@ class _TaskSharePageState extends State<TaskSharePage> {
         _shares = read;
         _members = all;
         _tasks = count;
+        _stale = false;
       });
-    } on Object {
+    } on Object catch (error) {
       if (!mounted) return;
       setState(() {
+        _stale = _shares != null && _signInRefused(error);
+        if (_stale) return;
         _shares = null;
         _notice = _says.notRead;
         _failed = true;
       });
     }
+  }
+
+  /// Whether every failed read was a refused sign-in. An ended one closes the page instead.
+  static bool _signInRefused(Object error) {
+    if (error
+        is! ParallelWaitError<
+          Object?,
+          (AsyncError?, AsyncError?, AsyncError?)
+        >) {
+      return false;
+    }
+    return [error.errors.$1, error.errors.$2].nonNulls.every(
+      (failed) => switch (failed.error) {
+        StubeProblem(status: 401) => true,
+        _ => false,
+      },
+    );
   }
 
   Future<void> _change(Future<void> Function() send, String done) async {
@@ -253,7 +276,9 @@ class _TaskSharePageState extends State<TaskSharePage> {
             const StubeIcon('chevron-right'),
           ],
         ),
-        onTap: _busy ? null : () => unawaited(_choose(subject, share)),
+        onTap: _busy || _stale
+            ? null
+            : () => unawaited(_choose(subject, share)),
       );
     }
 
@@ -285,6 +310,11 @@ class _TaskSharePageState extends State<TaskSharePage> {
                       ? StubeMessageBlock.error(message: notice)
                       : StubeMessageBlock.info(message: notice),
                 ),
+              ),
+            if (_stale)
+              Padding(
+                padding: side,
+                child: StubeStaleNotice(onRetry: () => unawaited(_read())),
               ),
             if (shares != null) ...[
               StubeSettingsGroup(

@@ -14,6 +14,7 @@
     provideUiTexts,
     RadioGroup,
     Spinner,
+    type MenuItem,
     type Point,
     type UiTexts,
   } from "@stube/ui";
@@ -33,6 +34,7 @@
     type Link,
     type Opened,
     type Outcome,
+    type RecentOutcome,
   } from "./api.ts";
   import {
     clientOf,
@@ -80,6 +82,7 @@
   import LeaveCalendar from "./LeaveCalendar.svelte";
   import Naming from "./Naming.svelte";
   import NewAddress from "./NewAddress.svelte";
+  import Recent from "./Recent.svelte";
   import { save } from "./save.ts";
   import ShareCalendar from "./ShareCalendar.svelte";
   import Subscribe from "./Subscribe.svelte";
@@ -226,6 +229,8 @@
   let sharing = $state.raw<Calendar>();
   /** The list of deleted calendars is open. */
   let restoring = $state(false);
+  /** The calendar whose deleted events are shown. */
+  let recent = $state.raw<Calendar>();
   let opening = $state(false);
   /** A background load found that the sign-in ended while the form is open. */
   let out = $state(false);
@@ -276,13 +281,14 @@
 
   const dialogOpen = () =>
     Boolean(
-      naming ??
-      addressing ??
-      deleting ??
-      sharing ??
-      quitting ??
-      taking ??
-      restoring,
+      (naming ??
+        addressing ??
+        deleting ??
+        sharing ??
+        quitting ??
+        taking ??
+        restoring) ||
+      recent,
     );
   /** Nothing typed or open hides the calendar page and its one alert. */
   const calendarPage = () =>
@@ -381,6 +387,7 @@
     quitting = undefined;
     taking = undefined;
     restoring = false;
+    recent = undefined;
     opening = false;
     notice = undefined;
     link = undefined;
@@ -726,6 +733,23 @@
     }
   }
 
+  async function recentDone(outcome: RecentOutcome) {
+    const place = recent;
+    recent = undefined;
+    if (!place) return;
+    if (outcome.result === "restored") {
+      await hiding.reveal(place);
+      await refresh();
+      if (!problem) ctx.toast(t.done.eventRestored);
+    } else if (outcome.result === "gone") {
+      await refresh();
+      if (!problem) notice = t.notices.calendarGone(place.name);
+    } else if (outcome.result === "denied") {
+      clear();
+      refuse(outcome.problem);
+    }
+  }
+
   /** Follows a requested read by asking the list again, for 30 seconds at most. */
   function followFeed(
     place: Calendar,
@@ -999,6 +1023,7 @@
     takeOver: (calendar: Calendar) => (taking = calendar),
     rename: (calendar: Calendar) => (naming = { calendar }),
     recolour: (calendar: Calendar) => (naming = { calendar, own: true }),
+    recent: (calendar: Calendar) => (recent = calendar),
     save: (calendar: Calendar) => void saveFile(calendar),
     remove: (calendar: Calendar) => (deleting = calendar),
     refresh: (calendar: Calendar) => void refreshFeed(calendar),
@@ -1020,6 +1045,7 @@
       takeOver: after(steps.takeOver),
       rename: after(steps.rename),
       recolour: after(steps.recolour),
+      recent: after(steps.recent),
       save: after(steps.save),
       remove: after(steps.remove),
       refresh: steps.refresh,
@@ -1457,6 +1483,13 @@
         },
         // Whoever has a list of calendars finds this there.
         ...(places?.length === 1 ? places : [])
+          .filter((place) => canChange(place) && !place.birthdays)
+          .map((place): MenuItem => ({
+            id: "recent-" + place.id,
+            label: t.recent.in(place.name),
+            onselect: () => (recent = place),
+          })),
+        ...(places?.length === 1 ? places : [])
           .filter(({ birthdays }) => !birthdays)
           .map((place) => ({
             id: place.id,
@@ -1766,6 +1799,13 @@
       {ctx}
       done={(calendar?: Calendar, denied?: ProblemError) =>
         void restored(calendar, denied)}
+    />
+  {/if}
+  {#if recent}
+    <Recent
+      {ctx}
+      calendar={recent}
+      done={(outcome: RecentOutcome) => void recentDone(outcome)}
     />
   {/if}
   {#if listing}

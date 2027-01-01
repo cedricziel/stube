@@ -524,12 +524,47 @@ phones at their next refresh, and for everyone who sees the calendar that it was
 stays and the form shows the newer version. If no answer arrives, the page says that it
 is not known whether the event was deleted. Confirm again: it is deleted only once. A whole
 event stays on the server for 30 days and can be brought back. An assistant connected to Stube
-can list the deleted events of a calendar and restore one. Stube has no page for that yet.
+can list the deleted events of a calendar and restore one.
 Deleting one day, or this and all following days, is an edit: the event stays and nothing is
 kept for restoring. A calendar keeps at most 20 earlier versions of one event, and 20,000
 deleted events in all. When a new one comes, the oldest goes.
 
+### Bring back a deleted event
+
+A deleted event can come back for 30 days. After that it is removed for good.
+
+1. Open the **⋯** menu beside the calendar, or right-click the calendar, and choose
+   **Recently deleted**. With one calendar on a phone, choose **More actions**, then
+   **Recently deleted in Household**. The calendar must be one you can change.
+2. Choose **Restore** beside the event. It is in the calendar again and on connected phones
+   after their next refresh. If the calendar was hidden, it is shown again.
+
+![Recently deleted for Household: Choir practice was deleted on 15 March, and for Dentist there is the version before a change, each with the event day, the last day and Restore](recently-deleted.png)
+
+![The same window on a phone](recently-deleted-phone.png)
+
+**Version before the change** is how an event was before another program, such as
+Thunderbird, replaced it. Stube asks before it restores one. If the event is still there,
+its current version is then kept in the same list.
+
+> **Thunderbird on a computer:** if somebody changed or deleted the event in the meantime,
+> Thunderbird asks when you save. **Submit my changes anyway** stores your version, and the
+> other one stays under **Recently deleted** for 30 days. **Discard my changes and reload**
+> keeps what is in Stube.
+
+Everyone who can change a calendar finds there what was deleted while they could see it. Who
+can only see the calendar does not find the list. Subscription calendars and the birthday
+calendar have no list.
+
 <!-- contributors -->
+
+The pictures are the real page with synthetic events in Hub's window. To render them again,
+run `make web`, then this from the repository root, and copy `recently-deleted.png` and
+`recently-deleted-phone.png` to `docs/calendar/`:
+
+```sh
+CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-recent.test.ts
+```
 
 ### Check the same pickup in Hub
 

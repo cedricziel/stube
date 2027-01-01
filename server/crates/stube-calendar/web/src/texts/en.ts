@@ -250,6 +250,7 @@ export const en = {
     calendarLeft: "You left the calendar",
     calendarTaken: "The calendar is yours now",
     calendarRestored: "Calendar restored",
+    eventRestored: "Event restored",
   },
   /** Why something is not as they expect. */
   notices: {
@@ -405,6 +406,36 @@ export const en = {
     loadFailed: "Could not load the deleted calendars.",
     tooLate: (name: string) => `“${name}” cannot be restored any more.`,
     signedOut: "You are signed out. Reload the page and sign in again.",
+  },
+  /** What was deleted from or replaced in one calendar. */
+  recent: {
+    title: "Recently deleted",
+    in: (calendar: string) => `Recently deleted in ${calendar}`,
+    description: (calendar: string) =>
+      `Events deleted or replaced in ${calendar} can be restored for 30 days.`,
+    deleted: (day: string, event: string | null, until: string) =>
+      `${event ? `Event on ${event}. ` : ""}Deleted on ${day}. Until ${until}.`,
+    replaced: (
+      day: string,
+      time: string,
+      event: string | null,
+      until: string,
+    ) =>
+      `${event ? `Event on ${event}. ` : ""}Version before the change on ${day}, ${time}. Until ${until}.`,
+    none: "Nothing was deleted or replaced in this calendar in the last 30 days.",
+    loadFailed: "Could not load what was deleted from this calendar.",
+    question: (name: string) => `Restore the earlier version of “${name}”?`,
+    replaces:
+      "If the event is still there, this replaces its current version. The current version is kept in Recently deleted.",
+    confirm: "Restore earlier version",
+    tooLate: (name: string) => `“${name}” cannot be restored any more.`,
+    full: (calendar: string) =>
+      `${calendar} is full. Delete an event there before you restore one.`,
+    unreadable: (name: string) =>
+      `“${name}” cannot be read, so it cannot be restored.`,
+    signedOut: "You are signed out. Reload the page and sign in again.",
+    unknown:
+      "The server did not answer, so it is not known whether it was restored. Try again: it is restored only once.",
   },
   /** A calendar gets a name or a colour. */
   naming: {

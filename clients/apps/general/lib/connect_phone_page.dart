@@ -83,6 +83,9 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
 
   /// The setup of this device went on in the browser.
   bool _continued = false;
+
+  /// A later read was refused, so the setup shown may be old and nothing is changed.
+  bool _stale = false;
   PhoneSystem _device = _thisSystem;
 
   DevicesTexts get _says => HubTexts.of(context).devices;
@@ -101,18 +104,29 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     super.dispose();
   }
 
+  static bool _signInRefused(Object error) =>
+      error is StubeProblem && error.status == 401;
+
   Future<void> _load() async {
+    final held = _setup;
     setState(() {
       _setup = null;
       _error = null;
     });
     PhoneSetup? setup;
     String? error;
+    var stale = false;
     try {
       setup = await widget.client.read();
     } on StubeProblem catch (problem) {
       if (!mounted) return;
-      error = problemWords(context, problem);
+      if (held != null && _signInRefused(problem)) {
+        // The sign-in has not ended, so what was read stays.
+        setup = held;
+        stale = true;
+      } else {
+        error = problemWords(context, problem);
+      }
     } on Object {
       if (!mounted) return;
       error = _says.phoneNotLoaded;
@@ -121,6 +135,8 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     setState(() {
       _setup = setup;
       _error = error;
+      _stale = stale;
+      if (stale) _chosen = null;
     });
   }
 
@@ -136,13 +152,26 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     try {
       final phones = await widget.client.list();
       if (!mounted || setup == null || !identical(_setup, setup)) return;
-      setState(
-        () => setup.phones
+      setState(() {
+        setup.phones
           ..clear()
-          ..addAll(phones),
-      );
-    } on Object {
-      // The notice stays; the list is as old as before.
+          ..addAll(phones);
+        _stale = false;
+      });
+    } on Object catch (error) {
+      if (!mounted || setup == null || !identical(_setup, setup)) return;
+      setState(() {
+        if (_signInRefused(error)) {
+          _stale = true;
+          _chosen = null;
+        } else if (error
+            case StubeProblem(status: 403 || 404) && final problem) {
+          _setup = null;
+          _stale = false;
+          _error = problemWords(context, problem);
+        }
+        // Otherwise the notice stays; the list is as old as before.
+      });
     }
   }
 
@@ -181,7 +210,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
 
   Future<void> _create() async {
     final name = _name.text.trim();
-    if (_creating || name.isEmpty) return;
+    if (_creating || _stale || name.isEmpty) return;
     final creation = ++_creation;
     setState(() {
       _creating = true;
@@ -382,7 +411,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     ),
     if (_chosen?.id != phone.id)
       TextButton(
-        onPressed: _disconnecting ? null : () => _choose(phone),
+        onPressed: _disconnecting || _stale ? null : () => _choose(phone),
         style: touchTarget(),
         child: Text(
           _says.disconnect(),
@@ -463,12 +492,13 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       ];
     }
     if (!_naming) {
-      final name = _disconnecting ? null : () => setState(() => _naming = true);
+      final off = _disconnecting || _stale;
+      final name = off ? null : () => setState(() => _naming = true);
       final label = Text(_says.createPassword);
       return [
         if (_easy(_setup!)) ...[
           FilledButton(
-            onPressed: _disconnecting ? null : () => unawaited(_setUp()),
+            onPressed: off ? null : () => unawaited(_setUp()),
             child: Text(_says.setUpTitle),
           ),
           TextButton(onPressed: name, child: label),
@@ -491,7 +521,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       ListenableBuilder(
         listenable: _name,
         builder: (context, _) => FilledButton(
-          onPressed: _name.text.trim().isEmpty
+          onPressed: _stale || _name.text.trim().isEmpty
               ? null
               : () => unawaited(_create()),
           child: Text(_says.create),
@@ -524,6 +554,8 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
                   children: [
                     if (_error case final message?)
                       StubeMessageBlock.error(message: message),
+                    if (_stale)
+                      StubeStaleNotice(onRetry: () => unawaited(_load())),
                     if (_setup case final setup?) ..._body(setup),
                   ],
                 ),

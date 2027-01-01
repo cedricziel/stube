@@ -1,5 +1,5 @@
 import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
-import { swatches } from "@stube/ui";
+import { swatches, type RecentlyDeletedOutcome } from "@stube/ui";
 import { clientOf, limited, local, refusal, type Schemas } from "./client.ts";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
@@ -237,6 +237,9 @@ export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
 
 /** How a question before a move or a deletion ends. */
 export type Outcome = "cancelled" | "done" | "changed" | "denied";
+
+/** How the list of one calendar's deleted events ended. */
+export type RecentOutcome = RecentlyDeletedOutcome;
 
 /** What to open for a row of the day list. */
 export const asked = (row: Occurrence, days: Days): Asked => ({

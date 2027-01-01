@@ -18,12 +18,12 @@ Stube SHALL publish WIT files that resolve as one package and define a `wasm-mod
 - **WHEN** a component built for an earlier minor version from 1.63 on of the same major contract is loaded
 - **THEN** it runs without being rebuilt
 
-### Requirement: Load from the operator's folder
+### Requirement: Load from the folder and from approved versions
 
-The server SHALL load components only from the folder that its configuration names, and only at startup.
+The server SHALL load components only at startup, and only from the folder that its configuration names and from the versions that an instance administrator approved. A package in the folder SHALL win over an approved version with the same ID.
 
 #### Scenario: No folder
-- **WHEN** no folder is configured
+- **WHEN** no folder is configured and no version is approved
 - **THEN** the server starts as before and compiles no component
 
 #### Scenario: Valid package
@@ -41,6 +41,10 @@ The server SHALL load components only from the folder that its configuration nam
 #### Scenario: Removed package
 - **WHEN** the operator removes a package and restarts
 - **THEN** its routes and tools are gone and its records remain, and they are available again when the package returns
+
+#### Scenario: Same ID in both places
+- **WHEN** the folder holds a package with the ID of an approved version
+- **THEN** the one in the folder runs, and the page says why the approved version does not
 
 ### Requirement: Act as the calling member
 
@@ -126,3 +130,15 @@ A failing component SHALL end only its own call.
 #### Scenario: Too many calls
 - **WHEN** more calls arrive than the module may run at once
 - **THEN** the extra calls wait within the same time limit and other modules are not delayed
+
+### Requirement: Deletions always ask
+
+An assistant SHALL ask the member before every call of an action that a component declares as destructive. No standing approval SHALL replace that question.
+
+#### Scenario: Member allowed unasked changes
+- **WHEN** a member allowed an assistant to make changes in a module from outside without asking, and the assistant calls a destructive action
+- **THEN** the assistant asks first, and a decline changes nothing
+
+#### Scenario: Other changes
+- **WHEN** the same assistant calls an action that changes but does not delete
+- **THEN** it runs without a question, as before

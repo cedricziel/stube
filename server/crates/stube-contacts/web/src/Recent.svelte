@@ -1,16 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { RestoreDialog } from "@stube/ui";
+  import { type ModuleContext } from "@stube/sdk";
+  import { RecentlyDeleted } from "@stube/ui";
   import {
     clientOf,
     local,
     nameOf,
-    newKey,
-    signedOut,
     within,
     type Book,
-    type Key,
     type RecentOutcome,
     type Schemas,
   } from "./api.ts";
@@ -44,14 +40,6 @@
   const clock = $derived(
     new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: zone }),
   );
-  let rows = $state.raw<Deletion[]>();
-  let next = $state.raw<string | null>(null);
-  let loadingMore = $state(false);
-  let moreFailed = $state(false);
-  let restoring = $state<string>();
-  let failed = $state<string>();
-  /** One key for every try to restore a row, so that a lost answer does no harm. */
-  const keys: Record<string, Key> = {};
 
   function about(row: Deletion) {
     const on = day.format(new Date(row.kept_at));
@@ -61,7 +49,7 @@
       : t.deleted(on, until);
   }
 
-  async function read(cursor?: string) {
+  async function load(cursor?: string) {
     const { data } = await client.GET("/api/contacts/v1/books/{id}/deletions", {
       params: {
         path: { id: local(book.id) },
@@ -72,125 +60,40 @@
     return data;
   }
 
-  async function load() {
-    failed = undefined;
-    moreFailed = false;
-    try {
-      const data = await read();
-      rows = data.items;
-      next = data.next_cursor;
-    } catch (error) {
-      if (ctx.signal.aborted) return;
-      if (signedOut(error)) {
-        failed = t.signedOut;
-        return;
-      }
-      if (error instanceof ProblemError && error.status === 403) {
-        done({ result: "denied", problem: error });
-        return;
-      }
-      if (error instanceof ProblemError && error.status === 404) {
-        done({ result: "gone" });
-        return;
-      }
-      failed = t.loadFailed;
-    }
-  }
-
-  async function more() {
-    if (!next || loadingMore) return;
-    loadingMore = true;
-    moreFailed = false;
-    try {
-      const data = await read(next);
-      rows = [...(rows ?? []), ...data.items];
-      next = data.next_cursor;
-    } catch (error) {
-      if (ctx.signal.aborted) return;
-      if (signedOut(error)) {
-        failed = t.signedOut;
-        return;
-      }
-      if (error instanceof ProblemError && error.status === 403) {
-        done({ result: "denied", problem: error });
-        return;
-      }
-      if (error instanceof ProblemError && error.status === 404) {
-        done({ result: "gone" });
-        return;
-      }
-      moreFailed = true;
-    } finally {
-      loadingMore = false;
-    }
-  }
-
-  async function restore({ id, name }: Deletion) {
-    restoring = id;
-    failed = undefined;
-    const header = (keys[id] ??= newKey());
-    try {
-      await client.POST(
-        "/api/contacts/v1/books/{id}/deletions/{deletion}/restore",
-        {
-          params: { path: { id: local(book.id), deletion: id }, header },
-          signal: within(ctx),
+  async function restore(row: Deletion, key: string) {
+    await client.POST(
+      "/api/contacts/v1/books/{id}/deletions/{deletion}/restore",
+      {
+        params: {
+          path: { id: local(book.id), deletion: row.id },
+          header: { "Idempotency-Key": key },
         },
-      );
-      done({ result: "restored" });
-    } catch (error) {
-      if (ctx.signal.aborted) return;
-      if (error instanceof ProblemError) {
-        if (error.status === 404) {
-          rows = rows?.filter((row) => row.id !== id);
-          failed = t.tooLate(name);
-          return;
-        }
-        if (error.status === 403) {
-          done({ result: "denied", problem: error });
-          return;
-        }
-        if (error.status === 507) {
-          failed = t.full(nameOf(book));
-          return;
-        }
-        if (error.type === "urn:stube:problem:contacts:unreadable") {
-          failed = t.unreadable(name);
-          return;
-        }
-      }
-      failed = signedOut(error) ? t.signedOut : t.unknown;
-    } finally {
-      restoring = undefined;
-    }
+        signal: within(ctx),
+      },
+    );
   }
-
-  onMount(() => void load());
 </script>
 
-<RestoreDialog
-  title={t.title}
-  description={t.description(nameOf(book))}
-  items={rows}
+<RecentlyDeleted
+  {load}
+  {restore}
   {about}
-  none={t.none}
-  {failed}
-  {restoring}
-  more={next !== null}
-  {loadingMore}
-  {moreFailed}
-  confirm={(row: Deletion) =>
-    row.reason === "replaced"
-      ? {
-          title: t.question(row.name),
-          description: t.replaces,
-          action: t.confirm,
-        }
-      : undefined}
-  onrestore={(row: Deletion) => void restore(row)}
-  onmore={() => void more()}
-  onretry={() => void load()}
-  onclose={() => {
-    done({ result: "closed" });
+  asks={(row: Deletion) => row.reason === "replaced"}
+  texts={{
+    title: t.title,
+    description: t.description(nameOf(book)),
+    none: t.none,
+    loadFailed: t.loadFailed,
+    tooLate: t.tooLate,
+    full: t.full(nameOf(book)),
+    unreadable: t.unreadable,
+    signedOut: t.signedOut,
+    unknown: t.unknown,
+    question: t.question,
+    replaces: t.replaces,
+    confirm: t.confirm,
   }}
+  unreadableType="urn:stube:problem:contacts:unreadable"
+  signal={ctx.signal}
+  {done}
 />

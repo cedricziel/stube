@@ -5,7 +5,7 @@ slug: hub
 
 # Your apps in Hub
 
-Stube Hub shows the apps your household has turned on. **Files**, [Notes](notes.md), **Photos**, **Calendar**, **Music**, [Contacts](household-contacts.md#find-a-contact) and [Tasks](household-tasks.md#use-tasks-in-stube-hub) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
+Stube Hub shows the apps your household has turned on. **Files**, [Notes](notes.md), **Photos**, **Calendar**, **Music**, [Contacts](household-contacts.md#find-a-contact), [Tasks](household-tasks.md#use-tasks-in-stube-hub) and [Workflows](workflows.md) open inside Hub. Other apps may open in your browser. To change households, go to **Settings → Household** and choose one. If you belong to three or more households, type part of a name in **Filter households** to narrow the list. Tap a name to switch. Clearing the field or pressing Escape shows the full list again. If you belong to one household, Settings shows its name without a chooser.
 
 To check who belongs to the selected household, open **Settings → Household members**. You can see names, usernames and household roles. Household owners and admins manage that household. Server administration is a separate permission. Choose **Reload** to check for changes. On the web, open **Settings → Households** and choose **Members of** followed by the current household name.
 
