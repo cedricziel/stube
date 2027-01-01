@@ -961,9 +961,11 @@
     justify-content: space-between;
     gap: var(--space-4);
   }
-  /* Tabs and actions share one line at 390 px. */
+  /* Tabs and actions share one line on a phone. They reach into the margin, so that the tabs are
+     where the other screens have them. */
   .head.tabbed {
     gap: var(--space-2);
+    margin-inline: calc(-1 * var(--space-3));
   }
   .actions {
     display: flex;
@@ -976,7 +978,7 @@
     display: none;
   }
   /* The title line of a phone: the icon stands for the words, which stay the name. */
-  @container head (max-width: 400px) {
+  @container head (max-width: 424px) {
     .tabbed .plus {
       display: grid;
     }
@@ -990,7 +992,7 @@
     }
   }
   /* The tabs move closer together, so that the actions stay beside them. */
-  @container head (max-width: 342px) {
+  @container head (max-width: 366px) {
     .tabbed > :global([data-photos-sections] button) {
       padding-inline: var(--space-1);
     }

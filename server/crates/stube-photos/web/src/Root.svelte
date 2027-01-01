@@ -2281,7 +2281,8 @@
             narrow: compact,
             slim,
             tight: pageWidth > 0 && pageWidth < 340,
-            crowded: pageWidth > 0 && pageWidth < (faces ? 420 : 370),
+            close: pageWidth > 0 && pageWidth < 420,
+            crowded: pageWidth > 0 && pageWidth < 370,
           },
         ]}
       >
@@ -2828,7 +2829,8 @@
   .crowded .filters :global(label) {
     padding-inline: var(--space-1);
   }
-  .crowded > .normal > :global([data-photos-sections] button) {
+  /* The tabs move closer together, so that the buttons stay beside them. */
+  .close > .normal > :global([data-photos-sections] button) {
     padding-inline: var(--space-1);
   }
   .crowded .filters :global(.group) {
