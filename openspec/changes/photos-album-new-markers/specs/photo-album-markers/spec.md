@@ -113,6 +113,15 @@ The Photos web app SHALL read what it shows again when the page comes to the fro
 - **WHEN** the page is hidden
 - **THEN** no check is sent until it is visible again
 
+### Requirement: A failed check on the web keeps the photos on screen
+
+When a check of the timeline fails in a way that may pass, the Photos web app SHALL keep the photos of a month on screen, unless the month list names a newer version of that month. When the first check on coming back fails, it SHALL try once more after about 5 s, and it SHALL check at once when the browser is online again.
+
+#### Scenario: Coming back before the connection does
+
+- **WHEN** the member comes back to the timeline or a person's photos and the server cannot be reached yet
+- **THEN** the photos stay on screen without an error, and the page reads them again by itself
+
 ### Requirement: The web says what is new wherever albums are reached
 
 On the web an album's tile and its sidebar row, for the member's own albums as for shared ones, SHALL say "New" or how many photos are new. The "My albums" and "Shared with me" switches SHALL say how many of their albums have something new, and the "Albums" entry of a narrow window's section bar how many albums have. Each mark SHALL be part of the control's accessible name. A mark SHALL NOT reorder the member's own albums.

@@ -53,10 +53,10 @@ describe("Photos timeline with a failed month in a real browser", () => {
               buckets: Object.entries(library).map(([key, items]) => ({
                 key,
                 count: items.length,
-                etag: `"${key}"`,
+                etag: `"${key}${down ? "-newer" : ""}"`,
               })),
             },
-            '"list"',
+            down ? '"list-newer"' : '"list"',
           ),
         );
       const key = /\/buckets\/(\d{4}-\d{2})$/.exec(pathname)?.[1] ?? "";
@@ -95,7 +95,7 @@ describe("Photos timeline with a failed month in a real browser", () => {
             ?.getAttribute("data-loaded"),
         ).toBe("true");
     });
-    // June's read fails when the window comes back into focus, and it keeps its two assets.
+    // June has a newer version whose read fails when the window comes back into focus; it keeps its two assets.
     down = true;
     window.dispatchEvent(new Event("focus"));
     await waitFor(() => {

@@ -112,6 +112,8 @@
     readonly problem?: ProblemError;
     /** A read over a month that was ready, with the items it had; the tiles stay while it runs. */
     readonly refreshing?: boolean;
+    /** The last read failed, but the month list names no newer version: the tiles stay and it is read again. */
+    readonly unconfirmed?: boolean;
   }
   /**
    * Whether the grid shows a month's tiles: a ready month, or one read again over what it had. A
@@ -1225,6 +1227,17 @@
           if (ctx.signal.aborted || job.generation !== generation) return;
           const failure = readProblem(error, texts.timeline.monthFailed);
           const keep = keepsItems(error);
+          if (
+            keep &&
+            job.previous?.status === "ready" &&
+            job.previous.sourceEtag === job.bucket.etag
+          ) {
+            contents = {
+              ...contents,
+              [job.bucket.key]: { ...job.previous, unconfirmed: true },
+            };
+            return;
+          }
           contents = {
             ...contents,
             [job.bucket.key]: {
@@ -1256,6 +1269,7 @@
     if (
       !force &&
       current?.status === "ready" &&
+      !current.unconfirmed &&
       current.sourceEtag === bucket.etag
     )
       return Promise.resolve();
@@ -1326,10 +1340,10 @@
     [
       ...around(activeIndex),
       activeEntry ? buckets[activeEntry.monthIndex] : undefined,
-    ].some(
-      (bucket) =>
-        bucket !== undefined && contents[bucket.key]?.status === "error",
-    );
+    ].some((bucket) => {
+      const month = bucket && contents[bucket.key];
+      return month?.status === "error" || month?.unconfirmed === true;
+    });
 
   /** Reads the month list; false when the view changed meanwhile, so the answer was dropped. */
   async function refreshList(): Promise<boolean> {
