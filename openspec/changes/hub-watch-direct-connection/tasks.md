@@ -33,7 +33,7 @@ A member sees current shared lists with the iPhone switched off.
 
 Requires group 3.
 
-- [ ] 4.1 Store the list opened last for four hours. Prove with failing Swift tests: `reopensOffline`, `offersNoChangesOffline`, `deletesAfterFourHours`, `deletesWhenAccessEnds` and `storesNoChores`.
+- [x] 4.1 Store the list opened last for four hours. Prove with failing Swift tests: `reopensOffline`, `offersNoChangesOffline`, `deletesAfterFourHours`, `deletesWhenAccessEnds` and `storesNoChores`.
 - [ ] 4.2 Check on a real Watch in flight mode after closing the app, and explain the four hours in the guide. Count ended sign-ins over a week of normal use and record the result in #2618.
 
 A member reads the shopping list in a shop without reception.

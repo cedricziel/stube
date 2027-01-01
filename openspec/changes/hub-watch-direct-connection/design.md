@@ -61,7 +61,8 @@ The Swift generator learns `POST` and `PUT` with a JSON body and `Idempotency-Ke
 
 - Keychain: server address, household with its name, account ID, refresh token and when it was first sent without an answer, readable only while the Watch is unlocked. Hub passes the name and the account ID with the code, because the Watch's scopes do not open them. The account ID tells which weekly tasks the member can complete.
 - The Watch reports the household and account of its sign-in to Hub over WatchConnectivity. Hub shows that as the state, and ends a sign-in of another account or household.
-- One file: the list opened last and its refresh time, with complete file protection and excluded from backups. Deleted after four hours, when access ends, and when Hub signs out or switches households.
+- One file: the list opened last and its refresh time, with complete file protection and excluded from backups. Deleted after four hours, when access ends, and when Hub signs out or switches households. A closed app cannot delete it, so that happens when the app next runs. Replies through the iPhone name their account and household, so that a list of another one is never stored.
+- While it shows that list, the Watch asks every 30 seconds without a token whether the server is back. Renewing the sign-in just to find out could lose a reply and end it.
 - The shared group for the watch face keeps only the count and its expiry.
 
 Four hours cover a shopping trip including the way there. Someone holding the unlocked Watch can read one shopping list for that long.
