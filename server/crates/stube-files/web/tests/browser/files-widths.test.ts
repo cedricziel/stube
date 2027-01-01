@@ -33,6 +33,7 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
+  document.documentElement.removeAttribute("style");
 });
 
 /** A folder two levels down with a Markdown file selected, the most the toolbar ever holds. */
@@ -191,6 +192,52 @@ describe("The toolbar between a phone and a desktop", () => {
         expect(
           el.querySelector('[role=menu][aria-label="More"]')?.textContent,
         ).toContain("Trash");
+    },
+  );
+});
+
+// A browser set to a larger font widens every `rem`; the texts follow where `--text-scale` is set.
+describe("A larger font in the browser", () => {
+  /** The name of a file has room for twelve letters, and nothing lies over the list. */
+  function namesShow(el: HTMLElement): void {
+    const name = el.querySelector<HTMLElement>("[data-node] .name");
+    const details = el.querySelector("aside[aria-label=Details]");
+    if (!name) throw new Error("no name");
+    const probe = document.createElement("span");
+    probe.textContent = "Invoice 2026";
+    probe.style.whiteSpace = "nowrap";
+    name.append(probe);
+    const wanted = probe.getBoundingClientRect().width;
+    probe.remove();
+    const right = name.closest(".title")?.getBoundingClientRect().right ?? 0;
+    expect(
+      right - name.getBoundingClientRect().left,
+      "the name",
+    ).toBeGreaterThanOrEqual(wanted);
+    expect(right).toBeLessThanOrEqual(
+      details?.getBoundingClientRect().left ?? window.innerWidth,
+    );
+  }
+
+  const sizes = [320, 768, 1056, 1280].flatMap((width) =>
+    [16, 24, 32].flatMap((font) =>
+      [1, font / 16].map((scale) => [width, font, scale] as const),
+    ),
+  );
+  it.each([...new Map(sizes.map((size) => [size.join(), size])).values()])(
+    "names_and_path_show_at_%i_px_with_a_font_of_%i_px_and_text_%f",
+    async (width, font, scale) => {
+      const root = document.documentElement.style;
+      root.fontSize = `${String(font)}px`;
+      root.setProperty("--text-scale", String(scale));
+      const el = await open(width);
+      await fits(el);
+      namesShow(el);
+      await openDetails(el);
+      // One pane: the details are a page of their own.
+      if (!el.querySelector(".main")?.checkVisibility()) return;
+      await fits(el);
+      namesShow(el);
     },
   );
 });

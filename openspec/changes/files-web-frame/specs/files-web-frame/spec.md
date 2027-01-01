@@ -65,6 +65,20 @@ The toolbar SHALL be laid out by the room its own pane has, not the window's. Ev
 - **WHEN** a person opens Details in a 600 px window
 - **THEN** the sidebar gives way, its places are in "More" and the folder's name can be read
 
+### Requirement: A larger font in the browser
+
+Every width in this specification SHALL be read for a browser font of 16 px. With a larger font the window SHALL change its layout at widths larger by the same factor, so that a file's name keeps room for about twelve letters: the date and size move under the name and the sidebar gives way first. Details SHALL NOT cover the list; where both do not fit, Details SHALL be a page of their own. With a font of 16 px or less nothing SHALL change.
+
+#### Scenario: Twice the font size
+
+- **WHEN** a person with a browser font of 32 px opens Files in a 768 px window
+- **THEN** the date and size are under the names, the folder's name can be read and nothing scrolls sideways
+
+#### Scenario: Details with a larger font
+
+- **WHEN** a person with a browser font of 24 px opens Details in a 768 px window
+- **THEN** Details fill the window instead of covering the names
+
 ### Requirement: The phone layout
 
 A list narrower than 560 px, and so every list in a window below that width, SHALL show the date and size under the name; its header SHALL name the active sort alone. Below 560 px the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.

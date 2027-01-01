@@ -230,3 +230,10 @@ export function holds(
   if (count === 0) return t.holdsNothing;
   return t.holds(String(count), count === 1);
 }
+
+/** How much larger than usual the browser's font is. The columns are in `rem` and widen with it. */
+export const fontGrowth = (): number =>
+  Math.max(
+    1,
+    parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1,
+  );

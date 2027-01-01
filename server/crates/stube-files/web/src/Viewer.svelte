@@ -779,7 +779,7 @@
   .size {
     color: var(--ink-muted);
   }
-  @container viewer (inline-size < 560px) {
+  @container viewer (inline-size < 560px) or (inline-size < 35rem) {
     /* The name needs the room, and Details has the size. What a save says stays. */
     .size:not([role]) {
       display: none;

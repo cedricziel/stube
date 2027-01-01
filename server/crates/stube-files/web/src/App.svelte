@@ -50,6 +50,7 @@
   import Details from "./Details.svelte";
   import SyncReport from "./SyncReport.svelte";
   import {
+    fontGrowth,
     Formats,
     type SortKey,
     crumbsOf,
@@ -1086,6 +1087,7 @@
     view.kind === "folder" && uploadTarget.refusal === null,
   );
 
+  /** Both widths are as they would be with a font of 16 px: with a larger one less fits. */
   let filesWidth = $state(0);
   /** The pane the toolbar gets: the window less the sidebar and the details. */
   let paneWidth = $state(0);
@@ -1116,8 +1118,9 @@
     const pane = paneEl;
     if (!files || !pane) return;
     const measure = () => {
-      filesWidth = files.clientWidth;
-      paneWidth = pane.clientWidth;
+      const grown = fontGrowth();
+      filesWidth = files.clientWidth / grown;
+      paneWidth = pane.clientWidth / grown;
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -2826,7 +2829,7 @@
   }
 
   /* A narrow window or a phone shows one pane: the folder, or its details. */
-  @container files (inline-size < 560px) {
+  @container files (inline-size < 560px) or (inline-size < 35rem) {
     .layout,
     .layout.details {
       grid-template-columns: minmax(0, 1fr);

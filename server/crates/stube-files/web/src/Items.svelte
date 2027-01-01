@@ -14,6 +14,7 @@
   import SharedCell from "./SharedCell.svelte";
   import type { RowSharing } from "./shared-column.ts";
   import {
+    fontGrowth,
     type SortKey,
     type Formats,
     holds,
@@ -153,7 +154,7 @@
     if (!onvisible) return;
     const order = items.map((item) => item.id);
     // Where no Shared column shows, no row is asked about.
-    if (view !== "list" || width < NARROW) {
+    if (view !== "list" || width / fontGrowth() < NARROW) {
       onvisible([], order);
       return;
     }
@@ -621,7 +622,7 @@
   }
 
   /* A narrow list is one column, the date and size under the name. */
-  @container items (inline-size < 560px) {
+  @container items (inline-size < 560px) or (inline-size < 35rem) {
     .header {
       display: flex;
     }
