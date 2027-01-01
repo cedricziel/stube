@@ -6710,6 +6710,10 @@
             "description": "`fetching`, `checking`, `failed`, `ready`, `approved` or `retired`.",
             "type": "string"
           },
+          "used_before": {
+            "description": "Whether a household chose to use a module with this ID or not, before any version of it\nwas approved here. The first approval turns the module off there, and the module can\nthen use the records that are kept under its ID.",
+            "type": "boolean"
+          },
           "version": {
             "description": "The version.",
             "type": "string"
@@ -6721,6 +6725,7 @@
           "version",
           "state",
           "actions",
+          "used_before",
           "running",
           "requested_at"
         ],

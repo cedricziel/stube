@@ -6828,6 +6828,7 @@ class ModulePackage {
     required this.running,
     this.sha256,
     required this.state,
+    required this.usedBefore,
     required this.version,
   });
 
@@ -6854,6 +6855,7 @@ class ModulePackage {
     running: json['running'] as bool,
     sha256: json['sha256'] == null ? null : json['sha256'] as String,
     state: json['state'] as String,
+    usedBefore: json['used_before'] as bool,
     version: json['version'] as String,
   );
 
@@ -6869,6 +6871,7 @@ class ModulePackage {
   final bool running;
   final String? sha256;
   final String state;
+  final bool usedBefore;
   final String version;
   Map<String, dynamic> toJson() => {
     'actions': actions.map((item) => item.toJson()).toList(),
@@ -6883,6 +6886,7 @@ class ModulePackage {
     'running': running,
     if (sha256 != null) 'sha256': sha256!,
     'state': state,
+    'used_before': usedBefore,
     'version': version,
   };
 }

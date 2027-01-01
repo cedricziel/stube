@@ -90,6 +90,10 @@ pub(super) struct ModulePackage {
     sha256: Option<String>,
     /// What the module can do; empty until it was checked.
     actions: Vec<ModulePackageAction>,
+    /// Whether a household chose to use a module with this ID or not, before any version of it
+    /// was approved here. The first approval turns the module off there, and the module can
+    /// then use the records that are kept under its ID.
+    used_before: bool,
     /// Whether the server runs it now.
     running: bool,
     /// Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,
@@ -142,6 +146,7 @@ impl ModulePackage {
             module_name: entry.module_name,
             sha256: entry.sha256,
             actions: actions.map_err(internal)?,
+            used_before: entry.used_before,
             running,
             not_running,
             requested_at: entry.requested_at,

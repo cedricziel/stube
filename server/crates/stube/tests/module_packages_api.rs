@@ -411,6 +411,44 @@ async fn repeated_approval_is_recorded_once() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn id_that_a_household_used_before_is_said_until_the_first_approval() {
+    let f = started(&silent()).await;
+    let used_before = || {
+        let items = items(&f);
+        let named = |item: &Value| (item["module_id"].clone(), item["used_before"].clone());
+        items.iter().map(named).collect::<Vec<_>>()
+    };
+    let (shelf, attic) = (json!("shelf"), json!("attic"));
+    ready(&f, "attic", 2).await;
+    let (id, sha256) = ready(&f, "shelf", 1).await;
+    assert_eq!(
+        used_before(),
+        [(shelf.clone(), json!(false)), (attic.clone(), json!(false))]
+    );
+    // A module from the folder was off in one household.
+    f.admin_sql(&[
+        "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+                   SELECT id, 'shelf', false FROM core.households LIMIT 1",
+    ])
+    .await;
+    assert_eq!(
+        used_before(),
+        [(shelf.clone(), json!(true)), (attic.clone(), json!(false))]
+    );
+    assert_eq!(approve(&f, &admin(&f), &id, &sha256).status, 200);
+    ready(&f, "shelf", 3).await;
+    assert_eq!(
+        used_before(),
+        [
+            (shelf.clone(), json!(false)),
+            (shelf, json!(false)),
+            (attic, json!(false))
+        ]
+    );
+    f.stop().await;
+}
+
 #[test]
 fn no_tool_manages_packages() {
     let contributions = server::contributions_for(built_in()).unwrap();

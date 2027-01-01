@@ -100,6 +100,9 @@ pub struct Entry {
     pub requested_at: OffsetDateTime,
     /// Its job ended although it is still fetching or checking.
     pub abandoned: bool,
+    /// A household chose whether it uses a module with this ID, and no version of it was ever
+    /// approved: its records can be from a module of somebody else.
+    pub used_before: bool,
 }
 
 /// The versions, newest first; only `id` if it is given. Needs the tables of the jobs.
@@ -114,7 +117,11 @@ pub async fn list(tx: &mut InstanceTx, id: Option<Uuid>) -> Result<Vec<Entry>, s
                 p.requested_at, \
                 p.state IN ('fetching', 'checking') \
                   AND coalesce(j.state::text NOT IN ('scheduled', 'pending', 'running'), true) \
-                  AS abandoned \
+                  AS abandoned, \
+                EXISTS (SELECT 1 FROM core.household_modules h WHERE h.module_id = p.module_id) \
+                  AND NOT EXISTS (SELECT 1 FROM core.module_packages a \
+                    WHERE a.module_id = p.module_id AND a.approved_at IS NOT NULL) \
+                  AS used_before \
          FROM core.module_packages p LEFT JOIN core.jobs j ON j.id = p.job_id \
          WHERE $1::uuid IS NULL OR p.id = $1 ORDER BY p.id DESC",
     )
