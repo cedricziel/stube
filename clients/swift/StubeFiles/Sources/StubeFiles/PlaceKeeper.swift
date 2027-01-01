@@ -45,7 +45,7 @@ public enum PlaceState: Sendable, Equatable {
 
 /// What became of a place that should go without losing a draft.
 public enum Removal: Sendable, Equatable {
-    /// It is gone. `drafts` is the folder with what the server does not have, if anything.
+    /// It is gone. `drafts` is the folder with what the server may not have, if the system kept any.
     case removed(drafts: URL?)
     /// This system deletes the drafts with the place, so it is still there.
     case impossible
@@ -159,22 +159,16 @@ public actor PlaceKeeper {
 
     private func end(_ identifier: String, movingDrafts: Bool = true) async throws {
         try await signIn(identifier).end()
-        if movingDrafts {
-            do {
-                if case .removed(let drafts) = try await places.removeKeepingDrafts(identifier) {
-                    if let drafts { kept(drafts) }
-                    return
-                }
-            } catch {
-                if try await places.identifiers().contains(identifier) { throw error }
-                return
-            }
-        }
-        guard try await !findsDrafts(identifier) else { return }
+        // Also where drafts can be moved: the system may keep only the edits it has noticed.
+        let holdsDrafts = try await findsDrafts(identifier)
+        if holdsDrafts && !movingDrafts { return }
         // Hub may have signed in again while the system looked for drafts.
         guard try await !signIn(identifier).isSignedIn() else { return }
         do {
-            try await places.remove(identifier)
+            switch try await places.removeKeepingDrafts(identifier) {
+            case .removed(let drafts): if let drafts { kept(drafts) }
+            case .impossible: if !holdsDrafts { try await places.remove(identifier) }
+            }
         } catch {
             // Hub and the extension may both take it out.
             if try await places.identifiers().contains(identifier) { throw error }

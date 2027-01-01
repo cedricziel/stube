@@ -488,9 +488,9 @@ class EnglishDevicesTexts extends DevicesTexts {
   };
   @override
   String filesPlaceKept(List<String> folders) =>
-      'Some changes had not reached your server. They are on this Mac in ${folders.map((f) => '“$f”').join(', ')}. Copy what you need back into Stube.';
+      'Some changes may not have reached your server. Your Mac kept them in ${folders.map((f) => '“$f”').join(', ')}. Copy what you need back into Stube.';
   @override
-  String get filesPlaceKeptState => 'Changes kept';
+  String get filesPlaceKeptState => 'Check your changes';
   @override
   String get showFolder => 'Show folder';
   static String _place(bool finder) => finder ? 'Finder' : 'the Files app';

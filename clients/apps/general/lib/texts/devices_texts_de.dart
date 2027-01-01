@@ -288,9 +288,9 @@ class GermanDevicesTexts extends DevicesTexts {
   };
   @override
   String filesPlaceKept(List<String> folders) =>
-      'Einige Änderungen waren noch nicht auf ${_say('deinem', 'Ihrem')} Server. Sie liegen auf diesem Mac in ${folders.map((f) => '„$f“').join(', ')}. ${_say('Kopiere', 'Kopieren Sie')} zurück nach Stube, was ${_say('du brauchst', 'Sie brauchen')}.';
+      'Einige Änderungen sind vielleicht nicht auf ${_say('deinem', 'Ihrem')} Server angekommen. ${_say('Dein', 'Ihr')} Mac hat sie in ${folders.map((f) => '„$f“').join(', ')} aufbewahrt. ${_say('Kopiere', 'Kopieren Sie')} zurück nach Stube, was ${_say('du brauchst', 'Sie brauchen')}.';
   @override
-  String get filesPlaceKeptState => 'Änderungen aufbewahrt';
+  String get filesPlaceKeptState => 'Änderungen prüfen';
   @override
   String get showFolder => 'Ordner zeigen';
   static String _in(bool finder) =>

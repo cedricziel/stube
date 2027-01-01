@@ -469,7 +469,7 @@ void main() {
     native.kept = ['Stube Hub (kept)'];
     server.modules[homeId] = [navModule('music', 'Music', icon: 'music')];
     await openSettings(tester);
-    expect(find.text('Changes kept'), findsOneWidget);
+    expect(find.text('Check your changes'), findsOneWidget);
     await tap(tester, 'Show in Finder');
     expect(find.textContaining('“Stube Hub (kept)”'), findsOneWidget);
   }, variant: _mac);

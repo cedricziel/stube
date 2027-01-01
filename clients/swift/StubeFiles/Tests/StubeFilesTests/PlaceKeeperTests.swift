@@ -30,13 +30,14 @@ private actor System: SystemPlaces {
     func removeKeepingDrafts(_ identifier: String) throws -> Removal {
         guard rescues else { return .impossible }
         try remove(identifier)
-        return .removed(drafts: drafts ? URL(filePath: "/Users/anna/Stube Hub (kept)") : nil)
+        return .removed(drafts: holds ? URL(filePath: "/Users/anna/Stube Hub (kept)") : nil)
     }
     func hasDrafts(_ identifier: String) async throws -> Bool {
         try await whileAsked?()
         if let notices { self.notices = notices - 1 }
-        return drafts || notices.map { $0 <= 0 } ?? false
+        return holds
     }
+    private var holds: Bool { drafts || notices.map { $0 <= 0 } ?? false }
     /// The other process took the place out a moment earlier.
     func overtake() { overtaken = true }
     func jam() { stuck = true }
@@ -300,4 +301,25 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     try await rig.keeper.tidy()
     #expect(try await rig.keeper.state() == .off)
     #expect(rig.kept.folders.count == 1)
+}
+
+@Test func anEditThatShowsUpLateIsKeptToo() async throws {
+    var rig = Rig()
+    rig.watch = .milliseconds(400)
+    await rig.system.rescueDrafts()
+    try await turnOn(rig)
+    await rig.system.noticeDraft(after: 2)
+    try await rig.keeper.turnOff()
+    #expect(try await rig.keeper.state() == .off)
+    #expect(rig.kept.folders.count == 1)
+}
+
+@Test func aNewSignInKeepsThePlaceOnTheMac() async throws {
+    let rig = Rig()
+    await rig.system.rescueDrafts()
+    try await turnOn(rig)
+    try rig.lose(flat)
+    await rig.system.whileAskedForDrafts { try rig.signIn(flat) }
+    try await rig.keeper.tidy()
+    #expect(try await rig.keeper.state() == .on(flat))
 }

@@ -94,7 +94,7 @@ The system needs about three seconds to notice an edit, so a place goes only aft
 After `invalid_grant` or a 401 that a renewal does not fix, the extension reports that it is not signed in and stops asking. What follows depends on unsent drafts:
 
 - **Nothing waits to be sent:** the place and its downloaded copies are removed.
-- **Mac, with drafts:** the place is removed with the option that keeps unsent drafts in a folder outside it, and Hub names that folder. Hub does this, also for a sign-in that ended while it was closed: the extension could tell nobody where the drafts went. Hub points to the folder until the member has seen it.
+- **Mac, with drafts:** the place is removed with the option that keeps unsent drafts in a folder outside it, and Hub names that folder. Hub does this, also for a sign-in that ended while it was closed: the extension could tell nobody where the drafts went. Hub points to the folder until the member has seen it. The place waits for late edits here too, because Apple does not say whether an edit it has not noticed is kept. Nor does Apple say where the folder is or that it holds only unsent changes; the first signed build checks both.
 - **iPhone and iPad, with drafts:** the system would delete them with the place. So the downloaded copies without changes are removed, the place stays signed out with the drafts in it, and Hub asks whether to sign in again or to discard them.
 
 Hub does this, and the extension does it when Hub is closed and the system allows it. The extension cannot tell a lost reply from an ended sign-in, so it never reconnects by itself.
