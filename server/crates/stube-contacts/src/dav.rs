@@ -352,9 +352,15 @@ async fn put_without_condition(
         .lock_card(place, href)
         .await
         .map_err(|p| p.status().into_response())?;
-    if let Some(current) = &current
-        && needs_backslash_repair(&current.payload)
-    {
+    let known = match &current {
+        Some(current) => Some(Cow::Borrowed(current.payload.as_str())),
+        None => books
+            .last_deleted(place, &card_source)
+            .await
+            .map_err(|p| p.status().into_response())?
+            .map(Cow::Owned),
+    };
+    if known.is_some_and(|known| needs_backslash_repair(&known)) {
         card_source = Cow::Owned(repair_backslash_escapes(&card_source));
     }
     let card = Card::parse(&card_source).ok_or_else(|| unreadable(source))?;
@@ -406,8 +412,9 @@ async fn finish_put(
 }
 
 /// Stube writes a semicolon in text as `\;`, and Thunderbird sends that as `\\;` on every
-/// edit. Only a stored card that has `\;` and no `\\;` is repaired, so a real backslash before
-/// a semicolon is left alone. The separators of structured values have no backslash.
+/// edit. Only a card that has `\;` and no `\\;` where it is stored, or was when it was last
+/// deleted, is repaired, so a real backslash before a semicolon is left alone. The separators
+/// of structured values have no backslash.
 fn needs_backslash_repair(stored: &str) -> bool {
     stored
         .match_indices('\\')
