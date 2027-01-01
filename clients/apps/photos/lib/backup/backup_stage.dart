@@ -531,6 +531,16 @@ Future<StagePassOutcome> stageBackup({
                   alreadyBackedUp: counts.alreadyBackedUp + 1,
                 );
               case UploadAs(:final name):
+                if (asset.shared &&
+                    await ledger.adoptSharedSentBefore(
+                      key,
+                      ifGeneration: fresh.generation!,
+                      name: name,
+                    )) {
+                  await staged.discard();
+                  counts = counts.copy(adopted: counts.adopted + 1);
+                  break;
+                }
                 if (continued != null && fresh.fileId == null) {
                   final known = await _askFolder(
                     ledger,
