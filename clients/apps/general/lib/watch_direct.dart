@@ -10,7 +10,7 @@ import 'watch_shopping.dart' show watchChannel;
 Future<String?> _ask(String method, [Map<String, Object?>? arguments]) =>
     watchChannel
         .invokeMethod<String>(method, arguments)
-        .timeout(const Duration(seconds: 45), onTimeout: () => 'unreachable');
+        .timeout(const Duration(seconds: 45), onTimeout: () => 'unanswered');
 
 /// Ends the Watch's own sign-in because nobody is signed in to Hub. A Watch out of reach learns it
 /// later; the server ended the sign-in with Hub's.
@@ -171,6 +171,13 @@ final class WatchDirect extends ChangeNotifier {
           failed(WatchDirectFailure.address);
         case 'unreachable':
           failed(WatchDirectFailure.watch);
+        case 'unanswered':
+          // The Watch may have signed in, so this is off only once the Watch says so.
+          if (await _ask('directOff') == 'off') {
+            failed(WatchDirectFailure.watch);
+          } else {
+            _show(WatchDirectStatus.on, WatchDirectFailure.later);
+          }
         default:
           failed(WatchDirectFailure.refused);
       }
@@ -194,7 +201,7 @@ final class WatchDirect extends ChangeNotifier {
       switch (await _ask('directOff')) {
         case 'off':
           _show(WatchDirectStatus.off);
-        case 'unreachable':
+        case 'unreachable' || 'unanswered':
           _show(WatchDirectStatus.on, WatchDirectFailure.later);
         default:
           _show(WatchDirectStatus.on, WatchDirectFailure.refused);

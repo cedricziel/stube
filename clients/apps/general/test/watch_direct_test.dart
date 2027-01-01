@@ -30,6 +30,9 @@ class _Watch {
 
   /// What the Watch says about a code.
   String says = 'on';
+
+  /// Whether it goes out of reach once it has the code.
+  bool leaves = false;
   final calls = <MethodCall>[];
 
   Future<Object?> answer(MethodCall call) async {
@@ -47,10 +50,12 @@ class _Watch {
           'account': signIn?['account'],
         };
       case 'directOn':
-        if (says == 'on') {
-          signIn = (call.arguments as Map).cast<String, Object?>();
+        if (says != 'on' && says != 'silent' && says != 'unanswered') {
+          return says;
         }
-        return says;
+        signIn = (call.arguments as Map).cast<String, Object?>();
+        if (leaves) reachable = false;
+        return says == 'silent' ? Completer<Object?>().future : says;
       case 'directOff':
         if (!reachable) return 'unreachable';
         signIn = null;
@@ -211,6 +216,33 @@ void main() {
     expect(find.textContaining('To end its access now'), findsOneWidget);
     expect(find.text('Turn off'), findsOneWidget);
   }, variant: _iphone);
+
+  for (final silence in ['silent', 'unanswered']) {
+    testWidgets('not_called_off_when_$silence', (tester) async {
+      await openSettings(tester);
+      await tap(tester, setting);
+      watch
+        ..says = silence
+        ..leaves = true;
+      await tester.tap(find.text('Turn on'));
+      await tester.pump(const Duration(seconds: 46));
+      await tester.pumpAndSettle();
+      expect(watch.signIn, isNotNull);
+      expect(watch.changes, ['directOn', 'directOff']);
+      expect(find.textContaining('To end its access now'), findsOneWidget);
+      expect(find.text('Turn off'), findsOneWidget);
+
+      watch.reachable = true;
+      await tap(tester, 'Turn off');
+      watch.leaves = false;
+      await tester.tap(find.text('Turn on'));
+      await tester.pump(const Duration(seconds: 46));
+      await tester.pumpAndSettle();
+      expect(watch.signIn, isNull);
+      expect(find.textContaining('cannot reach the Watch'), findsOneWidget);
+      expect(find.text('Turn on'), findsOneWidget);
+    }, variant: _iphone);
+  }
 
   testWidgets('another_account_or_household_ends_it', (tester) async {
     watch.signIn = signInOf(cabinId);

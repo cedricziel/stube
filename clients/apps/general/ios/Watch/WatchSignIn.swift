@@ -94,6 +94,8 @@ actor WatchSignIn {
   private var renewal: Task<Access, any Error>?
   /// A new refresh token that could not be stored yet.
   private var unsaved: StoredWatchSignIn?
+  /// How often Hub turned it off, so that a code still on its way does not turn it on again.
+  private var endings = 0
 
   init(store: any WatchSignInStore, session: URLSession) {
     self.init(store: store, session: session, now: { Date() }) { try await Self.post($0, session) }
@@ -136,10 +138,15 @@ actor WatchSignIn {
 
   private func redeem(_ code: String, for member: StoredWatchSignIn) async throws {
     var signIn = member
+    let before = endings
     let (token, access) = try await ask(
       member.server, grant: "urn:ietf:params:oauth:grant-type:device_code",
       field: "device_code", code)
     signIn.refreshToken = token
+    guard endings == before else {
+      await revoke(signIn)
+      throw Failure.ended
+    }
     let old = try? store.read()
     try store.save(signIn)
     unsaved = nil
@@ -149,6 +156,7 @@ actor WatchSignIn {
 
   /// Forgets the sign-in, then asks the server to end it.
   private func end() async throws {
+    endings += 1
     let stored = try store.read()
     try forget()
     if let stored { await revoke(stored) }

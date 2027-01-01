@@ -21,6 +21,12 @@ Give a member's Apple Watch its own limited sign-in from Hub on the iPhone, with
 - **WHEN** the iPhone cannot reach the Watch, or the Watch cannot reach the server's public address
 - **THEN** Hub says which of the two it is, and the Watch keeps using the iPhone.
 
+#### Scenario: The Watch does not answer
+
+- **WHEN** Hub gave the Watch the code and gets no answer
+- **THEN** Hub ends a sign-in that the Watch may have made. It shows the setting as off only after the Watch confirms that, and otherwise says that the Watch may still have access and where to end it at once.
+- **AND** a Watch that is still redeeming the code when Hub turns it off ends the new sign-in and keeps nothing.
+
 #### Scenario: Turn it off while the Watch is out of reach
 
 - **WHEN** a member turns it off and the iPhone cannot reach the Watch

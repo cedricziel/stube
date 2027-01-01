@@ -8,7 +8,7 @@ Let a household member shop, finish a chore and check today's plans on a Watch p
 
 ### Requirement: Paired access
 
-The companion SHALL use the current Hub session and show the selected household. It SHALL accept only results matching the current server, account, household, session generation and request. The phone SHALL retain all its server credentials. Only after a member turns on **Use the Watch without iPhone** SHALL the Watch hold a limited sign-in of its own and read shared lists from the server first, as `hub-watch-direct-connection` specifies. The scenarios below about an unreachable phone describe a Watch without one, unless they say otherwise.
+The companion SHALL use the current Hub session and show the selected household. It SHALL accept only results matching the current server, account, household, session generation and request. The phone SHALL retain all its server credentials.
 
 #### Scenario: Open with and without a session
 
@@ -27,6 +27,10 @@ The companion SHALL use the current Hub session and show the selected household.
 - **WHEN** the server becomes unreachable, or the phone stays unreachable for a second while the Watch app is active
 - **THEN** disable edits and show only the already open shared shopping list with its last refresh time until the view closes or five minutes from that refresh, whichever comes first.
 - **AND** hide chores and events, discard expired data and refresh before enabling actions on reconnect.
+
+### Requirement: A sign-in of its own
+
+Only after a member turns on **Use the Watch without iPhone** SHALL the Watch hold a limited sign-in of its own and read shared lists from the server first, as `hub-watch-direct-connection` specifies. The scenarios of other requirements about an unreachable phone describe a Watch without one.
 
 #### Scenario: Only the phone is out of reach
 

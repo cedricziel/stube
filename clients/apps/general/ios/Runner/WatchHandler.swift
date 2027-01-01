@@ -80,8 +80,10 @@ final class WatchHandler: NSObject, WCSessionDelegate {
   private func ask(_ message: [String: Any], _ result: @escaping FlutterResult) {
     session.sendMessage(message) { reply in
       DispatchQueue.main.async { result(reply["status"] as? String) }
-    } errorHandler: { _ in
-      DispatchQueue.main.async { result("unreachable") }
+    } errorHandler: { error in
+      // Any other error can mean that only the answer got lost.
+      let unsent = (error as? WCError)?.code == .notReachable
+      DispatchQueue.main.async { result(unsent ? "unreachable" : "unanswered") }
     }
   }
 
