@@ -31,8 +31,7 @@
 
 <div class="over">
   <div
-    class="area"
-    class:shown
+    class={["area", { shown }]}
     style:--shape={width / height}
     style:aspect-ratio={width / height}
   >
@@ -41,8 +40,7 @@
       {const middle = $derived(x + wide / 2)}
       <button
         type="button"
-        class="face"
-        class:marked={marked === face.id}
+        class={["face", { marked: marked === face.id }]}
         data-face={face.id}
         tabindex={shown ? 0 : -1}
         aria-label={face.person?.name ?? texts.faces.place(at + 1)}
@@ -58,10 +56,14 @@
         }}
       >
         <span
-          class="name"
-          class:above={y + high > 0.85}
-          class:start={middle < 0.15}
-          class:end={middle > 0.85}
+          class={[
+            "name",
+            {
+              above: y + high > 0.85,
+              start: middle < 0.15,
+              end: middle > 0.85,
+            },
+          ]}
         >
           {face.person?.name ?? (shown ? "?" : texts.unnamed)}
         </span>
