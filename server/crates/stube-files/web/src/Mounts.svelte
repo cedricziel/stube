@@ -267,10 +267,12 @@
         {#each mounts as mount (mount.id)}
           {const name = $derived(nameFor(mount))}
           {const place = $derived(found[mount.folder])}
-          {const advice = $derived(isWaiting(mount)
-            ? null
-            : adviceOf(mount, locale, t.advice))}
-          {const skipped = $derived(leftOut(mount.last_scan, formats, locale, t))}
+          {const advice = $derived(
+            isWaiting(mount) ? null : adviceOf(mount, locale, t.advice),
+          )}
+          {const skipped = $derived(
+            leftOut(mount.last_scan, formats, locale, t),
+          )}
           <li data-mount={mount.id}>
             <div class="head">
               <Icon name={advice ? "warning" : "folder"} />

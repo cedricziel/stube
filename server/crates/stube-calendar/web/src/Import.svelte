@@ -183,7 +183,9 @@
     <div class="group">
       <h3>{w.leftOut}</h3>
       {#each groups as group (group.reason)}
-        {const { what, why } = $derived(leftOut(group, numbers.format(group.count)))}
+        {const { what, why } = $derived(
+          leftOut(group, numbers.format(group.count)),
+        )}
         {const more = $derived(group.count - group.parts.length)}
         <details>
           <summary>{what}</summary>
