@@ -656,9 +656,33 @@ Photos SHALL offer members, never guests or link visitors, a People screen at `/
 - **WHEN** a guest opens `/photos/people` or `/photos/person/{id}`
 - **THEN** the timeline is shown and no person is requested
 
+### Requirement: Correcting people on the web
+
+On a person's page a member SHALL take chosen photos off it with "Not this person", and make one person of this and another one with "Same person as…". Both SHALL ask first and say that the change is for everyone in the household; the second SHALL say that it cannot be undone and which name goes away. A request without an answer SHALL be sent again as the same one, a merge also after going back. The actions SHALL NOT be offered outside a person's page.
+
+#### Scenario: Somebody else in a photo
+
+- **WHEN** a member chooses a photo on Anna's page, "Not this person" and confirms
+- **THEN** Anna's face in it is taken away from her, other faces in it stay as they are, and the photo leaves her page
+
+#### Scenario: A photo with copies
+
+- **WHEN** the page shows one photo for two identical copies and a member takes it off
+- **THEN** both copies leave the person in one request, and the photo leaves the page
+
+#### Scenario: The answer is lost
+
+- **WHEN** no answer comes
+- **THEN** the question stays and says so, nothing says that the photos are gone, and trying again sends the same request
+
+#### Scenario: Two entries of one person
+
+- **WHEN** a member opens "Who is this?", chooses "Same person as…", then Anna, and confirms
+- **THEN** the page shows the photos of both as Anna, and People shows her once
+
 ### Requirement: Albums, map, people and search views
 
-The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` or `files/file` objects), a map, people on photo-intelligence's `/api/photos/v1/persons` API (rename, hide, merge with confirmation, "Not this person"; hidden for guests and without photo-intelligence) and search views. With face recognition off the people view SHALL explain that an admin can turn it on.
+The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` or `files/file` objects), a map, people on photo-intelligence's `/api/photos/v1/persons` API (rename, hide, and the corrections of "Correcting people on the web"; hidden for guests and without photo-intelligence) and search views. With face recognition off the people view SHALL explain that an admin can turn it on.
 
 #### Scenario: Drag photos into an album window
 
@@ -684,11 +708,6 @@ The module SHALL provide albums (create, rename, delete, share dialog over the c
 
 - **WHEN** a guest opens Photos
 - **THEN** the People tab and person chips are not shown
-
-#### Scenario: Merge by drag
-
-- **WHEN** a member drops person P2 onto "Grandma" and confirms
-- **THEN** the merge runs and P2 disappears from the people grid
 
 #### Scenario: Faces off
 

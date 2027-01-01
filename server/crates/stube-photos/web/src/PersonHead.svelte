@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, focusedElement, IconButton } from "@stube/ui";
+  import { Button, focusedElement, IconButton, MenuButton } from "@stube/ui";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import NamePerson from "./NamePerson.svelte";
+  import SamePerson from "./SamePerson.svelte";
   import { isProblem, readPerson, type Person, type Reread } from "./people.ts";
   import { peopleTexts } from "./texts/people-en.ts";
 
@@ -15,6 +16,7 @@
     gone,
     compact,
     onback,
+    onmerged,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -25,11 +27,14 @@
     /** On a phone the buttons move to a further line, and the name stays whole. */
     compact: boolean;
     onback: () => void;
+    /** The person got the photos of another one. */
+    onmerged: () => void;
   } = $props();
 
   const texts = peopleTexts();
   let person: Person | null = $state.raw(null);
   let naming = $state(false);
+  let merging = $state(false);
   let heading: HTMLElement | undefined = $state();
 
   /** Counts reads and saves, so that an answer from before the last one changes nothing. */
@@ -52,7 +57,7 @@
   onMount(() => {
     void read();
     // Not under the form: a save is held against the person as they were when it was opened.
-    const stop = keepFresh(async () => naming || (await read()) !== "failed", LIST_MS);
+    const stop = keepFresh(async () => naming || merging || (await read()) !== "failed", LIST_MS);
     void tick().then(() => {
       const at = focusedElement();
       if (!at || at === document.body) heading?.focus();
@@ -73,6 +78,20 @@
       naming = true;
     }}>{known.name ? texts.rename : texts.addName}</Button
   >
+  <MenuButton
+    label={texts.more}
+    icon="menu"
+    items={[
+      {
+        id: "same",
+        label: texts.same.action,
+        onselect: () => {
+          reads += 1;
+          merging = true;
+        },
+      },
+    ]}
+  />
 {/if}
 </div>
 {#if person}
@@ -86,6 +105,17 @@
       person = saved;
     }}
     onrefresh={read}
+  />
+  <SamePerson
+    bind:open={merging}
+    {api}
+    {signal}
+    {person}
+    onmerged={(merged: Person) => {
+      reads += 1;
+      person = merged;
+      onmerged();
+    }}
   />
 {/if}
 
