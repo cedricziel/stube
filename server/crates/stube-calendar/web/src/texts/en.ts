@@ -314,7 +314,7 @@ export const en = {
     titleFrom: (name: string, day: string) =>
       `Delete “${name}” from ${day} on?`,
     all: (repeats: boolean, from: SeenBy) =>
-      `This deletes the event${repeats ? " with all its days," : ""} ${where[from]}.`,
+      `This deletes the event${repeats ? " with all its days," : ""} ${where[from]}. It can be brought back for 30 days.`,
     one: (from: SeenBy) =>
       `The other days stay. This deletes the day ${where[from]}.`,
     following: (from: SeenBy) =>

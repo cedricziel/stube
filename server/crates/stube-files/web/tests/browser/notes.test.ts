@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
@@ -35,6 +35,7 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
+  document.documentElement.style.removeProperty("--text-scale");
 });
 
 /** Synthetic notes in a window of this size. */
@@ -336,4 +337,49 @@ describe("Notes in a browser", () => {
     fits(el);
     await shot("rename-only");
   });
+});
+
+describe("Notes with large text", () => {
+  it.each([
+    [1, 32],
+    [1.5, 43],
+    [2, 54],
+  ])("the_rows_of_the_list_grow_with_text_%f", async (scale, height) => {
+    document.documentElement.style.setProperty("--text-scale", String(scale));
+    const { el } = await open(320, 640);
+    await vi.waitFor(() => {
+      const rows = [...el.querySelectorAll<HTMLElement>("[role=treeitem]")];
+      expect(rows.length).toBeGreaterThan(2);
+      const tops = rows.map((row) => row.getBoundingClientRect().top);
+      for (const [at, row] of rows.entries()) {
+        expect(row.offsetHeight).toBe(height);
+        if (at) expect(tops[at]).toBe((tops[at - 1] ?? 0) + height);
+      }
+    });
+  });
+
+  it.each([
+    ["Packing list", PACKING],
+    ["Lake house", fileId(11)],
+  ])(
+    "a_long_word_in_the_title_of_%s_breaks_with_a_hyphen",
+    async (name, note) => {
+      const { el } = await open(320, 640, notePath(note));
+      // The editor loads after the list.
+      await vi.waitFor(
+        () => {
+          expect(el.querySelector(".cm-line")).not.toBeNull();
+        },
+        { timeout: 10_000 },
+      );
+      const title = [
+        ...el.querySelectorAll<HTMLElement>("h1, [role=heading]"),
+      ].find((each) => each.textContent.includes(name));
+      if (!title) throw new Error("no title");
+      expect(getComputedStyle(title).hyphens).toBe("auto");
+      const text = [...el.querySelectorAll(".cm-line")].at(-1);
+      if (!text) throw new Error("no text");
+      expect(getComputedStyle(text).hyphens).toBe("manual");
+    },
+  );
 });

@@ -73,6 +73,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calendar/v1/calendars/{id}/deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listEventDeletions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/v1/calendars/{id}/deletions/{deletion}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Bring back an event or an earlier version deleted from this calendar in the last 30 days. When an event with the same UID is there, its current version is kept as a replaced version first */
+        post: operations["restoreCalendarEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calendar/v1/calendars/{id}/display": {
         parameters: {
             query?: never;
@@ -202,7 +235,7 @@ export interface paths {
         get: operations["getCalendarEvent"];
         put: operations["putCalendarEvent"];
         post?: never;
-        /** @description Deletes the event with all its days, one of them, or one and all following ones */
+        /** @description Deletes the event with all its days, one of them, or one and all following ones. A whole event stays for 30 days and can be restored; deleting one day or this and all following days is an edit and keeps nothing */
         delete: operations["deleteCalendarEvent"];
         options?: never;
         head?: never;
@@ -4987,6 +5020,20 @@ export interface components {
              */
             weekdays?: components["schemas"]["CalendarWeekday"][];
         };
+        /** @description An event after it was restored. */
+        CalendarRestoredEvent: {
+            /** @description The global ID of the calendar that it is in. */
+            calendar: string;
+            /** @description The new revision, to send in `If-Match`. */
+            etag: string;
+            event: components["schemas"]["CalendarEventFields"] | null;
+            /** @description Whether a calendar app rings for it, as `reminders` of the event says in full. */
+            has_reminder: boolean;
+            /** @description The whole event as iCalendar text. */
+            ical: string;
+            /** @description The event's global ID. */
+            id: string;
+        };
         CalendarRevision: {
             etag: string;
         };
@@ -5601,6 +5648,30 @@ export interface components {
             revision: number;
             /** @description 1 to 200 characters after trimming whitespace. */
             title: string;
+        };
+        /** @description An event that can come back from one calendar. */
+        EventDeletion: {
+            /**
+             * Format: uuid
+             * @description The deletion ID that brings it back.
+             */
+            id: string;
+            kept_at: string;
+            /** @description The name that the list shows. */
+            name: string;
+            /** @description `deleted` when the event was removed, `replaced` for an earlier version. */
+            reason: string;
+            restorable_until: string;
+            /**
+             * @description The day of the event: a date for a whole day, else a UTC time as RFC 3339. Null when
+             *     it cannot be read.
+             */
+            starts_at: string | null;
+        };
+        /** @description One page of deleted events. */
+        EventDeletionPage: {
+            items: components["schemas"]["EventDeletion"][];
+            next_cursor: string | null;
         };
         /**
          * @description What an export covers.
@@ -9007,6 +9078,150 @@ export interface operations {
             };
         };
     };
+    listEventDeletions: {
+        parameters: {
+            query?: {
+                /** @description The next_cursor of the page before */
+                cursor?: string;
+                /** @description Rows for each page, 50 by default, at most 200 */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was deleted or replaced in the calendar in the last 30 days, the newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventDeletionPage"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller cannot change what is in the calendar */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, deleted or hidden calendar */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreCalendarEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The deletion's UUID from the list of deletions */
+                deletion: string;
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restored event. The quoted ETag identifies this revision */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarRestoredEvent"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller cannot change what is in the calendar */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown or hidden calendar or deletion, or the 30 days are over */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The kept event cannot be read (urn:stube:problem:calendar:unreadable), or a request with the same Idempotency-Key is still running (urn:stube:problem:conflict) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The calendar is full */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     setCalendarDisplay: {
         parameters: {
             query?: never;
@@ -9635,7 +9850,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Deleted. An ETag identifies the revision when other days are left */
+            /** @description Deleted. A whole event stays for 30 days and can be restored. An ETag identifies the revision when other days are left */
             204: {
                 headers: {
                     [name: string]: unknown;

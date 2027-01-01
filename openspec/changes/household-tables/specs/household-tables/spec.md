@@ -61,3 +61,46 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 #### Scenario: Retry each mutation
 - **WHEN** an authorized caller repeats any successful mutation with the same inputs and Idempotency-Key
 - **THEN** the original result is returned without duplicate objects, revision increments or grant changes
+
+### Requirement: Keep an open row across signing in again
+Hub SHALL keep an open row form and its typed values, in memory only, while the same account signs in again, and SHALL show it when its table next opens. Hub SHALL send nothing by itself, SHALL NOT read over typed values and SHALL keep a retried add from adding twice.
+
+#### Scenario: The sign-in ends while a row is open
+- **WHEN** saving a row is refused and the person signs in again and opens Tables
+- **THEN** that table is open with the form and the typed values, and nothing was written
+
+#### Scenario: Something else opens first
+- **WHEN** another table opens first, or the table's load fails and the person goes back to it
+- **THEN** the form appears when its own table opens
+- **AND** a form that is open when the sign-in ends again replaces the waiting one
+
+#### Scenario: A row is deleted while its form is open
+- **WHEN** saving, reloading or deleting the row answers that it is not found and the table can still be read
+- **THEN** the form says so, keeps the typed values and offers no save
+- **WHEN** the table is gone or no longer shared
+- **THEN** Tables says it is not found and shows nothing of the table or the typed values
+- **WHEN** the table cannot be read to tell
+- **THEN** the form keeps the typed values and says what failed
+
+#### Scenario: The row or table is gone after signing in
+- **WHEN** the row was deleted while the person was signing in
+- **THEN** Tables says it is not found, keeps the typed values on screen and offers no save
+- **WHEN** the table cannot be opened because it is gone or no longer shared
+- **THEN** Tables says it is not found and shows nothing of the table
+
+#### Scenario: Another account signs in
+- **WHEN** another account, household or server signs in on the same device
+- **THEN** it sees none of the typed values
+
+### Requirement: Drop a held row that is no longer allowed
+Hub SHALL drop a held row when its table, the app link it was opened by or the list of tables is refused, when the list no longer has the table, and when the sign-in ends or is signed out. Only a row that is gone from a table still shared SHALL keep its typed values on screen.
+
+#### Scenario: The held form is no longer allowed
+- **WHEN** the app link the form was opened by, or the list of tables, is refused, or the list no longer has its table
+- **THEN** the form is gone, also after the table opens again
+- **WHEN** the table answers before the list that no longer has it
+- **THEN** the restored form closes
+- **WHEN** the row of a restored form is gone, and the person signs in again
+- **THEN** the form still offers no save or delete, whatever is answered later
+- **WHEN** the sign-in ends or is signed out before the form was shown again
+- **THEN** no later sign-in brings it back

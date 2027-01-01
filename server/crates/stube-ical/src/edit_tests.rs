@@ -545,6 +545,27 @@ fn first_day_names_what_the_fields_cannot() {
 }
 
 #[test]
+fn first_day_of_a_series_without_an_end() {
+    for (lines, wanted) in [
+        (
+            "DTSTART:20270313T200000Z\nRRULE:FREQ=WEEKLY",
+            "2027-03-13T20:00:00",
+        ),
+        (
+            "DTSTART;VALUE=DATE:20270313\nRRULE:FREQ=YEARLY",
+            "2027-03-13",
+        ),
+        (
+            "DTSTART:20270313T200000Z\nRRULE:FREQ=DAILY\nEXDATE:20270313T200000Z",
+            "2027-03-14T20:00:00",
+        ),
+    ] {
+        let (_, start) = first_day(&event(lines)).unwrap();
+        assert_eq!(start.text(), wanted, "{lines}");
+    }
+}
+
+#[test]
 fn a_point_in_words_names_only_real_zones() {
     let clock = "2027-03-02T09:05:00";
     for (point, words) in [

@@ -18,6 +18,7 @@
     toProblem,
   } from "./api.ts";
   import {
+    fontGrowth,
     Formats,
     type SortKey,
     crumbsOf,
@@ -299,7 +300,7 @@
           mode = mode === "list" ? "grid" : "list";
         }}
       />
-      {#if width > 0 && width < NARROW}
+      {#if width > 0 && width / fontGrowth() < NARROW}
         <MenuButton
           label={w.tools.more}
           icon="more"
@@ -369,7 +370,7 @@
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
-  @container link (inline-size < 560px) {
+  @container link (inline-size < 560px) or (inline-size < 35rem) {
     /* The path needs the whole line; the buttons get one of their own. */
     .bar {
       flex-wrap: wrap;

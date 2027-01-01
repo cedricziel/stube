@@ -53,6 +53,7 @@ export const frame = {
     preview: "The folder preview",
     bills: "Private bills",
     requests: "File requests",
+    export: "The folder export",
     unopened: (page: string) =>
       `${page} could not be opened. Check the connection and try again.`,
   },

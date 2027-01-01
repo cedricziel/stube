@@ -50,6 +50,7 @@
   import Details from "./Details.svelte";
   import SyncReport from "./SyncReport.svelte";
   import {
+    fontGrowth,
     Formats,
     type SortKey,
     crumbsOf,
@@ -110,7 +111,6 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
-  import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
@@ -1086,6 +1086,7 @@
     view.kind === "folder" && uploadTarget.refusal === null,
   );
 
+  /** Both widths are as they would be with a font of 16 px: with a larger one less fits. */
   let filesWidth = $state(0);
   /** The pane the toolbar gets: the window less the sidebar and the details. */
   let paneWidth = $state(0);
@@ -1116,8 +1117,9 @@
     const pane = paneEl;
     if (!files || !pane) return;
     const measure = () => {
-      filesWidth = files.clientWidth;
-      paneWidth = pane.clientWidth;
+      const grown = fontGrowth();
+      filesWidth = files.clientWidth / grown;
+      paneWidth = pane.clientWidth / grown;
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -1609,6 +1611,26 @@
     regions[next]?.entry.focus();
   }
 
+  /** What had focus in the folder last; a menu there hands it back to its button. */
+  let leftAt: HTMLElement | undefined;
+  const covered = $derived(compact && details && focus !== null);
+  // Details that fill the window take focus, and closing them gives it back.
+  $effect(() => {
+    if (!covered) return;
+    untrack(() => {
+      const el = filesEl?.querySelector("aside.details");
+      if (el) entryOf(el)?.focus();
+    });
+    return () => {
+      // Once the folder shows again. A wider window keeps the details, and their focus.
+      void tick().then(() => {
+        if (details || focusInside()) return;
+        leftAt?.focus({ preventScroll: true });
+        movedFocus();
+      });
+    };
+  });
+
   /**
    * The file whose preview covers the window. The folder stays mounted beneath it, so closing
    * returns to the same selection, scroll position and focused row.
@@ -1743,6 +1765,8 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  let FolderExport =
+    $state.raw<(typeof import("./FolderExport.svelte"))["default"]>();
   // A live refresh can change the selection while the copy is running.
   let exporting = $state<{
     folder: string;
@@ -2059,7 +2083,14 @@
         ctx.navigate(place.path);
       }}
     />
-    <section class="main" bind:this={paneEl}>
+    <section
+      class="main"
+      bind:this={paneEl}
+      onfocusin={({ target }) => {
+        if (target instanceof HTMLElement && !target.closest("[popover]"))
+          leftAt = target;
+      }}
+    >
       <header class="bar" hidden={searching !== null}>
         <div class="location">
           {#if canGoBack}
@@ -2497,12 +2528,17 @@
                 {#if item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
                   <Button
                     variant="secondary"
-                    onclick={() => {
-                      exporting = {
+                    onclick={async () => {
+                      const chosen = {
                         folder: item.id,
                         label: labelOf(item),
                         space: currentSpace,
                       };
+                      FolderExport ??= await lazily(
+                        w.pages.export,
+                        import("./FolderExport.svelte"),
+                      );
+                      if (FolderExport) exporting = chosen;
                     }}
                   >
                     {w.tools.exportFolder}
@@ -2575,7 +2611,7 @@
       }}
     />
   {/if}
-  {#if exporting}
+  {#if FolderExport && exporting}
     <FolderExport
       {ctx}
       {...exporting}
@@ -2826,7 +2862,7 @@
   }
 
   /* A narrow window or a phone shows one pane: the folder, or its details. */
-  @container files (inline-size < 560px) {
+  @container files (inline-size < 560px) or (inline-size < 35rem) {
     .layout,
     .layout.details {
       grid-template-columns: minmax(0, 1fr);

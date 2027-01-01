@@ -1,10 +1,10 @@
-/// Carries what was typed in Tasks, and a change it still waits to send, across signing in again,
-/// which replaces the whole signed-in shell. Only the same account and household get it back, once.
-final class HeldTaskChange {
+/// Carries what a module's open form holds across signing in again, which replaces the whole
+/// signed-in shell. Kept in memory only; only the same account and household get it back, once.
+final class HeldForm {
   ({String account, String household, Object state})? _held;
   ({String account, String household, Object? Function() read})? _page;
 
-  /// [read] answers what the open Tasks page would lose, or null.
+  /// [read] answers what the open page would lose, or null.
   void watch(String account, String household, Object? Function() read) =>
       _page = (account: account, household: household, read: read);
 
@@ -13,14 +13,13 @@ final class HeldTaskChange {
     if (_page?.read == read) _page = null;
   }
 
-  /// Keeps it, as the person goes to sign in again. Without a page, what was kept stays.
+  /// Keeps it, as the person goes to sign in again. Without anything to read, what was kept
+  /// before and not yet taken stays.
   void keep() {
     final page = _page;
-    if (page == null) return;
-    final state = page.read();
-    _held = state == null
-        ? null
-        : (account: page.account, household: page.household, state: state);
+    final state = page?.read();
+    if (page == null || state == null) return;
+    _held = (account: page.account, household: page.household, state: state);
   }
 
   /// What was kept for this [account] and [household]; it is handed out once.

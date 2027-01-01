@@ -817,6 +817,8 @@ impl Fixture {
                     "calendar_delete_event".to_owned(),
                     "calendar_move_event".to_owned(),
                     "calendar_import_events".to_owned(),
+                    "calendar_list_deletions".to_owned(),
+                    "calendar_restore_event".to_owned(),
                     "files_read".to_owned(),
                     "files_read_text".to_owned(),
                     "tasks_list_shopping".to_owned(),

@@ -350,6 +350,32 @@ struct QueryContext<'a> {
     limit: usize,
 }
 
+/// A query's transaction. It is committed before anything that takes a connection of its
+/// own, a source's resolver or the module switches, and the next statement opens another
+/// for the same scope, so that a query never waits for a connection while it holds one.
+struct Reads<'a> {
+    source: &'a ModuleTxSource,
+    scope: &'a TxScope,
+    open: Option<stube_sdk::HouseholdTx>,
+}
+
+impl Reads<'_> {
+    async fn tx(&mut self) -> Result<&mut stube_sdk::HouseholdTx, Problem> {
+        let tx = match self.open.take() {
+            Some(tx) => tx,
+            None => self.source.begin(self.scope).await?,
+        };
+        Ok(self.open.insert(tx))
+    }
+
+    async fn release(&mut self) -> Result<(), Problem> {
+        match self.open.take() {
+            Some(tx) => tx.commit().await,
+            None => Ok(()),
+        }
+    }
+}
+
 /// The `Search` service of the core: it queues submissions in the caller's transaction
 /// and drains them for the household.
 pub struct SearchService {
@@ -566,7 +592,19 @@ impl SearchService {
         principal: &Principal,
         types: &[String],
     ) -> Result<Option<Vec<(String, Uuid)>>, Problem> {
-        let mut permissions = self.authorized_source_permissions(principal).await?;
+        let permissions = self.authorized_source_permissions(principal).await?;
+        self.visible_objects(tx, principal, &permissions, types)
+            .await
+    }
+
+    async fn visible_objects(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        permissions: &BTreeMap<String, String>,
+        types: &[String],
+    ) -> Result<Option<Vec<(String, Uuid)>>, Problem> {
+        let mut permissions = permissions.clone();
         permissions.retain(|kind, _| !self.audiences.contains_key(kind));
         crate::authz::visible_ids(
             tx,
@@ -591,8 +629,10 @@ impl SearchService {
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
+        let started = std::time::Instant::now();
         let floor = self.config.post_filter_floor_ms;
-        self.authorize_candidates_since(std::time::Instant::now(), floor, tx, principal, lists)
+        let permissions = self.authorized_source_permissions(principal).await?;
+        self.authorize_candidates_since(started, floor, tx, principal, &permissions, lists)
             .await
     }
 
@@ -604,15 +644,15 @@ impl SearchService {
         floor_ms: u32,
         tx: &mut stube_sdk::HouseholdTx,
         principal: &Principal,
+        permissions: &BTreeMap<String, String>,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
-        let permissions = self.authorized_source_permissions(principal).await?;
         let floor = Duration::from_millis(u64::from(floor_ms)).saturating_sub(started.elapsed());
         crate::authz::authorize_candidates(
             tx,
             self.authz.as_ref(),
             principal,
-            &permissions,
+            permissions,
             &self.audiences,
             lists,
             floor,
@@ -624,13 +664,14 @@ impl SearchService {
     /// pads the whole request once.
     async fn viewable(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         principal: &Principal,
         candidates: &[Candidate],
     ) -> Result<Vec<Candidate>, Problem> {
+        reads.release().await?;
         let permissions = self.authorized_source_permissions(principal).await?;
         crate::authz::authorize_batch(
-            tx,
+            reads.tx().await?,
             self.authz.as_ref(),
             principal,
             &permissions,
@@ -735,13 +776,18 @@ impl SearchService {
         let permissions = self.authorized_source_permissions(principal).await?;
         // Before the transaction, so that a slow worker holds no database connection.
         let (mode, meaning) = self.meaning_of(runtime, &query, &permissions).await?;
-        let mut tx = self.tx_source.begin(&scope).await?;
-        let language = crate::query::household_language(&mut tx)
+        let mut reads = Reads {
+            source: &self.tx_source,
+            scope: &scope,
+            open: None,
+        };
+        let tx = reads.tx().await?;
+        let language = crate::query::household_language(tx)
             .await
             .map_err(|error| Problem::internal(&error))?;
         let mut filters = Filters::from(&query);
         filters.audiences = Audiences::of(
-            &mut tx,
+            tx,
             self.authz.as_ref(),
             principal,
             &permissions,
@@ -750,7 +796,7 @@ impl SearchService {
         )
         .await?;
         let visible = self
-            .prefilter_visible_objects(&mut tx, principal, &filters.types)
+            .visible_objects(tx, principal, &permissions, &filters.types)
             .await?;
         let limit = usize::try_from(query.page_size()).unwrap_or(20);
         let context = QueryContext {
@@ -766,9 +812,9 @@ impl SearchService {
             cursor: cursor.as_ref(),
             limit,
         };
-        let results = self.collect_candidates(&mut tx, &context).await?;
-        let (facets, facets_exact) = self.query_facets(&mut tx, &context, &results).await?;
-        self.render_results(&mut tx, &context, results, facets, facets_exact)
+        let results = self.collect_candidates(&mut reads, &context).await?;
+        let (facets, facets_exact) = self.query_facets(&mut reads, &context, &results).await?;
+        self.render_results(&mut reads, &context, results, facets, facets_exact)
             .await
     }
 
@@ -838,7 +884,7 @@ impl SearchService {
 
     async fn collect_candidates(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
     ) -> Result<QueryCandidates, Problem> {
         let started = std::time::Instant::now();
@@ -854,10 +900,10 @@ impl SearchService {
         });
         let ranked = !query.text.trim().is_empty();
         let (lists, browse, near) = if ranked {
-            let (lists, near) = self.ranked_candidates(tx, context).await?;
+            let (lists, near) = self.ranked_candidates(reads, context).await?;
             (lists, None, near)
         } else {
-            let (lists, continuation) = self.browse_candidates(tx, context).await?;
+            let (lists, continuation) = self.browse_candidates(reads, context).await?;
             (lists, Some(continuation), false)
         };
         let already_authorized = !ranked && visible.is_none();
@@ -872,8 +918,17 @@ impl SearchService {
             } else {
                 self.config.post_filter_floor_ms
             };
+            reads.release().await?;
+            let permissions = self.authorized_source_permissions(principal).await?;
             let mut lists = self
-                .authorize_candidates_since(started, floor, tx, principal, &lists)
+                .authorize_candidates_since(
+                    started,
+                    floor,
+                    reads.tx().await?,
+                    principal,
+                    &permissions,
+                    &lists,
+                )
                 .await?;
             // A fixed number the caller may view, so that nobody can tell how far it looked.
             if let [_, semantic, _] = lists.as_mut_slice() {
@@ -938,7 +993,7 @@ impl SearchService {
     /// must not decide what they are shown.
     async fn near_titles(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         lexical: &[Candidate],
         candidate_limit: usize,
@@ -946,13 +1001,13 @@ impl SearchService {
         let post_filter = context.visible.is_none();
         let viewable;
         let hits = if post_filter {
-            viewable = self.viewable(tx, context.principal, lexical).await?;
+            viewable = self.viewable(reads, context.principal, lexical).await?;
             &viewable
         } else {
             lexical
         };
         let word_hits = self
-            .shown(context, hits, crate::query::NEAR_BELOW)
+            .shown(reads, context, hits, crate::query::NEAR_BELOW)
             .await?
             .len();
         if word_hits >= crate::query::NEAR_BELOW {
@@ -964,7 +1019,7 @@ impl SearchService {
             .collect();
         let mut titles = self
             .viewable_titles(
-                tx,
+                reads,
                 context,
                 crate::query::Near::Contained,
                 &found,
@@ -975,7 +1030,7 @@ impl SearchService {
         if word_hits == 0 && titles.is_empty() {
             titles = self
                 .viewable_titles(
-                    tx,
+                    reads,
                     context,
                     crate::query::Near::Misspelled,
                     &found,
@@ -992,10 +1047,12 @@ impl SearchService {
     /// none of the caller's photos.
     async fn shown(
         &self,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         candidates: &[Candidate],
         most: usize,
     ) -> Result<Vec<Candidate>, Problem> {
+        reads.release().await?;
         let mut shown = Vec::new();
         for batch in candidates.chunks(most) {
             let asked: Vec<_> = batch
@@ -1033,7 +1090,7 @@ impl SearchService {
     /// first `scan` of the index, so that none they may not see takes a place from one they may.
     async fn viewable_titles(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         near: crate::query::Near,
         found: &[Uuid],
@@ -1047,7 +1104,7 @@ impl SearchService {
                 .collect::<Vec<_>>()
         });
         let mut titles = crate::query::fuzzy_titles(
-            tx,
+            reads.tx().await?,
             near,
             &context.query.text,
             context.filters,
@@ -1058,14 +1115,15 @@ impl SearchService {
         .await
         .map_err(|error| Problem::internal(&error))?;
         if post_filter {
-            titles = self.viewable(tx, context.principal, &titles).await?;
+            titles = self.viewable(reads, context.principal, &titles).await?;
         }
-        self.shown(context, &titles, crate::query::NEAR_LIMIT).await
+        self.shown(reads, context, &titles, crate::query::NEAR_LIMIT)
+            .await
     }
 
     async fn ranked_candidates(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
     ) -> Result<(Vec<Vec<Candidate>>, bool), Problem> {
         let query = context.query;
@@ -1086,7 +1144,7 @@ impl SearchService {
         let mut near_titles = Vec::new();
         let lexical = if matches!(mode, SearchMode::Lexical | SearchMode::Hybrid) {
             let lexical = crate::query::lexical_candidates(
-                tx,
+                reads.tx().await?,
                 language,
                 &query.text,
                 filters,
@@ -1096,7 +1154,7 @@ impl SearchService {
             .await
             .map_err(|error| Problem::internal(&error))?;
             near_titles = self
-                .near_titles(tx, context, &lexical, candidate_limit)
+                .near_titles(reads, context, &lexical, candidate_limit)
                 .await?;
             lexical
         } else {
@@ -1109,9 +1167,16 @@ impl SearchService {
             } else {
                 usize::try_from(self.config.semantic_scan_max).unwrap_or(usize::MAX)
             };
-            self.semantic_candidates(tx, space, vector, filters, visible_ids.as_deref(), nearest)
-                .await
-                .map_err(|error| Problem::internal(&error))?
+            self.semantic_candidates(
+                reads.tx().await?,
+                space,
+                vector,
+                filters,
+                visible_ids.as_deref(),
+                nearest,
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?
         } else {
             Vec::new()
         };
@@ -1121,7 +1186,7 @@ impl SearchService {
 
     async fn browse_candidates(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
     ) -> Result<(Vec<Vec<Candidate>>, BrowseContinuation), Problem> {
         let after = browse_after(context.cursor)?;
@@ -1131,7 +1196,7 @@ impl SearchService {
         if visible_ids.is_some() {
             let window = usize::try_from(self.config.scan_window).unwrap_or(usize::MAX);
             let candidates = crate::query::browse_candidates(
-                tx,
+                reads.tx().await?,
                 context.filters,
                 visible_ids.as_deref(),
                 after,
@@ -1158,9 +1223,11 @@ impl SearchService {
         let started = std::time::Instant::now();
         let budget = usize::try_from(self.config.check_budget).unwrap_or(usize::MAX);
         let batch_size = context.limit.saturating_mul(4).max(1);
+        reads.release().await?;
         let permissions = self
             .authorized_source_permissions(context.principal)
             .await?;
+        let tx = reads.tx().await?;
         let mut scan_after = after;
         let mut checked = 0_usize;
         let mut candidates = Vec::new();
@@ -1219,7 +1286,7 @@ impl SearchService {
     /// Fetches and authorizes the next browse batch, or `None` when the scan ended.
     async fn continue_browse(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         continuation: &mut BrowseContinuation,
     ) -> Result<Option<Vec<Candidate>>, Problem> {
@@ -1241,7 +1308,7 @@ impl SearchService {
                 }
             };
             let batch = crate::query::browse_candidates(
-                tx,
+                reads.tx().await?,
                 context.filters,
                 Some(visible),
                 continuation.after,
@@ -1269,7 +1336,7 @@ impl SearchService {
         }
         let fetch_limit = context.limit.saturating_mul(4).max(1).min(remaining);
         let batch = crate::query::browse_candidates(
-            tx,
+            reads.tx().await?,
             context.filters,
             None,
             continuation.after,
@@ -1286,11 +1353,12 @@ impl SearchService {
             .last()
             .map(|candidate| (candidate.updated_at, candidate.object_id));
         continuation.checked = continuation.checked.saturating_add(batch.len());
+        reads.release().await?;
         let permissions = self
             .authorized_source_permissions(context.principal)
             .await?;
         let visible = crate::authz::authorize_batch(
-            tx,
+            reads.tx().await?,
             self.authz.as_ref(),
             context.principal,
             &permissions,
@@ -1304,12 +1372,12 @@ impl SearchService {
     /// Renders one browse batch through the source summaries or object resolvers.
     async fn render_browse_batch(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         batch: &[(Candidate, f32)],
     ) -> Result<Vec<crate::render::RenderedHit>, Problem> {
         let snippets = crate::query::snippets(
-            tx,
+            reads.tx().await?,
             context.language,
             &context.query.text,
             &context.filters.audiences,
@@ -1335,9 +1403,7 @@ impl SearchService {
             .iter()
             .filter_map(|candidate| global_id(&candidate.candidate))
             .collect();
-        let summaries = self
-            .render_search_summaries(context.runtime, context.scope, &ids)
-            .await?;
+        let summaries = self.hit_summaries(reads, context, &ids).await?;
         Ok(crate::render::render_page(
             &render_candidates,
             &summaries,
@@ -1351,7 +1417,7 @@ impl SearchService {
     /// that more follow.
     async fn ranked_page(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         ordered: Vec<(Candidate, f32)>,
         previous_shown: &[u64],
@@ -1379,7 +1445,7 @@ impl SearchService {
                 break;
             }
             let round = &unshown[examined..examined + take];
-            hits.extend(self.render_round(context, round).await?);
+            hits.extend(self.render_round(reads, context, round).await?);
             examined += take;
             size = take.saturating_mul(2);
         }
@@ -1391,7 +1457,7 @@ impl SearchService {
             .map(|(candidate, _)| candidate.clone())
             .collect();
         let snippets = crate::query::snippets(
-            tx,
+            reads.tx().await?,
             context.language,
             &context.query.text,
             &context.filters.audiences,
@@ -1409,6 +1475,7 @@ impl SearchService {
     /// keeps those the resolvers answer, in rank order.
     async fn render_round(
         &self,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         round: &[&(Candidate, f32)],
     ) -> Result<Vec<crate::render::RenderedHit>, Problem> {
@@ -1424,14 +1491,34 @@ impl SearchService {
             .iter()
             .filter_map(|candidate| global_id(&candidate.candidate))
             .collect();
-        let summaries = self
-            .render_search_summaries(context.runtime, context.scope, &ids)
-            .await?;
+        let summaries = self.hit_summaries(reads, context, &ids).await?;
         Ok(crate::render::render_page(
             &candidates,
             &summaries,
             ids.len(),
         ))
+    }
+
+    /// The summaries of `ids`, asked for with no connection held. The module switches are
+    /// read again first: a source switched off since its candidates were checked is not
+    /// asked, so nothing of it is shown.
+    async fn hit_summaries(
+        &self,
+        reads: &mut Reads<'_>,
+        context: &QueryContext<'_>,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        reads.release().await?;
+        let permissions = self
+            .authorized_source_permissions(context.principal)
+            .await?;
+        let searchable: Vec<_> = ids
+            .iter()
+            .filter(|id| permissions.contains_key(&format!("{}/{}", id.module(), id.type_name())))
+            .cloned()
+            .collect();
+        self.render_search_summaries(context.runtime, context.scope, &searchable)
+            .await
     }
 
     /// Waits until `post_filter_floor_ms` have passed since `started`, adding nothing when
@@ -1454,7 +1541,7 @@ impl SearchService {
     /// only when the scan provably ended.
     async fn browse_has_tail(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         continuation: &mut BrowseContinuation,
     ) -> Result<bool, Problem> {
@@ -1462,7 +1549,7 @@ impl SearchService {
             return Ok(false);
         }
         continuation.lookahead_rows = Some(0);
-        while let Some(batch) = self.continue_browse(tx, context, continuation).await? {
+        while let Some(batch) = self.continue_browse(reads, context, continuation).await? {
             let candidates: Vec<_> = batch
                 .into_iter()
                 .map(|candidate| crate::render::RenderCandidate {
@@ -1475,9 +1562,7 @@ impl SearchService {
                 .iter()
                 .filter_map(|candidate| global_id(&candidate.candidate))
                 .collect();
-            let summaries = self
-                .render_search_summaries(context.runtime, context.scope, &ids)
-                .await?;
+            let summaries = self.hit_summaries(reads, context, &ids).await?;
             if !crate::render::render_page(&candidates, &summaries, 1).is_empty() {
                 return Ok(true);
             }
@@ -1491,7 +1576,7 @@ impl SearchService {
     /// is padded to the response floor once, after its last batch and render.
     async fn browse_page(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         mut continuation: BrowseContinuation,
         mut batch: Vec<(Candidate, f32)>,
@@ -1499,23 +1584,29 @@ impl SearchService {
     ) -> Result<(Vec<crate::render::RenderedHit>, bool), Problem> {
         let mut page_hits = Vec::new();
         let more = loop {
-            let rendered = self.render_browse_batch(tx, context, &batch).await?;
+            let rendered = self.render_browse_batch(reads, context, &batch).await?;
             let remaining = limit.saturating_sub(page_hits.len());
             let more_in_batch = rendered.len() > remaining;
             page_hits.extend(rendered.into_iter().take(remaining));
             if page_hits.len() >= limit {
                 break more_in_batch
-                    || self.browse_has_tail(tx, context, &mut continuation).await?;
+                    || self
+                        .browse_has_tail(reads, context, &mut continuation)
+                        .await?;
             }
             if !continuation.more {
                 break false;
             }
-            let Some(next) = self.continue_browse(tx, context, &mut continuation).await? else {
+            let Some(next) = self
+                .continue_browse(reads, context, &mut continuation)
+                .await?
+            else {
                 break continuation.more;
             };
             batch = next.into_iter().map(|candidate| (candidate, 0.0)).collect();
         };
         if let Some(started) = continuation.started {
+            reads.release().await?;
             self.pad_post_filter(started).await;
         }
         Ok((page_hits, more))
@@ -1523,7 +1614,7 @@ impl SearchService {
 
     async fn query_facets(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         candidates: &QueryCandidates,
     ) -> Result<(Vec<stube_sdk::search::FacetValues>, bool), Problem> {
@@ -1543,7 +1634,7 @@ impl SearchService {
                 FacetScope::Hits(ids) => (None, Some(ids.as_slice())),
             };
             crate::facets::documents(
-                tx,
+                reads.tx().await?,
                 context.filters,
                 visible,
                 within,
@@ -1571,7 +1662,7 @@ impl SearchService {
 
     async fn render_results(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
+        reads: &mut Reads<'_>,
         context: &QueryContext<'_>,
         results: QueryCandidates,
         facets: Vec<stube_sdk::search::FacetValues>,
@@ -1606,12 +1697,12 @@ impl SearchService {
                 .collect()
         };
         let (page_hits, more) = if results.ranked {
-            self.ranked_page(tx, context, ordered, &previous_shown)
+            self.ranked_page(reads, context, ordered, &previous_shown)
                 .await?
         } else {
             match results.browse {
                 Some(continuation) => {
-                    self.browse_page(tx, context, continuation, ordered, limit)
+                    self.browse_page(reads, context, continuation, ordered, limit)
                         .await?
                 }
                 None => (Vec::new(), false),
@@ -2656,6 +2747,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::sync::{Arc, Mutex};
 
+    use stube_db::Db;
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
     use stube_db::testing::TestDb;
@@ -4655,7 +4747,17 @@ mod tests {
         omit_for: Mutex<Option<stube_sdk::AccountId>>,
         /// The account and size of each resolver call.
         callers: Mutex<Vec<(Option<stube_sdk::AccountId>, usize)>>,
+        /// The pool every call takes a connection of, as a module's resolver does.
+        takes: Mutex<Option<Db>>,
+        /// Ids the resolver no longer answers, as after it checked access again.
+        revoked: Mutex<BTreeSet<Uuid>>,
+        /// Run once, after the answer to the first call that names the id is made.
+        after: Mutex<Option<(Uuid, Hook)>>,
+        /// The switches the service reads.
+        modules: Mutex<Option<Arc<crate::testing::EnabledModules>>>,
     }
+
+    type Hook = Box<dyn FnOnce() + Send>;
 
     impl RefillLog {
         fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Vec<Uuid>>> {
@@ -4720,9 +4822,11 @@ mod tests {
                 .lock()
                 .unwrap()
                 .is_none_or(|account| Some(account) == caller);
+            let revoked = self.seen.revoked.lock().unwrap().clone();
             let summaries = ids
                 .iter()
                 .filter(|id| !(omitting && self.missing.contains(&id.uuid())))
+                .filter(|id| !revoked.contains(&id.uuid()))
                 .map(|id| {
                     ObjectSummary::new(
                         id.clone(),
@@ -4734,7 +4838,22 @@ mod tests {
                     )
                 })
                 .collect();
-            Box::pin(async move { Ok(summaries) })
+            let mut after = self.seen.after.lock().unwrap();
+            if after
+                .as_ref()
+                .is_some_and(|(named, _)| ids.iter().any(|id| id.uuid() == *named))
+            {
+                let (_, hook) = after.take().unwrap();
+                hook();
+            }
+            let takes = self.seen.takes.lock().unwrap().clone();
+            Box::pin(async move {
+                if let Some(db) = takes {
+                    let tx = db.instance_tx().await;
+                    tx.map_err(|error| Problem::internal(&error))?;
+                }
+                Ok(summaries)
+            })
         }
     }
 
@@ -4952,6 +5071,8 @@ mod tests {
             ..SearchConfig::default()
         };
         tune(&mut config);
+        let modules = Arc::new(crate::testing::EnabledModules::for_sources(&contributions));
+        *seen.modules.lock().unwrap() = Some(Arc::clone(&modules));
         let service = Arc::new(
             SearchService::new(
                 test_db.db().clone(),
@@ -4960,7 +5081,7 @@ mod tests {
                 &SharedMetrics::default(),
                 &config,
                 authz.clone(),
-                Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
+                modules,
             )
             .with_query_services(contributions, Arc::new(RefillCursors)),
         );
@@ -5071,6 +5192,183 @@ mod tests {
 
     fn refill_items(pages: &[RefillPage]) -> Vec<Uuid> {
         pages.iter().flat_map(|(ids, _)| ids.clone()).collect()
+    }
+
+    // A query holds no connection while a resolver or a module switch takes one.
+
+    /// Holds every connection of the fixture's pool but one, and makes the resolvers and
+    /// the module switches take one each, until the returned transactions are dropped.
+    async fn one_free_connection(
+        fixture: &Fixture,
+        seen: &RefillSeen,
+    ) -> Vec<stube_db::InstanceTx> {
+        let db = fixture.test_db.db();
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            held.push(db.instance_tx().await.unwrap());
+        }
+        *seen.takes.lock().unwrap() = Some(db.clone());
+        seen.modules
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .read_from(db.clone());
+        held
+    }
+
+    async fn found_items(fixture: &Fixture, query: SearchQuery) -> Vec<Uuid> {
+        fixture.authz.listing(ListedObjects::all());
+        let page = fixture.search(query).await;
+        page.items.iter().map(|hit| hit.id.uuid()).collect()
+    }
+
+    fn browse_query(limit: u32) -> SearchQuery {
+        let mut query = SearchQuery::default();
+        query.limit = Some(limit);
+        query
+    }
+
+    #[tokio::test]
+    async fn ranked_search_needs_one_connection_over_several_rounds() {
+        let missing = refill_ids(1..=30).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 60, serde_json::json!({"topic": ["a"]})).await;
+        refill_grant(&fixture, 1..=60, true);
+        let _held = one_free_connection(&fixture, &seen).await;
+
+        let mut query = refill_query(20, None);
+        query.facets = vec!["topic".to_owned()];
+
+        assert_eq!(found_items(&fixture, query).await, refill_ids(31..=50));
+    }
+
+    #[tokio::test]
+    async fn near_titles_are_read_after_the_resolvers_on_one_connection() {
+        // No word hit answers, so the titles are looked up after the resolvers were asked.
+        let missing = refill_ids(1..=10).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 10, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=10, true);
+        let _held = one_free_connection(&fixture, &seen).await;
+
+        assert_eq!(
+            found_items(&fixture, refill_query(5, None)).await,
+            Vec::<Uuid>::new()
+        );
+    }
+
+    #[tokio::test]
+    async fn browse_needs_one_connection_over_several_batches() {
+        let missing = refill_ids(1..=10).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 20, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=20, true);
+        let _held = one_free_connection(&fixture, &seen).await;
+
+        assert_eq!(
+            found_items(&fixture, browse_query(1)).await,
+            refill_ids(11..=11)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reopened_transaction_is_the_searchers_own() {
+        let missing = refill_ids(1..=4).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 12, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=12, true);
+        // The second batch holds notes only another person may view.
+        let other = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("someone-else"),
+            ["core:read", "notes:read"].into_iter().collect::<Scopes>(),
+        )
+        .with_household_id(fixture.household);
+        for id in refill_ids(5..=8) {
+            fixture.authz.grant_for(&other, id, true);
+            fixture.authz.grant_for(&fixture.principal, id, false);
+        }
+        let _held = one_free_connection(&fixture, &seen).await;
+
+        // Rows that show again after the reopen prove the household is set.
+        assert_eq!(
+            found_items(&fixture, browse_query(1)).await,
+            refill_ids(9..=9)
+        );
+        assert!(
+            refill_ids(5..=8)
+                .iter()
+                .all(|id| !seen.lock().unwrap().contains(id))
+        );
+    }
+
+    #[tokio::test]
+    async fn access_taken_away_between_batches_hides_the_note() {
+        let missing = refill_ids(1..=4).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 12, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=12, true);
+        let authz = Arc::clone(&fixture.authz);
+        *seen.after.lock().unwrap() =
+            Some((object(4), Box::new(move || authz.grant(object(5), false))));
+
+        assert_eq!(
+            found_items(&fixture, browse_query(1)).await,
+            refill_ids(6..=6)
+        );
+        assert!(!seen.lock().unwrap().contains(&object(5)));
+    }
+
+    #[tokio::test]
+    async fn a_module_switched_off_between_batches_shows_nothing_more() {
+        let missing = refill_ids(1..=4).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 12, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=12, true);
+        let modules = Arc::clone(seen.modules.lock().unwrap().as_ref().unwrap());
+        *seen.after.lock().unwrap() = Some((object(4), Box::new(move || modules.disable(MODULE))));
+
+        assert_eq!(
+            found_items(&fixture, browse_query(1)).await,
+            Vec::<Uuid>::new()
+        );
+        assert!(!seen.lock().unwrap().contains(&object(5)));
+    }
+
+    #[tokio::test]
+    async fn a_module_switched_off_between_prefiltered_batches_shows_nothing_more() {
+        let missing = refill_ids(1..=4).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |config| config.scan_window = 4).await;
+        refill_seed(&fixture, 12, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=12, true);
+        let modules = Arc::clone(seen.modules.lock().unwrap().as_ref().unwrap());
+        *seen.after.lock().unwrap() = Some((object(4), Box::new(move || modules.disable(MODULE))));
+        fixture
+            .authz
+            .listing(ListedObjects::page(refill_ids(1..=12), None));
+
+        let page = fixture.search(browse_query(1)).await;
+
+        assert_eq!(page.items.len(), 0);
+        assert!(!seen.lock().unwrap().contains(&object(5)));
+    }
+
+    #[tokio::test]
+    async fn a_module_switched_off_between_rounds_shows_nothing_more() {
+        let missing = refill_ids(1..=4).into_iter().collect();
+        let (fixture, seen) = refill_fixture(missing, false, |_| {}).await;
+        refill_seed(&fixture, 60, serde_json::json!({})).await;
+        refill_grant(&fixture, 1..=60, true);
+        let modules = Arc::clone(seen.modules.lock().unwrap().as_ref().unwrap());
+        // The first round of a page of twelve ends at the thirteenth note.
+        *seen.after.lock().unwrap() = Some((object(13), Box::new(move || modules.disable(MODULE))));
+
+        assert_eq!(
+            found_items(&fixture, refill_query(12, None)).await,
+            refill_ids(5..=13)
+        );
+        assert!(!seen.lock().unwrap().contains(&object(14)));
     }
 
     // A worker that is missing or slow (photo-intelligence D20).

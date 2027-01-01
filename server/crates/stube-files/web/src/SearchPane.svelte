@@ -264,7 +264,7 @@
   }
 
   /* A narrow window shows the date under no one's name: the place matters more. */
-  @container files (inline-size < 560px) {
+  @container files (inline-size < 560px) or (inline-size < 35rem) {
     .meta {
       display: none;
     }
