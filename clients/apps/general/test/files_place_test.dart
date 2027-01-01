@@ -406,6 +406,23 @@ void main() {
     expect(find.text('Show in Files'), findsNothing);
   }, variant: _iphone);
 
+  testWidgets('a_build_without_the_extension_hides_a_place_that_was_on', (
+    tester,
+  ) async {
+    await openSettings(tester);
+    await tap(tester, 'Show in Files');
+    await tap(tester, 'Turn on');
+    await tester.pumpWidget(const SizedBox());
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      filesPlaceChannel,
+      null,
+    );
+
+    await openSettings(tester, bridged: false);
+    expect(find.text('Show in Files'), findsNothing);
+    expect(tester.takeException(), isNull);
+  }, variant: _iphone);
+
   testWidgets('stays_hidden_in_a_household_without_files', (tester) async {
     server.modules[homeId] = [navModule('music', 'Music', icon: 'music')];
     await openSettings(tester);
