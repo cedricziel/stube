@@ -92,12 +92,15 @@ describe("runtime modes", () => {
   });
 
   it("fails_on_svelte_version_drift", async () => {
+    const { svelte } = sharedSpecifiers();
     await expect(
       buildFixture("shared-module", {
         id: "files",
         shared: { ...sharedSpecifiers(), svelte: "5.0.0" },
       }),
-    ).rejects.toThrow(/Svelte 5\.60\.\d+.*shell's Svelte 5\.0\.0/);
+    ).rejects.toThrow(
+      `builds with Svelte ${svelte}, but the shared runtime needs the shell's Svelte 5.0.0`,
+    );
   });
 });
 
