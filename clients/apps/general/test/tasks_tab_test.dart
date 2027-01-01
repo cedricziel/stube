@@ -8,9 +8,11 @@ import 'package:flutter/services.dart'
     show LogicalKeyboardKey, MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
+import 'package:general/main.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:http/http.dart' as http;
+import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -50,6 +52,9 @@ class _Server extends NativeServer {
   /// What was added at once.
   List<String> batch = [];
   int status = 200, discovery = 200;
+
+  /// The access token the requests must carry.
+  String token = accessFor(homeId);
   final queries = <String?>[];
   final writes = <(String?, String)>[];
 
@@ -60,7 +65,7 @@ class _Server extends NativeServer {
         path != '/api/v1/household/members') {
       return super.send(request);
     }
-    expectSync(request.headers['authorization'], 'Bearer ${accessFor(homeId)}');
+    expectSync(request.headers['authorization'], 'Bearer $token');
     if (request.method == 'GET') await gate?.future;
     if (offline) throw http.ClientException('offline');
     http.StreamedResponse reply(Object data) => http.StreamedResponse(
@@ -216,6 +221,51 @@ class _Server extends NativeServer {
   }
 }
 
+/// [server] behind a sign-in that it can refuse, which has not ended unless [ended].
+class _Refusing extends http.BaseClient {
+  _Refusing(this.server);
+
+  final _Server server;
+  bool refuses = false, ended = false;
+
+  /// The idempotency key and body of each change that was refused.
+  final refused = <(String?, String)>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    http.StreamedResponse reply(int status, Object body, String type) =>
+        http.StreamedResponse(
+          Stream.value(utf8.encode(jsonEncode(body))),
+          status,
+          headers: {'content-type': type},
+        );
+    if (request.url.path == '/oauth/token' &&
+        request is http.Request &&
+        request.bodyFields['grant_type'] == 'refresh_token') {
+      return ended
+          ? reply(400, {'error': 'invalid_grant'}, 'application/json')
+          : reply(200, {
+              'access_token': server.token,
+              'refresh_token': 'refresh-again',
+              'expires_in': 3600,
+            }, 'application/json');
+    }
+    // Like a real server: a restored sign-in has to renew its token first.
+    final anonymous = !request.headers.containsKey('authorization');
+    if ((refuses || anonymous) && request.url.path.startsWith('/api/')) {
+      if (request is http.Request && request.method != 'GET') {
+        refused.add((request.headers['idempotency-key'], request.body));
+      }
+      return reply(401, {
+        'type': 'urn:stube:problem:unauthenticated',
+        'title': 'Unauthenticated',
+        'status': 401,
+      }, 'application/problem+json');
+    }
+    return server.send(request);
+  }
+}
+
 const _screen = ValueKey('screen');
 const picked = 'Tuesday, December 29, 2026';
 const stale = 'Could not refresh. These tasks may be out of date.';
@@ -332,6 +382,127 @@ void main() {
     await t.tap(find.text(name).last);
     await t.pumpAndSettle();
   }
+
+  group('a refused sign-in', () {
+    late _Refusing refusing;
+    late FakeBrowser browser;
+
+    Future<void> until(WidgetTester t, Finder finder, String what) =>
+        settleOrFail(t, done: () => finder.evaluate().isNotEmpty, what: what);
+
+    /// Starts the whole app, as only it can sign in again, and opens Tasks.
+    Future<void> start(WidgetTester t) async {
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      browser = FakeBrowser();
+      server.households
+        ..key = JsonWebKey.generate('RS256', keyBitLength: 2048)
+        ..browser = browser;
+      refusing = _Refusing(server);
+      await t.pumpWidget(
+        StubeApp(
+          httpClient: refusing,
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          browser: browser,
+          webviewCookies: FakeCookieStore(),
+          debugServers: false,
+          themeMode: ThemeMode.light,
+        ),
+      );
+      await until(t, find.text('Tasks'), 'Tasks destination');
+      await t.tap(find.text('Tasks').last);
+      await until(t, find.text('Milk'), 'the list');
+    }
+
+    /// Reads again while the server refuses the sign-in.
+    Future<void> refuseAndRefresh(WidgetTester t) async {
+      refusing.refuses = true;
+      await t.tap(find.text('Refresh'));
+      await until(t, find.byType(MaterialBanner), 'the offer to sign in');
+      await until(t, find.text(stale), 'what the page says about it');
+    }
+
+    Future<void> signInAgain(WidgetTester t, {String account = subject}) async {
+      await t.tap(find.widgetWithText(TextButton, 'Sign in again'));
+      final button = find.widgetWithText(FilledButton, 'Sign in');
+      await until(t, button, 'the sign-in page');
+      refusing.refuses = false;
+      server
+        ..households.freshAccount = account
+        ..token = accessFor(homeId, account: account, fresh: true);
+      await t.tap(button);
+      await until(t, find.text('Tasks'), 'the signed-in shell');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Tasks').last);
+      await until(t, find.text('Shopping'), 'Tasks again');
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('keeps the lists, the open form and what was typed', (t) async {
+      server.due = '2026-12-29';
+      await start(t);
+      await t.enterText(find.byType(TextField).first, 'Butter');
+
+      await refuseAndRefresh(t);
+
+      expect(find.text('Shopping'), findsOneWidget);
+      expect(find.text('Milk'), findsOneWidget);
+      expect(find.text('Bins'), findsOneWidget);
+      expect(find.textContaining('Sam'), findsWidgets);
+      expect(find.text('Butter'), findsOneWidget);
+      expect(find.text('Tasks unavailable'), findsNothing);
+    });
+
+    testWidgets('takes the lists away once it has ended', (t) async {
+      await start(t);
+      refusing
+        ..refuses = true
+        ..ended = true;
+      await t.tap(find.text('Refresh'));
+      await until(
+        t,
+        find.widgetWithText(FilledButton, 'Sign in'),
+        'the sign-in page',
+      );
+      expect(find.text('Milk'), findsNothing);
+    });
+
+    testWidgets('sends a waiting change once after signing in again', (
+      t,
+    ) async {
+      server.due = '2026-12-29';
+      await start(t);
+      refusing.refuses = true;
+      await t.tap(find.text('Complete'));
+      await until(t, find.byType(MaterialBanner), 'the offer to sign in');
+      expect(find.text('Milk'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      await signInAgain(t);
+      expect(server.writes, isEmpty, reason: 'nothing is sent by itself');
+      await tap(t, 'Retry');
+
+      // The client asked twice under one key before it gave up; neither was taken.
+      expect(refusing.refused.toSet(), hasLength(1));
+      expect(server.writes, [refusing.refused.first]);
+      expect(find.text('Retry'), findsNothing);
+    });
+
+    testWidgets('sends no waiting change under another account', (t) async {
+      server.due = '2026-12-29';
+      await start(t);
+      refusing.refuses = true;
+      await t.tap(find.text('Complete'));
+      await until(t, find.byType(MaterialBanner), 'the offer to sign in');
+
+      await signInAgain(t, account: 'stube:identity:account:other');
+
+      expect(find.text('Retry'), findsNothing);
+      expect(server.writes, isEmpty);
+    });
+  });
 
   for (final theme in [StubeTheme.light(), StubeTheme.dark()]) {
     testWidgets('has the background of Hub, ${theme.brightness.name}', (

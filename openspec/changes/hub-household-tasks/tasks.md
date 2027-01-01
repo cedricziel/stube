@@ -9,3 +9,7 @@
 ## 3. Keep the list in view and pick dates
 
 - [x] 3.1 `rows and scroll stay during a change and a refresh`, `failed refresh keeps rows marked stale`, `denial removes stale rows`, `another list never shows the previous rows`, `household switch drops stale rows` and `first due date picker: locale, keyboard, large text` in `tasks_tab_test.dart`. Update guidance, run focused Flutter, visual and spec checks.
+
+## 4. Keep Tasks under a refused sign-in
+
+- [x] 4.1 A refused sign-in that has not ended keeps Tasks, and a waiting change survives signing in again. Failing tests `keeps the lists, the open form and what was typed`, `sends a waiting change once after signing in again` and `sends no waiting change under another account` in `clients/apps/general/test/tasks_tab_test.dart`.

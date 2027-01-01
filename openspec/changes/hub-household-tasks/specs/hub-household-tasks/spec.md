@@ -28,3 +28,15 @@ Hub SHALL let authorized members add and check shopping items, assign and comple
 - **THEN** Hub keeps the last confirmed rows of the selected list and the scroll position
 - **AND** after a failure it marks them as possibly out of date and offers Retry
 - **AND** a denial, another list or another household never shows those rows
+
+### Requirement: Tasks stay under a refused sign-in
+
+A 401 while the sign-in has not ended SHALL keep the lists, rows, names, shares, open form, typed input, undo and waiting change. A 403 or an ended sign-in SHALL remove them. A waiting change SHALL survive signing in again while the app runs, for the same account and household only, and is sent when the member chooses Retry.
+
+#### Scenario: Sign in again with a waiting change
+- **WHEN** a change is refused, and the same member signs in again and chooses Retry
+- **THEN** Hub sends it once, with the same body and Idempotency-Key
+
+#### Scenario: Another account signs in
+- **WHEN** a change is waiting and another account signs in
+- **THEN** it is neither shown nor sent

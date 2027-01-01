@@ -13,23 +13,33 @@ import 'chip_label.dart';
 import 'module_status_page.dart';
 import 'task_lines.dart';
 import 'task_share.dart';
+import 'tasks_hold.dart';
 
 /// Household shopping and weekly chores in one Hub destination.
 class TasksModule implements host.NativeModule {
-  /// Uses the client supplied by the active native mount.
-  const TasksModule();
+  /// Uses the client supplied by the active native mount. [held] carries an unsent change of
+  /// [account] across signing in again.
+  const TasksModule({this.held, this.account});
+
+  /// Where an unsent change waits while the person signs in again.
+  final HeldTaskChange? held;
+
+  /// The account the change belongs to, as the app stores it.
+  final String? account;
   @override
   String get id => 'tasks';
   @override
   String get contract => '^1';
   @override
   Widget build(BuildContext context, host.NativeModuleContext ctx) =>
-      _Tasks(key: ObjectKey(ctx), ctx: ctx);
+      _Tasks(key: ObjectKey(ctx), ctx: ctx, held: held, account: account);
 }
 
 class _Tasks extends StatefulWidget {
-  const _Tasks({required this.ctx, super.key});
+  const _Tasks({required this.ctx, this.held, this.account, super.key});
   final host.NativeModuleContext ctx;
+  final HeldTaskChange? held;
+  final String? account;
   host.StubeClient get api => ctx.api;
   @override
   State<_Tasks> createState() => _TasksState();
@@ -69,6 +79,45 @@ typedef _ListInfo = ({
 typedef _Undo = ({String text, String label, String deletion, String? list});
 
 enum _Edit { create, rename }
+
+/// A change to send, with the key that makes sending it again safe. It names no page, so that
+/// the page after signing in again can send it.
+typedef _Change = ({
+  String path,
+  Map<String, Object>? body,
+  String method,
+  Map<String, String>? query,
+  String key,
+  DateTime started,
+  bool add,
+  _Edit? edit,
+  ShoppingItem? item,
+  WeeklyChore? chore,
+  _ListInfo? list,
+  bool keep,
+  String? Function(_TasksState page, Object? result)? done,
+  String? gone,
+});
+
+/// What the page shows around a change that waits, as it was left to sign in again.
+typedef _Left = ({
+  _Change change,
+  String? selected,
+  _Edit? editing,
+  _ListInfo? original,
+  Object? task,
+  bool taskDone,
+  String listName,
+  String taskName,
+  DateTime? taskDue,
+  String? taskAssignee,
+  String label,
+  bool weekly,
+  bool many,
+  DateTime? due,
+  String? assignee,
+  bool onlyMe,
+});
 
 class _TasksState extends State<_Tasks> {
   /// Kept, so an answer that arrives after the page closed can still be worded.
@@ -169,7 +218,16 @@ class _TasksState extends State<_Tasks> {
   List<ShoppingItem>? shopping;
   List<WeeklyChore> chores = [];
   Map<String, String> names = {};
-  Future<void> Function()? retry;
+
+  /// A change the server did not confirm, which "Retry" sends again.
+  _Change? waiting;
+  Future<void> Function()? get retry => switch (waiting) {
+    final change? => () => send(change),
+    null => null,
+  };
+
+  /// Said with the first read of a page that took over a waiting change.
+  bool tookOverChange = false;
   bool refreshAgain = false;
   late final AppLifecycleListener lifecycle;
 
@@ -180,6 +238,7 @@ class _TasksState extends State<_Tasks> {
   @override
   void initState() {
     super.initState();
+    takeLeft();
     lifecycle = AppLifecycleListener(
       onResume: () {
         if (visible) unawaited(refresh());
@@ -201,12 +260,16 @@ class _TasksState extends State<_Tasks> {
     says = HubTexts.ofScreen(context).tasksTexts;
     share = HubTexts.ofScreen(context).listShare;
     final shown = TickerMode.valuesOf(context).enabled;
-    if (shown && !visible) unawaited(refresh());
+    if (shown && !visible) {
+      unawaited(refresh(message: tookOverChange ? says.unconfirmed : null));
+      tookOverChange = false;
+    }
     visible = shown;
   }
 
   @override
   void dispose() {
+    widget.held?.unwatch(left);
     lifecycle.dispose();
     unawaited(routes.cancel());
     listName.dispose();
@@ -214,6 +277,58 @@ class _TasksState extends State<_Tasks> {
     label.dispose();
     labelFocus.dispose();
     super.dispose();
+  }
+
+  /// What is left to the next page if the person signs in again now.
+  Object? left() {
+    final change = waiting;
+    if (change == null) return null;
+    return (
+      change: change,
+      selected: selected,
+      editing: editing,
+      original: original,
+      task: task,
+      taskDone: taskDone,
+      listName: listName.text,
+      taskName: taskName.text,
+      taskDue: taskDue,
+      taskAssignee: taskAssignee,
+      label: label.text,
+      weekly: weekly,
+      many: many,
+      due: due,
+      assignee: assignee,
+      onlyMe: onlyMe,
+    );
+  }
+
+  /// Takes over what this account and household left to sign in again.
+  void takeLeft() {
+    final held = widget.held;
+    final account = widget.account;
+    final household = widget.ctx.session.householdId;
+    if (held == null || account == null) return;
+    held.watch(account, household, left);
+    final was = held.take(account, household);
+    if (was is! _Left) return;
+    waiting = was.change;
+    tookOverChange = true;
+    selected = was.selected;
+    editing = was.editing;
+    original = was.original;
+    task = was.task;
+    taskDone = was.taskDone;
+    listName.text = was.listName;
+    taskName.text = was.taskName;
+    taskDue = was.taskDue;
+    taskAssignee = was.taskAssignee;
+    label.text = was.label;
+    weekly = was.weekly;
+    many = was.many;
+    due = was.due;
+    assignee = was.assignee;
+    onlyMe = was.onlyMe;
   }
 
   void clearDraft() {
@@ -283,7 +398,7 @@ class _TasksState extends State<_Tasks> {
       endEdit();
       endTask();
       dropRows();
-      retry = null;
+      waiting = null;
       notice = says.listGone;
     }
     lists = available;
@@ -494,8 +609,7 @@ class _TasksState extends State<_Tasks> {
 
   bool deny(Object error, {bool missing = false}) {
     if (error is! StubeProblem ||
-        !(const {401, 403}.contains(error.status) ||
-            missing && error.status == 404)) {
+        !(error.status == 403 || missing && error.status == 404)) {
       return false;
     }
     denied = true;
@@ -511,7 +625,7 @@ class _TasksState extends State<_Tasks> {
     chores = [];
     names = {};
     shares = {};
-    retry = null;
+    waiting = null;
     clearDraft();
     return true;
   }
@@ -531,7 +645,7 @@ class _TasksState extends State<_Tasks> {
     bool keep = false,
 
     /// Applies a confirmed reply and returns what to say about it.
-    String? Function(Object? result)? done,
+    String? Function(_TasksState page, Object? result)? done,
     String? gone,
   }) {
     if (busy || retry != null || shopping == null) return;
@@ -540,127 +654,158 @@ class _TasksState extends State<_Tasks> {
       16,
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    final started = DateTime.now();
-    final send = switch (method) {
+    unawaited(
+      send((
+        path: path,
+        body: body,
+        method: method,
+        query: query,
+        key: key,
+        started: DateTime.now(),
+        add: add,
+        edit: edit,
+        item: item,
+        chore: chore,
+        list: list,
+        keep: keep,
+        done: done,
+        gone: gone,
+      )),
+    );
+  }
+
+  Future<void> send(_Change change) async {
+    final (
+      :path,
+      :body,
+      :method,
+      :query,
+      :key,
+      :started,
+      :add,
+      :edit,
+      :item,
+      :chore,
+      :list,
+      :keep,
+      :done,
+      :gone,
+    ) = change;
+    final request = switch (method) {
       'put' => widget.api.put<Object?>,
       'delete' => widget.api.delete<Object?>,
       _ => widget.api.post<Object?>,
     };
-    Future<void> save() async {
-      if (busy || denied) return;
-      setState(() {
-        busy = true;
-        retry = null;
-        notice = null;
-        changed = null;
-        undo = null;
-      });
-      if (DateTime.now().difference(started) >= const Duration(hours: 24)) {
-        busy = false;
-        clearDraft();
+    if (busy || denied) return;
+    setState(() {
+      busy = true;
+      waiting = null;
+      notice = null;
+      changed = null;
+      undo = null;
+    });
+    if (DateTime.now().difference(started) >= const Duration(hours: 24)) {
+      busy = false;
+      clearDraft();
+      endEdit();
+      endTask();
+      await refresh(message: says.retryExpired);
+      return;
+    }
+    String? message;
+    var conflicted = false;
+    final typing = add && labelFocus.hasFocus;
+    try {
+      final result = await request(
+        '/api/tasks/v1/$path',
+        body: body,
+        query: query,
+        idempotencyKey: key,
+      );
+      if (!mounted) return;
+      if (edit != null) {
+        selected = (result as Map<String, dynamic>)['id'] as String;
+        if (edit == _Edit.create) clearDraft();
         endEdit();
-        endTask();
-        await refresh(message: says.retryExpired);
+      }
+      if (add) clearDraft();
+      message = done?.call(this, result);
+    } catch (e) {
+      if (!mounted) return;
+      // A refused change can be about a list of somebody else. The next read tells.
+      final partly = e is StubeProblem && e.status == 403 && lists.any(ofOther);
+      if (!partly && deny(e)) {
+        setState(() => busy = false);
         return;
       }
-      String? message;
-      var conflicted = false;
-      final typing = add && labelFocus.hasFocus;
-      try {
-        final result = await send(
-          '/api/tasks/v1/$path',
-          body: body,
-          query: query,
-          idempotencyKey: key,
-        );
-        if (!mounted) return;
-        if (edit != null) {
-          selected = (result as Map<String, dynamic>)['id'] as String;
-          if (edit == _Edit.create) clearDraft();
-          endEdit();
-        }
-        if (add) clearDraft();
-        message = done?.call(result);
-      } catch (e) {
-        if (!mounted) return;
-        // A refused change can be about a list of somebody else. The next read tells.
-        final partly =
-            e is StubeProblem && e.status == 403 && lists.any(ofOther);
-        if (!partly && deny(e)) {
-          setState(() => busy = false);
-          return;
-        }
-        if (partly) {
-          message = share.notAllowed;
-          endTask();
-          endEdit();
-          // A server that does not know a path may answer 405.
-        } else if (e is StubeProblem && const {404, 405}.contains(e.status)) {
-          message = gone ?? says.taskGone;
-          endTask();
-          endEdit();
-        } else if (e is StubeProblem &&
-            e.type == 'urn:stube:problem:tasks:list-not-empty') {
-          message = says.listNotEmpty;
-          endEdit();
-        } else if (e is StubeProblem && e.status == 400) {
-          final reason = edit == null ? null : reasonOf(e);
-          message = reason != null
-              ? says.nameRefused(reason)
-              : isAbout(e, '/assignee')
-              ? share.cannotDoTask
-              : says.checkDetails;
-        } else if (e is StubeProblem && e.status == 507) {
-          message = says.tooManyLists;
-        } else {
-          conflicted = e is StubeProblem && e.status == 409;
-          retry = save;
-          message = says.unconfirmed;
-        }
+      if (partly) {
+        message = share.notAllowed;
+        endTask();
+        endEdit();
+        // A server that does not know a path may answer 405.
+      } else if (e is StubeProblem && const {404, 405}.contains(e.status)) {
+        message = gone ?? says.taskGone;
+        endTask();
+        endEdit();
+      } else if (e is StubeProblem &&
+          e.type == 'urn:stube:problem:tasks:list-not-empty') {
+        message = says.listNotEmpty;
+        endEdit();
+      } else if (e is StubeProblem && e.status == 400) {
+        final reason = edit == null ? null : reasonOf(e);
+        message = reason != null
+            ? says.nameRefused(reason)
+            : isAbout(e, '/assignee')
+            ? share.cannotDoTask
+            : says.checkDetails;
+      } else if (e is StubeProblem && e.status == 507) {
+        message = says.tooManyLists;
+      } else {
+        conflicted = e is StubeProblem && e.status == 409;
+        waiting = change;
+        message = says.unconfirmed;
       }
-      busy = false;
-      await refresh(message: message);
-      // Ready for the next task, once the field takes text again.
-      if (typing && mounted && retry == null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) labelFocus.requestFocus();
-        });
-      }
-      // A 409 can also mean the first write still holds the key.
-      if (!conflicted || !mounted || retry == null || shopping == null) return;
-      final nowItem = shopping!.where((row) => row.id == item?.id).firstOrNull;
-      final nowChore = chores.where((row) => row.id == chore?.id).firstOrNull;
-      final nowList = lists.where((row) => row.id == list?.id).firstOrNull;
-      final sameItem = item == null || nowItem?.revision == item.revision;
-      // A member who left changes a chore without moving its revision.
-      final sameChore =
-          chore == null ||
-          nowChore?.revision == chore.revision &&
-              (keep ||
-                  nowChore?.dueOn == chore.dueOn &&
-                      nowChore?.assignee == chore.assignee);
-      final sameList = list == null || nowList?.revision == list.revision;
-      if (sameItem && sameChore && sameList) return;
-      final Object? latest = nowItem ?? nowChore;
-      setState(() {
-        retry = null;
-        if (keep && latest != null) {
-          notice = null;
-          task = latest;
-          changed = says.taskChanged(described(latest));
-        } else if (keep && nowList != null) {
-          notice = null;
-          original = nowList;
-          changed = listChanged(nowList);
-        } else {
-          endTask();
-          if (list != null) endEdit();
-          notice = says.listChanged;
-        }
+    }
+    busy = false;
+    await refresh(message: message);
+    // Ready for the next task, once the field takes text again.
+    if (typing && mounted && retry == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) labelFocus.requestFocus();
       });
     }
-
-    unawaited(save());
+    // A 409 can also mean the first write still holds the key.
+    if (!conflicted || !mounted || retry == null || shopping == null) return;
+    final nowItem = shopping!.where((row) => row.id == item?.id).firstOrNull;
+    final nowChore = chores.where((row) => row.id == chore?.id).firstOrNull;
+    final nowList = lists.where((row) => row.id == list?.id).firstOrNull;
+    final sameItem = item == null || nowItem?.revision == item.revision;
+    // A member who left changes a chore without moving its revision.
+    final sameChore =
+        chore == null ||
+        nowChore?.revision == chore.revision &&
+            (keep ||
+                nowChore?.dueOn == chore.dueOn &&
+                    nowChore?.assignee == chore.assignee);
+    final sameList = list == null || nowList?.revision == list.revision;
+    if (sameItem && sameChore && sameList) return;
+    final Object? latest = nowItem ?? nowChore;
+    setState(() {
+      waiting = null;
+      if (keep && latest != null) {
+        notice = null;
+        task = latest;
+        changed = says.taskChanged(described(latest));
+      } else if (keep && nowList != null) {
+        notice = null;
+        original = nowList;
+        changed = listChanged(nowList);
+      } else {
+        endTask();
+        if (list != null) endEdit();
+        notice = says.listChanged;
+      }
+    });
   }
 
   /// What the server says about a name that it refused.
@@ -743,21 +888,25 @@ class _TasksState extends State<_Tasks> {
       item: row is ShoppingItem ? row : null,
       chore: row is WeeklyChore ? row : null,
       keep: true,
-      done: (_) {
-        endTask();
+      done: (page, _) {
+        page.endTask();
         return null;
       },
     );
   }
 
-  String? Function(Object?) removed(String text, String label) => (result) {
-    endTask();
-    undo = (
-      text: text,
-      label: label,
-      deletion: (result! as Map<String, dynamic>)['deletion_id'] as String,
-      list: selected,
-    );
+  static String? Function(_TasksState, Object?) removed(
+    String text,
+    String label,
+  ) => (page, result) {
+    page
+      ..endTask()
+      ..undo = (
+        text: text,
+        label: label,
+        deletion: (result! as Map<String, dynamic>)['deletion_id'] as String,
+        list: page.selected,
+      );
     return null;
   };
 
@@ -1067,9 +1216,9 @@ class _TasksState extends State<_Tasks> {
       item: row is ShoppingItem ? row : null,
       chore: row is WeeklyChore ? row : null,
       gone: says.taskOrListGone,
-      done: (_) {
-        endTask();
-        return says.moved(name, nameOf(to));
+      done: (page, _) {
+        page.endTask();
+        return page.says.moved(name, page.nameOf(to));
       },
     );
   }
@@ -1079,11 +1228,14 @@ class _TasksState extends State<_Tasks> {
       'shopping/clear-completed',
       {'list_id': ?selected},
       gone: says.listGone,
-      done: (result) {
+      done: (page, result) {
         // Others may have changed the list since this screen read it.
         final count = (result! as Map<String, dynamic>)['count'] as int;
-        if (count == 0) return says.nothingToClear;
-        return removed(says.cleared(count), says.undoClear)(result);
+        if (count == 0) return page.says.nothingToClear;
+        return removed(page.says.cleared(count), page.says.undoClear)(
+          page,
+          result,
+        );
       },
     );
   }
@@ -1153,10 +1305,11 @@ class _TasksState extends State<_Tasks> {
       'lists/${list.id}/restore',
       null,
       gone: says.notRestorable(list.name),
-      done: (_) {
-        clearDraft();
-        selected = list.id;
-        return says.restored(list.name);
+      done: (page, _) {
+        page
+          ..clearDraft()
+          ..selected = list.id;
+        return page.says.restored(list.name);
       },
     );
   }
@@ -1245,7 +1398,7 @@ class _TasksState extends State<_Tasks> {
       'deletions/${row.id}/restore',
       null,
       gone: says.notRestorable(deletionName(row)),
-      done: (_) => says.recentRestored(deletionName(row)),
+      done: (page, _) => page.says.recentRestored(page.deletionName(row)),
     );
   }
 
@@ -1257,11 +1410,15 @@ class _TasksState extends State<_Tasks> {
       list: list,
       query: {'revision': '${list.revision}'},
       gone: says.listAlreadyGone,
-      done: (_) {
-        endEdit();
-        clearDraft();
-        selected = null;
-        return says.listDeleted(list.name, restorable: list.kind == 'added');
+      done: (page, _) {
+        page
+          ..endEdit()
+          ..clearDraft()
+          ..selected = null;
+        return page.says.listDeleted(
+          list.name,
+          restorable: list.kind == 'added',
+        );
       },
     );
   }

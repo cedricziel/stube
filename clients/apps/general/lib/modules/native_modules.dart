@@ -9,6 +9,7 @@ import 'mac_photos_panel.dart';
 import 'native_module_mount.dart';
 import 'tables.dart';
 import 'tasks.dart';
+import 'tasks_hold.dart';
 
 /// The modules compiled into the General app, by module id (mobile-apps design D9).
 const hubNativeModules = <String, NativeModuleFactory>{
@@ -21,8 +22,15 @@ const hubNativeModules = <String, NativeModuleFactory>{
 Map<String, NativeModuleFactory> hubModulesFor(
   ServerRegistry registry, {
   SaveDialog? saveDialog,
+  HeldTaskChange? heldTasks,
 }) => {
   ...hubNativeModules,
+  'tasks': ({
+    required session,
+    required httpClient,
+    onSignInAgain,
+    openSourceFile,
+  }) => TasksModule(held: heldTasks, account: session.record.accountKey),
   'tables': ({
     required session,
     required httpClient,
