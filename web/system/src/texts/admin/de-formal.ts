@@ -68,6 +68,13 @@ export const deFormal: AdminTexts = {
       offDetail:
         "Stube löscht, was es in den Fotos dieses Haushalts gelesen hat. Die Fotos bleiben, und Namen, Orte und Daten finden sie weiterhin. Wenn Sie es wieder einschalten, liest Stube alle Fotos neu. Das kann Stunden dauern.",
     },
+    faces: {
+      ...de.search.faces,
+      onDetail:
+        "Stube sucht in allen Fotos dieses Haushalts nach Gesichtern, auch in denen anderer Mitglieder, und speichert, wie jedes Gesicht aussieht. Fragen Sie vorher die Menschen auf Ihren Fotos. Alles bleibt auf diesem Server. Mitglieder sehen nur Personen auf Fotos, die sie sehen dürfen, und Gäste sehen niemanden. Sie können es jederzeit ausschalten und alles davon löschen.",
+      deleteDetail:
+        "Stube löscht alle Gesichter, Personen und Namen dieses Haushalts. Das lässt sich nicht rückgängig machen. Ihre Fotos bleiben, wie sie sind.",
+    },
   },
   providers: {
     ...de.providers,

@@ -9,6 +9,7 @@
     type Schemas,
     sectionSignal,
   } from "../api.ts";
+  import PhotoFaces from "./PhotoFaces.svelte";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
@@ -22,27 +23,40 @@
   let enabled = $state(false);
   let asking = $state(false);
   let saving = $state(false);
+  /** Why a change was not saved. */
   let failure: string | null = $state(null);
+  /** Why the state could not be read. */
+  let unread: string | null = $state(null);
+  /** Counts reads and saves, so that an answer from before the last one changes nothing. */
+  let reads = 0;
 
   const missing = $derived.by(() => {
-    if (!enabled) return null;
+    const faces = found?.faces?.enabled ?? false;
+    if (!enabled && !faces) return null;
+    const words = enabled ? t.search.photos : t.search.faces;
     const state = found?.worker?.state;
-    if (state === "not-configured") return t.search.photos.noWorker;
-    return state === "unreachable" ? t.search.photos.workerGone : null;
+    if (state === "not-configured") return words.noWorker;
+    return state === "unreachable" ? words.workerGone : null;
   });
 
-  async function load(): Promise<void> {
+  /** Reads how everything is; false when nothing was learnt, also when a change came between. */
+  async function load(): Promise<boolean> {
+    const mine = ++reads;
     try {
       const { modules } = await discover(ctx.api, signal);
-      if (!modules?.some((module) => module.id === "photos")) return;
+      if (!modules?.some((module) => module.id === "photos")) return true;
       const { data } = await apiClient(ctx.api).GET("/api/photos/v1/status", {
         signal,
       });
+      if (mine !== reads) return false;
       // The server tells only people who manage the household about the worker.
       found = data.intelligence?.worker ? data.intelligence : null;
       enabled = found?.semantic.enabled ?? false;
+      unread = null;
+      return true;
     } catch (error) {
-      if (!signal.aborted) failure = explain(error);
+      if (!signal.aborted && mine === reads) unread = explain(error);
+      return false;
     }
   }
 
@@ -55,6 +69,7 @@
         body: { semantic_search: on },
         signal,
       });
+      reads += 1;
       enabled = on;
     } catch (error) {
       failure = explain(error);
@@ -64,7 +79,7 @@
     }
   }
 
-  onMount(load);
+  onMount(() => void load());
 </script>
 
 {#if found}
@@ -81,6 +96,9 @@
       }
     />
     <p class="type-body muted">{t.search.photos.about}</p>
+    {#if found.faces}
+      <PhotoFaces {ctx} {signal} faces={found.faces} onchange={load} />
+    {/if}
     {#if missing}
       <p class="type-body muted">
         {missing}
@@ -91,8 +109,8 @@
     {/if}
   </div>
 {/if}
-{#if failure}
-  <p class="error" role="alert">{failure}</p>
+{#if failure ?? unread}
+  <p class="error" role="alert">{failure ?? unread}</p>
 {/if}
 
 <Dialog
