@@ -18,6 +18,22 @@
         <key>NSExtensionFileProviderActionName</key>
         <string>Open in Hub</string>
       </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.canKeep == YES).@count == fileproviderItems.@count</string>
+        <key>NSExtensionFileProviderActionIdentifier</key>
+        <string>dev.stube.general.files.keep-downloaded</string>
+        <key>NSExtensionFileProviderActionName</key>
+        <string>Keep Downloaded</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.isKept == YES).@count == fileproviderItems.@count</string>
+        <key>NSExtensionFileProviderActionIdentifier</key>
+        <string>dev.stube.general.files.stop-keeping-downloaded</string>
+        <key>NSExtensionFileProviderActionName</key>
+        <string>Stop Keeping Downloaded</string>
+      </dict>
     </array>
     <key>NSExtensionFileProviderSupportsEnumeration</key>
     <true/>

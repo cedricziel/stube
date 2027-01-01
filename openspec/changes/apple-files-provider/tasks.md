@@ -77,7 +77,8 @@ Requires group 7.
 
 - [x] 8.1 Show previews. Prove with failing Swift tests: `previewsComeFromTheServer` and `noPreviewIsNoError`.
 - [x] 8.2 Show the trash and restore from it. Prove with failing Swift tests: `trashShowsWhatTheServerHolds`, `restoreReturnsToItsFolder` and `aRepeatedDeletionStaysInTheTrash`.
-- [ ] 8.3 Offer **Keep Downloaded** on the Mac, after group 6. Prove with the failing Swift test `keptFolderDownloadsItsFiles`.
+- [x] 8.3 Offer **Keep Downloaded** and **Stop Keeping Downloaded** in Finder's context menu. Prove with the failing Swift tests `keptFolderDownloadsItsFiles` and `aKeptFileIsToldOnceAlsoAfterARestart`, and with `test_finder_gets_its_own_menu_entries`.
+- [ ] 8.3a Keep a folder on a real Mac, go offline and open every file in it, also one that somebody added later. Restart the Mac, then stop keeping it. Check that Finder shows no second entry of its own. Record it in #3437.
 
 A member prepares a folder for a flight.
 
@@ -87,7 +88,7 @@ Requires group 7.
 
 - [ ] 9.1 Read parts of a file on the Mac. Prove with failing Swift tests: `readsOnlyThePartAskedFor` and `changedFileStartsAgain`.
 - [ ] 9.2 Search the place on macOS 26 and later. Prove with failing Swift tests: `searchMatchesTheApi` and `searchShowsNothingHidden`.
-- [x] 9.3 Add **Open in Hub** to Finder's context menu. Prove with the failing tests `aFileOpensInHubByItsAddress` and `test_open_in_hub_is_offered_on_the_mac_only`; `a_link_for_another_household_object_is_not_found` in `scheme_link_test.dart` covers a file that is gone.
+- [x] 9.3 Add **Open in Hub** to Finder's context menu. Prove with the failing tests `aFileOpensInHubByItsAddress` and `test_finder_gets_its_own_menu_entries`; `a_link_for_another_household_object_is_not_found` in `scheme_link_test.dart` covers a file that is gone.
 - [ ] 9.3a Use **Open in Hub** on a real Mac, with Hub closed and open, and in German. Record it in #3437.
 
 A member finds a file in Finder and opens its versions in Hub.

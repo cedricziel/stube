@@ -12,14 +12,19 @@ public struct PlaceAnchor: Sendable, Equatable {
     private struct Stored: Codable {
         let format: Int
         let spaces: [String: Space]
+        /// Missing in an anchor from before.
+        let kept: Set<String>?
     }
 
     private static let format = 1
 
     /// By the ID of the space.
     var spaces: [String: Space]
+    /// What the system knows to keep downloaded.
+    var kept: Set<String>
 
-    init(_ spaces: [FilesSpace]) {
+    init(_ spaces: [FilesSpace], kept: Set<String> = []) {
+        self.kept = kept
         self.spaces = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, Space(root: $0.root, state: $0.state)) })
     }
 
@@ -29,12 +34,13 @@ public struct PlaceAnchor: Sendable, Equatable {
             return nil
         }
         spaces = stored.spaces
+        kept = stored.kept ?? []
     }
 
     public var data: Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         // Strings and one number always encode.
-        return (try? encoder.encode(Stored(format: Self.format, spaces: spaces))) ?? Data()
+        return (try? encoder.encode(Stored(format: Self.format, spaces: spaces, kept: kept))) ?? Data()
     }
 }

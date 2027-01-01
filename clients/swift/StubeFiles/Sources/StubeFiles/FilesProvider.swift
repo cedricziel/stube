@@ -5,7 +5,7 @@
     /// Hub leaves the sign-in.
     @available(macOS 14, *)
     open class FilesProvider: NSObject, NSFileProviderReplicatedExtension {
-        private let domain: NSFileProviderDomain
+        let domain: NSFileProviderDomain
         let place: FilesPlace
         private let shelf: AnchorShelf
         /// The address of Stube, for links to it.
@@ -22,6 +22,7 @@
                 domain: domain,
                 place: FilesPlace(
                     homeName: home, draftLabel: String(format: label, Self.device),
+                    kept: KeptItems(file: URL.applicationSupportDirectory.appending(path: "Kept/\(identifier)")),
                     client: keeper.client(of: identifier)),
                 anchors: URL.applicationSupportDirectory.appending(path: "Anchors"),
                 server: { try? await signIn(identifier).server() })
@@ -229,8 +230,9 @@
             return { sent in progress.completedUnitCount = size > 0 ? sent * 99 / Int64(size) : 0 }
         }
 
-        /// Asks the system to look for the draft that was saved beside its file.
-        private static func showChanges(in domain: NSFileProviderDomain) {
+        /// Asks the system to look for a change that was made here, such as a draft that was saved
+        /// beside its file.
+        static func showChanges(in domain: NSFileProviderDomain) {
             NSFileProviderManager(for: domain)?.signalEnumerator(for: .workingSet) { _ in }
         }
 
