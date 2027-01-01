@@ -3,6 +3,7 @@ import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import "../../../../../web/packages/tokens/dist/fonts.css";
 import { largeText } from "../../../../../web/packages/ui/test/large-text.ts";
+import { touch } from "../../../../../web/packages/ui/test/browser/touch.ts";
 import { loadTexts } from "../src/texts/index.ts";
 import { Fake, newEvent, occurrence } from "./fake.ts";
 
@@ -12,6 +13,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   cleanup();
+  await touch(false);
   await loadTexts("en");
   vi.useRealTimers();
   document.documentElement.style.removeProperty("--text-scale");
@@ -169,4 +171,36 @@ test("save_stays_at_the_end_of_the_form_where_large_text_needs_the_page", async 
   expect(getComputedStyle(bar).position).toBe("sticky");
   largeBrowserFont();
   expect(getComputedStyle(bar).position).toBe("static");
+});
+
+test("a_new_event_is_a_plus_only_where_its_words_do_not_fit_beside_the_steps", async () => {
+  await touch(true);
+  const root = await open(320, "Tag", "de");
+  const add = () => within(root).getByRole("button", { name: "Neuer Termin" });
+  const beside = () => {
+    const next = within(root).getByRole("button", { name: "Nächster Tag" });
+    expect(box(add()).top).toBeLessThan(box(next).bottom);
+    expect(box(add()).left).toBeGreaterThanOrEqual(box(next).right);
+    const section = find(root, "section");
+    expect(section.scrollWidth).toBe(section.clientWidth);
+  };
+  await waitFor(() => {
+    expect(add().querySelector("svg")).not.toBeNull();
+  });
+  expect(box(add()).width).toBeGreaterThanOrEqual(44);
+  beside();
+
+  await page.viewport(390, 740);
+  root.style.width = "390px";
+  await waitFor(() => {
+    expect(add().querySelector("svg")).toBeNull();
+  });
+  expect(box(add()).width).toBeGreaterThan(words(add()).width);
+  beside();
+
+  root.style.width = "320px";
+  await waitFor(() => {
+    expect(add().querySelector("svg")).not.toBeNull();
+  });
+  beside();
 });

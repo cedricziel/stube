@@ -128,6 +128,46 @@
   const wide = $derived(width >= 860 * Math.max(1, scale));
   /** Large text on a small phone: the date needs a line of its own. */
   const tight = $derived(narrow && width < 240 * scale);
+  let stepsLine = $state<HTMLElement>();
+  let newWords = $state<HTMLElement>();
+  /** The words of a new event do not fit beside the steps of a narrow window. */
+  let short = $state(false);
+  $effect(() => {
+    const line = stepsLine;
+    const text = newWords;
+    const button = text?.closest("button");
+    // Each width of the window measures again. The line itself changes its height with the words.
+    if (!width || !narrow || !line || !text || !button) {
+      short = false;
+      return;
+    }
+    const own = (style: CSSStyleDeclaration, ...names: string[]) =>
+      names.reduce((sum, n) => sum + parseFloat(style.getPropertyValue(n)), 0);
+    const measure = () => {
+      let needed =
+        text.offsetWidth +
+        own(
+          getComputedStyle(button),
+          "padding-left",
+          "padding-right",
+          "border-left-width",
+          "border-right-width",
+        );
+      const gap = own(getComputedStyle(line), "column-gap");
+      for (const item of line.children)
+        if (!item.contains(button))
+          needed += item.getBoundingClientRect().width + gap;
+      short = Math.ceil(needed) > line.clientWidth;
+    };
+    measure();
+    // A font that comes late, or other words.
+    const resized = new ResizeObserver(measure);
+    for (const item of [text, ...line.children])
+      if (!item.contains(button)) resized.observe(item);
+    return () => {
+      resized.disconnect();
+    };
+  });
   /**
    * The view on screen. A narrow window has no room for a work week and shows the week; what
    * they chose is kept for a wide one.
@@ -1421,12 +1461,15 @@
     <Button
       variant="primary"
       disabled={!writable}
-      aria-label={tight ? t.page.newEvent : undefined}
+      aria-label={short ? t.page.newEvent : undefined}
       onclick={() => {
         openForm({});
       }}
     >
-      {#if tight}<Icon name="plus" />{:else}{t.page.newEvent}{/if}
+      {#if short}<Icon name="plus" />{/if}
+      <span bind:this={newWords} class={{ unseen: short }}>
+        {t.page.newEvent}
+      </span>
     </Button>
   </span>
 {/snippet}
@@ -1572,7 +1615,7 @@
           {@render list()}
           {@render more()}
         {/if}
-        <div class="actions">
+        <div bind:this={stepsLine} class="actions">
           <IconButton
             icon="chevron-left"
             label={t.steps.previous[unit]}
@@ -1952,6 +1995,18 @@
     flex-basis: 100%;
   }
   .narrow [data-new] {
+    position: relative;
     margin-inline-start: auto;
+  }
+  .narrow [data-new] span {
+    display: inline-block;
+  }
+  /* Still there to be measured, for when they fit again. */
+  .unseen {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    visibility: hidden;
+    white-space: nowrap;
   }
 </style>
