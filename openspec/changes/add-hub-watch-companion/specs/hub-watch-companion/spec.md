@@ -30,13 +30,13 @@ The companion SHALL use the current Hub session and show the selected household.
 
 ### Requirement: A sign-in of its own
 
-Only after a member turns on **Use the Watch without iPhone** SHALL the Watch hold a limited sign-in of its own and read shared lists from the server first, as `hub-watch-direct-connection` specifies. The scenarios of other requirements about an unreachable phone describe a Watch without one.
+Only after a member turns on **Use the Watch without iPhone** SHALL the Watch hold a limited sign-in of its own and read and change shared lists on the server first, as `hub-watch-direct-connection` specifies. The scenarios of other requirements about an unreachable phone describe a Watch without one.
 
 #### Scenario: Only the phone is out of reach
 
 - **WHEN** a Watch with its own sign-in reaches the server and the phone stays unreachable for a second
-- **THEN** shared lists with their weekly tasks stay and refresh, edits, **My due tasks** and Today are disabled, and the Watch says that they need the iPhone nearby
-- **AND** they become available again when the phone is back, and a change still goes through Hub.
+- **THEN** shared lists with their weekly tasks stay and refresh, and one-time items can be added, checked off and undone. Completing weekly tasks, **My due tasks** and Today are disabled, and the Watch says that they need the iPhone nearby
+- **AND** they become available again when the phone is back.
 
 ### Requirement: Shared shopping
 

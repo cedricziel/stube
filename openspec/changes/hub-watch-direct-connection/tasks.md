@@ -42,7 +42,7 @@ A member reads the shopping list in a shop without reception.
 
 Requires group 3.
 
-- [ ] 5.1 Add, tick off and undo directly. Prove with failing Swift tests: `tickOffDirectly`, `lostReplyAddsOnce`, `retryStaysOnItsPath`, `conflictAsksAgain` and `deniedChangeChangesNothing`.
+- [x] 5.1 Add, tick off and undo directly. Prove with failing Swift tests: `tickOffDirectly`, `lostReplyAddsOnce`, `retryStaysOnItsPath`, `conflictAsksAgain` and `deniedChangeChangesNothing`.
 - [ ] 5.2 Compare the result with REST, MCP, the web and Hub on a throwaway server, including with access denied. Do the shopping trip from the proposal with a real Watch and record it in #2618.
 
 A member finishes a shopping trip with only the Watch.

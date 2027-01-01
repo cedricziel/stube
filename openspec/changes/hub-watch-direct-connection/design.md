@@ -51,6 +51,8 @@ A longer retry window on the server would help a Watch in bad reception. It woul
 
 The Watch chooses the path when an action starts and keeps it for retries. The key belongs to the client that sent it, so repeating an add through Hub could add the item twice. Reads may change paths freely. Only a connection failure leads to the iPhone, never an answer from the server.
 
+A change counts as sent as soon as a byte of its body may have left the Watch. Until then the iPhone may still take it. A lost reply, 429 or 5xx leaves the result unknown, because a proxy can answer 502 or 504 after the server made the change. The Watch then keeps the key, reads the list again and offers a retry. So does a 409 for an added item: it has no revision that could be out of date, so the server means that the first copy of the request still runs. Asking for a new decision there would use a new key and could add the item twice.
+
 ### The same rules, tested with the same examples
 
 The Watch gets Swift versions of the three Dart files. Shared JSON examples in `clients/fixtures/watch` hold server answers and the expected rows, and both test suites read them. Moving the rules to the server was considered. It would add an endpoint that knows about both Tasks and Calendar, which the module rules forbid.

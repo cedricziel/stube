@@ -95,9 +95,19 @@ Adding, ticking off, undoing and completing a chore SHALL work directly, with th
 - **THEN** the Watch shows the result as unconfirmed, and a retry with the same `Idempotency-Key` over the direct connection adds the item once.
 - **AND** the Watch does not send that action through the iPhone, where the key would count as a new request.
 
+#### Scenario: First request still running
+
+- **WHEN** a retry of a new item answers 409 `urn:stube:problem:conflict`, or adding, ticking off or undoing answers 5xx
+- **THEN** the result stays unconfirmed, and the next retry uses the same path and `Idempotency-Key`.
+
+#### Scenario: Nothing was sent
+
+- **WHEN** the connection fails before any of the change left the Watch
+- **THEN** the change may go through the iPhone, and then stays there.
+
 #### Scenario: Changed by somebody else
 
-- **WHEN** the server answers 409 `urn:stube:problem:conflict`
+- **WHEN** the server answers ticking off, undoing or completing with 409 `urn:stube:problem:conflict`
 - **THEN** the Watch refreshes the list and waits for a new decision.
 
 #### Scenario: Change denied
