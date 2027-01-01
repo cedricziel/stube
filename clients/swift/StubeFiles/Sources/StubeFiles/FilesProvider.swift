@@ -22,7 +22,8 @@
                 domain: domain,
                 place: FilesPlace(
                     homeName: home, draftLabel: String(format: label, Self.device),
-                    kept: KeptItems(file: URL.applicationSupportDirectory.appending(path: "Kept/\(identifier)")),
+                    kept: KeptItems(
+                        file: placeFolder(identifier, in: URL.applicationSupportDirectory.appending(path: "Kept"))),
                     client: keeper.client(of: identifier)),
                 anchors: URL.applicationSupportDirectory.appending(path: "Anchors"),
                 server: { try? await signIn(identifier).server() })
@@ -36,7 +37,7 @@
             self.domain = domain
             self.server = server
             self.place = place
-            shelf = AnchorShelf(directory: anchors.appending(path: domain.identifier.rawValue))
+            shelf = AnchorShelf(directory: placeFolder(domain.identifier.rawValue, in: anchors))
             super.init()
             // What the server refused, or had no room for, may pass by now. The system does not ask
             // again by itself.

@@ -1,5 +1,17 @@
 import Foundation
 
+/// Where the place with this identifier keeps its own files below `base`. The IDs in it are long
+/// and a name holds at most 255 bytes, so a long identifier becomes folders inside each other.
+func placeFolder(_ identifier: String, in base: URL) -> URL {
+    var folder = base
+    var rest = identifier[...]
+    while !rest.isEmpty {
+        folder.appendPathComponent(String(rest.prefix(200)))
+        rest = rest.dropFirst(200)
+    }
+    return folder
+}
+
 /// Keeps anchors in files and gives the system a short token for each, because the system
 /// takes an anchor of more than 500 bytes for expired. A token without a file is expired too,
 /// so losing the files only costs another listing.
@@ -31,6 +43,14 @@ public struct AnchorShelf: Sendable {
         let name = String(decoding: token, as: UTF8.self)
         guard Self.number(of: name) != nil else { return nil }
         return (try? Data(contentsOf: directory.appendingPathComponent(name))).flatMap(PlaceAnchor.init)
+    }
+
+    /// Where the system left off. Calls an anchor expired only when there is a new one to have:
+    /// the system then lists again at once, which would never end without one.
+    func anchor(for token: Data, in place: FilesPlace) async throws -> PlaceAnchor {
+        if let known = anchor(for: token) { return known }
+        _ = try await self.token(for: place.anchor())
+        throw PlaceError.expired
     }
 
     /// Oldest first.
