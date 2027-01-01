@@ -66,6 +66,11 @@ Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note
 - **WHEN** a member presses Mod+O and types `pack`
 - **THEN** `Packing list` is offered while they type, and Enter opens it
 
+#### Scenario: Large text
+
+- **WHEN** a member whose text is twice the usual size opens Notes on a phone
+- **THEN** each row of the list has room around its name, and a long word in a note's title breaks with a hyphen where the language allows it
+
 #### Scenario: Open by a word in the text
 
 - **WHEN** a member types `yeast`, which only the text of `Bread` holds, and typing rests

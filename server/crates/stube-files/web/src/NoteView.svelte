@@ -243,6 +243,9 @@
   table {
     margin-block: 0 var(--space-3);
   }
+  article :global(:is(h1, h2, h3, h4, h5, h6)) {
+    hyphens: auto;
+  }
   article :global(h1) {
     margin-block: 0 var(--space-3);
     font: var(--type-display);
