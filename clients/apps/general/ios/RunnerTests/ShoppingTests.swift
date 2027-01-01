@@ -600,6 +600,17 @@ extension ShoppingTests {
     #expect(!reader.holding)
   }
 
+  @Test func waitingAddKeepsItsName() {
+    var reader = visited()
+    reader.edit("Milk")
+    reader.interrupt(holding: true)
+    reader.edit("Eggs")
+    reader.edit(nil)
+    reader.release()
+    let add = reader.confirmAdd(list: "b")
+    #expect(add?.addition?.label == "Milk")
+  }
+
   @Test func lostCompletionForgetsOtherPages() throws {
     var reader = Shopping()
     var list = response

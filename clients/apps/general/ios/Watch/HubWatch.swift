@@ -44,7 +44,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  func editDraft(_ label: String?) { shopping.draft = label }
+  func editDraft(_ label: String?) { shopping.edit(label) }
 
   private var phase = ScenePhase.background
   private var active: Bool { phase == .active }
@@ -463,6 +463,7 @@ private struct AddItem: View {
           get: { shopping.draft ?? "" },
           set: { if shopping.draft != nil { phone.editDraft($0) } }
         ))
+        .disabled(shopping.writing)
         if !shopping.reviewLabel.isEmpty {
           Text(shopping.reviewLabel).lineLimit(nil)
           if !shopping.validLabel { Text("Edit the name. Use up to 200 characters.") }
@@ -470,6 +471,7 @@ private struct AddItem: View {
         Button("Confirm add") { phone.refresh(list: list, adding: true) }
           .disabled(!shopping.validLabel || shopping.writing || shopping.message != nil)
         Button("Cancel", role: .cancel) { phone.editDraft(nil) }
+          .disabled(shopping.writing)
       } else {
         Button("Add item", systemImage: "plus") { phone.editDraft("") }
           .disabled(shopping.writing || shopping.message != nil || shopping.unconfirmed != nil ||

@@ -66,6 +66,7 @@ void main() {
             return json({'items': <Object>[], 'next_cursor': 'weekly'});
           }
           expect(query['cursor'], 'weekly');
+          if (weeklyStatus == 0) throw http.ClientException('offline');
           if (weeklyStatus != 200) return http.Response('{}', weeklyStatus);
           return json({
             'items': [
@@ -243,6 +244,20 @@ void main() {
     home = 'different';
     expect(await watch.read({}), {'status': 'reset'});
     expect(itemReads, 0);
+  });
+
+  test('a failed part of a list does not hide a denial', () async {
+    weeklyStatus = 0;
+    for (final (code, expected) in [(403, 'denied'), (200, 'offline')]) {
+      status = code;
+      final hold = gate = Completer<void>();
+      final reply = watch.read({});
+      await pumpEventQueue();
+      hold.complete();
+      expect((await reply)['status'], expected);
+    }
+    gate = null;
+    status = 200;
   });
 
   test('another household is found even if its lists cannot be read', () async {

@@ -17,9 +17,9 @@ void watchSignedOut() {
   watchChannel.setMethodCallHandler((_) async => {'status': 'signedOut'});
 }
 
-/// Waits for two reads at once and fails with the first error itself.
+/// Waits for two reads at once. An error of [a] counts first, whichever came first.
 Future<(A, B)> _both<A, B>(Future<A> a, Future<B> b) async {
-  await Future.wait<void>([a, b], eagerError: true);
+  b.ignore();
   return (await a, await b);
 }
 

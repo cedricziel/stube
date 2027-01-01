@@ -132,6 +132,11 @@ struct Shopping {
     (1...200).contains(reviewLabel.unicodeScalars.count) && !reviewLabel.contains("\0")
   }
 
+  /// A confirmed name that waits for the phone stays as it was confirmed.
+  mutating func edit(_ label: String?) {
+    if !holding { draft = label }
+  }
+
   mutating func confirmAdd(list: String) -> Request? {
     guard !writing, message == nil, unconfirmed == nil, completion == nil,
       let page, page.selected == list, page.name != nil,
