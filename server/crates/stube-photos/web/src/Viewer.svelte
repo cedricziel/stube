@@ -1090,7 +1090,7 @@
             <dl>
               {#each detailRows(shownDetails, locale, texts) as [term, value] (term)}
                 <dt>{term}</dt>
-                <dd>{value}</dd>
+                <dd class={{ prose: term === texts.details.date }}>{value}</dd>
               {/each}
             </dl>
             {#if sourceFile}
@@ -1293,6 +1293,9 @@
     margin: 0;
     min-inline-size: 0;
     overflow-wrap: anywhere;
+  }
+  .prose {
+    hyphens: auto;
   }
   dl ~ :global(button) {
     margin-block-start: var(--space-3);

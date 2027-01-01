@@ -9,6 +9,7 @@ import "../../../../../../web/packages/tokens/dist/typography.css";
 const mounted: (() => void)[] = [];
 
 afterEach(async () => {
+  document.documentElement.style.removeProperty("--text-scale");
   for (const cleanup of mounted.splice(0)) cleanup();
   document.body.replaceChildren();
   await page.viewport(414, 896);
@@ -94,4 +95,64 @@ describe("The rows of the timeline", () => {
     expect(Math.abs(off())).toBeLessThanOrEqual(20);
     expect(slider.value).toBe("3");
   });
+
+  it.each([
+    [320, 1, 32],
+    [320, 1.5, 41],
+    [320, 2, 53],
+    [1280, 2, 53],
+  ])(
+    "the_headings_have_room_at_%i_px_with_text_%f",
+    async (width, scale, height) => {
+      await page.viewport(width, 640);
+      document.documentElement.style.setProperty("--text-scale", String(scale));
+      const element = document.createElement("div");
+      element.style.height = "100vh";
+      document.body.append(element);
+      const module = { id: "photos", version: "0.1.0" };
+      const base = createTestContext({ module });
+      const ctx = createTestContext({
+        module,
+        session: { ...base.session, locale: "de" },
+      });
+      // The longest day and month there are.
+      const key = "2026-09";
+      const photos = items(key).map((item) => ({
+        ...item,
+        taken_local: `${key}-30T10:00:00`,
+      }));
+      ctx.api.fetch = (path) =>
+        Promise.resolve(
+          Response.json(
+            /buckets(\?|$)/.test(path)
+              ? { buckets: [{ key, count: 30, etag: '"b"' }] }
+              : { items: photos },
+            { headers: { etag: '"1"' } },
+          ),
+        );
+      const handle = mount(element, ctx);
+      mounted.push(() => void handle.unmount());
+
+      await waitFor(() => {
+        const day = element.querySelector<HTMLElement>(".day h3");
+        const month = element.querySelector<HTMLElement>(".month-head");
+        const title = month?.querySelector("h2");
+        const photo = element.querySelector(".tile-canvas [role=option]");
+        if (!day || !month || !title || !photo) throw new Error("no rows yet");
+        const text = document.createRange();
+        text.selectNodeContents(day);
+        const words = text.getBoundingClientRect();
+        expect(day.offsetHeight).toBe(height);
+        expect(month.offsetHeight).toBe(height);
+        expect(title.offsetHeight).toBeLessThanOrEqual(height);
+        // The month's line, the day's line, then the photos; no text reaches into the next.
+        expect(words.top).toBeGreaterThanOrEqual(
+          month.getBoundingClientRect().bottom,
+        );
+        expect(words.bottom).toBeLessThanOrEqual(
+          photo.getBoundingClientRect().top,
+        );
+      });
+    },
+  );
 });

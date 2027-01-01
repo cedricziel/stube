@@ -119,6 +119,21 @@ async function openInfo(count = 1) {
 }
 
 describe("Photos viewer info panel browser behavior", () => {
+  it("breaks_the_words_of_the_date_with_a_hyphen_and_no_name_of_a_file", async () => {
+    const { toggle } = await openInfo();
+    await userEvent.click(toggle);
+    const panel = await screen.findByRole("complementary", { name: "Details" });
+    const broken = await waitFor(() => {
+      const rows = [...panel.querySelectorAll("dd")].map(
+        (dd) => [dd.textContent, getComputedStyle(dd).hyphens] as const,
+      );
+      expect(rows.length).toBeGreaterThan(3);
+      return rows.filter(([, hyphens]) => hyphens === "auto");
+    });
+    expect(broken).toHaveLength(1);
+    expect(broken[0]?.[0]).toContain("2026");
+  });
+
   it("info_panel_stacks_below_preview_on_compact_width", async () => {
     for (const [width, stacked] of [
       [390, true],

@@ -14,6 +14,7 @@
     focusedElement,
     Icon,
     itemMenu,
+    LineHeights,
     Menu,
     ProblemView,
     RadioGroup,
@@ -1004,16 +1005,20 @@
     });
   });
   const activeBucket = $derived(buckets[activeIndex]);
+  /** A line of body text in px; 0 until it is measured. */
+  let line = $state(0);
+  /** The height of a day's and of a month's title, which is a tenth larger than body text. */
+  const heading = $derived(Math.max(spaceUnit / 2, Math.ceil(line * 1.1) + 4));
   const rowOptions = $derived({
     // A scroller that measures nothing yet is laid out as a narrow one.
     width: viewportWidth > viewportInset ? viewportWidth - viewportInset : 320,
     target: spaceUnit * 2.75,
     gap: spaceUnit / 16,
-    heading: spaceUnit / 2,
+    heading,
     square: compact,
   });
   /** What stands above a month's rows: its title line. */
-  const monthHead = $derived(spaceUnit / 2);
+  const monthHead = $derived(heading);
   // A month's rows are worked out once for its items at one width; the map lets them go with it.
   const rowsFor = $derived.by(() => {
     const options = rowOptions;
@@ -2468,6 +2473,7 @@
           />
         </div>
       {:else}
+        <LineHeights bind:body={line} />
         <div class={["body", { narrow: compact }]}>
           <div
             bind:this={viewport}
@@ -2567,7 +2573,10 @@
                         style:top="{day.top}px"
                         style:height="{day.height}px"
                       >
-                        <h3 style:inset-block-start="{monthHead}px">
+                        <h3
+                          style:inset-block-start="{monthHead}px"
+                          style:line-height="{heading}px"
+                        >
                           {dayLabel(day.date)}
                         </h3>
                       </div>
@@ -3070,11 +3079,12 @@
     position: sticky;
     z-index: 1;
     margin: 0;
-    block-size: var(--space-8);
-    line-height: var(--space-8);
+    overflow: hidden;
     background: var(--surface);
     font: var(--type-body);
     font-weight: bold;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .tile-canvas {
     position: relative;
