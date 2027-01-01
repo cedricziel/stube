@@ -339,6 +339,10 @@ downloaded stays until the profile is removed.
 4. Enter the server address, username and app password. Select **Private** and
    **Household**. Stop if the client asks to merge or upload all local contacts.
 
+> **Thunderbird on a computer:** Thunderbird reads contacts; do not change them there
+> yet. A contact you add, change or delete in Thunderbird does not reach Stube, and
+> Thunderbird does not always say so. Make changes in Stube until this is fixed.
+
 ### Which address book to use
 
 Your device shows two address books. Contacts in **Private** are only for you. Everyone in
