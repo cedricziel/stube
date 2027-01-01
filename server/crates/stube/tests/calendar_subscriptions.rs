@@ -1,0 +1,2046 @@
+//! Calendar subscriptions: storing one, who enters its address and who sees it.
+#![expect(
+    clippy::unwrap_used,
+    reason = "fixture failures abort the integration test"
+)]
+
+#[path = "common/calendar.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
+mod household;
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+#[path = "common/calendar_people.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
+mod people;
+#[path = "common/phone.rs"]
+mod phone;
+
+use household::{enable, enabled};
+use parity::{Fixture, Reply};
+use people::{Person, count, publish, reaches, set_role};
+use phone::Phone;
+use serde_json::{Value, json};
+use stube_sdk::AccountId;
+use uuid::Uuid;
+
+const SUBSCRIPTIONS: &str = "SELECT count(*) FROM m_calendar.subscriptions";
+const ADDED: &str = "SELECT count(*) FROM m_calendar.calendars WHERE added";
+const INVALID: &str = "urn:stube:problem:validation";
+const FORBIDDEN: &str = "urn:stube:problem:forbidden";
+const NOT_FOUND: &str = "urn:stube:problem:not-found";
+const FULL: &str = "urn:stube:problem:insufficient-storage";
+
+/// A fixture with room for the many assistant calls that every write path needs.
+async fn enabled_for_writes() -> Fixture {
+    let f = Fixture::with_modules_and_env(
+        vec![Box::new(stube_calendar::Calendar::default())],
+        &[
+            ("STUBE_MCP__RATE_LIMIT__TOOL_CALL_BURST", "1000"),
+            ("STUBE_MCP__RATE_LIMIT__TOOL_CALLS_PER_MINUTE", "1000"),
+        ],
+    )
+    .await;
+    enable(&f, f.home).await;
+    f
+}
+
+fn last(id: &str) -> &str {
+    id.rsplit(':').next().unwrap()
+}
+
+fn web(f: &Fixture, account: AccountId) -> String {
+    f.client_token(
+        "stube-web",
+        account,
+        "user",
+        "core:read calendar:read calendar:write",
+        "/api",
+    )
+}
+
+fn keyed() -> (String, String) {
+    let key = Uuid::now_v7().to_string();
+    (format!("\"{key}\""), format!("\"{key}\""))
+}
+
+fn subscribe_with(f: &Fixture, token: &str, body: &Value, key: &str) -> Reply {
+    subscribe_text(f, token, &body.to_string(), key)
+}
+
+fn subscribe_text(f: &Fixture, token: &str, body: &str, key: &str) -> Reply {
+    let headers = [
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", key.to_owned()),
+    ];
+    f.rest_with_headers(
+        token,
+        "POST",
+        "/api/calendar/v1/subscriptions",
+        &headers,
+        Some(body),
+    )
+}
+
+fn rest_with_key(
+    f: &Fixture,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: &Value,
+    key: &str,
+) -> Reply {
+    let headers = [
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", key.to_owned()),
+    ];
+    f.rest_with_headers(token, method, path, &headers, Some(&body.to_string()))
+}
+
+async fn assert_absent(f: &Fixture, needles: &[&str]) {
+    use stube_sdk::db::sqlx::{self, AssertSqlSafe};
+    let pool = f.admin_pool().await;
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables
+         WHERE table_schema='m_calendar' AND table_type='BASE TABLE' ORDER BY table_name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    for needle in needles {
+        let stored: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.idempotency_keys
+             WHERE position(convert_to($1,'UTF8') in coalesce(body,''::bytea)) > 0
+                OR position(convert_to($1,'UTF8') in convert_to(coalesce(headers::text,''),'UTF8')) > 0",
+        )
+        .bind(needle)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, 0, "core.idempotency_keys repeats {needle}");
+        for table in &tables {
+            let query = format!(
+                "SELECT count(*) FROM m_calendar.\"{table}\" AS t
+                 WHERE position(convert_to($1,'UTF8') in
+                       convert_to(row_to_json(t)::text,'UTF8')) > 0"
+            );
+            let found: i64 = sqlx::query_scalar(AssertSqlSafe(query))
+                .bind(needle)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(found, 0, "m_calendar.{table} repeats {needle}");
+        }
+    }
+    pool.close().await;
+}
+
+async fn set_answered_by(f: &Fixture, calendar: Uuid, server: &str) {
+    use stube_sdk::db::sqlx;
+    use stube_sdk::sealer::Sealer as _;
+    let ring = stube_db::master_key::open_key_ring(f.db(), &f.data_dir().join("master.key"))
+        .await
+        .unwrap();
+    let vault = stube_db::sealer::PgSealer::new(ring);
+    let mut context = [0_u8; 32];
+    context[..16].copy_from_slice(f.home.uuid().as_bytes());
+    context[16..].copy_from_slice(calendar.as_bytes());
+    let sealed = vault
+        .seal("stube/calendar/feed-server/v1", &context, server.as_bytes())
+        .unwrap();
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "UPDATE m_calendar.subscriptions SET answered_by=$3
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(f.home)
+    .bind(calendar)
+    .bind(sealed)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+impl Person {
+    /// The calendars that REST and MCP both list.
+    fn listed(&self, f: &Fixture) -> Vec<Value> {
+        let listed = self.rest(f, "GET", "/calendars", "", &Value::Null);
+        assert_eq!(listed.status, 200, "{}", listed.text);
+        let tool = self.tool(f, "list_calendars", &json!({}));
+        assert_eq!(tool.structured(), &listed.body, "{}", tool.text);
+        listed.body["items"].as_array().unwrap().clone()
+    }
+
+    /// Deletes or restores through REST.
+    fn step(&self, f: &Fixture, method: &str, id: &str) -> Reply {
+        let restore = if method == "POST" { "/restore" } else { "" };
+        let path = format!("/calendars/{}{restore}", last(id));
+        self.rest(f, method, &path, "", &Value::Null)
+    }
+}
+
+fn subscribe(f: &Fixture, who: &Person, body: &Value) -> Reply {
+    let (key, _) = keyed();
+    subscribe_with(f, &web(f, who.account), body, &key)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscription_is_the_same_in_both_lists() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({
+            "address": "https://school.example/feed.ics?term=1",
+            "name": "School",
+            "colour": "red",
+        }),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap();
+    assert!(id.starts_with("stube:calendar:added:"), "{id}");
+    assert_eq!(made.body["kind"], "added");
+    assert_eq!(made.body["name"], "School");
+    assert_eq!(made.body["colour"], "red");
+    assert_eq!(made.body["events"], 0);
+    let subscription = &made.body["subscription"];
+    assert_eq!(subscription["state"], "waiting", "{}", made.text);
+    assert_eq!(subscription["refreshed_at"], Value::Null);
+    assert_eq!(subscription["skipped"], 0);
+    assert_eq!(subscription["private"], 0);
+    // A change answer names no server; the lists do.
+    assert!(subscription.get("server").is_none(), "{}", made.text);
+    assert!(subscription.get("answered_by").is_none(), "{}", made.text);
+    assert!(!made.text.contains("feed.ics") && !made.text.contains("term=1"));
+    assert!(!made.text.contains("school.example"));
+
+    let listed = anna.listed(&f);
+    let item = listed.iter().find(|item| item["id"] == id).unwrap();
+    assert_eq!(item["subscription"]["server"], "school.example");
+    assert_eq!(item["subscription"]["state"], "waiting");
+    assert_eq!(item["subscription"]["skipped"], 0);
+    assert_eq!(item["subscription"]["private"], 0);
+    assert_eq!(item["name"], "School");
+    let tool = anna.tool(&f, "list_calendars", &json!({}));
+    let found = tool.structured()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap();
+    assert_eq!(found, item);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_subscription_makes_one_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let (key, _) = keyed();
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"});
+    let made = subscribe_with(&f, &token, &body, &key);
+    let again = subscribe_with(&f, &token, &body, &key);
+    assert_eq!((made.status, again.status), (201, 201));
+    assert_eq!(again.body, made.body);
+    assert_eq!(count(&f, ADDED).await, 1);
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retry_after_losing_the_calendar_is_not_found() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let (key, _) = keyed();
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"});
+    let made = subscribe_with(&f, &token, &body, &key);
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap();
+    assert_eq!(anna.step(&f, "DELETE", id).status, 204);
+    let again = subscribe_with(&f, &token, &body, &key);
+    assert_eq!(
+        (again.status, again.problem()),
+        (404, NOT_FOUND),
+        "{}",
+        again.text
+    );
+    assert_eq!(count(&f, ADDED).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_and_missing_scope_subscribe_to_nothing() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"});
+    for scopes in [
+        "core:read calendar:read",
+        "core:read calendar:write",
+        "core:read",
+    ] {
+        let token = f.client_token("stube-web", anna.account, "user", scopes, "/api");
+        let answer = subscribe_with(&f, &token, &body, &keyed().0);
+        assert_eq!(answer.status, 403, "{scopes}: {}", answer.text);
+        assert_eq!(answer.problem(), FORBIDDEN);
+    }
+    let guest_token = web(&f, anna.account);
+    set_role(&f, anna.account, "guest").await;
+    let answer = subscribe_with(&f, &guest_token, &body, &keyed().0);
+    assert_eq!(
+        (answer.status, answer.problem()),
+        (403, FORBIDDEN),
+        "{}",
+        answer.text
+    );
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 0);
+    assert_eq!(count(&f, ADDED).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn twenty_first_calendar_is_refused() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    for n in 1..20 {
+        let made = anna.rest(
+            &f,
+            "POST",
+            "/calendars",
+            "",
+            &json!({"name": format!("Calendar {n}")}),
+        );
+        assert_eq!(made.status, 201, "{}", made.text);
+    }
+    let token = web(&f, anna.account);
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"});
+    let made = subscribe_with(&f, &token, &body, &keyed().0);
+    assert_eq!(made.status, 201, "{}", made.text);
+    let refused = subscribe_with(&f, &token, &body, &keyed().0);
+    assert_eq!(
+        (refused.status, refused.problem()),
+        (507, FULL),
+        "{}",
+        refused.text
+    );
+    assert_eq!(count(&f, ADDED).await, 20);
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table of refused addresses and their kept answers"
+)]
+async fn wrong_address_is_refused_without_repeating_it() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let secret = "secret-path-token";
+    let long = format!("https://school.example/{}", "a".repeat(2050));
+    let wrong = [
+        "http://school.example/feed.ics?token=secret-path-token",
+        "https://user:secret-path-token@school.example/feed.ics",
+        "https://school.example:8443/feed.ics?token=secret-path-token",
+        "https://127.0.0.1/feed.ics?token=secret-path-token",
+        "https://[::1]/feed.ics?token=secret-path-token",
+        long.as_str(),
+        "not a url secret-path-token",
+    ];
+    for address in wrong {
+        let made = subscribe(&f, &anna, &json!({"address": address, "name": "School"}));
+        assert_eq!(
+            (made.status, made.problem()),
+            (400, INVALID),
+            "{address}: {}",
+            made.text
+        );
+        assert_eq!(
+            made.body["errors"][0]["pointer"], "/address",
+            "{}",
+            made.text
+        );
+        assert!(
+            !made.text.contains(secret) && !made.text.contains("school.example"),
+            "{}",
+            made.text
+        );
+    }
+    assert_eq!(count(&f, ADDED).await, 0);
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 0);
+    let raw: i64 = {
+        let pool = f.admin_pool().await;
+        let found = stube_sdk::db::sqlx::query_scalar(
+            "SELECT count(*) FROM m_calendar.subscriptions
+             WHERE position(convert_to('secret-path-token','UTF8') in address) > 0",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        found
+    };
+    assert_eq!(raw, 0);
+
+    let token = web(&f, anna.account);
+    for (text, wrong_secret) in [
+        ("\"https://school.example/strsecret\"", "strsecret"),
+        (
+            r#"{"name":"x","https://school.example/keysecret":1}"#,
+            "keysecret",
+        ),
+    ] {
+        let (key, _) = keyed();
+        let made = subscribe_text(&f, &token, text, &key);
+        assert_eq!(
+            (made.status, made.problem()),
+            (400, INVALID),
+            "{}",
+            made.text
+        );
+        assert_eq!(
+            made.body["errors"][0]["detail"],
+            "Send a JSON object with an address, a name and an optional colour.",
+            "{}",
+            made.text
+        );
+        assert!(
+            !made.text.contains(wrong_secret)
+                && !made.text.contains("school.example")
+                && !made.text.contains("https://"),
+            "{}",
+            made.text
+        );
+    }
+    assert_absent(
+        &f,
+        &[
+            "secret-path-token",
+            "strsecret",
+            "keysecret",
+            "school.example",
+        ],
+    )
+    .await;
+
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "webcal://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    assert!(made.body["subscription"].get("server").is_none());
+    let listed = anna.listed(&f);
+    let item = listed
+        .iter()
+        .find(|item| item["id"] == made.body["id"])
+        .unwrap();
+    assert_eq!(item["subscription"]["server"], "school.example");
+    assert!(!made.text.contains("feed.ics"));
+    assert_absent(&f, &["feed.ics", "term=1"]).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_refused_subscription_keeps_its_answer() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let (key, _) = keyed();
+    let body = json!({"address": "http://school.example/feed.ics", "name": "School"});
+    let first = subscribe_with(&f, &token, &body, &key);
+    let again = subscribe_with(&f, &token, &body, &key);
+    assert_eq!(
+        (first.status, first.problem()),
+        (400, INVALID),
+        "{}",
+        first.text
+    );
+    assert_eq!(
+        (again.status, again.problem(), &again.body),
+        (400, INVALID, &first.body),
+        "{}",
+        again.text
+    );
+    assert_eq!(again.body["errors"][0]["pointer"], "/address");
+    assert_eq!(count(&f, ADDED).await, 0);
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_refused_calendar_keeps_its_answer() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let (key, _) = keyed();
+    let body = json!({"name": "Private"});
+    let path = "/api/calendar/v1/calendars";
+    let first = rest_with_key(&f, &token, "POST", path, &body, &key);
+    let again = rest_with_key(&f, &token, "POST", path, &body, &key);
+    assert_eq!(
+        (first.status, first.problem()),
+        (400, INVALID),
+        "{}",
+        first.text
+    );
+    assert_eq!(
+        (again.status, again.problem(), &again.body),
+        (400, INVALID, &first.body),
+        "{}",
+        again.text
+    );
+    assert_eq!(again.body["errors"][0]["pointer"], "/name");
+    assert_eq!(count(&f, ADDED).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_refused_restore_keeps_its_answer() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = anna.rest(&f, "POST", "/calendars", "", &json!({"name": "Club"}));
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap();
+    let path = format!("/api/calendar/v1/calendars/{}/restore", last(id));
+    let (key, _) = keyed();
+    let first = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    let again = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    assert_eq!(
+        (first.status, first.problem()),
+        (404, NOT_FOUND),
+        "{}",
+        first.text
+    );
+    assert_eq!(
+        (again.status, &again.body, again.idempotency_replayed()),
+        (404, &first.body, true),
+        "{}",
+        again.text
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_refused_take_over_keeps_its_answer() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = anna.rest(&f, "POST", "/calendars", "", &json!({"name": "Club"}));
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap();
+    let path = format!("/api/calendar/v1/calendars/{}/take-over", last(id));
+    let (key, _) = keyed();
+    let first = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    let again = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    assert_eq!(
+        (first.status, first.problem()),
+        (409, "urn:stube:problem:conflict"),
+        "{}",
+        first.text
+    );
+    assert_eq!(
+        (again.status, &again.body, again.idempotency_replayed()),
+        (409, &first.body, true),
+        "{}",
+        again.text
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each kind of change answer and the table search"
+)]
+async fn change_answers_leave_out_the_server_and_answered_by() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let (key, _) = keyed();
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"});
+    let made = subscribe_with(&f, &token, &body, &key);
+    assert_eq!(made.status, 201, "{}", made.text);
+    assert!(made.body["subscription"].get("server").is_none());
+    assert!(made.body["subscription"].get("answered_by").is_none());
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    set_answered_by(&f, sub_uuid, "files.example.net").await;
+
+    let owner = anna
+        .listed(&f)
+        .into_iter()
+        .find(|item| item["id"] == sub_id)
+        .unwrap();
+    assert_eq!(owner["subscription"]["server"], "school.example");
+    assert_eq!(owner["subscription"]["answered_by"], "files.example.net");
+
+    let (key, _) = keyed();
+    let path = format!("/api/calendar/v1/calendars/{}", last(&sub_id));
+    let renamed = rest_with_key(
+        &f,
+        &token,
+        "PATCH",
+        &path,
+        &json!({"name": "Renamed"}),
+        &key,
+    );
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    assert!(renamed.body["subscription"].get("server").is_none());
+    assert!(renamed.body["subscription"].get("answered_by").is_none());
+    let updated = anna.tool(
+        &f,
+        "update_calendar",
+        &json!({"calendar": sub_id, "name": "Again"}),
+    );
+    assert!(updated.structured()["subscription"].get("server").is_none());
+    assert!(
+        updated.structured()["subscription"]
+            .get("answered_by")
+            .is_none()
+    );
+    let (key, _) = keyed();
+    let display_path = format!("/api/calendar/v1/calendars/{}/display", last(&sub_id));
+    let shown = rest_with_key(
+        &f,
+        &token,
+        "PATCH",
+        &display_path,
+        &json!({"hidden": true}),
+        &key,
+    );
+    assert_eq!(shown.status, 200, "{}", shown.text);
+    assert_eq!(shown.body["hidden"], true);
+    assert!(shown.body["subscription"].get("server").is_none());
+    assert!(shown.body["subscription"].get("answered_by").is_none());
+    let shown = anna.tool(
+        &f,
+        "set_display",
+        &json!({"calendar": sub_id, "colour": "purple"}),
+    );
+    assert_eq!(shown.structured()["hidden"], true, "{}", shown.text);
+    assert!(shown.structured()["subscription"].get("server").is_none());
+    assert!(
+        shown.structured()["subscription"]
+            .get("answered_by")
+            .is_none()
+    );
+
+    assert_eq!(anna.step(&f, "DELETE", &sub_id).status, 204);
+    let restored = anna.tool(&f, "restore_calendar", &json!({"calendar": sub_id}));
+    assert_eq!(
+        restored.structured()["subscription"]["state"],
+        "waiting",
+        "{}",
+        restored.text
+    );
+    assert!(
+        restored.structured()["subscription"]
+            .get("server")
+            .is_none()
+    );
+    assert!(
+        restored.structured()["subscription"]
+            .get("answered_by")
+            .is_none()
+    );
+    let listed = anna
+        .listed(&f)
+        .into_iter()
+        .find(|item| item["id"] == sub_id)
+        .unwrap();
+    assert_eq!(listed["subscription"]["server"], "school.example");
+    assert_eq!(listed["subscription"]["answered_by"], "files.example.net");
+
+    assert_absent(&f, &["school.example", "files.example.net", "feed.ics"]).await;
+    f.stop().await;
+
+    // Take-over is another change answer and names no server.
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": sub_id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "editor",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    set_answered_by(&f, sub_uuid, "files.example.net").await;
+    f.leave_home(anna.account).await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+        1,
+    )
+    .await;
+    let input = json!({"calendar": sub_id, "idempotency_key": "take over"});
+    let answer = ben.confirmed(&f, "take_over_calendar", &input);
+    assert_eq!(
+        answer.structured()["owner"],
+        format!("stube:core:account:{}", ben.account.uuid()),
+        "{}",
+        answer.text
+    );
+    assert!(answer.structured()["subscription"].get("server").is_none());
+    assert!(
+        answer.structured()["subscription"]
+            .get("answered_by")
+            .is_none()
+    );
+    assert_absent(&f, &["school.example", "files.example.net", "feed.ics"]).await;
+    f.stop().await;
+}
+
+fn raw_post(f: &Fixture, token: &str, body: &str, extra: &[(&str, &str)]) -> Reply {
+    let mut headers = vec![
+        ("Authorization".to_owned(), format!("Bearer {token}")),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+        (
+            "Idempotency-Key".to_owned(),
+            format!("\"{}\"", Uuid::now_v7()),
+        ),
+        ("Content-Length".to_owned(), body.len().to_string()),
+    ];
+    headers.extend(
+        extra
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+    );
+    parity::request(
+        &f.addr,
+        "POST",
+        "/api/calendar/v1/subscriptions",
+        &headers,
+        Some(body),
+    )
+}
+
+async fn hub_session(f: &Fixture, account: AccountId) -> (String, String) {
+    use stube_sdk::db::sqlx;
+    let scopes = "core:read calendar:read calendar:write";
+    let (token, sid) = f.session_token("stube-app", account, "user", scopes, "/api");
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let list: Vec<&str> = scopes.split(' ').collect();
+    let resource = format!("http://{}/api", f.addr);
+    sqlx::query(
+        "INSERT INTO core.refresh_families
+         (id, client_id, account_id, household_id, resource, scopes, auth_time, created_at,
+          absolute_expires_at)
+         VALUES ($1,'stube-app',$2,$3,$4,$5,now(),now(),now()+interval '1 day')",
+    )
+    .bind(sid)
+    .bind(account)
+    .bind(f.home)
+    .bind(resource)
+    .bind(list)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let issued = f.rest(&token, "POST", "/bff/handoff", None);
+    assert_eq!(issued.status, 201, "{}", issued.text);
+    let code = issued.body["code"].as_str().unwrap();
+    let headers = [
+        ("Stube-Handoff-Code".to_owned(), code.to_owned()),
+        ("Sec-Fetch-Site".to_owned(), "none".to_owned()),
+    ];
+    let redeem = parity::request(&f.addr, "GET", "/bff/handoff", &headers, None);
+    assert_eq!(redeem.status, 303, "{}", redeem.text);
+    let cookie = redeem.headers["set-cookie"]
+        .split(';')
+        .next()
+        .unwrap()
+        .strip_prefix("__Host-stube_web=")
+        .unwrap()
+        .to_owned();
+    let headers = [("Cookie".to_owned(), format!("__Host-stube_web={cookie}"))];
+    let session = parity::request(&f.addr, "GET", "/bff/session", &headers, None);
+    assert_eq!(session.status, 200, "{}", session.text);
+    (
+        cookie,
+        session.body["csrf_token"].as_str().unwrap().to_owned(),
+    )
+}
+
+fn hub_post(f: &Fixture, session: &(String, String), body: &Value) -> Reply {
+    let (cookie, csrf) = session;
+    let text = body.to_string();
+    let headers = [
+        ("Cookie".to_owned(), format!("__Host-stube_web={cookie}")),
+        ("Sec-Fetch-Site".to_owned(), "same-origin".to_owned()),
+        ("X-Stube-CSRF".to_owned(), csrf.clone()),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+        (
+            "Idempotency-Key".to_owned(),
+            format!("\"{}\"", Uuid::now_v7()),
+        ),
+        ("Content-Length".to_owned(), text.len().to_string()),
+    ];
+    parity::request(
+        &f.addr,
+        "POST",
+        "/api/calendar/v1/subscriptions",
+        &headers,
+        Some(&text),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_and_hub_sessions_subscribe() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let web_token = web(&f, anna.account);
+    let body = json!({"address": "https://school.example/one.ics", "name": "School"});
+    let made = subscribe_with(&f, &web_token, &body, &keyed().0);
+    assert_eq!(made.status, 201, "{}", made.text);
+
+    let session = hub_session(&f, anna.account).await;
+    let body = json!({"address": "https://club.example/two.ics", "name": "Club"});
+    let made = hub_post(&f, &session, &body);
+    assert_eq!(made.status, 201, "{}", made.text);
+    assert_eq!(made.body["subscription"]["state"], "waiting");
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 2);
+    assert_eq!(count(&f, ADDED).await, 2);
+    f.stop().await;
+}
+
+fn registered_client(f: &Fixture) -> String {
+    let body = json!({
+        "client_name": "Agent",
+        "redirect_uris": ["https://agent.example/cb"],
+        "grant_types": ["authorization_code"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        "application_type": "native",
+    })
+    .to_string();
+    let headers = [
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+        ("Content-Length".to_owned(), body.len().to_string()),
+    ];
+    let reply = parity::request(&f.addr, "POST", "/oauth/register", &headers, Some(&body));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    reply.body["client_id"].as_str().unwrap().to_owned()
+}
+
+async fn metadata_client(f: &Fixture) -> String {
+    use stube_sdk::db::sqlx;
+    let id = "https://client.example/client.json";
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "INSERT INTO core.oauth_clients
+         (id,kind,name,redirect_uris,grant_types,auth_method,created_at)
+         VALUES ($1,'cimd','Metadata client','{https://client.example/cb}',
+                 '{authorization_code}','none',now())",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    id.to_owned()
+}
+
+async fn consent(f: &Fixture, account: AccountId, client: &str, scopes: &[&str]) {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "INSERT INTO core.consent_grants
+         (account_id,client_id,household_id,resource,scopes,updated_at)
+         VALUES ($1,$2,$3,'api',$4,now())",
+    )
+    .bind(account)
+    .bind(client)
+    .bind(f.home)
+    .bind(scopes)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+}
+
+fn exchange(f: &Fixture, client: &str, subject: &str, scope: &str) -> String {
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair(
+            "grant_type",
+            "urn:ietf:params:oauth:grant-type:token-exchange",
+        )
+        .append_pair("client_id", client)
+        .append_pair("subject_token", subject)
+        .append_pair(
+            "subject_token_type",
+            "urn:ietf:params:oauth:token-type:access_token",
+        )
+        .append_pair("scope", scope)
+        .finish();
+    let headers = [
+        (
+            "Content-Type".to_owned(),
+            "application/x-www-form-urlencoded".to_owned(),
+        ),
+        ("Content-Length".to_owned(), form.len().to_string()),
+    ];
+    let reply = parity::request(&f.addr, "POST", "/oauth/token", &headers, Some(&form));
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    reply.body["access_token"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines, reason = "a table of delegated callers")]
+async fn no_delegated_client_enters_an_address() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let scopes = "core:read calendar:read calendar:write";
+    let scope_list: Vec<&str> = scopes.split(' ').collect();
+    let pat = format!("pat:{}", Uuid::now_v7());
+    let link_id = Uuid::now_v7();
+    {
+        use stube_sdk::db::sqlx;
+        let pool = f.admin_pool().await;
+        sqlx::query(
+            "INSERT INTO core.share_links
+             (id, household_id, object_type, object_id, relation, token_hash, expires_at, created_by)
+             VALUES ($1,$2,'calendar/added',$3,'viewer',$4,now()+interval '1 hour',$5)",
+        )
+        .bind(link_id)
+        .bind(f.home)
+        .bind(Uuid::now_v7())
+        .bind(vec![7_u8; 32])
+        .bind(anna.account)
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+    }
+    let link = stube_sdk::GlobalId::from_parts("core", "link", link_id).unwrap();
+    let link_token = f.link_token_with_scope(&link, scopes);
+    let registered = registered_client(&f);
+    let metadata = metadata_client(&f).await;
+    consent(&f, anna.account, &registered, &scope_list).await;
+    consent(&f, anna.account, &metadata, &scope_list).await;
+    let registered_token = f.client_token(&registered, anna.account, "user", scopes, "/api");
+    let metadata_token = f.client_token(&metadata, anna.account, "user", scopes, "/api");
+    let exchanged_registered = exchange(&f, &registered, &registered_token, scopes);
+    let exchanged_metadata = exchange(&f, &metadata, &metadata_token, scopes);
+    let tokens: Vec<(&str, String)> = vec![
+        ("registered client", registered_token),
+        ("exchanged registered client", exchanged_registered),
+        ("metadata client", metadata_token),
+        ("exchanged metadata client", exchanged_metadata),
+        (
+            "personal access token",
+            f.client_token(&pat, anna.account, "user", scopes, "/api"),
+        ),
+        (
+            "service account",
+            f.client_token("parity", anna.account, "service", scopes, "/api"),
+        ),
+        ("share link", link_token),
+        (
+            "stube-app",
+            f.client_token("stube-app", anna.account, "user", scopes, "/api"),
+        ),
+        (
+            "stube-tv",
+            f.client_token("stube-tv", anna.account, "user", scopes, "/api"),
+        ),
+        (
+            "service naming stube-web",
+            f.client_token("stube-web", anna.account, "service", scopes, "/api"),
+        ),
+    ];
+    let origin = format!("http://{}", f.addr);
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"});
+    let body = body.to_string();
+    let web_headers = [
+        ("Origin", origin.as_str()),
+        ("Referer", origin.as_str()),
+        ("Sec-Fetch-Site", "same-origin"),
+        ("X-Stube-CSRF", "claims-the-web"),
+    ];
+    let jobs = count(&f, "SELECT count(*) FROM core.jobs").await;
+    let keys = count(&f, "SELECT count(*) FROM core.idempotency_keys").await;
+    for (label, token) in &tokens {
+        for (variant, text, headers) in [
+            ("valid", body.as_str(), &[][..]),
+            ("malformed", "{", &[][..]),
+            ("web headers", body.as_str(), &web_headers[..]),
+        ] {
+            let answer = raw_post(&f, token, text, headers);
+            assert_eq!(
+                (answer.status, answer.problem()),
+                (403, FORBIDDEN),
+                "{label} {variant}: {}",
+                answer.text
+            );
+            assert!(!answer.text.contains("school.example"), "{}", answer.text);
+        }
+    }
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 0);
+    assert_eq!(count(&f, ADDED).await, 0);
+    assert_eq!(count(&f, "SELECT count(*) FROM core.jobs").await, jobs);
+    assert_eq!(
+        count(&f, "SELECT count(*) FROM core.idempotency_keys").await,
+        keys
+    );
+    let requests: i64 = {
+        let pool = f.admin_pool().await;
+        let found = stube_sdk::db::sqlx::query_scalar(
+            "SELECT count(*) FROM m_calendar.subscription_requests",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        found
+    };
+    assert_eq!(requests, 0);
+    f.stop().await;
+}
+
+async fn expired_token(f: &Fixture, account: AccountId) -> String {
+    use stube_identity::tokens::{jwt, keys};
+    let ring = stube_db::master_key::open_key_ring(f.db(), &f.data_dir().join("master.key"))
+        .await
+        .unwrap();
+    let signing = keys::SigningKeys::new(
+        f.db().clone(),
+        std::sync::Arc::new(stube_db::sealer::PgSealer::new(ring)),
+        std::sync::Arc::new(stube_identity::clock::SystemClock),
+    );
+    let key = signing.active(keys::KeyAlg::EdDSA).await.unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let claims = json!({
+        "iss": format!("http://{}", f.addr), "sub": account.to_string(),
+        "aud": format!("http://{}/api", f.addr), "exp": now - 60, "iat": now - 700,
+        "jti": Uuid::now_v7(), "client_id": "stube-web",
+        "scope": "core:read calendar:read calendar:write", "kind": "user",
+        "sid": Uuid::now_v7(), "auth_time": now - 700,
+        "hh": f.home.to_string(),
+    });
+    jwt::sign(&key, jwt::ACCESS_TYP, &claims).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gateway_refuses_other_credentials_as_before() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let scopes = "core:read calendar:read calendar:write";
+    let mcp_token = f.client_token("parity", anna.account, "agent", scopes, "/mcp");
+    let expired = expired_token(&f, anna.account).await;
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"}).to_string();
+    for token in [&mcp_token, &expired] {
+        let answer = raw_post(&f, token, &body, &[]);
+        assert_eq!(
+            (answer.status, answer.problem()),
+            (401, "urn:stube:problem:unauthenticated"),
+            "{}",
+            answer.text
+        );
+    }
+    let headers = [
+        ("Content-Type", "application/json"),
+        ("Idempotency-Key", "\"phone\""),
+    ];
+    let answer = anna
+        .phone
+        .send("POST", "/api/calendar/v1/subscriptions", &headers, &body);
+    assert_eq!(
+        (answer.status, answer.problem()),
+        (401, "urn:stube:problem:unauthenticated"),
+        "{}",
+        answer.text
+    );
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 0);
+    assert_eq!(count(&f, ADDED).await, 0);
+    f.stop().await;
+}
+
+fn has_property(value: &Value, name: &str) -> bool {
+    match value {
+        Value::Object(members) => members.iter().any(|(key, value)| {
+            (key == "properties"
+                && value
+                    .as_object()
+                    .is_some_and(|props| props.contains_key(name)))
+                || has_property(value, name)
+        }),
+        Value::Array(items) => items.iter().any(|item| has_property(item, name)),
+        _ => false,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_tool_takes_an_address() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let listed = f.mcp_list(&anna.callers.1);
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let tools = listed.body["result"]["tools"].as_array().unwrap();
+    let calendar: Vec<_> = tools
+        .iter()
+        .filter(|tool| {
+            tool["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("calendar_"))
+        })
+        .collect();
+    assert!(calendar.len() >= 10, "{}", listed.text);
+    for tool in calendar {
+        let schema = &tool["inputSchema"];
+        assert!(!has_property(schema, "address"), "{tool}");
+        assert!(!has_property(schema, "url"), "{tool}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tools_name_the_fixed_form() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let listed = f.mcp_list(&anna.callers.1);
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    let tools = listed.body["result"]["tools"].as_array().unwrap();
+    for name in ["calendar_create_calendar", "calendar_list_calendars"] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let description = tool["description"].as_str().unwrap();
+        assert!(
+            description.contains("/calendar/subscribe"),
+            "{name}: {description}"
+        );
+        assert!(
+            !description.contains("/calendar/subscribe?"),
+            "{name}: {description}"
+        );
+        assert!(
+            description.contains("no name, address or query"),
+            "{name}: {description}"
+        );
+        assert!(
+            description.contains("do not ask for the address"),
+            "{name}: {description}"
+        );
+    }
+    f.stop().await;
+}
+
+const PICKUP: &str = include_str!("../../../../docs/calendar/pickup.ics");
+
+async fn seed_event(f: &Fixture, calendar: Uuid) -> (Uuid, Uuid) {
+    use stube_sdk::db::sqlx;
+    let id = Uuid::now_v7();
+    let tag = Uuid::now_v7();
+    let ical = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:seeded@example\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270323T100000Z\r\nDTEND:20270323T110000Z\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Seeded\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "INSERT INTO m_calendar.events
+         (household_id,id,href,uid,etag,payload,indexed,calendar_id)
+         VALUES ($1,$2,'seeded.ics','seeded@example',$3,$4,true,$5)",
+    )
+    .bind(f.home)
+    .bind(id)
+    .bind(tag)
+    .bind(ical)
+    .bind(calendar)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    (id, tag)
+}
+
+fn check_rest(reply: &Reply, status: u16, problem: &str, label: &str) {
+    assert_eq!(
+        (reply.status, reply.problem()),
+        (status, problem),
+        "{label}: {}",
+        reply.text
+    );
+}
+
+fn check_tool(reply: &Reply, status: u16, problem: &str, label: &str) {
+    assert_eq!(
+        reply.tool_problem()["status"],
+        status,
+        "{label}: {}",
+        reply.text
+    );
+    assert_eq!(
+        reply.tool_problem()["type"],
+        problem,
+        "{label}: {}",
+        reply.text
+    );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test names the target and the expected refusal once"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "every write path is tried in one place"
+)]
+fn attempt_writes(
+    f: &Fixture,
+    who: &Person,
+    sub_id: &str,
+    sub_uuid: Uuid,
+    event_id: Uuid,
+    tag: Uuid,
+    status: u16,
+    problem: &str,
+) {
+    let tag_header = format!("\"{tag}\"");
+    let event_global = format!("stube:calendar:event:{event_id}");
+    let fresh = Uuid::now_v7();
+    let local = |path: &str| format!("/api/calendar/v1{path}");
+    let private = who
+        .listed(f)
+        .into_iter()
+        .find(|item| item["kind"] == "private")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (own_id, own_tag) = who.create(f, &private, "Own event");
+    // REST routes that write events.
+    let reply = who.rest(f, "POST", "/events", "", &people::event(sub_id, "Another"));
+    check_rest(&reply, status, problem, "POST /events");
+    let body = json!({"calendar": sub_id, "ical": PICKUP});
+    let reply = who.rest(f, "PUT", &format!("/events/{fresh}"), "", &body);
+    check_rest(&reply, status, problem, "PUT /events");
+    let reply = who.rest(
+        f,
+        "PATCH",
+        &format!("/events/{event_id}"),
+        &tag_header,
+        &json!({"title": "Changed"}),
+    );
+    check_rest(&reply, status, problem, "PATCH /events");
+    let reply = who.rest(
+        f,
+        "DELETE",
+        &format!("/events/{event_id}"),
+        &tag_header,
+        &Value::Null,
+    );
+    check_rest(&reply, status, problem, "DELETE /events");
+    let reply = who.rest(
+        f,
+        "POST",
+        &format!("/events/{event_id}/move"),
+        &tag_header,
+        &json!({"calendar": private}),
+    );
+    check_rest(&reply, status, problem, "POST /events/move out");
+    let reply = who.rest(
+        f,
+        "POST",
+        &format!("/events/{own_id}/move"),
+        &own_tag,
+        &json!({"calendar": sub_id}),
+    );
+    check_rest(&reply, status, problem, "POST /events/move in");
+    let day = "2027-03-23";
+    let reply = who.rest(
+        f,
+        "PATCH",
+        &format!("/events/{event_id}"),
+        &tag_header,
+        &json!({"recurrence_id": day, "title": "One day"}),
+    );
+    check_rest(&reply, status, problem, "PATCH single day");
+    let reply = who.rest(
+        f,
+        "DELETE",
+        &format!("/events/{event_id}?recurrence_id={day}"),
+        &tag_header,
+        &Value::Null,
+    );
+    check_rest(&reply, status, problem, "DELETE single day");
+    let reply = who.rest(
+        f,
+        "PATCH",
+        &format!("/events/{event_id}"),
+        &tag_header,
+        &json!({"reminders": [{"minutes_before_start": 10}]}),
+    );
+    check_rest(&reply, status, problem, "PATCH reminder");
+    let file = [("Content-Type", "text/calendar".to_owned())];
+    let import = local(&format!("/calendars/{sub_uuid}/import?dry_run=false"));
+    let reply = f.rest_with_headers(&who.callers.0, "POST", &import, &file, Some(PICKUP));
+    check_rest(&reply, status, problem, "POST import");
+
+    // MCP tools that write events.
+    let reply = who.tool(f, "create_event", &people::event(sub_id, "Another"));
+    check_tool(&reply, status, problem, "create_event");
+    let reply = who.tool(
+        f,
+        "put_event",
+        &json!({"id": format!("stube:calendar:event:{fresh}"), "calendar": sub_id, "ical": PICKUP}),
+    );
+    check_tool(&reply, status, problem, "put_event");
+    let reply = who.tool(
+        f,
+        "update_event",
+        &json!({"id": event_global, "if_match": tag_header, "title": "Changed"}),
+    );
+    check_tool(&reply, status, problem, "update_event");
+    let reply = who.tool(
+        f,
+        "delete_event",
+        &json!({"id": event_global, "if_match": tag_header}),
+    );
+    check_tool(&reply, status, problem, "delete_event");
+    let reply = who.confirmed(
+        f,
+        "move_event",
+        &json!({"id": event_global, "if_match": tag_header, "calendar": private}),
+    );
+    check_tool(&reply, status, problem, "move_event out");
+    let reply = who.confirmed(
+        f,
+        "move_event",
+        &json!({
+            "id": format!("stube:calendar:event:{own_id}"),
+            "if_match": own_tag,
+            "calendar": sub_id,
+        }),
+    );
+    check_tool(&reply, status, problem, "move_event in");
+    let reply = who.tool(
+        f,
+        "update_event",
+        &json!({"id": event_global, "if_match": tag_header, "recurrence_id": day, "title": "One day"}),
+    );
+    check_tool(&reply, status, problem, "update_event single day");
+    let reply = who.tool(
+        f,
+        "delete_event",
+        &json!({"id": event_global, "if_match": tag_header, "recurrence_id": day}),
+    );
+    check_tool(&reply, status, problem, "delete_event single day");
+    let reply = who.confirmed(
+        f,
+        "update_event",
+        &json!({"id": event_global, "if_match": tag_header, "reminders": [{"minutes_before_start": 10}]}),
+    );
+    check_tool(&reply, status, problem, "update_event reminder");
+    let reply = who.confirmed(
+        f,
+        "import_events",
+        &json!({"calendar": sub_id, "ical": PICKUP, "dry_run": false}),
+    );
+    check_tool(&reply, status, problem, "import_events");
+
+    // CalDAV writes at the subscription's address.
+    let put_path = format!("/dav/calendar/{sub_uuid}/new.ics");
+    let put_headers = [("Content-Type", "text/calendar"), ("If-None-Match", "*")];
+    let reply = who.phone.send("PUT", &put_path, &put_headers, PICKUP);
+    let del_path = format!("/dav/calendar/{sub_uuid}/seeded.ics");
+    let del_headers = [("If-Match", tag_header.as_str())];
+    let gone = who.phone.send("DELETE", &del_path, &del_headers, "");
+    for (label, reply) in [("CalDAV PUT", &reply), ("CalDAV DELETE", &gone)] {
+        assert_eq!(reply.status, status, "{label}: {}", reply.text);
+        if status == 403 {
+            assert!(
+                reply.text.contains("<D:need-privileges>"),
+                "{label}: {}",
+                reply.text
+            );
+            assert!(
+                reply.text.contains("<D:write-content/>")
+                    || reply.text.contains("<D:bind/>")
+                    || reply.text.contains("<D:unbind/>"),
+                "{label}: {}",
+                reply.text
+            );
+        }
+    }
+}
+
+async fn other_household_member(f: &Fixture) -> Person {
+    f.join_other().await;
+    enable(f, f.other).await;
+    f.approve_client_in(f.account, parity::CLIENT, f.other)
+        .await;
+    let scopes = "core:read calendar:read calendar:write";
+    Person {
+        account: f.account,
+        callers: (
+            f.token("user", scopes, "/api", f.other),
+            f.token("agent", scopes, "/mcp", f.other),
+        ),
+        phone: Phone::scoped_in(f, f.other, f.account, &["calendar:read", "calendar:write"]).await,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_write_reaches_a_subscription() {
+    use stube_sdk::db::sqlx;
+    let f = enabled_for_writes().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carl = Person::new(&f, f.new_member().await).await;
+    let other = other_household_member(&f).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": sub_id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "editor",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let (event_id, tag) = seed_event(&f, sub_uuid).await;
+
+    // The owner and the person who "can change" see the subscription, but read only.
+    for (who, label) in [(&anna, "owner"), (&ben, "editor")] {
+        let listed = who.listed(&f);
+        let item = listed.iter().find(|item| item["id"] == sub_id).unwrap();
+        assert_eq!(item["can_change"], false, "{label}: {item}");
+        attempt_writes(&f, who, &sub_id, sub_uuid, event_id, tag, 403, FORBIDDEN);
+    }
+    for who in [&carl, &other] {
+        attempt_writes(&f, who, &sub_id, sub_uuid, event_id, tag, 404, NOT_FOUND);
+    }
+
+    // A token that can write and cannot read finds no subscription at all.
+    let write_only = f.token_for(anna.account, "user", "core:read calendar:write", "/api");
+    let answer = f.rest_with_headers(
+        &write_only,
+        "POST",
+        "/api/calendar/v1/events",
+        &[("Content-Type", "application/json".to_owned())],
+        Some(&people::event(&sub_id, "Another").to_string()),
+    );
+    assert_eq!(answer.status, 404, "{}", answer.text);
+    assert!(
+        !anna
+            .listed(&f)
+            .iter()
+            .any(|item| item["id"] == sub_id && item["can_change"] == true)
+    );
+
+    // Nothing moved, changed or was added.
+    let pool = f.admin_pool().await;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id,payload FROM m_calendar.events
+         WHERE household_id=$1 AND calendar_id=$2 ORDER BY id",
+    )
+    .bind(f.home)
+    .bind(sub_uuid)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, event_id);
+    let read = anna.text(&f, &event_id.to_string());
+    assert_eq!(read.status, 200, "{}", read.text);
+    assert_eq!(read.body["event"]["title"], "Seeded");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_may_only_read_a_subscription() {
+    use stube_sdk::db::sqlx;
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_uuid = Uuid::parse_str(last(made.body["id"].as_str().unwrap())).unwrap();
+    let (event_id, tag) = seed_event(&f, sub_uuid).await;
+    let folder = format!("/dav/calendar/{sub_uuid}/");
+    let properties = anna.phone.send("PROPFIND", &folder, &[("Depth", "0")], "");
+    assert_eq!(properties.status, 207, "{}", properties.text);
+    assert!(
+        properties
+            .text
+            .contains("<D:privilege><D:read/></D:privilege>"),
+        "{}",
+        properties.text
+    );
+    for write in ["write-content", "write-properties", "bind", "unbind"] {
+        assert!(
+            !properties
+                .text
+                .contains(&format!("<D:privilege><D:{write}/></D:privilege>")),
+            "{write}: {}",
+            properties.text
+        );
+    }
+    let file = format!("{folder}seeded.ics");
+    let got = anna.phone.send("GET", &file, &[], "");
+    assert_eq!(got.status, 200, "{}", got.text);
+    assert!(got.text.contains("SUMMARY:Seeded"), "{}", got.text);
+
+    let new = format!("{folder}new.ics");
+    let saved = anna.phone.send(
+        "PUT",
+        &new,
+        &[("Content-Type", "text/calendar"), ("If-None-Match", "*")],
+        PICKUP,
+    );
+    assert_eq!(saved.status, 403, "{}", saved.text);
+    assert!(saved.text.contains("<D:need-privileges>"), "{}", saved.text);
+    let tag_header = format!("\"{tag}\"");
+    let replaced = anna.phone.send(
+        "PUT",
+        &file,
+        &[("Content-Type", "text/calendar"), ("If-Match", &tag_header)],
+        PICKUP,
+    );
+    assert_eq!(replaced.status, 403, "{}", replaced.text);
+    assert!(
+        replaced.text.contains("<D:need-privileges>"),
+        "{}",
+        replaced.text
+    );
+    let deleted = anna
+        .phone
+        .send("DELETE", &file, &[("If-Match", &tag_header)], "");
+    assert_eq!(deleted.status, 403, "{}", deleted.text);
+    assert!(
+        deleted.text.contains("<D:need-privileges>"),
+        "{}",
+        deleted.text
+    );
+
+    let pool = f.admin_pool().await;
+    let rows: Vec<(Uuid, String, Uuid)> = sqlx::query_as(
+        "SELECT id,href,etag FROM m_calendar.events
+         WHERE household_id=$1 AND calendar_id=$2 ORDER BY id",
+    )
+    .bind(f.home)
+    .bind(sub_uuid)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(rows, vec![(event_id, "seeded.ics".to_owned(), tag)]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_sees_who_a_subscription_is_shared_with() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carl = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    for (who, role) in [(&ben, "viewer"), (&carl, "editor")] {
+        let shared = f.rest(
+            &anna.callers.0,
+            "POST",
+            "/api/v1/shares",
+            Some(json!({
+                "object": sub_id,
+                "subject": format!("stube:core:account:{}", who.account.uuid()),
+                "role": role,
+            })),
+        );
+        assert!(shared.status < 300, "{}", shared.text);
+    }
+    let question = |who: &Person| {
+        let input = json!({"calendar": sub_id, "idempotency_key": Uuid::now_v7()});
+        let asked = who.asks(&f, "delete_calendar", &input);
+        asked.body["result"]["inputRequests"]["confirm"]["params"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mut people = vec![
+        format!("stube:core:account:{}", ben.account.uuid()),
+        format!("stube:core:account:{}", carl.account.uuid()),
+    ];
+    people.sort();
+    let listed = anna.listed(&f);
+    let item = listed.iter().find(|item| item["id"] == sub_id).unwrap();
+    assert_eq!(item["seen_by"], "people", "{item}");
+    assert_eq!(item["people"], json!(people), "{item}");
+    assert_eq!(item["can_change"], false, "{item}");
+    let owner_question = question(&anna);
+    assert!(
+        owner_question.contains("seen by you and 2 other people"),
+        "{owner_question}"
+    );
+
+    let listed = carl.listed(&f);
+    let item = listed.iter().find(|item| item["id"] == sub_id).unwrap();
+    assert_eq!(item["seen_by"], "people", "{item}");
+    assert!(item.get("people").is_none(), "{item}");
+    assert_eq!(item["can_change"], false, "{item}");
+    let editor_question = question(&carl);
+    assert!(
+        editor_question.contains("seen by other people too"),
+        "{editor_question}"
+    );
+    assert!(
+        !editor_question.contains("2 other people"),
+        "{editor_question}"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscription_stays_read_only_after_rename_and_restore() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let (event_id, tag) = seed_event(&f, sub_uuid).await;
+    let tag_header = format!("\"{tag}\"");
+    let path = format!("/calendars/{}", last(&sub_id));
+    let renamed = anna.rest(&f, "PATCH", &path, "", &json!({"name": "Renamed"}));
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    check_rest(
+        &anna.rest(&f, "POST", "/events", "", &people::event(&sub_id, "New")),
+        403,
+        FORBIDDEN,
+        "after rename create",
+    );
+    check_rest(
+        &anna.rest(
+            &f,
+            "PATCH",
+            &format!("/events/{event_id}"),
+            &tag_header,
+            &json!({"title": "Changed"}),
+        ),
+        403,
+        FORBIDDEN,
+        "after rename change",
+    );
+    assert_eq!(anna.step(&f, "DELETE", &sub_id).status, 204);
+    let restored = anna.step(&f, "POST", &sub_id);
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    assert_eq!(restored.body["subscription"]["state"], "waiting");
+    assert_eq!(restored.body["can_change"], false);
+    check_rest(
+        &anna.rest(&f, "POST", "/events", "", &people::event(&sub_id, "New")),
+        403,
+        FORBIDDEN,
+        "after restore create",
+    );
+    check_rest(
+        &anna.rest(
+            &f,
+            "PATCH",
+            &format!("/events/{event_id}"),
+            &tag_header,
+            &json!({"title": "Changed"}),
+        ),
+        403,
+        FORBIDDEN,
+        "after restore change",
+    );
+    check_tool(
+        &anna.tool(&f, "create_event", &people::event(&sub_id, "New")),
+        403,
+        FORBIDDEN,
+        "after restore create_event",
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscription_stays_read_only_after_take_over() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let (_event_id, _tag) = seed_event(&f, sub_uuid).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": sub_id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "editor",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    f.leave_home(anna.account).await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+        1,
+    )
+    .await;
+    let path = format!("/calendars/{}/take-over", last(&sub_id));
+    let taken = ben.rest(&f, "POST", &path, "", &Value::Null);
+    assert_eq!(taken.status, 200, "{}", taken.text);
+    assert_eq!(taken.body["can_change"], false, "{}", taken.text);
+    check_rest(
+        &ben.rest(&f, "POST", "/events", "", &people::event(&sub_id, "New")),
+        403,
+        FORBIDDEN,
+        "after take-over create",
+    );
+    let renamed = ben.rest(
+        &f,
+        "PATCH",
+        &format!("/calendars/{}", last(&sub_id)),
+        "",
+        &json!({"name": "Mine now"}),
+    );
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    check_rest(
+        &ben.rest(
+            &f,
+            "POST",
+            &format!("/events/{}/move", Uuid::now_v7()),
+            &format!("\"{}\"", Uuid::new_v4()),
+            &json!({"calendar": sub_id}),
+        ),
+        403,
+        FORBIDDEN,
+        "after take-over move",
+    );
+    f.stop().await;
+}
+
+async fn seed_search_event(f: &Fixture, calendar: Uuid, title: &str) -> (Uuid, Uuid) {
+    use stube_sdk::db::sqlx;
+    let id = Uuid::now_v7();
+    let tag = Uuid::now_v7();
+    let ical = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:searched-{id}@example\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270323T100000Z\r\nDTEND:20270323T110000Z\r\nSUMMARY:{title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "INSERT INTO m_calendar.events
+         (household_id,id,href,uid,etag,payload,indexed,calendar_id,revision)
+         VALUES ($1,$2,$3,$4,$5,$6,true,$7,1)",
+    )
+    .bind(f.home)
+    .bind(id)
+    .bind(format!("{id}.ics"))
+    .bind(format!("searched-{id}@example"))
+    .bind(tag)
+    .bind(&ical)
+    .bind(calendar)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.search_documents
+         (household_id,object_id,kind,revision,title,body,lang,facets,created_at,updated_at,
+          generation,tsv,fold,audience_kind,audience_id)
+         VALUES ($1,$2,'calendar/event',1,$3,'Harbour school events','simple','{}'::jsonb,
+                 now(),now(),1,core.search_tsv3('simple',$3,'Harbour school events'),$4,
+                 'calendar/added',$5)",
+    )
+    .bind(f.home)
+    .bind(id)
+    .bind(title)
+    .bind(stube_search::INDEX_FOLD)
+    .bind(calendar)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    (id, tag)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop covers every surface and every caller"
+)]
+async fn nobody_else_finds_a_subscription() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.new_member().await).await;
+    let admin = Person::new(&f, f.new_member().await).await;
+    let member = Person::new(&f, f.new_member().await).await;
+    let guest = Person::new(&f, f.new_member().await).await;
+    guest.listed(&f);
+    set_role(&f, owner.account, "owner").await;
+    set_role(&f, admin.account, "admin").await;
+    set_role(&f, guest.account, "guest").await;
+    let other = other_household_member(&f).await;
+
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let (event_id, _) = seed_search_event(&f, sub_uuid, "Harbour school").await;
+    let event_global = format!("stube:calendar:event:{event_id}");
+    let known = |f: &Fixture, who: &Person, query: &str| {
+        let path = format!("/api/v1/search?mode=lexical&query={query}");
+        f.rest(&who.callers.0, "GET", &path, None)
+    };
+    assert!(
+        known(&f, &anna, "harbour").text.contains("Harbour school"),
+        "the owner finds the seeded event"
+    );
+    let resolved = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/objects/resolve",
+        Some(json!({"ids": [sub_id]})),
+    );
+    assert_eq!(
+        resolved.body["items"].as_array().unwrap().len(),
+        1,
+        "{}",
+        resolved.text
+    );
+
+    for (who, label) in [
+        (&owner, "household owner"),
+        (&admin, "admin"),
+        (&member, "member"),
+        (&guest, "guest"),
+        (&other, "other household"),
+    ] {
+        let listed = who.listed(&f);
+        assert!(
+            listed
+                .iter()
+                .all(|item| item["id"] != sub_id && item["name"] != "School"),
+            "{label}: {listed:?}"
+        );
+        let replied = who.rest(&f, "GET", &format!("/events/{event_id}"), "", &Value::Null);
+        check_rest(&replied, 404, NOT_FOUND, &format!("{label} GET event"));
+        let exported = who.rest(
+            &f,
+            "GET",
+            &format!("/calendars/{sub_uuid}/export"),
+            "",
+            &Value::Null,
+        );
+        check_rest(&exported, 404, NOT_FOUND, &format!("{label} export"));
+        let mut query = household::MARCH.to_vec();
+        query.push(("calendar", sub_id.as_str()));
+        let days = household::occurrences(&f, &who.callers, &query);
+        assert_eq!(days.problem(), NOT_FOUND, "{label}: {}", days.text);
+        let args = json!({"calendar": sub_id, "from": "2027-03-01", "to": "2027-04-01", "time_zone": "Europe/Berlin"});
+        let tool = who.tool(&f, "list_occurrences", &args);
+        check_tool(&tool, 404, NOT_FOUND, &format!("{label} list_occurrences"));
+
+        let got = who.rest(&f, "GET", &format!("/events/{event_id}"), "", &Value::Null);
+        check_rest(&got, 404, NOT_FOUND, &format!("{label} event"));
+        let tool = who.tool(&f, "get_event", &json!({"id": event_global}));
+        check_tool(&tool, 404, NOT_FOUND, &format!("{label} get_event"));
+
+        let search = known(&f, who, "harbour");
+        assert!(
+            search.body["items"].as_array().unwrap().is_empty(),
+            "{label}: {}",
+            search.text
+        );
+        assert!(
+            !search.text.contains("Harbour school") && !search.text.contains("School"),
+            "{label}: {}",
+            search.text
+        );
+        let tool = f.mcp_call(
+            &who.callers.1,
+            "core_search",
+            &json!({"query": "harbour", "mode": "lexical"}),
+        );
+        assert!(
+            tool.structured()["items"]
+                .as_array()
+                .is_some_and(Vec::is_empty),
+            "{label}: {}",
+            tool.text
+        );
+        assert!(
+            !tool.text.contains("Harbour school"),
+            "{label}: {}",
+            tool.text
+        );
+
+        let folder = format!("/dav/calendar/{sub_uuid}/");
+        let file = format!("{folder}{event_id}.ics");
+        for (method, path) in [
+            ("PROPFIND", folder.as_str()),
+            ("REPORT", folder.as_str()),
+            ("GET", file.as_str()),
+        ] {
+            let answer = who.phone.send(method, path, &[("Depth", "1")], "");
+            assert_eq!(answer.status, 404, "{label} {method}: {}", answer.text);
+            assert!(
+                !answer.text.contains("School") && !answer.text.contains(&sub_uuid.to_string()),
+                "{label} {method}: {}",
+                answer.text
+            );
+        }
+        let home = who
+            .phone
+            .send("PROPFIND", "/dav/calendar/", &[("Depth", "1")], "");
+        assert_eq!(home.status, 207, "{label}: {}", home.text);
+        assert!(
+            !home.text.contains(&sub_uuid.to_string()) && !home.text.contains("School"),
+            "{label}: {}",
+            home.text
+        );
+
+        for (kind, id) in [
+            ("calendar", sub_id.as_str()),
+            ("event", event_global.as_str()),
+        ] {
+            let resolve = f.rest(
+                &who.callers.0,
+                "POST",
+                "/api/v1/objects/resolve",
+                Some(json!({"ids": [id]})),
+            );
+            assert_eq!(resolve.status, 200, "{label} {kind}: {}", resolve.text);
+            assert!(
+                resolve.body["items"].as_array().is_some_and(Vec::is_empty),
+                "{label} {kind}: {}",
+                resolve.text
+            );
+            assert!(
+                !resolve.text.contains("School") && !resolve.text.contains("Harbour school"),
+                "{label} {kind}: {}",
+                resolve.text
+            );
+        }
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_owner_learns_the_server() {
+    use stube_sdk::db::sqlx;
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": sub_id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "UPDATE m_calendar.subscriptions
+         SET skipped=2,withheld=3,problem='too_large'
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(f.home)
+    .bind(sub_uuid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    set_answered_by(&f, sub_uuid, "files.example.net").await;
+
+    let anna_item = anna
+        .listed(&f)
+        .into_iter()
+        .find(|item| item["id"] == sub_id)
+        .unwrap();
+    let owner = &anna_item["subscription"];
+    assert_eq!(owner["server"], "school.example", "{owner}");
+    assert_eq!(owner["answered_by"], "files.example.net", "{owner}");
+    assert_eq!(owner["problem"], "too_large", "{owner}");
+    assert_eq!(owner["skipped"], 2, "{owner}");
+    assert_eq!(owner["private"], 3, "{owner}");
+    assert_eq!(owner["state"], "failing", "{owner}");
+    assert_eq!(owner["refreshed_at"], Value::Null, "{owner}");
+    assert!(!anna_item.to_string().contains("feed.ics"));
+
+    let ben_item = ben
+        .listed(&f)
+        .into_iter()
+        .find(|item| item["id"] == sub_id)
+        .unwrap();
+    let viewer = &ben_item["subscription"];
+    assert_eq!(viewer["state"], "failing", "{viewer}");
+    assert_eq!(viewer["refreshed_at"], Value::Null, "{viewer}");
+    for hidden in ["server", "answered_by", "problem", "skipped", "private"] {
+        assert!(viewer.get(hidden).is_none(), "{hidden}: {viewer}");
+    }
+    let tool = f.mcp_call(&ben.callers.1, "calendar_list_calendars", &json!({}));
+    let item = tool.structured()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == sub_id)
+        .unwrap();
+    assert_eq!(&item["subscription"], viewer);
+    assert!(!ben_item.to_string().contains("school.example"));
+    assert!(!ben_item.to_string().contains("files.example.net"));
+    assert!(!tool.text.contains("school.example") && !tool.text.contains("feed.ics"));
+    assert!(!tool.text.contains("files.example.net"));
+    f.stop().await;
+}

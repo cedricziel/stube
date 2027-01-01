@@ -6,7 +6,7 @@ use crate::{
     calendars::{ADDED, CalendarInfo, CalendarKind, CalendarSeenBy, schemas},
     display::forget_lost,
     fields::invalid,
-    manage::{answer, describe, open, still_theirs},
+    manage::{answer, describe, open, replayed, still_theirs},
 };
 use axum::{
     Extension,
@@ -129,10 +129,7 @@ async fn restore_one(
 ) -> Result<Response, Problem> {
     let mut store = open(&ctx, &p).await?;
     let stored = if let Some(Extension(stored)) = replay {
-        let earlier =
-            serde_json::from_slice(&stored.body).map_err(|error| Problem::internal(&error))?;
-        still_theirs(&store, &earlier)?;
-        stored
+        replayed(&store, stored)?
     } else {
         store = store.deleted(&ctx, &p).await?;
         let response = answer(200, &restore(&ctx, &p, &mut store, Named::Path(id)).await?)?;

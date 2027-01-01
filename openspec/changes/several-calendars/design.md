@@ -178,6 +178,10 @@ A person who can change a calendar puts events there under the audience it has t
 owner can widen it later. The form tells everyone but the owner: "Anna can share this
 calendar with more people."
 
+For a calendar that follows a feed (`calendar-ics-subscriptions`), `can_change` is false for
+its owner too. The owner only renames, recolours, shares, hides and ends it, and nobody can
+change its events.
+
 `GET /calendars` says `seen_by`: `you`, `household` or `people`. Someone who can change
 it also gets the accounts, since they publish to them. Someone who can only see it gets
 the owner and `people` without a list, as in albums.

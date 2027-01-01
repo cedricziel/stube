@@ -32,6 +32,14 @@ class CalendarApi {
     decode: (json) => CalendarSavedEvent.fromJson(json as Map<String, dynamic>),
   );
 
+  /// createSubscription
+  Future<CalendarInfo> createSubscription({required SubscriptionDraft body}) =>
+      _client.post<CalendarInfo>(
+        '/api/calendar/v1/subscriptions',
+        body: body.toJson(),
+        decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+      );
+
   /// deleteCalendar
   Future<void> deleteCalendar({required String id}) =>
       _client.delete<void>('/api/calendar/v1/calendars/${id}');

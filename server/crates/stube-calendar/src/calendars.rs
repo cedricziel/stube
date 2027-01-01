@@ -5,6 +5,7 @@ use crate::{
     birthdays::{self, Entry},
     database_error,
     fields::invalid,
+    subscriptions::{self, SubscriptionInfo},
 };
 use axum::{
     Json,
@@ -52,25 +53,45 @@ pub(crate) struct Place {
     id: Uuid,
     kind: CalendarKind,
     edits: bool,
+    subscribed: bool,
 }
 
 impl Place {
     pub(crate) const fn new(id: Uuid, kind: CalendarKind, edits: bool) -> Self {
-        Self { id, kind, edits }
+        Self {
+            id,
+            kind,
+            edits,
+            subscribed: false,
+        }
+    }
+
+    /// A subscribed calendar, which nobody can write to.
+    pub(crate) const fn subscribed(id: Uuid, kind: CalendarKind, edits: bool) -> Self {
+        Self {
+            id,
+            kind,
+            edits,
+            subscribed: true,
+        }
     }
 
     /// Whether the caller can change what is in it, with this token.
     pub(crate) const fn edits(self) -> bool {
-        self.edits
+        self.edits && !self.subscribed
     }
 
     /// Refuses who can only see it.
     pub(crate) fn editable(self) -> Result<Self, Problem> {
-        if self.edits {
+        if self.edits() {
             Ok(self)
         } else {
             Err(Problem::core(CoreProblem::Forbidden))
         }
+    }
+
+    pub(crate) const fn is_subscribed(self) -> bool {
+        self.subscribed
     }
 
     pub(crate) const fn id(self) -> Uuid {
@@ -226,7 +247,7 @@ pub(crate) struct CalendarInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     can_take_over: Option<bool>,
     /// The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
-    /// who can change it, because they publish there.
+    /// who can change it or owns a subscription, because they choose who sees it.
     #[serde(skip_serializing_if = "Option::is_none")]
     people: Option<Vec<String>>,
     /// Only for a deleted calendar: until when it can be restored (RFC 3339).
@@ -236,6 +257,9 @@ pub(crate) struct CalendarInfo {
     /// takes no events, and a birthday changes in its contact.
     #[serde(skip_serializing_if = "Option::is_none")]
     birthdays: Option<bool>,
+    /// Only for a subscribed calendar: its state, and for its owner the servers and reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) subscription: Option<SubscriptionInfo>,
 }
 
 impl CalendarInfo {
@@ -257,6 +281,7 @@ impl CalendarInfo {
             people: None,
             restorable_until: None,
             birthdays: Some(true),
+            subscription: None,
         }
     }
 }
@@ -288,7 +313,13 @@ impl Store {
         self.shared
             .into_iter()
             .chain(self.private)
-            .chain(added.map(|row| Place::new(row.id, CalendarKind::Added, row.edits)))
+            .chain(added.map(|row| {
+                if self.subscribed.contains(&row.id) {
+                    Place::subscribed(row.id, CalendarKind::Added, row.edits)
+                } else {
+                    Place::new(row.id, CalendarKind::Added, row.edits)
+                }
+            }))
     }
 
     /// The calendar with this global ID. An unknown one and somebody else's get the same
@@ -346,6 +377,18 @@ impl Store {
         self.added.iter().find(|row| row.id == place.id)
     }
 
+    /// Whether the caller is the owner of an added calendar.
+    pub(crate) fn owns(&self, place: Place) -> bool {
+        self.row(place)
+            .is_some_and(|row| row.owner == Some(self.caller))
+    }
+
+    /// Whether the caller learns who else sees it. A subscription's owner chooses them too,
+    /// although its events stay read-only.
+    fn sees_people(&self, place: Place) -> bool {
+        place.edits() || (place.is_subscribed() && self.owns(place))
+    }
+
     /// Its name on every surface.
     pub(crate) fn name(&self, place: Place) -> &str {
         match place.kind {
@@ -379,11 +422,12 @@ impl Store {
     /// cannot say something else about who sees it.
     pub(crate) async fn words(&mut self, ctx: &ModuleCtx, place: Place) -> Result<String, Problem> {
         let (seen_by, others) = self.seen_by(ctx, place).await?;
+        let sees_people = self.sees_people(place);
         let seen = match (seen_by, others.len()) {
             (CalendarSeenBy::You, _) => "seen only by you".to_owned(),
             (CalendarSeenBy::Household, _) => "seen by all but guests".to_owned(),
-            // As in the list, only who can change it learns how many there are.
-            (CalendarSeenBy::People, _) if !place.edits => "seen by other people too".to_owned(),
+            // As in the list, only who can change it or owns it learns how many there are.
+            (CalendarSeenBy::People, _) if !sees_people => "seen by other people too".to_owned(),
             (CalendarSeenBy::People, 1) => "seen by you and 1 other person".to_owned(),
             (CalendarSeenBy::People, n) => format!("seen by you and {n} other people"),
         };
@@ -396,11 +440,29 @@ impl Store {
         })
     }
 
-    /// The calendars as the list shows them.
+    /// The calendars as the list shows them, with the owner's server names.
     pub(crate) async fn described(
         &mut self,
         ctx: &ModuleCtx,
         places: &[Place],
+    ) -> Result<Vec<CalendarInfo>, Problem> {
+        self.describe(ctx, places, true).await
+    }
+
+    /// The calendars as a change answers with them, without server names.
+    pub(crate) async fn changed(
+        &mut self,
+        ctx: &ModuleCtx,
+        places: &[Place],
+    ) -> Result<Vec<CalendarInfo>, Problem> {
+        self.describe(ctx, places, false).await
+    }
+
+    async fn describe(
+        &mut self,
+        ctx: &ModuleCtx,
+        places: &[Place],
+        hosts: bool,
     ) -> Result<Vec<CalendarInfo>, Problem> {
         let (ids, shared) = self.columns();
         let counts: Vec<(Option<Uuid>, i64)> = sqlx::query_as(
@@ -419,10 +481,13 @@ impl Store {
         for &place in places {
             let (seen_by, others) = self.seen_by(ctx, place).await?;
             let display = displays.get(&place.id);
-            let named = place.edits && seen_by == CalendarSeenBy::People;
+            let named = self.sees_people(place) && seen_by == CalendarSeenBy::People;
             let count = counts.iter().find(|(id, _)| *id == place.column());
             let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();
+            let subscription = subscriptions::info(ctx, self, place)
+                .await?
+                .map(|info| if hosts { info } else { info.without_hosts() });
             let abandoned = self.row(place).is_some_and(|row| row.owner.is_none());
             let takes = abandoned && {
                 let refusal = ADDED.take_over_refusal(ctx, &mut self.tx, place.id, self.caller);
@@ -436,13 +501,14 @@ impl Store {
                 calendar_colour: display.and_then(|display| display.calendar_colour),
                 hidden: display.is_some_and(|display| display.hidden),
                 events: count.map_or(0, |(_, count)| *count),
-                can_change: place.edits,
+                can_change: place.edits(),
                 seen_by,
                 owner: self.row(place).and_then(|row| row.owner).map(person),
                 can_take_over: takes.then_some(true),
                 people: named.then(|| others.into_iter().map(person).collect()),
                 restorable_until: until.map_err(|error| Problem::internal(&error))?,
                 birthdays: None,
+                subscription,
             });
         }
         Ok(described)
@@ -552,22 +618,25 @@ pub(super) fn route() -> RouteSpec {
 }
 
 /// What a calendar in an answer needs, by name.
-pub(crate) fn schemas() -> [(&'static str, RefOr<Schema>); 4] {
-    [
+pub(crate) fn schemas() -> Vec<(&'static str, RefOr<Schema>)> {
+    vec![
         ("CalendarInfo", CalendarInfo::schema()),
         ("CalendarKind", CalendarKind::schema()),
         ("CalendarColour", CalendarColour::schema()),
         ("CalendarSeenBy", CalendarSeenBy::schema()),
     ]
+    .into_iter()
+    .chain(subscriptions::schemas())
+    .collect()
 }
 
 pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
-    let mut schemas = schemas().to_vec();
+    let mut schemas = schemas();
     schemas.push(("CalendarCollections", CalendarCollections::schema()));
     ToolSpec::builder(
         "list_calendars",
         "List calendars",
-        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. One that a person added and that has no owner any more can be taken over when can_take_over is true. The person hides those with hidden true on their screens, and calendar_set_display changes that. With calendar_colour, the person chose the colour for themselves. The one with birthdays true shows the birthdays of the contacts that the person can see. It takes no events, and is missing when Contacts is off or you may not read contacts. With deleted it lists what calendar_restore_calendar can bring back.",
+        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. One that a person added and that has no owner any more can be taken over when can_take_over is true. The person hides those with hidden true on their screens, and calendar_set_display changes that. With calendar_colour, the person chose the colour for themselves. The one with birthdays true shows the birthdays of the contacts that the person can see. It takes no events, and is missing when Contacts is off or you may not read contacts. With deleted it lists what calendar_restore_calendar can bring back. To subscribe to a calendar, send the person to /calendar/subscribe with no name, address or query, and do not ask for the address. For a new address, send them to the menu of the subscribed calendar in Calendar.",
     ).title_in("de", "Kalender auflisten")
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(crate::api::inline(

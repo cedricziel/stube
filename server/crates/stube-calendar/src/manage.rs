@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use stube_sdk::{
     CoreProblem, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
     StoredResponse,
-    collections::added::{LIMIT, NameRefused, valid_name},
+    collections::added::{LIMIT, NameRefused, Row, valid_name},
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec},
     openapi::{
@@ -57,7 +57,7 @@ struct CalendarChange {
 }
 
 /// A name that says nothing false in a list or a question.
-fn name(name: &str) -> Result<String, Problem> {
+pub(crate) fn name(name: &str) -> Result<String, Problem> {
     valid_name(name, LONGEST).map_err(|refused| {
         let detail = match refused {
             NameRefused::Hidden => {
@@ -85,8 +85,35 @@ pub(crate) async fn describe(
     store: &mut Store,
     place: Place,
 ) -> Result<CalendarInfo, Problem> {
-    let described = store.described(ctx, &[place]).await?.pop();
+    let described = store.changed(ctx, &[place]).await?.pop();
     described.ok_or_else(|| Problem::core(CoreProblem::Internal))
+}
+
+/// Adds one calendar row for the caller, refusing the same way when they have no room.
+pub(crate) async fn create_row(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    store: &mut Store,
+    draft_name: &str,
+    draft_colour: Option<&str>,
+) -> Result<Row, Problem> {
+    let name = name(draft_name)?;
+    let colour = match draft_colour {
+        Some(chosen) => colour(chosen)?,
+        None => store.free_colour().await?,
+    };
+    let colour = [("colour", colour.name())];
+    let made = ADDED
+        .create(ctx, &mut store.tx, principal, &name, &colour)
+        .await;
+    made.map_err(|problem| {
+        if problem.status() != http::StatusCode::INSUFFICIENT_STORAGE {
+            return problem;
+        }
+        problem.with_detail(format!(
+            "You can add {LIMIT} calendars. A deleted one counts until it is gone for good."
+        ))
+    })
 }
 
 async fn create(
@@ -95,23 +122,7 @@ async fn create(
     store: &mut Store,
     draft: &CalendarDraft,
 ) -> Result<CalendarInfo, Problem> {
-    let name = name(&draft.name)?;
-    let colour = match &draft.colour {
-        Some(name) => colour(name)?,
-        None => store.free_colour().await?,
-    };
-    let colour = [("colour", colour.name())];
-    let made = ADDED
-        .create(ctx, &mut store.tx, principal, &name, &colour)
-        .await;
-    let row = made.map_err(|problem| {
-        if problem.status() != http::StatusCode::INSUFFICIENT_STORAGE {
-            return problem;
-        }
-        problem.with_detail(format!(
-            "You can add {LIMIT} calendars. A deleted one counts until it is gone for good."
-        ))
-    })?;
+    let row = create_row(ctx, principal, store, &draft.name, draft.colour.as_deref()).await?;
     let place = Place::new(row.id, CalendarKind::Added, row.edits);
     store.added.push(row);
     describe(ctx, store, place).await
@@ -163,6 +174,17 @@ pub(crate) fn still_theirs(store: &Store, answer: &Value) -> Result<(), Problem>
     store.named(calendar).map(|_| ())
 }
 
+/// Gives an earlier answer again. A refusal is given again as it was; a successful answer
+/// only while the calendar is still theirs.
+pub(crate) fn replayed(store: &Store, stored: StoredResponse) -> Result<StoredResponse, Problem> {
+    if (200..300).contains(&stored.status) {
+        let earlier: Value =
+            serde_json::from_slice(&stored.body).map_err(|error| Problem::internal(&error))?;
+        still_theirs(store, &earlier)?;
+    }
+    Ok(stored)
+}
+
 pub(crate) fn answer(status: u16, body: &impl Serialize) -> Result<StoredResponse, Problem> {
     let body = serde_json::to_vec(body).map_err(|error| Problem::internal(&error))?;
     Ok(StoredResponse {
@@ -191,8 +213,7 @@ async fn add(
     // A guest has no part in the household's calendar, and adds none.
     store.shared()?;
     let stored = if let Some(Extension(stored)) = replay {
-        still_theirs(&store, &input(serde_json::from_slice(&stored.body))?)?;
-        stored
+        replayed(&store, stored)?
     } else {
         let draft = input(serde_json::from_slice(&body))?;
         let response = answer(201, &create(&ctx, &p, &mut store, &draft).await?)?;
@@ -357,7 +378,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
         ToolSpec::builder(
             "create_calendar",
             "Add a calendar",
-            "Add a calendar with a name, for events that belong together. Only the person sees it and what is in it. Without a colour it gets one that the person does not use yet. Each person can add 20.",
+            "Add a calendar with a name, for events that belong together. Only the person sees it and what is in it. Without a colour it gets one that the person does not use yet. Each person can add 20. To subscribe to a published calendar, do not create one here: send the person to /calendar/subscribe with no name, address or query, and do not ask for the address. For a new address, send them to the menu of the subscribed calendar in Calendar.",
         ).title_in("de", "Kalender anlegen")
         .input_schema(json!({"type":"object","properties":{"name":name,"colour":colour},"required":["name"],"additionalProperties":false}))
         .output_schema(output.clone())

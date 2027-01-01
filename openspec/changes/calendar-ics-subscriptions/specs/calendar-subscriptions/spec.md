@@ -124,6 +124,7 @@ the server process sees on its own interfaces, and ranges that the operator deni
 
 - **WHEN** a member subscribes to an `http:` address, one with a user name or password, one on port 8443, `https://127.0.0.1/a.ics`, `https://[::1]/a.ics`, or one above 2,048 characters
 - **THEN** the answer is 400 `urn:stube:problem:validation` at `/address`, without the address in it, and nothing is stored
+- **AND** a body that is not object JSON or carries an unknown field gets the same 400 without the sent text, also in a kept answer
 
 #### Scenario: Name in the home network
 
@@ -157,6 +158,7 @@ server than the one in the address, its owner SHALL see its name, and nobody SHA
 
 - **WHEN** the other server answered last, well or with a complete HTTP error response within the limits
 - **THEN** `subscription.answered_by` is its name for the owner over REST and MCP, web and Hub show it beside the server of the address, and it is in no log line, no export and no answer to anyone else
+- **AND** every answer to a change leaves `server` and `answered_by` out over REST and MCP; only the lists carry them
 
 #### Scenario: No longer true
 

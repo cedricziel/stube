@@ -199,7 +199,9 @@ household and calendar as context. A copy of the row in another calendar does no
 opened in the job, and for the server name in the owner's list.
 
 Only the owner sees the servers, and nobody sees more. The address is never returned, also not
-to its owner. A person who has lost it finds it at the school.
+to its owner. A person who has lost it finds it at the school. An unreadable or unknown body
+field gets one fixed validation answer and never the sent text. The lists carry `server` and
+`answered_by`; every answer to a change leaves both out over REST and MCP.
 A screen or a screenshot could otherwise carry it on. The path and the
 query never appear in a route of ours, so no access log has them. The job's payload is the
 calendar ID. The replay of REST keeps a plain SHA-256 of the request until it expires, which does not reveal a secret
@@ -247,9 +249,11 @@ name `stube-web` cannot be borrowed. It is a confidential client without a secre
 only a `User` token of `stube-app`. `stube-app` itself is refused, because no native screen
 needs the routes. A header such as `Origin` or `Sec-Fetch-Site` is no proof and is not asked.
 
-The check is an extractor before the body and before the calendar is looked up. So a refused
-caller learns nothing about an ID, and nothing is stored, counted or queued. It is
-one function, and both routes name it.
+The check runs at the start of the handler, before the body is parsed and before the calendar
+is looked up. The gateway reads and fingerprints a body only when the request carries an
+`Idempotency-Key`; a refusal is marked not replayable, so no row stays. A refused caller learns
+nothing about an ID, and nothing is stored, counted or queued. It is one function, and both
+routes name it.
 
 **What an assistant does instead.** The descriptions of `calendar_create_calendar` and
 `calendar_list_calendars` say: to subscribe, send the person to `/calendar/subscribe`, and for
