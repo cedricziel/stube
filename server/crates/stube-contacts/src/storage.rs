@@ -3,7 +3,7 @@
 use crate::{
     Card, birthdays,
     books::{ADDED, COLLECTIONS, ContactBookKind, Place},
-    kept::{self, DeletedCard},
+    kept::{self, DeletedCard, Reason},
     search::Words,
     summaries,
 };
@@ -305,7 +305,8 @@ impl Books {
             .remove_card(place, href, expected)
             .await?
             .ok_or_else(failed)?;
-        let (id, revision) = kept::keep(&self.ctx, &mut self.tx, place, deleted).await?;
+        let (id, revision) =
+            kept::keep(&self.ctx, &mut self.tx, place, Reason::Deleted, deleted).await?;
         self.lost_card(id, revision).await
     }
 

@@ -117,8 +117,15 @@ pub(super) async fn target(
     if let Some(question) = manage::question(ctx, p, action, args).await {
         return Some(question);
     }
+    if action == "restore_card" {
+        return crate::deletions::question(ctx, p, args).await;
+    }
     let href = args["card"].as_str().or_else(|| args["href"].as_str())?;
     let found = details::name_of(ctx, p, args["book"].as_str(), href).await;
+    if action == "delete_card" {
+        let name = found.map_or_else(|| href.to_owned(), |(book, name)| format!("{book}: {name}"));
+        return Some(format!("{name} (restorable for 30 days)"));
+    }
     if action == "move_card" {
         let to = transfer::destination(ctx, p, args).await;
         let name = found.map_or_else(|| href.to_owned(), |(_, name)| name);
@@ -137,6 +144,9 @@ pub(super) async fn call(
     mut args: Value,
 ) -> Result<Value, Problem> {
     if let Some(done) = manage::call(ctx, call, action, &mut args).await {
+        return done;
+    }
+    if let Some(done) = crate::deletions::call(ctx, call, action, &mut args).await {
         return done;
     }
     match action {
@@ -165,6 +175,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         "phones":{"type":"array","items":{"type":"string"}},"emails":{"type":"array","items":{"type":"string"}},
         "company":{"type":["string","null"]},"has_photo":{"type":"boolean"}}});
     contribute::contribute(out, &item)?;
+    crate::deletions::contribute(out)?;
     transfer::contribute(out)?;
     import::contribute(out)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});

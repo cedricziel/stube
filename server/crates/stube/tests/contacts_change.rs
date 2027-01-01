@@ -371,9 +371,14 @@ async fn approval_names_the_contact() {
             }
             args
         };
+        let suffix = if tool == "contacts_delete_card" {
+            " (restorable for 30 days)"
+        } else {
+            ""
+        };
         assert_eq!(
             asked(&reader, tool, &named("ada.vcf")),
-            format!("{title}: \"{SEEN}: Dr. Ada Mary Example Jr.\"")
+            format!("{title}: \"{SEEN}: Dr. Ada Mary Example Jr.{suffix}\"")
         );
         // Who may not read learns nothing from the question.
         for (agent, name) in [
@@ -383,7 +388,7 @@ async fn approval_names_the_contact() {
         ] {
             assert_eq!(
                 asked(agent, tool, &named(name)),
-                format!("{title}: \"{name}\"")
+                format!("{title}: \"{name}{suffix}\"")
             );
         }
     }

@@ -7,6 +7,7 @@ mod api;
 mod birthdays;
 mod books;
 mod dav;
+mod deletions;
 mod details;
 mod export;
 mod import;
