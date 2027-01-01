@@ -186,7 +186,7 @@ void main() {
     reload();
     reload();
     await tester.pump();
-    expect(find.text('Alex Lake'), findsNothing);
+    expect(find.text('Alex Lake'), findsOneWidget);
     server.rosterStatus = 403;
     gate.complete();
     await tester.pumpAndSettle();
@@ -194,6 +194,7 @@ void main() {
       server.requests.where((r) => r.path.endsWith('/members')),
       hasLength(2),
     );
+    expect(find.text('Alex Lake'), findsNothing);
     expect(find.textContaining('Access denied'), findsOneWidget);
   });
 

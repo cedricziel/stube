@@ -26,6 +26,8 @@ class _SessionsPageState extends State<SessionsPage> {
   bool _busy = false;
   // Kept from an earlier read, because the latest one has not worked.
   bool _stale = false;
+  // A sign-out got no clear answer.
+  bool _unconfirmed = false;
 
   DevicesTexts get _says => HubTexts.of(context).devices;
 
@@ -41,10 +43,13 @@ class _SessionsPageState extends State<SessionsPage> {
       _busy = true;
       _selected = null;
       _error = null;
+      _unconfirmed = false;
     });
+    var ending = end != null;
     try {
       if (end != null) {
         await _end(end);
+        ending = false;
         _sessions = [..._sessions.where((session) => session != end)];
       }
       if (!mounted) return;
@@ -55,6 +60,7 @@ class _SessionsPageState extends State<SessionsPage> {
       final status = error is StubeProblem ? error.status : null;
       if (_sessions.isNotEmpty && status != 403 && status != 404) {
         _stale = true;
+        _unconfirmed = ending;
         return;
       }
       _sessions = [];
@@ -98,7 +104,10 @@ class _SessionsPageState extends State<SessionsPage> {
                 if (_busy)
                   StubeLoading(label: _says.checkingSessions)
                 else if (_stale)
-                  StubeStaleNotice(onRetry: () => unawaited(_reload())),
+                  StubeStaleNotice(
+                    message: _unconfirmed ? _says.sessionsNotLoaded : null,
+                    onRetry: () => unawaited(_reload()),
+                  ),
                 if (_error case final message?)
                   StubeMessageBlock.error(message: message)
                 else if (_sessions.isEmpty)
