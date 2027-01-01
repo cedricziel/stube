@@ -99,7 +99,7 @@ describe("Link mode", () => {
     await waitFor(() => {
       expect(ctx.calls.toast).toEqual([
         {
-          message: "Your browser is downloading the folder as a ZIP.",
+          message: "Your browser takes care of the download. The folder comes as a ZIP.",
           opts: { kind: "success" },
         },
       ]);
@@ -453,7 +453,7 @@ describe("Link mode", () => {
     await waitFor(() => {
       expect(ctx.calls.toast).toEqual([
         {
-          message: "Your browser is downloading this file.",
+          message: "Your browser takes care of the download.",
           opts: { kind: "success" },
         },
       ]);

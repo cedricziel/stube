@@ -41,7 +41,7 @@ If the grant changed, list it again and review the new details. For an interrupt
 
 ## Download from a view link
 
-Press **Download** or **Download folder**. Your browser downloads the file or the ZIP itself and shows its progress with its other downloads, so large files work too. If a download stops partway, your browser says so there; press the button again.
+Press **Download** or **Download folder**. Your browser downloads the file or the ZIP itself and shows its progress with its other downloads, so large files work too. If a download stops partway, your browser says so there; press the button again. Safari on an iPhone asks first whether to download, and opens a PDF instead of saving it; go back to return to the shared page.
 
 ## Play a recording from a view link
 
