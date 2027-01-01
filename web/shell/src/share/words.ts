@@ -1,3 +1,10 @@
+const count = (files: number): string =>
+  files === 1 ? "1 file" : `${String(files)} files`;
+const dateien = (files: number): string =>
+  files === 1 ? "1 Datei" : `${String(files)} Dateien`;
+const arrived = (files: number): string =>
+  `${dateien(files)} ${files === 1 ? "ist" : "sind"}`;
+
 /**
  * The words of the frame around a link, in German and English (spec `public-share-page`).
  * The frame speaks the language of what it shows: until that is known it follows the browser,
@@ -34,6 +41,33 @@ const en = {
   didNotLoad: "This did not load",
   closed: "You can close this tab.",
   tooManyRequests: "Too many requests just now. Try again in a minute.",
+  /** Said around short messages, as in the member's desktop. */
+  toasts: { label: "Notices", dismiss: "Dismiss" },
+  /** An upload link, once it is open. */
+  upload: {
+    title: "Add files",
+    about: "You can add photos and files here.",
+    choose: "Choose photos or files",
+    chooseOthers: "Choose others",
+    note: "Each file can be up to 100 MB. Only people with access to the destination folder can see what you send.",
+    send: (files: number) => `Send ${count(files)}`,
+    sending: (file: number, files: number) =>
+      `Sending ${String(file)} of ${String(files)}…`,
+    progress: "Sending files",
+    waiting: "Continuing in a moment…",
+    sent: (files: number) => `Done, thank you. ${count(files)} arrived.`,
+    addMore: "Add more",
+    full: "There is no space left for this upload. Tell the person who sent you the link.",
+    sentBefore: (files: number) => `${count(files)} arrived before that.`,
+    /** `over`: the other files have been sent. */
+    tooLarge: (name: string, over: boolean) =>
+      `${name} is larger than 100 MB and ${over ? "was not" : "won't be"} sent. Choose a smaller copy of it.`,
+    rejected: (name: string) =>
+      `${name} was not accepted. Rename it or choose another file.`,
+    busy: "It is busy right now. Wait a minute, then press Send again.",
+    away: "Storage is not available right now. Try again later.",
+    lost: "The connection was lost. Check it, then press Send again.",
+  },
 };
 
 const de: typeof en = {
@@ -68,6 +102,30 @@ const de: typeof en = {
   closed: "Du kannst diesen Tab schließen.",
   tooManyRequests:
     "Gerade zu viele Anfragen. Versuche es in einer Minute noch einmal.",
+  toasts: { label: "Hinweise", dismiss: "Schließen" },
+  upload: {
+    title: "Dateien hinzufügen",
+    about: "Hier kannst du Fotos und Dateien hinzufügen.",
+    choose: "Fotos oder Dateien auswählen",
+    chooseOthers: "Andere auswählen",
+    note: "Jede Datei darf bis zu 100 MB groß sein. Nur wer Zugriff auf den Zielordner hat, kann sehen, was du sendest.",
+    send: (files) => `${dateien(files)} senden`,
+    sending: (file, files) =>
+      `${String(file)} von ${String(files)} wird gesendet …`,
+    progress: "Dateien werden gesendet",
+    waiting: "Es geht gleich weiter …",
+    sent: (files) => `Fertig, danke. ${arrived(files)} angekommen.`,
+    addMore: "Weitere hinzufügen",
+    full: "Für diese Dateien ist kein Platz mehr. Sag der Person Bescheid, die dir den Link geschickt hat.",
+    sentBefore: (files) => `${arrived(files)} vorher noch angekommen.`,
+    tooLarge: (name, over) =>
+      `„${name}“ ist größer als 100 MB und ${over ? "wurde" : "wird"} nicht gesendet. Wähle eine kleinere Kopie.`,
+    rejected: (name) =>
+      `„${name}“ wurde nicht angenommen. Benenne die Datei um oder wähle eine andere.`,
+    busy: "Gerade ist viel los. Warte eine Minute und sende dann noch einmal.",
+    away: "Der Speicher ist gerade nicht verfügbar. Versuche es später noch einmal.",
+    lost: "Die Verbindung ist abgebrochen. Prüfe sie und sende dann noch einmal.",
+  },
 };
 
 export type Language = "de" | "en";

@@ -57,7 +57,7 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 
 ### Requirement: The share page speaks the language of what it shows
 
-The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for shared files, folders and photos, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.
+The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for shared files, folders, photos and upload links, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.
 
 #### Scenario: German visitor of a shared photo
 
@@ -68,6 +68,16 @@ The page's own words and its `lang` SHALL follow the language of the content it 
 
 - **WHEN** a browser set to German opens a link to a Files folder or file
 - **THEN** the whole page is in German and its `lang` is `de`
+
+#### Scenario: German visitor of an upload link
+
+- **WHEN** a browser set to German opens an upload link and sends files
+- **THEN** every step and every failure is in German and the page's `lang` is `de`
+
+#### Scenario: Short messages
+
+- **WHEN** a German page shows a short message
+- **THEN** a screen reader hears its area and its close button in German
 
 #### Scenario: German visitor of English content
 

@@ -205,7 +205,7 @@
       {/each}
     </footer>
   {/if}
-  <ToastRegion {toasts} />
+  <ToastRegion {toasts} words={w.toasts} />
 </div>
 
 <style>

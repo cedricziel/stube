@@ -3,10 +3,16 @@
   import type { Toast, Toasts } from "./toasts.ts";
   import { texts } from "../texts/index.ts";
 
-  const t = texts();
-
-  let { toasts, timeoutMs = 6_000 }: { toasts: Toasts; timeoutMs?: number } =
-    $props();
+  let {
+    toasts,
+    timeoutMs = 6_000,
+    words = texts().toasts,
+  }: {
+    toasts: Toasts;
+    timeoutMs?: number;
+    /** Set where the desktop's texts are not loaded, as on a link's page. */
+    words?: ReturnType<typeof texts>["toasts"];
+  } = $props();
 
   let list: readonly Toast[] = $state([]);
 
@@ -33,7 +39,7 @@
 </script>
 
 <!-- Present from the start, so screen readers announce what is added later. -->
-<section class="toasts" aria-label={t.toasts.label} aria-live="polite">
+<section class="toasts" aria-label={words.label} aria-live="polite">
   {#each list as toast (toast.id)}
     <div class="toast" data-kind={toast.kind} role="status">
       <span class="message">{toast.message}</span>
@@ -51,7 +57,7 @@
       {/if}
       <IconButton
         icon="close"
-        label={t.toasts.dismiss}
+        label={words.dismiss}
         onclick={() => {
           toasts.dismiss(toast.id);
         }}
