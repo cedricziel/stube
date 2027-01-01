@@ -5,7 +5,7 @@ slug: build-a-module
 
 # Build a module
 
-You can add a module to a Stube server without changing Stube. The module is a WebAssembly component. You build it, and the person who runs the server installs it.
+You can add a module to a Stube server without changing Stube. The module is a WebAssembly component. You build it, and the person who runs the server installs it from a release on GitHub or from a folder.
 
 The first part of this guide is for the developer. From [Install it](#install-it), it is for the person who runs the server.
 
@@ -79,6 +79,47 @@ The server calls only `tools` and `call_tool`. Your component must still export 
 ## Install it
 
 Install a module only if you trust its author. The sandbox limits what a call can reach, but the author writes the descriptions that assistants read and act on.
+
+There are two ways: from a release on GitHub, or from a folder on the server.
+
+### From a release on GitHub
+
+You need an account that runs the server, not only one that manages a household. The server must reach GitHub to fetch a version. To run it later, it needs no internet.
+
+1. On the web, open **Admin → Modules**. Select **Show modules** and confirm that it is you.
+2. Select **Add a module…**. Enter the repository and the exact version, such as `1.0.0`, and select **Fetch**.
+3. Wait until the version is ready. The server has then checked that it can run here. If it cannot, the list says why.
+4. Select **Review**. The page shows the repository and what each action can do. For a later version it marks what is new, what can do more than before and what is gone.
+5. If you agree, select **Approve**.
+6. Restart Stube. With Docker Compose, run `docker compose restart stube`.
+
+![Reviewing version 1.1.0 of Inventory, which can also delete records](images/admin/module-review.png)
+
+The repository must be public. Its release must be immutable, so that nobody can change the files later, and must have the tag `1.0.0` or `v1.0.0` and the files `module.toml` and `module.wasm`.
+
+Stube keeps its own copy of both files in its database. Your backup has them too.
+
+An update works the same way: add the newer version, review it and restart. Once a version was approved, later ones must come from the same repository.
+
+If you do not want anybody to install modules this way, switch it off in `stube.toml` and restart. Modules that were installed then no longer run:
+
+```toml
+[wasm_modules]
+install = false
+```
+
+With Docker Compose, add this to `compose.override.yaml` and run `docker compose up -d`. A line in `.env` has no effect:
+
+```yaml
+services:
+  stube:
+    environment:
+      STUBE_WASM_MODULES__INSTALL: "false"
+```
+
+### From a folder
+
+Use a folder if the server has no internet, or to try a module while you build it. If the folder has a module with the same ID as an installed one, the installed one does not run, even if the package in the folder is broken.
 
 Put each package in its own folder below one folder. For the example, that is `modules/inventory/module.toml` and `modules/inventory/module.wasm`.
 
@@ -159,19 +200,34 @@ Within those 24 hours, a repeat can make a change twice in one case: your action
 
 ## Update or remove it
 
-To update a module, replace both files and restart the server.
+**A module from a release.** Under **Admin → Modules**, Stube keeps the last two versions that you approved.
 
-To remove it, delete its folder and restart. Its records stay, but nobody can reach or export them until the package returns. Keep a copy of the package.
+- To go back, select **Go back…** beside the older version and restart. This needs no download. Records stay as they are, so columns that the newer version deleted do not return.
+- To stop the module, select **Stop** and restart. You can start it again in the same place.
 
-To delete the records instead, turn the module off while its package is still there. Then a household owner chooses **Delete data** beside its switch in **Admin → Apps**.
+If you approve two updates without a restart between them, the version that still runs is not kept. The page warns you before.
+
+**A module from the folder.** To update it, replace both files and restart. To stop it, delete its folder and restart. Keep a copy of the package.
+
+To change to releases, delete its folder and restart before you add the version from GitHub. Its records stay. Your first approval turns the module off in every household, so turn it on again after the restart.
+
+The records of a stopped module stay, but nobody can read or export them until it runs again.
+
+To delete the records instead, turn the module off while it still runs. Then a household owner chooses **Delete data** beside its switch in **Admin → Apps**.
 
 ## Not offered yet
 
-Stube does not yet install modules from GitHub Releases or check signatures. A module has no screens, background jobs, events, search, files or network access.
+Stube does not check signatures of authors. A module has no screens, background jobs, events, search, files or network access.
 
 <!-- contributors -->
 
 ## Check the example
+
+Redraw the picture of the review, from the repository root after `make web`:
+
+```sh
+VITE_GUIDE_SHOTS="$PWD/docs/images/admin" pnpm exec vitest run --project system-browser guide-pictures -t build-a-module
+```
 
 `make example-module` builds the inventory example and runs it against the server. It needs `wasm-tools`, the `wasm32-unknown-unknown` target and a database for tests.
 
