@@ -20,6 +20,12 @@ class RefusingClient extends http.BaseClient {
   /// Runs before each refusal.
   void Function()? onRefused;
 
+  /// Paths whose object is gone.
+  bool Function(String path) misses = (_) => false;
+
+  /// The household a renewed token is bound to.
+  var household = homeId;
+
   final asked = <String>[];
 
   @override
@@ -32,7 +38,7 @@ class RefusingClient extends http.BaseClient {
       return ended
           ? _json(400, {'error': 'invalid_grant'})
           : _json(200, {
-              'access_token': accessFor(homeId),
+              'access_token': accessFor(household),
               'refresh_token': 'refresh-SECRET-2',
               'expires_in': 3600,
             });
@@ -42,6 +48,13 @@ class RefusingClient extends http.BaseClient {
         'type': 'urn:stube:problem:forbidden',
         'title': 'Forbidden',
         'status': 403,
+      }, 'application/problem+json');
+    }
+    if (misses(path)) {
+      return _json(404, {
+        'type': 'urn:stube:problem:not-found',
+        'title': 'Not found',
+        'status': 404,
       }, 'application/problem+json');
     }
     if (refuses(path)) {

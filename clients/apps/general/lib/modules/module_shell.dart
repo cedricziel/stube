@@ -220,6 +220,21 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Session-only launcher entries from enabled providers; cleared on any session change.
   List<DynamicAppEntry> _dynamicApps = const [];
   int _dynamicRun = 0;
+
+  /// What each provider listed last, for the household [_heldAppsFor], which a refused sign-in
+  /// that has not ended puts back.
+  final _heldApps = <String, List<DynamicAppEntry>>{};
+  String? _heldAppsFor;
+
+  /// Which parts of Home stay although reading them again was refused.
+  bool _recentStale = false;
+  bool _photosStale = false;
+  bool _appsStale = false;
+  final _homeStale = ValueNotifier(false);
+
+  /// The households [_recent] and [_newPhotos] were read for.
+  String? _recentFor;
+  String? _photosFor;
   Route<void>? _accountRoute;
   CheckedCopyLifetime? _copyLifetime;
   Route<void>? _modulesRoute;
@@ -540,7 +555,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback((_) => _dropSignInOffer());
       _paired = null;
       _modulesFresh = false;
-      _dropDynamicApps(notify: false);
+      _forgetDynamicApps(notify: false);
+      _dropRecent();
+      _dropNewPhotos();
       _readPlace();
     }
   }
@@ -793,6 +810,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _recent.dispose();
     _newPhotosRun++;
     _newPhotos.dispose();
+    _homeStale.dispose();
     super.dispose();
   }
 
@@ -889,9 +907,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _photosCount.refresh(() async {
         final turn = ++_countTurn;
         // One read of its own, which only says it succeeded by notifying.
+        final watch = _LastAnswer(_http);
         final albums = PhotosNewAlbums(
           session: session,
-          httpClient: _http,
+          httpClient: watch,
           isCurrent: () =>
               mounted &&
               identical(session, widget.session) &&
@@ -911,10 +930,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (mounted &&
             turn == _countTurn &&
             session.tokens.household == household) {
-          if (count == null) {
+          if (count == null &&
+              watch.refused &&
+              !session.tokens.serverConfirmedRevocation &&
+              _photosFor == household) {
+            _newPhotosRun++;
+            _photosStale = true;
+            _markHome();
+          } else if (count == null) {
             // Unconfirmed: the card goes rather than show what may no longer be shared.
             _newPhotosRun++;
             _newPhotos.value = null;
+            _markHome();
           } else {
             _newestAlbum = newest;
             if (_open != _homeId) return count;
@@ -1107,6 +1134,29 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
   }
 
+  /// Drops the household apps for good: none of them comes back with a refused sign-in.
+  void _forgetDynamicApps({bool notify = true}) {
+    _heldApps.clear();
+    _appsStale = false;
+    _dropDynamicApps(notify: notify);
+    _markHome();
+  }
+
+  void _markHome() => _homeStale.value =
+      (_recentStale && _recent.value.isNotEmpty) ||
+      (_photosStale && _newPhotos.value != null) ||
+      (_appsStale && _dynamicApps.isNotEmpty);
+
+  void _retryHome() {
+    unawaited(_loadRecent());
+    _countPhotos(throttled: false);
+    if (_modules.value case final modules? when _modulesFresh) {
+      _refreshDynamicApps(modules);
+    } else {
+      unawaited(_refresh());
+    }
+  }
+
   void _dropDynamicApps({bool notify = true}) {
     _dynamicRun++;
     if (_dynamicApps.isEmpty) return;
@@ -1129,6 +1179,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       for (final module in dynamicAppProviders(items))
         if (session.tokens.hasScope('${module.id}:read')) module,
     ];
+    if (_heldAppsFor != household) _heldApps.clear();
+    _heldAppsFor = household;
+    _heldApps.removeWhere((id, _) => !providers.any((p) => p.id == id));
+    _appsStale = false;
+    _markHome();
     if (providers.isEmpty) return;
     bool current() =>
         mounted &&
@@ -1150,14 +1205,24 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             isCurrent: current,
             onAuthenticationFailure: _endSession,
           );
-        } on Object {
-          // A failed provider keeps its entries cleared and static modules usable.
+        } on Object catch (error) {
+          // A failed provider keeps its entries cleared and static modules usable, unless
+          // only the sign-in was refused.
+          if (!current()) return;
+          if (_refusedOnly(error, session)) {
+            apps = _heldApps[provider.id];
+            _appsStale = true;
+          } else {
+            _heldApps.remove(provider.id);
+          }
         }
         if (!current() || apps == null) return;
+        _heldApps[provider.id] = apps;
         found[provider.id] = apps;
         setState(() {
           _dynamicApps = [for (final id in ids) ...?found[id]];
         });
+        _markHome();
       }());
     }
   }
@@ -1214,19 +1279,31 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _refreshDynamicApps(_modules.value ?? const <ModuleItem>[]);
   }
 
+  /// Whether [error] is the server refusing a sign-in that has not ended, which keeps what is
+  /// on screen.
+  bool _refusedOnly(Object error, AccountSession session) =>
+      error is StubeProblem &&
+      error.status == 401 &&
+      !_ended &&
+      !session.tokens.serverConfirmedRevocation;
+
   void _dropRecent() {
     _recentRun++;
     _recent.value = const [];
+    _recentStale = false;
+    _markHome();
   }
 
-  /// Reads the files Home lists. A read that fails lists none.
+  /// Reads the files Home lists. A read that fails lists none, and a refused one keeps them.
   Future<void> _loadRecent() async {
-    final run = ++_recentRun;
     final household = widget.session.tokens.household;
-    if (!_hostsFiles || household == null) {
-      _recent.value = const [];
-      return;
+    if (!_hostsFiles || household == null || household != _recentFor) {
+      _dropRecent();
     }
+    if (!_hostsFiles || household == null) return;
+    _recentFor = household;
+    final run = ++_recentRun;
+    final session = widget.session;
     bool current() =>
         mounted &&
         run == _recentRun &&
@@ -1239,10 +1316,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         isCurrent: current,
         onAuthenticationFailure: _endSession,
       );
-    } on Object {
+    } on Object catch (error) {
+      if (current() && _refusedOnly(error, session)) {
+        _recentStale = true;
+        _markHome();
+        return;
+      }
       // The part stays away; the greeting and the apps do not depend on it.
     }
-    if (current()) _recent.value = found;
+    if (!current()) return;
+    _recentStale = false;
+    _recent.value = found;
+    _markHome();
   }
 
   void _dropNewPhotos() {
@@ -1250,15 +1335,22 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _newPhotosRun++;
     _newestAlbum = null;
     _newPhotos.value = null;
+    _photosStale = false;
+    _markHome();
   }
 
   /// Reads the pictures of [_newestAlbum] for Home's card. A read that fails shows no card.
   Future<void> _loadNewPhotos() async {
     final run = ++_newPhotosRun;
     final album = _newestAlbum;
-    final household = widget.session.tokens.household;
+    final session = widget.session;
+    final household = session.tokens.household;
+    if (household != _photosFor) _newPhotos.value = null;
+    _photosFor = household;
     if (album == null || household == null) {
       _newPhotos.value = null;
+      _photosStale = false;
+      _markHome();
       return;
     }
     bool current() =>
@@ -1266,10 +1358,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         run == _newPhotosRun &&
         widget.session.tokens.household == household;
     NewPhotos? news;
+    final watch = _LastAnswer(_http);
     try {
       news = await readNewPhotos(
         session: widget.session,
-        httpClient: _http,
+        httpClient: watch,
         isCurrent: current,
         onAuthenticationFailure: _endSession,
         albumId: album.id,
@@ -1280,6 +1373,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       // The greeting and the apps do not depend on the card.
     }
     if (!current()) return;
+    final shown = _newPhotos.value;
+    // A card stays over a refused read, and is not redrawn with fewer pictures for one.
+    if (watch.refused &&
+        !_ended &&
+        !session.tokens.serverConfirmedRevocation &&
+        shown != null &&
+        (news == null || shown.albumId == album.id)) {
+      _photosStale = true;
+      _markHome();
+      return;
+    }
+    _photosStale = false;
     _newPhotos.value = news == null
         ? null
         : HomePhotos(
@@ -1289,6 +1394,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             changedAt: album.changedAt,
             news: news,
           );
+    _markHome();
   }
 
   Future<void> _openRecent(RecentFile file) async {
@@ -1676,6 +1782,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           cursor: cursor,
         ),
         source: source,
+        mayKeep: () =>
+            !_ended &&
+            !widget.session.tokens.serverConfirmedRevocation &&
+            _isCurrentHousehold(household),
         open: (item, fresh) async {
           bool active() => current() && fresh();
           if (!active()) return false;
@@ -1967,7 +2077,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _offerPage(null);
     _accountWork++;
     _modulesFresh = false;
-    _dropDynamicApps();
+    _forgetDynamicApps();
     _dropRecent();
     _dropNewPhotos();
     _dropNotices();
@@ -2673,7 +2783,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     // A sign-in that ended never gets here: it signs out first. So a 401 is a refusal, which the
     // banner says, and takes nothing away.
     final refused = problem.status == 401;
-    if (_modules.value != null && (refused || !_mustSignInAgain(problem))) {
+    if (!refused) _forgetDynamicApps();
+    if (_modules.value case final modules?
+        when refused || !_mustSignInAgain(problem)) {
+      if (refused && _heldAppsFor == widget.session.tokens.household) {
+        setState(
+          () => _dynamicApps = [
+            for (final provider in dynamicAppProviders(modules))
+              ...?_heldApps[provider.id],
+          ],
+        );
+        _appsStale = true;
+        _markHome();
+      }
       if (!refused) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(HubTexts.of(context).appsNotRefreshed)),
@@ -2686,6 +2808,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (_problem == null || _mustSignInAgain(problem)) _closeModules();
     _retireMounts(notify: false);
     _modules.value = null;
+    if (!refused) {
+      _dropRecent();
+      _dropNewPhotos();
+    }
     _sharedText = null;
     _dropShares();
     setState(() => _problem = problem);
@@ -2986,6 +3112,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           icon: const StubeIcon('user'),
         ),
       ],
+      stale: _homeStale,
+      onRetry: _retryHome,
       photos: _newPhotos,
       openAlbum: (photos) => _showPhotos('/album/${photos.albumId}'),
       recent: _recent,
@@ -3195,5 +3323,22 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           ),
       ],
     );
+  }
+}
+
+/// Notes whether the latest answer of one read was a refused sign-in.
+final class _LastAnswer extends http.BaseClient {
+  _LastAnswer(this.inner);
+
+  final http.Client inner;
+
+  /// Whether the latest answer was a 401.
+  bool refused = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await inner.send(request);
+    refused = response.statusCode == 401;
+    return response;
   }
 }

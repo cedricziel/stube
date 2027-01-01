@@ -15,6 +15,7 @@ class HouseholdSearchPage extends StatefulWidget {
     required this.source,
     required this.open,
     required this.remember,
+    required this.mayKeep,
     super.key,
   });
 
@@ -39,6 +40,9 @@ class HouseholdSearchPage extends StatefulWidget {
   /// Saves only the submitted words until the household changes.
   final ValueChanged<String> remember;
 
+  /// Whether the sign-in has not ended and the household is still the searched one.
+  final bool Function() mayKeep;
+
   @override
   State<HouseholdSearchPage> createState() => _HouseholdSearchPageState();
 }
@@ -54,6 +58,15 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
   bool _visible = false;
   bool _foreground = true;
   SearchResponse? _page;
+
+  /// The last page read and its words, which a refused search for the same words shows again.
+  ({String words, SearchResponse page})? _held;
+
+  /// Whether [_page] is that older page.
+  bool _stale = false;
+
+  /// The page the refused search asked for.
+  String? _refusedCursor;
 
   @override
   void initState() {
@@ -97,6 +110,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
     _busy = _opening = false;
     _problem = null;
     _page = null;
+    _stale = false;
   }
 
   Future<void> _search([String? cursor]) async {
@@ -104,6 +118,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
     widget.remember(_submitted);
     setState(() {
       _reset();
+      if (_held?.words != _submitted) _held = null;
       _busy = _submitted.isNotEmpty;
     });
     if (!_busy) return;
@@ -112,18 +127,30 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
         mounted && run == _run && ModalRoute.of(context)!.isCurrent;
     try {
       final page = await widget.search(_submitted, cursor, current);
-      if (current()) setState(() => _page = page);
+      if (current()) {
+        _held = (words: _submitted, page: page);
+        setState(() => _page = page);
+      }
     } on Object catch (error) {
       if (current()) {
-        setState(
-          () => _problem = error is StubeProblem
-              ? error
-              : const StubeProblem(
-                  type: 'urn:stube:problem:unavailable',
-                  status: 503,
-                  title: "Couldn't search this household",
-                ),
-        );
+        final problem = error is StubeProblem
+            ? error
+            : const StubeProblem(
+                type: 'urn:stube:problem:unavailable',
+                status: 503,
+                title: "Couldn't search this household",
+              );
+        setState(() {
+          if (_held case final held?
+              when problem.status == 401 && widget.mayKeep()) {
+            _page = held.page;
+            _stale = true;
+            _refusedCursor = cursor;
+          } else {
+            _held = null;
+            _problem = problem;
+          }
+        });
       }
     } finally {
       if (current()) setState(() => _busy = false);
@@ -175,6 +202,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
               onChanged: (_) {
                 widget.remember('');
                 _submitted = '';
+                _held = null;
                 setState(_reset);
               },
               onSubmitted: (_) => unawaited(_search()),
@@ -198,10 +226,15 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
                 unanswered: says.notSearched,
                 onRetry: _search,
               ),
+            if (_stale)
+              StubeStaleNotice(
+                onRetry: () => unawaited(_search(_refusedCursor)),
+              ),
             ...rows,
             if (rows.length < (_page?.items.length ?? 0))
               StubeMessageBlock.info(message: says.someResultsElsewhere),
-            if (_page?.nextCursor case final cursor?)
+            // An older page gets no further one until it has been read again.
+            if (_stale ? null : _page?.nextCursor case final cursor?)
               TextButton(
                 onPressed: _opening ? null : () => unawaited(_search(cursor)),
                 child: Text(says.nextResults),

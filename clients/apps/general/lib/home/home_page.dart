@@ -70,6 +70,8 @@ class HomePage extends StatelessWidget {
     required this.openAlbum,
     required this.recent,
     required this.openFile,
+    required this.stale,
+    required this.onRetry,
     this.empty,
     super.key,
   });
@@ -100,6 +102,12 @@ class HomePage extends StatelessWidget {
 
   /// Opens one of them.
   final ValueChanged<RecentFile> openFile;
+
+  /// Whether something shown stayed although reading it again failed.
+  final ValueListenable<bool> stale;
+
+  /// Reads those parts again.
+  final VoidCallback onRetry;
 
   /// What to say when the household has no apps.
   final String? empty;
@@ -157,6 +165,15 @@ class HomePage extends StatelessWidget {
                         ),
                       ),
                       SizedBox(height: tokens.space6),
+                      ValueListenableBuilder(
+                        valueListenable: stale,
+                        builder: (context, stale, _) => stale
+                            ? Padding(
+                                padding: EdgeInsets.only(bottom: tokens.space4),
+                                child: StubeStaleNotice(onRetry: onRetry),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                       if (empty case final empty?) ...<Widget>[
                         Text(empty, style: theme.textTheme.bodyMedium),
                         SizedBox(height: tokens.space4),
