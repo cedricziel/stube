@@ -186,7 +186,12 @@ void main() {
         ];
         await open(tester);
         await waitFor(tester, bell());
-        for (final app in ['Files', 'Photos', 'Settings']) {
+        // On a phone the one search of the Photos tab searches photos; the bell stays.
+        await show(tester, 'Photos');
+        await waitFor(tester, bell());
+        expect(bell(), findsOneWidget);
+        expect(search, findsNothing);
+        for (final app in ['Files', 'Settings']) {
           await show(tester, app);
           await waitFor(tester, search);
           expect(

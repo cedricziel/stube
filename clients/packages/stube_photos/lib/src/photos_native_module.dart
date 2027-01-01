@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,7 @@ import 'photos_linked_photo.dart';
 import 'photos_new_albums.dart';
 import 'photos_new_mark.dart';
 import 'photos_open_page.dart';
+import 'photos_row_as_bar.dart';
 import 'photos_search_albums_host.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
@@ -284,6 +286,9 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     );
     final offer = _offer;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final host = PhotosRowAsBar.maybeOf(context);
+    final asBar = (host?.replacesBar ?? false) ? host : null;
+    _claimBar(asBar != null);
     return ListenableBuilder(
       listenable: offer ?? _read,
       child: library,
@@ -293,43 +298,74 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
           onFind: shown ? () => unawaited(_openSearch(focusQuery: true)) : null,
           child: Column(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsetsDirectional.only(start: tokens.space5),
-                      child: ValueListenableBuilder(
-                        valueListenable: _monthTitle,
-                        builder: (context, month, _) => Text(
-                          month ?? '',
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+              SafeArea(
+                top: asBar != null,
+                bottom: false,
+                left: false,
+                right: false,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: asBar == null ? 0 : kToolbarHeight,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, row) => Row(
+                      children: [
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsetsDirectional.only(
+                              start: tokens.space5,
+                            ),
+                            child: ValueListenableBuilder(
+                              valueListenable: _monthTitle,
+                              builder: (context, month, _) => Text(
+                                month ?? '',
+                                style: Theme.of(context).textTheme.titleMedium,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        ConstrainedBox(
+                          // The icons keep their size; at large text the word gives way.
+                          constraints: BoxConstraints(
+                            maxWidth: max(
+                              0,
+                              row.maxWidth -
+                                  kMinInteractiveDimension *
+                                      (2 + (asBar?.actions.length ?? 0)),
+                            ),
+                          ),
+                          child: TextButton(
+                            onPressed: _openAlbums,
+                            child: ListenableBuilder(
+                              listenable:
+                                  _newAlbums ?? const AlwaysStoppedAnimation(0),
+                              builder: (context, _) => FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(says.albums),
+                                    PhotosNewCount(_newAlbums?.value ?? 0),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        PhotosLibraryGoToMonthAction(title: _monthTitle),
+                        if (shown)
+                          IconButton(
+                            tooltip: says.search,
+                            icon: const StubeIcon('search'),
+                            onPressed: _openSearch,
+                          ),
+                        ...?asBar?.actions,
+                      ],
                     ),
                   ),
-                  TextButton(
-                    onPressed: _openAlbums,
-                    child: ListenableBuilder(
-                      listenable: _newAlbums ?? const AlwaysStoppedAnimation(0),
-                      builder: (context, _) => Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(says.albums),
-                          PhotosNewCount(_newAlbums?.value ?? 0),
-                        ],
-                      ),
-                    ),
-                  ),
-                  PhotosLibraryGoToMonthAction(title: _monthTitle),
-                  if (shown)
-                    IconButton(
-                      tooltip: says.search,
-                      icon: const StubeIcon('search'),
-                      onPressed: _openSearch,
-                    ),
-                ],
+                ),
               ),
               Expanded(
                 child: PhotosLibraryMonthTitle(
@@ -342,6 +378,17 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         );
       },
     );
+  }
+
+  var _claimsBar = false;
+
+  /// Tells the host that the row above the Library is, or no longer is, the bar of this tab.
+  void _claimBar(bool claim) {
+    if (claim == _claimsBar) return;
+    _claimsBar = claim;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) StubePageBarNotification(covers: claim).dispatch(context);
+    });
   }
 
   final _read = PhotosLibraryReadSignal();
