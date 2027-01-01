@@ -372,6 +372,9 @@ void main() {
   late AccountSession session;
   late RefusingClient refusing;
   var signedOut = 0;
+
+  /// The language of the running app, which a test can change under an open page.
+  final spoken = ValueNotifier(StubeLanguage.english);
   setUp(() async {
     phone = await Phone.create();
     final home = HouseholdServer();
@@ -407,13 +410,19 @@ void main() {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
+    spoken.value = language;
     await t.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(textScale)),
-          child: StubeLanguageScope(language: language, child: child!),
+          child: ValueListenableBuilder(
+            valueListenable: spoken,
+            child: child,
+            builder: (_, language, child) =>
+                StubeLanguageScope(language: language, child: child!),
+          ),
         ),
         home: ModuleShell(
           session: session,
@@ -1287,6 +1296,94 @@ void main() {
       server.shares.add(
         _sharedWith(server.me, role: change ? 'editor' : 'viewer'),
       );
+    }
+
+    for (final (language, you, check, choose) in [
+      (StubeLanguage.german, 'du', 'Prüfe die Liste.', 'wähle noch einmal'),
+      (
+        StubeLanguage.germanFormal,
+        'Sie',
+        'Prüfen Sie die Liste.',
+        'wählen Sie noch einmal',
+      ),
+    ]) {
+      group('a change to German with $you under an open page', () {
+        Future<void> german(WidgetTester t) async {
+          spoken.value = language;
+          await t.pumpAndSettle();
+        }
+
+        Future<void> shareWithEveryone(WidgetTester t) async {
+          await go(t);
+          await tap(t, 'Share');
+          await tap(t, 'Everyone in the household');
+        }
+
+        testWidgets('says the success in German', (t) async {
+          await shareWithEveryone(t);
+          await tap(t, 'Can see');
+          await tap(t, 'Share');
+          expect(
+            find.text('Shared with everyone in the household.'),
+            findsOneWidget,
+          );
+          await german(t);
+          expect(
+            find.text('Die Liste ist jetzt mit allen im Haushalt geteilt.'),
+            findsOneWidget,
+          );
+          expect(
+            find.text('Shared with everyone in the household.'),
+            findsNothing,
+          );
+        });
+
+        for (final (status, words) in [(500, check), (412, choose)]) {
+          testWidgets('says the failure $status in German', (t) async {
+            server.shareStatus = status;
+            await shareWithEveryone(t);
+            await tap(t, 'Can see');
+            await tap(t, 'Share');
+            await german(t);
+            expect(find.textContaining(words), findsOneWidget);
+          });
+        }
+
+        testWidgets('says in German that nothing was read', (t) async {
+          await go(t);
+          refusing.forbids = (path) => path == '/api/v1/household/members';
+          await tap(t, 'Share');
+          await german(t);
+          expect(
+            find.text('Es konnte nicht geladen werden, wer diese Liste sieht.'),
+            findsOneWidget,
+          );
+        });
+
+        testWidgets('turns the open choices into German', (t) async {
+          await shareWithEveryone(t);
+          await german(t);
+          expect(find.text('Ansehen'), findsOneWidget);
+          expect(find.text('Ändern'), findsOneWidget);
+          // The page behind has the name in its row; the sheet has it as title.
+          expect(find.text('Everyone in the household'), findsNothing);
+          expect(find.text('Alle im Haushalt'), findsNWidgets(2));
+        });
+
+        testWidgets('turns the open question into German', (t) async {
+          await shareWithEveryone(t);
+          await tap(t, 'Can see');
+          await german(t);
+          expect(
+            find.textContaining('Alle im Haushalt außer Gästen'),
+            findsOneWidget,
+          );
+          expect(find.text('Abbrechen'), findsOneWidget);
+          expect(find.text('Teilen'), findsWidgets);
+          expect(find.text('Cancel'), findsNothing);
+          expect(find.textContaining('Everyone in'), findsNothing);
+        });
+      });
     }
 
     group('refused', () {

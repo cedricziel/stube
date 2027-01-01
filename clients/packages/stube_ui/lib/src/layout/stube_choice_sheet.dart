@@ -9,9 +9,12 @@ import 'stube_sheet_route.dart';
 /// Shows loaded choices above the keyboard. Three or more get a local filter,
 /// unless there is no [filterLabel].
 /// The row pops the sheet with the result of the action the person chose.
+/// [titleOf] words the title in place of [title] while the sheet is open, so it follows a change
+/// of language.
 Future<R?> showStubeChoiceSheet<T, R>({
   required BuildContext context,
   required String title,
+  String Function(BuildContext)? titleOf,
   required List<T> choices,
   required String Function(T) labelOf,
   String? filterLabel,
@@ -29,6 +32,7 @@ Future<R?> showStubeChoiceSheet<T, R>({
         ),
         child: _Choices<T>(
           title: title,
+          titleOf: titleOf,
           choices: choices,
           labelOf: labelOf,
           filterLabel: filterLabel,
@@ -44,6 +48,7 @@ Future<R?> showStubeChoiceSheet<T, R>({
 class _Choices<T> extends StatefulWidget {
   const _Choices({
     required this.title,
+    required this.titleOf,
     required this.choices,
     required this.labelOf,
     required this.filterLabel,
@@ -53,6 +58,7 @@ class _Choices<T> extends StatefulWidget {
   });
 
   final String title;
+  final String Function(BuildContext)? titleOf;
   final List<T> choices;
   final String Function(T) labelOf;
   final String? filterLabel;
@@ -84,7 +90,7 @@ class _ChoicesState<T> extends State<_Choices<T>> {
       controller: _filter,
       onChanged: () => setState(() {}),
       child: StubeSheet(
-        title: widget.title,
+        title: widget.titleOf?.call(context) ?? widget.title,
         children: <Widget>[
           Flexible(
             child: ListView(
