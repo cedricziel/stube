@@ -39,8 +39,8 @@
 {#if events.length}
   <ol>
     {#each events as event, index (index)}
-      {@const title = event.title || t.untitled}
-      {@const place = places.find(({ id }) => id === event.calendar)}
+      {const title = $derived(event.title || t.untitled)}
+      {const place = $derived(places.find(({ id }) => id === event.calendar))}
       <li class:chosen={keyOf(event) === chosen}>
         <button
           type="button"

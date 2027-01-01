@@ -67,13 +67,13 @@
 <p class="type-body muted">{reach(server)}</p>
 <Tabs label={t.phone.device} tabs={devices}>
   {#snippet panel(system: Device)}
-    {@const steps = phone.reminders
+    {const steps = $derived(phone.reminders
       ? t.phone.reminders[system]
       : system === "iphone"
         ? t.phone.iphone(app, phone.account)
         : system === "mac"
           ? t.phone.mac(phone.account)
-          : t.phone.android(app, phone.account)}
+          : t.phone.android(app, phone.account))}
     {#if system === "android"}
       <p>{t.phone.androidNeeds(phone.account)}</p>
     {/if}

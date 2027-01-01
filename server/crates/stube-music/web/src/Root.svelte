@@ -450,7 +450,7 @@
 {/snippet}
 
 {#snippet entry(item: Entry, current = false)}
-  {@const artwork = item.album ? item.album.artwork : item.artwork}
+  {const artwork = $derived(item.album ? item.album.artwork : item.artwork)}
   <Button
     class="music-item"
     variant="quiet"
@@ -479,8 +479,8 @@
 {/snippet}
 
 {#snippet playable(item: Entry, list: Entry[])}
-  {@const held = now?.id === item.id}
-  {@const sounds = held && !now?.paused}
+  {const held = $derived(now?.id === item.id)}
+  {const sounds = $derived(held && !now?.paused)}
   <div class="track" class:held data-item={item.id}>
     <IconButton
       label={sounds ? t.pauseOne(item.title) : t.playOne(item.title)}

@@ -2060,7 +2060,7 @@
         <div class="location">
           {#if canGoBack}
             <!-- The app's bar has its own Back, so here the way to the parent says where it goes. -->
-            {@const up = !details && typeof ctx.objects.save === "function"}
+            {const up = $derived(!details && typeof ctx.objects.save === "function")}
             <span class="back">
               <IconButton
                 label={up ? w.upFolder : w.back}
@@ -2294,7 +2294,7 @@
             {/key}
           {/if}
         {:else}
-          {@const folder = view.folder.id}
+          {const folder = $derived(view.folder.id)}
           <Items
             {...closed ? { emptyHint: "" } : {}}
             {previews}

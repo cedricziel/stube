@@ -376,7 +376,7 @@
   {/if}
   {#snippet actions()}
     {#if created}
-      {@const password = created.password}
+      {const password = $derived(created.password)}
       <Button onclick={() => void copy(password)}>{t.appPasswords.copy}</Button>
       <Button
         variant="primary"

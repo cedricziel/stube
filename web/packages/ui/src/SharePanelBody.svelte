@@ -643,12 +643,12 @@
         {#if access.shares.length > 0}
           <ul bind:this={list}>
             {#each access.shares as share (share.id)}
-              {@const who = subjectOf(share, access.names)}
-              {@const more = householdGives(share)}
-              {@const asked =
-                asking && asking.about !== "share" && asking.id === share.id
+              {const who = $derived(subjectOf(share, access.names))}
+              {const more = $derived(householdGives(share))}
+              {const asked =
+                $derived(asking && asking.about !== "share" && asking.id === share.id
                   ? asking
-                  : null}
+                  : null)}
               {#if asked?.about === "remove" && confirmRemove}
                 <li class="asking">
                   {@render question(
@@ -680,7 +680,7 @@
                   )}
                 </li>
               {:else}
-                {@const editable = canChange(share)}
+                {const editable = $derived(canChange(share))}
                 <li class:changes={editable} data-share={share.id}>
                   <span class="who">{who}</span>
                   {#if editable}
@@ -768,7 +768,7 @@
             </ul>
           {/if}
           {#if withLinks && created}
-            {@const url = created.url}
+            {const url = $derived(created.url)}
             <div class="created">
               <TextField
                 label={people ? texts.links.new : texts.links.link}
@@ -789,7 +789,7 @@
           {:else if members === "failed"}
             <p class="note">{t.membersUnread}</p>
           {:else if asking?.about === "share" && confirmShare}
-            {@const asked = asking}
+            {const asked = $derived(asking)}
             <div class="asking">
               {@render question(
                 asked,

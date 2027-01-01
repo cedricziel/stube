@@ -431,7 +431,7 @@
     aria-label={t.launcher.list}
   >
     {#each options as option, i (option.key)}
-      {@const item = option.item}
+      {const item = $derived(option.item)}
       {#if option.group && option.group !== options[i - 1]?.group}
         <li role="presentation" class="section">
           {#if option.app}
@@ -445,7 +445,7 @@
         </li>
       {/if}
       <!-- The combobox keeps focus and handles the keys. -->
-      {@const shape = "deep_link" in item ? shapeOf(item.type) : null}
+      {const shape = $derived("deep_link" in item ? shapeOf(item.type) : null)}
       <li
         id={optionId(i)}
         role="option"
@@ -464,20 +464,20 @@
         {:else if "showAll" in item}
           <span class="all">{t.launcher.showAll(item.showAll.name)}</span>
         {:else if "deep_link" in item}
-          {@const detail = detailOf(item)}
-          {@const text = item.snippet.replaceAll(/<\/?b>/g, "")}
+          {const detail = $derived(detailOf(item))}
+          {const text = $derived(item.snippet.replaceAll(/<\/?b>/g, ""))}
           <!-- A list has no text of its own: the search sends the German name of a
                first list that nobody renamed, and nothing for any other. -->
-          {@const list = item.type === "tasks/list"}
-          {@const title =
-            list && t.launcher.firstLists[item.title] === text
+          {const list = $derived(item.type === "tasks/list")}
+          {const title =
+            $derived(list && t.launcher.firstLists[item.title] === text
               ? text
               : item.line?.untitled
                 ? t.launcher.untitled
-                : titleOf(item)}
-          {@const found = list ? "" : text}
-          {@const icon =
-            ICON_NAMES.find((name) => name === item.icon) ?? "search"}
+                : titleOf(item))}
+          {const found = $derived(list ? "" : text)}
+          {const icon =
+            $derived(ICON_NAMES.find((name) => name === item.icon) ?? "search")}
           {#if shape === "tile" || shape === "card"}
             <span class="picture">
               {#if detail.picture && !broken.includes(item.id)}
@@ -510,7 +510,7 @@
                 {detail.line ?? (item.type === ALBUM ? t.launcher.album : "")}
               </span>
             {:else if detail.line}
-              {@const [above, last] = splitPath(detail.line)}
+              {const [above, last] = $derived(splitPath(detail.line))}
               <span class="snippet line">
                 {#if above}<span class="above">{above}</span><span class="mark">
                     {MARK}

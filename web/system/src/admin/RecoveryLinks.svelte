@@ -192,7 +192,7 @@
   {/if}
   {#snippet actions()}
     {#if created}
-      {@const url = created.url}
+      {const url = $derived(created.url)}
       <Button onclick={close}>{t.common.done}</Button>
       <Button
         variant="primary"

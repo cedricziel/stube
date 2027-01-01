@@ -218,7 +218,7 @@
   <h3 id="{uid}-macs">{t.list.title}</h3>
   <ul aria-labelledby="{uid}-macs" bind:this={list}>
     {#each rows as mac (mac.pairing_id)}
-      {@const name = nameOf(mac)}
+      {const name = $derived(nameOf(mac))}
       <li tabindex="-1" data-pairing={mac.pairing_id}>
         <p class="name">{name}</p>
         {#if mac.state === "stop_requested"}

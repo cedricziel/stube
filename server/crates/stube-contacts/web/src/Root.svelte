@@ -992,8 +992,8 @@
               opened={({ book, href }: Card) => (linked = { book, href })}
             >
               {#snippet actions(card: Card)}
-                {@const items = actionsOf(card, card)}
-                {@const rare = items.filter(({ danger }) => danger)}
+                {const items = $derived(actionsOf(card, card))}
+                {const rare = $derived(items.filter(({ danger }) => danger))}
                 {#each items as action (action.id)}
                   {#if action.id === "edit"}
                     <Button onclick={action.onselect}>{action.label}</Button>
@@ -1040,7 +1040,7 @@
     </Dialog>
   {/if}
   {#if naming}
-    {@const { book } = naming}
+    {const { book } = $derived(naming)}
     <Naming
       {ctx}
       {book}
@@ -1075,7 +1075,7 @@
     <TakeOver {ctx} book={taking} done={tookOver} />
   {/if}
   {#if sharing}
-    {@const { id, name } = sharing}
+    {const { id, name } = $derived(sharing)}
     <ShareDialog
       {ctx}
       object={id}
@@ -1096,7 +1096,7 @@
     />
   {/if}
   {#if moving}
-    {@const { card } = moving}
+    {const { card } = $derived(moving)}
     <Dialog
       bind:open={
         () => true,

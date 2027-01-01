@@ -256,7 +256,7 @@
 </script>
 
 {#snippet face(item: FileNode, size: "md" | "lg")}
-  {@const src = previews?.url(item)}
+  {const src = $derived(previews?.url(item))}
   {#if src}
     <img
       class="preview"
@@ -324,7 +324,7 @@
     <div class="body" bind:clientHeight={height}>
       <ListView {...common} bind:selected bind:scrollTop {rowHeight} {empty}>
         {#snippet row(item: FileNode)}
-          {@const said = note?.(item)}
+          {const said = $derived(note?.(item))}
           <div class="row" data-node={item.id}>
             <span class="title">
               <span
@@ -368,7 +368,7 @@
         {empty}
       >
         {#snippet row(item: FileNode)}
-          {@const said = note?.(item)}
+          {const said = $derived(note?.(item))}
           <div class="tile" data-node={item.id}>
             <span class="glyph" {@attach previews?.watch(item)}>
               {@render face(item, "lg")}

@@ -567,7 +567,7 @@
         {texts.sharedBy(ownerName)}
       </p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
-    {@const opened = album}
+    {const opened = $derived(album)}
     <Lazy
       load={() => import("./EditAlbumDialog.svelte")}
       wanted={editing}
@@ -588,8 +588,8 @@
       {/snippet}
     </Lazy>
     {#if offersAdding(album)}
-      {@const target = album.id}
-      {@const name = album.title}
+      {const target = $derived(album.id)}
+      {const name = $derived(album.title)}
       <Lazy
         load={() => import("./AddPhotos.svelte")}
         wanted={adding}

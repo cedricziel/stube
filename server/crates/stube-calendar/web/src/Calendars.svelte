@@ -65,9 +65,9 @@
     <div class="group" role="group" aria-labelledby="{id}-{who}">
       <p id="{id}-{who}">{title}</p>
       {#each places as place (place.id)}
-        {@const note = about(place)}
-        {@const sub = place.subscription}
-        {@const refreshed = sub ? refreshedText(sub, locale) : undefined}
+        {const note = $derived(about(place))}
+        {const sub = $derived(place.subscription)}
+        {const refreshed = $derived(sub ? refreshedText(sub, locale) : undefined)}
         <div class="calendar" data-calendar={place.id}>
           <div class="head">
             <span class="name">
@@ -94,8 +94,8 @@
             <div class="subscription">
               <p>{t.subscription.label}</p>
               {#if sub.state !== "current"}
-                {@const warning =
-                  sub.state === "failing" || sub.state === "stopped"}
+                {const warning =
+                  $derived(sub.state === "failing" || sub.state === "stopped")}
                 <p class="state" class:warning class:info={!warning}>
                   <Icon name={warning ? "warning" : "info"} size="sm" />
                   <span>{stateText(sub.state)}</span>

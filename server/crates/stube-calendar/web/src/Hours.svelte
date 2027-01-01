@@ -293,7 +293,7 @@
 </script>
 
 {#snippet face(event: Occurrence, day: string, height: number)}
-  {@const where = place(event)}
+  {const where = $derived(place(event))}
   <span class="text" class:short={height < 50}>
     <span class="title">
       {#if isPrivate(where)}<Icon name="lock" size="sm" />{/if}

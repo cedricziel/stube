@@ -57,7 +57,7 @@
 <section class="card" aria-labelledby="recovery-heading">
   <h3 id="recovery-heading" class="type-heading">{t.recoveryCodes.title}</h3>
   {#if codes}
-    {@const text = codes.join("\n")}
+    {const text = $derived(codes.join("\n"))}
     <p class="muted">
       {t.recoveryCodes.once}
     </p>

@@ -342,7 +342,7 @@
   description={t.serverFolders.effect}
 >
   {#if editing}
-    {@const mount = editing}
+    {const mount = $derived(editing)}
     <div class="choices" role="group" aria-label={t.serverFolders.households}>
       <Checkbox
         label={t.serverFolders.everyone}
@@ -350,7 +350,7 @@
         bind:checked={everyone}
       />
       {#each households as home (home.id)}
-        {@const fixed = mount.configured_households.includes(home.id)}
+        {const fixed = $derived(mount.configured_households.includes(home.id))}
         <Checkbox
           label={home.name}
           {...fixed ? { description: t.serverFolders.fixedHousehold } : {}}

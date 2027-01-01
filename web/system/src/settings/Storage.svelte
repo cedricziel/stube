@@ -39,14 +39,14 @@
 <p class="intro type-body">{t.storage.intro}</p>
 <Loaded {load}>
   {#snippet children(usage: StorageUsage)}
-    {@const room = space(usage)}
+    {const room = $derived(space(usage))}
     <section class="card">
       <h3 class="type-heading">{t.storage.yours}</h3>
       {#if room}
-        {@const words = t.storage.usedOf(
+        {const words = $derived(t.storage.usedOf(
           size(usage.account.used_bytes),
           size(room.limit),
-        )}
+        ))}
         <p class="type-body">{words}</p>
         <ProgressBar label={words} value={room.fraction} />
       {:else}

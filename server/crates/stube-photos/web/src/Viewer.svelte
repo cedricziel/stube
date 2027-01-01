@@ -878,8 +878,8 @@
 >
   <div class="frame">
     {#if asset}
-      {@const src = previewUrl(api, asset)}
-      {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
+      {const src = $derived(previewUrl(api, asset))}
+      {const placeholder = $derived(thumbHashDataUrl(asset.thumbhash))}
       <div class="viewer" class:withInfo={infoOpen} bind:this={root}>
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -945,7 +945,7 @@
                 {/if}
                 {#if zoomed && originalStatus !== "failed"}
                   {#key originalKey}
-                    {@const key = originalKey}
+                    {const key = $derived(originalKey)}
                     <img
                       class="original"
                       hidden={originalStatus !== "ready"}
@@ -963,7 +963,7 @@
             </div>
             {#if motionPlaying}
               {#key motionKey}
-                {@const key = motionKey}
+                {const key = $derived(motionKey)}
                 <!-- Decorative: the still carries the description, the clip has no sound worth captions. -->
                 <!-- svelte-ignore a11y_media_has_caption -->
                 <video

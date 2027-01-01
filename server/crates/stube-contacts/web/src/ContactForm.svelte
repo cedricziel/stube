@@ -712,7 +712,7 @@
   </div>
 </form>
 {#if leaving}
-  {@const answer = leaving}
+  {const answer = $derived(leaving)}
   <Dialog
     bind:open={
       () => true,

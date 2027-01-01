@@ -697,7 +697,7 @@
           {t.noPicture}
         </p>
       {:else if target}
-        {@const to = target}
+        {const to = $derived(target)}
         <button
           type="button"
           class="open"

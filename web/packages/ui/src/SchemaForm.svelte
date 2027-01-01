@@ -128,19 +128,19 @@
 </script>
 
 {#snippet groupError(pointer: string)}
-  {@const message = serverError(pointer)}
+  {const message = $derived(serverError(pointer))}
   {#if message !== undefined}
     <FieldError id="{id}-{pointer}-error" {message} />
   {/if}
 {/snippet}
 
 {#snippet node(field: Field)}
-  {@const message = serverError(field.pointer)}
-  {@const groupProps = {
+  {const message = $derived(serverError(field.pointer))}
+  {const groupProps = $derived({
     "aria-invalid": message === undefined ? undefined : true,
     "aria-describedby":
       message === undefined ? undefined : `${id}-${field.pointer}-error`,
-  }}
+  })}
   {#if field.kind === "object"}
     <fieldset class="group" {...groupProps}>
       <legend>{field.title}</legend>
@@ -185,7 +185,7 @@
       }}
     />
   {:else if field.kind === "enum"}
-    {@const selected = current(field.pointer)}
+    {const selected = $derived(current(field.pointer))}
     <Select
       label={field.title}
       options={field.options.map((option) => ({
@@ -213,7 +213,7 @@
       {#if field.description}<p class="description">{field.description}</p>{/if}
     </div>
   {:else if field.kind === "multi"}
-    {@const chosen = strings(current(field.pointer))}
+    {const chosen = $derived(strings(current(field.pointer)))}
     <fieldset class="group" {...groupProps}>
       <legend>{field.title}</legend>
       {#each field.options as option (option)}

@@ -1155,7 +1155,7 @@
       onclick={onClick}
     >
       {#each items as asset, index (asset.id)}
-        {@const place = laid.boxes[index]}
+        {const place = $derived(laid.boxes[index])}
         {#if place}
           <PhotoTile
             {asset}

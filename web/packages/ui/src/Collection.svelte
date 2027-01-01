@@ -299,7 +299,7 @@
         style:height="{(rows + (more === 'loading' ? 1 : 0)) * rowHeight}px"
       >
         {#each visible as { item, k, index } (k)}
-          {@const isSelected = chosen.has(k)}
+          {const isSelected = $derived(chosen.has(k))}
           <div
             id="{id}-{index}"
             class="item"

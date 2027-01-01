@@ -1769,7 +1769,7 @@
     />
   {/if}
   {#if listing}
-    {@const day = listing}
+    {const day = $derived(listing)}
     <Dialog
       bind:open={
         () => true,
@@ -1790,7 +1790,7 @@
     </Dialog>
   {/if}
   {#if choosing}
-    {@const event = choosing}
+    {const event = $derived(choosing)}
     <Dialog
       bind:open={
         () => true,

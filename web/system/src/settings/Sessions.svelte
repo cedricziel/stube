@@ -146,7 +146,7 @@
 </Loaded>
 
 {#if selected}
-  {@const session = selected}
+  {const session = $derived(selected)}
   <Dialog
     open
     title={t.sessions.signOutQuestion(session.client)}

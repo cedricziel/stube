@@ -2387,11 +2387,11 @@
             onclick={onTimelineClick}
           >
             {#each monthLayouts as layout (layout.bucket.key)}
-              {@const state = contents[layout.bucket.key]}
-              {@const { firstItem, lastItem } = itemWindow(layout)}
-              {@const covered = selecting
+              {const state = $derived(contents[layout.bucket.key])}
+              {const { firstItem, lastItem } = $derived(itemWindow(layout))}
+              {const covered = $derived(selecting
                 ? coverage(selection, monthIdsOf(layout.bucket))
-                : "none"}
+                : "none")}
               <section
                 id="month-{layout.bucket.key}"
                 class="month"
@@ -2453,7 +2453,7 @@
                 {:else if showsTiles(state) && state?.items.length === 0}
                   <p class="month-state">{texts.timeline.emptyMonth}</p>
                 {:else if state?.items.length}
-                  {@const rows = layout.rows}
+                  {const rows = $derived(layout.rows)}
                   <div
                     class="tile-canvas"
                     role="presentation"
@@ -2473,10 +2473,10 @@
                       </div>
                     {/each}
                     {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
-                      {@const index = firstItem + offset}
-                      {@const box = rows?.boxes[index]}
-                      {@const picked =
-                        selecting && isSelected(selection, asset.id)}
+                      {const index = $derived(firstItem + offset)}
+                      {const box = $derived(rows?.boxes[index])}
+                      {const picked =
+                        $derived(selecting && isSelected(selection, asset.id))}
                       {#if rows && box}
                         <PhotoTile
                           {asset}
@@ -2605,7 +2605,7 @@
     />
   {/if}
   {#if notThem && notThem.person === person && !away}
-    {@const about = notThem}
+    {const about = $derived(notThem)}
     <Lazy load={loadNotThem}>
       {#snippet children({ default: NotThisPerson })}
         <NotThisPerson

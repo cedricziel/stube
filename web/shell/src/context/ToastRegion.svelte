@@ -44,7 +44,7 @@
     <div class="toast" data-kind={toast.kind} role="status">
       <span class="message">{toast.message}</span>
       {#if toast.action}
-        {@const action = toast.action}
+        {const action = $derived(toast.action)}
         <Button
           variant="quiet"
           onclick={() => {

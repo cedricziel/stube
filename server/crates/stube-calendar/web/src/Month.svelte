@@ -109,10 +109,10 @@
     {#each rows as week (week[0])}
       <tr>
         {#each week as day (day)}
-          {@const found = events?.get(day) ?? []}
-          {@const own = places.filter(({ id }) =>
+          {const found = $derived(events?.get(day) ?? [])}
+          {const own = $derived(places.filter(({ id }) =>
             found.some(({ calendar }) => calendar === id),
-          )}
+          ))}
           <td
             role="gridcell"
             aria-selected={day === selected}
@@ -136,9 +136,9 @@
             {#if found.length}
               <div class="titles">
                 {#each found.slice(0, found.length > 3 ? 2 : 3) as event, index (index)}
-                  {@const place = places.find(
+                  {const place = $derived(places.find(
                     ({ id }) => id === event.calendar,
-                  )}
+                  ))}
                   <span
                     class="title"
                     data-title={keyOf(event)}
