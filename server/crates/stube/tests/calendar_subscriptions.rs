@@ -77,10 +77,14 @@ async fn stop_hourly_reads(f: &Fixture) {
     tx.commit().await.unwrap();
 }
 
-async fn enabled() -> Fixture {
+/// Subscribing reads the address at once. Without the stand-in that read would go out to the
+/// real network, and its failure could fall between two answers that a test compares.
+async fn waiting(settings: &[(&str, &str)]) -> Fixture {
+    let mut env = vec![("STUBE_JOBS__SHUTDOWN_GRACE", "0s")];
+    env.extend_from_slice(settings);
     let f = Fixture::with_modules_env_and_egress(
         vec![Box::new(stube_calendar::Calendar::default())],
-        &[("STUBE_JOBS__SHUTDOWN_GRACE", "0s")],
+        &env,
         Some(Arc::new(WaitingOutbound(
             stube_egress::Egress::new(Vec::new()).unwrap(),
         ))),
@@ -91,19 +95,17 @@ async fn enabled() -> Fixture {
     f
 }
 
+async fn enabled() -> Fixture {
+    waiting(&[]).await
+}
+
 /// A fixture with room for the many assistant calls that every write path needs.
 async fn enabled_for_writes() -> Fixture {
-    let f = Fixture::with_modules_and_env(
-        vec![Box::new(stube_calendar::Calendar::default())],
-        &[
-            ("STUBE_MCP__RATE_LIMIT__TOOL_CALL_BURST", "1000"),
-            ("STUBE_MCP__RATE_LIMIT__TOOL_CALLS_PER_MINUTE", "1000"),
-        ],
-    )
-    .await;
-    enable(&f, f.home).await;
-    stop_hourly_reads(&f).await;
-    f
+    waiting(&[
+        ("STUBE_MCP__RATE_LIMIT__TOOL_CALL_BURST", "1000"),
+        ("STUBE_MCP__RATE_LIMIT__TOOL_CALLS_PER_MINUTE", "1000"),
+    ])
+    .await
 }
 
 fn last(id: &str) -> &str {
