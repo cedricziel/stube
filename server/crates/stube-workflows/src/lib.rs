@@ -15,6 +15,7 @@ use stube_sdk::{
     db::sqlx::{self, AssertSqlSafe},
     mcp::ToolCallCtx,
     settings::SettingsSchema,
+    surface::{ClientSurface, NavEntry},
 };
 use uuid::Uuid;
 
@@ -165,6 +166,12 @@ impl Module for Workflows {
             "additionalProperties": false,
         });
         out.add(SettingsSchema::new(empty.clone(), empty));
+        out.add(stube_web_embed::bundle!("web/dist"));
+        out.add(
+            ClientSurface::new()
+                .nav_entry(NavEntry::new("Workflows", "play").named("de", "Abläufe"))
+                .route("/workflows"),
+        );
         rules::contribute(out)?;
         runs::contribute(out)?;
         Ok(())
