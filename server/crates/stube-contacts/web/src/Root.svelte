@@ -39,6 +39,7 @@
     type Book,
     type Card,
     type Outcome,
+    type RecentOutcome,
     type Ref,
     type Row,
   } from "./api.ts";
@@ -56,6 +57,7 @@
   import List from "./List.svelte";
   import Move from "./Move.svelte";
   import Naming from "./Naming.svelte";
+  import Recent from "./Recent.svelte";
   import { saveBook } from "./save.ts";
   import TakeOver from "./TakeOver.svelte";
   import { texts } from "./texts/index.ts";
@@ -102,6 +104,8 @@
   const visible = $derived(places?.filter(({ id }) => !hidden.includes(id)));
   /** The window with all address books is open. */
   let choosing = $state(false);
+  /** The address book whose deleted contacts are shown. */
+  let recent = $state.raw<Book>();
   /** The address book that gets a name: a new one, or this. */
   let naming = $state.raw<{ book?: Book }>();
   let deleting = $state.raw<Book>();
@@ -174,6 +178,7 @@
     moving = undefined;
     asked = undefined;
     choosing = false;
+    recent = undefined;
     naming = undefined;
     deleting = undefined;
     sharing = undefined;
@@ -550,6 +555,15 @@
   }
   /** What can be done with an address book, apart from hiding it. */
   const stepsOf = (book: Book): MenuItem[] => [
+    ...(book.can_change
+      ? [
+          {
+            id: "recent",
+            label: t.recent.title,
+            onselect: () => void closeBooks().then(() => (recent = book)),
+          },
+        ]
+      : []),
     ...(book.mine
       ? [
           {
@@ -1092,6 +1106,24 @@
       {ctx}
       done={(back?: Book, refusal?: ProblemError) => {
         changedBook(t.did.bookRestored, back, refusal);
+      }}
+    />
+  {/if}
+  {#if recent}
+    <Recent
+      {ctx}
+      book={recent}
+      done={(outcome: RecentOutcome) => {
+        recent = undefined;
+        if (outcome.result === "restored") {
+          ctx.toast(t.did.restored);
+          void refresh();
+        } else if (outcome.result === "gone") {
+          notice = t.notices.bookGone;
+          void refresh();
+        } else if (outcome.result === "denied") {
+          lose(outcome.problem);
+        }
       }}
     />
   {/if}
