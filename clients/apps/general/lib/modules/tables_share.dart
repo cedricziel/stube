@@ -259,6 +259,10 @@ class _SharePanelState extends State<_SharePanel> {
       if (!_alive()) return;
       setState(() {
         _base = updated;
+        // The server confirmed it, so the list says it even if reading it again fails.
+        if (_grants case final grants?) {
+          _grants = _changed(grants, account, role);
+        }
         _picked = null;
         _role = TableGrantRole.reader;
       });
@@ -287,6 +291,23 @@ class _SharePanelState extends State<_SharePanel> {
     } finally {
       if (_alive()) setState(() => _busy = false);
     }
+  }
+
+  /// [grants] with [account] holding [role], or no longer listed without one.
+  List<TableMember> _changed(
+    List<TableMember> grants,
+    String account,
+    TableGrantRole? role,
+  ) {
+    final held = grants.any((grant) => grant.accountId == account);
+    return [
+      for (final grant in grants)
+        if (grant.accountId != account)
+          grant
+        else if (role != null)
+          TableMember(accountId: account, role: role),
+      if (!held && role != null) TableMember(accountId: account, role: role),
+    ];
   }
 
   String _labelOf(HouseholdMember member, List<HouseholdMember> roster) {

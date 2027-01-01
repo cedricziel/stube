@@ -854,6 +854,15 @@ void main() {
     expect(server.unauthorized, isEmpty);
   });
 
+  ChoiceChip roleChip(WidgetTester tester, String role) =>
+      tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, role).first);
+
+  IconButton removeSam(WidgetTester tester) => tester.widget<IconButton>(
+    find.byWidgetPredicate(
+      (w) => w is IconButton && (w.tooltip?.contains('Sam Reed') ?? false),
+    ),
+  );
+
   testWidgets('hub_share_refresh_failure_recovers_without_regrant', (
     tester,
   ) async {
@@ -883,7 +892,7 @@ void main() {
     expect(put.key, isNotNull);
     expect(put.match, '"$revision"');
 
-    // Unread membership is not rendered as private, nor does it offer the person just added.
+    // Unread membership is not rendered as private.
     expect(
       find.textContaining(
         RegExp(
@@ -894,8 +903,10 @@ void main() {
       ),
       findsNothing,
     );
-    expect(find.text('Sam Reed'), findsNothing);
-    expect(find.text('Editor'), findsNothing);
+    // The confirmed grant shows, with changes off.
+    expect(find.text('Sam Reed'), findsOneWidget);
+    expect(roleChip(tester, 'Editor').selected, isTrue);
+    expect(roleChip(tester, 'Editor').onSelected, isNull);
     expect(find.text('Retry'), findsOneWidget);
 
     final memberPath = '/api/tables/v1/tables/${seed.tableId}/members';
@@ -940,15 +951,6 @@ void main() {
     return seed;
   }
 
-  ChoiceChip roleChip(WidgetTester tester, String role) =>
-      tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, role).first);
-
-  IconButton removeSam(WidgetTester tester) => tester.widget<IconButton>(
-    find.byWidgetPredicate(
-      (w) => w is IconButton && (w.tooltip?.contains('Sam Reed') ?? false),
-    ),
-  );
-
   for (final status in [503, 401]) {
     testWidgets('hub_share_list_stays_when_reading_it_answers_$status', (
       tester,
@@ -965,6 +967,7 @@ void main() {
 
       expect(find.text('Sam Reed'), findsOneWidget);
       expect(find.text('Only you can see this table.'), findsNothing);
+      expect(roleChip(tester, 'Reader').selected, isTrue);
       expect(roleChip(tester, 'Editor').onSelected, isNull);
       expect(removeSam(tester).onPressed, isNull);
 
@@ -979,6 +982,42 @@ void main() {
       expect(removeSam(tester).onPressed, isNotNull);
     });
   }
+
+  testWidgets('hub_share_drops_a_removed_person_when_reading_again_fails', (
+    tester,
+  ) async {
+    final seed = await openSharedPanel(tester);
+
+    server.memberReadStatus = 503;
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is IconButton && (w.tooltip?.contains('Sam Reed') ?? false),
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.text(old).evaluate().isNotEmpty,
+      what: 'the stale notice',
+    );
+
+    expect(server.grantOf(seed.tableId, TablesServer.memberAccount), isNull);
+    expect(find.text('Sam Reed'), findsNothing);
+    expect(find.text('Only you can see this table.'), findsNothing);
+  });
+
+  testWidgets('hub_share_keeps_the_list_after_a_change_without_an_answer', (
+    tester,
+  ) async {
+    await openSharedPanel(tester);
+
+    server.memberWriteStatus = 503;
+    await tapText(tester, 'Reader');
+    await settle(tester);
+
+    expect(find.text('Sam Reed'), findsOneWidget);
+    expect(roleChip(tester, 'Editor').selected, isTrue);
+    expect(roleChip(tester, 'Reader').selected, isFalse);
+  });
 
   testWidgets('hub_share_keeps_the_pick_while_sharing_is_off', (tester) async {
     final seed = await _seedInventory(server);

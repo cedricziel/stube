@@ -1134,4 +1134,5 @@ When reading a table's sharing again fails, Hub SHALL keep the last list of peop
 #### Scenario: Reading sharing again fails
 - **WHEN** the list of people cannot be read again
 - **THEN** the people stay listed, marked as possibly out of date, and changes are off
+- **AND** a grant, removal or role change the server had confirmed shows in that list
 - **AND** after Retry reads it, changes work again

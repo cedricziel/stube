@@ -46,6 +46,9 @@ class TablesServer extends NativeServer {
   /// Answers every member read with this status.
   int? memberReadStatus;
 
+  /// Answers every grant or removal with this status and changes nothing.
+  int? memberWriteStatus;
+
   /// The next export emits a prefix, then fails; the retry succeeds.
   bool failExportAfterBytes = false;
 
@@ -156,6 +159,7 @@ class TablesServer extends NativeServer {
     failMemberReadAfterGrant = false;
     _failNextMemberRead = false;
     memberReadStatus = null;
+    memberWriteStatus = null;
     holdExport = false;
     holdExportBeforeFirstChunk = false;
     exportListened = false;
@@ -465,6 +469,18 @@ class TablesServer extends NativeServer {
               {'account_id': accountId, 'role': _grants[id]![accountId]},
           ],
         });
+      }
+      if (memberWriteStatus case final status?
+          when tail.length == 3 && request.method != 'GET') {
+        return _problem(status, 'unavailable');
+      }
+      if (tail.length == 3 && request.method == 'DELETE') {
+        if (_revision(request) != revisionOf(id)) {
+          return _problem(412, 'precondition-failed');
+        }
+        _grants[id]!.remove(tail[2]);
+        _tables[id]!['revision'] = revisionOf(id) + 1;
+        return _ok(_table(id, account), etag: revisionOf(id));
       }
       if (tail.length == 3 && request.method == 'PUT') {
         if (_revision(request) != revisionOf(id)) {
