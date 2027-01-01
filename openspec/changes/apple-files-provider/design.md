@@ -58,7 +58,7 @@ An anchor is a small JSON document: a format number and the change state of ever
 
 An anchor holds IDs and states, never names.
 
-The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens, after its own changes, and from the event stream while it is open. There is no push through Apple, because that would tell Apple when a household changes files.
+The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens or comes back to the front, and once a minute while it runs, also behind other windows on the Mac. The server has no event stream yet; once it has one, Hub can signal from it instead of by the clock. There is no push through Apple, because that would tell Apple when a household changes files.
 
 ### Saving
 

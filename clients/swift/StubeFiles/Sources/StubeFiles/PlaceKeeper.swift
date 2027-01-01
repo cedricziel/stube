@@ -63,6 +63,8 @@ public protocol SystemPlaces: Sendable {
     func hasDrafts(_ identifier: String) async throws -> Bool
     /// Whether the system shows it: a person can turn it off in the Mac's System Settings.
     func isAllowed(_ identifier: String) async throws -> Bool
+    /// Lets the system ask the place what changed.
+    func checkForChanges(_ identifier: String) async throws
 }
 
 /// Adds Stube to the system's files and takes it out again.
@@ -138,6 +140,13 @@ public actor PlaceKeeper {
     /// Ends every sign-in. Where the system would delete a draft with the place, that place stays.
     public func turnOff() async throws {
         for identifier in try await places.identifiers() { try await end(identifier) }
+    }
+
+    /// Nobody tells the device when somebody else changes a file, so Hub asks for a look.
+    public func checkForChanges() async throws {
+        for identifier in try await places.identifiers() where try await signIn(identifier).isSignedIn() {
+            try await places.checkForChanges(identifier)
+        }
     }
 
     /// Takes out what the server ended in the meantime.

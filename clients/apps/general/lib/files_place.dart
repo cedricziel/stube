@@ -117,6 +117,7 @@ final class FilesPlace extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    pause();
     super.dispose();
   }
 
@@ -124,7 +125,31 @@ final class FilesPlace extends ChangeNotifier {
     if (_disposed) return;
     _status = status;
     _failure = failure;
+    if (status == FilesPlaceStatus.on) {
+      _checks ??= Timer.periodic(_checkEvery, (_) => unawaited(_check()));
+    } else {
+      pause();
+    }
     notifyListeners();
+  }
+
+  static const _checkEvery = Duration(minutes: 1);
+  Timer? _checks;
+
+  /// Stops looking for changes until the next [read], because Hub is no longer running.
+  void pause() {
+    _checks?.cancel();
+    _checks = null;
+  }
+
+  /// Lets the system ask for changes that other people made. It doesn't do so by itself for a
+  /// folder that is already open.
+  Future<void> _check() async {
+    try {
+      await filesPlaceChannel.invokeMethod<void>('check');
+    } on PlatformException {
+      // The next one tries again.
+    }
   }
 
   void _readKept(Object? answer) {
@@ -183,6 +208,7 @@ final class FilesPlace extends ChangeNotifier {
         status = FilesPlaceStatus.off;
       }
       _show(status, status == _status ? _failure : null);
+      if (status == FilesPlaceStatus.on) await _check();
     } on PlatformException {
       if (!overtaken()) _show(FilesPlaceStatus.unknown);
     }

@@ -80,8 +80,10 @@ class _Phone {
 
   List<String> get changes => [
     for (final call in calls)
-      if (call.method != 'state') call.method,
+      if (call.method != 'state' && call.method != 'check') call.method,
   ];
+
+  int get checks => calls.where((c) => c.method == 'check').length;
 }
 
 /// Like a real server, and unlike [HouseholdServer], the app list wants a token and a refresh
@@ -263,6 +265,45 @@ void main() {
 
     expect(native.changes, ['turnOff']);
     expect(find.text('Off'), findsOneWidget);
+  }, variant: _iphone);
+
+  testWidgets('looks_for_changes_while_hub_is_open', (tester) async {
+    native.place = placeOf(homeId);
+    await openSettings(tester);
+    final opened = native.checks;
+    expect(opened, greaterThan(0));
+    await tester.pump(const Duration(minutes: 1));
+    expect(native.checks, opened + 1);
+
+    void become(AppLifecycleState state) =>
+        tester.binding.handleAppLifecycleStateChanged(state);
+    become(AppLifecycleState.inactive);
+    become(AppLifecycleState.hidden);
+    await tester.pump(const Duration(minutes: 1));
+    expect(native.checks, opened + 2, reason: 'a hidden Mac window still runs');
+    become(AppLifecycleState.paused);
+    await tester.pump(const Duration(minutes: 3));
+    expect(native.checks, opened + 2);
+    become(AppLifecycleState.hidden);
+    become(AppLifecycleState.inactive);
+    become(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(native.checks, opened + 3);
+
+    await tap(tester, 'Show in Files');
+    await tap(tester, 'Turn off');
+    await tester.pump(const Duration(minutes: 3));
+    expect(native.checks, opened + 3);
+  }, variant: _iphone);
+
+  testWidgets('a_place_just_turned_on_looks_for_changes', (tester) async {
+    await openSettings(tester);
+    await tester.pump(const Duration(minutes: 2));
+    expect(native.checks, 0);
+    await tap(tester, 'Show in Files');
+    await tap(tester, 'Turn on');
+    await tester.pump(const Duration(minutes: 1));
+    expect(native.checks, greaterThan(0));
   }, variant: _iphone);
 
   testWidgets('turns_it_off', (tester) async {
