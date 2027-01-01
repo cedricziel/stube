@@ -240,4 +240,46 @@ describe("An open window whose read failed", () => {
       expect(tiles()).toHaveLength(2);
     });
   });
+
+  it("keeps_the_photos_when_coming_back_before_the_connection_does", async () => {
+    let down = false;
+    const fake = timeline(() => {
+      if (down) throw new TypeError("Failed to fetch");
+      return false;
+    });
+    await waitFor(() => {
+      expect(tiles()).toHaveLength(1);
+    });
+
+    down = true;
+    const reads = fake.asked(MONTH).length;
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fake.asked(MONTH)).toHaveLength(reads + 1);
+    expect(tiles()).toHaveLength(1);
+    expect(screen.queryByText("The month could not be loaded")).toBeNull();
+
+    // Another failure over what was kept takes nothing away either.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fake.asked(MONTH)).toHaveLength(reads + 2);
+    expect(tiles()).toHaveLength(1);
+
+    down = false;
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fake.asked(MONTH)).toHaveLength(reads + 3);
+    expect(tiles()).toHaveLength(1);
+  });
+
+  it("reads_a_month_in_error_again_as_soon_as_the_connection_is_back", async () => {
+    let down = true;
+    timeline(() => down);
+    await screen.findByRole("button", { name: /try again|retry/i });
+
+    down = false;
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(tiles()).toHaveLength(1);
+  });
 });

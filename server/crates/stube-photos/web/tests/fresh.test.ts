@@ -134,6 +134,28 @@ describe("keeping a window fresh", () => {
     expect(check).toHaveBeenCalledTimes(3);
   });
 
+  it("tries_once_more_soon_when_coming_back_failed_then_backs_off", async () => {
+    const check = vi.fn(() => Promise.resolve(false));
+    keep(check);
+
+    back();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(check).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
+  it("checks_at_once_when_the_browser_is_online_again_while_backing_off", async () => {
+    const check = vi.fn(() => Promise.resolve(false));
+    keep(check);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(check).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new Event("online"));
+
+    expect(check).toHaveBeenCalledTimes(2);
+  });
+
   it("stops_with_the_window", async () => {
     const check = ok();
     const stop = keepFresh(check, 60_000);

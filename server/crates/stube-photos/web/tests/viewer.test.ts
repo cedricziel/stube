@@ -3620,7 +3620,7 @@ describe("Photos preview viewer", () => {
       });
 
       app.failNext(503);
-      app.replaceItems(three());
+      app.replaceItems([...three(), asset(4)]);
       await waitFor(() => {
         expect(screen.queryByRole("option")).toBeNull();
       });
@@ -6585,7 +6585,7 @@ describe("Photos preview viewer", () => {
         await fireEvent.click(present(options[1]));
         const dialog = await screen.findByRole("dialog");
         fail(app);
-        app.emit();
+        app.replaceItems([...three(), asset(4)]);
 
         await waitFor(() => {
           expect(
@@ -7979,7 +7979,7 @@ describe("Photos preview viewer", () => {
       const app = open(three());
       await tiles();
       app.failAlways(503, "2026-07", "urn:stube:problem:internal");
-      app.emit();
+      app.replaceItems([...three(), asset(4)]);
       const retry = await screen.findByRole("button", { name: "Try again" });
       // Its items are kept for the viewer, not for the grid.
       expect(options()).toHaveLength(0);
@@ -8000,13 +8000,13 @@ describe("Photos preview viewer", () => {
       });
     });
 
-    it("transient_refresh_failure_keeps_viewer_and_hides_tiles", async () => {
+    it("transient_failure_to_read_a_newer_month_keeps_viewer_and_hides_tiles", async () => {
       const app = open(three());
       const { options: shown } = await tiles();
       await fireEvent.click(present(shown[1]));
       const dialog = await screen.findByRole("dialog");
       app.failNext(503);
-      app.emit();
+      app.replaceItems([...three(), asset(4)]);
 
       await waitFor(() => {
         expect(month().textContent).toContain("Gone");
