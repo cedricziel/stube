@@ -44,12 +44,17 @@ The grid SHALL show at least two items in a row, each with an area four wide to 
 
 ### Requirement: The footer
 
-Under a folder the window SHALL say how many items it shows and, when some are selected, how many. While files upload it SHALL also say how many, with a bar and a percentage; pausing, cancelling and retrying SHALL stay reachable there.
+Under a folder the window SHALL say how many items it shows and, when some are selected, how many. While files upload it SHALL also say how many, with a bar and a percentage; pausing, cancelling and retrying SHALL stay reachable there. Where text more than a quarter larger than usual meets a pane too narrow for named buttons, what stands below the list SHALL come after its end, and the arrow keys and End SHALL reach it with the last item; buttons and uploads SHALL stay in view.
 
 #### Scenario: Selection and upload
 
 - **WHEN** one of nine items is selected while three files upload
 - **THEN** the footer says "9 items · 1 selected" and "Uploading 3 files" with the percentage
+
+#### Scenario: Large text on a phone
+
+- **WHEN** a person with twice the usual text size opens a shared folder on a 320 px wide phone
+- **THEN** the list reaches the lower edge, and who can see the folder and how many items it has follow after the last item
 
 ### Requirement: Between a phone and a desktop
 
