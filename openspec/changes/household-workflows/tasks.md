@@ -178,8 +178,8 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 17. Use Workflows in Hub
 
-- [ ] 17.1 Fail `hub_launcher_to_pantry_rule_compact_and_wide` and `hub_household_switch_clears_rule` in Hub before changing what they show is missing. Hub hosts the web bundle, so no second editor is built. Check the launcher entry and its icon, Back from every page, large text and touch targets.
-- [ ] 17.2 Fail `hub_retry_reflects_web_run_and_revocation` in Hub's host page before changing what it shows is missing.
+- [x] 17.1 Fail `hub_launcher_to_pantry_rule_compact_and_wide` and `hub_household_switch_clears_rule` in Hub before changing what they show is missing. Hub hosts the web bundle, so no second editor is built. Check the launcher entry and its icon, Back from every page, large text and touch targets.
+- [x] 17.2 Fail `hub_retry_reflects_web_run_and_revocation` in Hub's host page before changing what it shows is missing.
 
 ## 18. Explain and demonstrate
 
