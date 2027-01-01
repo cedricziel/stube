@@ -10,6 +10,7 @@ import 'package:general/modules/tables.dart';
 import 'package:http/http.dart' as http;
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart' hide TableRow, TableCell;
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/tables.dart';
 import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_module/stube_module.dart' show StubeClient;
@@ -21,16 +22,106 @@ import 'support/household_server.dart';
 import 'support/page_bar.dart';
 import 'tables_fixture.dart';
 
+const _appUuid = '0190bb00-0000-7000-8000-000000000001';
+const _appId = 'stube:tables:app:$_appUuid';
+
+/// [TablesServer] with an app for one table, and answers it can be told to change.
+class _Faults extends http.BaseClient {
+  _Faults(this.server);
+  final TablesServer server;
+
+  /// The table the app opens.
+  late String appTable;
+
+  /// The status the app link is refused with.
+  int? appStatus;
+
+  /// Rows read or deleted are gone.
+  var rowGone = false;
+
+  /// With [rowGone], the table is gone or no longer shared from then on.
+  var tableGoneWithRow = false;
+  var _tableGone = false;
+
+  /// The list of tables no longer has [appTable].
+  var unlisted = false;
+
+  static http.StreamedResponse _json(int status, Object body) =>
+      http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(body))),
+        status,
+        headers: {
+          'content-type': status < 300
+              ? 'application/json'
+              : 'application/problem+json',
+        },
+      );
+
+  static http.StreamedResponse _refused(int status) {
+    final type = status == 403 ? 'forbidden' : 'not-found';
+    return _json(status, {
+      'type': 'urn:stube:problem:$type',
+      'title': type,
+      'status': status,
+    });
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = request.url.pathSegments;
+    if (path.length < 4 || path[1] != 'tables') return server.send(request);
+    final tail = path.skip(3).toList();
+    if (tail.first == 'apps') {
+      if (tail.length == 1) return _json(200, {'items': <Object>[]});
+      if (appStatus case final status?) return _refused(status);
+      return _json(200, {
+        'id': _appId,
+        'table_id': appTable,
+        'name': 'Inventory',
+        'icon': 'grid',
+      });
+    }
+    if (rowGone && tail.length == 4 && tail[2] == 'rows') {
+      _tableGone = tableGoneWithRow;
+      return _refused(404);
+    }
+    if (_tableGone && tail.length == 2) return _refused(404);
+    final answer = await server.send(request);
+    if (!unlisted || tail.length != 1 || request.method != 'GET') return answer;
+    final body =
+        jsonDecode(await answer.stream.bytesToString()) as Map<String, dynamic>;
+    return _json(200, {
+      'items': [
+        for (final item in body['items'] as List<dynamic>)
+          if (!((item as Map<String, dynamic>)['id'] as String).endsWith(
+            appTable,
+          ))
+            item,
+      ],
+    });
+  }
+}
+
 /// A restored sign-in has to renew its token first, as with a real server.
 class _Restored extends http.BaseClient {
   _Restored(this.server);
   final TablesServer server;
+
+  /// The server ended the sign-in: its renewal is refused.
+  var ended = false;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.url.path == '/oauth/token' &&
         request is http.Request &&
         request.bodyFields['grant_type'] == 'refresh_token') {
+      if (ended) {
+        return http.StreamedResponse(
+          Stream.value(utf8.encode('{"error":"invalid_grant"}')),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
       return http.StreamedResponse(
         Stream.value(
           utf8.encode(
@@ -70,6 +161,8 @@ void main() {
   late TablesApi api;
   late String table;
   late String row;
+  late _Faults faults;
+  late _Restored restored;
 
   setUp(() async {
     phone = await Phone.create();
@@ -122,6 +215,8 @@ void main() {
       ),
     )).id;
     server.clearLog();
+    faults = _Faults(server)..appTable = table.split(':').last;
+    restored = _Restored(server);
   });
   tearDown(() => phone.dispose());
 
@@ -155,7 +250,7 @@ void main() {
       ..browser = FakeBrowser();
     await t.pumpWidget(
       StubeApp(
-        httpClient: _Restored(server),
+        httpClient: restored,
         openStorage: phone.open,
         secrets: phone.secrets,
         browser: households.browser!,
@@ -329,7 +424,7 @@ void main() {
     ),
     api: StubeClient(
       baseUrl: Uri.parse(home),
-      httpClient: server,
+      httpClient: faults,
       bearerToken: () => accessFor(homeId),
     ),
     resolve: (_) async => const [],
@@ -504,5 +599,199 @@ void main() {
     await press(t, save());
     await until(t, find.text('not-found'), 'that the row is gone');
     expect(find.text('Hammer drill'), findsOneWidget);
+  });
+
+  /// Types into Inventory's row, opened by its app link, and leaves it to sign in again.
+  Future<void> leaveApp(WidgetTester t) async {
+    await mount(t, '/app/$_appId');
+    await edit(t, 'Drill', 'Hammer drill');
+    held.keep();
+  }
+
+  /// Inventory opens without a form, and a sign-in later brings none either.
+  Future<void> nothingKept(WidgetTester t, HubNativeContext ctx) async {
+    await openInventory(t, ctx);
+    await until(t, find.text('Drill'), 'the rows');
+    expect(name(), findsNothing);
+    held.keep();
+    await mount(t, '/table/${table.split(':').last}');
+    await until(t, find.text('Drill'), 'the rows');
+    expect(name(), findsNothing);
+  }
+
+  testWidgets('a_form_left_through_an_app_link_comes_back', (t) async {
+    await leaveApp(t);
+    await mount(t);
+    await until(t, find.text('Hammer drill'), 'the row form');
+  });
+
+  for (final status in [403, 404]) {
+    testWidgets('a_refused_app_link_drops_the_form_$status', (t) async {
+      await leaveApp(t);
+      faults.appStatus = status;
+      final ctx = await mount(t);
+      await until(t, find.byType(StubeProblemView), 'the refusal');
+      expect(find.text('Hammer drill'), findsNothing);
+      faults.appStatus = null;
+
+      await nothingKept(t, ctx);
+    });
+  }
+
+  /// A form waits while its table fails to load, and the list of tables is read again.
+  Future<HubNativeContext> waiting(WidgetTester t) async {
+    await leave(t);
+    server.failNextTableReadTransport = true;
+    final ctx = await mount(t);
+    await until(t, find.text('Could not load the table.'), 'the load problem');
+    return ctx;
+  }
+
+  testWidgets('an_unshared_table_drops_the_waiting_form', (t) async {
+    final ctx = await waiting(t);
+    faults.unlisted = true;
+    ctx.openRoute('/');
+    await until(t, find.text('No tables yet'), 'the empty list');
+    faults.unlisted = false;
+    ctx.openRoute('/table/${table.split(':').last}');
+    await until(t, find.text('Drill'), 'the rows');
+    expect(name(), findsNothing);
+  });
+
+  testWidgets('a_refused_list_drops_the_waiting_form', (t) async {
+    final ctx = await waiting(t);
+    server.failNextTableListStatus = 403;
+    ctx.openRoute('/');
+    await until(t, find.byType(StubeProblemView), 'the refusal');
+    ctx.openRoute('/table/${table.split(':').last}');
+    await until(t, find.text('Drill'), 'the rows');
+    expect(name(), findsNothing);
+  });
+
+  /// Neither the form nor the typed text is left, on screen or for later.
+  Future<void> removed(WidgetTester t) async {
+    await until(t, find.byType(StubeProblemView), 'the problem page');
+    expect(name(), findsNothing);
+    expect(find.text('Hammer drill'), findsNothing);
+    faults
+      ..rowGone = false
+      ..tableGoneWithRow = false;
+    held.keep();
+    await mount(t);
+    await until(t, find.text('Inventory'), 'the table list');
+    expect(name(), findsNothing);
+  }
+
+  testWidgets('a_table_gone_at_the_restored_row_check_keeps_nothing', (
+    t,
+  ) async {
+    await leave(t);
+    faults
+      ..rowGone = true
+      ..tableGoneWithRow = true;
+    await mount(t);
+    await removed(t);
+  });
+
+  /// The form after somebody else saved the row first, which offers to load it again.
+  Future<void> conflicted(WidgetTester t) async {
+    await leave(t);
+    await mount(t);
+    await until(t, find.text('Hammer drill'), 'the row form');
+    await t.runAsync(() async {
+      final current = await api.getTableRow(id: table, row: row);
+      await api.editTableRow(
+        id: table,
+        row: row,
+        ifMatch: current.etag,
+        body: TablePatch(
+          cells: {current.cells.keys.single: const TableCellText(value: 'Saw')},
+        ),
+      );
+    });
+    await press(t, save());
+    await until(t, find.text('Reload latest'), 'the conflict');
+  }
+
+  testWidgets('reloading_a_deleted_row_keeps_what_was_typed', (t) async {
+    await conflicted(t);
+    faults.rowGone = true;
+    await press(t, find.text('Reload latest'));
+    await until(t, find.text('not-found'), 'that the row is gone');
+
+    expect(find.text('Hammer drill'), findsOneWidget);
+    expect(t.widget<FilledButton>(save()).onPressed, isNull);
+    expect(find.text('Reload latest'), findsNothing);
+  });
+
+  testWidgets('reloading_in_a_gone_table_keeps_nothing', (t) async {
+    await conflicted(t);
+    faults
+      ..rowGone = true
+      ..tableGoneWithRow = true;
+    await press(t, find.text('Reload latest'));
+    await removed(t);
+  });
+
+  testWidgets('deleting_a_deleted_row_keeps_what_was_typed', (t) async {
+    await leave(t);
+    await mount(t);
+    await until(t, find.text('Hammer drill'), 'the row form');
+    faults.rowGone = true;
+    await press(t, find.text('Delete row'));
+    await press(t, find.widgetWithText(FilledButton, 'Delete'));
+    await until(t, find.text('not-found'), 'that the row is gone');
+
+    expect(find.text('Hammer drill'), findsOneWidget);
+    expect(t.widget<FilledButton>(save()).onPressed, isNull);
+  });
+
+  // The hold itself: who gets it back.
+  for (final (name, account, household) in [
+    ('household', 'alex', cabinId),
+    ('account', 'sam', homeId),
+    // An account's key is made of its server and its id.
+    (
+      'server',
+      accountKeyFor(Uri.parse('https://elsewhere.example'), 'alex'),
+      homeId,
+    ),
+  ]) {
+    test('another_${name}_gets_nothing', () {
+      final hold = HeldForm()
+        ..watch('alex', homeId, () => 'typed')
+        ..keep();
+      expect(hold.take(account, household), isNull);
+    });
+  }
+
+  test('signing_out_keeps_nothing', () {
+    final hold = HeldForm()
+      ..watch('alex', homeId, () => 'typed')
+      ..keep()
+      ..drop();
+    expect(hold.take('alex', homeId), isNull);
+  });
+
+  testWidgets('a_sign_in_that_ends_keeps_nothing', (t) async {
+    await start(t);
+    await editDrill(t);
+    await refuseAndSignInAgain(t);
+    // Tables was not opened yet, so the form still waits when this sign-in ends.
+    restored.ended = true;
+    server.tablesStatus = 401;
+    await press(t, find.text('Tables').last);
+    final signIn = find.widgetWithText(FilledButton, 'Sign in');
+    await until(t, signIn, 'the sign-in page');
+    restored.ended = false;
+    server.tablesStatus = null;
+    await press(t, signIn);
+    await until(t, find.byType(NavigationBar), 'the signed-in shell');
+    await t.pumpAndSettle();
+
+    await openTables(t);
+    await until(t, find.text('Inventory'), 'the table list');
+    expect(find.text('Hammer drill'), findsNothing);
+    expect(name(), findsNothing);
   });
 }

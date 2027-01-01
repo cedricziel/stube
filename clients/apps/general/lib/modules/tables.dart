@@ -404,7 +404,8 @@ class _TablesState extends State<_Tables> {
   bool _columnsOpen = false;
   _EditTarget? _editing;
 
-  /// A form left to sign in again, until its own table opens or is refused.
+  /// A form left to sign in again, until its own table opens, or until that table or the app
+  /// it was opened by is refused.
   _LeftRow? _pending;
 
   /// What is left to the next page if the person signs in again now.
@@ -707,6 +708,12 @@ class _TablesState extends State<_Tables> {
     _openRowRun++;
     _publicationRun++;
     _closeDialogs();
+    // What still waits for the refused app or table goes with it.
+    if (_pending case final left?
+        when left.tableId == _routeTableId ||
+            (_routeAppId != null && left.appId == _routeAppId)) {
+      _pending = null;
+    }
     setState(() {
       _problem = problem;
       _problemKind = null;
@@ -767,6 +774,11 @@ class _TablesState extends State<_Tables> {
     try {
       final page = await _api.listTables();
       if (!_alive() || run != _listRun || route != _routeGeneration) return;
+      // The list is complete, so a table it lacks is deleted or no longer shared.
+      if (_pending case final left?
+          when !page.items.any((t) => _localId(t.id) == left.tableId)) {
+        _pending = null;
+      }
       setState(() {
         _tables = page.items;
         _listNotice = null;
@@ -779,6 +791,7 @@ class _TablesState extends State<_Tables> {
     } on StubeProblem catch (e) {
       if (!_alive() || run != _listRun || route != _routeGeneration) return;
       if (_isDenied(e)) {
+        _pending = null;
         _lose(e);
         return;
       }
@@ -2889,12 +2902,9 @@ class _RowEditorState extends State<_RowEditor> {
     } on StubeProblem catch (e) {
       if (!mounted || !widget.isCurrent()) return;
       if (e.status == 403) widget.onLost(e);
-      if (e.status != 404) return;
-      setState(() {
-        _gone = true;
-        _failedKind = null;
-        _failedServer = e;
-      });
+      if (e.status == 404) {
+        await _rowNotFound(e, unknown: _TablesText.couldNotReloadRow);
+      }
     } on Object {
       // Saving finds out.
     }
@@ -3084,7 +3094,7 @@ class _RowEditorState extends State<_RowEditor> {
       if (!mounted || !widget.isCurrent()) return;
       // Only the row may be gone, and then what is typed stays.
       if (e.status == 404 && base != null) {
-        await _rowNotFound(e);
+        await _rowNotFound(e, unknown: _TablesText.couldNotSave);
         return;
       }
       if (_isDenied(e)) {
@@ -3116,7 +3126,11 @@ class _RowEditorState extends State<_RowEditor> {
   }
 
   /// Reads the table once, to tell a deleted row from a table that is gone or no longer shared.
-  Future<void> _rowNotFound(StubeProblem gone) async {
+  /// [unknown] says what failed when the table cannot be read to tell.
+  Future<void> _rowNotFound(
+    StubeProblem gone, {
+    required _TablesText unknown,
+  }) async {
     try {
       await widget.api.getTable(id: _localId(widget.table.id));
     } on Object catch (e) {
@@ -3126,7 +3140,7 @@ class _RowEditorState extends State<_RowEditor> {
         return;
       }
       setState(() {
-        _failedKind = _TablesText.couldNotSave;
+        _failedKind = unknown;
         _failedServer = null;
       });
       return;
@@ -3179,6 +3193,10 @@ class _RowEditorState extends State<_RowEditor> {
       widget.onRefreshed(fresh);
     } on StubeProblem catch (e) {
       if (!mounted || !widget.isCurrent()) return;
+      if (e.status == 404) {
+        await _rowNotFound(e, unknown: _TablesText.couldNotReloadRow);
+        return;
+      }
       if (_isDenied(e)) {
         widget.onLost(e);
         return;
@@ -3218,6 +3236,10 @@ class _RowEditorState extends State<_RowEditor> {
       widget.onDeleted(base.id);
     } on StubeProblem catch (e) {
       if (!mounted || !widget.isCurrent()) return;
+      if (e.status == 404) {
+        await _rowNotFound(e, unknown: _TablesText.couldNotDelete);
+        return;
+      }
       if (_isDenied(e)) {
         widget.onLost(e);
         return;
