@@ -2,7 +2,13 @@ import { fireEvent } from "@testing-library/dom";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import "../src/notes/join.ts";
 import { fileId } from "./fixtures.ts";
-import { BOOK, filled, type NotesServer, notePath, openNotes } from "./notes-server.ts";
+import {
+  BOOK,
+  filled,
+  type NotesServer,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 import { textOf, write } from "./writing.ts";
 
@@ -44,7 +50,12 @@ const gardenFiles = (server: NotesServer) =>
     .sort();
 async function open(change = true) {
   const server = filled();
-  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  server.files.set(GARDEN, {
+    name: "Garden.md",
+    parent: BOOK,
+    text: base,
+    version: 1,
+  });
   const app = openNotes(server, notePath(GARDEN));
   cleanup.push(() => app.unmount());
   const area = await app.ui.findByRole("textbox", { name: "Text of Garden" });
@@ -69,7 +80,9 @@ it("ticked_then_typed_then_unticked_stays_unticked_with_their_text", async () =>
   await pass(100);
   fireEvent.click(milk());
   await settle();
-  const expected = base.replace("Two", "Two MINE").replace("Tail", "Tail THEIRS");
+  const expected = base
+    .replace("Two", "Two MINE")
+    .replace("Tail", "Tail THEIRS");
   expect({ page: textOf(area), files: gardenFiles(server) }).toEqual({
     page: expected,
     files: [["Garden.md", expected]],
@@ -103,7 +116,9 @@ it("ticked_typed_unticked_then_closed_stays_unticked_with_their_text", async () 
   expect(await until(() => shut !== undefined)).toBe(true);
   await closing;
   await settle();
-  const expected = base.replace("Two", "Two MINE").replace("Tail", "Tail THEIRS");
+  const expected = base
+    .replace("Two", "Two MINE")
+    .replace("Tail", "Tail THEIRS");
   expect({ shut, files: gardenFiles(server) }).toEqual({
     shut: true,
     files: [["Garden.md", expected]],

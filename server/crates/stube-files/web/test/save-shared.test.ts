@@ -132,7 +132,8 @@ async function enter(el: HTMLElement, name: string): Promise<void> {
   });
 }
 const saveHere = (el: HTMLElement) => button(el, "Save here");
-const alert = (el: HTMLElement) => el.querySelector("[role=alert]")?.textContent;
+const alert = (el: HTMLElement) =>
+  el.querySelector("[role=alert]")?.textContent;
 const settled = (el: HTMLElement, text: RegExp) =>
   waitFor(() => {
     expect(el.querySelector("[role=status]")?.textContent).toMatch(text);
@@ -198,13 +199,17 @@ describe("Files saves shared files", () => {
     });
     await enter(el, "Docs");
     await waitFor(() => {
-      expect(el.textContent).toContain("You don't have permission to add files to Docs.");
+      expect(el.textContent).toContain(
+        "You don't have permission to add files to Docs.",
+      );
     });
     expect(saveHere(el).disabled).toBe(true);
 
     fireEvent.click(button(el, "Up"));
     await enter(el, "Disk");
-    expect(el.textContent).toContain("Disk is on an external disk, which is read-only here.");
+    expect(el.textContent).toContain(
+      "Disk is on an external disk, which is read-only here.",
+    );
     expect(saveHere(el).disabled).toBe(true);
     expect(server.log).toEqual([]);
   });
@@ -220,7 +225,9 @@ describe("Files saves shared files", () => {
     denied = [`edit ${DOCS.id}`];
     fireEvent.click(saveHere(el));
     await waitFor(() => {
-      expect(alert(el)).toBe("You no longer have permission to add files to Docs.");
+      expect(alert(el)).toBe(
+        "You no longer have permission to add files to Docs.",
+      );
     });
     expect(server.log).toEqual([]);
 
@@ -239,7 +246,9 @@ describe("Files saves shared files", () => {
     let gone = false;
     const { el, server } = await open([PDF()], {
       docs: () =>
-        gone ? problem(404, "urn:stube:problem:not-found", "Not found") : undefined,
+        gone
+          ? problem(404, "urn:stube:problem:not-found", "Not found")
+          : undefined,
     });
     await enter(el, "Docs");
     await waitFor(() => {
@@ -298,7 +307,10 @@ describe("Files saves shared files", () => {
     });
     fireEvent.click(saveHere(el));
     await settled(el, /2 files saved to Docs/);
-    expect(server.files.map((f) => f.on_conflict)).toEqual(["rename", "rename"]);
+    expect(server.files.map((f) => f.on_conflict)).toEqual([
+      "rename",
+      "rename",
+    ]);
     // Two creates, two keys: the second file is not the first one's retry.
     expect(new Set(keys).size).toBe(2);
   });
@@ -314,7 +326,10 @@ describe("Files saves shared files", () => {
         // The server creates the file; the answer never arrives.
         lose = false;
         server.files.push(body);
-        stored.set(key, Response.json({ id: "stube:files:file:x" }, { status: 201 }));
+        stored.set(
+          key,
+          Response.json({ id: "stube:files:file:x" }, { status: 201 }),
+        );
         throw new TypeError("network down");
       },
     });
@@ -372,7 +387,9 @@ describe("Files saves shared files", () => {
     };
 
     it("shared_claim_is_saved_without_a_second_upload", async () => {
-      const { el, ctx, server } = await open(null, { uploads: [claim("scan.pdf")] });
+      const { el, ctx, server } = await open(null, {
+        uploads: [claim("scan.pdf")],
+      });
       expect(el.textContent).toContain("scan.pdf");
       await ready(el);
       expect(await axeViolations(el)).toEqual([]);
@@ -431,7 +448,9 @@ describe("Files saves shared files", () => {
       await ready(el, "Archive");
       fireEvent.click(saveHere(el));
       await settled(el, /1 file saved to Archive/);
-      expect(server.files.map((f) => [f.name, f.parent, f.blob === HASH])).toEqual([
+      expect(
+        server.files.map((f) => [f.name, f.parent, f.blob === HASH]),
+      ).toEqual([
         ["a.pdf", DOCS.id, false],
         ["b.pdf", ARCHIVE.id, true],
       ]);
@@ -462,7 +481,10 @@ describe("Files saves shared files", () => {
           if (!lose) return undefined;
           lose = false;
           server.files.push(body);
-          stored.set(key, Response.json({ id: "stube:files:file:x" }, { status: 201 }));
+          stored.set(
+            key,
+            Response.json({ id: "stube:files:file:x" }, { status: 201 }),
+          );
           throw new TypeError("network down");
         },
       });
@@ -516,7 +538,9 @@ describe("Files saves shared files", () => {
         "The shared file expired. Share it to Files again.",
       );
       expect(server.log).toEqual([]);
-      const names = [...el.querySelectorAll("button")].map((b) => b.textContent.trim());
+      const names = [...el.querySelectorAll("button")].map((b) =>
+        b.textContent.trim(),
+      );
       expect(names).not.toContain("Try again");
       expect(names).not.toContain("Choose another folder");
     });
@@ -565,7 +589,13 @@ describe("Files saves shared files", () => {
       const { el } = await open(null, {
         uploads: [
           claim("ok.pdf"),
-          { name: "bad.pdf", blake3: "xyz", size: 1, type: "", claimExpiresAt: "x" },
+          {
+            name: "bad.pdf",
+            blake3: "xyz",
+            size: 1,
+            type: "",
+            claimExpiresAt: "x",
+          },
           "nope",
         ],
       });

@@ -58,7 +58,9 @@
     } catch (error) {
       if (signal.aborted) return;
       if (!retriesWithSameKey(error)) sent = null;
-      gone = isProblem(error, 404) || (isProblem(error, 412) && (await onrefresh()) === "gone");
+      gone =
+        isProblem(error, 404) ||
+        (isProblem(error, 412) && (await onrefresh()) === "gone");
       message = gone ? all.name.gone : all.notThem.failed;
     } finally {
       saving = false;
@@ -75,9 +77,13 @@
       disabled={saving}
       onclick={() => {
         open = false;
-      }}>{gone ? all.close : all.notThem.cancel}</Button
+      }}
     >
-    {#if !gone}<Button variant="primary" loading={saving} onclick={confirm}>{message ? all.notThem.again : texts.confirm}</Button>{/if}
+      {gone ? all.close : all.notThem.cancel}
+    </Button>
+    {#if !gone}<Button variant="primary" loading={saving} onclick={confirm}>
+        {message ? all.notThem.again : texts.confirm}
+      </Button>{/if}
   {/snippet}
 </Dialog>
 

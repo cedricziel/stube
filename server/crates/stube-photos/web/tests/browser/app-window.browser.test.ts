@@ -2,7 +2,15 @@ import { waitFor, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { albumPath } from "../../src/albums.ts";
-import { album, detailOf, json, open, type Options, pageOf, photo } from "../albums-helpers.ts";
+import {
+  album,
+  detailOf,
+  json,
+  open,
+  type Options,
+  pageOf,
+  photo,
+} from "../albums-helpers.ts";
 import { recordedVideo } from "./recorded-video.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
@@ -14,12 +22,22 @@ afterEach(() => page.viewport(414, 896));
 
 const etag = { headers: { "content-type": "application/json", etag: '"x"' } };
 const minute = (n: number, extra: Record<string, unknown> = {}) =>
-  photo(n, { taken_local: `2026-07-12T10:${String(n).padStart(2, "0")}:00`, ...extra });
+  photo(n, {
+    taken_local: `2026-07-12T10:${String(n).padStart(2, "0")}:00`,
+    ...extra,
+  });
 const shows =
   (items: unknown[]): Options["timeline"] =>
   (url) =>
     url.pathname.endsWith("/buckets")
-      ? json({ buckets: items.length ? [{ key: "2026-07", count: items.length, etag: '"b"' }] : [] }, etag)
+      ? json(
+          {
+            buckets: items.length
+              ? [{ key: "2026-07", count: items.length, etag: '"b"' }]
+              : [],
+          },
+          etag,
+        )
       : json({ items }, etag);
 
 function start(path: string, options: Options = {}) {
@@ -27,16 +45,27 @@ function start(path: string, options: Options = {}) {
   const root = app.element.getRootNode() as ShadowRoot;
   const inside = within(app.element);
   const focused = () => root.activeElement;
-  const button = (name: string | RegExp) => inside.findByRole("button", { name });
+  const button = (name: string | RegExp) =>
+    inside.findByRole("button", { name });
   return { ...app, root, inside, focused, button };
 }
 
-async function openFirst(items: unknown[], options: Options = {}, video?: string) {
+async function openFirst(
+  items: unknown[],
+  options: Options = {},
+  video?: string,
+) {
   const app = start("/", { ...options, timeline: shows(items) });
-  if (video !== undefined) app.ctx.api.mediaUrl = (path) => (video.startsWith("data:") || path.includes("/original") ? video : path);
-  const grid = await app.inside.findByRole("listbox", { name: "Photo timeline" });
+  if (video !== undefined)
+    app.ctx.api.mediaUrl = (path) =>
+      video.startsWith("data:") || path.includes("/original") ? video : path;
+  const grid = await app.inside.findByRole("listbox", {
+    name: "Photo timeline",
+  });
   await waitFor(() => {
-    expect(app.root.querySelectorAll('[role="option"]')).toHaveLength(items.length);
+    expect(app.root.querySelectorAll('[role="option"]')).toHaveLength(
+      items.length,
+    );
   });
   grid.focus();
   await userEvent.keyboard("{ArrowRight}{Enter}");
@@ -48,19 +77,33 @@ async function openFirst(items: unknown[], options: Options = {}, video?: string
 }
 
 const openVideo = async () =>
-  openFirst([minute(1, { kind: "video", duration_ms: 500 }), minute(2)], {}, await recordedVideo());
+  openFirst(
+    [minute(1, { kind: "video", duration_ms: 500 }), minute(2)],
+    {},
+    await recordedVideo(),
+  );
 
 /** Longer than anything that moves the focus after an answer takes. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
 const later = () => {
   let release = (): void => undefined;
   const gate = new Promise<void>((resolve) => (release = resolve));
-  return { gate, release: () => { release(); } };
+  return {
+    gate,
+    release: () => {
+      release();
+    },
+  };
 };
 
 describe("The photo viewer in an app window", () => {
   it("next_can_be_pressed_again_and_again", async () => {
-    const { dialog, focused } = await openFirst([minute(1), minute(2), minute(3), minute(4)]);
+    const { dialog, focused } = await openFirst([
+      minute(1),
+      minute(2),
+      minute(3),
+      minute(4),
+    ]);
     const next = within(dialog).getByRole("button", { name: /^Next/ });
     next.focus();
 
@@ -121,7 +164,9 @@ describe("A zoomed photo in an app window", () => {
 
 describe("Show more in an app window", () => {
   const twoPages = (url: URL) =>
-    url.searchParams.has("cursor") ? pageOf([album(3)]) : pageOf([album(1), album(2)], "c1");
+    url.searchParams.has("cursor")
+      ? pageOf([album(3)])
+      : pageOf([album(1), album(2)], "c1");
 
   it("the_last_albums_hand_the_focus_to_the_heading", async () => {
     const { root, button, focused } = start("/albums", { albums: twoPages });
@@ -157,25 +202,38 @@ describe("Show more in an app window", () => {
     await settle();
     const list = root.querySelector('[role="listbox"]');
     expect(focused()).toBe(list);
-    expect(list?.getAttribute("aria-activedescendant")).toBe(root.querySelectorAll('[role="option"]')[2]?.id);
+    expect(list?.getAttribute("aria-activedescendant")).toBe(
+      root.querySelectorAll('[role="option"]')[2]?.id,
+    );
   });
 
   it("photos_that_start_over_hand_the_focus_to_the_title", async () => {
     const refused = () =>
       new Response(
-        JSON.stringify({ type: "about:blank", title: "Bad cursor", status: 400, errors: [{ pointer: "/cursor", detail: "" }] }),
-        { status: 400, headers: { "content-type": "application/problem+json" } },
+        JSON.stringify({
+          type: "about:blank",
+          title: "Bad cursor",
+          status: 400,
+          errors: [{ pointer: "/cursor", detail: "" }],
+        }),
+        {
+          status: 400,
+          headers: { "content-type": "application/problem+json" },
+        },
       );
     let reads = 0;
-    const { root, button, focused, photoRequests } = start(albumPath(album(1).id), {
-      detail: () => json(detailOf(1)),
-      assets: () => {
-        reads += 1;
-        if (reads === 2) return new Response("{}", { status: 500 });
-        if (reads === 3) return refused();
-        return pageOf([minute(1), minute(2)], reads === 1 ? "c1" : null);
+    const { root, button, focused, photoRequests } = start(
+      albumPath(album(1).id),
+      {
+        detail: () => json(detailOf(1)),
+        assets: () => {
+          reads += 1;
+          if (reads === 2) return new Response("{}", { status: 500 });
+          if (reads === 3) return refused();
+          return pageOf([minute(1), minute(2)], reads === 1 ? "c1" : null);
+        },
       },
-    });
+    );
     (await button("Try again")).focus();
 
     await userEvent.keyboard("{Enter}");
@@ -188,9 +246,16 @@ describe("Show more in an app window", () => {
   });
 
   it("the_last_albums_to_pick_from_hand_the_focus_to_the_first_new_one", async () => {
-    const { dialog, inside, focused } = await openFirst([minute(1)], { albums: twoPages, sidebar: twoPages });
-    await userEvent.click(within(dialog).getByRole("button", { name: "Add to album" }));
-    const more = await inside.findByRole("button", { name: "Show more albums" });
+    const { dialog, inside, focused } = await openFirst([minute(1)], {
+      albums: twoPages,
+      sidebar: twoPages,
+    });
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Add to album" }),
+    );
+    const more = await inside.findByRole("button", {
+      name: "Show more albums",
+    });
     more.focus();
 
     await userEvent.keyboard("{Enter}");
@@ -206,8 +271,12 @@ describe("Moving between sections in an app window", () => {
 
   it("a_tab_that_is_pressed_keeps_the_focus_on_a_narrow_window", async () => {
     await page.viewport(414, 896);
-    const { root, focused } = start("/", { timeline: shows([minute(1)]), albums: () => pageOf([album(1)]) });
-    const tab = () => root.querySelector<HTMLElement>(`${nav} [data-section='albums']`);
+    const { root, focused } = start("/", {
+      timeline: shows([minute(1)]),
+      albums: () => pageOf([album(1)]),
+    });
+    const tab = () =>
+      root.querySelector<HTMLElement>(`${nav} [data-section='albums']`);
     // The first measure of the window may still swap the sidebar for the tabs.
     await settle();
     tab()?.focus();
@@ -227,7 +296,9 @@ describe("Moving between sections in an app window", () => {
     ["month_slider", "input[type=range]"],
   ])("the_%s_keeps_the_focus_when_the_window_gets_narrow", async (_, what) => {
     await page.viewport(1280, 844);
-    const { element, focused } = start("/", { timeline: shows([minute(1), minute(2)]) });
+    const { element, focused } = start("/", {
+      timeline: shows([minute(1), minute(2)]),
+    });
     const control = await waitFor(() => {
       const found = element.querySelector<HTMLElement>(what);
       if (!found) throw new Error(`no ${what}`);
@@ -255,7 +326,12 @@ describe("Answers that come late in an app window", () => {
     const { root, inside, button, focused, ctx } = start("/", {
       timeline: (url) => shows(items)?.(url),
       other: (url, init) => {
-        if (!init?.method || init.method === "GET" || url.pathname.includes("/albums")) return undefined;
+        if (
+          !init?.method ||
+          init.method === "GET" ||
+          url.pathname.includes("/albums")
+        )
+          return undefined;
         return gate.then(() => {
           items = items.slice(1);
           return json({ results: [{ status: "updated" }] });
@@ -269,8 +345,14 @@ describe("Answers that come late in an app window", () => {
     await userEvent.click(await button("Select"));
     grid.focus();
     await userEvent.keyboard("{ArrowRight} ");
-    await userEvent.click(within(await inside.findByRole("toolbar")).getByRole("button", { name: "Archive" }));
-    const elsewhere = root.querySelector<HTMLElement>("nav[aria-label='Photos sections'] button");
+    await userEvent.click(
+      within(await inside.findByRole("toolbar")).getByRole("button", {
+        name: "Archive",
+      }),
+    );
+    const elsewhere = root.querySelector<HTMLElement>(
+      "nav[aria-label='Photos sections'] button",
+    );
     elsewhere?.focus();
     expect(focused()).toBe(elsewhere);
 
@@ -286,7 +368,8 @@ describe("Answers that come late in an app window", () => {
 
   it("an_album_that_is_read_again_puts_the_focus_on_its_title", async () => {
     const { root, inside, button, focused } = start(albumPath(album(1).id), {
-      detail: (_, count) => (count === 1 ? new Response("{}", { status: 500 }) : json(detailOf(1))),
+      detail: (_, count) =>
+        count === 1 ? new Response("{}", { status: 500 }) : json(detailOf(1)),
       assets: () => pageOf([minute(1)]),
     });
     await button("Try again");
@@ -301,29 +384,43 @@ describe("Answers that come late in an app window", () => {
   });
 
   it.each([
-    ["the_album_somebody_came_from", albumPath(album(2).id), `[data-album-id="${album(2).id}"]`],
-    ["the_heading_of_a_list_opened_directly", "/albums", "[data-albums-heading]"],
-  ])("a_list_that_loads_on_the_second_try_puts_the_focus_on_%s", async (_, path, target) => {
-    const { root, button, focused, ctx } = start(path, {
-      detail: () => json(detailOf(2)),
-      albums: (_url, count) => (count === 1 ? new Response("{}", { status: 500 }) : pageOf([album(1), album(2)])),
-    });
-    if (path !== "/albums") {
-      await waitFor(() => {
-        expect(root.querySelector("h1")?.textContent).toBe("Album 2");
+    [
+      "the_album_somebody_came_from",
+      albumPath(album(2).id),
+      `[data-album-id="${album(2).id}"]`,
+    ],
+    [
+      "the_heading_of_a_list_opened_directly",
+      "/albums",
+      "[data-albums-heading]",
+    ],
+  ])(
+    "a_list_that_loads_on_the_second_try_puts_the_focus_on_%s",
+    async (_, path, target) => {
+      const { root, button, focused, ctx } = start(path, {
+        detail: () => json(detailOf(2)),
+        albums: (_url, count) =>
+          count === 1
+            ? new Response("{}", { status: 500 })
+            : pageOf([album(1), album(2)]),
       });
-      ctx.navigate("/albums");
-    }
-    await button("Try again");
-    await settle();
-    (await button("Try again")).focus();
+      if (path !== "/albums") {
+        await waitFor(() => {
+          expect(root.querySelector("h1")?.textContent).toBe("Album 2");
+        });
+        ctx.navigate("/albums");
+      }
+      await button("Try again");
+      await settle();
+      (await button("Try again")).focus();
 
-    await userEvent.keyboard("{Enter}");
+      await userEvent.keyboard("{Enter}");
 
-    await waitFor(() => {
-      expect(root.querySelectorAll("[data-album-id]")).toHaveLength(2);
-    });
-    await settle();
-    expect(focused()).toBe(root.querySelector(target));
-  });
+      await waitFor(() => {
+        expect(root.querySelectorAll("[data-album-id]")).toHaveLength(2);
+      });
+      await settle();
+      expect(focused()).toBe(root.querySelector(target));
+    },
+  );
 });

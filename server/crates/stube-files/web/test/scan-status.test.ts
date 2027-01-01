@@ -3,7 +3,14 @@ import { afterEach, beforeAll, expect, it } from "vitest";
 import type { FileNode, ScanReading } from "../src/api.ts";
 import { mount } from "./mount.ts";
 import { axeViolations } from "./axe.ts";
-import { HOME, SPACES, fileId, filesContext, folder, node } from "./fixtures.ts";
+import {
+  HOME,
+  SPACES,
+  fileId,
+  filesContext,
+  folder,
+  node,
+} from "./fixtures.ts";
 
 const cleanup: (() => unknown)[] = [];
 // The first page and the first look of axe cost a multiple of the next ones, so they come before the tests.
@@ -18,10 +25,16 @@ async function clear(): Promise<void> {
 }
 
 async function details(extra: Partial<FileNode>): Promise<HTMLElement> {
-  const file = node(fileId(7), "Brief.pdf", { media_type: "application/pdf", ...extra });
+  const file = node(fileId(7), "Brief.pdf", {
+    media_type: "application/pdf",
+    ...extra,
+  });
   const el = document.createElement("div");
   document.body.append(el);
-  const handle = mount(el, filesContext({ api: { ...SPACES, ...folder(node(HOME, ""), [file]) } }));
+  const handle = mount(
+    el,
+    filesContext({ api: { ...SPACES, ...folder(node(HOME, ""), [file]) } }),
+  );
   cleanup.push(() => handle.unmount());
   fireEvent.click(await screen.findByText("Brief.pdf"));
   fireEvent.click(screen.getByRole("button", { name: "Details" }));

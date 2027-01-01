@@ -1093,7 +1093,13 @@ it("says_in_german_that_nothing_was_found", () => {
 });
 
 it("gives_unsaved_text_back_in_german", async () => {
-  const draft = { base: undefined, book: BOOK, parent: BOOK, name: "Garten.md", text: "Bohnen" };
+  const draft = {
+    base: undefined,
+    book: BOOK,
+    parent: BOOK,
+    name: "Garten.md",
+    text: "Bohnen",
+  };
   const view = (maybe?: true) => ({
     texts: FORMAL,
     shows: Rescue as never,

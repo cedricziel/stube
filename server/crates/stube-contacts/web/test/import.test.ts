@@ -52,9 +52,8 @@ async function start(
   const shown = show(fake);
   await shown.view.findByText("Corner shop");
   await shown.menu("Import contacts");
-  const input = await shown.view.findByLabelText<HTMLInputElement>(
-    "Contacts file",
-  );
+  const input =
+    await shown.view.findByLabelText<HTMLInputElement>("Contacts file");
   const choose = async (text = VCF, name = "contacts.vcf") => {
     const file = new File([text], name, { type: "text/vcard" });
     const files = new DataTransfer();
@@ -171,8 +170,11 @@ test("retries the same import", async () => {
   await press("Add 1 contact");
   await view.findByText(/not known whether.*not added twice/);
   // The file and the address book stay what they were.
-  expect(view.getByRole<HTMLInputElement>("radio", { name: "Private" }).matches(":disabled"))
-    .toBe(true);
+  expect(
+    view
+      .getByRole<HTMLInputElement>("radio", { name: "Private" })
+      .matches(":disabled"),
+  ).toBe(true);
   expect(view.getByRole("button", { name: "Close" })).toBeTruthy();
   await sound(container);
   await press("Try again");

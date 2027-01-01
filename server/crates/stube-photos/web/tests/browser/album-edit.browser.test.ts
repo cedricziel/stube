@@ -126,14 +126,22 @@ async function openAt(width: number, title = "Album 1") {
 }
 
 const titleField = () => page.getByRole("textbox", { name: "Title" });
-const dialogEl = () => document.querySelector<HTMLDialogElement>("dialog[open]");
+const dialogEl = () =>
+  document.querySelector<HTMLDialogElement>("dialog[open]");
 const heading = () => document.querySelector<HTMLElement>("h1");
-const alertText = () => dialogEl()?.querySelector("[role=alert]")?.textContent.trim();
+const alertText = () =>
+  dialogEl()?.querySelector("[role=alert]")?.textContent.trim();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 const focusedName = () => {
   const el = document.activeElement;
-  const label = el instanceof HTMLInputElement ? el.labels?.[0]?.textContent : undefined;
-  return (label ?? el?.getAttribute("aria-label") ?? el?.textContent ?? "").trim();
+  const label =
+    el instanceof HTMLInputElement ? el.labels?.[0]?.textContent : undefined;
+  return (
+    label ??
+    el?.getAttribute("aria-label") ??
+    el?.textContent ??
+    ""
+  ).trim();
 };
 const inDialog = () => dialogEl()?.contains(document.activeElement) === true;
 const valueOf = (name: string) =>
@@ -178,7 +186,9 @@ describe.each([
       expect(box.bottom).toBeLessThanOrEqual(844);
     }
     // Nothing in the dialog is hidden behind its own scroll.
-    expect(dialogEl()?.scrollWidth).toBeLessThanOrEqual(dialogEl()?.clientWidth ?? 0);
+    expect(dialogEl()?.scrollWidth).toBeLessThanOrEqual(
+      dialogEl()?.clientWidth ?? 0,
+    );
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
     await titleField().click();
     const walked: string[] = [];
@@ -187,7 +197,12 @@ describe.each([
       walked.push(focusedName());
     }
     // The select is read by what it shows: the sort the album has.
-    expect(walked).toEqual(["Description", "Newest taken first", "Cancel", "Save"]);
+    expect(walked).toEqual([
+      "Description",
+      "Newest taken first",
+      "Cancel",
+      "Save",
+    ]);
   });
 
   it("enter_saves_with_the_revision_and_a_key_and_focus_returns_to_the_edit_control", async () => {
@@ -238,7 +253,9 @@ describe.each([
     expect(dialogEl()).not.toBeNull();
     expect(inDialog()).toBe(true);
     expect(patches).toHaveLength(1);
-    const cancel = page.getByRole("button", { name: "Cancel" }).element() as HTMLButtonElement;
+    const cancel = page
+      .getByRole("button", { name: "Cancel" })
+      .element() as HTMLButtonElement;
     expect(cancel.disabled).toBe(true);
     control.release();
     await closed();
@@ -346,7 +363,11 @@ describe.each([
       body: "{}",
     });
     expect(added.ok).toBe(true);
-    expect(state).toMatchObject({ title: "Album 1", description: "By the sea", revision: 2 });
+    expect(state).toMatchObject({
+      title: "Album 1",
+      description: "By the sea",
+      revision: 2,
+    });
 
     await page.getByRole("button", { name: "Save" }).click();
 
@@ -365,7 +386,11 @@ describe.each([
     expect(patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"']);
     expect(patches[1]?.raw).toBe('{"title":"B","description":"My words"}');
     expect(patches[1]?.key).not.toBe(patches[0]?.key);
-    expect(state).toMatchObject({ title: "B", description: "My words", revision: 3 });
+    expect(state).toMatchObject({
+      title: "B",
+      description: "My words",
+      revision: 3,
+    });
   });
 
   it("an_answer_that_comes_after_leaving_the_album_takes_no_focus_and_changes_nothing", async () => {

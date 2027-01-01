@@ -44,7 +44,12 @@ export const allowedOf = (actions: readonly ItemAction[]): ItemAction[] =>
 
 /** What a menu is called: of one photo, or of the whole selection it acts on. */
 export const menuLabel = (selected: number, texts: PhotosTexts = en): string =>
-  selected === 0 ? texts.selection.photoActions : texts.selection.actionsFor(selected);
+  selected === 0
+    ? texts.selection.photoActions
+    : texts.selection.actionsFor(selected);
 
 export const asksToFavourite = (event: KeyboardEvent): boolean =>
-  event.key.toLowerCase() === "f" && !event.ctrlKey && !event.metaKey && !event.altKey;
+  event.key.toLowerCase() === "f" &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !event.altKey;

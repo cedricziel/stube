@@ -2,7 +2,12 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { fileId, problem } from "./fixtures.ts";
-import { type NotesServer, filled, notePath, openNotes } from "./notes-server.ts";
+import {
+  type NotesServer,
+  filled,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 import { textOf, write } from "./writing.ts";
 
@@ -31,14 +36,20 @@ function open(server: NotesServer) {
   const { ui } = app;
   const page = () => ui.findByRole("textbox", { name: "Text of Garden" });
   const press = async (): Promise<void> => {
-    fireEvent.click(await ui.findByRole("menuitem", { name: "Versions", hidden: true }));
+    fireEvent.click(
+      await ui.findByRole("menuitem", { name: "Versions", hidden: true }),
+    );
   };
   /** Opens the version saved on that day of December. */
   const show = async (day: number): Promise<HTMLElement> => {
     const list = await ui.findByRole("list", { name: "Versions" });
-    const row = within(list).getByRole("button", { name: new RegExp(`^Show: Saved Dec ${String(day)}\\b`) });
+    const row = within(list).getByRole("button", {
+      name: new RegExp(`^Show: Saved Dec ${String(day)}\\b`),
+    });
     fireEvent.click(row);
-    return ui.findByRole("dialog", { name: new RegExp(`^Saved Dec ${String(day)}\\b`) });
+    return ui.findByRole("dialog", {
+      name: new RegExp(`^Saved Dec ${String(day)}\\b`),
+    });
   };
   const restore = async (day: number): Promise<void> => {
     const asked = await show(day);
@@ -71,7 +82,9 @@ describe("Versions in Notes", () => {
     await press();
     await restore(1);
     await ui.findByText("Version restored.");
-    expect(server.earlier.get(GARDEN)?.[0]?.text).toBe("Beans in May, peas in June");
+    expect(server.earlier.get(GARDEN)?.[0]?.text).toBe(
+      "Beans in May, peas in June",
+    );
     await waitFor(async () => {
       expect(textOf(await page())).toBe("Beans");
     });
@@ -105,11 +118,15 @@ describe("Versions in Notes", () => {
 
   it("a_version_is_read_before_it_comes_back", async () => {
     const server = saved();
-    server.earlier.get(GARDEN)?.splice(1, 1, { text: "# April\n\nSow **beans** early", version: 1 });
+    server.earlier
+      .get(GARDEN)
+      ?.splice(1, 1, { text: "# April\n\nSow **beans** early", version: 1 });
     const { press, show } = open(server);
     await press();
     const asked = await show(1);
-    const text = await within(asked).findByRole("region", { name: "Text of this version" });
+    const text = await within(asked).findByRole("region", {
+      name: "Text of this version",
+    });
     expect(within(text).getByRole("heading", { name: "April" })).toBeTruthy();
     expect(text.querySelector("strong")?.textContent).toBe("beans");
     expect(await axeViolations(asked)).toEqual([]);
@@ -123,7 +140,8 @@ describe("Versions in Notes", () => {
     ["", "This version is empty."],
   ])("a_version_without_a_text_says_so: %s", async (text, words) => {
     const server = saved();
-    server.fail = (_, path) => (path.endsWith("/text") ? Response.json({ version: 1, text }) : undefined);
+    server.fail = (_, path) =>
+      path.endsWith("/text") ? Response.json({ version: 1, text }) : undefined;
     const { press, show } = open(server);
     await press();
     await within(await show(1)).findByText(words);
@@ -131,7 +149,10 @@ describe("Versions in Notes", () => {
 
   it("a_version_that_cannot_be_shown_comes_back", async () => {
     const server = saved();
-    server.fail = (_, path) => (path.endsWith("/text") ? Response.json({ version: 1, text: null }) : undefined);
+    server.fail = (_, path) =>
+      path.endsWith("/text")
+        ? Response.json({ version: 1, text: null })
+        : undefined;
     const { ui, press, show } = open(server);
     await press();
     const asked = await show(1);
@@ -154,17 +175,26 @@ describe("Versions in Notes", () => {
     });
     const { press, show, calls } = open(server);
     await press();
-    const text = await within(await show(1)).findByRole("region", { name: "Text of this version" });
-    expect(text.querySelector("img, input, button, iframe, [role=link], [role=checkbox]")).toBeNull();
+    const text = await within(await show(1)).findByRole("region", {
+      name: "Text of this version",
+    });
+    expect(
+      text.querySelector(
+        "img, input, button, iframe, [role=link], [role=checkbox]",
+      ),
+    ).toBeNull();
     expect(within(text).getByRole("img", { name: "Not done" })).toBeTruthy();
     // What leads to the web does so in a tab of its own, and only when it is selected.
-    for (const link of text.querySelectorAll("a")) expect(link.target).toBe("_blank");
+    for (const link of text.querySelectorAll("a"))
+      expect(link.target).toBe("_blank");
     expect([...text.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
       "Beds (pictures.example)",
       "Seeds (seeds.example)",
     ]);
     // A picture that is not drawn here says its name, so that nobody takes it for missing.
-    expect([...text.querySelectorAll(".named")].map((one) => one.textContent.trim())).toEqual(["plan.png", "map.png"]);
+    expect(
+      [...text.querySelectorAll(".named")].map((one) => one.textContent.trim()),
+    ).toEqual(["plan.png", "map.png"]);
     server.log.length = 0;
     const steps = calls.navigate.length;
     for (const word of ["Dig", "Packing list", "the list", "#garden"])
@@ -176,7 +206,10 @@ describe("Versions in Notes", () => {
 
   it("a_text_that_does_not_load_can_be_tried_again", async () => {
     const server = saved();
-    server.fail = (_, path) => (path.endsWith("/text") ? problem(503, "about:blank", "Unavailable") : undefined);
+    server.fail = (_, path) =>
+      path.endsWith("/text")
+        ? problem(503, "about:blank", "Unavailable")
+        : undefined;
     const { press, show } = open(server);
     await press();
     const asked = await show(1);

@@ -3,11 +3,13 @@
   import SelectionBar from "../../src/SelectionBar.svelte";
 
   let { late = false }: { late?: boolean } = $props();
-  const actions = ["Favourite", "Archive", "Select September 2026"].map((label) => ({
-    id: label,
-    label,
-    onselect: () => undefined,
-  }));
+  const actions = ["Favourite", "Archive", "Select September 2026"].map(
+    (label) => ({
+      id: label,
+      label,
+      onselect: () => undefined,
+    }),
+  );
 </script>
 
 {#snippet download()}

@@ -4,7 +4,13 @@ import { parseNote } from "../src/note-tree.ts";
 import { Tree } from "../src/notes/tree.ts";
 import { axeViolations } from "./axe.ts";
 import { fileId, folderId } from "./fixtures.ts";
-import { BOOK, type NotesServer, filled, notePath, openNotes } from "./notes-server.ts";
+import {
+  BOOK,
+  type NotesServer,
+  filled,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 import { cursorOf, enter, saveNow, textOf, write } from "./writing.ts";
 
@@ -20,7 +26,12 @@ afterEach(async () => {
 
 /** With `reads`, for a person who may not write. */
 function open(text: string, server: NotesServer = filled(), reads = false) {
-  if (reads) server.books.splice(0, 1, ...server.books.slice(0, 1).map((one) => ({ ...one, can_edit: false })));
+  if (reads)
+    server.books.splice(
+      0,
+      1,
+      ...server.books.slice(0, 1).map((one) => ({ ...one, can_edit: false })),
+    );
   const garden = server.files.get(GARDEN);
   if (garden) garden.text = text;
   const app = openNotes(server, notePath(GARDEN));
@@ -29,14 +40,22 @@ function open(text: string, server: NotesServer = filled(), reads = false) {
 }
 
 /** Follows a link in a note one may write in: the cursor goes into it, and Open beside it. */
-async function follow(ui: ReturnType<typeof open>["ui"], link: string, name: RegExp | string): Promise<void> {
+async function follow(
+  ui: ReturnType<typeof open>["ui"],
+  link: string,
+  name: RegExp | string,
+): Promise<void> {
   enter(await ui.findByRole("textbox"), link);
   fireEvent.click(await ui.findByRole("button", { name }));
 }
 
 describe("Links between notes", () => {
   it("a_link_opens_the_note", async () => {
-    const { ui, el, calls, server } = open("Take the [[packing list#shoes|list]].", filled(), true);
+    const { ui, el, calls, server } = open(
+      "Take the [[packing list#shoes|list]].",
+      filled(),
+      true,
+    );
     const packing = server.files.get(PACKING);
     if (packing) packing.text = "# Packing list\n\n## Shoes\n\nTwo pairs";
     const link = await ui.findByRole("link", { name: "list" });
@@ -54,7 +73,8 @@ describe("Links between notes", () => {
     const packing = server.files.get(PACKING);
     if (!packing) throw new Error("no note");
     packing.text = "Two pairs\n\n## Shoes\n\nBrown ones";
-    const note = () => ui.findByRole("textbox", { name: "Text of Packing list" });
+    const note = () =>
+      ui.findByRole("textbox", { name: "Text of Packing list" });
     const heading = async (): Promise<void> => {
       const area = await note();
       await waitFor(() => {
@@ -100,7 +120,12 @@ describe("Links between notes", () => {
     const { ui, el, server } = open("[[Later]]");
     await ui.findByRole("textbox");
     expect(el.querySelector(".link.missing")?.textContent).toBe("Later");
-    server.files.set(fileId(40), { name: "Later.md", parent: BOOK, text: "", version: 1 });
+    server.files.set(fileId(40), {
+      name: "Later.md",
+      parent: BOOK,
+      text: "",
+      version: 1,
+    });
     document.dispatchEvent(new Event("visibilitychange"));
     await waitFor(() => {
       expect(el.querySelector(".missing")).toBeNull();
@@ -133,7 +158,9 @@ describe("Links between notes", () => {
     write(area, "# Lake house\n\nThe key");
     saveNow(area);
     await ui.findByText("Saved");
-    expect(ui.getByRole("heading", { name: "Lake house", level: 1 })).toBeTruthy();
+    expect(
+      ui.getByRole("heading", { name: "Lake house", level: 1 }),
+    ).toBeTruthy();
     expect([...server.files.values()].at(-1)).toMatchObject({
       name: "Lake house.md",
       parent: TRIPS,
@@ -171,8 +198,12 @@ describe("Links between notes", () => {
   it("a_link_to_a_hidden_name_starts_no_note", async () => {
     const { ui, calls } = open("[[.old/Plan]]");
     await follow(ui, ".old/Plan", "Open .old/Plan");
-    expect(calls.toast.at(-1)?.message).toContain("begin with a dot stay hidden");
-    expect(ui.queryByRole("textbox", { name: "Text of the new note" })).toBeNull();
+    expect(calls.toast.at(-1)?.message).toContain(
+      "begin with a dot stay hidden",
+    );
+    expect(
+      ui.queryByRole("textbox", { name: "Text of the new note" }),
+    ).toBeNull();
   });
 
   it("a_missing_note_left_alone_is_not_made", async () => {
@@ -202,7 +233,9 @@ describe("Links between notes", () => {
     });
     const { ui, calls } = open("[[Later]]", server);
     fireEvent.click(await ui.findByRole("link", { name: "Later" }));
-    expect(calls.toast.at(-1)?.message).toBe("There is no note called Later here.");
+    expect(calls.toast.at(-1)?.message).toBe(
+      "There is no note called Later here.",
+    );
     expect(ui.queryByRole("textbox")).toBeNull();
   });
 });
@@ -224,14 +257,19 @@ describe("Linked from", () => {
     const { ui, server } = open("Beans in May");
     await ui.findByText("Beans in May");
     await waitFor(() => {
-      expect(server.log.some((line) => line.endsWith("/note-links"))).toBe(true);
+      expect(server.log.some((line) => line.endsWith("/note-links"))).toBe(
+        true,
+      );
     });
     expect(ui.queryByText("Linked from")).toBeNull();
   });
 
   it("a_failure_leaves_the_note_as_it_is", async () => {
     const server = filled();
-    server.fail = (_, path) => (path.endsWith("/note-links") ? new Response(null, { status: 500 }) : undefined);
+    server.fail = (_, path) =>
+      path.endsWith("/note-links")
+        ? new Response(null, { status: 500 })
+        : undefined;
     const { ui } = open("Beans in May", server);
     expect(await ui.findByText("Beans in May")).toBeTruthy();
     expect(ui.queryByRole("alert")).toBeNull();
@@ -246,7 +284,10 @@ describe("Suggestions", () => {
       write(area, value);
     };
     if (text) type(text);
-    const offered = (): string[] => app.ui.queryAllByRole("option").map((option) => option.textContent.trim());
+    const offered = (): string[] =>
+      app.ui
+        .queryAllByRole("option")
+        .map((option) => option.textContent.trim());
     return { ...app, area, type, offered };
   }
 
@@ -258,7 +299,10 @@ describe("Suggestions", () => {
     });
     type("See [[pa");
     await waitFor(() => {
-      expect(offered().map((name) => name.replace(/\s+/g, " "))).toEqual(["Packing list Trips", "Backpack repair"]);
+      expect(offered().map((name) => name.replace(/\s+/g, " "))).toEqual([
+        "Packing list Trips",
+        "Backpack repair",
+      ]);
     });
     expect(await axeViolations(el)).toEqual([]);
     type("See [[pa]] and more");
@@ -294,7 +338,12 @@ describe("Suggestions", () => {
 });
 
 describe("What a name means", () => {
-  const entry = (n: number, name: string, parent: string, kind: "file" | "folder" = "file") => ({
+  const entry = (
+    n: number,
+    name: string,
+    parent: string,
+    kind: "file" | "folder" = "file",
+  ) => ({
     id: kind === "file" ? fileId(n) : folderId(n),
     name,
     parent,
@@ -355,6 +404,8 @@ describe("What a name means", () => {
     const offered = odd.offers("", BOOK, 100).map(({ name }) => name);
     expect(new Set(offered)).toEqual(new Set(names.slice(0, 6)));
     for (const name of offered)
-      expect(parseNote(`[[${name}]]`)).toEqual([{ is: "p", parts: [{ is: "note", link: { name } }] }]);
+      expect(parseNote(`[[${name}]]`)).toEqual([
+        { is: "p", parts: [{ is: "note", link: { name } }] },
+      ]);
   });
 });

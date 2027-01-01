@@ -1,8 +1,23 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { expect } from "vitest";
 import { ALBUMS_PATH } from "../src/albums.ts";
-import { album, asset, detailOf, json, open, pageOf } from "./albums-helpers.ts";
-import { A, REMOVE, day, grid, held, label, settle } from "./album-remove-helpers.ts";
+import {
+  album,
+  asset,
+  detailOf,
+  json,
+  open,
+  pageOf,
+} from "./albums-helpers.ts";
+import {
+  A,
+  REMOVE,
+  day,
+  grid,
+  held,
+  label,
+  settle,
+} from "./album-remove-helpers.ts";
 
 export { A, day, grid, held, label, settle };
 
@@ -45,10 +60,13 @@ export function server(
 ) {
   const total = options.albums ?? 1;
   const pageSize = options.pageSize ?? 50;
-  const order = options.order ? [...options.order] : Array.from({ length: total }, (_, i) => i + 1);
+  const order = options.order
+    ? [...options.order]
+    : Array.from({ length: total }, (_, i) => i + 1);
   const present = [...(options.photos ?? [1, 2, 3])];
   const counts: Record<number, number> = {};
-  for (const n of order) counts[n] = n === 1 ? (options.count ?? present.length) : 100 + n;
+  for (const n of order)
+    counts[n] = n === 1 ? (options.count ?? present.length) : 100 + n;
   const titles: Record<number, string> = {};
   const lists: string[] = [];
   const removes: string[] = [];
@@ -71,13 +89,24 @@ export function server(
       if (scripted) return scripted;
       const offset = Number((url.searchParams.get("cursor") ?? "c0").slice(1));
       const page = order.slice(offset, offset + pageSize).map(summary);
-      return pageOf(page, offset + pageSize < order.length ? `c${String(offset + pageSize)}` : null);
+      return pageOf(
+        page,
+        offset + pageSize < order.length
+          ? `c${String(offset + pageSize)}`
+          : null,
+      );
     },
     detail: () => {
       details += 1;
       return (
         options.detail?.(details) ??
-        json(detailOf(1, { revision, title: titles[1] ?? "Album 1", cover: asset(1) }))
+        json(
+          detailOf(1, {
+            revision,
+            title: titles[1] ?? "Album 1",
+            cover: asset(1),
+          }),
+        )
       );
     },
     assets: () => pageOf((options.shown ?? present).map(day)),
@@ -90,11 +119,18 @@ export function server(
       if (scripted) return scripted;
       const respond = (): Response => {
         const wanted = (JSON.parse(raw) as { assets: string[] }).assets;
-        const removed = wanted.filter((id) => present.some((n) => asset(n) === id));
-        for (const id of removed) present.splice(present.findIndex((n) => asset(n) === id), 1);
+        const removed = wanted.filter((id) =>
+          present.some((n) => asset(n) === id),
+        );
+        for (const id of removed)
+          present.splice(
+            present.findIndex((n) => asset(n) === id),
+            1,
+          );
         if (removed.length > 0) {
           counts[1] =
-            options.countAfter?.(removed.length, counts[1] ?? 0) ?? (counts[1] ?? 0) - removed.length;
+            options.countAfter?.(removed.length, counts[1] ?? 0) ??
+            (counts[1] ?? 0) - removed.length;
           revision += 1;
           moveTo(1, options.landsAt ?? 0);
         }
@@ -131,14 +167,20 @@ export function server(
 }
 
 export const tileOf = (n: number): HTMLElement => {
-  const found = document.querySelector<HTMLElement>(`[data-album-id="${albumId(n)}"]`);
+  const found = document.querySelector<HTMLElement>(
+    `[data-album-id="${albumId(n)}"]`,
+  );
   if (!found) throw new Error(`no tile for album ${String(n)}`);
   return found;
 };
 export const countOf = (n: number): string =>
-  (tileOf(n).querySelector(".count")?.textContent ?? "").replace(/\s+/g, " ").trim();
+  (tileOf(n).querySelector(".count")?.textContent ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
 export const titlesShown = (): string[] =>
-  [...document.querySelectorAll(".tile .title")].map((node) => node.textContent);
+  [...document.querySelectorAll(".tile .title")].map(
+    (node) => node.textContent,
+  );
 export const tileIds = (): string[] =>
   [...document.querySelectorAll<HTMLElement>("[data-album-id]")].map(
     (node) => node.getAttribute("data-album-id") ?? "",
@@ -148,7 +190,9 @@ export const tileIds = (): string[] =>
 export async function openFirstAlbum(): Promise<HTMLElement> {
   await screen.findByRole("heading", { level: 1, name: "Albums" });
   await waitFor(() => {
-    expect(document.querySelector(`[data-album-id="${albumId(1)}"]`)).not.toBeNull();
+    expect(
+      document.querySelector(`[data-album-id="${albumId(1)}"]`),
+    ).not.toBeNull();
   });
   await fireEvent.click(tileOf(1));
   return grid();
@@ -159,37 +203,49 @@ export const backToList = async (): Promise<void> => {
   await screen.findByRole("heading", { level: 1, name: "Albums" });
 };
 
-export const removeInViewer = async (position: number, photo: number): Promise<void> => {
+export const removeInViewer = async (
+  position: number,
+  photo: number,
+): Promise<void> => {
   const list = await grid();
   for (let step = 1; step < position; step += 1)
     await fireEvent.keyDown(list, { key: "ArrowRight" });
   await fireEvent.keyDown(list, { key: "Enter" });
   const view = await screen.findByRole("dialog", { name: label(photo) });
-  await fireEvent.click(within(view).getByRole("button", { name: "Remove from album" }));
+  await fireEvent.click(
+    within(view).getByRole("button", { name: "Remove from album" }),
+  );
   await waitFor(() => {
     expect(screen.queryByRole("dialog", { name: label(photo) })).toBeNull();
   });
   const left = screen.queryByRole("dialog");
-  if (left) await fireEvent.click(within(left).getByRole("button", { name: "Close" }));
+  if (left)
+    await fireEvent.click(within(left).getByRole("button", { name: "Close" }));
   await waitFor(() => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 };
 
 /** Opens the viewer on photo `photo` at `position` and presses Remove, without waiting for the answer. */
-export const startRemoval = async (position: number, photo: number): Promise<HTMLElement> => {
+export const startRemoval = async (
+  position: number,
+  photo: number,
+): Promise<HTMLElement> => {
   const list = await grid();
   for (let step = 1; step < position; step += 1)
     await fireEvent.keyDown(list, { key: "ArrowRight" });
   await fireEvent.keyDown(list, { key: "Enter" });
   const view = await screen.findByRole("dialog", { name: label(photo) });
-  await fireEvent.click(within(view).getByRole("button", { name: "Remove from album" }));
+  await fireEvent.click(
+    within(view).getByRole("button", { name: "Remove from album" }),
+  );
   return view;
 };
 
 export const closeViewer = async (): Promise<void> => {
   const open = screen.queryByRole("dialog");
-  if (open) await fireEvent.click(within(open).getByRole("button", { name: "Close" }));
+  if (open)
+    await fireEvent.click(within(open).getByRole("button", { name: "Close" }));
   await waitFor(() => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -198,5 +254,6 @@ export const closeViewer = async (): Promise<void> => {
 /** The tiles that say "Updating count…": none may be left once nothing is out or being read. */
 export const placeholders = (): number =>
   [...document.querySelectorAll(".tile .count")].filter(
-    (node) => node.textContent.replace(/\s+/g, " ").trim() === "Updating count…",
+    (node) =>
+      node.textContent.replace(/\s+/g, " ").trim() === "Updating count…",
   ).length;

@@ -46,7 +46,9 @@
             {t.said(
               item.actor.name,
               item.type,
-              item.object.id === object ? undefined : (item.object.name ?? null),
+              item.object.id === object
+                ? undefined
+                : (item.object.name ?? null),
             )}
           </span>
           <time datetime={item.published}>{formats.date(item.published)}</time>

@@ -49,17 +49,21 @@ const values = (view: View, type: string) =>
     .slice(0, 2);
 const form = (view: View) => view.queryByRole("form", { name: "New event" });
 
-test.each(VIEWS)("opens the form at the hour that was chosen in %s", async (as) => {
-  const view = await open(as);
-  const day = as === "Day" ? "2027-03-17" : "2027-03-18";
-  await clickAt(day, 13.75);
-  await view.findByRole("form", { name: "New event" });
-  expect(values(view, "date")).toEqual([day, day]);
-  expect(values(view, "time")).toEqual(["13:00", "14:00"]);
-  expect((view.getByRole("radio", { name: "Private" }) as HTMLInputElement).checked).toBe(
-    true,
-  );
-});
+test.each(VIEWS)(
+  "opens the form at the hour that was chosen in %s",
+  async (as) => {
+    const view = await open(as);
+    const day = as === "Day" ? "2027-03-17" : "2027-03-18";
+    await clickAt(day, 13.75);
+    await view.findByRole("form", { name: "New event" });
+    expect(values(view, "date")).toEqual([day, day]);
+    expect(values(view, "time")).toEqual(["13:00", "14:00"]);
+    expect(
+      (view.getByRole("radio", { name: "Private" }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+  },
+);
 
 test("ends at midnight after 23:00", async () => {
   const view = await open("Week");
@@ -166,7 +170,9 @@ function inView(target: HTMLElement) {
   const above = hours?.querySelector(".above")?.getBoundingClientRect();
   const { top, bottom } = target.getBoundingClientRect();
   expect(top).toBeGreaterThanOrEqual(above?.bottom ?? 0);
-  expect(bottom).toBeLessThanOrEqual(hours?.getBoundingClientRect().bottom ?? 0);
+  expect(bottom).toBeLessThanOrEqual(
+    hours?.getBoundingClientRect().bottom ?? 0,
+  );
 }
 const other = "stube:calendar:event:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b99";
 const late = (title: string, more: object = {}) =>
@@ -285,7 +291,9 @@ test("a move in the menu leaves the hours where they are", async () => {
   const dialog = await view.findByRole("dialog");
   const at = hours.scrollTop;
   await fireEvent.click(within(dialog).getByRole("button", { name }));
-  const after = await view.findByRole("button", { name: /^Dentist.*Household/ });
+  const after = await view.findByRole("button", {
+    name: /^Dentist.*Household/,
+  });
   inView(after);
   expect(hours.scrollTop).toBe(at);
 });

@@ -35,9 +35,13 @@ beforeEach(fakeTimers);
 afterEach(cleanupAll);
 
 type Server = ReturnType<typeof garden>;
-const ver = (server: Server): number | undefined => server.files.get(GARDEN)?.version;
+const ver = (server: Server): number | undefined =>
+  server.files.get(GARDEN)?.version;
 const expectSaved = (server: Server, text: string, expected: number): void => {
-  expect([gardenFiles(server), ver(server)]).toEqual([[["Garden.md", text]], expected]);
+  expect([gardenFiles(server), ver(server)]).toEqual([
+    [["Garden.md", text]],
+    expected,
+  ]);
 };
 const expectEnd = (
   server: Server,
@@ -54,7 +58,6 @@ const expectEnd = (
     writeLines(server),
   ]).toEqual([page, expectedAttempts, expectedWrites]);
 };
-
 
 async function beginLost(
   server: Server,
@@ -77,7 +80,11 @@ function recordUploads(server: Server): string[] {
     ...api,
     fetch: async (path, init = {}) => {
       const method = (init.method ?? "GET").toUpperCase();
-      if (method === "PATCH" && path.startsWith("/api/v1/uploads/") && init.body) {
+      if (
+        method === "PATCH" &&
+        path.startsWith("/api/v1/uploads/") &&
+        init.body
+      ) {
         try {
           texts.push(await (init.body as Blob).text());
         } catch {
@@ -89,7 +96,6 @@ function recordUploads(server: Server): string[] {
   };
   return texts;
 }
-
 
 it.each(["stay", "reopen", "close", "close_reopen"] as const)(
   "lost_after_landing_undo_%s_uses_same_replay_key_once",
@@ -116,19 +122,30 @@ it.each(["stay", "reopen", "close", "close_reopen"] as const)(
       await closing;
       expect(shut).toBe(true);
     }
-    expect(await until(() => ver(server) === 3 && app.put.attempts === 3)).toBe(true);
+    expect(await until(() => ver(server) === 3 && app.put.attempts === 3)).toBe(
+      true,
+    );
     if (mode === "reopen" || mode === "close_reopen")
       expect(textOf(await switchTo(app.ui, "Garden"))).toBe(BASE);
     if (mode === "stay") expect(textOf(app.area)).toBe(BASE);
     await pass(120_000);
     await idle(30);
     const written = gardenWrites(server);
-    if (mode !== "close") expectEnd(server, app, BASE, 3, 3, ['"1" MINE write', '"1" MINE replay', '"2" BASE write']);
-    else expect([app.put.attempts, writeLines(server)]).toEqual([3, ['"1" MINE write', '"1" MINE replay', '"2" BASE write']]);
-    expect([written[0]?.key === written[1]?.key, written[2]?.key !== written[1]?.key]).toEqual([
-      true,
-      true,
-    ]);
+    if (mode !== "close")
+      expectEnd(server, app, BASE, 3, 3, [
+        '"1" MINE write',
+        '"1" MINE replay',
+        '"2" BASE write',
+      ]);
+    else
+      expect([app.put.attempts, writeLines(server)]).toEqual([
+        3,
+        ['"1" MINE write', '"1" MINE replay', '"2" BASE write'],
+      ]);
+    expect([
+      written[0]?.key === written[1]?.key,
+      written[2]?.key !== written[1]?.key,
+    ]).toEqual([true, true]);
   },
   120_000,
 );
@@ -138,7 +155,9 @@ it("lost_before_landing_undo_ends_as_original_without_copy", async () => {
   const app = await beginLost(server, ["drop", "ok", "ok"]);
   write(app.area, BASE);
   await settleAuto();
-  expect(await until(() => ver(server) === 3 && app.put.attempts === 3)).toBe(true);
+  expect(await until(() => ver(server) === 3 && app.put.attempts === 3)).toBe(
+    true,
+  );
   await pass(120_000);
   await idle(30);
   expectEnd(server, app, BASE, 3, 3, ['"1" MINE write', '"2" BASE write']);
@@ -158,7 +177,9 @@ it.each(["stay", "leave", "close"] as const)(
     if (mode === "stay") {
       await settleAuto();
       document.dispatchEvent(new Event("visibilitychange"));
-      expect(await until(() => textOf(app.area) === SAME_LINE, 100, 100)).toBe(true);
+      expect(await until(() => textOf(app.area) === SAME_LINE, 100, 100)).toBe(
+        true,
+      );
     } else if (mode === "leave") {
       await switchTo(app.ui, "Backpack repair");
       expect(await until(() => app.put.attempts === 2)).toBe(true);
@@ -203,7 +224,12 @@ it("lost_before_landing_undo_reopen_never_shows_withdrawn_text", async () => {
     const box = app.ui.queryByRole("textbox", { name: "Text of Garden" });
     if (box) seen.push(textOf(box));
   });
-  observer.observe(app.el, { subtree: true, childList: true, characterData: true, attributes: true });
+  observer.observe(app.el, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+    attributes: true,
+  });
   fireEvent.click(app.ui.getByRole("treeitem", { name: "Garden" }));
   const back = await app.ui.findByRole("textbox", { name: "Text of Garden" });
   await idle(80);
@@ -228,11 +254,16 @@ it("lost_after_landing_undo_keeps_other_line_edit", async () => {
   }
   write(app.area, BASE);
   await settleAuto();
-  expect(await until(() => textOf(app.area) === OTHER_LINE, 100, 100)).toBe(true);
+  expect(await until(() => textOf(app.area) === OTHER_LINE, 100, 100)).toBe(
+    true,
+  );
   await pass(120_000);
   await idle(30);
   const written = gardenWrites(server);
-  expect([written[0]?.key === written[1]?.key, written[1]?.replay]).toEqual([true, true]);
+  expect([written[0]?.key === written[1]?.key, written[1]?.replay]).toEqual([
+    true,
+    true,
+  ]);
   expectEnd(server, app, OTHER_LINE, 4, 4, [
     '"1" MINE write',
     '"1" MINE replay',
@@ -249,14 +280,21 @@ it.each(
   "refused_undo_%i_after_lost_landed=%s_warns_once_and_shows_file",
   async (status, landed) => {
     const server = garden();
-    const app = await beginLost(server, landed ? ["lost", "ok", status] : ["drop", status]);
+    const app = await beginLost(
+      server,
+      landed ? ["lost", "ok", status] : ["drop", status],
+    );
     write(app.area, BASE);
     const expected = landed ? MINE : BASE;
     const expectedAttempts = landed ? 3 : 2;
     await settleAuto();
-    expect(await until(() => app.put.attempts === expectedAttempts, 80, 50)).toBe(true);
+    expect(
+      await until(() => app.put.attempts === expectedAttempts, 80, 50),
+    ).toBe(true);
     await idle(80);
-    expect(await until(() => textOf(app.area) === expected, 80, 100)).toBe(true);
+    expect(await until(() => textOf(app.area) === expected, 80, 100)).toBe(
+      true,
+    );
     expectUndoWarning(app, status);
     await pass(120_000);
     await idle(30);
@@ -285,19 +323,28 @@ it.each([403, 404] as const)(
     const app = await beginLost(server, ["lost", "ok", status, "ok"]);
     write(app.area, BASE);
     await settleAuto();
-    expect(await until(() => app.put.attempts === 3 && textOf(app.area) === MINE)).toBe(true);
+    expect(
+      await until(() => app.put.attempts === 3 && textOf(app.area) === MINE),
+    ).toBe(true);
     expectUndoWarning(app, status);
     const newer = MINE.replace("Tail", "Tail NEW");
     write(app.area, newer);
     saveNow(app.area);
     expect(
-      await until(() => app.put.attempts === 4 && server.files.get(GARDEN)?.text === newer),
+      await until(
+        () =>
+          app.put.attempts === 4 && server.files.get(GARDEN)?.text === newer,
+      ),
     ).toBe(true);
     await pass(120_000);
     await idle(30);
     const written = gardenWrites(server);
     expectSaved(server, newer, 3);
-    expect(written.at(-1)).toMatchObject({ ifMatch: '"2"', text: newer, replay: false });
+    expect(written.at(-1)).toMatchObject({
+      ifMatch: '"2"',
+      text: newer,
+      replay: false,
+    });
     expect(textOf(app.area)).toBe(newer);
   },
   120_000,
@@ -328,20 +375,32 @@ it.each(
       await switchTo(app.ui, "Garden");
       await settleAuto();
     }
-    expect(await until(() => app.put.attempts === 4 && ver(server) === 3, 80, 100)).toBe(
-      true,
-    );
+    expect(
+      await until(() => app.put.attempts === 4 && ver(server) === 3, 80, 100),
+    ).toBe(true);
     await idle(60);
     await pass(120_000);
     await idle(30);
     const written = gardenWrites(server);
-    expectEnd(server, app, BASE, 3, 4, landed
-      ? ['"1" MINE write', '"1" MINE replay', '"2" BASE write', '"2" BASE replay']
-      : ['"1" MINE write', '"1" MINE replay', '"2" BASE write']);
-    expect([written[0]?.key === written[1]?.key, landed && written[2]?.key === written[3]?.key]).toEqual([
-      true,
-      landed,
-    ]);
+    expectEnd(
+      server,
+      app,
+      BASE,
+      3,
+      4,
+      landed
+        ? [
+            '"1" MINE write',
+            '"1" MINE replay',
+            '"2" BASE write',
+            '"2" BASE replay',
+          ]
+        : ['"1" MINE write', '"1" MINE replay', '"2" BASE write'],
+    );
+    expect([
+      written[0]?.key === written[1]?.key,
+      landed && written[2]?.key === written[3]?.key,
+    ]).toEqual([true, landed]);
   },
   120_000,
 );
@@ -349,7 +408,13 @@ it.each(
 it("never_landed_conflict_undo_new_typing_autosave_forgets_withdrawn_words", async () => {
   const server = garden();
   const held = gate();
-  const put = script(server, ["drop", { hold: held, then: "ok" }, "ok", "ok", "ok"]);
+  const put = script(server, [
+    "drop",
+    { hold: held, then: "ok" },
+    "ok",
+    "ok",
+    "ok",
+  ]);
   const uploads = recordUploads(server);
   const app = await open(server);
   write(app.area, MINE);
@@ -374,7 +439,9 @@ it("never_landed_conflict_undo_new_typing_autosave_forgets_withdrawn_words", asy
   const both = newer.replace("One", "One THEIRS");
   expect(
     await until(
-      () => server.files.get(GARDEN)?.text === both && server.files.get(GARDEN)?.version === 3,
+      () =>
+        server.files.get(GARDEN)?.text === both &&
+        server.files.get(GARDEN)?.version === 3,
       100,
       100,
     ),
@@ -384,10 +451,16 @@ it("never_landed_conflict_undo_new_typing_autosave_forgets_withdrawn_words", asy
   await idle(30);
   const following = gardenWrites(server).slice(after);
   expect(following.length).toBeGreaterThan(0);
-  expect(following.every(({ text }) => !text.includes("MINE") && text !== BASE)).toBe(true);
+  expect(
+    following.every(({ text }) => !text.includes("MINE") && text !== BASE),
+  ).toBe(true);
   expect(gardenFiles(server)).toEqual([["Garden.md", both]]);
   expect(server.files.get(GARDEN)?.version).toBe(3);
-  expect((server.earlier.get(GARDEN) ?? []).some(({ text }) => text.includes("MINE"))).toBe(false);
+  expect(
+    (server.earlier.get(GARDEN) ?? []).some(({ text }) =>
+      text.includes("MINE"),
+    ),
+  ).toBe(false);
   expect(server.writes.filter(({ method }) => method === "POST")).toEqual([]);
   expect(uploads.slice(0, 2)).toEqual([MINE, MINE]);
   expect(
@@ -399,50 +472,64 @@ it("never_landed_conflict_undo_new_typing_autosave_forgets_withdrawn_words", asy
 it.each([403, 404] as const)(
   "lost_replay_accepted_then_refused_%i_queued_new_typing_forgets_withdrawn_words",
   async (status) => {
-  const server = garden();
-  const held = gate();
-  const put = script(server, ["lost", "ok", { hold: held, then: status }, "ok", "ok", "ok"]);
-  const uploads = recordUploads(server);
-  const app = await open(server);
-  write(app.area, MINE);
-  saveNow(app.area);
-  expect(await until(() => put.attempts === 1)).toBe(true);
-  await idle(40);
-  write(app.area, BASE);
-  saveNow(app.area);
-  await held.entered;
-  const newer = BASE.replace("Tail", "Tail NEW");
-  write(app.area, newer);
-  saveNow(app.area);
-  held.release();
-  expect(await until(() => warnings(app).includes(reason(status)), 100, 100)).toBe(true);
-  expect(textOf(app.area)).toBe(newer);
-  expect(
-    await until(
-      () =>
-        server.files.get(GARDEN)?.text === newer && server.files.get(GARDEN)?.version === 3,
-      100,
-      100,
-    ),
-  ).toBe(true);
-  await idle(60);
-  await pass(120_000);
-  await idle(30);
-  const writes = gardenWrites(server);
-  expect(writes.map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay }))).toEqual([
-    { ifMatch: '"1"', text: MINE, replay: false },
-    { ifMatch: '"1"', text: MINE, replay: true },
-    { ifMatch: '"2"', text: newer, replay: false },
-  ]);
-  expect(writes.slice(2).every(({ text }) => !text.includes("MINE") && text !== BASE)).toBe(
-    true,
-  );
-  expect(gardenFiles(server)).toEqual([["Garden.md", newer]]);
-  expect(server.files.get(GARDEN)?.version).toBe(3);
-  expect(server.writes.filter(({ method }) => method === "POST")).toEqual([]);
-  expect(put.attempts).toBe(4);
-  expect(uploads.slice(0, 3)).toEqual([MINE, MINE, BASE]);
-  expect(uploads.slice(3)).toEqual([newer]);
+    const server = garden();
+    const held = gate();
+    const put = script(server, [
+      "lost",
+      "ok",
+      { hold: held, then: status },
+      "ok",
+      "ok",
+      "ok",
+    ]);
+    const uploads = recordUploads(server);
+    const app = await open(server);
+    write(app.area, MINE);
+    saveNow(app.area);
+    expect(await until(() => put.attempts === 1)).toBe(true);
+    await idle(40);
+    write(app.area, BASE);
+    saveNow(app.area);
+    await held.entered;
+    const newer = BASE.replace("Tail", "Tail NEW");
+    write(app.area, newer);
+    saveNow(app.area);
+    held.release();
+    expect(
+      await until(() => warnings(app).includes(reason(status)), 100, 100),
+    ).toBe(true);
+    expect(textOf(app.area)).toBe(newer);
+    expect(
+      await until(
+        () =>
+          server.files.get(GARDEN)?.text === newer &&
+          server.files.get(GARDEN)?.version === 3,
+        100,
+        100,
+      ),
+    ).toBe(true);
+    await idle(60);
+    await pass(120_000);
+    await idle(30);
+    const writes = gardenWrites(server);
+    expect(
+      writes.map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay })),
+    ).toEqual([
+      { ifMatch: '"1"', text: MINE, replay: false },
+      { ifMatch: '"1"', text: MINE, replay: true },
+      { ifMatch: '"2"', text: newer, replay: false },
+    ]);
+    expect(
+      writes
+        .slice(2)
+        .every(({ text }) => !text.includes("MINE") && text !== BASE),
+    ).toBe(true);
+    expect(gardenFiles(server)).toEqual([["Garden.md", newer]]);
+    expect(server.files.get(GARDEN)?.version).toBe(3);
+    expect(server.writes.filter(({ method }) => method === "POST")).toEqual([]);
+    expect(put.attempts).toBe(4);
+    expect(uploads.slice(0, 3)).toEqual([MINE, MINE, BASE]);
+    expect(uploads.slice(3)).toEqual([newer]);
   },
   120_000,
 );
@@ -452,7 +539,13 @@ it.each([403, 404] as const)(
   async (status) => {
     const server = garden();
     const held = gate();
-    const put = script(server, ["lost", "ok", { hold: held, then: status }, "ok", "ok"]);
+    const put = script(server, [
+      "lost",
+      "ok",
+      { hold: held, then: status },
+      "ok",
+      "ok",
+    ]);
     const uploads = recordUploads(server);
     const app = await open(server);
     write(app.area, MINE);
@@ -465,13 +558,16 @@ it.each([403, 404] as const)(
     const newer = BASE.replace("Tail", "Tail NEW");
     write(app.area, newer);
     held.release();
-    expect(await until(() => warnings(app).includes(reason(status)), 100, 100)).toBe(true);
+    expect(
+      await until(() => warnings(app).includes(reason(status)), 100, 100),
+    ).toBe(true);
     expect(textOf(app.area)).toBe(newer);
     await settleAuto();
     expect(
       await until(
         () =>
-          server.files.get(GARDEN)?.text === newer && server.files.get(GARDEN)?.version === 3,
+          server.files.get(GARDEN)?.text === newer &&
+          server.files.get(GARDEN)?.version === 3,
         100,
         100,
       ),
@@ -480,7 +576,9 @@ it.each([403, 404] as const)(
     await pass(120_000);
     await idle(30);
     const writes = gardenWrites(server);
-    expect(writes.map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay }))).toEqual([
+    expect(
+      writes.map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay })),
+    ).toEqual([
       { ifMatch: '"1"', text: MINE, replay: false },
       { ifMatch: '"1"', text: MINE, replay: true },
       { ifMatch: '"2"', text: newer, replay: false },
@@ -498,7 +596,13 @@ it.each([403, 404] as const)(
 it("never_landed_same_line_conflict_undo_new_typing_autosave_keeps_clean_copy", async () => {
   const server = garden();
   const held = gate();
-  const put = script(server, ["drop", { hold: held, then: "ok" }, "ok", "ok", "ok"]);
+  const put = script(server, [
+    "drop",
+    { hold: held, then: "ok" },
+    "ok",
+    "ok",
+    "ok",
+  ]);
   const uploads = recordUploads(server);
   const app = await open(server);
   write(app.area, MINE);
@@ -532,13 +636,19 @@ it("never_landed_same_line_conflict_undo_new_typing_autosave_keeps_clean_copy", 
   await idle(30);
   const following = gardenWrites(server).slice(after);
   expect(following.length).toBeGreaterThan(0);
-  expect(following.every(({ text }) => !text.includes("MINE") && text !== BASE)).toBe(true);
+  expect(
+    following.every(({ text }) => !text.includes("MINE") && text !== BASE),
+  ).toBe(true);
   expect(gardenFiles(server)).toEqual([
     ["Garden (1).md", newer],
     ["Garden.md", SAME_LINE],
   ]);
   expect(server.files.get(GARDEN)?.version).toBe(2);
-  expect((server.earlier.get(GARDEN) ?? []).some(({ text }) => text.includes("MINE"))).toBe(false);
+  expect(
+    (server.earlier.get(GARDEN) ?? []).some(({ text }) =>
+      text.includes("MINE"),
+    ),
+  ).toBe(false);
   expect(
     server.writes
       .filter(({ method }) => method === "POST")
@@ -562,7 +672,13 @@ it.each([
   async (status, mode) => {
     const server = garden();
     const held = gate();
-    const put = script(server, ["drop", { hold: held, then: status }, "ok", "ok", "ok"]);
+    const put = script(server, [
+      "drop",
+      { hold: held, then: status },
+      "ok",
+      "ok",
+      "ok",
+    ]);
     const uploads = recordUploads(server);
     const app = await open(server);
     write(app.area, MINE);
@@ -577,13 +693,16 @@ it.each([
     if (mode === "queued") saveNow(app.area);
     if (mode === "left") await switchTo(app.ui, "Backpack repair");
     held.release();
-    expect(await until(() => warnings(app).includes(reason(status)), 100, 100)).toBe(true);
+    expect(
+      await until(() => warnings(app).includes(reason(status)), 100, 100),
+    ).toBe(true);
     if (mode !== "left") expect(textOf(app.area)).toBe(newer);
     if (mode === "typed") await settleAuto();
     expect(
       await until(
         () =>
-          server.files.get(GARDEN)?.text === newer && server.files.get(GARDEN)?.version === 2,
+          server.files.get(GARDEN)?.text === newer &&
+          server.files.get(GARDEN)?.version === 2,
         100,
         100,
       ),
@@ -609,7 +728,14 @@ it.each(["typed", "queued", "left"] as const)(
   async (mode) => {
     const server = garden();
     const held = gate();
-    const put = script(server, ["lost", "ok", { hold: held, then: "ok" }, "ok", "ok", "ok"]);
+    const put = script(server, [
+      "lost",
+      "ok",
+      { hold: held, then: "ok" },
+      "ok",
+      "ok",
+      "ok",
+    ]);
     const uploads = recordUploads(server);
     const app = await open(server);
     write(app.area, MINE);
@@ -646,7 +772,11 @@ it.each(["typed", "queued", "left"] as const)(
       ["Garden.md", SAME_LINE],
     ]);
     expect(server.files.get(GARDEN)?.version).toBe(3);
-    expect(gardenWrites(server).slice(2).every(({ text }) => !text.includes("MINE"))).toBe(true);
+    expect(
+      gardenWrites(server)
+        .slice(2)
+        .every(({ text }) => !text.includes("MINE")),
+    ).toBe(true);
     expect(
       uploads.slice(0, 3).every((text) => text === MINE || text === BASE),
     ).toBe(true);
@@ -673,13 +803,16 @@ it("landed_lost_replay_refused_403_newer_typing_uses_the_landed_base", async () 
   const newer = BASE.replace("Tail", "Tail NEW");
   write(app.area, newer);
   held.release();
-  expect(await until(() => warnings(app).includes(reason(403)), 100, 100)).toBe(true);
+  expect(await until(() => warnings(app).includes(reason(403)), 100, 100)).toBe(
+    true,
+  );
   expect(textOf(app.area)).toBe(newer);
   await settleAuto();
   expect(
     await until(
       () =>
-        server.files.get(GARDEN)?.text === newer && server.files.get(GARDEN)?.version === 3,
+        server.files.get(GARDEN)?.text === newer &&
+        server.files.get(GARDEN)?.version === 3,
       100,
       100,
     ),
@@ -688,7 +821,9 @@ it("landed_lost_replay_refused_403_newer_typing_uses_the_landed_base", async () 
   await pass(120_000);
   await idle(30);
   const writes = gardenWrites(server);
-  expect(writes.map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay }))).toEqual([
+  expect(
+    writes.map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay })),
+  ).toEqual([
     { ifMatch: '"1"', text: MINE, replay: false },
     { ifMatch: '"2"', text: newer, replay: false },
   ]);
@@ -727,7 +862,9 @@ it("landed_lost_replay_refused_403_read_fails_once_and_newer_typing_survives", a
     if (method === "GET") throw new TypeError("Failed to fetch");
   };
   held.release();
-  expect(await until(() => warnings(app).includes(reason(403)), 100, 100)).toBe(true);
+  expect(await until(() => warnings(app).includes(reason(403)), 100, 100)).toBe(
+    true,
+  );
   expect(textOf(app.area)).toBe(newer);
   expect(reads).toBe(1);
 }, 120_000);
@@ -791,13 +928,17 @@ it.each(["stay", "leave"] as const)(
       await switchTo(app.ui, "Garden");
       await settleAuto();
     }
-    expect(await until(() => app.put.attempts === 4 && ver(server) === 3, 80, 100)).toBe(
-      true,
-    );
+    expect(
+      await until(() => app.put.attempts === 4 && ver(server) === 3, 80, 100),
+    ).toBe(true);
     await idle(60);
     await pass(120_000);
     await idle(30);
-    expectEnd(server, app, BASE, 3, 4, ['"1" MINE write', '"1" MINE replay', '"2" BASE write']);
+    expectEnd(server, app, BASE, 3, 4, [
+      '"1" MINE write',
+      '"1" MINE replay',
+      '"2" BASE write',
+    ]);
   },
   120_000,
 );
@@ -812,7 +953,9 @@ it("undo_upload_fails_before_put_after_replay_keeps_unsettled_and_retries", asyn
   });
   write(app.area, BASE);
   await settleAuto();
-  expect(await until(() => uploads === 3 && app.put.attempts === 2, 80, 50)).toBe(true);
+  expect(
+    await until(() => uploads === 3 && app.put.attempts === 2, 80, 50),
+  ).toBe(true);
   await idle(80);
   expect([
     gardenFiles(server),
@@ -822,11 +965,17 @@ it("undo_upload_fails_before_put_after_replay_keeps_unsettled_and_retries", asyn
     !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
   ]).toEqual([[["Garden.md", MINE]], 2, BASE, 2, true]);
   await settleAuto();
-  expect(await until(() => app.put.attempts === 3 && ver(server) === 3, 80, 100)).toBe(true);
+  expect(
+    await until(() => app.put.attempts === 3 && ver(server) === 3, 80, 100),
+  ).toBe(true);
   await idle(60);
   await pass(120_000);
   await idle(30);
-  expectEnd(server, app, BASE, 3, 3, ['"1" MINE write', '"1" MINE replay', '"2" BASE write']);
+  expectEnd(server, app, BASE, 3, 3, [
+    '"1" MINE write',
+    '"1" MINE replay',
+    '"2" BASE write',
+  ]);
 });
 
 it("lost_undo_does_not_flip_when_their_change_arrives_in_the_list", async () => {
@@ -842,7 +991,9 @@ it("lost_undo_does_not_flip_when_their_change_arrives_in_the_list", async () => 
   await idle(80);
   expect(textOf(app.area)).toBe(BASE);
   await settleAuto();
-  expect(await until(() => textOf(app.area) === OTHER_LINE, 100, 100)).toBe(true);
+  expect(await until(() => textOf(app.area) === OTHER_LINE, 100, 100)).toBe(
+    true,
+  );
   await pass(120_000);
   await idle(30);
   expectEnd(server, app, OTHER_LINE, 4, 4, [
@@ -859,7 +1010,9 @@ it("lost_undo_then_tick_saves_tick_and_drops_removed_text", async () => {
   write(app.area, BASE);
   fireEvent.click(app.ui.getByRole("checkbox", { name: /Milk/ }));
   await settleAuto();
-  expect(await until(() => server.files.get(GARDEN)?.text === TICKED, 100, 100)).toBe(true);
+  expect(
+    await until(() => server.files.get(GARDEN)?.text === TICKED, 100, 100),
+  ).toBe(true);
   await pass(120_000);
   await idle(30);
   expectEnd(server, app, TICKED, 3, 3, [

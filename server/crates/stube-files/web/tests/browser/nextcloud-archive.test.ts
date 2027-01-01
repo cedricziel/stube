@@ -1,4 +1,8 @@
-import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js/index-native.js";
+import {
+  BlobReader,
+  BlobWriter,
+  ZipWriter,
+} from "@zip.js/zip.js/index-native.js";
 import { expect, it } from "vitest";
 import { cdp } from "vitest/browser";
 import {
@@ -15,11 +19,15 @@ async function archive(
 ) {
   const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
   for (const name of names)
-    await zip.add(name, new BlobReader(new Blob([name.endsWith("/") ? "" : "abc"])), {
-      directory: name.endsWith("/"),
-      ...(options.password ? { password: options.password } : {}),
-      ...(options.symlink ? { unixMode: 0o120777 } : {}),
-    });
+    await zip.add(
+      name,
+      new BlobReader(new Blob([name.endsWith("/") ? "" : "abc"])),
+      {
+        directory: name.endsWith("/"),
+        ...(options.password ? { password: options.password } : {}),
+        ...(options.symlink ? { unixMode: 0o120777 } : {}),
+      },
+    );
   return new File([await zip.close()], "Holiday.zip");
 }
 
@@ -47,7 +55,10 @@ async function refusalOf(work: Promise<unknown>): Promise<ArchiveRefusal> {
 }
 
 it("includes empty folders and counts local bytes", async () => {
-  const root = await archiveFolder(await archive(["Holiday/a.txt", "Holiday/Empty/"]), signal);
+  const root = await archiveFolder(
+    await archive(["Holiday/a.txt", "Holiday/Empty/"]),
+    signal,
+  );
   expect(await inspect(root, signal)).toMatchObject({
     name: "Holiday",
     folders: 2,
@@ -64,7 +75,9 @@ it.each([
   [["Holiday/control\u0001"], "unsafe-path"],
   [["Holiday/file", "Holiday/file/nested"], "ambiguous-path"],
 ])("refuses an unsafe or ambiguous path as %s", async (names, reason) => {
-  expect(await refusalOf(archiveFolder(await archive(names), signal))).toBe(reason);
+  expect(await refusalOf(archiveFolder(await archive(names), signal))).toBe(
+    reason,
+  );
 });
 
 it("tells a duplicate name apart from other ambiguous archives", async () => {
@@ -72,7 +85,9 @@ it("tells a duplicate name apart from other ambiguous archives", async () => {
   const bytes = new Uint8Array(await valid.arrayBuffer());
   const duplicate = replaceAll(bytes, "Holiday/b.txt", "Holiday/a.txt");
   expect(
-    await refusalOf(archiveFolder(new File([duplicate], "Holiday.zip"), signal)),
+    await refusalOf(
+      archiveFolder(new File([duplicate], "Holiday.zip"), signal),
+    ),
   ).toBe("ambiguous-path");
   const appended = new Uint8Array([...bytes, 1, 2, 3]);
   expect(
@@ -81,22 +96,30 @@ it("tells a duplicate name apart from other ambiguous archives", async () => {
 });
 
 it("refuses symlinks", async () => {
-  expect(await refusalOf(archiveFolder(await archive(["Holiday/link"], { symlink: true }), signal))).toBe(
-    "unsafe-path",
-  );
+  expect(
+    await refusalOf(
+      archiveFolder(await archive(["Holiday/link"], { symlink: true }), signal),
+    ),
+  ).toBe("unsafe-path");
 });
 
-it.each([
-  [["Holiday/a", "Other/b"]],
-  [["file.txt"]],
-  [[]],
-])("refuses a ZIP without one top-level folder (%j)", async (names) => {
-  expect(await refusalOf(archiveFolder(await archive(names), signal))).toBe("one-folder");
-});
+it.each([[["Holiday/a", "Other/b"]], [["file.txt"]], [[]]])(
+  "refuses a ZIP without one top-level folder (%j)",
+  async (names) => {
+    expect(await refusalOf(archiveFolder(await archive(names), signal))).toBe(
+      "one-folder",
+    );
+  },
+);
 
 it("refuses encrypted entries", async () => {
   expect(
-    await refusalOf(archiveFolder(await archive(["Holiday/a.txt"], { password: "secret" }), signal)),
+    await refusalOf(
+      archiveFolder(
+        await archive(["Holiday/a.txt"], { password: "secret" }),
+        signal,
+      ),
+    ),
   ).toBe("encrypted");
 });
 
@@ -111,43 +134,69 @@ it("bounds implied folders as well as ZIP records", async () => {
     { length: 40 },
     (_, i) => "Holiday/" + String(i) + "/" + "sub/".repeat(25) + "one",
   );
-  expect(await refusalOf(archiveFolder(await archive(files), signal))).toBe("too-many-items");
+  expect(await refusalOf(archiveFolder(await archive(files), signal))).toBe(
+    "too-many-items",
+  );
   // Folders count like files, and a thousand files would be packed and unpacked for nothing.
-  const entries = Array.from({ length: 1001 }, (_, i) => `Holiday/${String(i)}/`);
-  expect(await refusalOf(archiveFolder(await archive(entries), signal))).toBe("too-many-items");
+  const entries = Array.from(
+    { length: 1001 },
+    (_, i) => `Holiday/${String(i)}/`,
+  );
+  expect(await refusalOf(archiveFolder(await archive(entries), signal))).toBe(
+    "too-many-items",
+  );
 });
 
 it("refuses corrupt bytes without exposing parser details", async () => {
   const source = new File([new Uint8Array([1, 2, 3, 4])], "Broken.zip");
   expect(await refusalOf(archiveFolder(source, signal))).toBe("unreadable");
-  expect(archiveRefusal(new Error("SENSITIVE parser detail"))).toBe("unreadable");
+  expect(archiveRefusal(new Error("SENSITIVE parser detail"))).toBe(
+    "unreadable",
+  );
 });
 
 it.each([
   // Nextcloud stores only the DOS time, in UTC.
   ["DOS time alone", false],
   ["an extended timestamp", true],
-])("keeps the modified time away from UTC (%s)", async (_, extendedTimestamp) => {
-  const modified = Date.UTC(2025, 4, 6, 15, 6, 20);
-  const session = cdp() as unknown as {
-    send: (method: string, params: object) => Promise<unknown>;
-  };
-  await session.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Berlin" });
-  try {
-    const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
-    // zip.js writes the DOS time from local fields, so hand it UTC ones.
-    const utc = new Date(modified);
-    const lastModDate = extendedTimestamp
-      ? utc
-      : new Date(2025, 4, 6, utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds());
-    await zip.add("Holiday/a.txt", new BlobReader(new Blob(["abc"])), {
-      extendedTimestamp,
-      lastModDate,
+])(
+  "keeps the modified time away from UTC (%s)",
+  async (_, extendedTimestamp) => {
+    const modified = Date.UTC(2025, 4, 6, 15, 6, 20);
+    const session = cdp() as unknown as {
+      send: (method: string, params: object) => Promise<unknown>;
+    };
+    await session.send("Emulation.setTimezoneOverride", {
+      timezoneId: "Europe/Berlin",
     });
-    const root = await archiveFolder(new File([await zip.close()], "Holiday.zip"), signal);
-    const preview = await inspect(root, signal);
-    expect(preview.entries.find((entry) => entry.file)?.file?.lastModified).toBe(modified);
-  } finally {
-    await session.send("Emulation.setTimezoneOverride", { timezoneId: "" });
-  }
-});
+    try {
+      const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+      // zip.js writes the DOS time from local fields, so hand it UTC ones.
+      const utc = new Date(modified);
+      const lastModDate = extendedTimestamp
+        ? utc
+        : new Date(
+            2025,
+            4,
+            6,
+            utc.getUTCHours(),
+            utc.getUTCMinutes(),
+            utc.getUTCSeconds(),
+          );
+      await zip.add("Holiday/a.txt", new BlobReader(new Blob(["abc"])), {
+        extendedTimestamp,
+        lastModDate,
+      });
+      const root = await archiveFolder(
+        new File([await zip.close()], "Holiday.zip"),
+        signal,
+      );
+      const preview = await inspect(root, signal);
+      expect(
+        preview.entries.find((entry) => entry.file)?.file?.lastModified,
+      ).toBe(modified);
+    } finally {
+      await session.send("Emulation.setTimezoneOverride", { timezoneId: "" });
+    }
+  },
+);

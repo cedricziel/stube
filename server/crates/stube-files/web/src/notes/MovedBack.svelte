@@ -61,9 +61,12 @@
       const problem = t.problem(error);
       // A refusal is kept for its key, and would be given again.
       if (problem.status < 500) key = newKey();
-      ctx.toast(t.move.still(title, moved.folder, problem.detail ?? problem.title), {
-        kind: "error",
-      });
+      ctx.toast(
+        t.move.still(title, moved.folder, problem.detail ?? problem.title),
+        {
+          kind: "error",
+        },
+      );
     } finally {
       busy = false;
     }

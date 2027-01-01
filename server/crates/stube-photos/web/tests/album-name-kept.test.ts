@@ -1,7 +1,15 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { ALBUMS_PATH, albumPath } from "../src/albums.ts";
-import { album, detailOf, json, open, pageOf, photo, problem } from "./albums-helpers.ts";
+import {
+  album,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  photo,
+  problem,
+} from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 
 beforeAll(polyfillDialog);
@@ -12,9 +20,14 @@ interface Refresh {
   readonly month?: Answer;
 }
 
-const etag = (value: string) => ({ headers: { "content-type": "application/json", etag: value } });
+const etag = (value: string) => ({
+  headers: { "content-type": "application/json", etag: value },
+});
 const listOf = (count: number, tag: string) =>
-  json({ buckets: [{ key: "2026-07", count, etag: `"${tag}"` }] }, etag(`"l-${tag}"`));
+  json(
+    { buckets: [{ key: "2026-07", count, etag: `"${tag}"` }] },
+    etag(`"l-${tag}"`),
+  );
 
 /** The page at `path`; once `refresh()` ran, the timeline answers as `later` says. */
 function start(path: string, later: Refresh) {
@@ -24,9 +37,15 @@ function start(path: string, later: Refresh) {
     detail: () => json(detailOf(1)),
     timeline: (url) => {
       if (url.pathname.endsWith("/buckets"))
-        return refreshed ? (later.list ?? (() => listOf(3, "b")))() : listOf(2, "a");
+        return refreshed
+          ? (later.list ?? (() => listOf(3, "b")))()
+          : listOf(2, "a");
       return refreshed
-        ? (later.month ?? (() => json({ items: [photo(3), photo(1), photo(2)] }, etag('"m-b"'))))()
+        ? (
+            later.month ??
+            (() =>
+              json({ items: [photo(3), photo(1), photo(2)] }, etag('"m-b"')))
+          )()
         : json({ items: [photo(1), photo(2)] }, etag('"m-a"'));
     },
   });
@@ -45,7 +64,10 @@ function start(path: string, later: Refresh) {
   };
 }
 
-const click = async (name: string | RegExp, within_: HTMLElement = document.body) => {
+const click = async (
+  name: string | RegExp,
+  within_: HTMLElement = document.body,
+) => {
   await fireEvent.click(await within(within_).findByRole("button", { name }));
 };
 const typeName = async (dialogName: string, label = "Title") => {
@@ -55,7 +77,9 @@ const typeName = async (dialogName: string, label = "Title") => {
   });
 };
 const typed = (dialogName: string) =>
-  within(screen.getByRole("dialog", { name: dialogName })).getByRole<HTMLInputElement>("textbox", {
+  within(
+    screen.getByRole("dialog", { name: dialogName }),
+  ).getByRole<HTMLInputElement>("textbox", {
     name: "Title",
   }).value;
 
@@ -70,13 +94,22 @@ const viaTimeline = async (page: ReturnType<typeof open>, path: string) => {
   await screen.findAllByRole("option");
   page.ctx.navigate(path);
 };
-const places: Record<string, { readonly dialog: string; readonly go: (page: ReturnType<typeof open>) => Promise<void> }> = {
+const places: Record<
+  string,
+  {
+    readonly dialog: string;
+    readonly go: (page: ReturnType<typeof open>) => Promise<void>;
+  }
+> = {
   new_album: {
     dialog: "New album",
     go: async (page) => {
       await viaTimeline(page, ALBUMS_PATH);
       await screen.findByText("Album 1");
-      await click("New album", await screen.findByRole("region", { name: "Albums" }));
+      await click(
+        "New album",
+        await screen.findByRole("region", { name: "Albums" }),
+      );
     },
   },
   rename: {
@@ -93,7 +126,10 @@ const places: Record<string, { readonly dialog: string; readonly go: (page: Retu
       await click("Select");
       await fireEvent.click(await firstPhoto());
       await click("Add to album");
-      await click("New album", await screen.findByRole("dialog", { name: "Add to album" }));
+      await click(
+        "New album",
+        await screen.findByRole("dialog", { name: "Add to album" }),
+      );
     },
   },
   picker_from_the_viewer: {
@@ -101,7 +137,10 @@ const places: Record<string, { readonly dialog: string; readonly go: (page: Retu
     go: async () => {
       await fireEvent.click(await firstPhoto());
       await click("Add to album");
-      await click("New album", await screen.findByRole("dialog", { name: "Add to album" }));
+      await click(
+        "New album",
+        await screen.findByRole("dialog", { name: "Add to album" }),
+      );
     },
   },
 };
@@ -127,14 +166,17 @@ describe("A half-typed album name", () => {
 });
 
 describe("The timeline when it reads itself again", () => {
-  it.each(["no_connection", "a_server_error"])("keeps_the_photos_through_%s", async (what) => {
-    const { refresh } = start("/", refreshes[what] ?? {});
-    expect(await screen.findAllByRole("option")).toHaveLength(2);
+  it.each(["no_connection", "a_server_error"])(
+    "keeps_the_photos_through_%s",
+    async (what) => {
+      const { refresh } = start("/", refreshes[what] ?? {});
+      expect(await screen.findAllByRole("option")).toHaveLength(2);
 
-    await refresh();
+      await refresh();
 
-    expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
-  });
+      expect(screen.getAllByRole("option").length).toBeGreaterThan(1);
+    },
+  );
 
   it("shows_the_problem_when_it_is_not_allowed_any_more", async () => {
     const { refresh } = start("/", {

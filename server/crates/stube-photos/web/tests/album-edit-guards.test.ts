@@ -20,7 +20,9 @@ beforeAll(polyfillDialog);
 
 describe("Edit album guards", () => {
   it("every_save_carries_the_revision_it_was_made_against", async () => {
-    const server = album1((count) => (count === 1 ? problem("Down", 503) : undefined));
+    const server = album1((count) =>
+      count === 1 ? problem("Down", 503) : undefined,
+    );
     open(albumPath(A), server.options);
     await heading("Album 1");
     const dialog = await openEdit();
@@ -39,14 +41,24 @@ describe("Edit album guards", () => {
       expect(server.patches).toHaveLength(3);
     });
 
-    expect(server.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"1"', '"2"']);
+    expect(server.patches.map((sent) => sent.ifMatch)).toEqual([
+      '"1"',
+      '"1"',
+      '"2"',
+    ]);
   });
 
   it.each([
     ["a 5xx", () => problem("Down", 503)],
     ["no answer", () => Promise.reject(new TypeError("offline"))],
-    ["a 429", () => problem("Slow down", 429, "urn:stube:problem:rate-limited")],
-    ["a request still running", () => problem("Conflict", 409, "urn:stube:problem:conflict")],
+    [
+      "a 429",
+      () => problem("Slow down", 429, "urn:stube:problem:rate-limited"),
+    ],
+    [
+      "a request still running",
+      () => problem("Conflict", 409, "urn:stube:problem:conflict"),
+    ],
   ])("retry_after_%s_reuses_the_key_and_the_bytes", async (_, answer) => {
     const server = album1((count) => (count === 1 ? answer() : undefined));
     open(albumPath(A), server.options);
@@ -65,7 +77,9 @@ describe("Edit album guards", () => {
     expect(server.patches).toHaveLength(2);
     expect(server.patches[1]?.key).toBe(server.patches[0]?.key);
     expect(server.patches[1]?.raw).toBe(server.patches[0]?.raw);
-    expect(server.patches[0]?.raw).toBe('{"title":"Alps","description":"Snow"}');
+    expect(server.patches[0]?.raw).toBe(
+      '{"title":"Alps","description":"Snow"}',
+    );
   });
 
   it("a_new_edit_after_a_refusal_gets_a_new_key", async () => {
@@ -76,7 +90,9 @@ describe("Edit album guards", () => {
               type: "urn:stube:problem:validation",
               title: "Validation failed",
               status: 400,
-              errors: [{ pointer: "/title", detail: "a title is 1 to 200 characters" }],
+              errors: [
+                { pointer: "/title", detail: "a title is 1 to 200 characters" },
+              ],
             }),
             {
               status: 400,
@@ -91,7 +107,9 @@ describe("Edit album guards", () => {
     await type(dialog, "Title", "Alps");
     await save(dialog);
     await waitFor(() => {
-      expect(within(dialog).getByText("a title is 1 to 200 characters")).not.toBeNull();
+      expect(
+        within(dialog).getByText("a title is 1 to 200 characters"),
+      ).not.toBeNull();
     });
 
     await type(dialog, "Title", "Alps again");
@@ -115,7 +133,9 @@ describe("Edit album guards", () => {
     server.state.title = "Renamed elsewhere";
     await save(dialog);
 
-    expect(await alert(dialog)).toBe("This album changed. Review and save again.");
+    expect(await alert(dialog)).toBe(
+      "This album changed. Review and save again.",
+    );
 
     expect(field(dialog, "Title").value).toBe("My title");
     expect(field(dialog, "Description").value).toBe("My words");
@@ -147,7 +167,9 @@ describe("Edit album guards", () => {
       ...server.options,
       detail: () => {
         reads += 1;
-        return reads === 1 ? json(detailOf(1, server.state)) : problem("Down", 503);
+        return reads === 1
+          ? json(detailOf(1, server.state))
+          : problem("Down", 503);
       },
     });
     await heading("Album 1");
@@ -157,7 +179,9 @@ describe("Edit album guards", () => {
     await save(dialog);
 
     await waitFor(() => {
-      expect(within(dialog).getByRole("alert").textContent).toContain("couldn't be reloaded");
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "couldn't be reloaded",
+      );
     });
 
     expect(field(dialog, "Title").value).toBe("My title");
@@ -165,7 +189,9 @@ describe("Edit album guards", () => {
   });
 
   it("a_gone_album_says_so_and_offers_no_retry", async () => {
-    const server = album1(() => problem("Not found", 404, "urn:stube:problem:not-found"));
+    const server = album1(() =>
+      problem("Not found", 404, "urn:stube:problem:not-found"),
+    );
     open(albumPath(A), server.options);
     await heading("Album 1");
     const dialog = await openEdit();
@@ -188,10 +214,14 @@ describe("Edit album guards", () => {
       ...server.options,
       other: (url, init) => {
         const answer = patch(url, init);
-        return answer && init?.method === "PATCH" ? held.then(() => answer) : answer;
+        return answer && init?.method === "PATCH"
+          ? held.then(() => answer)
+          : answer;
       },
     });
-    await fireEvent.click(await screen.findByRole("button", { name: /Album 1/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Album 1/ }),
+    );
     await heading("Album 1");
     const dialog = await openEdit();
     await type(dialog, "Title", "Alps");
@@ -199,7 +229,9 @@ describe("Edit album guards", () => {
     await waitFor(() => {
       expect(server.patches).toHaveLength(1);
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Back to Albums" }),
+    );
     const heading1 = await screen.findByRole("heading", {
       level: 1,
       name: "Albums",
@@ -219,7 +251,9 @@ describe("Edit album guards", () => {
   });
 
   it("a_terminal_refusal_ends_the_key_so_the_same_draft_goes_out_under_a_new_one", async () => {
-    const server = album1((count) => (count === 1 ? problem("Rejected", 400) : undefined));
+    const server = album1((count) =>
+      count === 1 ? problem("Rejected", 400) : undefined,
+    );
     open(albumPath(A), server.options);
     await heading("Album 1");
     const dialog = await openEdit();
@@ -251,10 +285,14 @@ describe("Edit album guards", () => {
       ...server.options,
       other: (url, init) => {
         const answer = patch(url, init);
-        return answer && init?.method === "PATCH" ? held.then(() => answer) : answer;
+        return answer && init?.method === "PATCH"
+          ? held.then(() => answer)
+          : answer;
       },
     });
-    await fireEvent.click(await screen.findByRole("button", { name: /Album 1/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Album 1/ }),
+    );
     await heading("Album 1");
     const dialog = await openEdit();
     await type(dialog, "Title", "Alps");
@@ -264,7 +302,9 @@ describe("Edit album guards", () => {
     await waitFor(() => {
       expect(server.patches).toHaveLength(1);
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Back to Albums" }),
+    );
     await screen.findByRole("heading", { level: 1, name: "Albums" });
     const reads = app.detailRequests().length;
     const status = pageStatus().textContent;
@@ -291,7 +331,9 @@ describe("Edit album guards", () => {
       ...server.options,
       other: (url, init) => {
         const answer = patch(url, init);
-        return answer && init?.method === "PATCH" ? held.then(() => answer) : answer;
+        return answer && init?.method === "PATCH"
+          ? held.then(() => answer)
+          : answer;
       },
     });
     await heading("Album 1");
@@ -308,7 +350,9 @@ describe("Edit album guards", () => {
     if (!form) throw new Error("expected the form");
     await fireEvent.submit(form);
     // A disabled button takes no click in a browser; the real-Chromium test presses it.
-    const cancel = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" });
+    const cancel = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: "Cancel",
+    });
 
     expect(server.patches).toHaveLength(1);
     expect(cancel.disabled).toBe(true);

@@ -1,7 +1,15 @@
 <script lang="ts">
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import type { ApiAccess, ProblemError } from "@stube/sdk";
-  import { Button, CoverGrid, EmptyState, focusedElement, MenuButton, ProblemView, Spinner } from "@stube/ui";
+  import {
+    Button,
+    CoverGrid,
+    EmptyState,
+    focusedElement,
+    MenuButton,
+    ProblemView,
+    Spinner,
+  } from "@stube/ui";
   import { readProblem } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import MorePhotos from "./MorePhotos.svelte";
@@ -52,7 +60,8 @@
     try {
       const page = await listPeople(api, null, signal, hidden);
       const none = page.items.length === 0 && !hidden;
-      const everybodyHidden = none && (await listPeople(api, null, signal, true)).items.length > 0;
+      const everybodyHidden =
+        none && (await listPeople(api, null, signal, true)).items.length > 0;
       if (mine !== reads) return true;
       allHidden = everybodyHidden;
       people = page.items;
@@ -77,7 +86,10 @@
       if (mine !== reads) return;
       const known = new Set(people?.map((person) => person.id));
       // Someone who moved across the cursor can come twice.
-      people = [...(people ?? []), ...page.items.filter((person) => !known.has(person.id))];
+      people = [
+        ...(people ?? []),
+        ...page.items.filter((person) => !known.has(person.id)),
+      ];
       nextCursor = page.nextCursor;
       more = "idle";
     } catch {
@@ -87,7 +99,9 @@
 
   /** Whether everybody was read and none of them is hidden. */
   const nobodyHidden = (): boolean =>
-    people !== null && nextCursor === null && !people.some((person) => person.hidden);
+    people !== null &&
+    nextCursor === null &&
+    !people.some((person) => person.hidden);
 
   /** Shows the hidden people among the others, or leaves them out again. */
   async function toggleHidden(): Promise<void> {
@@ -106,8 +120,15 @@
     await tick();
     const at = focusedElement();
     if (at && at !== document.body) return;
-    const tile = from === null ? null : section?.querySelector<HTMLElement>(`[data-person="${CSS.escape(from)}"]`);
-    (tile ?? section?.querySelector<HTMLElement>("[data-people-heading]"))?.focus();
+    const tile =
+      from === null
+        ? null
+        : section?.querySelector<HTMLElement>(
+            `[data-person="${CSS.escape(from)}"]`,
+          );
+    (
+      tile ?? section?.querySelector<HTMLElement>("[data-people-heading]")
+    )?.focus();
   }
 
   onMount(() => keepFresh(read, LIST_MS));
@@ -117,10 +138,16 @@
   });
 </script>
 
-<section class="people" bind:this={section} aria-busy={!off && !people && !problem ? "true" : undefined}>
+<section
+  class="people"
+  bind:this={section}
+  aria-busy={!off && !people && !problem ? "true" : undefined}
+>
   <header class:phone={tabs !== undefined}>
     {@render tabs?.()}
-    <h1 data-people-heading class:unseen={tabs !== undefined} tabindex="-1">{texts.title}</h1>
+    <h1 data-people-heading class:unseen={tabs !== undefined} tabindex="-1">
+      {texts.title}
+    </h1>
     {#if off === false}
       <span class="menu">
         <MenuButton
@@ -140,7 +167,11 @@
   <div class="body">
     {#if off}
       <div class="state">
-        <EmptyState icon="people" title={texts.off.title} description={texts.off.description} />
+        <EmptyState
+          icon="people"
+          title={texts.off.title}
+          description={texts.off.description}
+        />
       </div>
     {:else if problem}
       <div class="state">
@@ -157,13 +188,19 @@
       <div class="state">
         <EmptyState icon="people" title={texts.allHidden}>
           {#snippet actions()}
-            <Button onclick={() => void toggleHidden()}>{texts.showHidden}</Button>
+            <Button onclick={() => void toggleHidden()}>
+              {texts.showHidden}
+            </Button>
           {/snippet}
         </EmptyState>
       </div>
     {:else if people.length === 0}
       <div class="state">
-        <EmptyState icon="people" title={texts.none.title} description={texts.none.description} />
+        <EmptyState
+          icon="people"
+          title={texts.none.title}
+          description={texts.none.description}
+        />
       </div>
     {:else}
       <CoverGrid
@@ -179,7 +216,13 @@
         {onopen}
       />
       {#if nextCursor !== null}
-        <MorePhotos now={more} problem={texts.moreFailed} says after={nextCursor} onmore={readMore} />
+        <MorePhotos
+          now={more}
+          problem={texts.moreFailed}
+          says
+          after={nextCursor}
+          onmore={readMore}
+        />
       {/if}
     {/if}
   </div>

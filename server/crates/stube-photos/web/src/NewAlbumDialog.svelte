@@ -99,9 +99,14 @@
   });
 
   function describe(error: unknown): string {
-    if (error instanceof ProblemError && error.status === 409 && error.type === "urn:stube:problem:conflict")
+    if (
+      error instanceof ProblemError &&
+      error.status === 409 &&
+      error.type === "urn:stube:problem:conflict"
+    )
       return texts.pending;
-    if (error instanceof ProblemError && error.status === 403) return texts.notAllowed;
+    if (error instanceof ProblemError && error.status === 403)
+      return texts.notAllowed;
     if (error instanceof ProblemError && error.status < 500)
       return error.detail ?? error.title;
     return error instanceof ProblemError ? texts.failed : texts.offline;
@@ -122,7 +127,13 @@
     const mine = session;
     pending = mine;
     try {
-      const album = await createAlbum(api, checked.value, keys.keyFor(checked.value), signal, texts.createFailed);
+      const album = await createAlbum(
+        api,
+        checked.value,
+        keys.keyFor(checked.value),
+        signal,
+        texts.createFailed,
+      );
       // The screen was left while the album was made: it shows on the next visit.
       if (signal.aborted) return;
       // The album exists whatever became of the dialog; only a dialog still on screen is closed.
@@ -138,8 +149,15 @@
         return;
       }
       if (!retriesWithSameKey(error)) keys.reset();
-      const fields = error instanceof ProblemError && error.status === 400 ? serverFieldErrors(error) : {};
-      if (fields.title !== undefined || fields.description !== undefined || fields.other !== undefined) {
+      const fields =
+        error instanceof ProblemError && error.status === 400
+          ? serverFieldErrors(error)
+          : {};
+      if (
+        fields.title !== undefined ||
+        fields.description !== undefined ||
+        fields.other !== undefined
+      ) {
         errors = { ...fields };
         message = fields.other ?? null;
         await tick();
@@ -175,7 +193,9 @@
       }}
     />
     <div role="alert">
-      {#if message}<p class="message"><Icon name="error" size="sm" />{message}</p>{/if}
+      {#if message}<p class="message">
+          <Icon name="error" size="sm" />{message}
+        </p>{/if}
     </div>
   </form>
   {#snippet actions()}
@@ -183,9 +203,13 @@
       disabled={submitting}
       onclick={() => {
         open = false;
-      }}>{texts.cancel}</Button
+      }}
     >
-    <Button type="submit" form={formId} variant="primary" loading={submitting}>{texts.submit}</Button>
+      {texts.cancel}
+    </Button>
+    <Button type="submit" form={formId} variant="primary" loading={submitting}>
+      {texts.submit}
+    </Button>
   {/snippet}
 </Dialog>
 

@@ -3,7 +3,11 @@
  * `photos-library-import`, design D2). The export is untrusted: an unsafe entry is refused here and
  * never read. ZIP files are read in place; nothing is extracted to disk.
  */
-import { BlobReader, ZipReader, type FileEntry } from "@zip.js/zip.js/index-native.js";
+import {
+  BlobReader,
+  ZipReader,
+  type FileEntry,
+} from "@zip.js/zip.js/index-native.js";
 import { NOTES } from "./library-notes.ts";
 
 export interface Source {
@@ -45,18 +49,26 @@ const unsafe = (path: string): boolean => {
   const parts = path.split("/");
   return (
     parts.length > MAX_DEPTH + 1 ||
-    parts.some((part) => part === "" || part === "." || part === ".." || /[\\\p{Cc}]/u.test(part))
+    parts.some(
+      (part) =>
+        part === "" ||
+        part === "." ||
+        part === ".." ||
+        /[\\\p{Cc}]/u.test(part),
+    )
   );
 };
 
 /** What to show for a path that may hold anything. */
-const shown = (path: string): string => path.replace(/\p{Cc}/gu, "\uFFFD").slice(0, 500);
+const shown = (path: string): string =>
+  path.replace(/\p{Cc}/gu, "\uFFFD").slice(0, 500);
 
 function refusal(entry: FileEntry, path: string): string | null {
   const kind = (entry.externalFileAttributes >>> 16) & 0o170000;
   if (unsafe(path)) return NOTES.unsafePath;
   if (entry.encrypted) return NOTES.encrypted;
-  if (entry.symlink || (kind !== 0 && kind !== 0o100000)) return NOTES.irregular;
+  if (entry.symlink || (kind !== 0 && kind !== 0o100000))
+    return NOTES.irregular;
   if (entry.uncompressedSize > entry.compressedSize * MAX_RATIO + RATIO_SLACK)
     return NOTES.bomb;
   return null;
@@ -68,7 +80,8 @@ async function unpack(entry: FileEntry, signal: AbortSignal): Promise<Blob> {
   const guard = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       seen += chunk.byteLength;
-      if (seen > entry.uncompressedSize) throw new Error("The entry is larger than it says");
+      if (seen > entry.uncompressedSize)
+        throw new Error("The entry is larger than it says");
       controller.enqueue(chunk);
     },
   });
@@ -80,7 +93,8 @@ async function unpack(entry: FileEntry, signal: AbortSignal): Promise<Blob> {
       useWebWorkers: false,
     }),
   ]);
-  if (blob.size !== entry.uncompressedSize) throw new Error("The entry is smaller than it says");
+  if (blob.size !== entry.uncompressedSize)
+    throw new Error("The entry is smaller than it says");
   return blob;
 }
 
@@ -94,17 +108,33 @@ const ARCHIVE = /\.(?:tgz|tar|gz|7z|rar|bz2|xz|tbz2|txz|zst)$/i;
  * says of how many, or another file has the same name with another number.
  */
 export function missingParts(names: readonly string[]): string[] {
-  const series = new Map<string, { counts: boolean; width: number; total: string; numbers: Set<number> }>();
+  const series = new Map<
+    string,
+    { counts: boolean; width: number; total: string; numbers: Set<number> }
+  >();
   for (const file of names) {
     const whole = file.replace(UNFINISHED, "");
     if (!/\.zip$/i.test(whole) && !ARCHIVE.test(whole)) continue;
-    const stem = whole.replace(/(?:\.(?:zip|tar|tgz|gz|7z|rar|bz2|xz|tbz2|txz|zst))+$/i, "").replace(/\s*\(\d+\)$/, "");
-    const found = /^(.*?)(?<!\d)(\d{1,3})([ _-]?of[ _-]?(\d{1,3}))?$/i.exec(stem);
+    const stem = whole
+      .replace(/(?:\.(?:zip|tar|tgz|gz|7z|rar|bz2|xz|tbz2|txz|zst))+$/i, "")
+      .replace(/\s*\(\d+\)$/, "");
+    const found = /^(.*?)(?<!\d)(\d{1,3})([ _-]?of[ _-]?(\d{1,3}))?$/i.exec(
+      stem,
+    );
     if (!found) continue;
     const [, start = "", number = "", total = "", last = "0"] = found;
-    const held = series.get(start + total) ?? { counts: false, width: 0, total, numbers: new Set() };
+    const held = series.get(start + total) ?? {
+      counts: false,
+      width: 0,
+      total,
+      numbers: new Set(),
+    };
     held.numbers.add(Number(number)).add(0);
-    held.counts ||= number.startsWith("0") || total !== "" || /part[ _-]?$/i.test(start) || held.numbers.size > 2;
+    held.counts ||=
+      number.startsWith("0") ||
+      total !== "" ||
+      /part[ _-]?$/i.test(start) ||
+      held.numbers.size > 2;
     held.width = Math.max(held.width, number.length);
     series.set(start + total, held);
     if (Number(last) > 0) held.numbers.add(Number(last) + 1);
@@ -114,17 +144,24 @@ export function missingParts(names: readonly string[]): string[] {
       ? []
       : Array.from({ length: Math.max(...numbers) }, (_, n) => n)
           .filter((n) => !numbers.has(n))
-          .map((n) => `${key.slice(0, key.length - total.length)}${String(n).padStart(width, "0")}${total}.zip`),
+          .map(
+            (n) =>
+              `${key.slice(0, key.length - total.length)}${String(n).padStart(width, "0")}${total}.zip`,
+          ),
   );
 }
 
 /** Reads what the person chose: the files of a folder, or ZIP parts. */
-export async function readSelection(files: readonly File[], signal: AbortSignal): Promise<Selection> {
+export async function readSelection(
+  files: readonly File[],
+  signal: AbortSignal,
+): Promise<Selection> {
   const sources: Source[] = [];
   const refused: Refused[] = [];
   const unreadable: string[] = [];
   const count = (): void => {
-    if (sources.length + refused.length >= MAX_ENTRIES) throw new TooManyEntries();
+    if (sources.length + refused.length >= MAX_ENTRIES)
+      throw new TooManyEntries();
   };
   let part = 0;
   for (const file of files) {
@@ -143,7 +180,8 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
     if (!isZip(file)) {
       count();
       const path = (file.webkitRelativePath || file.name).normalize();
-      if (unsafe(path)) refused.push({ path: shown(path), reason: NOTES.unsafePath });
+      if (unsafe(path))
+        refused.push({ path: shown(path), reason: NOTES.unsafePath });
       else
         sources.push({
           path,
@@ -186,5 +224,10 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
       refused.push({ path, reason: NOTES.badZip });
     }
   }
-  return { sources, refused, unreadable, missing: missingParts(files.map((file) => file.name)).map(shown) };
+  return {
+    sources,
+    refused,
+    unreadable,
+    missing: missingParts(files.map((file) => file.name)).map(shown),
+  };
 }

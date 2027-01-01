@@ -97,20 +97,37 @@
   }
 </script>
 
-{#if button}<Button loading={checking} onclick={ask}>{labels.leave}</Button>{/if}
+{#if button}<Button loading={checking} onclick={ask}>
+    {labels.leave}
+  </Button>{/if}
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
-<Dialog bind:open title={texts.title} description={asked ? texts.question(title, lost, behind) : undefined}>
+<Dialog
+  bind:open
+  title={texts.title}
+  description={asked ? texts.question(title, lost, behind) : undefined}
+>
   {#if checking}<Spinner label={texts.checking} />{/if}
-  <div role="alert">{#if notice}<p class="notice">{notice}</p>{/if}</div>
+  <div role="alert">
+    {#if notice}<p class="notice">{notice}</p>{/if}
+  </div>
   {#snippet actions()}
     <Button
       disabled={leaving}
       onclick={() => {
         open = false;
-      }}>{texts.cancel}</Button
+      }}
     >
-    <Button variant="danger" disabled={asked === null} loading={leaving} onclick={confirm}>{texts.confirm}</Button>
+      {texts.cancel}
+    </Button>
+    <Button
+      variant="danger"
+      disabled={asked === null}
+      loading={leaving}
+      onclick={confirm}
+    >
+      {texts.confirm}
+    </Button>
   {/snippet}
 </Dialog>
 

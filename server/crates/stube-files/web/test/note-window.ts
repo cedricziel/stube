@@ -5,7 +5,15 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
 import { parseNote } from "../src/note-tree.ts";
-import { HOME, SPACES, filesContext, folder, folderId, node, nodePath } from "./fixtures.ts";
+import {
+  HOME,
+  SPACES,
+  filesContext,
+  folder,
+  folderId,
+  node,
+  nodePath,
+} from "./fixtures.ts";
 import { DOCS, NOTE, notes } from "./note-server.ts";
 // Loaded when needed in the page; here before the first test, whose waiting time they would use up.
 import "../src/NoteTools.svelte";
@@ -23,7 +31,9 @@ beforeEach(() => {
       onmessage?: (event: MessageEvent) => void;
       postMessage(text: string): void {
         queueMicrotask(() =>
-          this.onmessage?.(new MessageEvent("message", { data: parseNote(text) })),
+          this.onmessage?.(
+            new MessageEvent("message", { data: parseNote(text) }),
+          ),
         );
       }
       terminate(): void {
@@ -40,7 +50,9 @@ afterEach(async () => {
 
 /** The page of a note for a person with `may`; without `parent` its folder is hidden from them. */
 export function open(
-  may: readonly string[], parent: string | null = DOCS.id, api: Record<string, unknown> = {},
+  may: readonly string[],
+  parent: string | null = DOCS.id,
+  api: Record<string, unknown> = {},
   route = `/file/${NOTE}`,
 ) {
   const server = notes();
@@ -65,9 +77,13 @@ export function open(
   });
   const fetch: ApiAccess["fetch"] = async (path, init = {}) =>
     (await server.route(path.replace("?disposition=inline", ""), init)) ??
-    (path.startsWith("/api/v1/uploads") ? server.upload(path, init) : base.api.fetch(path, init));
+    (path.startsWith("/api/v1/uploads")
+      ? server.upload(path, init)
+      : base.api.fetch(path, init));
   // The context's route is read anew by each page, so it is not copied.
-  const ctx = Object.create(base, { api: { value: { ...base.api, fetch } } }) as typeof base;
+  const ctx = Object.create(base, {
+    api: { value: { ...base.api, fetch } },
+  }) as typeof base;
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   const file = server.files.get(pathId(NOTE));
@@ -85,7 +101,10 @@ export async function editInList(win: ReturnType<typeof open>, text: string) {
 }
 
 /** Writes in the page of the note. */
-export async function edit(win: Pick<ReturnType<typeof open>, "ui">, text: string) {
+export async function edit(
+  win: Pick<ReturnType<typeof open>, "ui">,
+  text: string,
+) {
   const editor = await win.ui.findByRole("textbox", { name: /^Text of/ });
   write(editor, text);
   return editor;

@@ -15,7 +15,9 @@ export async function listNotebooks(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<readonly Notebook[]> {
-  const { data } = await clientOf(api).GET("/api/files/v1/notebooks", { signal });
+  const { data } = await clientOf(api).GET("/api/files/v1/notebooks", {
+    signal,
+  });
   return data.items;
 }
 
@@ -37,7 +39,11 @@ export async function addNotebook(
   signal: AbortSignal,
 ): Promise<Notebook> {
   const params = { header: { "Idempotency-Key": key } };
-  const { data } = await clientOf(api).POST("/api/files/v1/notebooks", { params, body, signal });
+  const { data } = await clientOf(api).POST("/api/files/v1/notebooks", {
+    params,
+    body,
+    signal,
+  });
   return data;
 }
 
@@ -48,7 +54,10 @@ export async function removeNotebook(
   signal: AbortSignal,
 ): Promise<void> {
   await clientOf(api).DELETE("/api/files/v1/notebooks/{id}", {
-    params: { path: { id: pathId(book) }, header: { "Idempotency-Key": newKey() } },
+    params: {
+      path: { id: pathId(book) },
+      header: { "Idempotency-Key": newKey() },
+    },
     signal,
   });
 }
@@ -65,10 +74,16 @@ export async function listNotes(
   let etag: string | null = null;
   let cursor = "" as string | null;
   while (cursor !== null) {
-    const { data, response } = await clientOf(api).GET("/api/files/v1/notebooks/{id}/notes", {
-      params: { path: { id: pathId(book) }, query: { ...only, ...(cursor && { cursor }) } },
-      signal,
-    });
+    const { data, response } = await clientOf(api).GET(
+      "/api/files/v1/notebooks/{id}/notes",
+      {
+        params: {
+          path: { id: pathId(book) },
+          query: { ...only, ...(cursor && { cursor }) },
+        },
+        signal,
+      },
+    );
     // The first page's: a change while the rest is read then shows on the next look.
     etag ??= response.headers.get("etag");
     entries.push(...(data.items as readonly Entry[]));
@@ -106,10 +121,13 @@ export async function linkedFrom(
   note: string,
   signal: AbortSignal,
 ): Promise<Linked> {
-  const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/note-links", {
-    params: { path: { id: pathId(note) } },
-    signal,
-  });
+  const { data } = await clientOf(api).GET(
+    "/api/files/v1/files/{id}/note-links",
+    {
+      params: { path: { id: pathId(note) } },
+      signal,
+    },
+  );
   return data;
 }
 
@@ -122,10 +140,13 @@ export async function listTags(
   book: string,
   signal: AbortSignal,
 ): Promise<readonly Tag[]> {
-  const { data } = await clientOf(api).GET("/api/files/v1/notebooks/{id}/tags", {
-    params: { path: { id: pathId(book) } },
-    signal,
-  });
+  const { data } = await clientOf(api).GET(
+    "/api/files/v1/notebooks/{id}/tags",
+    {
+      params: { path: { id: pathId(book) } },
+      signal,
+    },
+  );
   return data.items;
 }
 
@@ -151,8 +172,14 @@ export async function moveNote(
   key: string,
   signal: AbortSignal,
 ): Promise<Moved> {
-  const params = { path: { id: pathId(note) }, header: { "Idempotency-Key": key } };
-  const { data } = await clientOf(api).POST("/api/files/v1/files/{id}/note-move", { params, body, signal });
+  const params = {
+    path: { id: pathId(note) },
+    header: { "Idempotency-Key": key },
+  };
+  const { data } = await clientOf(api).POST(
+    "/api/files/v1/files/{id}/note-move",
+    { params, body, signal },
+  );
   return data;
 }
 
@@ -171,7 +198,13 @@ export async function renameNote(
   key: string,
   signal: AbortSignal,
 ): Promise<Renamed> {
-  const params = { path: { id: pathId(note) }, header: { "Idempotency-Key": key } };
-  const { data } = await clientOf(api).POST("/api/files/v1/files/{id}/note-rename", { params, body, signal });
+  const params = {
+    path: { id: pathId(note) },
+    header: { "Idempotency-Key": key },
+  };
+  const { data } = await clientOf(api).POST(
+    "/api/files/v1/files/{id}/note-rename",
+    { params, body, signal },
+  );
   return data;
 }

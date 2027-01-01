@@ -15,8 +15,10 @@ const AWKWARD: Record<string, string> = {
   "a mark within": "a\uFEFFb\n\uFEFF\n",
   "blanks at the end of lines": "hard break  \nnext \t\n   \n\t\n",
   "properties at the top": "---\r\ntitle:   A  \ntags: [a,b]\r\n---\r\n\nText",
-  "signs in every style": "* a\n+ b\n- c\n1) d\n  7. e\n__f__ *g* _h_ ***i***\n\nSetext\n===\n\nOther\n-\n",
-  "unknown syntax": "::: note\n{{thing}} $$x^2$$ <b onclick=1>c</b> &amp; \\* [^1]\n:::\n\n[^1]: End",
+  "signs in every style":
+    "* a\n+ b\n- c\n1) d\n  7. e\n__f__ *g* _h_ ***i***\n\nSetext\n===\n\nOther\n-\n",
+  "unknown syntax":
+    "::: note\n{{thing}} $$x^2$$ <b onclick=1>c</b> &amp; \\* [^1]\n:::\n\n[^1]: End",
   "a table that is not even": "|a|b|\n|-|:-:|\n|1|\n| 2 | 3 | 4 |",
   checkboxes: "- [ ] a\r\n- [X] b\n- [x]   c\r\n* [ ]",
   fences: "````js\r\n```\n````\n~~~\nopen",
@@ -33,7 +35,19 @@ function numbers(seed: number): (below: number) => number {
   };
 }
 
-const PIECES = ["x", " ", "\n", "**", "- [ ] ", "`", "\n\n# ", "ü", "](", "\r\n", "👧"];
+const PIECES = [
+  "x",
+  " ",
+  "\n",
+  "**",
+  "- [ ] ",
+  "`",
+  "\n\n# ",
+  "ü",
+  "](",
+  "\r\n",
+  "👧",
+];
 
 describe("The bytes of a note", () => {
   for (const [name, source] of Object.entries(AWKWARD)) {
@@ -55,12 +69,17 @@ describe("The bytes of a note", () => {
     it(`typing_and_undoing_gives_the_same_bytes: ${name}`, () => {
       for (let seed = 1; seed <= 60; seed++) {
         const next = numbers(seed);
-        let state = stateOf(source, [history({ newGroupDelay: seed % 2 ? 0 : 500 })]);
+        let state = stateOf(source, [
+          history({ newGroupDelay: seed % 2 ? 0 : 500 }),
+        ]);
         const dispatch = (one: Transaction): void => {
           state = one.state;
         };
         for (let step = 0; step < 12; step++) {
-          const ends = [next(state.doc.length + 1), next(state.doc.length + 1)].sort((a, b) => a - b);
+          const ends = [
+            next(state.doc.length + 1),
+            next(state.doc.length + 1),
+          ].sort((a, b) => a - b);
           const [from = 0, far = 0] = ends;
           const what = next(4);
           const to = what === 0 ? from : Math.min(far, from + next(6));
@@ -95,14 +114,18 @@ describe("The bytes of a note", () => {
         const typed = state.update({
           changes: { from: to, insert: "x" },
         }).state;
-        expect(sourceOf(typed)).toBe(`${source.slice(0, at)}x${source.slice(at)}`);
+        expect(sourceOf(typed)).toBe(
+          `${source.slice(0, at)}x${source.slice(at)}`,
+        );
       }
     }
   });
 
   it("a_new_line_ends_like_the_others", () => {
     const state = stateOf("a\r\nb\r\nc\nd", []);
-    expect(sourceOf(state.update({ changes: { from: 1, insert: "\n" } }).state)).toBe("a\r\n\r\nb\r\nc\nd");
+    expect(
+      sourceOf(state.update({ changes: { from: 1, insert: "\n" } }).state),
+    ).toBe("a\r\n\r\nb\r\nc\nd");
   });
 });
 
@@ -113,12 +136,23 @@ describe("Text from elsewhere", () => {
       state = one.state;
     };
     const at = state.doc.toString().indexOf("Bread") + 5;
-    dispatch(state.update({ changes: { from: at, insert: "s" }, selection: { anchor: at + 1 }, userEvent: "input.type" }));
-    const change = towards(state, "# List for Friday\r\n\r\nMilk\r\nBreads\r\n");
+    dispatch(
+      state.update({
+        changes: { from: at, insert: "s" },
+        selection: { anchor: at + 1 },
+        userEvent: "input.type",
+      }),
+    );
+    const change = towards(
+      state,
+      "# List for Friday\r\n\r\nMilk\r\nBreads\r\n",
+    );
     expect(change).toBeDefined();
     dispatch(state.update(change ?? {}));
     expect(sourceOf(state)).toBe("# List for Friday\r\n\r\nMilk\r\nBreads\r\n");
-    expect(state.doc.sliceString(0, state.selection.main.head).endsWith("Breads")).toBe(true);
+    expect(
+      state.doc.sliceString(0, state.selection.main.head).endsWith("Breads"),
+    ).toBe(true);
     undo({ state, dispatch });
     expect(sourceOf(state)).toBe("# List for Friday\r\n\r\nMilk\r\nBread\r\n");
   });

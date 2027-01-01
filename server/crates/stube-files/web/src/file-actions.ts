@@ -21,7 +21,8 @@ export interface FileActionOptions {
 const OPEN_WITH = "open-with-";
 
 /** Whether `action` opens a file in another module; the bar gathers those under one button. */
-export const opensWith = (action: MenuItem): boolean => action.id.startsWith(OPEN_WITH);
+export const opensWith = (action: MenuItem): boolean =>
+  action.id.startsWith(OPEN_WITH);
 
 /** Whether `action` opens a file in the module of `opener`. */
 export const isFor = (action: MenuItem, opener: Opener): boolean =>

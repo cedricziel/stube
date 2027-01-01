@@ -68,13 +68,31 @@
     const client = clientOf(ctx);
     const id = calendar && local(calendar.id);
     // A colour for everyone ends this person's own, so it is sent only when it changed.
-    const body = colour === theirs || colour === "calendar" ? { name } : { name, colour };
+    const body =
+      colour === theirs || colour === "calendar" ? { name } : { name, colour };
     const send = async (): Promise<Calendar> => {
-      if (!id) return (await client.POST("/api/calendar/v1/calendars", { params: { header }, body })).data;
+      if (!id)
+        return (
+          await client.POST("/api/calendar/v1/calendars", {
+            params: { header },
+            body,
+          })
+        ).data;
       const params = { path: { id }, header };
-      if (!own) return (await client.PATCH("/api/calendar/v1/calendars/{id}", { params, body })).data;
+      if (!own)
+        return (
+          await client.PATCH("/api/calendar/v1/calendars/{id}", {
+            params,
+            body,
+          })
+        ).data;
       const mine = { colour: colour === "calendar" ? null : colour };
-      return (await client.PATCH("/api/calendar/v1/calendars/{id}/display", { params, body: mine })).data;
+      return (
+        await client.PATCH("/api/calendar/v1/calendars/{id}/display", {
+          params,
+          body: mine,
+        })
+      ).data;
     };
     return { started: Date.now(), send };
   }
@@ -87,8 +105,7 @@
     if (missing) return showInvalid();
     if (unconfirmed && tooOldToRepeat(unconfirmed.started)) {
       unconfirmed = undefined;
-      failed =
-        t.naming.tooOld;
+      failed = t.naming.tooOld;
       return;
     }
     const sent = (unconfirmed ??= prepare());
@@ -99,20 +116,15 @@
       if (ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (signedOut(error)) {
-        failed =
-          t.naming.signedOut;
+        failed = t.naming.signedOut;
       } else if (problem && [401, 403, 404].includes(problem.status))
         done(undefined, problem);
       else if (problem && !unanswered(problem)) {
         unconfirmed = undefined;
         refused = problem;
         if (!problem.errors.some(({ pointer }) => pointer === "/name"))
-          failed =
-            problem.errors[0]?.detail ?? problem.detail ?? problem.title;
-      } else
-        failed = calendar
-          ? t.naming.changeUnknown
-          : t.naming.addUnknown;
+          failed = problem.errors[0]?.detail ?? problem.detail ?? problem.title;
+      } else failed = calendar ? t.naming.changeUnknown : t.naming.addUnknown;
     } finally {
       busy = false;
     }
@@ -137,8 +149,8 @@
   description={own
     ? t.naming.aboutYours
     : calendar
-    ? t.naming.aboutChange
-    : t.naming.aboutNew}
+      ? t.naming.aboutChange
+      : t.naming.aboutNew}
 >
   <form
     bind:this={form}
@@ -171,7 +183,11 @@
       {unconfirmed && !busy ? t.close : t.cancel}
     </Button>
     <Button variant="primary" loading={busy} onclick={() => void save()}>
-      {unconfirmed && !busy ? t.tryAgain : calendar ? t.naming.save : t.naming.add}
+      {unconfirmed && !busy
+        ? t.tryAgain
+        : calendar
+          ? t.naming.save
+          : t.naming.add}
     </Button>
   {/snippet}
 </Dialog>

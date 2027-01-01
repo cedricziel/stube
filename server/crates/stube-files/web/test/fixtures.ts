@@ -225,9 +225,10 @@ export const page = (items: unknown[], next_cursor: string | null = null) => ({
   truncated: false,
 });
 
-
 /** An attached folder as `GET /api/files/v1/mounts` lists it: ready and scanned. */
-export const mountItem = (fields: Partial<Mount> & Pick<Mount, "folder">): Mount => ({
+export const mountItem = (
+  fields: Partial<Mount> & Pick<Mount, "folder">,
+): Mount => ({
   id: "stube:files:mount:0190aa00-0000-7000-8000-000000000020",
   config_id: "media",
   state: "ready",
@@ -242,9 +243,17 @@ export const mountItem = (fields: Partial<Mount> & Pick<Mount, "folder">): Mount
 });
 
 /** The rows the server lists in `sort` and `order`, folders first, as its name order puts them. */
-const ordered = (rows: readonly FileNode[], sort: string, order: string): FileNode[] => {
+const ordered = (
+  rows: readonly FileNode[],
+  sort: string,
+  order: string,
+): FileNode[] => {
   const value = (row: FileNode): string | number =>
-    sort === "size" ? (row.size ?? 0) : sort === "modified" ? row.modified_at : row.name.toLowerCase();
+    sort === "size"
+      ? (row.size ?? 0)
+      : sort === "modified"
+        ? row.modified_at
+        : row.name.toLowerCase();
   const sign = order === "asc" ? 1 : -1;
   return [...rows].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;

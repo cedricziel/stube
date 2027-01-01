@@ -28,7 +28,12 @@
       api: ctx.api,
       household: ctx.session.householdId,
       progress: (taskId, state) => {
-        ctx.progress(taskId, state?.label ? { ...state, label: sayNote(state.label, words) } : state);
+        ctx.progress(
+          taskId,
+          state?.label
+            ? { ...state, label: sayNote(state.label, words) }
+            : state,
+        );
       },
     });
   });
@@ -67,9 +72,13 @@
   /** More rows than this belong in the saved receipt. */
   const SHOWN = 200;
 
-  const busy = $derived(["reading", "checking", "running"].includes(view.phase));
+  const busy = $derived(
+    ["reading", "checking", "running"].includes(view.phase),
+  );
   const summary = $derived(view.summary);
-  const existing = $derived(summary?.albums.filter((album) => album.existing).length ?? 0);
+  const existing = $derived(
+    summary?.albums.filter((album) => album.existing).length ?? 0,
+  );
   const found = $derived(
     summary
       ? [
@@ -93,8 +102,12 @@
       summary.undetailed === 0,
   );
   const names = (all: readonly string[]): string =>
-    all.length > 5 ? words.andMore(all.slice(0, 5).join(", "), all.length - 5) : all.join(", ");
-  const results = $derived(view.phase === "finished" ? tally(library.receipt(), words) : []);
+    all.length > 5
+      ? words.andMore(all.slice(0, 5).join(", "), all.length - 5)
+      : all.join(", ");
+  const results = $derived(
+    view.phase === "finished" ? tally(library.receipt(), words) : [],
+  );
   const waiting = $derived(
     view.phase === "reading"
       ? words.reading
@@ -113,9 +126,11 @@
       <ul>
         {#each summary.albums as album (album.title)}
           <li>
-            <bdi>{album.title}</bdi> · {words.albumHolds(album.count)}{album.existing
-              ? ` · ${words.addedToYours}`
-              : ""}{album.note ? ` · ${sayNote(album.note, words)}` : ""}
+            <bdi>{album.title}</bdi> · {words.albumHolds(
+              album.count,
+            )}{album.existing ? ` · ${words.addedToYours}` : ""}{album.note
+              ? ` · ${sayNote(album.note, words)}`
+              : ""}
           </li>
         {/each}
       </ul>
@@ -127,7 +142,12 @@
   {#if summary && !whole}
     <div role="alert">
       {#if summary.unreadable.length > 0}
-        <p>{words.unreadable(names(summary.unreadable), summary.unreadable.length)}</p>
+        <p>
+          {words.unreadable(
+            names(summary.unreadable),
+            summary.unreadable.length,
+          )}
+        </p>
       {/if}
       {#if summary.missing.length > 0}
         <p>{words.absent(names(summary.missing), summary.missing.length)}</p>
@@ -136,7 +156,9 @@
         <p>{words.refused(summary.refused, view.phase === "finished")}</p>
       {/if}
       {#if summary.broken > 0}<p>{words.broken(summary.broken)}</p>{/if}
-      {#if summary.undetailed > 0}<p>{words.undetailed(summary.undetailed)}</p>{/if}
+      {#if summary.undetailed > 0}<p>
+          {words.undetailed(summary.undetailed)}
+        </p>{/if}
       {#if summary.orphans > 0}<p>{words.orphans(summary.orphans)}</p>{/if}
     </div>
   {/if}
@@ -160,7 +182,14 @@
 
 <Dialog bind:open title={words.title}>
   <div class="body">
-    <input bind:this={folder} type="file" webkitdirectory hidden aria-label={words.folder} onchange={choose} />
+    <input
+      bind:this={folder}
+      type="file"
+      webkitdirectory
+      hidden
+      aria-label={words.folder}
+      onchange={choose}
+    />
     <input
       bind:this={zips}
       type="file"
@@ -193,7 +222,9 @@
             : summary.attention.length > 0
               ? words.look
               : words.done}
-        {summary.unreadable.length > 0 ? words.receiptPartly : words.receiptAll(summary.entries)}
+        {summary.unreadable.length > 0
+          ? words.receiptPartly
+          : words.receiptAll(summary.entries)}
       </p>
       {@render albums()}
       {@render attention()}
@@ -209,17 +240,25 @@
         <StatGrid stats={found} variant="compact" />
         {@render missing()}
         {#if !view.unfinished && whole}
-          <p role="status">{words.allThere(summary.trash + summary.leftOut > 0)}</p>
+          <p role="status">
+            {words.allThere(summary.trash + summary.leftOut > 0)}
+          </p>
         {/if}
         <ul class="facts">
           <li>{words.onlyYou}</li>
           {#if summary.trash > 0}<li>{words.trash(summary.trash)}</li>{/if}
-          {#if summary.archived > 0}<li>{words.archived(summary.archived)}</li>{/if}
+          {#if summary.archived > 0}<li>
+              {words.archived(summary.archived)}
+            </li>{/if}
           {#if summary.others > 0}<li>{words.others(summary.others)}</li>{/if}
-          {#if summary.leftOut > 0}<li>{words.leftOut(summary.leftOut)}</li>{/if}
+          {#if summary.leftOut > 0}<li>
+              {words.leftOut(summary.leftOut)}
+            </li>{/if}
           {#if summary.shared > 0}<li>{words.shared(summary.shared)}</li>{/if}
           {#if existing > 0}<li>{words.joins(existing)}</li>{/if}
-          {#if summary.detailing > 0}<li>{words.detailing(summary.detailing)}</li>{/if}
+          {#if summary.detailing > 0}<li>
+              {words.detailing(summary.detailing)}
+            </li>{/if}
           {#if summary.known > 0}<li>{words.known}</li>{/if}
         </ul>
       {/if}
@@ -237,14 +276,25 @@
         {words.stop}
       </Button>
       {#if view.phase === "running"}
-        <Button variant="primary" onclick={() => (open = false)}>{words.close}</Button>
+        <Button variant="primary" onclick={() => (open = false)}>
+          {words.close}
+        </Button>
       {/if}
     {:else if view.phase === "choose"}
-      <Button variant="quiet" class="slight" onclick={() => (open = false)}>{words.close}</Button>
+      <Button variant="quiet" class="slight" onclick={() => (open = false)}>
+        {words.close}
+      </Button>
       <Button onclick={() => zips?.click()}>{words.chooseZips}</Button>
-      <Button variant={view.again ? "secondary" : "primary"} onclick={() => folder?.click()}>{words.chooseFolder}</Button>
+      <Button
+        variant={view.again ? "secondary" : "primary"}
+        onclick={() => folder?.click()}
+      >
+        {words.chooseFolder}
+      </Button>
       {#if view.again}
-        <Button variant="primary" onclick={() => void library.again()}>{words.tryAgain}</Button>
+        <Button variant="primary" onclick={() => void library.again()}>
+          {words.tryAgain}
+        </Button>
       {/if}
     {:else}
       <Button
@@ -258,7 +308,12 @@
       {#if view.phase !== "ready"}
         <Button
           onclick={() => {
-            saveBlob(new Blob([receiptCsv(library.receipt(), words)], { type: "text/csv" }), "library-import-receipt.csv");
+            saveBlob(
+              new Blob([receiptCsv(library.receipt(), words)], {
+                type: "text/csv",
+              }),
+              "library-import-receipt.csv",
+            );
           }}
         >
           {words.save}
@@ -271,13 +326,18 @@
             : view.phase === "finished"
               ? words.tryAgain
               : summary && summary.fresh > 0
-                ? words.start(summary.fresh, sizeText(summary.freshBytes, words.locale))
+                ? words.start(
+                    summary.fresh,
+                    sizeText(summary.freshBytes, words.locale),
+                  )
                 : summary && summary.detailing > 0
                   ? words.addDetails(summary.detailing)
                   : words.fill}
         </Button>
       {:else}
-        <Button variant="primary" onclick={() => (open = false)}>{words.finish}</Button>
+        <Button variant="primary" onclick={() => (open = false)}>
+          {words.finish}
+        </Button>
       {/if}
     {/if}
   {/snippet}

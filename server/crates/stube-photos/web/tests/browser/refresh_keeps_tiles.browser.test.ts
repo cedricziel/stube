@@ -40,23 +40,34 @@ afterEach(async () => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** A library whose state writes take effect, and whose archived assets leave the timeline. */
 function start(items: Tile[], route = "/") {
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+  });
   let version = 0;
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
     const view = url.searchParams.get("view");
     const shown = () =>
       items.filter((item) =>
-        view === "favourites" ? item.favourite : view === "archive" ? item.archived : !item.archived,
+        view === "favourites"
+          ? item.favourite
+          : view === "archive"
+            ? item.archived
+            : !item.archived,
       );
     if (url.pathname === "/api/photos/v1/assets/state") {
-      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      const body = JSON.parse(
+        typeof init?.body === "string" ? init.body : "{}",
+      ) as {
         assets: string[];
         favourite?: boolean;
         archived?: boolean;
@@ -68,7 +79,10 @@ function start(items: Tile[], route = "/") {
       }
       version += 1;
       return Promise.resolve(
-        json({ results: body.assets.map((id) => ({ id, status: "updated" })) }, '"s"'),
+        json(
+          { results: body.assets.map((id) => ({ id, status: "updated" })) },
+          '"s"',
+        ),
       );
     }
     if (url.pathname === "/api/photos/v1/timeline/buckets") {
@@ -77,7 +91,13 @@ function start(items: Tile[], route = "/") {
         json(
           {
             buckets: list.length
-              ? [{ key: "2026-07", count: list.length, etag: `"b${String(version)}"` }]
+              ? [
+                  {
+                    key: "2026-07",
+                    count: list.length,
+                    etag: `"b${String(version)}"`,
+                  },
+                ]
               : [],
           },
           `"l${String(version)}"`,
@@ -87,9 +107,12 @@ function start(items: Tile[], route = "/") {
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       // After a write the month read takes a while, so the refresh is there to be watched.
       return new Promise((resolve) => {
-        setTimeout(() => {
-          resolve(json({ items: shown() }, `"c${String(version)}"`));
-        }, version > 0 ? 400 : 0);
+        setTimeout(
+          () => {
+            resolve(json({ items: shown() }, `"c${String(version)}"`));
+          },
+          version > 0 ? 400 : 0,
+        );
       });
     return Promise.resolve(json({}, '"x"'));
   };
@@ -105,7 +128,11 @@ const options = () => document.querySelectorAll('[role="option"]');
 
 /** Along the toolbar, one arrow at a time, to the control with this name. */
 async function arrowTo(name: string): Promise<void> {
-  for (let step = 0; step < 8 && document.activeElement?.textContent.trim() !== name; step += 1)
+  for (
+    let step = 0;
+    step < 8 && document.activeElement?.textContent.trim() !== name;
+    step += 1
+  )
     await userEvent.keyboard("{ArrowRight}");
 }
 
@@ -137,7 +164,11 @@ describe("Photos refresh in a real browser", () => {
     let sawBusy = false;
     const watch = setInterval(() => {
       fewest = Math.min(fewest, options().length);
-      if (document.querySelector('[data-month-key="2026-07"]')?.getAttribute("aria-busy") === "true")
+      if (
+        document
+          .querySelector('[data-month-key="2026-07"]')
+          ?.getAttribute("aria-busy") === "true"
+      )
         sawBusy = true;
     }, 5);
 
@@ -157,7 +188,11 @@ describe("Photos refresh in a real browser", () => {
       await userEvent.keyboard("{ArrowRight}");
       expect(listbox.getAttribute("aria-activedescendant")).not.toBe(before);
       await waitFor(() => {
-        expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("aria-busy")).toBeNull();
+        expect(
+          document
+            .querySelector('[data-month-key="2026-07"]')
+            ?.getAttribute("aria-busy"),
+        ).toBeNull();
       });
     } finally {
       clearInterval(watch);

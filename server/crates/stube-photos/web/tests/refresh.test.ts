@@ -1,4 +1,12 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { album, json, open, pageOf, photo, problem } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
@@ -25,7 +33,8 @@ function timeline(monthDown = () => false) {
       const tag = `"${String(held.photos.length)}"`;
       if (url.pathname === MONTH && monthDown())
         return problem("Down", 503, "urn:stube:problem:internal");
-      if (url.pathname === MONTH) return json({ items: held.photos }, { headers: { etag: tag } });
+      if (url.pathname === MONTH)
+        return json({ items: held.photos }, { headers: { etag: tag } });
       return undefined;
     },
     other: (url, init) => {
@@ -39,12 +48,15 @@ function timeline(monthDown = () => false) {
       );
     },
   });
-  const asked = (path: string) => app.requests.filter((request) => request.split("?")[0] === path);
+  const asked = (path: string) =>
+    app.requests.filter((request) => request.split("?")[0] === path);
   return { app, held, asked };
 }
 
 const tiles = () =>
-  within(screen.getByRole("listbox", { name: "Photo timeline" })).getAllByRole("option");
+  within(screen.getByRole("listbox", { name: "Photo timeline" })).getAllByRole(
+    "option",
+  );
 
 beforeAll(polyfillDialog);
 
@@ -90,7 +102,9 @@ describe("An open Photos window", () => {
     open("/albums", {
       albums: (url) =>
         url.searchParams.get("filter") === "shared"
-          ? pageOf([album(2, { role: "viewer", shared: true, new_count: added })])
+          ? pageOf([
+              album(2, { role: "viewer", shared: true, new_count: added }),
+            ])
           : pageOf([album(1)]),
     });
     await screen.findByRole("button", { name: /Album 1/ });
@@ -99,23 +113,26 @@ describe("An open Photos window", () => {
     await vi.advanceTimersByTimeAsync(60_000);
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /^Shared with me/ }).textContent).toMatch(
-        /1\s*new/,
-      );
+      expect(
+        screen.getByRole("button", { name: /^Shared with me/ }).textContent,
+      ).toMatch(/1\s*new/);
     });
   });
 
   it("shows_a_new_album_of_the_member_without_a_reload", async () => {
     let own = [album(1)];
     open("/albums", {
-      albums: (url) => pageOf(url.searchParams.get("filter") === "shared" ? [] : own),
+      albums: (url) =>
+        pageOf(url.searchParams.get("filter") === "shared" ? [] : own),
     });
     await screen.findByRole("button", { name: /Album 1/ });
 
     own = [album(3), album(1)];
     await vi.advanceTimersByTimeAsync(60_000);
 
-    expect(await screen.findByRole("button", { name: /Album 3/ })).not.toBeNull();
+    expect(
+      await screen.findByRole("button", { name: /Album 3/ }),
+    ).not.toBeNull();
   });
 });
 
@@ -131,8 +148,12 @@ describe("Shared with me while the server is failing", () => {
           : new Promise<Response>(() => undefined);
       },
     });
-    await fireEvent.click(await screen.findByRole("button", { name: /^Shared with me/ }));
-    const retry = await screen.findByRole("button", { name: /try again|retry/i });
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /^Shared with me/ }),
+    );
+    const retry = await screen.findByRole("button", {
+      name: /try again|retry/i,
+    });
     retry.focus();
 
     const before = reads;
@@ -147,7 +168,10 @@ describe("Shared with me while the server is failing", () => {
 describe("An open window whose read failed", () => {
   it("keeps_the_own_list_current_after_a_count_could_not_be_read", async () => {
     const s = server({
-      list: (n) => (n === 2 ? problem("Down", 503, "urn:stube:problem:internal") : undefined),
+      list: (n) =>
+        n === 2
+          ? problem("Down", 503, "urn:stube:problem:internal")
+          : undefined,
     });
     await openFirstAlbum();
     await removeInViewer(2, 2);
@@ -169,7 +193,8 @@ describe("An open window whose read failed", () => {
     const late = gate();
     const s = server({
       count: 3,
-      list: (n) => (n === 1 ? pageOf([album(2)]) : n === 2 ? late.promise : undefined),
+      list: (n) =>
+        n === 1 ? pageOf([album(2)]) : n === 2 ? late.promise : undefined,
     });
     await screen.findByRole("button", { name: /Album 2/ });
     await vi.advanceTimersByTimeAsync(60_000);
@@ -196,7 +221,9 @@ describe("An open window whose read failed", () => {
     down = true;
     fake.held.photos = [photo(2), photo(1)];
     await vi.advanceTimersByTimeAsync(60_000);
-    const retry = await screen.findByRole("button", { name: /try again|retry/i });
+    const retry = await screen.findByRole("button", {
+      name: /try again|retry/i,
+    });
     retry.focus();
     const reads = fake.asked(MONTH).length;
 

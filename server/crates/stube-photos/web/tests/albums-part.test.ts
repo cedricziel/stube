@@ -16,6 +16,8 @@ describe("The Albums screen as a part of its own", () => {
   it("says_so_on_the_albums_route", async () => {
     open("/albums");
 
-    expect((await screen.findByRole("alert")).textContent).toContain("This part could not be loaded.");
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "This part could not be loaded.",
+    );
   });
 });

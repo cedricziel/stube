@@ -3,7 +3,13 @@
   import type { ApiAccess } from "@stube/sdk";
   import { Button, Dialog, Icon, TextField } from "@stube/ui";
   import { retriesWithSameKey } from "./albums.ts";
-  import { isProblem, MAX_NAME, namePerson, type Person, type Reread } from "./people.ts";
+  import {
+    isProblem,
+    MAX_NAME,
+    namePerson,
+    type Person,
+    type Reread,
+  } from "./people.ts";
   import { peopleTexts } from "./texts/people-en.ts";
 
   let {
@@ -32,7 +38,8 @@
   let message: string | null = $state(null);
   let saving = $state(false);
   /** The request whose answer was lost, so that sending it again names nobody twice. */
-  let unanswered: { readonly request: string; readonly key: string } | null = null;
+  let unanswered: { readonly request: string; readonly key: string } | null =
+    null;
   /** The name may not be the one in `person` any more: an answer was lost, or reading them again failed. */
   let uncertain = false;
 
@@ -59,19 +66,30 @@
     message = null;
     const wanted = name.trim();
     // Only a name that is there can be taken away.
-    if (!uncertain && wanted === "" && !person.name) return refuse(texts.name.missing);
-    if (Array.from(wanted).length > MAX_NAME) return refuse(texts.name.long(MAX_NAME));
+    if (!uncertain && wanted === "" && !person.name)
+      return refuse(texts.name.missing);
+    if (Array.from(wanted).length > MAX_NAME)
+      return refuse(texts.name.long(MAX_NAME));
     fault = undefined;
     if (!uncertain && wanted === (person.name ?? "")) {
       open = false;
       return;
     }
     const request = JSON.stringify([person.revision, wanted]);
-    if (unanswered?.request !== request) unanswered = { request, key: crypto.randomUUID() };
+    if (unanswered?.request !== request)
+      unanswered = { request, key: crypto.randomUUID() };
     const before = person.name ?? null;
     saving = true;
     try {
-      onsaved(await namePerson(api, person, wanted === "" ? null : wanted, unanswered.key, signal));
+      onsaved(
+        await namePerson(
+          api,
+          person,
+          wanted === "" ? null : wanted,
+          unanswered.key,
+          signal,
+        ),
+      );
       open = false;
     } catch (error) {
       if (signal.aborted) return;
@@ -89,7 +107,11 @@
           return;
         }
         const changed = texts.name.changed(now === before ? null : now);
-        message = { read: changed, gone: texts.name.gone, failed: texts.name.failed }[reread];
+        message = {
+          read: changed,
+          gone: texts.name.gone,
+          failed: texts.name.failed,
+        }[reread];
       } else message = texts.name.failed;
     } finally {
       saving = false;
@@ -97,7 +119,11 @@
   }
 </script>
 
-<Dialog bind:open title={person.name ? texts.rename : texts.addName} locked={saving}>
+<Dialog
+  bind:open
+  title={person.name ? texts.rename : texts.addName}
+  locked={saving}
+>
   <form id={formId} bind:this={form} class="form" novalidate onsubmit={submit}>
     <TextField
       label={texts.name.label}
@@ -118,9 +144,13 @@
       disabled={saving}
       onclick={() => {
         open = false;
-      }}>{texts.name.cancel}</Button
+      }}
     >
-    <Button type="submit" form={formId} variant="primary" loading={saving}>{texts.name.save}</Button>
+      {texts.name.cancel}
+    </Button>
+    <Button type="submit" form={formId} variant="primary" loading={saving}>
+      {texts.name.save}
+    </Button>
   {/snippet}
 </Dialog>
 

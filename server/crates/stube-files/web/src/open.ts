@@ -33,7 +33,8 @@ export function openersFor(mime: string, openers: readonly Opener[]): Opener[] {
  * How a file is shown; `picture` is one the server made of a type few browsers draw, `letter` the
  * text it reads from an office document.
  */
-export type Preview = "image" | "picture" | "audio" | "video" | "pdf" | "text" | "letter";
+export type Preview =
+  "image" | "picture" | "audio" | "video" | "pdf" | "text" | "letter";
 
 const IMAGES = [
   "image/png",
@@ -107,7 +108,11 @@ export function memberPreviewOf(file: {
   if (dot >= 0 && TEXT_NAMES.has(file.name.slice(dot + 1).toLowerCase()))
     return "text";
   const mime = bare(file.media_type ?? "");
-  if (LETTERS.includes(mime) || LETTER_NAMES.test(file.name) || isWorkbook(file))
+  if (
+    LETTERS.includes(mime) ||
+    LETTER_NAMES.test(file.name) ||
+    isWorkbook(file)
+  )
     return "letter";
   if (MEMBER_TEXTS.includes(mime)) return "text";
   return previewOf(mime);

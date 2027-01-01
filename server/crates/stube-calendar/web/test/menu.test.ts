@@ -4,7 +4,16 @@ import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import { pressAndHold } from "../../../../../web/packages/ui/test/browser/touch.ts";
 import type { Occurrence } from "../src/month.ts";
-import { calendar, club, events, Fake, id, occurrence, own, place } from "./fake.ts";
+import {
+  calendar,
+  club,
+  events,
+  Fake,
+  id,
+  occurrence,
+  own,
+  place,
+} from "./fake.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -33,11 +42,19 @@ async function start(row: Occurrence, status = 204, changes = true) {
   const fake = new Fake();
   fake.days = [row];
   if (!changes)
-    fake.calendars = fake.calendars.map((one) => ({ ...one, can_change: false }));
+    fake.calendars = fake.calendars.map((one) => ({
+      ...one,
+      can_change: false,
+    }));
   fake.calendars.push(place(club, "added", "Club", "green"));
   fake.event = (_, init) => {
     if (!init?.method)
-      return Response.json({ etag: '"now"', ical: "", event: null, has_reminder: false });
+      return Response.json({
+        etag: '"now"',
+        ical: "",
+        event: null,
+        has_reminder: false,
+      });
     if (status !== 204) return Fake.problem(status, "Refused");
     if (init.method === "DELETE") fake.days = [];
     return new Response(null, { status });
@@ -47,14 +64,17 @@ async function start(row: Occurrence, status = 204, changes = true) {
   return { fake, view, button };
 }
 
-const menu = () => document.querySelector<HTMLElement>("[role=menu]:popover-open");
+const menu = () =>
+  document.querySelector<HTMLElement>("[role=menu]:popover-open");
 const entries = () => [
   ...(menu()?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []),
 ];
 const offered = () =>
   entries().map((item) => item.textContent.replace(/\s+/g, " ").trim());
 async function choose(name: string) {
-  const found = entries().find((item) => item.textContent.trim().startsWith(name));
+  const found = entries().find((item) =>
+    item.textContent.trim().startsWith(name),
+  );
   if (!found) throw new Error(`${name} is not offered`);
   await userEvent.click(found);
 }
@@ -67,7 +87,9 @@ const day = (date: string) => {
   return found;
 };
 const CHOSEN = () =>
-  document.querySelector('[role=gridcell][aria-selected="true"]')?.getAttribute("data-day");
+  document
+    .querySelector('[role=gridcell][aria-selected="true"]')
+    ?.getAttribute("data-day");
 
 test("an event offers what its form can do and gives the focus back", async () => {
   const { view, button } = await start(dentist());
@@ -129,7 +151,9 @@ test("moves an event to the calendar that was named", async () => {
   await rightClick(button);
   await choose("Move to Household");
   await view.findByRole("dialog");
-  await userEvent.click(view.getByRole("button", { name: "Move to Household" }));
+  await userEvent.click(
+    view.getByRole("button", { name: "Move to Household" }),
+  );
 
   await waitFor(() => {
     expect(fake.sent.map(({ path }) => path)).toEqual([`${EVENT}/move`]);
@@ -237,7 +261,8 @@ test("an empty day starts an event there", async () => {
   await choose("New event here");
 
   await view.findByRole("form", { name: "New event" });
-  const starts = view.container.querySelector<HTMLInputElement>("input[type=date]");
+  const starts =
+    view.container.querySelector<HTMLInputElement>("input[type=date]");
   expect(starts?.value).toBe("2027-03-25");
 });
 
@@ -261,7 +286,9 @@ test("a person without a calendar keeps the menu of the system", async () => {
   fake.calendars = [];
   fake.open();
   await waitFor(() => {
-    expect(document.querySelector(".view")?.getAttribute("aria-busy")).toBe("false");
+    expect(document.querySelector(".view")?.getAttribute("aria-busy")).toBe(
+      "false",
+    );
   });
   let kept = false;
   const see = (event: Event) => {
@@ -294,7 +321,9 @@ test("a calendar offers what its button does, and nothing more for one of the ho
 
   await rightClick(view.getByText("Club"));
   await choose("Delete calendar");
-  expect((await view.findByRole("dialog")).textContent).toContain("Delete “Club”?");
+  expect((await view.findByRole("dialog")).textContent).toContain(
+    "Delete “Club”?",
+  );
 });
 
 /** The same page, with the hours of a day or a week. */
@@ -303,7 +332,12 @@ async function hours(rows: Occurrence[], as: "Day" | "Week") {
   fake.days = rows;
   fake.event = (_, init) => {
     if (!init?.method)
-      return Response.json({ etag: '"now"', ical: "", event: null, has_reminder: false });
+      return Response.json({
+        etag: '"now"',
+        ical: "",
+        event: null,
+        has_reminder: false,
+      });
     fake.days = fake.days.slice(1);
     return new Response(null, { status: 204 });
   };
@@ -333,7 +367,11 @@ test.each(["Day", "Week"] as const)(
     await rightClick(event);
 
     expect(named()).toBe("Actions for Dentist");
-    expect(offered()).toEqual(["Open Enter", "Move to Household", "Delete event"]);
+    expect(offered()).toEqual([
+      "Open Enter",
+      "Move to Household",
+      "Delete event",
+    ]);
     await userEvent.keyboard("{Escape}");
     expect(document.activeElement).toBe(event);
   },
@@ -348,14 +386,18 @@ test.each(["Day", "Week"] as const)(
     expect(named()).toMatch(/^Actions for Wednesday,? 17 March 2027, 13:30$/);
     expect(offered()).toEqual(["New event here"]);
     await userEvent.keyboard("{Escape}");
-    expect(document.activeElement).toBe(view.getByRole("region", { name: "Hours" }));
+    expect(document.activeElement).toBe(
+      view.getByRole("region", { name: "Hours" }),
+    );
     await pointAt("2027-03-17", 13.75);
     await choose("New event here");
 
     await view.findByRole("form", { name: "New event" });
     const values = (type: string) =>
       [
-        ...view.container.querySelectorAll<HTMLInputElement>(`input[type=${type}]`),
+        ...view.container.querySelectorAll<HTMLInputElement>(
+          `input[type=${type}]`,
+        ),
       ].map((input) => input.value);
     expect(values("date").slice(0, 2)).toEqual(["2027-03-17", "2027-03-17"]);
     expect(values("time").slice(0, 2)).toEqual(["13:30", "14:30"]);
@@ -376,7 +418,9 @@ test("the name of a day in a week has the menu of the day", async () => {
 });
 
 test("an event that goes on is one event on each of its days", async () => {
-  const fair = occurrence("Fair", "2027-03-16", "2027-03-19", { calendar: own });
+  const fair = occurrence("Fair", "2027-03-16", "2027-03-19", {
+    calendar: own,
+  });
   const { view } = await hours([fair], "Week");
   const [, second] = await view.findAllByRole("button", { name: /^Fair/ });
   if (!second) throw new Error("no second day");

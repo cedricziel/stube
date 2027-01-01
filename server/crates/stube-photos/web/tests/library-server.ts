@@ -45,27 +45,46 @@ export function libraryServer() {
     pairs: false,
     calls: [] as { route: string; body: unknown; key: string | null }[],
     /** Answers in the server's place; `after` lets the server act first. */
-    on: (() => null) as (call: { route: string; body: unknown }) => Response | Error | null,
-    after: (() => null) as (call: { route: string; body: unknown }) => Response | Error | null,
+    on: (() => null) as (call: {
+      route: string;
+      body: unknown;
+    }) => Response | Error | null,
+    after: (() => null) as (call: {
+      route: string;
+      body: unknown;
+    }) => Response | Error | null,
   };
   let next = 0;
   const id = (kind: string): string => `stube:${kind}:${String((next += 1))}`;
   const seen = (folder: string): boolean =>
-    state.shared.has(folder) || nodes.some((node) => node.id === folder && seen(node.parent));
+    state.shared.has(folder) ||
+    nodes.some((node) => node.id === folder && seen(node.parent));
 
   const stem = (name: string): string => name.slice(0, name.lastIndexOf("."));
   function pair(folder: string): void {
-    const held = nodes.filter((n) => n.parent === folder && n.blake3 && !n.name.endsWith(".xmp"));
+    const held = nodes.filter(
+      (n) => n.parent === folder && n.blake3 && !n.name.endsWith(".xmp"),
+    );
     for (const clip of held.filter((n) => /\.(?:mp4|mov)$/i.test(n.name))) {
-      const still = held.find((n) => n !== clip && stem(n.name) === stem(clip.name));
-      if (still?.blake3 && clip.blake3) state.clips.set(clip.blake3, still.blake3);
+      const still = held.find(
+        (n) => n !== clip && stem(n.name) === stem(clip.name),
+      );
+      if (still?.blake3 && clip.blake3)
+        state.clips.set(clip.blake3, still.blake3);
     }
   }
 
-  async function answer(route: string, url: URL, init: RequestInit, body: Record<string, unknown>): Promise<Response> {
+  async function answer(
+    route: string,
+    url: URL,
+    init: RequestInit,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
     const path = url.pathname;
-    if (route === "GET /api/files/v1/spaces") return Response.json({ items: [{ kind: "home", root: state.home }] });
-    if (route === "GET /api/v1/me/households") return Response.json({ items: [{ id: HOUSEHOLD, current: true }] });
+    if (route === "GET /api/files/v1/spaces")
+      return Response.json({ items: [{ kind: "home", root: state.home }] });
+    if (route === "GET /api/v1/me/households")
+      return Response.json({ items: [{ id: HOUSEHOLD, current: true }] });
     if (route === "POST /api/v1/uploads") {
       const at = `/api/v1/uploads/${String((next += 1))}`;
       waiting.set(at, { blob: new Blob([]) });
@@ -87,7 +106,10 @@ export function libraryServer() {
       if (body["private_home_only"] !== true || seen(parent))
         return problem(403, { type: "urn:stube:problem:forbidden" });
       const name = String(body["name"]);
-      const taken = nodes.find((n) => n.parent === parent && n.name.toLowerCase() === name.toLowerCase());
+      const taken = nodes.find(
+        (n) =>
+          n.parent === parent && n.name.toLowerCase() === name.toLowerCase(),
+      );
       if (taken)
         return problem(409, {
           type: "urn:stube:problem:files:name-conflict",
@@ -102,12 +124,16 @@ export function libraryServer() {
         body,
       };
       nodes.push(node);
-      if (blake3 && !name.endsWith(".xmp")) state.library.set(blake3, `asset-${blake3}`);
+      if (blake3 && !name.endsWith(".xmp"))
+        state.library.set(blake3, `asset-${blake3}`);
       if (state.pairs) pair(parent);
       return Response.json(node, { status: 201 });
     }
     if (path === "/api/files/v1/nodes/stat")
-      return Response.json({ items: nodes.filter((n) => (body["ids"] as string[]).includes(n.id)), not_found: [] });
+      return Response.json({
+        items: nodes.filter((n) => (body["ids"] as string[]).includes(n.id)),
+        not_found: [],
+      });
     const uuid = path.split("/")[5];
     if (route.startsWith("GET /api/photos/v1/assets/")) {
       const hash = [...state.library].find(([, asset]) => asset === uuid)?.[0];
@@ -129,25 +155,40 @@ export function libraryServer() {
         : problem(403);
     if (path.endsWith("/children")) {
       const at = Number(url.searchParams.get("cursor") ?? 0);
-      const end = at + Math.min(200, Number(url.searchParams.get("limit") ?? 50));
+      const end =
+        at + Math.min(200, Number(url.searchParams.get("limit") ?? 50));
       const held = nodes.filter((n) => n.parent === folder?.id);
-      return Response.json({ items: held.slice(at, end), next_cursor: end < held.length ? String(end) : null });
+      return Response.json({
+        items: held.slice(at, end),
+        next_cursor: end < held.length ? String(end) : null,
+      });
     }
     if (path === "/api/photos/v1/assets/lookup") {
       const asked = body["blake3"] as string[];
-      const map = (of: (hash: string) => string | undefined): Record<string, string> =>
-        Object.fromEntries(asked.flatMap((h) => (of(h) ? [[h, of(h) ?? ""]] : [])));
+      const map = (
+        of: (hash: string) => string | undefined,
+      ): Record<string, string> =>
+        Object.fromEntries(
+          asked.flatMap((h) => (of(h) ? [[h, of(h) ?? ""]] : [])),
+        );
       return Response.json({
-        found: map((h) => state.others.get(h) ?? (state.clips.has(h) ? undefined : state.library.get(h))),
+        found: map(
+          (h) =>
+            state.others.get(h) ??
+            (state.clips.has(h) ? undefined : state.library.get(h)),
+        ),
         own: map((h) => state.library.get(state.clips.get(h) ?? h)),
       });
     }
     if (path === "/api/v1/shares") return Response.json({ items: [] });
     if (path === "/api/v1/share-links")
       return Response.json({
-        items: state.linked.has(url.searchParams.get("object") ?? "") ? [{}] : [],
+        items: state.linked.has(url.searchParams.get("object") ?? "")
+          ? [{}]
+          : [],
       });
-    if (route === "GET /api/photos/v1/albums") return Response.json({ items: albums, next_cursor: null });
+    if (route === "GET /api/photos/v1/albums")
+      return Response.json({ items: albums, next_cursor: null });
     if (route === "POST /api/photos/v1/albums") {
       const album = {
         id: id("photos:album"),
@@ -158,28 +199,44 @@ export function libraryServer() {
       albums.push(album);
       return Response.json(album, { status: 201 });
     }
-    const album = albums.find((a) => path.includes(encodeURIComponent(a.id)) || a.id.endsWith(`:${uuid ?? ""}`));
+    const album = albums.find(
+      (a) =>
+        path.includes(encodeURIComponent(a.id)) ||
+        a.id.endsWith(`:${uuid ?? ""}`),
+    );
     if (album && path.endsWith("/assets")) {
       const sent = body["assets"] as string[];
-      const clips = new Set([...state.clips.keys()].map((hash) => state.library.get(hash)));
-      const added = sent.filter((asset) => !album.items.has(asset) && !clips.has(asset));
+      const clips = new Set(
+        [...state.clips.keys()].map((hash) => state.library.get(hash)),
+      );
+      const added = sent.filter(
+        (asset) => !album.items.has(asset) && !clips.has(asset),
+      );
       for (const asset of added) album.items.add(asset);
       return Response.json({
         added,
         skipped: sent
           .filter((a) => !added.includes(a))
-          .map((a) => ({ id: a, reason: clips.has(a) ? "not-found" : "already-present" })),
+          .map((a) => ({
+            id: a,
+            reason: clips.has(a) ? "not-found" : "already-present",
+          })),
       });
     }
     throw new Error(`no route ${route}`);
   }
 
-  const fetch = async (path: string, init: RequestInit = {}): Promise<Response> => {
+  const fetch = async (
+    path: string,
+    init: RequestInit = {},
+  ): Promise<Response> => {
     init.signal?.throwIfAborted();
     const url = new URL(path, "http://test");
     const route = `${init.method ?? "GET"} ${url.pathname}`;
     const key = new Headers(init.headers).get("idempotency-key");
-    const body = (typeof init.body === "string" ? JSON.parse(init.body) : {}) as Record<string, unknown>;
+    const body = (
+      typeof init.body === "string" ? JSON.parse(init.body) : {}
+    ) as Record<string, unknown>;
     const call = { route, body, key };
     state.calls.push(call);
     const early = state.on(call);
@@ -203,7 +260,16 @@ export function libraryServer() {
     let parent = state.home;
     for (const part of parts) {
       let folder = nodes.find((n) => n.parent === parent && n.name === part);
-      if (!folder) nodes.push((folder = { id: id("files:folder"), parent, name: part, blake3: null, body: {} }));
+      if (!folder)
+        nodes.push(
+          (folder = {
+            id: id("files:folder"),
+            parent,
+            name: part,
+            blake3: null,
+            body: {},
+          }),
+        );
       parent = folder.id;
     }
     const blake3 = await blake3Hex(new Blob([text]));
@@ -220,8 +286,15 @@ export function libraryServer() {
     albums,
     /** The files by path, with their text. */
     files: (): Record<string, string | undefined> =>
-      Object.fromEntries(nodes.filter((n) => n.blake3).map((n) => [pathOf(n), blobs.get(n.blake3 ?? "")])),
-    created: (): string[] => nodes.filter((n) => n.blake3 && !n.name.endsWith(".xmp")).map((n) => n.name),
+      Object.fromEntries(
+        nodes
+          .filter((n) => n.blake3)
+          .map((n) => [pathOf(n), blobs.get(n.blake3 ?? "")]),
+      ),
+    created: (): string[] =>
+      nodes
+        .filter((n) => n.blake3 && !n.name.endsWith(".xmp"))
+        .map((n) => n.name),
   };
 }
 

@@ -29,7 +29,11 @@ afterEach(async () => {
 });
 
 /** A window on `shown`, whose upload and create requests reach `server`. */
-function open(shown = DOCS, server: FakeServer = fakeServer(), content?: Response) {
+function open(
+  shown = DOCS,
+  server: FakeServer = fakeServer(),
+  content?: Response,
+) {
   const el = document.createElement("div");
   document.body.append(el);
   const base = filesContext({
@@ -37,7 +41,13 @@ function open(shown = DOCS, server: FakeServer = fakeServer(), content?: Respons
     api: {
       ...SPACES,
       "GET /api/v1/ui/manifest": { modules: [] },
-      ...folder(shown, content ? [node(fileId(8), "Route.MD"), node(fileId(9), "Other.md")] : [], [node(HOME, "")]),
+      ...folder(
+        shown,
+        content
+          ? [node(fileId(8), "Route.MD"), node(fileId(9), "Other.md")]
+          : [],
+        [node(HOME, "")],
+      ),
       [`GET /api/files/v1/files/${pathId(fileId(8))}/content`]: () => content,
     },
   });
@@ -47,7 +57,7 @@ function open(shown = DOCS, server: FakeServer = fakeServer(), content?: Respons
     fetch: (path, init) => {
       if (path.includes("/changes?")) checks += 1;
       return path.startsWith("/api/v1/uploads") ||
-      (init?.method === "POST" && path.startsWith("/api/files/v1/f"))
+        (init?.method === "POST" && path.startsWith("/api/files/v1/f"))
         ? server.api.fetch(path, init)
         : base.api.fetch(path, init);
     },
@@ -82,7 +92,9 @@ async function drop(
 
 const button = (el: HTMLElement, label: string): HTMLElement => {
   const found = [...el.querySelectorAll<HTMLElement>("button")].find(
-    (candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent.trim()) === label,
+    (candidate) =>
+      (candidate.getAttribute("aria-label") ?? candidate.textContent.trim()) ===
+      label,
   );
   if (!found) throw new Error(`no ${label} button`);
   return found;
@@ -94,7 +106,12 @@ describe("Files uploads", () => {
     server.onRequest = (method, path) =>
       method === "POST" && path === "/api/files/v1/files"
         ? problem(400, "urn:stube:problem:validation", "Validation failed", {
-            errors: [{ pointer: "/name", detail: "must not start or end with whitespace" }],
+            errors: [
+              {
+                pointer: "/name",
+                detail: "must not start or end with whitespace",
+              },
+            ],
           })
         : undefined;
     const window = open(DOCS, server);
@@ -104,30 +121,38 @@ describe("Files uploads", () => {
         "The name “notes.txt ” must not start or end with whitespace.",
       );
     });
-    expect(window.el.querySelector('[aria-label="Retry notes.txt "]')).toBeNull();
+    expect(
+      window.el.querySelector('[aria-label="Retry notes.txt "]'),
+    ).toBeNull();
     button(window.el, "Clear list").click();
   });
 
-  it.each([false, true])("shows_saved_copy_after_offline_edit (closed: %s)", async (closed) => {
-    const window = open();
-    const other = open(node(folderId(31), "Other"), window.server);
-    await Promise.all([window.loaded(), other.loaded()]);
-    await waitFor(() => { expect(window.checks()).toBe(1); });
-    window.server.onRequest = (method, path) => {
-      if (method !== "POST" || path !== "/api/files/v1/files") return undefined;
-      if (closed) window.ctx.window.close();
-      return Response.json({ name: "directions (2).md" }, { status: 201 });
-    };
-    await drop(window, [fileOf("directions.md", 24)]);
-    await waitFor(() => {
-      if (!closed) expect(window.checks()).toBeGreaterThan(1);
-      expect((closed ? window : other).ctx.calls.toast).toEqual([]);
-      expect((closed ? other : window).ctx.calls.toast).toContainEqual({
-        message: "Saved a separate copy as directions (2).md.",
-        opts: { kind: "success" },
+  it.each([false, true])(
+    "shows_saved_copy_after_offline_edit (closed: %s)",
+    async (closed) => {
+      const window = open();
+      const other = open(node(folderId(31), "Other"), window.server);
+      await Promise.all([window.loaded(), other.loaded()]);
+      await waitFor(() => {
+        expect(window.checks()).toBe(1);
       });
-    });
-  });
+      window.server.onRequest = (method, path) => {
+        if (method !== "POST" || path !== "/api/files/v1/files")
+          return undefined;
+        if (closed) window.ctx.window.close();
+        return Response.json({ name: "directions (2).md" }, { status: 201 });
+      };
+      await drop(window, [fileOf("directions.md", 24)]);
+      await waitFor(() => {
+        if (!closed) expect(window.checks()).toBeGreaterThan(1);
+        expect((closed ? window : other).ctx.calls.toast).toEqual([]);
+        expect((closed ? other : window).ctx.calls.toast).toContainEqual({
+          message: "Saved a separate copy as directions (2).md.",
+          opts: { kind: "success" },
+        });
+      });
+    },
+  );
 
   it("queue_survives_window_close", async () => {
     const window = open();
@@ -149,10 +174,14 @@ describe("Files uploads", () => {
 
   it("looks_for_changes_at_once_after_upload_commits", async () => {
     const window = open();
-    await waitFor(() => { expect(window.checks()).toBe(1); });
+    await waitFor(() => {
+      expect(window.checks()).toBe(1);
+    });
     await drop(window, [fileOf("fresh.bin", 3)]);
     await waitFor(() => {
-      expect(window.server.files.map((file) => file.name)).toEqual(["fresh.bin"]);
+      expect(window.server.files.map((file) => file.name)).toEqual([
+        "fresh.bin",
+      ]);
       expect(window.checks()).toBeGreaterThan(1);
     });
   });
@@ -238,45 +267,58 @@ describe("Offline notes", () => {
     fireEvent.click(button(win.el, "Upload"));
     fireEvent.click(await ui.findByText("Edit offline note"));
     const note = new File(["# Bridge"], "directions.md");
-    fireEvent.change(await ui.findByLabelText("Markdown file"), {target:{files:[note]}});
+    fireEvent.change(await ui.findByLabelText("Markdown file"), {
+      target: { files: [note] },
+    });
     const editor = await ui.findByRole("textbox", { name: /^Text of/ });
     write(editor, "# Café");
-    return {...win, ui, editor};
+    return { ...win, ui, editor };
   }
 
   it("edits_local_directions", async () => {
-    const {ui, server} = await edit();
-    const map = new File(["map"], "map.png", {type:"image/png"});
-    fireEvent.change(ui.getByLabelText("Map or photo"), {target:{files:[map]}});
+    const { ui, server } = await edit();
+    const map = new File(["map"], "map.png", { type: "image/png" });
+    fireEvent.change(ui.getByLabelText("Map or photo"), {
+      target: { files: [map] },
+    });
     expect(await ui.findByAltText("map.png")).toBeTruthy();
     expect(server.log).toEqual([]);
     expect(await axeViolations(ui.getByRole("dialog"))).toEqual([]);
     fireEvent.click(ui.getByText("Upload copy"));
     await uploads.idle();
-    expect(server.files).toMatchObject([{name:"directions.md",parent:DOCS.id,on_conflict:"rename",media_type:"text/markdown"}]);
-    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe("# Café");
+    expect(server.files).toMatchObject([
+      {
+        name: "directions.md",
+        parent: DOCS.id,
+        on_conflict: "rename",
+        media_type: "text/markdown",
+      },
+    ]);
+    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe(
+      "# Café",
+    );
   });
 
   it("never_uploads_maps_dropped_or_pasted_into_the_editor", async () => {
-    const {ui, server} = await edit();
+    const { ui, server } = await edit();
     const dialog = ui.getByRole("dialog");
-    const data = {items: [], files: [fileOf("map.png", 4)], types: ["Files"]};
-    fireEvent.drop(dialog, {dataTransfer: data});
-    fireEvent.paste(dialog, {clipboardData: data});
+    const data = { items: [], files: [fileOf("map.png", 4)], types: ["Files"] };
+    fireEvent.drop(dialog, { dataTransfer: data });
+    fireEvent.paste(dialog, { clipboardData: data });
     await new Promise((resolve) => setTimeout(resolve, 0));
     await uploads.idle();
     expect(server.log).toEqual([]);
   });
 
   it("allows_the_same_draft_after_cancelling", async () => {
-    const {ui, el} = await edit();
+    const { ui, el } = await edit();
     uploads.pause();
     try {
       fireEvent.click(ui.getByText("Upload copy"));
       fireEvent.click(await ui.findByLabelText("Cancel directions.md"));
       fireEvent.click(button(el, "Upload"));
       fireEvent.click(await ui.findByText("Resume note"));
-      const send = await ui.findByRole("button", {name: "Upload copy"});
+      const send = await ui.findByRole("button", { name: "Upload copy" });
       expect(send.hasAttribute("disabled")).toBe(false);
     } finally {
       uploads.resume();
@@ -284,15 +326,20 @@ describe("Offline notes", () => {
   });
 
   it("keeps_denied_draft", async () => {
-    const {ui, server, el} = await edit();
-    server.onRequest = (_,path) => path === "/api/files/v1/files" ? problem(404,"urn:stube:problem:not-found","Not found") : undefined;
+    const { ui, server, el } = await edit();
+    server.onRequest = (_, path) =>
+      path === "/api/files/v1/files"
+        ? problem(404, "urn:stube:problem:not-found", "Not found")
+        : undefined;
     fireEvent.click(ui.getByText("Upload copy"));
     await uploads.idle();
     expect(server.files).toEqual([]);
     expect(await ui.findByText("Not found")).toBeTruthy();
-    fireEvent.click(button(el,"Upload"));
+    fireEvent.click(button(el, "Upload"));
     fireEvent.click(await ui.findByText("Resume note"));
-    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Café");
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe(
+      "# Café",
+    );
   });
 });
 
@@ -306,36 +353,53 @@ describe("Managed notes", () => {
   }
 
   it("keeps_external_notes_read_only", async () => {
-    const {el} = open(DISK, fakeServer(), new Response("# Remote"));
+    const { el } = open(DISK, fakeServer(), new Response("# Remote"));
     const ui = within(el);
     fireEvent.click(await ui.findByText("Route.MD"));
     await waitFor(() => {
-      expect(el.querySelector('[aria-selected="true"]')?.textContent).toContain("Route.MD");
+      expect(el.querySelector('[aria-selected="true"]')?.textContent).toContain(
+        "Route.MD",
+      );
     });
     expect(ui.queryByRole("button", { name: "Edit note" })).toBeNull();
   });
 
   it("opens_managed_note", async () => {
-    const {ui, server} = await edit(new Response("# Start"));
+    const { ui, server } = await edit(new Response("# Start"));
     const editor = await ui.findByRole("textbox", { name: /^Text of/ });
     write(editor, "# New route");
     fireEvent.click(ui.getByText("Close"));
     fireEvent.click(await ui.findByText("Other.md"));
-    expect(ui.queryByRole("button", {name: "Edit note"})).toBeNull();
-    fireEvent.click(await ui.findByRole("button", {name:"Resume note"}));
-    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# New route");
+    expect(ui.queryByRole("button", { name: "Edit note" })).toBeNull();
+    fireEvent.click(await ui.findByRole("button", { name: "Resume note" }));
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe(
+      "# New route",
+    );
     fireEvent.click(ui.getByText("Upload copy"));
     await uploads.idle();
-    expect(server.files).toMatchObject([{name:"Route.MD", parent:DOCS.id, on_conflict:"rename"}]);
-    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe("# New route");
+    expect(server.files).toMatchObject([
+      { name: "Route.MD", parent: DOCS.id, on_conflict: "rename" },
+    ]);
+    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe(
+      "# New route",
+    );
   });
 
   it.each([
-    [() => problem(404, "urn:stube:problem:not-found", "Note unavailable"), "Note unavailable"],
-    [() => new Response(new Uint8Array([255])), "Could not read the file as UTF-8 Markdown."],
-    [() => new Response(new Uint8Array(1024 * 1024 + 1)), "This note exceeds 1 MiB."],
+    [
+      () => problem(404, "urn:stube:problem:not-found", "Note unavailable"),
+      "Note unavailable",
+    ],
+    [
+      () => new Response(new Uint8Array([255])),
+      "Could not read the file as UTF-8 Markdown.",
+    ],
+    [
+      () => new Response(new Uint8Array(1024 * 1024 + 1)),
+      "This note exceeds 1 MiB.",
+    ],
   ] as const)("opens_managed_note refuses %s", async (response, message) => {
-    const {ui, server} = await edit(response());
+    const { ui, server } = await edit(response());
     expect(await ui.findByText(message)).toBeTruthy();
     expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull();
     expect(server.log).toEqual([]);
@@ -349,62 +413,80 @@ describe("New notes", () => {
     const ui = within(win.el);
     fireEvent.click(button(win.el, "New note"));
     const field = await ui.findByLabelText("Name");
-    fireEvent.input(field, {target: {value: name}});
+    fireEvent.input(field, { target: { value: name } });
     fireEvent.submit(field);
-    return {...win, ui};
+    return { ...win, ui };
   }
 
   it("creates_a_new_note", async () => {
-    const {ui, el, server} = await start("Shopping");
+    const { ui, el, server } = await start("Shopping");
     const editor = await ui.findByRole("textbox", { name: /^Text of/ });
     expect(textOf(editor)).toBe("");
-    const create = ui.getByRole("button", {name: "Create note"});
+    const create = ui.getByRole("button", { name: "Create note" });
     expect(create.hasAttribute("disabled")).toBe(true);
     write(editor, "Milk");
     expect(server.log).toEqual([]);
     expect(await axeViolations(ui.getByRole("dialog"))).toEqual([]);
     fireEvent.click(create);
     await uploads.idle();
-    expect(server.files).toMatchObject([{name: "Shopping.md", parent: DOCS.id, on_conflict: "rename", media_type: "text/markdown"}]);
-    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe("Milk");
+    expect(server.files).toMatchObject([
+      {
+        name: "Shopping.md",
+        parent: DOCS.id,
+        on_conflict: "rename",
+        media_type: "text/markdown",
+      },
+    ]);
+    expect(new TextDecoder().decode(server.uploads.get("u1")?.bytes[0])).toBe(
+      "Milk",
+    );
     // A created note leaves no draft behind, so the next one can start.
     fireEvent.click(button(el, "New note"));
     expect(await ui.findByLabelText("Name")).toBeTruthy();
-    expect(ui.queryByRole("button", {name: "Resume note"})).toBeNull();
+    expect(ui.queryByRole("button", { name: "Resume note" })).toBeNull();
   });
 
   it.each(["a/b", "a\\b"])("refuses_the_note_name_%s", async (name) => {
-    const {ui} = await start(name);
+    const { ui } = await start(name);
     expect(await ui.findByText("A name can't contain / or \\.")).toBeTruthy();
     expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull();
   });
 
   it("keeps_a_markdown_extension", async () => {
-    const {ui} = await start("plan.markdown");
-    expect(await ui.findByRole("heading", {name: "plan.markdown"})).toBeTruthy();
+    const { ui } = await start("plan.markdown");
+    expect(
+      await ui.findByRole("heading", { name: "plan.markdown" }),
+    ).toBeTruthy();
   });
 
   it("drops_an_untouched_blank_note", async () => {
-    const {ui, el} = await start("Shopping");
+    const { ui, el } = await start("Shopping");
     await ui.findByRole("textbox", { name: /^Text of/ });
-    fireEvent.click(ui.getByRole("button", {name: "Close"}));
-    await waitFor(() => { expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull(); });
+    fireEvent.click(ui.getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      expect(ui.queryByRole("textbox", { name: /^Text of/ })).toBeNull();
+    });
     fireEvent.click(button(el, "Upload"));
     expect(await ui.findByText("Edit offline note")).toBeTruthy();
   });
 
   it("keeps_a_denied_new_note", async () => {
-    const {ui, el, server} = await start("Shopping");
-    server.onRequest = (_, path) => path === "/api/files/v1/files" ? problem(404, "urn:stube:problem:not-found", "Not found") : undefined;
+    const { ui, el, server } = await start("Shopping");
+    server.onRequest = (_, path) =>
+      path === "/api/files/v1/files"
+        ? problem(404, "urn:stube:problem:not-found", "Not found")
+        : undefined;
     const editor = await ui.findByRole("textbox", { name: /^Text of/ });
     write(editor, "Milk");
-    fireEvent.click(ui.getByRole("button", {name: "Create note"}));
+    fireEvent.click(ui.getByRole("button", { name: "Create note" }));
     await uploads.idle();
     expect(server.files).toEqual([]);
     expect(await ui.findByText("Not found")).toBeTruthy();
     // New note opens the draft that is still here, and never replaces it.
     fireEvent.click(button(el, "New note"));
-    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("Milk");
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe(
+      "Milk",
+    );
   });
 
   /** A note whose upload is held while the person reopens its draft. */
@@ -413,33 +495,44 @@ describe("New notes", () => {
     const editor = await win.ui.findByRole("textbox", { name: /^Text of/ });
     write(editor, "Milk");
     uploads.pause();
-    fireEvent.click(win.ui.getByRole("button", {name: "Create note"}));
+    fireEvent.click(win.ui.getByRole("button", { name: "Create note" }));
     fireEvent.click(button(win.el, "New note"));
-    return {...win, editor: await win.ui.findByRole("textbox", { name: /^Text of/ })};
+    return {
+      ...win,
+      editor: await win.ui.findByRole("textbox", { name: /^Text of/ }),
+    };
   }
 
   it("says_a_reopened_note_was_created_and_does_not_create_it_twice", async () => {
-    const {ui, el, server} = await reopenedWhileQueued();
+    const { ui, el, server } = await reopenedWhileQueued();
     uploads.resume();
     await uploads.idle();
-    expect(await ui.findByText("Shopping.md was created in Docs.")).toBeTruthy();
-    const create = ui.getByRole("button", {name: "Create note"});
+    expect(
+      await ui.findByText("Shopping.md was created in Docs."),
+    ).toBeTruthy();
+    const create = ui.getByRole("button", { name: "Create note" });
     expect(create.hasAttribute("disabled")).toBe(true);
     expect(server.files).toHaveLength(1);
     // Closing it leaves nothing to keep.
-    fireEvent.click(ui.getByRole("button", {name: "Close"}));
+    fireEvent.click(ui.getByRole("button", { name: "Close" }));
     fireEvent.click(button(el, "New note"));
     expect(await ui.findByLabelText("Name")).toBeTruthy();
   });
 
   it("keeps_edits_made_while_a_note_was_being_created", async () => {
-    const {ui, editor, server} = await reopenedWhileQueued();
+    const { ui, editor, server } = await reopenedWhileQueued();
     write(editor, "Milk and eggs");
     uploads.resume();
     await uploads.idle();
-    expect(await ui.findByText(/The first version of Shopping\.md is already in Docs\./)).toBeTruthy();
+    expect(
+      await ui.findByText(
+        /The first version of Shopping\.md is already in Docs\./,
+      ),
+    ).toBeTruthy();
     expect(textOf(editor)).toBe("Milk and eggs");
-    expect(ui.getByRole("button", {name: "Create note"}).hasAttribute("disabled")).toBe(false);
+    expect(
+      ui.getByRole("button", { name: "Create note" }).hasAttribute("disabled"),
+    ).toBe(false);
     expect(server.files).toHaveLength(1);
   });
 

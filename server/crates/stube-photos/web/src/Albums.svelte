@@ -4,7 +4,14 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, focusedElement, Icon, ProblemView, Spinner } from "@stube/ui";
+  import {
+    Button,
+    EmptyState,
+    focusedElement,
+    Icon,
+    ProblemView,
+    Spinner,
+  } from "@stube/ui";
   import {
     albumPath,
     ALBUMS_PATH,
@@ -29,7 +36,11 @@
   import Lazy from "./Lazy.svelte";
   import NewAlbum from "./NewAlbum.svelte";
   import SharedAlbums from "./SharedAlbums.svelte";
-  import { formerNames, listLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
+  import {
+    formerNames,
+    listLeftBehind,
+    type LeftBehindAlbum,
+  } from "./left-behind.ts";
 
   let {
     ctx,
@@ -117,22 +128,29 @@
    * The albums shared with the member, as of the read sent at `sentAt`: the tiles and the switch's
    * number both come from it, so they cannot disagree.
    */
-  let shared: { items: readonly AlbumSummary[] | null; sentAt: number } = $state.raw({
-    items: null,
-    sentAt: 0,
-  });
+  let shared: { items: readonly AlbumSummary[] | null; sentAt: number } =
+    $state.raw({
+      items: null,
+      sentAt: 0,
+    });
   let sharedProblem: ProblemError | null = $state(null);
   let sharedReading: Promise<unknown> = Promise.resolve();
   /** Every album of the member, for the switch's number: the list on screen holds only some. */
-  let mine: { items: readonly AlbumSummary[]; sentAt: number } = $state.raw({ items: [], sentAt: 0 });
+  let mine: { items: readonly AlbumSummary[]; sentAt: number } = $state.raw({
+    items: [],
+    sentAt: 0,
+  });
   /** An album of their own, against the read that listed it last. */
   const ownMarker = (album: AlbumSummary, readAt: number): string | null =>
     (seenAt.get(album.id) ?? 0) > readAt ? null : newLabel(album, windowTexts);
   const newMineCount = $derived.by(() => {
-    const marks = new SvelteMap(mine.items.map((album) => [album.id, ownMarker(album, mine.sentAt)]));
+    const marks = new SvelteMap(
+      mine.items.map((album) => [album.id, ownMarker(album, mine.sentAt)]),
+    );
     for (const album of items) {
       const readAt = seen[album.id]?.readAt ?? 0;
-      if (!marks.has(album.id) || readAt >= mine.sentAt) marks.set(album.id, ownMarker(album, readAt));
+      if (!marks.has(album.id) || readAt >= mine.sentAt)
+        marks.set(album.id, ownMarker(album, readAt));
     }
     return [...marks.values()].filter((mark) => mark !== null).length;
   });
@@ -140,7 +158,13 @@
   async function readMine(): Promise<boolean> {
     const sentAt = stamp();
     try {
-      const found = await listEvery(api, controller.signal, "owned", LIST_PAGE, texts.loadFailed);
+      const found = await listEvery(
+        api,
+        controller.signal,
+        "owned",
+        LIST_PAGE,
+        texts.loadFailed,
+      );
       if (sentAt > mine.sentAt) mine = { items: found, sentAt };
       return true;
     } catch {
@@ -149,7 +173,9 @@
   }
 
   const sharedMarker = (album: AlbumSummary): string | null =>
-    (seenAt.get(album.id) ?? 0) > shared.sentAt ? null : newLabel(album, windowTexts);
+    (seenAt.get(album.id) ?? 0) > shared.sentAt
+      ? null
+      : newLabel(album, windowTexts);
   const newSharedCount = $derived(
     shared.items?.filter((album) => sharedMarker(album) !== null).length ?? 0,
   );
@@ -171,7 +197,8 @@
    * could not be read before.
    */
   async function refreshOwn(): Promise<boolean> {
-    const settled = () => status === "ready" && more !== "loading" && pending.size === 0;
+    const settled = () =>
+      status === "ready" && more !== "loading" && pending.size === 0;
     if (!settled()) return true;
     const before = items;
     const sentAt = stamp();
@@ -180,7 +207,14 @@
     let pages = 0;
     try {
       do {
-        const page = await listAlbums(api, cursor, controller.signal, "owned", undefined, texts.loadFailed);
+        const page = await listAlbums(
+          api,
+          cursor,
+          controller.signal,
+          "owned",
+          undefined,
+          texts.loadFailed,
+        );
         for (const item of page.items) found.set(item.id, item);
         cursor = page.nextCursor;
         pages += 1;
@@ -188,7 +222,8 @@
     } catch {
       return false;
     }
-    if (controller.signal.aborted || items !== before || !settled()) return true;
+    if (controller.signal.aborted || items !== before || !settled())
+      return true;
     const fresh = [...found.values()];
     read(fresh);
     items = fresh;
@@ -269,7 +304,8 @@
     if (!switcher || !chosenList) return;
     const box = chosenList.getBoundingClientRect();
     const row = switcher.getBoundingClientRect();
-    switcher.scrollLeft += Math.max(0, box.right - row.right) + Math.min(0, box.left - row.left);
+    switcher.scrollLeft +=
+      Math.max(0, box.right - row.right) + Math.min(0, box.left - row.left);
   });
   $effect(() => {
     if (route.kind !== "list") {
@@ -311,8 +347,9 @@
     const inside = section?.contains(held) === true && !held?.closest("nav");
     if (held !== null && held !== document.body && !inside) return;
     (
-      (album ? section?.querySelector<HTMLElement>(`[data-album-id="${album}"]`) : null) ??
-      section?.querySelector<HTMLElement>("[data-albums-heading]")
+      (album
+        ? section?.querySelector<HTMLElement>(`[data-album-id="${album}"]`)
+        : null) ?? section?.querySelector<HTMLElement>("[data-albums-heading]")
     )?.focus();
   }
 
@@ -324,7 +361,8 @@
 
   /** A failure without a problem type of its own is an internal one, which offers "Try again". */
   const asProblem = (error: unknown): ProblemError => {
-    if (error instanceof ProblemError && error.type !== "about:blank") return error;
+    if (error instanceof ProblemError && error.type !== "about:blank")
+      return error;
     const failure = error instanceof ProblemError ? error : null;
     return new ProblemError(
       {
@@ -342,12 +380,20 @@
     problem = null;
     try {
       const sentAt = stamp();
-      const page = await listAlbums(api, null, controller.signal, "owned", undefined, texts.loadFailed);
+      const page = await listAlbums(
+        api,
+        null,
+        controller.signal,
+        "owned",
+        undefined,
+        texts.loadFailed,
+      );
       read(page.items);
       items = page.items;
       nextCursor = page.nextCursor;
       pagesLoaded = 1;
-      if (page.items.length === 0 && !chosen && (await onlyShared())) listing = "shared";
+      if (page.items.length === 0 && !chosen && (await onlyShared()))
+        listing = "shared";
       status = "ready";
       distrust(page.items, sentAt);
     } catch (error) {
@@ -364,7 +410,14 @@
     moreProblem = null;
     try {
       const sentAt = stamp();
-      const page = await listAlbums(api, nextCursor, controller.signal, "owned", undefined, texts.loadFailed);
+      const page = await listAlbums(
+        api,
+        nextCursor,
+        controller.signal,
+        "owned",
+        undefined,
+        texts.loadFailed,
+      );
       const holdsFocus = moreArea?.contains(focusedElement()) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
@@ -393,7 +446,10 @@
    * entry starts with none and the point at which that read answered; an album answer then moves it
    * on to its revision.
    */
-  const seen: Record<string, { revision: number | null; readAt: number } | undefined> = {};
+  const seen: Record<
+    string,
+    { revision: number | null; readAt: number } | undefined
+  > = {};
 
   /** A read of the list answered: what it shows is the albums as they were before that moment. */
   function read(listed: readonly AlbumSummary[]): void {
@@ -415,7 +471,10 @@
     const held = items.find((item) => item.id === album.id);
     const entry = seen[album.id];
     if (!held || !entry) return;
-    const newer = entry.revision === null ? sentAt > entry.readAt : album.revision > entry.revision;
+    const newer =
+      entry.revision === null
+        ? sentAt > entry.readAt
+        : album.revision > entry.revision;
     if (!newer) return;
     entry.revision = album.revision;
     entry.readAt = stamp();
@@ -530,14 +589,29 @@
     for (const id of missing) unavailable.delete(id);
     try {
       let cursor: string | null = null;
-      for (let pages = 0; pages < pagesLoaded + 1 && missing.size > 0; pages += 1) {
-        const answer = await listAlbums(api, cursor, controller.signal, "owned", undefined, texts.loadFailed);
+      for (
+        let pages = 0;
+        pages < pagesLoaded + 1 && missing.size > 0;
+        pages += 1
+      ) {
+        const answer = await listAlbums(
+          api,
+          cursor,
+          controller.signal,
+          "owned",
+          undefined,
+          texts.loadFailed,
+        );
         if (controller.signal.aborted) return;
         for (const fresh of answer.items) {
           const settledAt = targets.get(fresh.id);
           if (settledAt === undefined || !missing.delete(fresh.id)) continue;
           // A read sent before the removal settled says nothing about it.
-          if (sentAt <= settledAt || dirty.get(fresh.id) !== settledAt || pending.has(fresh.id))
+          if (
+            sentAt <= settledAt ||
+            dirty.get(fresh.id) !== settledAt ||
+            pending.has(fresh.id)
+          )
             continue;
           countRead(fresh, sentAt);
           dirty.delete(fresh.id);
@@ -553,9 +627,11 @@
     for (const id of missing) if (dirty.has(id)) unavailable.add(id);
     // A removal that settled while this read was out, or that this read was sent before, is read
     // again once: the one refresh in flight and at most one behind it.
-    const behind = again || [...dirty.values()].some((settledAt) => settledAt > sentAt);
+    const behind =
+      again || [...dirty.values()].some((settledAt) => settledAt > sentAt);
     again = false;
-    if (behind && route.kind === "list" && !controller.signal.aborted) void refreshCounts();
+    if (behind && route.kind === "list" && !controller.signal.aborted)
+      void refreshCounts();
   }
 
   /**
@@ -567,7 +643,11 @@
     const entry = seen[fresh.id];
     const newer = entry !== undefined && sentAt > entry.readAt;
     items = items.map((held) =>
-      held.id !== fresh.id ? held : newer ? fresh : { ...held, count: fresh.count, shared: fresh.shared },
+      held.id !== fresh.id
+        ? held
+        : newer
+          ? fresh
+          : { ...held, count: fresh.count, shared: fresh.shared },
     );
     if (newer) seen[fresh.id] = { revision: null, readAt: stamp() };
   }
@@ -603,7 +683,10 @@
     await focusAlbum(album, true);
   }
 
-  async function focusAlbum(album: AlbumSummary, recovered = false): Promise<void> {
+  async function focusAlbum(
+    album: AlbumSummary,
+    recovered = false,
+  ): Promise<void> {
     // The dialog closing is not the end of a create that is still reading the list again.
     if (!recovered && recovering?.id === album.id) return;
     await tick();
@@ -638,187 +721,215 @@
     }}
   >
     {#snippet children({ default: AlbumDetailScreen })}
-        <AlbumDetailScreen
-          {ctx}
-          {api}
-          signal={controller.signal}
-          id={route.kind === "detail" ? route.id : null}
-          onback={() => {
-            onnavigate(ALBUMS_PATH);
-          }}
-          {openFile}
-          {onannounce}
-          {step}
-          {onstepped}
-          onedited={(album: AlbumDetail, sentAt: number) => {
-            edited(album, sentAt);
-            onchange?.();
-          }}
-          onremovalstart={removalStart}
-          onremovalsettled={(id: string, changed: boolean) => {
-            removalSettled(id, changed);
-            onchange?.();
-          }}
-          onsharechange={(id: string) => {
-            albumChanged(id);
-            onchange?.();
-          }}
-          onadded={(id: string) => {
-            albumChanged(id);
-            onchange?.();
-          }}
-          onseen={(id: string) => {
-            seenAt.set(id, stamp());
-            onchange?.();
-          }}
-        />
+      <AlbumDetailScreen
+        {ctx}
+        {api}
+        signal={controller.signal}
+        id={route.kind === "detail" ? route.id : null}
+        onback={() => {
+          onnavigate(ALBUMS_PATH);
+        }}
+        {openFile}
+        {onannounce}
+        {step}
+        {onstepped}
+        onedited={(album: AlbumDetail, sentAt: number) => {
+          edited(album, sentAt);
+          onchange?.();
+        }}
+        onremovalstart={removalStart}
+        onremovalsettled={(id: string, changed: boolean) => {
+          removalSettled(id, changed);
+          onchange?.();
+        }}
+        onsharechange={(id: string) => {
+          albumChanged(id);
+          onchange?.();
+        }}
+        onadded={(id: string) => {
+          albumChanged(id);
+          onchange?.();
+        }}
+        onseen={(id: string) => {
+          seenAt.set(id, stamp());
+          onchange?.();
+        }}
+      />
     {/snippet}
   </Lazy>
 {:else}
-<section
-  bind:this={section}
-  class="albums"
-  aria-label={texts.title}
-  aria-busy={status === "loading" || undefined}
->
-  {#if listing === "left"}
-    <Lazy load={() => import("./LeftBehindAlbums.svelte")} onback={backFromLeftBehind}>
-      {#snippet children({ default: LeftBehindAlbums })}
-      <LeftBehindAlbums
-        {api}
-        signal={controller.signal}
-        albums={leftBehind}
-        names={formers}
+  <section
+    bind:this={section}
+    class="albums"
+    aria-label={texts.title}
+    aria-busy={status === "loading" || undefined}
+  >
+    {#if listing === "left"}
+      <Lazy
+        load={() => import("./LeftBehindAlbums.svelte")}
         onback={backFromLeftBehind}
-        ondeleted={(id: string) => {
-          leftBehind = leftBehind.filter((album) => album.id !== id);
-        }}
-        {onannounce}
-      />
-      {/snippet}
-    </Lazy>
-  {:else}
-  <div class="head" class:tabbed={tabs} class:long={translated()}>
-    {@render tabs?.()}
-    <h1 class="heading" class:unseen={tabs} tabindex="-1" data-albums-heading bind:this={heading}>{texts.title}</h1>
-    <div class="actions">
-      {#if offersDownload(ctx)}
-        <Lazy load={() => import("./AlbumReview.svelte")}>
-          {#snippet children({ default: AlbumReview })}
-            <AlbumReview {ctx} signal={controller.signal} {onnavigate} />
+      >
+        {#snippet children({ default: LeftBehindAlbums })}
+          <LeftBehindAlbums
+            {api}
+            signal={controller.signal}
+            albums={leftBehind}
+            names={formers}
+            onback={backFromLeftBehind}
+            ondeleted={(id: string) => {
+              leftBehind = leftBehind.filter((album) => album.id !== id);
+            }}
+            {onannounce}
+          />
+        {/snippet}
+      </Lazy>
+    {:else}
+      <div class="head" class:tabbed={tabs} class:long={translated()}>
+        {@render tabs?.()}
+        <h1
+          class="heading"
+          class:unseen={tabs}
+          tabindex="-1"
+          data-albums-heading
+          bind:this={heading}
+        >
+          {texts.title}
+        </h1>
+        <div class="actions">
+          {#if offersDownload(ctx)}
+            <Lazy load={() => import("./AlbumReview.svelte")}>
+              {#snippet children({ default: AlbumReview })}
+                <AlbumReview {ctx} signal={controller.signal} {onnavigate} />
+              {/snippet}
+            </Lazy>
+          {/if}
+          {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
+        </div>
+      </div>
+      <div
+        class="switch"
+        role="group"
+        aria-label={texts.switch}
+        bind:this={switcher}
+      >
+        <Button
+          variant={listing === "mine" ? "secondary" : "quiet"}
+          aria-pressed={listing === "mine"}
+          onclick={() => {
+            chosen = true;
+            listing = "mine";
+            void readMine();
+            void refreshOwn();
+          }}
+        >
+          {texts.mine}<NewCount count={newMineCount} />
+        </Button>
+        <Button
+          variant={listing === "shared" ? "secondary" : "quiet"}
+          aria-pressed={listing === "shared"}
+          onclick={() => {
+            chosen = true;
+            listing = "shared";
+            refreshShared();
+          }}
+        >
+          {texts.sharedWithMe}<NewCount count={newSharedCount} />
+        </Button>
+        <Button
+          variant={listing === "links" ? "secondary" : "quiet"}
+          aria-pressed={listing === "links"}
+          onclick={() => {
+            chosen = true;
+            listing = "links";
+          }}
+        >
+          {texts.links}
+        </Button>
+      </div>
+      {#if phones && phonesFirst && listing !== "links"}<div class="phones">
+          {@render phones()}
+        </div>{/if}
+
+      {#if listing === "links"}
+        <Lazy load={() => import("./SharedLinks.svelte")}>
+          {#snippet children({ default: SharedLinks })}
+            <SharedLinks {ctx} signal={controller.signal} />
           {/snippet}
         </Lazy>
+      {:else if listing === "shared"}
+        <SharedAlbums
+          {api}
+          signal={controller.signal}
+          items={shared.items}
+          problem={sharedProblem}
+          onretry={() => {
+            sharedProblem = null;
+            refreshShared();
+          }}
+          marker={sharedMarker}
+          {onmenu}
+          onopen={(id: string) => {
+            onnavigate(albumPath(id));
+          }}
+        />
+      {:else if status === "loading"}
+        <div class="state"><Spinner label={texts.loading} /></div>
+      {:else if status === "error" && problem}
+        <div class="state"><ProblemView {problem} onretry={retry} /></div>
+      {:else if items.length === 0}
+        <div class="state">
+          <EmptyState
+            icon="photos"
+            title={texts.none}
+            description={texts.noneMeaning}
+            actions={newAlbum}
+          />
+        </div>
+      {:else}
+        <AlbumGrid
+          {api}
+          {items}
+          {onmenu}
+          onopen={(id: string) => {
+            onnavigate(albumPath(id));
+          }}
+          caption={(album: AlbumSummary) =>
+            unavailable.has(album.id) && !pending.has(album.id)
+              ? texts.countUnavailable
+              : dirty.has(album.id) || pending.has(album.id)
+                ? texts.countUpdating
+                : ownCaption(album, texts)}
+          marker={(album: AlbumSummary) =>
+            ownMarker(album, seen[album.id]?.readAt ?? 0)}
+        />
+        {#if more === "error" && moreProblem}
+          <p class="more-problem">{moreProblem.title}</p>
+        {/if}
+        {#if nextCursor !== null}
+          <div class="more" bind:this={moreArea}>
+            <Button loading={more === "loading"} onclick={showMore}>
+              {texts.more}
+            </Button>
+          </div>
+        {/if}
       {/if}
-      {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
-    </div>
-  </div>
-  <div class="switch" role="group" aria-label={texts.switch} bind:this={switcher}>
-    <Button
-      variant={listing === "mine" ? "secondary" : "quiet"}
-      aria-pressed={listing === "mine"}
-      onclick={() => {
-        chosen = true;
-        listing = "mine";
-        void readMine();
-        void refreshOwn();
-      }}
-      >{texts.mine}<NewCount count={newMineCount} /></Button
-    >
-    <Button
-      variant={listing === "shared" ? "secondary" : "quiet"}
-      aria-pressed={listing === "shared"}
-      onclick={() => {
-        chosen = true;
-        listing = "shared";
-        refreshShared();
-      }}
-      >{texts.sharedWithMe}<NewCount count={newSharedCount} /></Button
-    >
-    <Button
-      variant={listing === "links" ? "secondary" : "quiet"}
-      aria-pressed={listing === "links"}
-      onclick={() => {
-        chosen = true;
-        listing = "links";
-      }}>{texts.links}</Button
-    >
-  </div>
-  {#if phones && phonesFirst && listing !== "links"}<div class="phones">{@render phones()}</div>{/if}
-
-  {#if listing === "links"}
-    <Lazy load={() => import("./SharedLinks.svelte")}>
-      {#snippet children({ default: SharedLinks })}
-        <SharedLinks {ctx} signal={controller.signal} />
-      {/snippet}
-    </Lazy>
-  {:else if listing === "shared"}
-    <SharedAlbums
-      {api}
-      signal={controller.signal}
-      items={shared.items}
-      problem={sharedProblem}
-      onretry={() => {
-        sharedProblem = null;
-        refreshShared();
-      }}
-      marker={sharedMarker}
-      {onmenu}
-      onopen={(id: string) => {
-        onnavigate(albumPath(id));
-      }}
-    />
-  {:else if status === "loading"}
-    <div class="state"><Spinner label={texts.loading} /></div>
-  {:else if status === "error" && problem}
-    <div class="state"><ProblemView {problem} onretry={retry} /></div>
-  {:else if items.length === 0}
-    <div class="state">
-      <EmptyState
-        icon="photos"
-        title={texts.none}
-        description={texts.noneMeaning}
-        actions={newAlbum}
-      />
-    </div>
-  {:else}
-    <AlbumGrid
-      {api}
-      {items}
-      {onmenu}
-      onopen={(id: string) => {
-        onnavigate(albumPath(id));
-      }}
-      caption={(album: AlbumSummary) =>
-        unavailable.has(album.id) && !pending.has(album.id)
-          ? texts.countUnavailable
-          : dirty.has(album.id) || pending.has(album.id)
-            ? texts.countUpdating
-            : ownCaption(album, texts)}
-      marker={(album: AlbumSummary) =>
-        ownMarker(album, seen[album.id]?.readAt ?? 0)}
-    />
-    {#if more === "error" && moreProblem}
-      <p class="more-problem">{moreProblem.title}</p>
+      {#if listing === "mine" && status === "ready" && leftBehind.length > 0}
+        <div class="more" bind:this={leftEntry}>
+          <Button
+            variant="quiet"
+            onclick={() => {
+              listing = "left";
+            }}
+          >
+            {texts.leftBehind.entry(leftBehind.length)}
+          </Button>
+        </div>
+      {/if}
+      {#if phones && !phonesFirst && listing !== "links"}<div class="phones">
+          {@render phones()}
+        </div>{/if}
     {/if}
-    {#if nextCursor !== null}
-      <div class="more" bind:this={moreArea}>
-        <Button loading={more === "loading"} onclick={showMore}>{texts.more}</Button>
-      </div>
-    {/if}
-  {/if}
-  {#if listing === "mine" && status === "ready" && leftBehind.length > 0}
-    <div class="more" bind:this={leftEntry}>
-      <Button
-        variant="quiet"
-        onclick={() => {
-          listing = "left";
-        }}>{texts.leftBehind.entry(leftBehind.length)}</Button
-      >
-    </div>
-  {/if}
-  {#if phones && !phonesFirst && listing !== "links"}<div class="phones">{@render phones()}</div>{/if}
-  {/if}
-</section>
+  </section>
 {/if}
 
 <NewAlbum

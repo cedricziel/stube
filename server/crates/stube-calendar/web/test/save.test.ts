@@ -21,7 +21,9 @@ async function open(fake = new Fake()) {
     if ((button as HTMLButtonElement).disabled) throw new Error("Loading");
   });
   const choose = async (name: string) => {
-    await fireEvent.click(view.getByRole("button", { name: `More for ${name}` }));
+    await fireEvent.click(
+      view.getByRole("button", { name: `More for ${name}` }),
+    );
     await fireEvent.click(
       await view.findByRole("menuitem", { name: "Save as a file" }),
     );

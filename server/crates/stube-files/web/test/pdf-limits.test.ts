@@ -7,7 +7,10 @@ const LIGHT = 1;
 
 const outer = (page: object) => countStep(page, false, OPS, LIGHT, null);
 const line = (page: object, isInner: boolean, numbers: number) =>
-  countStep(page, isInner, OPS, OPS.constructPath, [OPS.stroke, [new Float32Array(numbers)]]);
+  countStep(page, isInner, OPS, OPS.constructPath, [
+    OPS.stroke,
+    [new Float32Array(numbers)],
+  ]);
 
 it("lines_inside_several_steps_of_one_batch_count_together", () => {
   const page = {};
@@ -28,7 +31,10 @@ it("the_lines_of_a_page_and_those_inside_its_steps_count_together", () => {
 
 it("lines_count_until_the_window_had_its_turn", () => {
   // PDF.js looks at the clock after every eleventh step.
-  for (const [between, refused] of [[9, true], [10, false]] as const) {
+  for (const [between, refused] of [
+    [9, true],
+    [10, false],
+  ] as const) {
     const page = {};
     outer(page);
     line({}, true, 90_000);

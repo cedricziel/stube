@@ -51,7 +51,10 @@ async function openAlbum(width: number) {
             has_motion: false,
             thumbhash: null,
             thumb_v: "1",
-            added_by: n % 2 === 1 ? "stube:core:account:00000000-0000-7000-8000-000000000001" : SAM,
+            added_by:
+              n % 2 === 1
+                ? "stube:core:account:00000000-0000-7000-8000-000000000001"
+                : SAM,
           })),
           next_cursor: null,
         }),
@@ -76,8 +79,13 @@ async function openAlbum(width: number) {
   mounted.push(() => void handle.unmount());
 }
 
-const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
-const bar = () => document.querySelector<HTMLElement>('[role="toolbar"][aria-label="Selection"]');
+const tiles = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+];
+const bar = () =>
+  document.querySelector<HTMLElement>(
+    '[role="toolbar"][aria-label="Selection"]',
+  );
 const named = (name: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name,
@@ -116,16 +124,23 @@ describe.each([
     await tap(1);
 
     await waitFor(() => {
-      expect(document.querySelector("[data-selection-reason]")?.textContent.trim()).not.toBe("");
+      expect(
+        document.querySelector("[data-selection-reason]")?.textContent.trim(),
+      ).not.toBe("");
     });
     expect(tiles()[0]?.getBoundingClientRect().top).toBe(top);
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
     inside(bar());
     inside(document.querySelector("[data-selection-reason]"));
-    const reason = document.querySelector<HTMLElement>("[data-selection-reason]");
+    const reason = document.querySelector<HTMLElement>(
+      "[data-selection-reason]",
+    );
     if (!reason) throw new Error("no reason");
     const line = Number.parseFloat(getComputedStyle(reason).lineHeight);
-    if (width >= 390) expect(reason.getBoundingClientRect().height).toBeLessThan(line * 1.5);
+    if (width >= 390)
+      expect(reason.getBoundingClientRect().height).toBeLessThan(line * 1.5);
     await waitFor(() => {
       inside(named("Download"));
     });

@@ -67,8 +67,10 @@ const EDITED =
   "edited bearbeitet modifié modifiée editado editada modificato modificata bewerkt edytowane redigerad redigeret redigert muokattu upraveno 編集済み 已修改 수정됨".split(
     " ",
   );
-const VIDEO = /\.(?:mp4|mov|mkv|webm|3gp|avi|m4v|mp|mpg|mpeg|wmv|mts|m2ts|flv|vob|asf|3g2|divx)$/i;
-const OTHER_PHOTO = /\.(?:bmp|jp2|jxl|psd|svg|ico|srw|pef|x3f|nrw|raw|jfif|jpe)$/i;
+const VIDEO =
+  /\.(?:mp4|mov|mkv|webm|3gp|avi|m4v|mp|mpg|mpeg|wmv|mts|m2ts|flv|vob|asf|3g2|divx)$/i;
+const OTHER_PHOTO =
+  /\.(?:bmp|jp2|jxl|psd|svg|ico|srw|pef|x3f|nrw|raw|jfif|jpe)$/i;
 /** MP4 under another name. */
 const MP4 = /\.(?:m4v|mp)$/i;
 /** What a Mac adds to a ZIP for its own use: these look like pictures and details, but are neither. */
@@ -78,16 +80,20 @@ const BROKEN = NOTES.broken;
 /** The line of a JSON file that nobody could read, whether or not a picture needs it. */
 export const UNREAD = NOTES.unread;
 export const UNSURE = NOTES.unsure;
-export const NO_PICTURE =
-  NOTES.noPicture;
+export const NO_PICTURE = NOTES.noPicture;
 const IN_TRASH = NOTES.inTrash;
 /** What exports hold besides pictures. */
-const PLAIN = /(?:\.(?:html?|css|js|txt|csv)|(?:^|\/)(?:\.DS_Store|Thumbs\.db|desktop\.ini))$/i;
+const PLAIN =
+  /(?:\.(?:html?|css|js|txt|csv)|(?:^|\/)(?:\.DS_Store|Thumbs\.db|desktop\.ini))$/i;
 
 const YEAR_ALBUM =
   /^(?:(?:photos from|photos de|photos du|fotos von|fotos aus|fotos de|fotos del|foto del|foto dal|foto['’]s uit|zdjęcia z|foton från|bilder från|bilder fra|billeder fra|kuvat vuodelta|fotky z) (?:19|20)\d\d|(?:19|20)\d\d\s?年の写真)$/i;
 const YEAR = /^(?:19|20)\d\d(?!\d)|(?<!\d)(?:19|20)\d\d$/;
-const ARCHIVE = new Set("archive archives archiv archivo archivio archief arquivo arkiv アーカイブ".split(" "));
+const ARCHIVE = new Set(
+  "archive archives archiv archivo archivio archief arquivo arkiv アーカイブ".split(
+    " ",
+  ),
+);
 const TRASH = new Set(
   "trash bin papierkorb corbeille papelera cestino prullenbak lixeira lixo kosz papperskorg papirkurv papirkurven ゴミ箱".split(
     " ",
@@ -111,8 +117,11 @@ function byFolder<T extends { readonly folder: string }>(all: readonly T[]) {
 }
 
 const record = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-const text = (value: unknown): string => (typeof value === "string" ? value.normalize() : "");
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const text = (value: unknown): string =>
+  typeof value === "string" ? value.normalize() : "";
 
 function place(...candidates: readonly unknown[]): Place | null {
   for (const candidate of candidates) {
@@ -127,7 +136,10 @@ function place(...candidates: readonly unknown[]): Place | null {
       return {
         latitude,
         longitude,
-        altitude: typeof altitude === "number" && Number.isFinite(altitude) ? altitude : 0,
+        altitude:
+          typeof altitude === "number" && Number.isFinite(altitude)
+            ? altitude
+            : 0,
       };
   }
   return null;
@@ -135,7 +147,8 @@ function place(...candidates: readonly unknown[]): Place | null {
 
 function time(value: unknown): number | null {
   const { timestamp } = record(value);
-  if (typeof timestamp !== "string" || !/^-?\d{1,12}$/.test(timestamp)) return null;
+  if (typeof timestamp !== "string" || !/^-?\d{1,12}$/.test(timestamp))
+    return null;
   const taken = Number(timestamp) * 1000;
   // Before the first photograph, or a hundred years ahead, is no date.
   return taken > Date.UTC(1820, 0) && taken < Date.UTC(2130, 0) ? taken : null;
@@ -173,7 +186,8 @@ async function readJson(source: Source, signal: AbortSignal): Promise<Json> {
     return { ...base, kind: "broken" };
   }
   const title = text(value["title"]);
-  if (!("photoTakenTime" in value)) return { ...base, title, kind: "title" in value ? "folder" : "none" };
+  if (!("photoTakenTime" in value))
+    return { ...base, title, kind: "title" in value ? "folder" : "none" };
   return {
     ...base,
     title,
@@ -215,7 +229,8 @@ function jsonName(name: string): {
   const counted = /^(.+)\((\d+)\)$/.exec(whole);
   let plain = counted?.[1] ?? whole;
   const dot = plain.lastIndexOf(".");
-  if (dot > 0 && SUPPLEMENT.startsWith(plain.slice(dot + 1))) plain = plain.slice(0, dot);
+  if (dot > 0 && SUPPLEMENT.startsWith(plain.slice(dot + 1)))
+    plain = plain.slice(0, dot);
   return { whole, plain, counter: counted?.[2] ?? "" };
 }
 
@@ -241,16 +256,21 @@ const bytes = new TextEncoder();
  * Whether a name may have been cut at `limit`. An export may count bytes, or characters before the
  * accents were joined; this is the largest of those.
  */
-const reaches = (name: string, limit: number): boolean => bytes.encode(name.normalize("NFD")).length >= limit;
+const reaches = (name: string, limit: number): boolean =>
+  bytes.encode(name.normalize("NFD")).length >= limit;
 /** Where to look for the names that begin like this one. */
-const beginning = (name: string): string => name.slice(0, name.length >= CUT ? CUT : 4);
+const beginning = (name: string): string =>
+  name.slice(0, name.length >= CUT ? CUT : 4);
 
 const ending = (name: string): string => {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot).toLowerCase().replace(".jpeg", ".jpg") : "";
 };
 const isMedia = (name: string): boolean =>
-  accepted({ name, type: "" }) || MP4.test(name) || VIDEO.test(name) || OTHER_PHOTO.test(name);
+  accepted({ name, type: "" }) ||
+  MP4.test(name) ||
+  VIDEO.test(name) ||
+  OTHER_PHOTO.test(name);
 
 /**
  * Whether `title`, the full name of the picture before the export, can be `m`: the same name, or
@@ -259,11 +279,20 @@ const isMedia = (name: string): boolean =>
 function agrees(title: string, m: Media): "same" | "cut" | null {
   const typed = isMedia(title);
   if (typed && ending(title) !== ending(m.name)) return null;
-  const whole = Array.from(typed ? title.slice(0, title.lastIndexOf(".")) : title);
+  const whole = Array.from(
+    typed ? title.slice(0, title.lastIndexOf(".")) : title,
+  );
   for (const stem of [m.parts.stem, m.name.slice(0, m.name.lastIndexOf("."))]) {
     const held = Array.from(stem);
     if (held.length > whole.length) continue;
-    if (!held.every((c, at) => c === whole[at] || (c === "_" && !/[A-Za-z0-9]/.test(whole[at] ?? "")))) continue;
+    if (
+      !held.every(
+        (c, at) =>
+          c === whole[at] ||
+          (c === "_" && !/[A-Za-z0-9]/.test(whole[at] ?? "")),
+      )
+    )
+      continue;
     if (held.length === whole.length) return "same";
     if (reaches(m.name, PICTURE_CUT)) return "cut";
   }
@@ -274,8 +303,13 @@ function agrees(title: string, m: Media): "same" | "cut" | null {
 function shared(others: readonly Media[]): Json | null {
   const [first, ...rest] = others.map((o) => o.json);
   const told = (json: Json | null | undefined): string =>
-    JSON.stringify(json && [json.kind, json.details, json.trashed, json.archived]);
-  return first && rest.every((json) => json === first || told(json) === told(first)) ? first : null;
+    JSON.stringify(
+      json && [json.kind, json.details, json.trashed, json.archived],
+    );
+  return first &&
+    rest.every((json) => json === first || told(json) === told(first))
+    ? first
+    : null;
 }
 
 /** The same JSON file from several parts as one. The trash mark of any counts. */
@@ -301,7 +335,9 @@ function merged(jsons: readonly Json[]): Json[] {
 /** Gives every picture of one folder its JSON file, where that is certain. */
 function match(media: readonly Media[], jsons: readonly Json[]): void {
   const full = new Map(media.map((m) => [m.name, m]));
-  const plain = new Map(media.map((m) => [key(m.parts.plain, m.parts.counter), m]));
+  const plain = new Map(
+    media.map((m) => [key(m.parts.plain, m.parts.counter), m]),
+  );
   const cut = new Map<string, Media[]>();
   const stems = new Map<string, Media[]>();
   const push = (map: Map<string, Media[]>, at: string, m: Media): void => {
@@ -312,7 +348,10 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
   for (const m of media) {
     push(stems, key(m.parts.stem, m.parts.counter), m);
     if (reaches(m.parts.stem, CUT))
-      for (const start of new Set([beginning(m.parts.stem), m.parts.stem.slice(0, 4)]))
+      for (const start of new Set([
+        beginning(m.parts.stem),
+        m.parts.stem.slice(0, 4),
+      ]))
         push(cut, key(start, m.parts.counter), m);
   }
   const later: Json[] = [];
@@ -327,17 +366,22 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
   }
   // The names only say that they may belong together. The title inside decides, whole ones first.
   const taken = new Set<Json>();
-  const long = later.map((json) => ({ json, named: jsonName(json.name) })).filter((l) => reaches(l.named.plain, CUT));
+  const long = later
+    .map((json) => ({ json, named: jsonName(json.name) }))
+    .filter((l) => reaches(l.named.plain, CUT));
   type Long = (typeof long)[number];
   const fit = ({ json, named }: Long, m: Media): "same" | "cut" | null =>
     // A name that goes on where a short one ends says that the short one was not cut.
-    m.parts.plain.startsWith(named.plain) || (m.parts.stem.length >= CUT && named.plain.startsWith(m.parts.stem))
+    m.parts.plain.startsWith(named.plain) ||
+    (m.parts.stem.length >= CUT && named.plain.startsWith(m.parts.stem))
       ? json.title === ""
         ? "cut"
         : agrees(json.title, m)
       : null;
   const fitting = (one: Long, how: "same" | "cut"): Media[] =>
-    (cut.get(key(beginning(one.named.plain), one.named.counter)) ?? []).filter((m) => !m.json && fit(one, m) === how);
+    (cut.get(key(beginning(one.named.plain), one.named.counter)) ?? []).filter(
+      (m) => !m.json && fit(one, m) === how,
+    );
   for (const one of long) {
     const [only, ...more] = fitting(one, "same");
     if (!only || more.length > 0) continue;
@@ -351,7 +395,8 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
     for (const m of fitting(one, "cut")) {
       m.unsure = true;
       const alone =
-        !open.some((other) => other !== m && fit(one, other)) && !left.some((other) => other !== one && fit(other, m));
+        !open.some((other) => other !== m && fit(one, other)) &&
+        !left.some((other) => other !== one && fit(other, m));
       if (alone) m.json = one.json;
     }
   for (const m of media) {
@@ -360,13 +405,26 @@ function match(media: readonly Media[], jsons: readonly Json[]): void {
     const dash = stem.lastIndexOf("-");
     const tail = stem.slice(dash + 1);
     const edited =
-      dash > 0 && EDITED.some((word) => word === tail || (stem.length > CUT && tail !== "" && word.startsWith(tail)));
-    let originals = edited ? (stems.get(key(stem.slice(0, dash), counter)) ?? []) : [];
-    for (const like of [(o: Media) => o.video === m.video, (o: Media) => ending(o.name) === ending(m.name)])
+      dash > 0 &&
+      EDITED.some(
+        (word) =>
+          word === tail ||
+          (stem.length > CUT && tail !== "" && word.startsWith(tail)),
+      );
+    let originals = edited
+      ? (stems.get(key(stem.slice(0, dash), counter)) ?? [])
+      : [];
+    for (const like of [
+      (o: Media) => o.video === m.video,
+      (o: Media) => ending(o.name) === ending(m.name),
+    ])
       if (originals.some(like)) originals = originals.filter(like);
     // The video of a Live Photo: `IMG_1.MP4` with `IMG_1.HEIC`, `X.MP` with `X.MP.jpg`.
     const stills = m.video
-      ? [...(stems.get(key(stem, counter)) ?? []), ...(stems.get(key(m.name, "")) ?? [])].filter((o) => !o.video)
+      ? [
+          ...(stems.get(key(stem, counter)) ?? []),
+          ...(stems.get(key(m.name, "")) ?? []),
+        ].filter((o) => !o.video)
       : [];
     for (const lenders of [originals, stills])
       if (!m.json && (m.json = shared(lenders))) {
@@ -394,7 +452,12 @@ export async function readExport(
   for (const source of selection.sources) {
     const [folder, name] = split(source.path);
     if (MAC.test(source.path)) {
-      lines.push({ path: source.path, outcome: "other", note: NOTES.macFile, listed: false });
+      lines.push({
+        path: source.path,
+        outcome: "other",
+        note: NOTES.macFile,
+        listed: false,
+      });
       continue;
     }
     const shows = accepted({ name, type: "" }) || MP4.test(name);
@@ -451,7 +514,9 @@ export async function readExport(
   const mediaIn = byFolder(media);
   const jsonsIn = byFolder(jsons);
   for (const [folder, held] of mediaIn) {
-    const all = (jsonsIn.get(folder) ?? []).filter((json) => json.kind === "picture" || json.kind === "broken");
+    const all = (jsonsIn.get(folder) ?? []).filter(
+      (json) => json.kind === "picture" || json.kind === "broken",
+    );
     const times = new Map<string, number>();
     for (const m of held) times.set(m.name, (times.get(m.name) ?? 0) + 1);
     match(
@@ -467,7 +532,8 @@ export async function readExport(
   }
 
   const inTrash = (folder: string): boolean => {
-    const named = jsonsIn.get(folder)?.some((json) => json.kind === "folder") ?? false;
+    const named =
+      jsonsIn.get(folder)?.some((json) => json.kind === "folder") ?? false;
     return !named && TRASH.has(split(folder)[1].toLowerCase());
   };
   const items: ExportItem[] = [];
@@ -482,7 +548,13 @@ export async function readExport(
           : unsure
             ? NOTES.trashedName
             : IN_TRASH;
-      for (const { path } of m.sources) lines.push({ path, outcome: "trash", note, listed: lender !== null || unsure });
+      for (const { path } of m.sources)
+        lines.push({
+          path,
+          outcome: "trash",
+          note,
+          listed: lender !== null || unsure,
+        });
       continue;
     }
     const note =
@@ -516,9 +588,17 @@ export async function readExport(
   const used = new Set(media.flatMap((m) => m.json?.sources ?? []));
   for (const json of jsons) {
     const path = pathOf(json);
-    if (json.kind === "none") lines.push({ path, outcome: "other", note: NOTES.describesNothing, listed: false });
+    if (json.kind === "none")
+      lines.push({
+        path,
+        outcome: "other",
+        note: NOTES.describesNothing,
+        listed: false,
+      });
     else {
-      const placed = json.kind === "folder" || json.sources.some((source) => used.has(source));
+      const placed =
+        json.kind === "folder" ||
+        json.sources.some((source) => used.has(source));
       const note = json.kind === "broken" ? UNREAD : placed ? null : NO_PICTURE;
       lines.push({ path, outcome: "details", note, listed: note !== null });
     }
@@ -542,7 +622,8 @@ export async function readExport(
     albums: albums.map((album) => {
       if (first.has(album)) return album;
       let title = album.title;
-      for (let n = 2; titles.has(title); n += 1) title = `${album.title} (${String(n)})`;
+      for (let n = 2; titles.has(title); n += 1)
+        title = `${album.title} (${String(n)})`;
       titles.add(title);
       return { ...album, title };
     }),
@@ -551,7 +632,11 @@ export async function readExport(
 }
 
 /** The title of the album `folder` stands for; null when it is none. */
-function albumTitle(folder: string, jsons: readonly Json[], folders: readonly string[]): string | null {
+function albumTitle(
+  folder: string,
+  jsons: readonly Json[],
+  folders: readonly string[],
+): string | null {
   const name = split(folder)[1];
   const own = jsons.find((json) => json.kind === "folder");
   const stated = own?.title.trim() ?? "";
@@ -566,11 +651,15 @@ function albumTitle(folder: string, jsons: readonly Json[], folders: readonly st
     // Exports number the folders of albums with one title. The number does not depend on which parts
     // were chosen, so an album keeps its title when they are imported one at a time.
     const number = /\((\d+)\)$/.exec(name);
-    return number && !title.endsWith(number[0]) ? `${title} (${String(Number(number[1]) + 1)})` : title;
+    return number && !title.endsWith(number[0])
+      ? `${title} (${String(Number(number[1]) + 1)})`
+      : title;
   }
   const lower = name.toLowerCase();
   const container = folders.some((other) => other.startsWith(`${folder}/`));
-  return container || YEAR.test(name) || ARCHIVE.has(lower) || TRASH.has(lower) ? null : title;
+  return container || YEAR.test(name) || ARCHIVE.has(lower) || TRASH.has(lower)
+    ? null
+    : title;
 }
 
 const escape = (value: string): string =>
@@ -583,7 +672,11 @@ const escape = (value: string): string =>
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
-const coordinate = (value: number, positive: string, negative: string): string => {
+const coordinate = (
+  value: number,
+  positive: string,
+  negative: string,
+): string => {
   const size = Math.abs(value);
   const degrees = Math.trunc(size);
   return `${String(degrees)},${((size - degrees) * 60).toFixed(6)}${value < 0 ? negative : positive}`;
@@ -591,7 +684,8 @@ const coordinate = (value: number, positive: string, negative: string): string =
 
 /** Whether there is anything to say. */
 export const speaks = (details: Details | null): details is Details =>
-  details !== null && (details.taken !== null || details.caption !== "" || details.place !== null);
+  details !== null &&
+  (details.taken !== null || details.caption !== "" || details.place !== null);
 
 /** The details as an XMP file that only fills gaps (design D7); null when there is nothing to say. */
 export function xmpFor(details: Details): string | null {
@@ -599,7 +693,9 @@ export function xmpFor(details: Details): string | null {
   if (!speaks(details)) return null;
   const fields = ["<stube:supplement>True</stube:supplement>"];
   if (taken !== null)
-    fields.push(`<exif:DateTimeOriginal>${new Date(taken).toISOString().slice(0, 19)}Z</exif:DateTimeOriginal>`);
+    fields.push(
+      `<exif:DateTimeOriginal>${new Date(taken).toISOString().slice(0, 19)}Z</exif:DateTimeOriginal>`,
+    );
   if (at) {
     fields.push(
       `<exif:GPSLatitude>${coordinate(at.latitude, "N", "S")}</exif:GPSLatitude>`,

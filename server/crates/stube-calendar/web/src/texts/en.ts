@@ -190,8 +190,7 @@ export const en = {
     more: (count: number, day: string) => `${String(count)} more on ${day}`,
     earlier: (count: number) =>
       `${events(count, `${String(count)} more`)} earlier`,
-    later: (count: number) =>
-      `${events(count, `${String(count)} more`)} later`,
+    later: (count: number) => `${events(count, `${String(count)} more`)} later`,
   },
   /** The question which days of an event to open. */
   which: {
@@ -767,8 +766,7 @@ export const en = {
       count === 1
         ? `Also import ${shown}, which may be private`
         : `Also import ${shown}, some of which may be private`,
-    withUnclearNote:
-      "Others can then see private events too.",
+    withUnclearNote: "Others can then see private events too.",
     withPrivateNote: "They are not private any more then.",
     do: (shown: string) => `Import ${shown}`,
     nothing: "Nothing to import",

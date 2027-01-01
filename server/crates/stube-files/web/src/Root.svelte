@@ -35,13 +35,16 @@
   /** The file or folder the window showed before, once it has moved. */
   let came = $state<string>();
   let page = $state.raw<Leaving | null>();
-  const fileOf = (path: string) => matchRoute(["/file/{id}"], path)?.params["id"];
+  const fileOf = (path: string) =>
+    matchRoute(["/file/{id}"], path)?.params["id"];
   $effect(() =>
     followRoutes(
       ctx,
       () => route,
       (next) =>
-        fileOf(next.path) === fileOf(route.path) ? true : (page?.mayLeave() ?? true),
+        fileOf(next.path) === fileOf(route.path)
+          ? true
+          : (page?.mayLeave() ?? true),
       (next) => {
         const shown = matchRoute(["/file/{id}", "/folder/{id}"], route.path);
         came = shown?.params["id"] ?? link;

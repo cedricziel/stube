@@ -166,10 +166,7 @@
       );
       keys[attempt] = undefined;
       said = {
-        text:
-          state === "stopped"
-            ? t.stop.already(name)
-            : t.stop.asked(name),
+        text: state === "stopped" ? t.stop.already(name) : t.stop.asked(name),
         hidden: true,
       };
     } catch (error) {
@@ -206,7 +203,8 @@
 </script>
 
 <p role="status">
-  {#if loading}{t.list.checking}{:else if failed}{t.list.unavailable}{:else if rows?.length === 0}{t.list.none}{/if}
+  {#if loading}{t.list.checking}{:else if failed}{t.list
+      .unavailable}{:else if rows?.length === 0}{t.list.none}{/if}
 </p>
 <p
   role="status"

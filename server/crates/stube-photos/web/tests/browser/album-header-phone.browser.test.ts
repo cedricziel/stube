@@ -8,7 +8,9 @@ import "../../../../../../web/packages/tokens/dist/typography.css";
 
 const ALBUM = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json" },
+  });
 const mounted: (() => void)[] = [];
 
 afterEach(async () => {
@@ -87,7 +89,10 @@ function unbroken(node: HTMLElement, part: RegExp): boolean {
   const range = document.createRange();
   range.setStart(text, found.index);
   range.setEnd(text, found.index + found[0].length);
-  return new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size === 1;
+  return (
+    new Set([...range.getClientRects()].map((box) => Math.round(box.top)))
+      .size === 1
+  );
 }
 
 describe("The album's header on a phone", () => {
@@ -119,10 +124,21 @@ describe("The album's header on a phone", () => {
       // At its own width and at every narrower one a longer language could leave it.
       for (let room = line.clientWidth; room >= 200; room -= 3) {
         line.style.width = `${String(room)}px`;
-        expect(unbroken(line, /4,213\sphotos/), `photos at ${String(room)}`).toBe(true);
-        expect(unbroken(line, /87\svideos/), `videos at ${String(room)}`).toBe(true);
-        expect(unbroken(line, new RegExp(`${said}\\snew`)), `new at ${String(room)}`).toBe(true);
-        expect(unbroken(line, /Dec\s30,\s2025.*Jul\s12,\s2026/), `dates at ${String(room)}`).toBe(true);
+        expect(
+          unbroken(line, /4,213\sphotos/),
+          `photos at ${String(room)}`,
+        ).toBe(true);
+        expect(unbroken(line, /87\svideos/), `videos at ${String(room)}`).toBe(
+          true,
+        );
+        expect(
+          unbroken(line, new RegExp(`${said}\\snew`)),
+          `new at ${String(room)}`,
+        ).toBe(true);
+        expect(
+          unbroken(line, /Dec\s30,\s2025.*Jul\s12,\s2026/),
+          `dates at ${String(room)}`,
+        ).toBe(true);
       }
     },
   );

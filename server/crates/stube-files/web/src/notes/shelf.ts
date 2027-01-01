@@ -3,10 +3,22 @@
  * page ended (`files-offline-notes`, "Keep unsaved text on the device").
  */
 import type { ModuleContext } from "@stube/sdk";
-import { type Base, type Keys, keysOf, newKeysOf, tooOld } from "../note-save.ts";
+import {
+  type Base,
+  type Keys,
+  keysOf,
+  newKeysOf,
+  tooOld,
+} from "../note-save.ts";
 import { find } from "./began.ts";
 import type { Draft } from "./desk.ts";
-import { type Attempt, type Began, hashOf, Kept, type KeptText } from "./kept.ts";
+import {
+  type Attempt,
+  type Began,
+  hashOf,
+  Kept,
+  type KeptText,
+} from "./kept.ts";
 
 /** A save that may have reached the server. */
 export interface Sent {
@@ -92,7 +104,9 @@ export class Shelf {
   write(id: string): Promise<void> {
     clearTimeout(this.#timers.get(id));
     this.#timers.delete(id);
-    const line = (this.#lines.get(id) ?? Promise.resolve()).then(() => this.#write(id));
+    const line = (this.#lines.get(id) ?? Promise.resolve()).then(() =>
+      this.#write(id),
+    );
     this.#lines.set(id, line);
     return line;
   }
@@ -124,7 +138,10 @@ export class Shelf {
       if (!one) return [];
       const file = one.held.draft.base?.file;
       // A second text of the same note is saved as if from another window.
-      const id = later || one.gone || !file || this.#records.has(file) ? one.record : file;
+      const id =
+        later || one.gone || !file || this.#records.has(file)
+          ? one.record
+          : file;
       this.#records.set(id, one.record);
       this.#there.add(id);
       this.#safe.add(id);
@@ -190,13 +207,24 @@ export class Shelf {
     return { file, etag, hash: await hash };
   }
 
-  async #find(record: string, kept: KeptText): Promise<(Back & { record: string }) | undefined> {
+  async #find(
+    record: string,
+    kept: KeptText,
+  ): Promise<(Back & { record: string }) | undefined> {
     const { attempt, book, parent, within, name, text } = kept;
     const began = attempt?.base ?? kept.base;
-    const makes = attempt && !attempt.base ? this.#makes(book, attempt) : undefined;
+    const makes =
+      attempt && !attempt.base ? this.#makes(book, attempt) : undefined;
     if (!began) {
-      const held: Held = { draft: { base: undefined, book, parent, within, name, text }, sent: makes };
-      return { record, held, ...(makes && tooOld(makes.keys) && { maybe: true }) };
+      const held: Held = {
+        draft: { base: undefined, book, parent, within, name, text },
+        sent: makes,
+      };
+      return {
+        record,
+        held,
+        ...(makes && tooOld(makes.keys) && { maybe: true }),
+      };
     }
     const found = await find(this.#ctx.api, text, began, this.#ctx.signal);
     if (found.kind === "saved" && !attempt?.base && !kept.undo) {
@@ -208,7 +236,8 @@ export class Shelf {
     const base = found.kind === "goes-on" ? found.base : { file, etag };
     const draft = { base, book, parent, name, text };
     const undo = kept.undo && { undo: true as const };
-    if (found.kind === "no-access") return { record, held: { draft, sent: makes, ...undo }, gone: true };
+    if (found.kind === "no-access")
+      return { record, held: { draft, sent: makes, ...undo }, gone: true };
     if (!attempt?.base) return { record, held: { draft, ...undo } };
     // The server knows this very request by its key, so its version stays as it was sent.
     const sent = {
@@ -230,7 +259,10 @@ export class Shelf {
   }
 
   /** The request for a new note, which the server knows by its key. */
-  #makes(book: string, { parent, within, name, text, key, copyKey, at }: Attempt): Sent {
+  #makes(
+    book: string,
+    { parent, within, name, text, key, copyKey, at }: Attempt,
+  ): Sent {
     const draft: Draft = { base: undefined, book, parent, within, name, text };
     return { draft, keys: newKeysOf(draft, { key, copyKey, at }) };
   }

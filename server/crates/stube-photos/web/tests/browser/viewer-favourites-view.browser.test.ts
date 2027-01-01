@@ -25,19 +25,26 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** A library whose favourites change as the member unfavourites, answering both views. */
 function start(items: ReturnType<typeof tile>[], route: string) {
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+  });
   // The test server has no media. A failed thumbnail is replaced by the unavailable tile.
   const mediaUrl = ctx.api.mediaUrl.bind(ctx.api);
   ctx.api.mediaUrl = (path) =>
     new URL(path, location.origin).pathname.endsWith("/thumbnail/thumb")
       ? "data:image/svg+xml," +
-        encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2"/></svg>')
+        encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2"/></svg>',
+        )
       : mediaUrl(path);
   let version = 0;
   ctx.api.fetch = (path, init) => {
@@ -46,16 +53,23 @@ function start(items: ReturnType<typeof tile>[], route: string) {
       url.searchParams.get("view") === "favourites"
         ? items.filter((item) => item.favourite)
         : items;
-    const monthOf = (item: { taken_local: string }) => item.taken_local.slice(0, 7);
+    const monthOf = (item: { taken_local: string }) =>
+      item.taken_local.slice(0, 7);
     if (url.pathname === "/api/photos/v1/assets/state") {
-      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      const body = JSON.parse(
+        typeof init?.body === "string" ? init.body : "{}",
+      ) as {
         assets: string[];
         favourite: boolean;
       };
-      for (const item of items) if (body.assets.includes(item.id)) item.favourite = body.favourite;
+      for (const item of items)
+        if (body.assets.includes(item.id)) item.favourite = body.favourite;
       version += 1;
       return Promise.resolve(
-        json({ results: body.assets.map((id) => ({ id, status: "updated" })) }, '"s"'),
+        json(
+          { results: body.assets.map((id) => ({ id, status: "updated" })) },
+          '"s"',
+        ),
       );
     }
     if (url.pathname === "/api/photos/v1/timeline/buckets") {
@@ -77,7 +91,10 @@ function start(items: ReturnType<typeof tile>[], route: string) {
     const month = /\/buckets\/(\d{4}-\d{2})$/.exec(url.pathname)?.[1];
     if (month)
       return Promise.resolve(
-        json({ items: shown().filter((item) => monthOf(item) === month) }, `"c${month}${String(version)}"`),
+        json(
+          { items: shown().filter((item) => monthOf(item) === month) },
+          `"c${month}${String(version)}"`,
+        ),
       );
     return Promise.resolve(json({}, '"x"'));
   };
@@ -120,13 +137,16 @@ describe("Photos Favourites view in a real browser", () => {
     // Thirty months, only the newest holds a favourite.
     const months = Array.from(
       { length: 30 },
-      (_, n) => `${String(2026 - Math.floor(n / 12))}-${String(12 - (n % 12)).padStart(2, "0")}`,
+      (_, n) =>
+        `${String(2026 - Math.floor(n / 12))}-${String(12 - (n % 12)).padStart(2, "0")}`,
     );
     start(
       months.map((key, n) => tile(n + 1, n === 0, key)),
       "/",
     );
-    const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+    const listbox = await screen.findByRole("listbox", {
+      name: "Photo timeline",
+    });
     await waitFor(() => {
       expect(options().length).toBeGreaterThan(0);
     });
@@ -156,7 +176,9 @@ describe("Photos Favourites view in a real browser", () => {
       expect(image.clientWidth).toBeGreaterThan(0);
       expect(image.clientHeight).toBeGreaterThan(0);
       const rect = first.getBoundingClientRect();
-      const frame = screen.getByRole("listbox", { name: "Photo timeline" }).getBoundingClientRect();
+      const frame = screen
+        .getByRole("listbox", { name: "Photo timeline" })
+        .getBoundingClientRect();
       expect(rect.top).toBeGreaterThanOrEqual(frame.top);
       expect(rect.bottom).toBeLessThanOrEqual(frame.bottom);
     });

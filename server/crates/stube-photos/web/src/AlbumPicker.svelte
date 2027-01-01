@@ -2,7 +2,14 @@
   import { tick, untrack } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, Dialog, focusedElement, Icon, ProblemView, Spinner } from "@stube/ui";
+  import {
+    Button,
+    Dialog,
+    focusedElement,
+    Icon,
+    ProblemView,
+    Spinner,
+  } from "@stube/ui";
   import {
     listAlbums,
     listContributable,
@@ -63,7 +70,8 @@
    * that started before it may not know the album, so it is added to that list; a read that started
    * after it is the truth, and an album it omits is gone.
    */
-  let made: { readonly album: AlbumSummary; readonly after: number } | null = null;
+  let made: { readonly album: AlbumSummary; readonly after: number } | null =
+    null;
   let reads = 0;
   /**
    * Counts the New album dialogs opened or dismissed. Each dialog's callbacks carry the count they
@@ -81,7 +89,9 @@
   /** The session whose add is running. */
   let pending: number | null = $state(null);
   const submitting = $derived(pending === session);
-  const ready = $derived(chosen !== null && (!mayContribute(chosen) || audienceKnown));
+  const ready = $derived(
+    chosen !== null && (!mayContribute(chosen) || audienceKnown),
+  );
 
   let wasOpen = false;
   $effect(() => {
@@ -137,7 +147,8 @@
       : new ProblemError(
           {
             type: "urn:stube:problem:internal",
-            title: error instanceof ProblemError ? error.title : texts.loadFailed,
+            title:
+              error instanceof ProblemError ? error.title : texts.loadFailed,
             status: error instanceof ProblemError ? error.status : 500,
           },
           new Response(null, { status: 500 }),
@@ -212,7 +223,8 @@
       // The button goes with the last page, and took its focus along.
       if (holdsFocus && page.nextCursor === null) {
         await tick();
-        if (mine === session) focusAlbum(fresh[0]?.id ?? chosen?.id ?? items[0]?.id ?? "");
+        if (mine === session)
+          focusAlbum(fresh[0]?.id ?? chosen?.id ?? items[0]?.id ?? "");
       }
     } catch {
       if (signal.aborted || mine !== session) return;
@@ -221,7 +233,9 @@
   }
 
   function focusAlbum(id: string): void {
-    const radio = form?.querySelector<HTMLElement>(`input[data-album-id="${id}"]`);
+    const radio = form?.querySelector<HTMLElement>(
+      `input[data-album-id="${id}"]`,
+    );
     (radio ?? list)?.focus();
   }
 
@@ -234,11 +248,16 @@
   /** Puts focus on the Add button, where a failed add leaves the member to try again. */
   async function focusAdd(mine: number): Promise<void> {
     await tick();
-    if (mine === session) form?.closest("dialog")?.querySelector<HTMLElement>("[data-add]")?.focus();
+    if (mine === session)
+      form
+        ?.closest("dialog")
+        ?.querySelector<HTMLElement>("[data-add]")
+        ?.focus();
   }
 
   async function submit(album: AlbumSummary | null = chosen): Promise<void> {
-    if (submitting || !album || (mayContribute(album) && !audienceKnown)) return;
+    if (submitting || !album || (mayContribute(album) && !audienceKnown))
+      return;
     const mine = session;
     pending = mine;
     message = null;
@@ -332,7 +351,13 @@
       void submit();
     }}
   >
-    <div bind:this={list} role="group" aria-label={words.albums} tabindex="-1" class="list">
+    <div
+      bind:this={list}
+      role="group"
+      aria-label={words.albums}
+      tabindex="-1"
+      class="list"
+    >
       {#if status === "loading"}
         <div class="state"><Spinner label={texts.loading} /></div>
       {:else if status === "error" && problem}
@@ -347,21 +372,29 @@
       {:else}
         <fieldset class="albums">
           <legend class="legend">{words.choose}</legend>
-          {#each items as album (album.id)}{@render row(album, texts.items(album.count))}{/each}
+          {#each items as album (album.id)}{@render row(
+              album,
+              texts.items(album.count),
+            )}{/each}
         </fieldset>
         <div role="status">
           {#if more === "error"}<p class="count">{words.moreFailed}</p>{/if}
         </div>
         {#if nextCursor !== null}
           <div data-more>
-            <Button loading={more === "loading"} onclick={showMore}>{texts.more}</Button>
+            <Button loading={more === "loading"} onclick={showMore}>
+              {texts.more}
+            </Button>
           </div>
         {/if}
       {/if}
       {#if shared.length > 0}
         <fieldset class="albums">
           <legend class="legend">{texts.sharedWithMe}</legend>
-          {#each shared as album (album.id)}{@render row(album, sharedCaption(album, names, texts))}{/each}
+          {#each shared as album (album.id)}{@render row(
+              album,
+              sharedCaption(album, names, texts),
+            )}{/each}
         </fieldset>
       {:else if sharedFailed}
         <p class="count" role="status">{words.sharedFailed}</p>
@@ -369,11 +402,18 @@
     </div>
     {#if chosen && mayContribute(chosen)}
       {#key chosen.id}
-        <AudienceNote {api} {signal} id={chosen.id} bind:ready={audienceKnown} />
+        <AudienceNote
+          {api}
+          {signal}
+          id={chosen.id}
+          bind:ready={audienceKnown}
+        />
       {/key}
     {/if}
     <div role="alert">
-      {#if message}<p class="message"><Icon name="error" size="sm" />{message}</p>{/if}
+      {#if message}<p class="message">
+          <Icon name="error" size="sm" />{message}
+        </p>{/if}
     </div>
   </form>
   {#snippet actions()}

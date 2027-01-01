@@ -4,9 +4,23 @@
  * and fills the person's own albums. It lives in module scope, so it goes on when Photos is closed.
  */
 import { type ApiAccess, type ProgressState, ProblemError } from "@stube/sdk";
-import { appendAll, blake3Hex, INSUFFICIENT_STORAGE, startUpload, transient, uploadOffset } from "@stube/upload";
+import {
+  appendAll,
+  blake3Hex,
+  INSUFFICIENT_STORAGE,
+  startUpload,
+  transient,
+  uploadOffset,
+} from "@stube/upload";
 import { clientOf, idempotent, type Schemas } from "./client.ts";
-import { addToAlbum, ADD_LIMIT, createAlbum, listEvery, LIST_PAGE, retriesWithSameKey } from "./albums.ts";
+import {
+  addToAlbum,
+  ADD_LIMIT,
+  createAlbum,
+  listEvery,
+  LIST_PAGE,
+  retriesWithSameKey,
+} from "./albums.ts";
 import {
   fileName,
   type Folder,
@@ -30,12 +44,30 @@ import {
   xmpFor,
 } from "./library-export.ts";
 import { readSelection, TooManyEntries } from "./library-source.ts";
-import { type Copy, findCopies, isSeen, type NoCopy } from "./library-stored.ts";
-import { granted, homeRoot, inSessionHousehold, NAME_CONFLICT } from "./upload-destination.ts";
+import {
+  type Copy,
+  findCopies,
+  isSeen,
+  type NoCopy,
+} from "./library-stored.ts";
+import {
+  granted,
+  homeRoot,
+  inSessionHousehold,
+  NAME_CONFLICT,
+} from "./upload-destination.ts";
 import { NOTES } from "./library-notes.ts";
 
-export type Phase = "choose" | "reading" | "checking" | "ready" | "running" | "stopped" | "finished";
-type Outcome = "waiting" | "imported" | "known" | "detailed" | "copy" | "files" | "failed";
+export type Phase =
+  | "choose"
+  | "reading"
+  | "checking"
+  | "ready"
+  | "running"
+  | "stopped"
+  | "finished";
+type Outcome =
+  "waiting" | "imported" | "known" | "detailed" | "copy" | "files" | "failed";
 
 export interface AlbumView {
   readonly title: string;
@@ -167,8 +199,7 @@ const NAME_TRIES = 6;
 /** How long nothing new may appear in Photos before the albums are filled without the rest. */
 const QUIET = 3 * 60_000;
 const SWITCHED = NOTES.switched;
-const SHARED =
-  NOTES.shared;
+const SHARED = NOTES.shared;
 const SIGNED_OUT = NOTES.signedOut;
 const LATE = NOTES.late;
 const OTHER_XMP = NOTES.otherXmp;
@@ -179,8 +210,7 @@ const NO_DETAILS: Readonly<Record<NoCopy, string>> = {
   seen: NOTES.seen,
   unanswered: NOTES.unanswered,
 };
-const OWN_DATE =
-  NOTES.ownDate;
+const OWN_DATE = NOTES.ownDate;
 const VIDEO_DATE = NOTES.videoDate;
 const DAY = 86_400_000;
 
@@ -202,9 +232,11 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener("abort", abort, { once: true });
   });
 
-const isFull = (error: unknown): boolean => error instanceof ProblemError && error.type === INSUFFICIENT_STORAGE;
+const isFull = (error: unknown): boolean =>
+  error instanceof ProblemError && error.type === INSUFFICIENT_STORAGE;
 function why(error: unknown): string {
-  if (error instanceof Halt || error instanceof Unreadable) return error.message;
+  if (error instanceof Halt || error instanceof Unreadable)
+    return error.message;
   if (error instanceof NotPrivate) return SHARED;
   if (error instanceof TooManyEntries) return NOTES.tooMany;
   if (!(error instanceof ProblemError)) return NOTES.lost;
@@ -286,10 +318,16 @@ export class LibraryImport {
       phase: this.#phase,
       ...this.#count,
       reason: this.#reason,
-      summary: ["ready", "stopped", "finished"].includes(this.#phase) ? this.#summary() : null,
+      summary: ["ready", "stopped", "finished"].includes(this.#phase)
+        ? this.#summary()
+        : null,
       unfinished:
         this.#phase === "running" ||
-        this.#rows.some((row) => row.outcome === "waiting" || (row.outcome === "failed" && row.item.source.size > 0)) ||
+        this.#rows.some(
+          (row) =>
+            row.outcome === "waiting" ||
+            (row.outcome === "failed" && row.item.source.size > 0),
+        ) ||
         this.#late().length > 0 ||
         this.#open().length > 0 ||
         this.#albums.some((album) => !album.filled),
@@ -300,10 +338,13 @@ export class LibraryImport {
 
   #summary(): Summary {
     const rows = this.#rows;
-    const count = (test: (row: Row) => boolean): number => rows.filter(test).length;
+    const count = (test: (row: Row) => boolean): number =>
+      rows.filter(test).length;
     const fresh = this.#groups.filter((group) => !group.stored);
-    const lines = (outcome: Line["outcome"]): number => this.#lines.filter((l) => l.outcome === outcome).length;
-    const first = (line: Line): boolean => line.outcome === "refused" || line.note === UNREAD;
+    const lines = (outcome: Line["outcome"]): number =>
+      this.#lines.filter((l) => l.outcome === outcome).length;
+    const first = (line: Line): boolean =>
+      line.outcome === "refused" || line.note === UNREAD;
     const noted = (line: Line): { path: string; note: string }[] =>
       line.note && line.listed ? [{ path: line.path, note: line.note }] : [];
     const told = (row: Row): { path: string; note: string }[] => {
@@ -314,22 +355,36 @@ export class LibraryImport {
       photos: count((row) => row.item.kind === "photo"),
       videos: count((row) => row.item.kind === "video"),
       others: count((row) => row.item.kind === "other"),
-      known: count((row) => row.outcome === "known" || row.outcome === "detailed"),
-      detailing: this.#phase === "finished" ? 0 : this.#open().filter((group) => group.copy).length,
+      known: count(
+        (row) => row.outcome === "known" || row.outcome === "detailed",
+      ),
+      detailing:
+        this.#phase === "finished"
+          ? 0
+          : this.#open().filter((group) => group.copy).length,
       undetailed:
-        this.#groups.filter((group) => group.stored && group.details === "without").length +
-        (this.#phase === "finished" ? this.#open().length : 0),
-      shared: this.#groups.filter((group) => !group.stored && this.#theirs.has(group.hash)).length,
+        this.#groups.filter(
+          (group) => group.stored && group.details === "without",
+        ).length + (this.#phase === "finished" ? this.#open().length : 0),
+      shared: this.#groups.filter(
+        (group) => !group.stored && this.#theirs.has(group.hash),
+      ).length,
       copies: count((row) => row.outcome === "copy"),
       fresh: fresh.length,
-      freshBytes: fresh.reduce((sum, group) => sum + (group.rows[0]?.item.source.size ?? 0), 0),
+      freshBytes: fresh.reduce(
+        (sum, group) => sum + (group.rows[0]?.item.source.size ?? 0),
+        0,
+      ),
       archived: count((row) => row.item.archived),
       trash: lines("trash"),
       leftOut: lines("other"),
       entries: rows.length + this.#lines.length,
       unreadable: this.#unreadable,
       missing: this.#missing,
-      refused: lines("refused") - this.#unreadable.length + count((row) => row.outcome === "failed"),
+      refused:
+        lines("refused") -
+        this.#unreadable.length +
+        count((row) => row.outcome === "failed"),
       orphans: this.#lines.filter((line) => line.note === NO_PICTURE).length,
       broken: this.#lines.filter((line) => line.note === UNREAD).length,
       albums: this.#albums.map((album) => ({
@@ -350,11 +405,18 @@ export class LibraryImport {
 
   /** One line per entry of the selection. */
   receipt(): readonly ReceiptLine[] {
-    const missing = new Set(this.#groups.filter((group) => !group.stored).map((group) => group.hash));
+    const missing = new Set(
+      this.#groups.filter((group) => !group.stored).map((group) => group.hash),
+    );
     return [
       ...this.#rows.map((row) => ({
         path: row.item.source.path,
-        result: RESULT[row.outcome === "copy" && missing.has(row.hash ?? "") ? "waiting" : row.outcome],
+        result:
+          RESULT[
+            row.outcome === "copy" && missing.has(row.hash ?? "")
+              ? "waiting"
+              : row.outcome
+          ],
         note: row.failure ?? row.note ?? "",
       })),
       ...this.#lines.map((line) => ({
@@ -397,7 +459,8 @@ export class LibraryImport {
       const { api, household } = host;
       this.#home = (await homeRoot(api, signal)) ?? null;
       // Read after the home space, so a switch between the two is seen.
-      if (!this.#home || !(await inSessionHousehold(api, household, signal))) throw new Halt(SWITCHED);
+      if (!this.#home || !(await inSessionHousehold(api, household, signal)))
+        throw new Halt(SWITCHED);
       const selection = await readSelection(files, signal);
       const found = await readExport(selection, signal, (done, total) => {
         this.#progress(done, total, done / total);
@@ -414,8 +477,11 @@ export class LibraryImport {
         note: item.note,
         failure: null,
       }));
-      const shown = new Map<string, Row[]>(found.albums.map((album) => [album.folder, []]));
-      for (const row of this.#rows) if (row.item.kind !== "other") shown.get(row.item.folder)?.push(row);
+      const shown = new Map<string, Row[]>(
+        found.albums.map((album) => [album.folder, []]),
+      );
+      for (const row of this.#rows)
+        if (row.item.kind !== "other") shown.get(row.item.folder)?.push(row);
       this.#albums = found.albums.map((plan) => ({
         plan,
         rows: shown.get(plan.folder) ?? [],
@@ -442,7 +508,12 @@ export class LibraryImport {
     this.#groups = [];
     this.#assets.clear();
     this.#theirs.clear();
-    for (const row of this.#rows) Object.assign(row, { outcome: "waiting", note: row.item.note, failure: null });
+    for (const row of this.#rows)
+      Object.assign(row, {
+        outcome: "waiting",
+        note: row.item.note,
+        failure: null,
+      });
     const { signal } = (this.#controller = new AbortController());
     await this.#look(this.#host.api, signal);
   }
@@ -454,13 +525,18 @@ export class LibraryImport {
       await this.#check(api, signal);
       this.#to("ready");
     } catch (error) {
-      this.#again = !(error instanceof Halt || isSignedOut(error)) && this.#rows.some((row) => row.hash);
+      this.#again =
+        !(error instanceof Halt || isSignedOut(error)) &&
+        this.#rows.some((row) => row.hash);
       this.#to("choose", signal.aborted ? null : why(error));
     }
   }
 
   async #check(api: ApiAccess, signal: AbortSignal): Promise<void> {
-    const total = this.#rows.reduce((sum, row) => sum + row.item.source.size, 0);
+    const total = this.#rows.reduce(
+      (sum, row) => sum + row.item.source.size,
+      0,
+    );
     let [done, read] = [0, 0];
     await this.#each(this.#rows, async (row) => {
       if (!row.hash)
@@ -486,14 +562,18 @@ export class LibraryImport {
       for (const row of group.rows) row.outcome = "known";
     }
     await this.#findPlaces(api, signal);
-    const own = new Set((await this.#own(api, signal)).map((album) => album.title));
-    for (const album of this.#albums) album.existing = own.has(album.plan.title);
+    const own = new Set(
+      (await this.#own(api, signal)).map((album) => album.title),
+    );
+    for (const album of this.#albums)
+      album.existing = own.has(album.plan.title);
   }
 
   async #hash(row: Row, signal: AbortSignal): Promise<void> {
     if (row.item.source.size === 0) throw new Unreadable(NOTES.empty);
     const file = await this.#read(row.item, signal);
-    row.hash = (await this.#options.hash(file, signal)) ?? (await blake3Hex(file));
+    row.hash =
+      (await this.#options.hash(file, signal)) ?? (await blake3Hex(file));
   }
 
   async #read(item: ExportItem, signal: AbortSignal): Promise<File> {
@@ -508,7 +588,8 @@ export class LibraryImport {
   /** Puts rows with the same bytes together. A name Photos can show is stored, best outside the albums. */
   #group(): void {
     const groups = new Map(this.#groups.map((group) => [group.hash, group]));
-    const order = (row: Row): number => Number(row.item.kind === "other") * 2 + Number(row.inAlbum);
+    const order = (row: Row): number =>
+      Number(row.item.kind === "other") * 2 + Number(row.inAlbum);
     const rows = [...this.#rows].sort((a, b) => order(a) - order(b));
     for (const row of rows) {
       if (!row.hash) continue;
@@ -516,7 +597,9 @@ export class LibraryImport {
       if (group?.rows.includes(row)) continue;
       if (group) {
         group.rows.push(row);
-        const known = group.rows.some(({ outcome }) => outcome === "known" || outcome === "detailed");
+        const known = group.rows.some(
+          ({ outcome }) => outcome === "known" || outcome === "detailed",
+        );
         row.outcome = known ? "known" : "copy";
       } else
         groups.set(row.hash, {
@@ -534,7 +617,8 @@ export class LibraryImport {
     for (const { rows: same } of this.#groups) {
       // The bytes are the same picture, so its details in another folder are its own.
       if (same.some((row) => row.item.details))
-        for (const row of same) if (!row.item.details && row.item.kind !== "other") row.note = null;
+        for (const row of same)
+          if (!row.item.details && row.item.kind !== "other") row.note = null;
       if (same.some((row) => row.item.kind !== "other"))
         for (const row of same) if (row.item.kind === "other") row.note = null;
     }
@@ -543,12 +627,14 @@ export class LibraryImport {
   /** Starts the import, or goes on with what is left. */
   async start(): Promise<void> {
     const host = this.#host;
-    if (!host || this.busy || !this.view.unfinished || this.#rows.length === 0) return;
+    if (!host || this.busy || !this.view.unfinished || this.#rows.length === 0)
+      return;
     const { api } = host;
     const { signal } = (this.#controller = new AbortController());
     for (const row of this.#rows) row.failure = null;
     // What kept the details away may be over.
-    for (const group of this.#groups) if (group.details === "without") group.details = "open";
+    for (const group of this.#groups)
+      if (group.details === "without") group.details = "open";
     // They may have been shared or changed since.
     this.#folders.clear();
     this.#to("running");
@@ -565,20 +651,29 @@ export class LibraryImport {
       await this.#store(api, signal);
       await this.#settle(api, signal);
       await this.#addDetails(api, signal);
-      for (const album of this.#albums) if (!album.filled) await this.#fill(api, album, signal);
+      for (const album of this.#albums)
+        if (!album.filled) await this.#fill(api, album, signal);
       this.#to("finished");
     } catch (error) {
-      this.#to("stopped", signal.aborted ? null : why(await this.#reasonOf(api, error)));
+      this.#to(
+        "stopped",
+        signal.aborted ? null : why(await this.#reasonOf(api, error)),
+      );
     }
     for (const cb of this.#landed) cb();
   }
 
   /** After a switch or a sign-out the server refuses for reasons that say nothing; those do. */
   async #reasonOf(api: ApiAccess, error: unknown): Promise<unknown> {
-    if (isSignedOut(error) || !(error instanceof ProblemError || error instanceof NotPrivate)) return error;
+    if (
+      isSignedOut(error) ||
+      !(error instanceof ProblemError || error instanceof NotPrivate)
+    )
+      return error;
     return this.#sameHome(api, new AbortController().signal).then(
       () => error,
-      (other: unknown) => (other instanceof Halt || isSignedOut(other) ? other : error),
+      (other: unknown) =>
+        other instanceof Halt || isSignedOut(other) ? other : error,
     );
   }
 
@@ -588,7 +683,10 @@ export class LibraryImport {
     const total = left.reduce((sum, group) => sum + size(group), 0);
     let done = 0;
     const report = (): void => {
-      const sent = left.reduce((sum, group) => sum + (group.stored ? size(group) : group.sent), 0);
+      const sent = left.reduce(
+        (sum, group) => sum + (group.stored ? size(group) : group.sent),
+        0,
+      );
       this.#progress(done, left.length, total === 0 ? 1 : sent / total);
     };
     report();
@@ -610,16 +708,26 @@ export class LibraryImport {
   }
 
   /** Throws what another file would meet as well. */
-  async #endOn(api: ApiAccess, error: unknown, signal: AbortSignal): Promise<void> {
+  async #endOn(
+    api: ApiAccess,
+    error: unknown,
+    signal: AbortSignal,
+  ): Promise<void> {
     signal.throwIfAborted();
-    if (!(error instanceof ProblemError || error instanceof Unreadable) || isFull(error)) throw error;
+    if (
+      !(error instanceof ProblemError || error instanceof Unreadable) ||
+      isFull(error)
+    )
+      throw error;
     const reason = await this.#reasonOf(api, error);
     if (reason instanceof Halt || isSignedOut(reason)) throw reason;
   }
 
   /** The details of `group`, from the first of its rows that has some, best certain ones. */
   async #notes(group: Group): Promise<Notes | null> {
-    for (const row of [...group.rows].sort((a, b) => Number(a.item.unsure) - Number(b.item.unsure))) {
+    for (const row of [...group.rows].sort(
+      (a, b) => Number(a.item.unsure) - Number(b.item.unsure),
+    )) {
       const text = row.item.details && xmpFor(row.item.details);
       if (!text) continue;
       const xmp = new Blob([text]);
@@ -631,7 +739,10 @@ export class LibraryImport {
   /** What is in Stube and may still lack its details. */
   #open(): Group[] {
     return this.#groups.filter(
-      (group) => group.stored && group.details === "open" && group.rows.some(({ item }) => speaks(item.details)),
+      (group) =>
+        group.stored &&
+        group.details === "open" &&
+        group.rows.some(({ item }) => speaks(item.details)),
     );
   }
 
@@ -645,7 +756,9 @@ export class LibraryImport {
   async #findPlaces(api: ApiAccess, signal: AbortSignal): Promise<void> {
     // Until Photos has a picture, nobody can say who sees it.
     const open = this.#open().filter((group) => this.#assets.has(group.hash));
-    const videos = open.filter((group) => group.rows.some((row) => row.item.kind === "video"));
+    const videos = open.filter((group) =>
+      group.rows.some((row) => row.item.kind === "video"),
+    );
     const copies = await findCopies(
       {
         api,
@@ -659,16 +772,22 @@ export class LibraryImport {
       new Map(open.map(({ hash }) => [hash, this.#assets.get(hash) ?? ""])),
       new Set(videos.map(({ hash }) => hash)),
     );
-    const told = new Set(open.filter(({ hash }) => copies.get(hash) !== "clip").map((g) => this.#assets.get(g.hash)));
+    const told = new Set(
+      open
+        .filter(({ hash }) => copies.get(hash) !== "clip")
+        .map((g) => this.#assets.get(g.hash)),
+    );
     for (const group of open) {
       const copy = copies.get(group.hash) ?? "gone";
       const notes = await this.#notes(group);
       if (!notes) continue;
       if (typeof copy === "string") {
         // The details of a Live Photo go to its photo.
-        if (copy === "clip" && told.has(this.#assets.get(group.hash))) group.details = "there";
+        if (copy === "clip" && told.has(this.#assets.get(group.hash)))
+          group.details = "there";
         else this.#without(group, notes, NO_DETAILS[copy]);
-        if (copy === "unanswered" && this.#phase === "running") group.details = "open";
+        if (copy === "unanswered" && this.#phase === "running")
+          group.details = "open";
         continue;
       }
       group.copy = copy;
@@ -677,12 +796,17 @@ export class LibraryImport {
       const differs = taken !== null && !(Math.abs(copy.taken - taken) < DAY);
       if (differs && (row.item.kind === "video" || copy.dated))
         row.note = row.item.kind === "video" ? VIDEO_DATE : OWN_DATE;
-      if ((await this.#judge(group, notes, copy)) && row.item.unsure) this.#without(group, notes, UNSURE);
+      if ((await this.#judge(group, notes, copy)) && row.item.unsure)
+        this.#without(group, notes, UNSURE);
     }
   }
 
   /** Whether there is still room for the details beside `copy`; says so when other ones are there. */
-  async #judge(group: Group, notes: Notes, { folder, name }: Pick<Copy, "folder" | "name">): Promise<boolean> {
+  async #judge(
+    group: Group,
+    notes: Notes,
+    { folder, name }: Pick<Copy, "folder" | "name">,
+  ): Promise<boolean> {
     const beside = xmpBeside(folder, name);
     if (beside.length === 0) return true;
     const ours = new Set<string | null>();
@@ -704,14 +828,26 @@ export class LibraryImport {
     let done = 0;
     await this.#each(open, async (group) => {
       const notes = await this.#notes(group);
-      if (!notes || !group.copy || !(await this.#judge(group, notes, group.copy))) return;
+      if (
+        !notes ||
+        !group.copy ||
+        !(await this.#judge(group, notes, group.copy))
+      )
+        return;
       try {
         await this.#sameHome(api, signal);
         // It may have been shared while the others were written.
         const asset = this.#assets.get(group.hash) ?? "";
-        if (await this.#persist(() => isSeen(api, asset, signal), signal)) this.#without(group, notes, NO_DETAILS.seen);
+        if (await this.#persist(() => isSeen(api, asset, signal), signal))
+          this.#without(group, notes, NO_DETAILS.seen);
         else {
-          await this.#writeXmp(api, group.copy.folder, group.copy.name, notes, signal);
+          await this.#writeXmp(
+            api,
+            group.copy.folder,
+            group.copy.name,
+            notes,
+            signal,
+          );
           group.details = "there";
           if (notes.row.item.kind !== "other") notes.row.outcome = "detailed";
         }
@@ -720,10 +856,19 @@ export class LibraryImport {
         if (error instanceof ProblemError && error.type === NAME_CONFLICT) {
           // Another tab may have written the same.
           const { folder, name } = group.copy;
-          const names = await this.#persist(() => listNames(api, folder.id, signal), signal);
-          if (await this.#judge(group, notes, { folder: { id: folder.id, names }, name }))
+          const names = await this.#persist(
+            () => listNames(api, folder.id, signal),
+            signal,
+          );
+          if (
+            await this.#judge(group, notes, {
+              folder: { id: folder.id, names },
+              name,
+            })
+          )
             this.#without(group, notes, OTHER_XMP);
-        } else if (error instanceof ProblemError && error.status === 403) this.#without(group, notes, NO_DETAILS.seen);
+        } else if (error instanceof ProblemError && error.status === 403)
+          this.#without(group, notes, NO_DETAILS.seen);
         else {
           this.#without(group, notes, why(error));
           group.details = "open";
@@ -741,11 +886,31 @@ export class LibraryImport {
     { xmp, hash }: Notes,
     signal: AbortSignal,
   ): Promise<void> {
-    const upload = { hash, uploadKey: `"${crypto.randomUUID()}"`, location: null, sent: 0 };
+    const upload = {
+      hash,
+      uploadKey: `"${crypto.randomUUID()}"`,
+      location: null,
+      sent: 0,
+    };
     const quiet = (): void => undefined;
-    const blob = await this.#upload(api, upload, () => Promise.resolve(xmp), quiet, signal);
-    const file = { parent: folder.id, name: `${name}.xmp`, blob, media_type: "application/rdf+xml" };
-    await this.#createFile(api, { ...file, on_conflict: "fail", private_home_only: true }, signal);
+    const blob = await this.#upload(
+      api,
+      upload,
+      () => Promise.resolve(xmp),
+      quiet,
+      signal,
+    );
+    const file = {
+      parent: folder.id,
+      name: `${name}.xmp`,
+      blob,
+      media_type: "application/rdf+xml",
+    };
+    await this.#createFile(
+      api,
+      { ...file, on_conflict: "fail", private_home_only: true },
+      signal,
+    );
     folder.names.set(nameKey(file.name), hash);
   }
 
@@ -760,15 +925,27 @@ export class LibraryImport {
     const details = notes?.row.item.details;
     const place = await this.#folder(api, item.folder, signal);
     for (let tries = 1; ; tries += 1) {
-      const { name, held } = freeName(place, fileName(item.name), group.hash, notes?.hash ?? null);
+      const { name, held } = freeName(
+        place,
+        fileName(item.name),
+        group.hash,
+        notes?.hash ?? null,
+      );
       // An earlier run may not have had the details; they follow once Photos has the picture.
       if (held) return;
       // Taken at once, so that a transfer beside this one looks for another.
       place.names.set(nameKey(name), group.hash);
       try {
-        const blob = await this.#upload(api, group, () => this.#read(item, signal), report, signal);
+        const blob = await this.#upload(
+          api,
+          group,
+          () => this.#read(item, signal),
+          report,
+          signal,
+        );
         await this.#sameHome(api, signal);
-        if (notes && !place.names.has(nameKey(`${name}.xmp`))) await this.#writeXmp(api, place, name, notes, signal);
+        if (notes && !place.names.has(nameKey(`${name}.xmp`)))
+          await this.#writeXmp(api, place, name, notes, signal);
         await this.#createFile(
           api,
           {
@@ -778,7 +955,9 @@ export class LibraryImport {
             name,
             blob,
             ...(item.mediaType ? { media_type: item.mediaType } : {}),
-            modified_at: new Date(details?.taken ?? item.source.modified).toISOString(),
+            modified_at: new Date(
+              details?.taken ?? item.source.modified,
+            ).toISOString(),
           },
           signal,
         );
@@ -787,14 +966,20 @@ export class LibraryImport {
       } catch (error) {
         place.names.delete(nameKey(name));
         if (isSignedOut(error)) throw error;
-        if (error instanceof ProblemError && error.status === 403) throw new NotPrivate();
+        if (error instanceof ProblemError && error.status === 403)
+          throw new NotPrivate();
         // The server no longer holds the bytes: a retry sends them again.
         if (error instanceof ProblemError && error.status === 404) {
           group.location = null;
           group.uploadKey = `"${crypto.randomUUID()}"`;
         }
-        if (tries >= NAME_TRIES || !(error instanceof ProblemError && error.type === NAME_CONFLICT)) throw error;
-        for (const [key, hash] of await listNames(api, place.id, signal)) place.names.set(key, hash);
+        if (
+          tries >= NAME_TRIES ||
+          !(error instanceof ProblemError && error.type === NAME_CONFLICT)
+        )
+          throw error;
+        for (const [key, hash] of await listNames(api, place.id, signal))
+          place.names.set(key, hash);
       }
     }
   }
@@ -851,17 +1036,29 @@ export class LibraryImport {
     return blob;
   }
 
-  #folder(api: ApiAccess, exported: string, signal: AbortSignal): Promise<Folder> {
+  #folder(
+    api: ApiAccess,
+    exported: string,
+    signal: AbortSignal,
+  ): Promise<Folder> {
     const leaf = exported.slice(exported.lastIndexOf("/") + 1);
     const name = leaf === "" ? "" : fileName(leaf);
     const at = nameKey(name);
     let found = this.#folders.get(at);
     if (!found) {
       const make = (parent: string, called: string): Promise<Folder> =>
-        privateFolder(api, parent, called, (folder, s) => this.#createFolder(api, folder, s), signal);
+        privateFolder(
+          api,
+          parent,
+          called,
+          (folder, s) => this.#createFolder(api, folder, s),
+          signal,
+        );
       found =
         name === ""
-          ? this.#sameHome(api, signal).then(() => make(this.#home ?? "", importFolder))
+          ? this.#sameHome(api, signal).then(() =>
+              make(this.#home ?? "", importFolder),
+            )
           : this.#folder(api, "", signal).then((top) => make(top.id, name));
       this.#folders.set(at, found);
       found.catch(() => this.#folders.delete(at));
@@ -869,21 +1066,44 @@ export class LibraryImport {
     return found;
   }
 
-  #createFile(api: ApiAccess, file: Schemas["FilesNewFile"], signal: AbortSignal): Promise<Schemas["FilesNode"]> {
+  #createFile(
+    api: ApiAccess,
+    file: Schemas["FilesNewFile"],
+    signal: AbortSignal,
+  ): Promise<Schemas["FilesNode"]> {
     const ask = async (key: string): Promise<Schemas["FilesNode"]> =>
-      (await clientOf(api).POST("/api/files/v1/files", { params: { header: idempotent(key) }, body: file, signal })).data;
+      (
+        await clientOf(api).POST("/api/files/v1/files", {
+          params: { header: idempotent(key) },
+          body: file,
+          signal,
+        })
+      ).data;
     return this.#once(`file ${JSON.stringify(file)}`, ask, signal);
   }
 
-  #createFolder(api: ApiAccess, folder: Schemas["FilesNewFolder"], signal: AbortSignal): Promise<Schemas["FilesNode"]> {
+  #createFolder(
+    api: ApiAccess,
+    folder: Schemas["FilesNewFolder"],
+    signal: AbortSignal,
+  ): Promise<Schemas["FilesNode"]> {
     const ask = async (key: string): Promise<Schemas["FilesNode"]> =>
-      (await clientOf(api).POST("/api/files/v1/folders", { params: { header: idempotent(key) }, body: folder, signal }))
-        .data;
+      (
+        await clientOf(api).POST("/api/files/v1/folders", {
+          params: { header: idempotent(key) },
+          body: folder,
+          signal,
+        })
+      ).data;
     return this.#once(`folder ${JSON.stringify(folder)}`, ask, signal);
   }
 
   /** Creates something once: a lost answer is asked for again under the same key. */
-  async #once<T>(request: string, ask: (key: string) => Promise<T>, signal: AbortSignal): Promise<T> {
+  async #once<T>(
+    request: string,
+    ask: (key: string) => Promise<T>,
+    signal: AbortSignal,
+  ): Promise<T> {
     const key = this.#keyFor(request);
     try {
       const made = await this.#persist(() => ask(key), signal);
@@ -909,13 +1129,25 @@ export class LibraryImport {
         return await ask();
       } catch (error) {
         signal.throwIfAborted();
-        if (attempt >= TRIES || !(transient(error) || retriesWithSameKey(error)) || isFull(error)) throw error;
-        await (this.#options.pause ?? sleep)(Math.min(30_000, 500 * 2 ** attempt), signal);
+        if (
+          attempt >= TRIES ||
+          !(transient(error) || retriesWithSameKey(error)) ||
+          isFull(error)
+        )
+          throw error;
+        await (this.#options.pause ?? sleep)(
+          Math.min(30_000, 500 * 2 ** attempt),
+          signal,
+        );
       }
     }
   }
 
-  async #lookUp(api: ApiAccess, hashes: readonly string[], signal: AbortSignal): Promise<void> {
+  async #lookUp(
+    api: ApiAccess,
+    hashes: readonly string[],
+    signal: AbortSignal,
+  ): Promise<void> {
     for (let at = 0; at < hashes.length; at += LOOKUP_MAX) {
       const { data } = await this.#persist(
         () =>
@@ -937,7 +1169,10 @@ export class LibraryImport {
   /** What is stored and not in Photos yet, by hash. */
   #late(): string[] {
     return this.#groups
-      .filter((group) => group.stored && group.rows.some((row) => row.item.kind !== "other"))
+      .filter(
+        (group) =>
+          group.stored && group.rows.some((row) => row.item.kind !== "other"),
+      )
       .map((group) => group.hash)
       .filter((hash) => !this.#assets.has(hash));
   }
@@ -958,19 +1193,35 @@ export class LibraryImport {
       wait = Math.min(wait * 2, 15_000);
     }
     const late = new Set(this.#late());
-    for (const row of this.#rows) if (row.hash && late.has(row.hash)) row.failure = LATE;
+    for (const row of this.#rows)
+      if (row.hash && late.has(row.hash)) row.failure = LATE;
     if (late.size < total) for (const cb of this.#landed) cb();
   }
 
   /** The person's albums that nobody else can open, as far as the list says. */
-  async #own(api: ApiAccess, signal: AbortSignal): Promise<{ id: string; title: string }[]> {
-    const own = await this.#persist(() => listEvery(api, signal, "owned", LIST_PAGE), signal);
-    return own.filter((album) => !album.shared).map(({ id, title }) => ({ id, title: title.normalize() }));
+  async #own(
+    api: ApiAccess,
+    signal: AbortSignal,
+  ): Promise<{ id: string; title: string }[]> {
+    const own = await this.#persist(
+      () => listEvery(api, signal, "owned", LIST_PAGE),
+      signal,
+    );
+    return own
+      .filter((album) => !album.shared)
+      .map(({ id, title }) => ({ id, title: title.normalize() }));
   }
 
-  async #fill(api: ApiAccess, album: Album, signal: AbortSignal): Promise<void> {
+  async #fill(
+    api: ApiAccess,
+    album: Album,
+    signal: AbortSignal,
+  ): Promise<void> {
     const { rows } = album;
-    const assets = (): string[] => rows.flatMap((row) => (row.hash ? (this.#assets.get(row.hash) ?? []) : []));
+    const assets = (): string[] =>
+      rows.flatMap((row) =>
+        row.hash ? (this.#assets.get(row.hash) ?? []) : [],
+      );
     album.note = null;
     if (assets().length > 0) {
       await this.#sameHome(api, signal);
@@ -982,7 +1233,10 @@ export class LibraryImport {
           album.id = own.id;
           break;
         }
-      const once = async <T>(request: string, ask: (key: string) => Promise<T>): Promise<T> => {
+      const once = async <T>(
+        request: string,
+        ask: (key: string) => Promise<T>,
+      ): Promise<T> => {
         const key = this.#keyFor(request);
         try {
           const answer = await this.#persist(() => ask(key), signal);
@@ -994,7 +1248,9 @@ export class LibraryImport {
         }
       };
       album.id ??= (
-        await once(`album ${title}`, (key) => createAlbum(api, { title, description: "" }, key, signal))
+        await once(`album ${title}`, (key) =>
+          createAlbum(api, { title, description: "" }, key, signal),
+        )
       ).id;
       const { id } = album;
       const add = async (): Promise<number> => {
@@ -1002,8 +1258,12 @@ export class LibraryImport {
         let refused = 0;
         for (let at = 0; at < unique.length; at += ADD_LIMIT) {
           const part = unique.slice(at, at + ADD_LIMIT);
-          const { skipped } = await once(`add ${id} ${part.join()}`, (key) => addToAlbum(api, id, part, key, signal));
-          refused += skipped.filter((skip) => skip.reason !== "already-present").length;
+          const { skipped } = await once(`add ${id} ${part.join()}`, (key) =>
+            addToAlbum(api, id, part, key, signal),
+          );
+          refused += skipped.filter(
+            (skip) => skip.reason !== "already-present",
+          ).length;
         }
         return refused;
       };
@@ -1017,18 +1277,27 @@ export class LibraryImport {
       }
       if (refused > 0) album.note = `${String(refused)} could not be added`;
     }
-    const absent = rows.filter((row) => !row.hash || !this.#assets.has(row.hash)).length;
-    if (absent > 0) album.note = `${String(absent)} of its items are not in Photos yet`;
+    const absent = rows.filter(
+      (row) => !row.hash || !this.#assets.has(row.hash),
+    ).length;
+    if (absent > 0)
+      album.note = `${String(absent)} of its items are not in Photos yet`;
     album.filled = album.note === null;
   }
 
   /** Refuses to go on in another household or account than the one the export was chosen in. */
   async #sameHome(api: ApiAccess, signal: AbortSignal): Promise<void> {
-    if ((await this.#persist(() => homeRoot(api, signal), signal)) !== this.#home) throw new Halt(SWITCHED);
+    if (
+      (await this.#persist(() => homeRoot(api, signal), signal)) !== this.#home
+    )
+      throw new Halt(SWITCHED);
   }
 
   /** Runs `work` for all, a few at a time. The first error ends it once those running are over. */
-  async #each<T>(all: readonly T[], work: (one: T) => Promise<void>): Promise<void> {
+  async #each<T>(
+    all: readonly T[],
+    work: (one: T) => Promise<void>,
+  ): Promise<void> {
     let next = 0;
     const failures: unknown[] = [];
     const run = async (): Promise<void> => {
@@ -1084,13 +1353,22 @@ function freeName(
   xmp: string | null,
 ): { readonly name: string; readonly held: boolean } {
   const dot = name.lastIndexOf(".");
-  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  const names = [name, `${stem} (${hash.slice(0, 8)})${extension}`, `${stem} (${hash.slice(0, 16)})${extension}`];
+  const [stem, extension] =
+    dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+  const names = [
+    name,
+    `${stem} (${hash.slice(0, 8)})${extension}`,
+    `${stem} (${hash.slice(0, 16)})${extension}`,
+  ];
   for (const tried of names) {
-    if (folder.names.get(nameKey(tried)) === hash) return { name: tried, held: true };
+    if (folder.names.get(nameKey(tried)) === hash)
+      return { name: tried, held: true };
     const beside = folder.names.get(nameKey(`${tried}.xmp`));
     // Details left by another picture of this name are not this one's.
-    if (!folder.names.has(nameKey(tried)) && (beside === undefined || beside === xmp))
+    if (
+      !folder.names.has(nameKey(tried)) &&
+      (beside === undefined || beside === xmp)
+    )
       return { name: tried, held: false };
   }
   return { name: names[2] ?? name, held: false };

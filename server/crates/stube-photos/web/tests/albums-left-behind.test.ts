@@ -25,9 +25,15 @@ interface Sent {
   readonly key: string | null;
 }
 
-function household(role: string, options: { remove?: () => Response; names?: boolean } = {}) {
+function household(
+  role: string,
+  options: { remove?: () => Response; names?: boolean } = {},
+) {
   const removed: Sent[] = [];
-  const albums = [left(1), left(2, { left_by: GONE, everyone_in_household: true, people: null })];
+  const albums = [
+    left(1),
+    left(2, { left_by: GONE, everyone_in_household: true, people: null }),
+  ];
   const app = open("/albums", {
     session: { kind: "user", role },
     albums: () => pageOf([album(1)]),
@@ -36,7 +42,10 @@ function household(role: string, options: { remove?: () => Response; names?: boo
       if (url.pathname === FORMER)
         return options.names === false
           ? new Response(null, { status: 500 })
-          : json({ items: [{ id: SAM, display_name: "Sam" }], next_cursor: null });
+          : json({
+              items: [{ id: SAM, display_name: "Sam" }],
+              next_cursor: null,
+            });
       if (url.pathname.startsWith(`${LIST}/`) && init?.method === "DELETE") {
         removed.push({
           path: url.pathname,
@@ -50,13 +59,17 @@ function household(role: string, options: { remove?: () => Response; names?: boo
   return { app, removed };
 }
 
-const entry = () => screen.findByRole("button", { name: "Albums left behind (2)" });
-const row = (title: string) => screen.getByText(title).closest("li") as HTMLElement;
+const entry = () =>
+  screen.findByRole("button", { name: "Albums left behind (2)" });
+const row = (title: string) =>
+  screen.getByText(title).closest("li") as HTMLElement;
 
 async function ask(title: string) {
   await fireEvent.click(await entry());
   await screen.findByText(title);
-  await fireEvent.click(screen.getByRole("button", { name: `Delete: ${title}` }));
+  await fireEvent.click(
+    screen.getByRole("button", { name: `Delete: ${title}` }),
+  );
   return screen.findByRole("dialog", { name: "Delete album" });
 }
 
@@ -85,8 +98,12 @@ describe("Albums left behind", () => {
     const { app } = household("admin");
     await screen.findByRole("button", { name: /Album 1/ });
 
-    expect(screen.queryByRole("button", { name: /Albums left behind/ })).toBeNull();
-    expect(app.requests.some((request) => request.startsWith(LIST))).toBe(false);
+    expect(
+      screen.queryByRole("button", { name: /Albums left behind/ }),
+    ).toBeNull();
+    expect(app.requests.some((request) => request.startsWith(LIST))).toBe(
+      false,
+    );
   });
 
   it("delete_asks_first_and_says_what_stays", async () => {
@@ -97,7 +114,9 @@ describe("Albums left behind", () => {
       "Delete “Trip 1”? The album is deleted for everyone who can see it. " +
         "No photo is deleted: the photos stay with their owners.",
     );
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
 
     expect(removed).toEqual([]);
     expect(screen.getByText("Trip 1")).not.toBeNull();
@@ -107,7 +126,9 @@ describe("Albums left behind", () => {
     const { app, removed } = household("owner");
     const dialog = await ask("Trip 1");
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete album" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete album" }),
+    );
 
     await waitFor(() => {
       expect(screen.queryByText("Trip 1")).toBeNull();
@@ -116,21 +137,33 @@ describe("Albums left behind", () => {
     expect(removed[0]?.key).toMatch(/^".+"$/);
     expect(screen.getByText("Trip 2")).not.toBeNull();
     expect(app.element.textContent).toContain("“Trip 1” is deleted.");
-    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
-    expect(await screen.findByRole("button", { name: "Albums left behind (1)" })).not.toBeNull();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Back to Albums" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Albums left behind (1)" }),
+    ).not.toBeNull();
   });
 
   it("an_album_that_is_already_gone_leaves_the_list", async () => {
     household("owner", {
       remove: () =>
-        new Response(JSON.stringify({ type: "urn:stube:problem:not-found", title: "Not found" }), {
-          status: 404,
-          headers: { "content-type": "application/problem+json" },
-        }),
+        new Response(
+          JSON.stringify({
+            type: "urn:stube:problem:not-found",
+            title: "Not found",
+          }),
+          {
+            status: 404,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
     });
     const dialog = await ask("Trip 1");
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete album" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete album" }),
+    );
 
     await waitFor(() => {
       expect(screen.queryByText("Trip 1")).toBeNull();
@@ -140,17 +173,27 @@ describe("Albums left behind", () => {
   it("a_refused_delete_says_so_and_keeps_the_album", async () => {
     household("owner", {
       remove: () =>
-        new Response(JSON.stringify({ type: "urn:stube:problem:forbidden", title: "Not allowed" }), {
-          status: 403,
-          headers: { "content-type": "application/problem+json" },
-        }),
+        new Response(
+          JSON.stringify({
+            type: "urn:stube:problem:forbidden",
+            title: "Not allowed",
+          }),
+          {
+            status: 403,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
     });
     const dialog = await ask("Trip 1");
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete album" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete album" }),
+    );
 
     await waitFor(() => {
-      expect(within(dialog).getByRole("alert").textContent).toContain("Not allowed");
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "Not allowed",
+      );
     });
     expect(screen.getByText("Trip 1")).not.toBeNull();
   });

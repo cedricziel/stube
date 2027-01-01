@@ -1,6 +1,13 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { album, json, open, pageOf, problem, type Options } from "./albums-helpers.ts";
+import {
+  album,
+  json,
+  open,
+  pageOf,
+  problem,
+  type Options,
+} from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { pageStatus, recordStatus } from "./status.ts";
 
@@ -18,7 +25,8 @@ const created = (n: number, title: string) => ({
   created_at: "2026-07-12T10:00:00Z",
   updated_at: "2026-07-12T10:00:00Z",
 });
-const made = (n: number, title = "Summer") => json(created(n, title), { status: 201 });
+const made = (n: number, title = "Summer") =>
+  json(created(n, title), { status: 201 });
 const validation = (pointer: string, detail: string) =>
   new Response(
     JSON.stringify({
@@ -31,24 +39,38 @@ const validation = (pointer: string, detail: string) =>
   );
 
 /** The albums screen with one album, ready for a new one. */
-async function ready(create: Options["create"], albums: unknown[] = [album(1)]) {
+async function ready(
+  create: Options["create"],
+  albums: unknown[] = [album(1)],
+) {
   const app = open("/albums", { albums: () => pageOf(albums), create });
-  await within(await screen.findByRole("region", { name: "Albums" })).findByRole("button", { name: "New album" });
+  await within(
+    await screen.findByRole("region", { name: "Albums" }),
+  ).findByRole("button", { name: "New album" });
   return app;
 }
 
 /** The screen's own button; the sidebar has one of the same name. */
-const opener = () => within(screen.getByRole("region", { name: "Albums" })).getByRole("button", { name: "New album" });
+const opener = () =>
+  within(screen.getByRole("region", { name: "Albums" })).getByRole("button", {
+    name: "New album",
+  });
 async function openDialog() {
   opener().focus();
   await fireEvent.click(opener());
   return screen.findByRole("dialog", { name: "New album" });
 }
 const fill = async (dialog: HTMLElement, title: string, description = "") => {
-  await fireEvent.input(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: title } });
-  await fireEvent.input(within(dialog).getByRole("textbox", { name: "Description" }), {
-    target: { value: description },
-  });
+  await fireEvent.input(
+    within(dialog).getByRole("textbox", { name: "Title" }),
+    { target: { value: title } },
+  );
+  await fireEvent.input(
+    within(dialog).getByRole("textbox", { name: "Description" }),
+    {
+      target: { value: description },
+    },
+  );
 };
 /** What the dialog's alert says, once it says something. */
 const failure = (dialog: HTMLElement) =>
@@ -57,7 +79,8 @@ const failure = (dialog: HTMLElement) =>
     expect(text).not.toBe("");
     return text;
   });
-const submit = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: "Create album" }));
+const submit = (dialog: HTMLElement) =>
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create album" }));
 /** Opens the dialog, types a title and submits. */
 async function create(title = "Summer") {
   const dialog = await openDialog();
@@ -73,7 +96,11 @@ describe("New album dialog", () => {
 
     await submit(dialog);
     expect(within(dialog).getByText("Enter a title")).not.toBeNull();
-    expect(within(dialog).getByRole("textbox", { name: "Title" }).getAttribute("aria-invalid")).toBe("true");
+    expect(
+      within(dialog)
+        .getByRole("textbox", { name: "Title" })
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
 
     await fill(dialog, "   ");
     await submit(dialog);
@@ -81,11 +108,15 @@ describe("New album dialog", () => {
 
     await fill(dialog, "x".repeat(201));
     await submit(dialog);
-    expect(within(dialog).getByText("A title is at most 200 characters")).not.toBeNull();
+    expect(
+      within(dialog).getByText("A title is at most 200 characters"),
+    ).not.toBeNull();
 
     await fill(dialog, "Summer", "d".repeat(2001));
     await submit(dialog);
-    expect(within(dialog).getByText("A description is at most 2000 characters")).not.toBeNull();
+    expect(
+      within(dialog).getByText("A description is at most 2000 characters"),
+    ).not.toBeNull();
     expect(app.creates).toHaveLength(0);
   });
 
@@ -96,8 +127,14 @@ describe("New album dialog", () => {
 
     await submit(dialog);
 
-    expect(await within(dialog).findByText("That title is not allowed")).not.toBeNull();
-    expect(within(dialog).getByRole("textbox", { name: "Title" }).getAttribute("aria-invalid")).toBe("true");
+    expect(
+      await within(dialog).findByText("That title is not allowed"),
+    ).not.toBeNull();
+    expect(
+      within(dialog)
+        .getByRole("textbox", { name: "Title" })
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
     expect(screen.queryByRole("dialog", { name: "New album" })).not.toBeNull();
   });
 
@@ -113,7 +150,9 @@ describe("New album dialog", () => {
   });
 
   it("retry_after_network_error_reuses_key", async () => {
-    const app = await ready((_sent, count) => (count === 1 ? Promise.reject(new TypeError("offline")) : made(2)));
+    const app = await ready((_sent, count) =>
+      count === 1 ? Promise.reject(new TypeError("offline")) : made(2),
+    );
     const dialog = await openDialog();
     await fill(dialog, "Summer", "Sea");
     await submit(dialog);
@@ -127,11 +166,16 @@ describe("New album dialog", () => {
     expect(app.creates).toHaveLength(2);
     expect(app.creates[0]?.key).toMatch(/^".+"$/);
     expect(app.creates[1]?.key).toBe(app.creates[0]?.key);
-    expect(app.creates[1]?.body).toEqual({ title: "Summer", description: "Sea" });
+    expect(app.creates[1]?.body).toEqual({
+      title: "Summer",
+      description: "Sea",
+    });
   });
 
   it("retry_after_5xx_reuses_key", async () => {
-    const app = await ready((_sent, count) => (count === 1 ? problem("Broke", 503) : made(2)));
+    const app = await ready((_sent, count) =>
+      count === 1 ? problem("Broke", 503) : made(2),
+    );
     const dialog = await openDialog();
     await fill(dialog, "Summer");
     await submit(dialog);
@@ -147,7 +191,9 @@ describe("New album dialog", () => {
   });
 
   it("edit_after_failure_uses_new_key", async () => {
-    const app = await ready((_sent, count) => (count === 1 ? problem("Broke", 503) : made(2)));
+    const app = await ready((_sent, count) =>
+      count === 1 ? problem("Broke", 503) : made(2),
+    );
     const dialog = await openDialog();
     await fill(dialog, "Summer");
     await submit(dialog);
@@ -163,7 +209,11 @@ describe("New album dialog", () => {
   });
 
   it("retry_after_403_uses_new_key", async () => {
-    const app = await ready((_sent, count) => (count === 1 ? problem("Forbidden", 403, "urn:stube:problem:forbidden") : made(2)));
+    const app = await ready((_sent, count) =>
+      count === 1
+        ? problem("Forbidden", 403, "urn:stube:problem:forbidden")
+        : made(2),
+    );
     const dialog = await openDialog();
     await fill(dialog, "Summer");
     await submit(dialog);
@@ -180,7 +230,9 @@ describe("New album dialog", () => {
   });
 
   it("retry_after_validation_problem_uses_new_key", async () => {
-    const app = await ready((_sent, count) => (count === 1 ? validation("/title", "Not allowed") : made(2)));
+    const app = await ready((_sent, count) =>
+      count === 1 ? validation("/title", "Not allowed") : made(2),
+    );
     const dialog = await openDialog();
     await fill(dialog, "Summer");
     await submit(dialog);
@@ -218,7 +270,9 @@ describe("New album dialog", () => {
     await create("First");
 
     await waitFor(() => {
-      expect(screen.getAllByRole("listitem")[0]?.textContent).toContain("First");
+      expect(screen.getAllByRole("listitem")[0]?.textContent).toContain(
+        "First",
+      );
     });
     expect(screen.queryByText("No albums yet")).toBeNull();
   });
@@ -241,10 +295,14 @@ describe("New album dialog", () => {
   });
 
   it("close_and_reopen_uses_new_key", async () => {
-    const app = await ready((_sent, count) => (count === 1 ? problem("Broke", 503) : made(2)));
+    const app = await ready((_sent, count) =>
+      count === 1 ? problem("Broke", 503) : made(2),
+    );
     const first = await create("Summer");
     await failure(first);
-    await fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(
+      within(first).getByRole("button", { name: "Cancel" }),
+    );
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "New album" })).toBeNull();
     });
@@ -261,7 +319,9 @@ describe("New album dialog", () => {
     await ready(() => made(2));
     const dialog = await openDialog();
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "New album" })).toBeNull();
@@ -308,7 +368,10 @@ describe("New album dialog", () => {
     await fill(dialog, "Summer");
     await submit(dialog);
 
-    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" }).disabled).toBe(true);
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>("button", { name: "Cancel" })
+        .disabled,
+    ).toBe(true);
     const escape = new Event("cancel", { cancelable: true });
     dialog.dispatchEvent(escape);
     expect(escape.defaultPrevented).toBe(true);
@@ -316,7 +379,9 @@ describe("New album dialog", () => {
 
     release(made(2, "Summer"));
     await waitFor(() => {
-      expect(screen.getAllByRole("listitem")[0]?.textContent).toContain("Summer");
+      expect(screen.getAllByRole("listitem")[0]?.textContent).toContain(
+        "Summer",
+      );
     });
     expect(pageStatus().textContent).toBe("Album created");
   });
@@ -346,7 +411,9 @@ describe("New album dialog", () => {
     expect(await failure(dialog)).toContain("Check your connection");
     await submit(dialog);
     await waitFor(() => {
-      expect(within(dialog).getByRole("alert").textContent).toBe("Still creating this album. Try again in a moment.");
+      expect(within(dialog).getByRole("alert").textContent).toBe(
+        "Still creating this album. Try again in a moment.",
+      );
     });
     await submit(dialog);
 
@@ -358,14 +425,17 @@ describe("New album dialog", () => {
     expect(app.creates[0]?.key).toMatch(/^".+"$/);
     expect(store).toHaveLength(1);
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
-    expect(said.stop().filter((text) => text === "Album created")).toHaveLength(1);
+    expect(said.stop().filter((text) => text === "Album created")).toHaveLength(
+      1,
+    );
   });
 
   it("create_completion_after_leaving_albums_is_ignored", async () => {
     let release: () => void = () => undefined;
     const store: unknown[] = [];
     const app = open("/albums", {
-      albums: () => pageOf([album(1), ...store.map(() => album(7, { title: "Summer" }))]),
+      albums: () =>
+        pageOf([album(1), ...store.map(() => album(7, { title: "Summer" }))]),
       create: () =>
         new Promise<Response>((resolve) => {
           release = () => {
@@ -374,7 +444,9 @@ describe("New album dialog", () => {
           };
         }),
     });
-    await within(await screen.findByRole("region", { name: "Albums" })).findByRole("button", { name: "New album" });
+    await within(
+      await screen.findByRole("region", { name: "Albums" }),
+    ).findByRole("button", { name: "New album" });
     const dialog = await openDialog();
     await fill(dialog, "Summer");
     await submit(dialog);

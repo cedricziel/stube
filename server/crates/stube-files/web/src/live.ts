@@ -37,8 +37,7 @@ export function followSpace(
   retryDelay: (failures: number) => number = (n) =>
     Math.min(60_000, 2000 * 2 ** (n - 1)),
 ): Following {
-  if (signal.aborted)
-    return { stop: () => undefined, check: () => undefined };
+  if (signal.aborted) return { stop: () => undefined, check: () => undefined };
   const collection = collectionOf(space.root);
   let state = since;
   let running = false;

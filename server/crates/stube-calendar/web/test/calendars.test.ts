@@ -3,7 +3,8 @@ import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Calendar } from "../src/api.ts";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { action,
+import {
+  action,
   calendar,
   club,
   events,
@@ -126,10 +127,7 @@ const moment = (time: string) => ({
 });
 
 /** Opens an event in `from`. Answers each move with the next status; 0 loses it. */
-async function openEvent(
-  from: string,
-  ...[first, ...rest]: (number | Fake)[]
-) {
+async function openEvent(from: string, ...[first, ...rest]: (number | Fake)[]) {
   const fake = first instanceof Fake ? first : new Fake();
   const answers = [first, ...rest].filter((one) => typeof one === "number");
   const row = (more: object) =>

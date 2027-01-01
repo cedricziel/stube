@@ -107,7 +107,11 @@ function shares(fake: Fake, start: Share[] = []) {
         headers: { etag: '"2"' },
       });
     }
-    const share = { id: `stube:core:share:${String(made.length)}`, etag: '"1"', ...body };
+    const share = {
+      id: `stube:core:share:${String(made.length)}`,
+      etag: '"1"',
+      ...body,
+    };
     kept = [...kept, share];
     return Response.json(listed(share), { status: 201 });
   };
@@ -129,7 +133,9 @@ const offered = async (view: View, name: string, last?: string) => {
   const button = await view.findByRole("button", { name });
   await fireEvent.click(button);
   if (last) await view.findByRole("menuitem", { name: last });
-  const names = view.getAllByRole("menuitem").map((item) => item.textContent.trim());
+  const names = view
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent.trim());
   await userEvent.keyboard("{Escape}");
   return names;
 };
@@ -268,7 +274,12 @@ test("shows an event without Save when I can only see it", async () => {
   const heading = await view.findByRole("heading", { name: "Chess" });
   expect(document.activeElement).toBe(heading);
   const text = view.container.textContent;
-  for (const shown of ["17 March 2027, 19:00", "Every week", "Library", "Bring a board"])
+  for (const shown of [
+    "17 March 2027, 19:00",
+    "Every week",
+    "Library",
+    "Bring a board",
+  ])
     expect(text).toContain(shown);
   await waitFor(() => {
     expect(view.container.textContent).toContain(
@@ -276,9 +287,9 @@ test("shows an event without Save when I can only see it", async () => {
     );
   });
   expect(view.queryByRole("textbox")).toBeNull();
-  expect(view.getAllByRole("button").map((one) => one.textContent.trim())).toEqual([
-    "Close",
-  ]);
+  expect(
+    view.getAllByRole("button").map((one) => one.textContent.trim()),
+  ).toEqual(["Close"]);
   expect(await axeViolations(view.container)).toEqual([]);
   await fireEvent.click(view.getByRole("button", { name: "Close" }));
   await view.findByRole("grid");
@@ -336,12 +347,23 @@ test("offers Rename and Delete only to the owner", async () => {
   ]);
   cleanup();
   const annas = of(ANNA).open();
-  expect(await offered(annas, "More for Club")).toEqual(["Change colour for you", "Save as a file"]);
-  expect((await annas.findByText("from Anna")).closest("[data-calendar]")).toBeTruthy();
+  expect(await offered(annas, "More for Club")).toEqual([
+    "Change colour for you",
+    "Save as a file",
+  ]);
+  expect(
+    (await annas.findByText("from Anna")).closest("[data-calendar]"),
+  ).toBeTruthy();
   cleanup();
   // Nobody can share, rename or delete one whose owner has left.
-  const left = household({ owner: undefined, seen_by: "people" } as never).open();
-  expect(await offered(left, "More for Club")).toEqual(["Change colour for you", "Save as a file"]);
+  const left = household({
+    owner: undefined,
+    seen_by: "people",
+  } as never).open();
+  expect(await offered(left, "More for Club")).toEqual([
+    "Change colour for you",
+    "Save as a file",
+  ]);
 });
 
 /** Club without an owner, which this person can take over. */
@@ -362,7 +384,10 @@ test("offers to take over a calendar without an owner", async () => {
   fake.event = () => {
     fake.calendars = [
       ...fake.calendars.slice(0, -1),
-      place(club, "added", "Club", "red", { seen_by: "people", people: [BERT] }),
+      place(club, "added", "Club", "red", {
+        seen_by: "people",
+        people: [BERT],
+      }),
     ];
     return Response.json(fake.calendars.at(-1));
   };
@@ -385,7 +410,9 @@ test("offers to take over a calendar without an owner", async () => {
   expect(fake.sent).toEqual([]);
 
   await pick(view, "More for Club", "Take over calendar");
-  await fireEvent.click(view.getByRole("button", { name: "Take over calendar" }));
+  await fireEvent.click(
+    view.getByRole("button", { name: "Take over calendar" }),
+  );
   await waitFor(() => {
     expect(view.queryByText("its owner has left")).toBeNull();
   });
@@ -399,7 +426,10 @@ test("offers to take over a calendar without an owner", async () => {
 });
 
 test("says that who could only see it can change it after taking it over", async () => {
-  const view = nobodys({ can_change: false, people: undefined } as never).open();
+  const view = nobodys({
+    can_change: false,
+    people: undefined,
+  } as never).open();
   await pick(view, "More for Club", "Take over calendar");
   expect((await view.findByRole("dialog")).textContent).toContain(
     "You become its owner, so you can change its events, and share, rename and delete it.",
@@ -409,20 +439,28 @@ test("says that who could only see it can change it after taking it over", async
 test("does not offer it to who cannot take it over", async () => {
   const view = nobodys({ can_take_over: undefined } as never).open();
   await view.findByText("its owner has left");
-  expect(await offered(view, "More for Club")).toEqual(["Change colour for you", "Save as a file"]);
+  expect(await offered(view, "More for Club")).toEqual([
+    "Change colour for you",
+    "Save as a file",
+  ]);
 });
 
 test.each([
   [409, "This calendar has an owner now."],
   [403, "You cannot take over “Club” now."],
   [404, "“Club” is not there any more."],
-  [507, "You have added 20 calendars, which is the most that one person can add."],
+  [
+    507,
+    "You have added 20 calendars, which is the most that one person can add.",
+  ],
 ])("says why it was not taken over: %i", async (status, words) => {
   const fake = nobodys();
   fake.event = () => Fake.problem(status, "Refused");
   const view = fake.open();
   await pick(view, "More for Club", "Take over calendar");
-  await fireEvent.click(view.getByRole("button", { name: "Take over calendar" }));
+  await fireEvent.click(
+    view.getByRole("button", { name: "Take over calendar" }),
+  );
   await waitFor(() => {
     const alerts = view.getAllByRole("alert").map((one) => one.textContent);
     expect(alerts.join(" ")).toContain(words);
@@ -515,7 +553,9 @@ test("a calendar of the whole household is hidden and not left", async () => {
   expect(view.queryByRole("button", { name: "Chess" })).toBeNull();
   // Only their own choice is sent, and no share ends.
   await waitFor(() => {
-    expect(fake.sent.map(({ path }) => path.split("/").at(-1))).toEqual(["display"]);
+    expect(fake.sent.map(({ path }) => path.split("/").at(-1))).toEqual([
+      "display",
+    ]);
   });
 });
 
@@ -524,7 +564,9 @@ const menu = () => [
 ];
 const inMenu = async (target: Element) => {
   await userEvent.click(target, { button: "right" });
-  const names = menu().map((item) => item.textContent.replace(/\s+/g, " ").trim());
+  const names = menu().map((item) =>
+    item.textContent.replace(/\s+/g, " ").trim(),
+  );
   await userEvent.keyboard("{Escape}");
   return names;
 };
@@ -539,9 +581,9 @@ test("offers in a context menu only what I can do", async () => {
   );
   const view = fake.open();
   // Neither Move nor Delete where I can only see.
-  expect(await inMenu(await view.findByRole("button", { name: "Chess" }))).toEqual([
-    "Open Enter",
-  ]);
+  expect(
+    await inMenu(await view.findByRole("button", { name: "Chess" })),
+  ).toEqual(["Open Enter"]);
   // Not Club, as the target of a move.
   expect(await inMenu(view.getByRole("button", { name: "Dentist" }))).toEqual([
     "Open Enter",
@@ -549,7 +591,10 @@ test("offers in a context menu only what I can do", async () => {
     "Delete event",
   ]);
   const listed = view.container.querySelector(`[data-calendar="${club}"]`);
-  expect(await inMenu(there(listed))).toEqual(["Change colour for you", "Save as a file"]);
+  expect(await inMenu(there(listed))).toEqual([
+    "Change colour for you",
+    "Save as a file",
+  ]);
   const day = there(view.container.querySelector('[data-day="2027-03-18"]'));
   expect(await inMenu(day)).toEqual(["New event here"]);
 
@@ -561,7 +606,11 @@ test("offers in a context menu only what I can do", async () => {
         .disabled,
     ).toBe(true);
   });
-  expect(await inMenu(there(view.container.querySelector('[data-day="2027-03-18"]')))).toEqual([]);
+  expect(
+    await inMenu(
+      there(view.container.querySelector('[data-day="2027-03-18"]')),
+    ),
+  ).toEqual([]);
 });
 
 test("keeps what was typed when I cannot change the calendar any more", async () => {
@@ -571,7 +620,10 @@ test("keeps what was typed when I cannot change the calendar any more", async ()
   const title = await view.findByLabelText("Title");
   await fireEvent.input(title, { target: { value: "Chess night" } });
   fake.event = () => Fake.problem(403, "Forbidden");
-  fake.calendars = fake.calendars.map((one) => ({ ...one, can_change: one.id !== club }));
+  fake.calendars = fake.calendars.map((one) => ({
+    ...one,
+    can_change: one.id !== club,
+  }));
   await fireEvent.click(view.getByRole("button", { name: "Save" }));
   await view.findByText(
     "You cannot change events in Club any more, so nothing was saved.",
@@ -586,11 +638,20 @@ test("a menu says that I cannot change the calendar any more", async () => {
   const read = fake.event;
   fake.event = (path, init) =>
     init?.method ? Fake.problem(403, "Forbidden") : read(path, init);
-  fake.calendars = fake.calendars.map((one) => ({ ...one, can_change: one.id !== club }));
+  fake.calendars = fake.calendars.map((one) => ({
+    ...one,
+    can_change: one.id !== club,
+  }));
   await userEvent.click(chess, { button: "right" });
-  const entry = menu().find((item) => item.textContent.trim() === "Delete event");
+  const entry = menu().find(
+    (item) => item.textContent.trim() === "Delete event",
+  );
   await userEvent.click(there(entry));
-  await userEvent.click(await view.findByRole("button", { name: "Delete event" }));
-  await view.findByText("You cannot change events in Club any more, so nothing was done.");
+  await userEvent.click(
+    await view.findByRole("button", { name: "Delete event" }),
+  );
+  await view.findByText(
+    "You cannot change events in Club any more, so nothing was done.",
+  );
   expect(view.getByRole("button", { name: "Chess" })).toBeTruthy();
 });

@@ -10,12 +10,22 @@ import "../../../../../../web/packages/tokens/dist/tokens.css";
 /** A red picture as the server would hash it. */
 const red = btoa(
   String.fromCharCode(
-    ...rgbaToThumbHash(32, 32, Uint8Array.from({ length: 32 * 32 * 4 }, (_, i) => (i % 4 === 1 || i % 4 === 2 ? 0 : 255))),
+    ...rgbaToThumbHash(
+      32,
+      32,
+      Uint8Array.from({ length: 32 * 32 * 4 }, (_, i) =>
+        i % 4 === 1 || i % 4 === 2 ? 0 : 255,
+      ),
+    ),
   ),
 );
 
 /** The colour of one pixel of what is drawn in `element`. */
-async function pixel(element: HTMLElement, x: number, y: number): Promise<number[]> {
+async function pixel(
+  element: HTMLElement,
+  x: number,
+  y: number,
+): Promise<number[]> {
   const shot = await page.screenshot({ element, save: false });
   const image = new Image();
   image.src = `data:image/png;base64,${shot}`;
@@ -25,13 +35,17 @@ async function pixel(element: HTMLElement, x: number, y: number): Promise<number
   const context = canvas.getContext("2d");
   if (!context) throw new Error("no canvas");
   context.drawImage(image, 0, 0);
-  return [...context.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data].slice(0, 3);
+  return [
+    ...context.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1)
+      .data,
+  ].slice(0, 3);
 }
 
 /** A tile with a red placeholder at 50…150 × 20…110 of a white box, showing `source` as its thumbnail. */
 function tile(source: string): HTMLElement {
   const container = document.createElement("div");
-  container.style.cssText = "position:relative;width:200px;height:140px;background:rgb(255,255,255)";
+  container.style.cssText =
+    "position:relative;width:200px;height:140px;background:rgb(255,255,255)";
   document.body.replaceChildren(container);
   render(PhotoTile, {
     target: container,
@@ -48,7 +62,10 @@ function tile(source: string): HTMLElement {
         thumbhash: red,
         thumb_v: "1",
       },
-      api: { fetch: () => new Promise(() => undefined), mediaUrl: () => source } as ApiAccess,
+      api: {
+        fetch: () => new Promise(() => undefined),
+        mediaUrl: () => source,
+      } as ApiAccess,
       failed: new SvelteSet<string>(),
       top: 20,
       left: 25,
@@ -70,7 +87,9 @@ it("the_blurred_placeholder_stays_inside_its_tile", async () => {
     event.stopPropagation();
   };
   document.addEventListener("load", swallow, true);
-  const container = tile("data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==");
+  const container = tile(
+    "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==",
+  );
   await settle(container);
 
   const [r, g] = await pixel(container, 100, 60);
@@ -83,7 +102,9 @@ it("the_blurred_placeholder_stays_inside_its_tile", async () => {
     [100, 18],
     [100, 112],
   ] as const)
-    expect(await pixel(container, x, y), `${String(x)},${String(y)}`).toEqual([255, 255, 255]);
+    expect(await pixel(container, x, y), `${String(x)},${String(y)}`).toEqual([
+      255, 255, 255,
+    ]);
   // Only now: the load event can come after decode() resolved.
   document.removeEventListener("load", swallow, true);
 });
@@ -100,5 +121,7 @@ it("a_thumbnail_that_arrived_does_not_show_its_blurred_copy_through", async () =
   await settle(container);
 
   // Half blue over the plain surface, which has green in it; the red placeholder has none.
-  await expect.poll(async () => (await pixel(container, 100, 60))[1]).toBeGreaterThan(90);
+  await expect
+    .poll(async () => (await pixel(container, 100, 60))[1])
+    .toBeGreaterThan(90);
 });

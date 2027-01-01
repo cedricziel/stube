@@ -11,9 +11,9 @@
 
 <div class="letter" class:wide={letter.sheets}>
   {#if letter.without !== undefined || letter.cut}<p>
-    {letter.without && t.without[letter.without]}
-    {#if letter.cut}<strong>{t.cut}</strong>{/if}
-  </p>{/if}
+      {letter.without && t.without[letter.without]}
+      {#if letter.cut}<strong>{t.cut}</strong>{/if}
+    </p>{/if}
   {#each letter.sheets ?? [] as sheet, at (at)}
     <div class="sheet">
       {#if sheet.columns.length > 0}

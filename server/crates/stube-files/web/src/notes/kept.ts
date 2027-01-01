@@ -61,24 +61,30 @@ interface Key {
   readonly key: CryptoKey;
 }
 
-export const hashOf = (text: string): Promise<string> => blake3Hex(new Blob([text]));
+export const hashOf = (text: string): Promise<string> =>
+  blake3Hex(new Blob([text]));
 
 /** The key of `place`, made on first use. Of two tabs that make one, the first wins. */
 async function keyOf(db: IDBDatabase, { owner, scope }: Owned): Promise<Key> {
   const known = await answer(
-    db.transaction(KEYS).objectStore(KEYS).get([owner, scope]) as IDBRequest<Key | undefined>,
+    db.transaction(KEYS).objectStore(KEYS).get([owner, scope]) as IDBRequest<
+      Key | undefined
+    >,
   );
   if (known) return known;
   const made: Key = {
     id: crypto.randomUUID(),
-    key: await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
-      "encrypt",
-      "decrypt",
-    ]),
+    key: await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    ),
   };
   const change = db.transaction(KEYS, "readwrite");
   const keys = change.objectStore(KEYS);
-  const first = await answer(keys.get([owner, scope]) as IDBRequest<Key | undefined>);
+  const first = await answer(
+    keys.get([owner, scope]) as IDBRequest<Key | undefined>,
+  );
   if (!first) keys.put(made, [owner, scope]);
   await ended(change);
   return first ?? made;
@@ -111,7 +117,12 @@ export class Kept {
   readonly #running = new Map<string, Promise<boolean>>();
   #closed = false;
 
-  private constructor(db: IDBDatabase, place: Owned, key: Key, signal: AbortSignal) {
+  private constructor(
+    db: IDBDatabase,
+    place: Owned,
+    key: Key,
+    signal: AbortSignal,
+  ) {
     this.#db = db;
     this.#place = place;
     this.#key = key;
@@ -150,7 +161,8 @@ export class Kept {
   async take(): Promise<{ readonly id: string; readonly text: KeptText }[]> {
     const taken: { id: string; text: KeptText }[] = [];
     try {
-      const rows = (): IDBObjectStore => this.#db.transaction(TEXTS).objectStore(TEXTS);
+      const rows = (): IDBObjectStore =>
+        this.#db.transaction(TEXTS).objectStore(TEXTS);
       const mine = under(this.#place.owner, this.#place.scope);
       for (const [, , id] of (await answer(rows().getAllKeys(mine))) as [
         string,
@@ -163,7 +175,9 @@ export class Kept {
           break;
         }
         // Read with the lock: the window that had it may have saved the text by now.
-        const row = await answer(rows().get(this.#at(id)) as IDBRequest<Row | undefined>);
+        const row = await answer(
+          rows().get(this.#at(id)) as IDBRequest<Row | undefined>,
+        );
         const text = row && (await this.#open(row));
         if (text && !this.#signal.aborted) {
           this.#now.set(id, text);
@@ -185,7 +199,8 @@ export class Kept {
   }
 
   async #own(id: string): Promise<boolean> {
-    const lock = this.#locks.get(id) ?? hold(`stube.notes.${this.#place.scope}.${id}`);
+    const lock =
+      this.#locks.get(id) ?? hold(`stube.notes.${this.#place.scope}.${id}`);
     this.#locks.set(id, lock);
     const release = await lock.catch(() => undefined);
     if (!release) this.#locks.delete(id);
@@ -215,7 +230,8 @@ export class Kept {
       let done = false;
       try {
         done =
-          (await this.#own(id)) && (text ? await this.#store(id, text) : await this.#remove(id));
+          (await this.#own(id)) &&
+          (text ? await this.#store(id, text) : await this.#remove(id));
       } catch {
         // Full, or refused by the browser.
       }
@@ -248,13 +264,17 @@ export class Kept {
       durability: "strict",
     });
     const known = await answer(
-      change.objectStore(KEYS).get([this.#place.owner, this.#place.scope]) as IDBRequest<
+      change
+        .objectStore(KEYS)
+        .get([this.#place.owner, this.#place.scope]) as IDBRequest<
         Key | undefined
       >,
     );
     // Signed out in another tab: the texts are gone and none may come after them.
     if (known?.id !== this.#key.id) return false;
-    change.objectStore(TEXTS).put({ ...this.#place, id, note, iv, data } satisfies Row);
+    change
+      .objectStore(TEXTS)
+      .put({ ...this.#place, id, note, iv, data } satisfies Row);
     await ended(change);
     return true;
   }

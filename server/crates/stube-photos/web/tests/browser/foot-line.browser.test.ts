@@ -7,7 +7,9 @@ import FootLine from "../../src/FootLine.svelte";
 it("keeps the longest line on one line in the sidebar", () => {
   const { container } = render(FootLine, {
     onclick: () => undefined,
-    children: createRawSnippet(() => ({ render: () => "<span>Import an exported library</span>" })),
+    children: createRawSnippet(() => ({
+      render: () => "<span>Import an exported library</span>",
+    })),
   });
   // The sidebar's width, less its padding.
   container.style.width = "199px";

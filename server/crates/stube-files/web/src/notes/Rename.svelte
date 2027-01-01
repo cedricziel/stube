@@ -38,7 +38,10 @@
 
   $effect(() => {
     if (open) {
-      if (suggest) untrack(() => { count(suggest); });
+      if (suggest)
+        untrack(() => {
+          count(suggest);
+        });
       return;
     }
     stop();

@@ -2,7 +2,15 @@ import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { action, calendar, club, Fake, occurrence, own, place } from "./fake.ts";
+import {
+  action,
+  calendar,
+  club,
+  Fake,
+  occurrence,
+  own,
+  place,
+} from "./fake.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -118,7 +126,9 @@ test("gives a calendar a colour for this person alone", async () => {
 
 /** Opens the colour that one person has for a calendar. */
 async function ownColour(view: View, name: string) {
-  await fireEvent.click(await view.findByRole("button", { name: `More for ${name}` }));
+  await fireEvent.click(
+    await view.findByRole("button", { name: `More for ${name}` }),
+  );
   await fireEvent.click(
     await view.findByRole("menuitem", { name: "Change colour for you" }),
   );
@@ -128,8 +138,11 @@ async function ownColour(view: View, name: string) {
       dialog
         .getAllByRole("radio")
         .filter((radio) => (radio as HTMLInputElement).checked)
-        .map((radio) => (radio as HTMLInputElement).labels?.[0]?.textContent.trim()),
-    choose: (name: string) => fireEvent.click(dialog.getByRole("radio", { name })),
+        .map((radio) =>
+          (radio as HTMLInputElement).labels?.[0]?.textContent.trim(),
+        ),
+    choose: (name: string) =>
+      fireEvent.click(dialog.getByRole("radio", { name })),
     save: async () => {
       await fireEvent.click(dialog.getByRole("button", { name: "Save" }));
       await waitFor(() => {
@@ -181,18 +194,20 @@ test("Save without a change keeps the calendar's own colour", async () => {
 test("the owner undoes a colour that the phone chose", async () => {
   const fake = household();
   fake.calendars = fake.calendars.map((one) =>
-    one.id === club
-      ? { ...one, colour: "green", calendar_colour: "red" }
-      : one,
+    one.id === club ? { ...one, colour: "green", calendar_colour: "red" } : one,
   );
   const view = fake.open();
-  await fireEvent.click(await view.findByRole("button", { name: "More for Club" }));
+  await fireEvent.click(
+    await view.findByRole("button", { name: "More for Club" }),
+  );
   await fireEvent.click(
     await view.findByRole("menuitem", { name: "Rename or change colour" }),
   );
   // This one is for everyone, so it starts with what everyone sees.
   const everyone = within(await view.findByRole("dialog"));
-  expect(everyone.getByRole<HTMLInputElement>("radio", { name: "Red" }).checked).toBe(true);
+  expect(
+    everyone.getByRole<HTMLInputElement>("radio", { name: "Red" }).checked,
+  ).toBe(true);
   await fireEvent.click(everyone.getByRole("button", { name: "Cancel" }));
   const dialog = await ownColour(view, "Club");
   expect(dialog.chosen()).toEqual(["Green"]);
@@ -231,7 +246,9 @@ test("opens the calendars as a panel and returns the focus", async () => {
   expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
 
   // It counts at once, behind the panel.
-  await userEvent.click(within(panel).getByRole("checkbox", { name: "Private" }));
+  await userEvent.click(
+    within(panel).getByRole("checkbox", { name: "Private" }),
+  );
   expect(opener.textContent.trim()).toBe("Calendars, 1 hidden");
   expect(view.queryByText("Clinic")).toBeNull();
   await userEvent.keyboard("{Escape}");
@@ -262,7 +279,9 @@ test("says in the panel that a choice was not kept", async () => {
   const fake = household();
   fake.display = 500;
   const { panel } = await narrow(fake);
-  await userEvent.click(within(panel).getByRole("checkbox", { name: "Private" }));
+  await userEvent.click(
+    within(panel).getByRole("checkbox", { name: "Private" }),
+  );
   expect((await within(panel).findByRole("alert")).textContent).toBe(
     "Could not hide “Private”. Try again.",
   );
@@ -277,7 +296,9 @@ test("a question about a calendar comes after the panel", async () => {
   const question = await view.findByRole("dialog", { name: "Delete “Club”?" });
   expect(view.getAllByRole("dialog")).toHaveLength(1);
   expect(fake.ctx.route.path).toBe("/");
-  await userEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+  await userEvent.click(
+    within(question).getByRole("button", { name: "Cancel" }),
+  );
   await waitFor(() => {
     expect(document.activeElement).toBe(opener);
   });
@@ -295,18 +316,32 @@ test("a wide window has the list and no panel", async () => {
   });
 });
 
-test.each([360, 600, 860, 1100])("no view scrolls sideways at %i pixels", async (width) => {
-  await page.viewport(width, 740);
-  const fake = household();
-  fake.calendars.push(place(club.slice(0, -1) + "4", "added", "W".repeat(60), "grey"));
-  const view = fake.open();
-  await waitFor(() => {
-    expect((button(view, "New event") as HTMLButtonElement).disabled).toBe(false);
-  });
-  // A phone has no work week.
-  for (const name of ["Day", ...(width < 560 ? [] : ["Work week"]), "Week", "Month"]) {
-    await fireEvent.click(view.getByRole("radio", { name }));
-    for (const part of view.container.querySelectorAll("section, .main, aside"))
-      expect(part.scrollWidth).toBeLessThanOrEqual(part.clientWidth);
-  }
-});
+test.each([360, 600, 860, 1100])(
+  "no view scrolls sideways at %i pixels",
+  async (width) => {
+    await page.viewport(width, 740);
+    const fake = household();
+    fake.calendars.push(
+      place(club.slice(0, -1) + "4", "added", "W".repeat(60), "grey"),
+    );
+    const view = fake.open();
+    await waitFor(() => {
+      expect((button(view, "New event") as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    // A phone has no work week.
+    for (const name of [
+      "Day",
+      ...(width < 560 ? [] : ["Work week"]),
+      "Week",
+      "Month",
+    ]) {
+      await fireEvent.click(view.getByRole("radio", { name }));
+      for (const part of view.container.querySelectorAll(
+        "section, .main, aside",
+      ))
+        expect(part.scrollWidth).toBeLessThanOrEqual(part.clientWidth);
+    }
+  },
+);

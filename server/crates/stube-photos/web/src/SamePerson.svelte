@@ -4,7 +4,13 @@
   import { Button, Cover, CoverGrid, Dialog, Icon, Spinner } from "@stube/ui";
   import { retriesWithSameKey } from "./albums.ts";
   import MorePhotos from "./MorePhotos.svelte";
-  import { faceUrl, isProblem, listPeople, mergePeople, type Person } from "./people.ts";
+  import {
+    faceUrl,
+    isProblem,
+    listPeople,
+    mergePeople,
+    type Person,
+  } from "./people.ts";
   import { peopleTexts } from "./texts/people-en.ts";
 
   /** Chooses who else is the same person, asks, and makes one of both. */
@@ -58,7 +64,10 @@
       const page = await listPeople(api, nextCursor, signal);
       if (mine !== session) return;
       const known = new Set([person.id, ...(others ?? []).map(({ id }) => id)]);
-      others = [...(others ?? []), ...page.items.filter(({ id }) => !known.has(id))];
+      others = [
+        ...(others ?? []),
+        ...page.items.filter(({ id }) => !known.has(id)),
+      ];
       nextCursor = page.nextCursor;
       reading = "idle";
     } catch {
@@ -78,7 +87,10 @@
     chosen = null;
     message = null;
     await tick();
-    if (from) body?.querySelector<HTMLElement>(`[data-other="${CSS.escape(from.id)}"]`)?.focus();
+    if (from)
+      body
+        ?.querySelector<HTMLElement>(`[data-other="${CSS.escape(from.id)}"]`)
+        ?.focus();
   }
 
   async function merge(): Promise<void> {
@@ -94,7 +106,8 @@
       onmerged(merged);
     } catch (error) {
       if (signal.aborted) return;
-      if (!retriesWithSameKey(error)) keys = { ...keys, [id]: crypto.randomUUID() };
+      if (!retriesWithSameKey(error))
+        keys = { ...keys, [id]: crypto.randomUUID() };
       message = isProblem(error, 404) ? texts.gone : texts.failed;
     } finally {
       saving = false;
@@ -113,9 +126,13 @@
           </figure>
         {/each}
       </div>
-      <p data-question tabindex="-1">{texts.detail(person.name ?? null, chosen.name ?? null)}</p>
+      <p data-question tabindex="-1">
+        {texts.detail(person.name ?? null, chosen.name ?? null)}
+      </p>
       <div role="alert">
-        {#if message}<p class="fault"><Icon name="error" size="sm" />{message}</p>{/if}
+        {#if message}<p class="fault">
+            <Icon name="error" size="sm" />{message}
+          </p>{/if}
       </div>
     {:else}
       <p>{texts.about}</p>
@@ -138,20 +155,30 @@
         />
       {/if}
       {#if nextCursor !== null || (others === null && reading === "error")}
-        <MorePhotos now={reading} problem={others ? all.moreFailed : all.failed} says after={nextCursor} onmore={more} />
+        <MorePhotos
+          now={reading}
+          problem={others ? all.moreFailed : all.failed}
+          says
+          after={nextCursor}
+          onmore={more}
+        />
       {/if}
     {/if}
   </div>
   {#snippet actions()}
     {#if chosen}
       <Button disabled={saving} onclick={back}>{texts.back}</Button>
-      <Button variant="danger" loading={saving} onclick={merge}>{texts.confirm}</Button>
+      <Button variant="danger" loading={saving} onclick={merge}>
+        {texts.confirm}
+      </Button>
     {:else}
       <Button
         onclick={() => {
           open = false;
-        }}>{all.name.cancel}</Button
+        }}
       >
+        {all.name.cancel}
+      </Button>
     {/if}
   {/snippet}
 </Dialog>

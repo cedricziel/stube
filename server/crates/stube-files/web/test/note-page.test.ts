@@ -19,18 +19,26 @@ afterEach(() => {
 const asked = async (win: ReturnType<typeof open>): Promise<void> => {
   await win.ui.findByRole("heading", { name: "Start" });
   await waitFor(() => {
-    expect(win.ctx.calls.api.filter((call) => call === "POST /api/v1/authz/check")).toHaveLength(2);
+    expect(
+      win.ctx.calls.api.filter((call) => call === "POST /api/v1/authz/check"),
+    ).toHaveLength(2);
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
 };
 
-const name = (win: ReturnType<typeof open>) => win.el.querySelector(".bar .name")?.textContent;
+const name = (win: ReturnType<typeof open>) =>
+  win.el.querySelector(".bar .name")?.textContent;
 
 describe("Writing in a note's page", () => {
   it("what_is_typed_is_saved_in_the_file", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+      shouldAdvanceTime: true,
+    });
     const win = open(["edit"]);
-    const editor = await win.ui.findByRole("textbox", { name: "Text of Route" });
+    const editor = await win.ui.findByRole("textbox", {
+      name: "Text of Route",
+    });
     // Somebody who only looks gets no keyboard and makes no version.
     expect(editor.contains(document.activeElement)).toBe(false);
     expect(win.ui.queryByRole("button", { name: "Edit note" })).toBeNull();
@@ -48,7 +56,9 @@ describe("Writing in a note's page", () => {
     const win = open(["edit"]);
     win.file.text = "- [ ] Milk";
     // Drawn for reading first; the editor is still on its way.
-    const box = await win.ui.findByRole<HTMLInputElement>("checkbox", { name: "Milk" });
+    const box = await win.ui.findByRole<HTMLInputElement>("checkbox", {
+      name: "Milk",
+    });
     expect(win.ui.queryByRole("textbox")).toBeNull();
     fireEvent.click(box);
     const editor = await win.ui.findByRole("textbox", { name: /^Text of/ });
@@ -103,11 +113,16 @@ describe("Writing in a note's page", () => {
     await waitFor(() => {
       expect(name(win)).toBe("Route (1).MD");
     });
-    expect(win.ui.getByRole("textbox", { name: "Text of Route (1)" })).toBe(editor);
+    expect(win.ui.getByRole("textbox", { name: "Text of Route (1)" })).toBe(
+      editor,
+    );
     write(editor, "# Mine again");
     saveNow(editor);
     await waitFor(() => {
-      expect([...win.server.files.values()].map(({ text }) => text)).toEqual(["# Theirs", "# Mine again"]);
+      expect([...win.server.files.values()].map(({ text }) => text)).toEqual([
+        "# Theirs",
+        "# Mine again",
+      ]);
     });
     expect(win.server.creates).toHaveLength(1);
   });
@@ -120,9 +135,13 @@ describe("Writing in a note's page", () => {
     const editor = await edit(win, "# Mine");
     Object.assign(win.file, { text: "# Theirs", version: 2 });
     win.server.state.fail = (method) =>
-      method === "POST" ? problem(403, "urn:stube:problem:forbidden") : undefined;
+      method === "POST"
+        ? problem(403, "urn:stube:problem:forbidden")
+        : undefined;
     saveNow(editor);
-    await win.ui.findByText(/Someone else changed Route meanwhile, and you can't add notes to this folder/);
+    await win.ui.findByText(
+      /Someone else changed Route meanwhile, and you can't add notes to this folder/,
+    );
     expect(textOf(editor)).toBe("# Mine");
     expect(win.file.text).toBe("# Theirs");
     expect(win.server.creates).toEqual([]);
@@ -131,9 +150,14 @@ describe("Writing in a note's page", () => {
     press(win, "Save a copy in my Home");
     // The page shows what the other person wrote.
     await waitFor(() => {
-      expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Theirs");
+      expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe(
+        "# Theirs",
+      );
     });
-    expect([...win.server.files.values()].at(-1)).toMatchObject({ parent: NOTES, text: "# Mine" });
+    expect([...win.server.files.values()].at(-1)).toMatchObject({
+      parent: NOTES,
+      text: "# Mine",
+    });
   });
 
   it("a_download_has_what_was_typed", async () => {
@@ -187,9 +211,13 @@ describe("Sharing from a note's page", () => {
       [`GET /api/v1/share-links?object=${object}&limit=200`]: empty,
     });
     fireEvent.click(await win.ui.findByRole("button", { name: "Share" }));
-    const dialog = await win.ui.findByRole("dialog", { name: "Share Route.MD" });
+    const dialog = await win.ui.findByRole("dialog", {
+      name: "Share Route.MD",
+    });
     await waitFor(() => {
-      expect(dialog.querySelector("section[aria-label=Sharing] [data-ready]")).toBeTruthy();
+      expect(
+        dialog.querySelector("section[aria-label=Sharing] [data-ready]"),
+      ).toBeTruthy();
     });
     expect(await axeViolations(dialog)).toEqual([]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));

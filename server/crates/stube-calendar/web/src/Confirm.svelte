@@ -36,7 +36,11 @@
      * `denied` carries the problem of an event or a calendar that is not there any more, and
      * `id` what a moved event is called now.
      */
-    done: (result: Outcome, denied?: ProblemError, id?: string) => Promise<void>;
+    done: (
+      result: Outcome,
+      denied?: ProblemError,
+      id?: string,
+    ) => Promise<void>;
   } = $props();
   let failed = $state<string>();
   // One key for every attempt, so that a retry after a lost answer does it once.

@@ -2,7 +2,8 @@
 import type { AddAlbumTexts } from "./add-en.ts";
 
 function words(polite: boolean): AddAlbumTexts {
-  const say = (informal: string, formal: string): string => (polite ? formal : informal);
+  const say = (informal: string, formal: string): string =>
+    polite ? formal : informal;
   return {
     title: "Zu Album hinzufügen",
     albums: "Alben",
@@ -40,7 +41,8 @@ function words(polite: boolean): AddAlbumTexts {
       loading: "Fotos werden geladen",
       loadFailed: "Die Fotos konnten nicht geladen werden",
       none: `Noch keine Fotos in ${say("deiner", "Ihrer")} Mediathek`,
-      noneMeaning: "Hochgeladene Fotos können zu diesem Album hinzugefügt werden.",
+      noneMeaning:
+        "Hochgeladene Fotos können zu diesem Album hinzugefügt werden.",
       grid: say("Deine Fotos", "Ihre Fotos"),
       moreFailed: "Weitere Fotos konnten nicht geladen werden.",
       selected: (count) => `${String(count)} ausgewählt`,

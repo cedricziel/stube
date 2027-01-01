@@ -7,7 +7,8 @@ import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 import { viewerStatusText, viewerStatus } from "../status.ts";
 
-const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const assetId = (n: number) =>
+  `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const items = [1, 2].map((n) => ({
   id: `stube:photos:asset:${assetId(n)}`,
   taken_local: `2026-07-12T10:00:0${String(n)}`,
@@ -30,7 +31,9 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** A solid-colour PNG, as an object URL. */
 async function png(): Promise<string> {
@@ -54,7 +57,9 @@ async function recordedClip(): Promise<string> {
   canvas.width = 64;
   canvas.height = 64;
   const paint = present(canvas.getContext("2d"));
-  const recorder = new MediaRecorder(canvas.captureStream(10), { mimeType: "video/webm" });
+  const recorder = new MediaRecorder(canvas.captureStream(10), {
+    mimeType: "video/webm",
+  });
   const chunks: Blob[] = [];
   recorder.ondataavailable = (event) => chunks.push(event.data);
   const stopped = new Promise<void>((resolve) => {
@@ -92,7 +97,10 @@ async function openLive(motion: string) {
     const { pathname } = new URL(path, location.origin);
     return Promise.resolve(
       pathname === "/api/photos/v1/timeline/buckets"
-        ? json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"')
+        ? json(
+            { buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] },
+            '"list"',
+          )
         : json({ items }, '"c"'),
     );
   };
@@ -100,7 +108,9 @@ async function openLive(motion: string) {
   mounted.push(() => {
     void handle.unmount();
   });
-  const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+  const listbox = await screen.findByRole("listbox", {
+    name: "Photo timeline",
+  });
   await waitFor(() => {
     expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(2);
   });
@@ -109,7 +119,12 @@ async function openLive(motion: string) {
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("1 of 2 loaded");
   const button = () => screen.getByRole("button", { name: "Play Live Photo" });
-  return { listbox, dialog, button, video: () => dialog.querySelector("video") };
+  return {
+    listbox,
+    dialog,
+    button,
+    video: () => dialog.querySelector("video"),
+  };
 }
 
 describe("Photos Live Photo playback in a real browser", () => {
@@ -148,11 +163,15 @@ describe("Photos Live Photo playback in a real browser", () => {
     await userEvent.click(button());
 
     await waitFor(() => {
-      expect(viewerStatus().textContent).toBe("The Live Photo can't be played here");
+      expect(viewerStatus().textContent).toBe(
+        "The Live Photo can't be played here",
+      );
     });
     expect(video()).toBeNull();
     expect(dialog.querySelector("img.preview")).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "Play Live Photo" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Play Live Photo" }),
+    ).toBeNull();
     await waitFor(() => {
       expect(dialog.contains(document.activeElement)).toBe(true);
     });
@@ -161,7 +180,9 @@ describe("Photos Live Photo playback in a real browser", () => {
   });
 
   it("keyboard_flow_with_live", async () => {
-    const { listbox, dialog, button, video } = await openLive(await recordedClip());
+    const { listbox, dialog, button, video } = await openLive(
+      await recordedClip(),
+    );
 
     let tabs = 0;
     while (document.activeElement !== button() && tabs < 8) {
@@ -190,6 +211,7 @@ describe("Photos Live Photo playback in a real browser", () => {
 });
 
 function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) throw new Error("expected the element to exist");
+  if (value === null || value === undefined)
+    throw new Error("expected the element to exist");
   return value;
 }

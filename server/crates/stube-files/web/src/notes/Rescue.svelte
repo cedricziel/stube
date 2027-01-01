@@ -30,10 +30,15 @@
 
   let chosen = $state<string>();
   const draft = $derived(one.draft);
-  const known = (id: string | null | undefined): string | undefined => books.find((book) => book.id === id)?.id;
+  const known = (id: string | null | undefined): string | undefined =>
+    books.find((book) => book.id === id)?.id;
   // Where it was sent before: there, the same request makes no second note.
   const book = $derived(
-    chosen ?? known(one.into) ?? known(one.maybe && draft.book) ?? books.find((book) => book.own)?.id ?? books[0]?.id,
+    chosen ??
+      known(one.into) ??
+      known(one.maybe && draft.book) ??
+      books.find((book) => book.own)?.id ??
+      books[0]?.id,
   );
   let busy = $state(false);
   let failure = $state("");
@@ -60,7 +65,10 @@
     if (parent === undefined || busy) return;
     busy = true;
     failure = "";
-    const { written, message, unsure, alone } = await desk.saveApart(one.id, parent);
+    const { written, message, unsure, alone } = await desk.saveApart(
+      one.id,
+      parent,
+    );
     busy = false;
     if (written?.copy) ondone({ book: parent, note: written.copy });
     else if (alone) failure = t.noNotes;
@@ -91,14 +99,32 @@
   {#snippet actions()}
     {#if sure}
       <div class="sure" {@attach focused}>
-        <Button variant="quiet" onclick={() => (sure = false)}>{t.cancel}</Button>
-        <Button variant="danger" onclick={() => { ondone(); }}>{t.delete}</Button>
+        <Button variant="quiet" onclick={() => (sure = false)}>
+          {t.cancel}
+        </Button>
+        <Button
+          variant="danger"
+          onclick={() => {
+            ondone();
+          }}
+        >
+          {t.delete}
+        </Button>
       </div>
     {:else}
-      <Button variant="quiet" disabled={busy} onclick={() => (open = false)}>{t.later}</Button>
-      <Button variant="quiet" disabled={busy} onclick={() => (sure = true)}>{t.remove}</Button>
+      <Button variant="quiet" disabled={busy} onclick={() => (open = false)}>
+        {t.later}
+      </Button>
+      <Button variant="quiet" disabled={busy} onclick={() => (sure = true)}>
+        {t.remove}
+      </Button>
       <Button disabled={busy} onclick={() => void copy()}>{t.copy}</Button>
-      <Button variant="primary" disabled={book === undefined} loading={busy} onclick={() => void save()}>
+      <Button
+        variant="primary"
+        disabled={book === undefined}
+        loading={busy}
+        onclick={() => void save()}
+      >
         {t.save}
       </Button>
     {/if}

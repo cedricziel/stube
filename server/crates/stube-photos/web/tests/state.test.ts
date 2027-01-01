@@ -24,7 +24,9 @@ describe("leavesView", () => {
   for (const view of ["timeline", "favourites", "archive"])
     for (const flag of ["favourite", "archived"] as const)
       for (const value of [true, false]) {
-        const expected = leaving.some(([v, f, val]) => v === view && f === flag && val === value);
+        const expected = leaving.some(
+          ([v, f, val]) => v === view && f === flag && val === value,
+        );
         it(`${view}_${flag}_${String(value)}_${expected ? "leaves" : "stays"}`, () => {
           expect(leavesView(view, { flag, value })).toBe(expected);
         });
@@ -43,20 +45,32 @@ describe("leavesView", () => {
 
 describe("knownValue", () => {
   it("album_takes_both_flags_from_the_item_and_never_from_the_view", () => {
-    expect(knownValue(item({ archived: true }), "album", "archived")).toBe(true);
-    expect(knownValue(item({ archived: false }), "album", "archived")).toBe(false);
+    expect(knownValue(item({ archived: true }), "album", "archived")).toBe(
+      true,
+    );
+    expect(knownValue(item({ archived: false }), "album", "archived")).toBe(
+      false,
+    );
     expect(knownValue(item(), "album", "archived")).toBeUndefined();
-    expect(knownValue(item({ favourite: true }), "album", "favourite")).toBe(true);
+    expect(knownValue(item({ favourite: true }), "album", "favourite")).toBe(
+      true,
+    );
   });
 
   it("favourite_is_the_items_own", () => {
-    expect(knownValue(item({ favourite: true }), "favourites", "favourite")).toBe(true);
+    expect(
+      knownValue(item({ favourite: true }), "favourites", "favourite"),
+    ).toBe(true);
     expect(knownValue(item(), "timeline", "favourite")).toBe(false);
   });
 
   it("archived_is_the_items_own_when_listed", () => {
-    expect(knownValue(item({ archived: true }), "favourites", "archived")).toBe(true);
-    expect(knownValue(item({ archived: false }), "favourites", "archived")).toBe(false);
+    expect(knownValue(item({ archived: true }), "favourites", "archived")).toBe(
+      true,
+    );
+    expect(
+      knownValue(item({ archived: false }), "favourites", "archived"),
+    ).toBe(false);
   });
 
   it("archived_follows_the_view_when_not_listed", () => {

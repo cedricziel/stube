@@ -3,7 +3,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 import { albumPath } from "../../src/albums.ts";
-import { album, asset, detailOf, json, open, pageOf, photo } from "../albums-helpers.ts";
+import {
+  album,
+  asset,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  photo,
+} from "../albums-helpers.ts";
 
 const ME = "stube:core:account:00000000-0000-7000-8000-000000000001";
 const SLACK = 0.5;
@@ -16,9 +24,19 @@ afterEach(async () => {
 async function openViewer(width: number, height: number): Promise<HTMLElement> {
   await page.viewport(width, height);
   open(albumPath(album(2).id), {
-    detail: () => json(detailOf(2, { owner: ME, audience: { everyone: true, accounts: [] } })),
+    detail: () =>
+      json(
+        detailOf(2, { owner: ME, audience: { everyone: true, accounts: [] } }),
+      ),
     assets: () =>
-      pageOf([1, 2, 3].map((n) => photo(n, { has_motion: true, taken_local: "2026-09-24 10:49:13.520108" }))),
+      pageOf(
+        [1, 2, 3].map((n) =>
+          photo(n, {
+            has_motion: true,
+            taken_local: "2026-09-24 10:49:13.520108",
+          }),
+        ),
+      ),
     other: (url) =>
       /^\/api\/photos\/v1\/assets\/[^/]+$/.test(url.pathname)
         ? json({
@@ -28,7 +46,15 @@ async function openViewer(width: number, height: number): Promise<HTMLElement> {
             taken_local: "2026-09-24 10:49:13.520108",
             tz_offset_min: 120,
             sources: { taken: "exif" },
-            camera: { make: "Maker", model: "Phone", lens: null, f_number: 1.8, exposure_s: 0.01, iso: 100, focal_mm: 6 },
+            camera: {
+              make: "Maker",
+              model: "Phone",
+              lens: null,
+              f_number: 1.8,
+              exposure_s: 0.01,
+              iso: 100,
+              focal_mm: 6,
+            },
             description: null,
             width: 4032,
             height: 3024,
@@ -37,7 +63,9 @@ async function openViewer(width: number, height: number): Promise<HTMLElement> {
         : undefined,
   });
   await page.getByRole("option").nth(1).click();
-  await expect.element(page.getByRole("button", { name: "Close" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Close" }))
+    .toBeVisible();
   const found = document.querySelector<HTMLElement>("dialog.fullscreen[open]");
   if (!found) throw new Error("no viewer");
   return found;
@@ -63,17 +91,16 @@ describe.each([
     const dialog = await openViewer(width, height);
 
     expect(buttons(dialog).map((button) => button.name)).toEqual(
-      expect.arrayContaining([
-        "Close",
-        "More",
-        "Previous photo",
-        "Next photo",
-      ]),
+      expect.arrayContaining(["Close", "More", "Previous photo", "Next photo"]),
     );
     for (const { name, rect } of buttons(dialog)) {
       expect(rect.top, `${name} (top)`).toBeGreaterThanOrEqual(-SLACK);
-      expect(rect.bottom, `${name} (bottom)`).toBeLessThanOrEqual(window.innerHeight + SLACK);
-      expect(rect.right, `${name} (right)`).toBeLessThanOrEqual(window.innerWidth + SLACK);
+      expect(rect.bottom, `${name} (bottom)`).toBeLessThanOrEqual(
+        window.innerHeight + SLACK,
+      );
+      expect(rect.right, `${name} (right)`).toBeLessThanOrEqual(
+        window.innerWidth + SLACK,
+      );
     }
     expect(dialog.scrollHeight).toBeLessThanOrEqual(dialog.clientHeight + 1);
     expect(box(dialog, ".stage").height).toBeGreaterThan(200);
@@ -82,7 +109,9 @@ describe.each([
   it("close_sits_beside_the_title", async () => {
     const dialog = await openViewer(width, height);
     const title = box(dialog, "h2");
-    const close = buttons(dialog).find((button) => button.name === "Close")?.rect;
+    const close = buttons(dialog).find(
+      (button) => button.name === "Close",
+    )?.rect;
 
     expect(close?.top).toBeLessThan(title.bottom);
     expect(close?.left).toBeGreaterThanOrEqual(title.right - SLACK);
@@ -98,7 +127,9 @@ describe.each([
     expect(info.top).toBeGreaterThanOrEqual(stage.bottom);
     expect(info.height).toBeGreaterThan(80);
     expect(info.bottom).toBeLessThanOrEqual(box(dialog, ".actions").top);
-    for (const { name, rect } of buttons(dialog).filter((button) => button.rect.height > 0 && button.name !== "Show in Files"))
+    for (const { name, rect } of buttons(dialog).filter(
+      (button) => button.rect.height > 0 && button.name !== "Show in Files",
+    ))
       expect(rect.bottom, name).toBeLessThanOrEqual(window.innerHeight + SLACK);
   });
 });

@@ -293,10 +293,7 @@
   {/snippet}
 </Dialog>
 
-<Dialog
-  bind:open={removing.open}
-  title={t.books.removeAsk(book?.name ?? "")}
->
+<Dialog bind:open={removing.open} title={t.books.removeAsk(book?.name ?? "")}>
   <p class="about">
     {t.books.removeAbout(book?.shared ?? false)}
   </p>

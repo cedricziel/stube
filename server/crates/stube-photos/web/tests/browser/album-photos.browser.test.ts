@@ -6,7 +6,8 @@ import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
-const gid = (n: number) => `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const gid = (n: number) =>
+  `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const photo = (n: number) => ({
   id: `stube:photos:asset:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`,
   taken_local: "2026-07-12 10:00:00.0",
@@ -20,7 +21,9 @@ const photo = (n: number) => ({
   thumb_v: "1",
 });
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag: '"x"' },
+  });
 
 const mounted: (() => void)[] = [];
 afterEach(async () => {
@@ -33,7 +36,12 @@ afterEach(async () => {
  * Opens album 1 at this width. The first page holds `first` photos with a next page of `second`
  * after it; `gate` holds that second page until it settles.
  */
-async function openAlbum(width: number, first: number, second: number, gate?: Promise<void>) {
+async function openAlbum(
+  width: number,
+  first: number,
+  second: number,
+  gate?: Promise<void>,
+) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
@@ -45,18 +53,39 @@ async function openAlbum(width: number, first: number, second: number, gate?: Pr
   const reads: string[] = [];
   ctx.api.fetch = (target) => {
     const url = new URL(target, location.origin);
-    if (url.pathname === "/api/photos/v1/timeline/buckets") return Promise.resolve(json({ buckets: [] }));
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return Promise.resolve(json({ buckets: [] }));
     if (url.pathname.endsWith("/assets")) {
       reads.push(url.search);
       if (url.searchParams.get("cursor") === "next") {
-        const answer = () => json({ items: Array.from({ length: second }, (_, i) => photo(first + i + 1)), next_cursor: null });
+        const answer = () =>
+          json({
+            items: Array.from({ length: second }, (_, i) =>
+              photo(first + i + 1),
+            ),
+            next_cursor: null,
+          });
         return gate ? gate.then(answer) : Promise.resolve(answer());
       }
-      return Promise.resolve(json({ items: Array.from({ length: first }, (_, i) => photo(i + 1)), next_cursor: second > 0 ? "next" : null }));
+      return Promise.resolve(
+        json({
+          items: Array.from({ length: first }, (_, i) => photo(i + 1)),
+          next_cursor: second > 0 ? "next" : null,
+        }),
+      );
     }
     if (/\/albums\/[^/]+$/.test(url.pathname))
       return Promise.resolve(
-        json({ id: gid(1), title: "Summer", description: "", cover: null, sort: "taken_desc", revision: 1, role: "owner", updated_at: "2026-07-12T10:00:00Z" }),
+        json({
+          id: gid(1),
+          title: "Summer",
+          description: "",
+          cover: null,
+          sort: "taken_desc",
+          revision: 1,
+          role: "owner",
+          updated_at: "2026-07-12T10:00:00Z",
+        }),
       );
     return Promise.resolve(json({}));
   };
@@ -65,7 +94,9 @@ async function openAlbum(width: number, first: number, second: number, gate?: Pr
   return { ctx, reads };
 }
 
-const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
+const tiles = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+];
 const end = () => document.querySelector<HTMLElement>("[data-more]");
 const columnsInFirstRow = () => {
   const [first] = tiles();
@@ -97,12 +128,17 @@ describe.each([
 
     await userEvent.keyboard("{ArrowDown}");
 
-    expect(list?.getAttribute("aria-activedescendant")).toBe(tiles()[columns]?.id);
+    expect(list?.getAttribute("aria-activedescendant")).toBe(
+      tiles()[columns]?.id,
+    );
   });
 });
 
 /** An album of `total` photos as the server pages it: 50 at first, then as many as asked for. */
-async function openLong(total: number, fail: (read: number) => boolean = () => false) {
+async function openLong(
+  total: number,
+  fail: (read: number) => boolean = () => false,
+) {
   await page.viewport(1280, 844);
   // As the shell does: the window has a height, and the album scrolls in it.
   const frame = document.createElement("div");
@@ -117,29 +153,54 @@ async function openLong(total: number, fail: (read: number) => boolean = () => f
   const reads: string[] = [];
   ctx.api.fetch = (target) => {
     const url = new URL(target, location.origin);
-    if (url.pathname === "/api/photos/v1/timeline/buckets") return Promise.resolve(json({ buckets: [] }));
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return Promise.resolve(json({ buckets: [] }));
     if (url.pathname.endsWith("/assets")) {
       reads.push(url.search);
       if (fail(reads.length))
         return Promise.resolve(
-          new Response(JSON.stringify({ type: "urn:stube:problem:internal", title: "Photos are down", status: 500 }), {
-            status: 500,
-            headers: { "content-type": "application/problem+json" },
-          }),
+          new Response(
+            JSON.stringify({
+              type: "urn:stube:problem:internal",
+              title: "Photos are down",
+              status: 500,
+            }),
+            {
+              status: 500,
+              headers: { "content-type": "application/problem+json" },
+            },
+          ),
         );
       const from = Number(url.searchParams.get("cursor") ?? 0);
-      const to = Math.min(total, from + Number(url.searchParams.get("limit") ?? 50));
+      const to = Math.min(
+        total,
+        from + Number(url.searchParams.get("limit") ?? 50),
+      );
       return Promise.resolve(
         json({
-          items: Array.from({ length: to - from }, (_, at) => photo(from + at + 1)),
+          items: Array.from({ length: to - from }, (_, at) =>
+            photo(from + at + 1),
+          ),
           next_cursor: to < total ? String(to) : null,
-          totals: from === 0 ? { photos: total, videos: 0, new: 0, never_opened: false } : null,
+          totals:
+            from === 0
+              ? { photos: total, videos: 0, new: 0, never_opened: false }
+              : null,
         }),
       );
     }
     if (/\/albums\/[^/]+$/.test(url.pathname))
       return Promise.resolve(
-        json({ id: gid(1), title: "Summer", description: "", cover: null, sort: "taken_desc", revision: 1, role: "owner", updated_at: "2026-07-12T10:00:00Z" }),
+        json({
+          id: gid(1),
+          title: "Summer",
+          description: "",
+          cover: null,
+          sort: "taken_desc",
+          revision: 1,
+          role: "owner",
+          updated_at: "2026-07-12T10:00:00Z",
+        }),
       );
     return Promise.resolve(json({}));
   };
@@ -153,7 +214,8 @@ async function openLong(total: number, fail: (read: number) => boolean = () => f
   return { reads, scroller };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
-const inOrder = (count: number) => Array.from({ length: count }, (_, at) => photo(at + 1).id.slice(-12));
+const inOrder = (count: number) =>
+  Array.from({ length: count }, (_, at) => photo(at + 1).id.slice(-12));
 const listed = () => tiles().map((tile) => tile.id.slice(-12));
 
 describe("A long album", () => {
@@ -200,7 +262,13 @@ describe("A long album", () => {
     await openLong(620);
     const list = document.querySelector<HTMLElement>('[role="listbox"]');
     list?.focus();
-    for (let turn = 0; turn < 8 && list?.getAttribute("aria-activedescendant") !== `asset-${photo(620).id.split(":").at(-1) ?? ""}`; turn += 1) {
+    for (
+      let turn = 0;
+      turn < 8 &&
+      list?.getAttribute("aria-activedescendant") !==
+        `asset-${photo(620).id.split(":").at(-1) ?? ""}`;
+      turn += 1
+    ) {
       await userEvent.keyboard("{End}");
       await settle();
     }
@@ -219,7 +287,8 @@ describe("A long album", () => {
     expect(tiles()).toHaveLength(50);
     expect(end()?.textContent).toContain("Photos are down");
 
-    const button = document.querySelector<HTMLButtonElement>("[data-more] button");
+    const button =
+      document.querySelector<HTMLButtonElement>("[data-more] button");
     button?.focus();
     await userEvent.keyboard("{Enter}");
 
@@ -243,7 +312,8 @@ describe("A long album", () => {
     await waitFor(() => {
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
-    for (let step = 0; step < 60; step += 1) await userEvent.keyboard("{ArrowRight}");
+    for (let step = 0; step < 60; step += 1)
+      await userEvent.keyboard("{ArrowRight}");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => {
       expect(document.querySelector("dialog[open]")).toBeNull();
@@ -251,7 +321,11 @@ describe("A long album", () => {
     await settle();
 
     const reached = tiles()[63];
-    expect(document.querySelector('[role="listbox"]')?.getAttribute("aria-activedescendant")).toBe(reached?.id);
+    expect(
+      document
+        .querySelector('[role="listbox"]')
+        ?.getAttribute("aria-activedescendant"),
+    ).toBe(reached?.id);
     const box = reached?.getBoundingClientRect();
     expect(box && box.top >= 0 && box.bottom <= 844).toBe(true);
     expect(scroller.scrollTop).toBeGreaterThan(0);

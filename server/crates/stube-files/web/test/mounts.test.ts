@@ -35,7 +35,13 @@ afterEach(async () => {
 
 function open(
   mounts: () => readonly Mount[],
-  { offers = [] as string[], api = {}, role = "admin", seen = true, german = false } = {},
+  {
+    offers = [] as string[],
+    api = {},
+    role = "admin",
+    seen = true,
+    german = false,
+  } = {},
 ) {
   const el = document.createElement("div");
   document.body.append(el);
@@ -60,7 +66,10 @@ function open(
     },
   });
   if (german) {
-    const app = mountShown(WithTexts, { target: el, props: { texts: formal, shows: App as never, given: { ctx } } });
+    const app = mountShown(WithTexts, {
+      target: el,
+      props: { texts: formal, shows: App as never, given: { ctx } },
+    });
     cleanup.push(() => unmount(app));
     return { el, ctx };
   }
@@ -69,7 +78,8 @@ function open(
   return { el, ctx };
 }
 
-const text = (el: Element): string => el.textContent.replace(/\s+/g, " ").trim();
+const text = (el: Element): string =>
+  el.textContent.replace(/\s+/g, " ").trim();
 const button = (name: string): Promise<HTMLButtonElement> =>
   waitFor(() => {
     const found = [...document.body.querySelectorAll("button")].find(
@@ -82,13 +92,18 @@ const button = (name: string): Promise<HTMLButtonElement> =>
 const choose = async (name: string): Promise<void> => {
   fireEvent.click(
     await waitFor(() => {
-      const found = [...document.body.querySelectorAll("[data-dest]")].find((each) => text(each) === name);
+      const found = [...document.body.querySelectorAll("[data-dest]")].find(
+        (each) => text(each) === name,
+      );
       if (!found) throw new Error(`no destination ${name}`);
       return found;
     }),
   );
 };
-function inside<K extends "input" | "form">(el: Element, selector: K): HTMLElementTagNameMap[K];
+function inside<K extends "input" | "form">(
+  el: Element,
+  selector: K,
+): HTMLElementTagNameMap[K];
 function inside(el: Element, selector: string): HTMLElement;
 function inside(el: Element, selector: string): HTMLElement {
   const found = el.querySelector<HTMLElement>(selector);
@@ -110,7 +125,15 @@ it("attaches an offered folder with a name and a place", async () => {
     api: {
       [ATTACH]: async (request: Request) => {
         sent = await request.json();
-        mounts = [mountItem({ config_id: "media-disk", folder: MEDIA.id, state: "scanning", entries: 12, last_scan_at: null })];
+        mounts = [
+          mountItem({
+            config_id: "media-disk",
+            folder: MEDIA.id,
+            state: "scanning",
+            entries: 12,
+            last_scan_at: null,
+          }),
+        ];
         return Response.json(mounts[0], { status: 201 });
       },
     },
@@ -122,7 +145,9 @@ it("attaches an offered folder with a name and a place", async () => {
   expect(await axeViolations(dialog)).toEqual([]);
   await choose("Family");
   await waitFor(() => {
-    expect(text(dialog)).toContain("Everyone who can open Family sees these files.");
+    expect(text(dialog)).toContain(
+      "Everyone who can open Family sees these files.",
+    );
   });
   const name = inside(dialog, "input");
   expect(name.value).toBe("Media disk");
@@ -130,7 +155,11 @@ it("attaches an offered folder with a name and a place", async () => {
   fireEvent.submit(inside(dialog, "form"));
 
   const shown = await card(el);
-  expect(sent).toEqual({ config_id: "media-disk", parent: FAMILY, name: "Media" });
+  expect(sent).toEqual({
+    config_id: "media-disk",
+    parent: FAMILY,
+    name: "Media",
+  });
   expect(text(shown)).toContain("In Family");
   expect(text(shown)).toContain("Scanning · 12 items so far");
   expect(el.querySelector("[data-offer]")).toBeNull();
@@ -163,7 +192,9 @@ it("sends an unanswered attach again as the same request", async () => {
   });
   fireEvent.submit(form);
   await waitFor(() => {
-    expect(text(form)).toContain("Family already has something with this name.");
+    expect(text(form)).toContain(
+      "Family already has something with this name.",
+    );
   });
   expect(keys[0]).toBeTruthy();
   expect(keys[1]).toBe(keys[0]);
@@ -198,19 +229,30 @@ it("shows how a folder is doing and opens it", async () => {
 it("lets Music read a folder, or stops it", async () => {
   let on = true;
   const sent: unknown[] = [];
-  const { el, ctx } = open(() => [mountItem({ folder: MEDIA.id, background_reading: on })], {
-    api: {
-      [`PATCH /api/files/v1/mounts/${ID}`]: async (request: Request) => {
-        const body = (await request.json()) as { background_reading: boolean };
-        sent.push(body);
-        if (sent.length === 2) return problem(503, "urn:stube:problem:unavailable", "No answer");
-        on = body.background_reading;
-        return Response.json(mountItem({ folder: MEDIA.id, background_reading: on }));
+  const { el, ctx } = open(
+    () => [mountItem({ folder: MEDIA.id, background_reading: on })],
+    {
+      api: {
+        [`PATCH /api/files/v1/mounts/${ID}`]: async (request: Request) => {
+          const body = (await request.json()) as {
+            background_reading: boolean;
+          };
+          sent.push(body);
+          if (sent.length === 2)
+            return problem(503, "urn:stube:problem:unavailable", "No answer");
+          on = body.background_reading;
+          return Response.json(
+            mountItem({ folder: MEDIA.id, background_reading: on }),
+          );
+        },
       },
     },
-  });
+  );
   const shown = await card(el);
-  const control = inside(shown, "[role=switch]") as unknown as HTMLButtonElement;
+  const control = inside(
+    shown,
+    "[role=switch]",
+  ) as unknown as HTMLButtonElement;
   const state = (): string | null => control.getAttribute("aria-checked");
   expect(state()).toBe("true");
   expect(text(shown)).toContain("Read for Photos and Music");
@@ -223,20 +265,31 @@ it("lets Music read a folder, or stops it", async () => {
   // A refused change shows what still holds.
   fireEvent.click(control);
   await waitFor(() => {
-    expect(ctx.calls.toast.at(-1)?.message).toBe("Reading Media was not changed: No answer");
+    expect(ctx.calls.toast.at(-1)?.message).toBe(
+      "Reading Media was not changed: No answer",
+    );
   });
   await waitFor(() => {
     expect([state(), control.disabled]).toEqual(["false", false]);
   });
-  expect(sent).toEqual([{ background_reading: false }, { background_reading: true }]);
+  expect(sent).toEqual([
+    { background_reading: false },
+    { background_reading: true },
+  ]);
 });
 
 it("leaves a folder that overlaps the server's own to the server admin", async () => {
   const { el } = open(() => [
-    mountItem({ folder: MEDIA.id, state: "unavailable", problem: "server_folder" }),
+    mountItem({
+      folder: MEDIA.id,
+      state: "unavailable",
+      problem: "server_folder",
+    }),
   ]);
   const shown = await card(el);
-  expect(text(shown)).toContain("The server admin has to choose another folder");
+  expect(text(shown)).toContain(
+    "The server admin has to choose another folder",
+  );
   expect(text(shown)).not.toContain("Check again");
 });
 
@@ -244,24 +297,43 @@ it.each([
   ["missing", "Connect it, then check again."],
   ["unreadable", "The server cannot read the folder."],
   ["empty", "it held 1,204 items"],
-] as const)("says what to do about a folder that is %s", async (reason, advice) => {
-  const { el, ctx } = open(
-    () => [mountItem({ folder: MEDIA.id, state: "unavailable", problem: reason })],
-    { api: { [`POST /api/files/v1/mounts/${ID}/scan`]: () => problem(409, NOT_READY) } },
-  );
-  const shown = await card(el);
-  expect(text(shown)).toContain("Not available");
-  expect(text(shown)).toContain(advice);
-  fireEvent.click(await button("Check again: Media"));
-  await waitFor(() => {
-    expect(ctx.calls.toast.at(-1)?.message).toBe("Media is still not available.");
-  });
-});
+] as const)(
+  "says what to do about a folder that is %s",
+  async (reason, advice) => {
+    const { el, ctx } = open(
+      () => [
+        mountItem({ folder: MEDIA.id, state: "unavailable", problem: reason }),
+      ],
+      {
+        api: {
+          [`POST /api/files/v1/mounts/${ID}/scan`]: () =>
+            problem(409, NOT_READY),
+        },
+      },
+    );
+    const shown = await card(el);
+    expect(text(shown)).toContain("Not available");
+    expect(text(shown)).toContain(advice);
+    fireEvent.click(await button("Check again: Media"));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "Media is still not available.",
+      );
+    });
+  },
+);
 
 it("asks before it takes an empty folder for the real one", async () => {
   let sent: unknown;
   open(
-    () => [mountItem({ folder: MEDIA.id, state: "unavailable", problem: "empty", root_changed: true })],
+    () => [
+      mountItem({
+        folder: MEDIA.id,
+        state: "unavailable",
+        problem: "empty",
+        root_changed: true,
+      }),
+    ],
     {
       api: {
         [`POST /api/files/v1/mounts/${ID}/scan`]: async (request: Request) => {
@@ -314,7 +386,9 @@ it("detaching says that the files stay and takes the folder away", async () => {
   const confirm = await button("Detach");
   const dialog = confirm.closest("dialog") as HTMLElement;
   expect(text(dialog)).toContain("The files on the disk stay as they are.");
-  expect(text(dialog)).toContain("Favourites and places in albums are lost for these files");
+  expect(text(dialog)).toContain(
+    "Favourites and places in albums are lost for these files",
+  );
   expect(await axeViolations(dialog)).toEqual([]);
   fireEvent.click(confirm);
   await button("Attach: Media");
@@ -338,18 +412,23 @@ it("the page offers no list or grid view, which it does not have", async () => {
 it("nothing offered says who offers folders", async () => {
   const { el } = open(() => []);
   await waitFor(() => {
-    expect(text(el)).toContain("once the server admin offers it to this household");
+    expect(text(el)).toContain(
+      "once the server admin offers it to this household",
+    );
   });
 });
 
 it("a member who opens the page sees no controls", async () => {
-  const refused = () => problem(403, "urn:stube:problem:forbidden", "Not allowed");
+  const refused = () =>
+    problem(403, "urn:stube:problem:forbidden", "Not allowed");
   const { el } = open(() => [], {
     role: "member",
     api: { [LIST]: refused, [OFFERS]: refused },
   });
   await waitFor(() => {
-    expect(el.querySelector("[role=alert]")?.textContent).toContain("Not allowed");
+    expect(el.querySelector("[role=alert]")?.textContent).toContain(
+      "Not allowed",
+    );
   });
   expect(el.querySelector("[data-mount], [data-offer]")).toBeNull();
 });
@@ -382,8 +461,10 @@ it("manages_the_folders_of_the_server_in_german", async () => {
         [`PATCH /api/files/v1/mounts/${ID}`]: () => {
           throw new TypeError("Connection lost");
         },
-        [`POST /api/files/v1/mounts/${ID}/scan`]: () => problem(503, "urn:stube:problem:unavailable", "No answer"),
-        [`DELETE /api/files/v1/mounts/${ID}`]: () => problem(503, "urn:stube:problem:unavailable", "No answer"),
+        [`POST /api/files/v1/mounts/${ID}/scan`]: () =>
+          problem(503, "urn:stube:problem:unavailable", "No answer"),
+        [`DELETE /api/files/v1/mounts/${ID}`]: () =>
+          problem(503, "urn:stube:problem:unavailable", "No answer"),
         [ATTACH]: () => problem(409, "urn:stube:problem:files:name-conflict"),
       },
     },
@@ -396,7 +477,9 @@ it("manages_the_folders_of_the_server_in_german", async () => {
   const shown = await card(el);
   expect(text(shown)).toContain("In „Family“");
   expect(text(shown)).toContain("1.204 Objekte · Eingelesen: 02.12.2026");
-  expect(text(shown)).toContain("Nicht dabei: 3 Verknüpfungen und 1 unlesbarer Name.");
+  expect(text(shown)).toContain(
+    "Nicht dabei: 3 Verknüpfungen und 1 unlesbarer Name.",
+  );
   expect(await axeViolations(el)).toEqual([]);
 
   fireEvent.click(inside(shown, "[role=switch]"));
@@ -407,7 +490,9 @@ it("manages_the_folders_of_the_server_in_german", async () => {
   await said("Der Server meldet: „No answer“");
   fireEvent.click(await button("Trennen: „Media“"));
   const detach = await button("Trennen");
-  expect(text(detach.closest("dialog") as HTMLElement)).toContain("auch wenn Sie den Ordner wieder verbinden.");
+  expect(text(detach.closest("dialog") as HTMLElement)).toContain(
+    "auch wenn Sie den Ordner wieder verbinden.",
+  );
   fireEvent.click(detach);
   await said("„Media“ wurde nicht getrennt. Der Server meldet: „No answer“");
 
@@ -415,7 +500,9 @@ it("manages_the_folders_of_the_server_in_german", async () => {
   const dialog = (await button("Verbinden")).closest("dialog") as HTMLElement;
   await choose("Family");
   await waitFor(() => {
-    expect(text(dialog)).toContain("Alle, die „Family“ öffnen können, sehen diese Dateien.");
+    expect(text(dialog)).toContain(
+      "Alle, die „Family“ öffnen können, sehen diese Dateien.",
+    );
   });
   expect(await axeViolations(dialog)).toEqual([]);
   fireEvent.submit(inside(dialog, "form"));
@@ -425,12 +512,19 @@ it("manages_the_folders_of_the_server_in_german", async () => {
 });
 
 it("says_in_german_what_to_do_about_a_folder", async () => {
-  const { el } = open(() => [mountItem({ folder: MEDIA.id, state: "unavailable", problem: "empty" })], { german: true });
+  const { el } = open(
+    () => [
+      mountItem({ folder: MEDIA.id, state: "unavailable", problem: "empty" }),
+    ],
+    { german: true },
+  );
   expect(text(await card(el))).toContain(
     "Der Ordner ist jetzt leer, enthielt aber 1.204 Objekte. Wahrscheinlich ist seine Festplatte nicht angeschlossen. Schließen Sie sie an und prüfen Sie dann noch einmal.",
   );
   await button("Noch einmal prüfen: „Media“");
   fireEvent.click(await button("Leeren Ordner verwenden: „Media“"));
-  const dialog = (await button("Leeren Ordner verwenden")).closest("dialog") as HTMLElement;
+  const dialog = (await button("Leeren Ordner verwenden")).closest(
+    "dialog",
+  ) as HTMLElement;
   expect(text(dialog)).toContain("Was „Dateien“ noch aus „Media“ anzeigt");
 });

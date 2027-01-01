@@ -48,7 +48,8 @@ function within<T>(work: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let seconds = 0;
     const timer = setInterval(() => {
-      if (!document.hidden && ++seconds >= LONGEST) reject(new PdfError("slow"));
+      if (!document.hidden && ++seconds >= LONGEST)
+        reject(new PdfError("slow"));
     }, 1000);
     work.then(resolve, reject).finally(() => {
       clearInterval(timer);
@@ -73,17 +74,29 @@ const compressed = import.meta.glob<string>(
 /** The few files PDF.js asks for by name, out of the bundle; a name a PDF made up finds nothing. */
 class BundledData {
   async fetch({ filename }: { filename: string }): Promise<Uint8Array> {
-    const load = Object.entries(compressed).find(([path]) => path.endsWith(`/${filename}`))?.[1];
+    const load = Object.entries(compressed).find(([path]) =>
+      path.endsWith(`/${filename}`),
+    )?.[1];
     if (!load) throw new Error(`${filename} is not in the bundle`);
-    const packed = Uint8Array.from(atob((await load()).split(",")[1] ?? ""), (c) => c.charCodeAt(0));
-    const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const packed = Uint8Array.from(
+      atob((await load()).split(",")[1] ?? ""),
+      (c) => c.charCodeAt(0),
+    );
+    const stream = new Blob([packed])
+      .stream()
+      .pipeThrough(new DecompressionStream("gzip"));
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }
 }
 
 /** Opens `bytes`, which it takes over. Aborting `signal` ends the worker, whatever it is doing. */
-export async function openPdf(bytes: ArrayBuffer, signal: AbortSignal): Promise<Paper> {
-  const worker = new Worker(new URL("./pdf.worker.ts", import.meta.url), { type: "module" });
+export async function openPdf(
+  bytes: ArrayBuffer,
+  signal: AbortSignal,
+): Promise<Paper> {
+  const worker = new Worker(new URL("./pdf.worker.ts", import.meta.url), {
+    type: "module",
+  });
   const failed = new Promise<never>((_, reject) => {
     worker.onerror = () => {
       reject(new PdfError("broken"));
@@ -95,7 +108,9 @@ export async function openPdf(bytes: ArrayBuffer, signal: AbortSignal): Promise<
   const drawing =
     typeof OffscreenCanvas === "undefined"
       ? undefined
-      : new Worker(new URL("./pdf.drawing.ts", import.meta.url), { type: "module" });
+      : new Worker(new URL("./pdf.drawing.ts", import.meta.url), {
+          type: "module",
+        });
   GlobalWorkerOptions.rendererPorts = drawing ? [drawing] : [];
   const task = getDocument({
     data: new Uint8Array(bytes),
@@ -126,7 +141,9 @@ export async function openPdf(bytes: ArrayBuffer, signal: AbortSignal): Promise<
   try {
     const file = await within(Promise.race([task.promise, failed]));
     if (file.numPages > MOST_PAGES) throw new PdfError("long");
-    const { width, height } = (await within(file.getPage(1))).getViewport({ scale: 1 });
+    const { width, height } = (await within(file.getPage(1))).getViewport({
+      scale: 1,
+    });
     return {
       pages: file.numPages,
       ratio: height / width,
@@ -136,7 +153,9 @@ export async function openPdf(bytes: ArrayBuffer, signal: AbortSignal): Promise<
     signal.removeEventListener("abort", close);
     close();
     if (error instanceof PdfError) throw error;
-    throw new PdfError(error instanceof PasswordException ? "protected" : "broken");
+    throw new PdfError(
+      error instanceof PasswordException ? "protected" : "broken",
+    );
   }
 }
 
@@ -193,7 +212,9 @@ export async function layText(
   container: HTMLElement,
   signal: AbortSignal,
 ): Promise<boolean> {
-  const reader = (page.streamTextContent() as ReadableStream<{ items: unknown[] }>).getReader();
+  const reader = (
+    page.streamTextContent() as ReadableStream<{ items: unknown[] }>
+  ).getReader();
   let pieces = 0;
   const layer = new TextLayer({
     textContentSource: new ReadableStream({
@@ -246,13 +267,24 @@ export interface PdfLink {
 export async function linksOf(page: PDFPageProxy): Promise<PdfLink[]> {
   const view = page.getViewport({ scale: 1 });
   const links: PdfLink[] = [];
-  for (const note of (await within(page.getAnnotations())) as { subtype: string; url?: string; rect: number[] }[]) {
-    if (note.subtype !== "Link" || !note.url || links.length >= MOST_LINKS) continue;
+  for (const note of (await within(page.getAnnotations())) as {
+    subtype: string;
+    url?: string;
+    rect: number[];
+  }[]) {
+    if (note.subtype !== "Link" || !note.url || links.length >= MOST_LINKS)
+      continue;
     const to = addressOf(note.url);
     if (typeof to === "string") continue;
     const [left = 0, bottom = 0, right = 0, top = 0] = note.rect;
-    const [x1 = 0, y1 = 0] = view.convertToViewportPoint(left, bottom) as number[];
-    const [x2 = 0, y2 = 0] = view.convertToViewportPoint(right, top) as number[];
+    const [x1 = 0, y1 = 0] = view.convertToViewportPoint(
+      left,
+      bottom,
+    ) as number[];
+    const [x2 = 0, y2 = 0] = view.convertToViewportPoint(
+      right,
+      top,
+    ) as number[];
     links.push({
       ...to,
       left: (Math.min(x1, x2) / view.width) * 100,

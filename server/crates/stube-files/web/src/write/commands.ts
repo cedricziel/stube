@@ -1,13 +1,19 @@
 /** What the menu and the bar of a note do. Each changes only the lines it is asked for. */
 import { syntaxTree } from "@codemirror/language";
-import { type ChangeSpec, EditorSelection, type EditorState, type StateCommand } from "@codemirror/state";
+import {
+  type ChangeSpec,
+  EditorSelection,
+  type EditorState,
+  type StateCommand,
+} from "@codemirror/state";
 import { rowAt } from "./table.ts";
 
 type Style = "StrongEmphasis" | "Emphasis";
 const SIGN: Record<Style, string> = { StrongEmphasis: "**", Emphasis: "*" };
 
 /** What stands in front of the words of a line. */
-const FRONT = /^(\s*)(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)?/;
+const FRONT =
+  /^(\s*)(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)?/;
 const BLOCK = {
   heading: { sign: "## ", is: /^#{1,6}\s/ },
   list: { sign: "- ", is: /^[-*+]\s+(?!\[[ xX]\]\s)/ },
@@ -19,7 +25,8 @@ export type Block = keyof typeof BLOCK;
 /** The signs around the selection when all of it has the style. */
 function around(state: EditorState, from: number, to: number, style: Style) {
   for (let node = syntaxTree(state).resolveInner(from, 1); ;) {
-    if (node.name === style && node.to >= to) return node.getChildren("EmphasisMark");
+    if (node.name === style && node.to >= to)
+      return node.getChildren("EmphasisMark");
     if (!node.parent) return undefined;
     node = node.parent;
   }
@@ -31,22 +38,38 @@ export const toggle =
   ({ state, dispatch }) => {
     const sign = SIGN[style];
     const next = state.changeByRange((range) => {
-      const { from, to } = range.empty ? (state.wordAt(range.head) ?? range) : range;
+      const { from, to } = range.empty
+        ? (state.wordAt(range.head) ?? range)
+        : range;
       const signs = around(state, from, to, style);
       if (signs) {
         const changes = state.changes(signs);
         return { changes, range: range.map(changes) };
       }
       if (from === to)
-        return { changes: { from, insert: sign + sign }, range: EditorSelection.cursor(from + sign.length) };
+        return {
+          changes: { from, insert: sign + sign },
+          range: EditorSelection.cursor(from + sign.length),
+        };
       const changes: ChangeSpec[] = [];
       // A style ends with its paragraph, so each line gets its own signs, inside of its words.
-      for (let line = state.doc.lineAt(from); ; line = state.doc.line(line.number + 1)) {
-        const start = Math.max(from, line.from + (FRONT.exec(line.text)?.[0].length ?? 0));
+      for (
+        let line = state.doc.lineAt(from);
+        ;
+        line = state.doc.line(line.number + 1)
+      ) {
+        const start = Math.max(
+          from,
+          line.from + (FRONT.exec(line.text)?.[0].length ?? 0),
+        );
         const words = state.sliceDoc(start, Math.min(to, line.to));
         const first = start + (words.length - words.trimStart().length);
         const last = start + words.trimEnd().length;
-        if (last > first) changes.push({ from: first, insert: sign }, { from: last, insert: sign });
+        if (last > first)
+          changes.push(
+            { from: first, insert: sign },
+            { from: last, insert: sign },
+          );
         if (line.to >= to) break;
       }
       const set = state.changes(changes);
@@ -57,7 +80,9 @@ export const toggle =
           : EditorSelection.range(set.mapPos(from, 1), set.mapPos(to, -1)),
       };
     });
-    dispatch(state.update(next, { userEvent: "input.style", scrollIntoView: true }));
+    dispatch(
+      state.update(next, { userEvent: "input.style", scrollIntoView: true }),
+    );
     return true;
   };
 
@@ -84,7 +109,11 @@ export const block =
     const { sign, is } = BLOCK[kind];
     const lines = [];
     const { from, to } = state.selection.main;
-    for (let line = state.doc.lineAt(from); ; line = state.doc.line(line.number + 1)) {
+    for (
+      let line = state.doc.lineAt(from);
+      ;
+      line = state.doc.line(line.number + 1)
+    ) {
       if (line.text.trim() || line.to >= to) lines.push(line);
       if (line.to >= to) break;
     }
@@ -112,8 +141,14 @@ export const insertBlock =
   ({ state, dispatch }) => {
     const line = state.doc.lineAt(state.selection.main.head);
     const empty = !line.text.trim();
-    const above = line.number > 1 && empty ? state.doc.line(line.number - 1).text.trim() : "";
-    const below = line.number < state.doc.lines ? state.doc.line(line.number + 1).text.trim() : "";
+    const above =
+      line.number > 1 && empty
+        ? state.doc.line(line.number - 1).text.trim()
+        : "";
+    const below =
+      line.number < state.doc.lines
+        ? state.doc.line(line.number + 1).text.trim()
+        : "";
     const before = empty ? (above ? "\n" : "") : "\n\n";
     const insert = before + text + (below ? "\n" : "");
     const caret = insert.indexOf("\0");
@@ -137,9 +172,16 @@ export const cell =
     const here = rowAt(state, main.head);
     if (!here || (to === "below" && !main.empty)) return false;
     // Before a sign one is still in the cell that ends there.
-    const column = Math.max(0, here.cells.filter(({ start }) => start < main.head).length - 1);
+    const column = Math.max(
+      0,
+      here.cells.filter(({ start }) => start < main.head).length - 1,
+    );
     const row = (way: 1 | -1) => {
-      for (let number = here.line.number + way; number >= 1 && number <= state.doc.lines; number += way) {
+      for (
+        let number = here.line.number + way;
+        number >= 1 && number <= state.doc.lines;
+        number += way
+      ) {
         const other = rowAt(state, state.doc.line(number).from);
         if (!other) return undefined;
         if (!other.rule) return other;
@@ -150,14 +192,19 @@ export const cell =
       if (found)
         dispatch(
           state.update({
-            selection: { anchor: to === "below" ? found.to : found.from, head: found.to },
+            selection: {
+              anchor: to === "below" ? found.to : found.from,
+              head: found.to,
+            },
             scrollIntoView: true,
           }),
         );
       return found !== undefined;
     };
-    if (to === "before") return go(here.cells[column - 1] ?? row(-1)?.cells.at(-1));
-    if (to === "next" && go(here.cells[column + 1] ?? row(1)?.cells[0])) return true;
+    if (to === "before")
+      return go(here.cells[column - 1] ?? row(-1)?.cells.at(-1));
+    if (to === "next" && go(here.cells[column + 1] ?? row(1)?.cells[0]))
+      return true;
     if (to === "below" && go(row(1)?.cells[column])) return true;
     // The table goes on where it ended.
     const at = here.line.to;
@@ -180,7 +227,11 @@ export const edge =
     const { main } = state.selection;
     if (!main.empty) return false;
     const row = rowAt(state, main.head);
-    return row?.cells.some(({ from, to }) => (way === "before" ? from : to) === main.head) ?? false;
+    return (
+      row?.cells.some(
+        ({ from, to }) => (way === "before" ? from : to) === main.head,
+      ) ?? false
+    );
   };
 
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+/;
@@ -192,14 +243,33 @@ export const indent =
     const first = state.doc.lineAt(from);
     if (!ITEM.test(first.text)) return false;
     // An item goes under the one above it. Without one it would be code.
-    if (way === "in" && (first.number === 1 || !ITEM.test(state.doc.line(first.number - 1).text))) return true;
+    if (
+      way === "in" &&
+      (first.number === 1 || !ITEM.test(state.doc.line(first.number - 1).text))
+    )
+      return true;
     const changes: ChangeSpec[] = [];
-    const step = way === "in" ? (ITEM.exec(state.doc.line(first.number - 1).text)?.[2]?.length ?? 1) + 1 : 0;
+    const step =
+      way === "in"
+        ? (ITEM.exec(state.doc.line(first.number - 1).text)?.[2]?.length ?? 1) +
+          1
+        : 0;
     for (let line = first; ; line = state.doc.line(line.number + 1)) {
-      if (way === "in") changes.push({ from: line.from, insert: " ".repeat(step) });
-      else changes.push({ from: line.from, to: line.from + (/^(?:\t| {1,3})/.exec(line.text)?.[0].length ?? 0) });
+      if (way === "in")
+        changes.push({ from: line.from, insert: " ".repeat(step) });
+      else
+        changes.push({
+          from: line.from,
+          to: line.from + (/^(?:\t| {1,3})/.exec(line.text)?.[0].length ?? 0),
+        });
       if (line.to >= to) break;
     }
-    dispatch(state.update({ changes, userEvent: "input.indent", scrollIntoView: true }));
+    dispatch(
+      state.update({
+        changes,
+        userEvent: "input.indent",
+        scrollIntoView: true,
+      }),
+    );
     return true;
   };

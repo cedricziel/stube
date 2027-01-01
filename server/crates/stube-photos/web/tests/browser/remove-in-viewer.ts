@@ -2,14 +2,22 @@ import { waitFor } from "@testing-library/svelte";
 import { expect } from "vitest";
 import { userEvent } from "vitest/browser";
 
-const viewer = () => document.querySelector<HTMLElement>("dialog.fullscreen[open]");
+const viewer = () =>
+  document.querySelector<HTMLElement>("dialog.fullscreen[open]");
 
 /** "Remove from album" in the viewer; on a phone it is behind "More". */
 export async function removeInViewer(): Promise<void> {
-  const more = () => viewer()?.querySelector<HTMLElement>(".viewer-actions button[aria-label='More']");
+  const more = () =>
+    viewer()?.querySelector<HTMLElement>(
+      ".viewer-actions button[aria-label='More']",
+    );
   const shown = () =>
-    [...(viewer()?.querySelectorAll<HTMLElement>(".viewer-actions button") ?? [])].find(
-      (one) => one.textContent.trim() === "Remove from album" && one.checkVisibility(),
+    [
+      ...(viewer()?.querySelectorAll<HTMLElement>(".viewer-actions button") ??
+        []),
+    ].find(
+      (one) =>
+        one.textContent.trim() === "Remove from album" && one.checkVisibility(),
     );
   await waitFor(() => {
     expect([more()?.checkVisibility(), shown() !== undefined]).toContain(true);

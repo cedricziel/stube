@@ -4,7 +4,8 @@ chevron says that it opens something; without it the line reads as a footnote. -
   import { Icon } from "@stube/ui";
   import type { Snippet } from "svelte";
 
-  let { onclick, children }: { onclick: () => void; children: Snippet } = $props();
+  let { onclick, children }: { onclick: () => void; children: Snippet } =
+    $props();
 </script>
 
 <button type="button" class="line" {onclick}>

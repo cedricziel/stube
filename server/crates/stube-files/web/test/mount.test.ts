@@ -59,7 +59,9 @@ describe("Files bundle", () => {
     await waitFor(() => {
       expect(names(a.el)).toEqual(["beach.jpg"]);
     });
-    expect(a.el.textContent).not.toContain("disk of this folder is unavailable");
+    expect(a.el.textContent).not.toContain(
+      "disk of this folder is unavailable",
+    );
   });
 
   it("two_windows_keep_independent_state", async () => {

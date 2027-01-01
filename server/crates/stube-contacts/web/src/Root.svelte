@@ -635,7 +635,11 @@
     taking = undefined;
     if (!book || outcome.result === "cancelled") return;
     const refusal = outcome.result === "denied" ? outcome.problem : undefined;
-    changedBook(t.did.bookTaken, outcome.result === "done" ? book : undefined, refusal);
+    changedBook(
+      t.did.bookTaken,
+      outcome.result === "done" ? book : undefined,
+      refusal,
+    );
     if (outcome.result !== "gone") return;
     notice = t.notices.bookGone;
     void refresh();

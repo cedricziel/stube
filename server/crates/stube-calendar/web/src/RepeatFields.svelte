@@ -48,9 +48,7 @@
   label={fields.repeats}
   disabled={locked}
   options={[
-    ...(custom
-      ? [{ value: "custom" as const, label: t.customBefore }]
-      : []),
+    ...(custom ? [{ value: "custom" as const, label: t.customBefore }] : []),
     { value: "never", label: t.never },
     { value: "daily", label: t.daily },
     { value: "weekly", label: t.weekly },

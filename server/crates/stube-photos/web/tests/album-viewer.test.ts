@@ -2,7 +2,15 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { album, detailOf, json, open, photo, photoLabel, problem } from "./albums-helpers.ts";
+import {
+  album,
+  detailOf,
+  json,
+  open,
+  photo,
+  photoLabel,
+  problem,
+} from "./albums-helpers.ts";
 import { nearEnd } from "./near-end.ts";
 
 beforeAll(polyfillDialog);
@@ -13,49 +21,72 @@ const found = () => json(detailOf(1));
 const day = (n: number, extra: Record<string, unknown> = {}) =>
   photo(n, { taken_local: `2026-07-${String(10 + n)} 10:00:00.0`, ...extra });
 const label = (n: number) => photoLabel(`2026-07-${String(10 + n)} 10:00:00.0`);
-const page = (items: unknown[], next: string | null = null) => json({ items, next_cursor: next });
+const page = (items: unknown[], next: string | null = null) =>
+  json({ items, next_cursor: next });
 const optionAt = (index: number): HTMLElement => {
   const found = screen.getAllByRole("option")[index];
   if (!found) throw new Error(`no photo ${String(index)}`);
   return found;
 };
-const grid = () => screen.findByRole("listbox", { name: "Photos in this album" });
+const grid = () =>
+  screen.findByRole("listbox", { name: "Photos in this album" });
 const dialog = () => screen.queryByRole("dialog");
 const archived = () => json({ results: [{ id: "x", status: "updated" }] });
 const writes = (url: URL, init?: RequestInit) =>
-  url.pathname === "/api/photos/v1/assets/state" && init?.method === "POST" ? archived() : undefined;
+  url.pathname === "/api/photos/v1/assets/state" && init?.method === "POST"
+    ? archived()
+    : undefined;
 
 describe("The viewer from an album", () => {
   it("enter_opens_the_viewer_on_the_active_photo", async () => {
-    open(albumPath(A), { detail: found, assets: () => page([day(1), day(2), day(3)]) });
+    open(albumPath(A), {
+      detail: found,
+      assets: () => page([day(1), day(2), day(3)]),
+    });
     const list = await grid();
 
     await fireEvent.keyDown(list, { key: "ArrowRight" });
     await fireEvent.keyDown(list, { key: "Enter" });
 
-    expect(await screen.findByRole("dialog", { name: label(2) })).not.toBeNull();
+    expect(
+      await screen.findByRole("dialog", { name: label(2) }),
+    ).not.toBeNull();
   });
 
   it("clicking_a_photo_opens_the_viewer_on_it", async () => {
-    open(albumPath(A), { detail: found, assets: () => page([day(1), day(2), day(3)]) });
+    open(albumPath(A), {
+      detail: found,
+      assets: () => page([day(1), day(2), day(3)]),
+    });
     await grid();
 
     await fireEvent.click(optionAt(2));
 
-    expect(await screen.findByRole("dialog", { name: label(3) })).not.toBeNull();
+    expect(
+      await screen.findByRole("dialog", { name: label(3) }),
+    ).not.toBeNull();
   });
 
   it("the_viewer_walks_only_the_loaded_photos", async () => {
-    open(albumPath(A), { detail: found, assets: () => page([day(1), day(2)], "c1") });
+    open(albumPath(A), {
+      detail: found,
+      assets: () => page([day(1), day(2)], "c1"),
+    });
     const list = await grid();
     await fireEvent.keyDown(list, { key: "Enter" });
     const view = await screen.findByRole("dialog", { name: label(1) });
     expect(within(view).getByText("1 of 2 loaded")).not.toBeNull();
 
-    await fireEvent.click(within(view).getByRole("button", { name: "Next photo" }));
-    await fireEvent.click(within(view).getByRole("button", { name: "Next photo" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Next photo" }),
+    );
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Next photo" }),
+    );
 
-    expect(await screen.findByRole("dialog", { name: label(2) })).not.toBeNull();
+    expect(
+      await screen.findByRole("dialog", { name: label(2) }),
+    ).not.toBeNull();
     expect(within(view).getByText("2 of 2 loaded")).not.toBeNull();
   });
 
@@ -63,7 +94,10 @@ describe("The viewer from an album", () => {
     const app = open(albumPath(A), {
       detail: found,
       other: writes,
-      assets: (url) => (url.searchParams.get("cursor") === "c1" ? page([day(3)]) : page([day(1), day(2)], "c1")),
+      assets: (url) =>
+        url.searchParams.get("cursor") === "c1"
+          ? page([day(3)])
+          : page([day(1), day(2)], "c1"),
     });
     await grid();
     nearEnd();
@@ -74,7 +108,9 @@ describe("The viewer from an album", () => {
     const view = await screen.findByRole("dialog", { name: label(3) });
     const before = app.photoRequests().length;
 
-    await fireEvent.click(within(view).getByRole("button", { name: "Favourite" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Favourite" }),
+    );
 
     await waitFor(() => {
       expect(app.photoRequests().slice(before)).toEqual([
@@ -90,7 +126,11 @@ describe("The viewer from an album", () => {
     open(albumPath(A), {
       detail: found,
       other: (url, init) => {
-        if (url.pathname !== "/api/photos/v1/assets/state" || init?.method !== "POST") return undefined;
+        if (
+          url.pathname !== "/api/photos/v1/assets/state" ||
+          init?.method !== "POST"
+        )
+          return undefined;
         archivedNow = true;
         return archived();
       },
@@ -101,10 +141,14 @@ describe("The viewer from an album", () => {
     await fireEvent.keyDown(list, { key: "Enter" });
     const view = await screen.findByRole("dialog", { name: label(2) });
 
-    await fireEvent.click(within(view).getByRole("button", { name: "Archive" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Archive" }),
+    );
 
     await waitFor(() => {
-      expect(within(view).getByRole("button", { name: "Unarchive" })).not.toBeNull();
+      expect(
+        within(view).getByRole("button", { name: "Unarchive" }),
+      ).not.toBeNull();
     });
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(screen.getByRole("dialog", { name: label(2) })).toBe(view);
@@ -118,7 +162,9 @@ describe("The viewer from an album", () => {
       other: writes,
       assets: () => {
         reads += 1;
-        return reads === 1 ? page([day(1), day(2), day(3)]) : page([day(1), day(3)]);
+        return reads === 1
+          ? page([day(1), day(2), day(3)])
+          : page([day(1), day(3)]);
       },
     });
     const list = await grid();
@@ -126,23 +172,37 @@ describe("The viewer from an album", () => {
     await fireEvent.keyDown(list, { key: "Enter" });
     const view = await screen.findByRole("dialog", { name: label(2) });
 
-    await fireEvent.click(within(view).getByRole("button", { name: "Archive" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Archive" }),
+    );
 
     await waitFor(() => {
       expect(dialog()).toBeNull();
     });
     expect(screen.getAllByRole("option")).toHaveLength(2);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1 }),
+    );
   });
 
   it("overlapping_revalidations_keep_the_latest_write", async () => {
     const server = { favourite: false, archived: false };
-    const gates: { snapshot: unknown[]; release: () => void; done: Promise<void> }[] = [];
+    const gates: {
+      snapshot: unknown[];
+      release: () => void;
+      done: Promise<void>;
+    }[] = [];
     open(albumPath(A), {
       detail: found,
       other: (url, init) => {
-        if (url.pathname !== "/api/photos/v1/assets/state" || init?.method !== "POST") return undefined;
-        const sent = JSON.parse(typeof init.body === "string" ? init.body : "{}") as {
+        if (
+          url.pathname !== "/api/photos/v1/assets/state" ||
+          init?.method !== "POST"
+        )
+          return undefined;
+        const sent = JSON.parse(
+          typeof init.body === "string" ? init.body : "{}",
+        ) as {
           favourite?: boolean;
           archived?: boolean;
         };
@@ -165,13 +225,19 @@ describe("The viewer from an album", () => {
     const list = await grid();
     await fireEvent.keyDown(list, { key: "Enter" });
     const first = await screen.findByRole("dialog", { name: label(1) });
-    await fireEvent.click(within(first).getByRole("button", { name: "Favourite" }));
+    await fireEvent.click(
+      within(first).getByRole("button", { name: "Favourite" }),
+    );
     await waitFor(() => {
       expect(gates).toHaveLength(1);
     });
-    await fireEvent.click(within(first).getByRole("button", { name: "Next photo" }));
+    await fireEvent.click(
+      within(first).getByRole("button", { name: "Next photo" }),
+    );
     const second = await screen.findByRole("dialog", { name: label(2) });
-    await fireEvent.click(within(second).getByRole("button", { name: "Archive" }));
+    await fireEvent.click(
+      within(second).getByRole("button", { name: "Archive" }),
+    );
     await waitFor(() => {
       expect(gates).toHaveLength(2);
     });
@@ -185,13 +251,19 @@ describe("The viewer from an album", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     // With no confirmed change left to speak for them, the photos show what the grid holds.
-    await fireEvent.keyDown(within(second).getByRole("button", { name: "Unarchive" }), { key: "Escape" });
+    await fireEvent.keyDown(
+      within(second).getByRole("button", { name: "Unarchive" }),
+      { key: "Escape" },
+    );
     await waitFor(() => {
       expect(dialog()).toBeNull();
     });
     await fireEvent.keyDown(await grid(), { key: "Enter" });
     expect(
-      within(await screen.findByRole("dialog", { name: label(2) })).getByRole("button", { name: "Unarchive" }),
+      within(await screen.findByRole("dialog", { name: label(2) })).getByRole(
+        "button",
+        { name: "Unarchive" },
+      ),
     ).not.toBeNull();
   });
 
@@ -202,14 +274,18 @@ describe("The viewer from an album", () => {
       other: writes,
       assets: () => {
         reads += 1;
-        return reads === 1 ? page([day(1), day(2)]) : problem("Photos are down", 500);
+        return reads === 1
+          ? page([day(1), day(2)])
+          : problem("Photos are down", 500);
       },
     });
     const list = await grid();
     await fireEvent.keyDown(list, { key: "Enter" });
     const view = await screen.findByRole("dialog", { name: label(1) });
 
-    await fireEvent.click(within(view).getByRole("button", { name: "Favourite" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Favourite" }),
+    );
     await new Promise((resolve) => setTimeout(resolve, 30));
 
     expect(screen.getAllByRole("option")).toHaveLength(2);
@@ -218,7 +294,10 @@ describe("The viewer from an album", () => {
   });
 
   it("leaving_the_album_closes_the_viewer", async () => {
-    const app = open(albumPath(A), { detail: found, assets: () => page([day(1)]) });
+    const app = open(albumPath(A), {
+      detail: found,
+      assets: () => page([day(1)]),
+    });
     const list = await grid();
     await fireEvent.keyDown(list, { key: "Enter" });
     await screen.findByRole("dialog", { name: label(1) });

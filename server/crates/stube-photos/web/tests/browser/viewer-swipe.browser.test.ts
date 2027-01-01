@@ -27,7 +27,9 @@ afterEach(async () => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 async function openViewer() {
   await page.viewport(390, 844);
@@ -38,7 +40,9 @@ async function openViewer() {
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
-      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }, '"l"'));
+      return Promise.resolve(
+        json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }, '"l"'),
+      );
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(json({ items }, '"c"'));
     return Promise.resolve(new Response(null, { status: 404 }));
@@ -50,9 +54,15 @@ async function openViewer() {
   });
   await waitFor(() => {
     expect(document.querySelectorAll('[role="option"]')).toHaveLength(3);
-    expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
+    expect(
+      document
+        .querySelector('[data-month-key="2026-07"]')
+        ?.getAttribute("data-loaded"),
+    ).toBe("true");
   });
-  await userEvent.click(document.querySelectorAll<HTMLElement>('[role="option"]')[0] ?? element);
+  await userEvent.click(
+    document.querySelectorAll<HTMLElement>('[role="option"]')[0] ?? element,
+  );
   const dialog = await screen.findByRole("dialog");
   await waitFor(() => {
     expect(dialog.textContent).toContain("1 of 3 loaded");
@@ -70,10 +80,24 @@ async function touchDrag(dialog: HTMLElement, dx: number, dy: number) {
   const box = stage.getBoundingClientRect();
   const x = box.left + box.width / 2;
   const y = box.top + box.height / 2;
-  const init = { pointerId: 7, pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true };
-  stage.dispatchEvent(new PointerEvent("pointerdown", { ...init, clientX: x, clientY: y }));
+  const init = {
+    pointerId: 7,
+    pointerType: "touch",
+    isPrimary: true,
+    bubbles: true,
+    cancelable: true,
+  };
+  stage.dispatchEvent(
+    new PointerEvent("pointerdown", { ...init, clientX: x, clientY: y }),
+  );
   await new Promise((resolve) => setTimeout(resolve, 60));
-  stage.dispatchEvent(new PointerEvent("pointerup", { ...init, clientX: x + dx, clientY: y + dy }));
+  stage.dispatchEvent(
+    new PointerEvent("pointerup", {
+      ...init,
+      clientX: x + dx,
+      clientY: y + dy,
+    }),
+  );
 }
 
 describe("Photos viewer swipe in a real browser", () => {
@@ -112,13 +136,28 @@ describe("Photos viewer swipe in a real browser", () => {
     const stage = dialog.querySelector(".stage");
     if (!stage) throw new Error("expected the stage");
     const box = stage.getBoundingClientRect();
-    const init = { pointerType: "touch", isPrimary: true, bubbles: true, cancelable: true };
+    const init = {
+      pointerType: "touch",
+      isPrimary: true,
+      bubbles: true,
+      cancelable: true,
+    };
     stage.dispatchEvent(
-      new PointerEvent("pointerdown", { ...init, pointerId: 3, clientX: box.left + 40, clientY: box.top + 40 }),
+      new PointerEvent("pointerdown", {
+        ...init,
+        pointerId: 3,
+        clientX: box.left + 40,
+        clientY: box.top + 40,
+      }),
     );
     // The lift happens outside the stage and the dialog, where the stage never hears of it.
     document.body.dispatchEvent(
-      new PointerEvent("pointerup", { ...init, pointerId: 3, clientX: 2, clientY: 2 }),
+      new PointerEvent("pointerup", {
+        ...init,
+        pointerId: 3,
+        clientX: 2,
+        clientY: 2,
+      }),
     );
 
     await touchDrag(dialog, -120, 8);

@@ -69,8 +69,7 @@ export async function withOwner(
 export const visitorLabel = (
   node: Pick<FileNode, "name" | "whole_space">,
   sharedFiles: string,
-): string =>
-  node.whole_space && node.name === ROOT ? sharedFiles : node.name;
+): string => (node.whole_space && node.name === ROOT ? sharedFiles : node.name);
 
 /** What each folder of a path is called: above others, somebody's space goes by their name alone. */
 export const pathLabels = (

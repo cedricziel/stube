@@ -42,7 +42,8 @@ function orientationOf(payload: Uint8Array): number {
     const count = view.getUint16(directory, little);
     for (let i = 0; i < count; i += 1) {
       const entry = directory + 2 + i * 12;
-      if (view.getUint16(entry, little) === 0x0112) return view.getUint16(entry + 8, little);
+      if (view.getUint16(entry, little) === 0x0112)
+        return view.getUint16(entry + 8, little);
     }
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
@@ -51,12 +52,22 @@ function orientationOf(payload: Uint8Array): number {
 }
 
 /** The profile in `parts`, when all are there and it describes the picture's own colours. */
-function profileOf(parts: readonly Uint8Array[], grey: boolean): Uint8Array<ArrayBuffer> | undefined {
+function profileOf(
+  parts: readonly Uint8Array[],
+  grey: boolean,
+): Uint8Array<ArrayBuffer> | undefined {
   const sorted = [...parts].sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
-  if (sorted.length === 0 || sorted.some((part, i) => part[0] !== i + 1 || part[1] !== sorted.length))
+  if (
+    sorted.length === 0 ||
+    sorted.some((part, i) => part[0] !== i + 1 || part[1] !== sorted.length)
+  )
     return undefined;
-  const profile = new Uint8Array(sorted.flatMap((part) => [...part.subarray(2)]));
-  return latin(profile.subarray(16, 20)) === (grey ? "GRAY" : "RGB ") ? profile : undefined;
+  const profile = new Uint8Array(
+    sorted.flatMap((part) => [...part.subarray(2)]),
+  );
+  return latin(profile.subarray(16, 20)) === (grey ? "GRAY" : "RGB ")
+    ? profile
+    : undefined;
 }
 
 /**
@@ -79,7 +90,12 @@ function pictureIn(bytes: Uint8Array<ArrayBuffer>): Omit<Page, "file"> | null {
     if (marker === 0xd9) {
       if (!size || !scanned) return null;
       kept.push(bytes.subarray(at, at + 2));
-      return { ...size, turn: turn ?? 0, jpeg: new Blob(kept), profile: profileOf(profile, size.grey) };
+      return {
+        ...size,
+        turn: turn ?? 0,
+        jpeg: new Blob(kept),
+        profile: profileOf(profile, size.grey),
+      };
     }
     const length = ((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0);
     const end = at + 2 + length;
@@ -92,7 +108,14 @@ function pictureIn(bytes: Uint8Array<ArrayBuffer>): Omit<Page, "file"> | null {
       case 0xc2: {
         const [bits = 0, h1 = 0, h0 = 0, w1 = 0, w0 = 0, colours = 0] = payload;
         const [width, height] = [(w1 << 8) | w0, (h1 << 8) | h0];
-        if (size || bits !== 8 || !width || !height || (colours !== 1 && colours !== 3)) return null;
+        if (
+          size ||
+          bits !== 8 ||
+          !width ||
+          !height ||
+          (colours !== 1 && colours !== 3)
+        )
+          return null;
         size = { width, height, grey: colours === 1 };
         kept.push(bytes.subarray(at, end));
         break;
@@ -107,7 +130,11 @@ function pictureIn(bytes: Uint8Array<ArrayBuffer>): Omit<Page, "file"> | null {
       case 0xda: {
         // The data runs on up to the next marker.
         let stop = end;
-        while (stop < bytes.length && (bytes[stop] !== 0xff || isData(bytes[stop + 1]))) stop += 1;
+        while (
+          stop < bytes.length &&
+          (bytes[stop] !== 0xff || isData(bytes[stop + 1]))
+        )
+          stop += 1;
         kept.push(bytes.subarray(at, stop));
         scanned = true;
         at = stop;
@@ -116,14 +143,25 @@ function pictureIn(bytes: Uint8Array<ArrayBuffer>): Omit<Page, "file"> | null {
       default: {
         if (marker !== 0xfe && (marker < 0xe0 || marker > 0xef)) return null;
         const name = latin(payload.subarray(0, 12));
-        if (marker === 0xe1 && name.startsWith("Exif\0\0") && turn === undefined) {
+        if (
+          marker === 0xe1 &&
+          name.startsWith("Exif\0\0") &&
+          turn === undefined
+        ) {
           turn = TURNS[orientationOf(payload)];
           if (turn === undefined) return null;
         } else if (marker === 0xe2 && name === "ICC_PROFILE\0") {
           profile.push(payload.subarray(12));
-        } else if (marker === 0xee && name.startsWith("Adobe") && payload.length >= 12) {
+        } else if (
+          marker === 0xee &&
+          name.startsWith("Adobe") &&
+          payload.length >= 12
+        ) {
           // How the colours were stored; 12 bytes, whatever else the segment holds.
-          kept.push(new Uint8Array([0xff, 0xee, 0, 14]), payload.subarray(0, 12));
+          kept.push(
+            new Uint8Array([0xff, 0xee, 0, 14]),
+            payload.subarray(0, 12),
+          );
         }
       }
     }
@@ -136,7 +174,10 @@ function pictureIn(bytes: Uint8Array<ArrayBuffer>): Omit<Page, "file"> | null {
 async function drawn(file: File): Promise<Blob> {
   const bitmap = await createImageBitmap(file);
   try {
-    const scale = Math.min(1, A4_PIXELS / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(
+      1,
+      A4_PIXELS / Math.max(bitmap.width, bitmap.height),
+    );
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -172,7 +213,9 @@ export async function readPages(
   // One at a time: a phone's memory does not hold many camera pictures at once.
   for (const file of files) {
     try {
-      const found = pictureIn(await bytesOf(file)) ?? pictureIn(await bytesOf(await draw(file)));
+      const found =
+        pictureIn(await bytesOf(file)) ??
+        pictureIn(await bytesOf(await draw(file)));
       if (!found) throw new Error("no picture");
       pages.push({ ...found, file });
     } catch {
@@ -192,14 +235,20 @@ export function letterPdf(pages: readonly Page[]): Blob {
     length += part instanceof Blob ? part.size : part.length;
   };
   /** Writes object `id`, with `stream` as its content. */
-  const object = (id: number, entries: string, stream?: string | Uint8Array<ArrayBuffer> | Blob): void => {
+  const object = (
+    id: number,
+    entries: string,
+    stream?: string | Uint8Array<ArrayBuffer> | Blob,
+  ): void => {
     offsets[id] = length;
     if (stream === undefined) {
       write(`${String(id)} 0 obj\n<<${entries}>>\nendobj\n`);
       return;
     }
     const size = stream instanceof Blob ? stream.size : stream.length;
-    write(`${String(id)} 0 obj\n<<${entries}/Length ${String(size)}>>\nstream\n`);
+    write(
+      `${String(id)} 0 obj\n<<${entries}/Length ${String(size)}>>\nstream\n`,
+    );
     write(stream);
     write("\nendstream\nendobj\n");
   };
@@ -213,7 +262,9 @@ export function letterPdf(pages: readonly Page[]): Blob {
   pages.forEach((page, i) => {
     const id = first(i);
     const scale = A4 / Math.max(page.width, page.height);
-    const [w, h] = [page.width, page.height].map((side) => String(Math.round(side * scale * 100) / 100));
+    const [w, h] = [page.width, page.height].map((side) =>
+      String(Math.round(side * scale * 100) / 100),
+    );
     const box = `${w ?? ""} ${h ?? ""}`;
     const colours = page.grey ? "/DeviceGray" : "/DeviceRGB";
     object(
@@ -229,12 +280,19 @@ export function letterPdf(pages: readonly Page[]): Blob {
         `/ColorSpace ${page.profile ? `[/ICCBased ${String(id + 3)} 0 R]` : colours}`,
       page.jpeg,
     );
-    object(id + 3, `/N ${page.grey ? "1" : "3"} /Alternate ${colours}`, page.profile ?? "");
+    object(
+      id + 3,
+      `/N ${page.grey ? "1" : "3"} /Alternate ${colours}`,
+      page.profile ?? "",
+    );
   });
   const table = length;
   const count = String(offsets.length);
   write(`xref\n0 ${count}\n0000000000 65535 f \n`);
-  for (const offset of offsets.slice(1)) write(`${String(offset).padStart(10, "0")} 00000 n \n`);
-  write(`trailer\n<</Size ${count} /Root 1 0 R>>\nstartxref\n${String(table)}\n%%EOF\n`);
+  for (const offset of offsets.slice(1))
+    write(`${String(offset).padStart(10, "0")} 00000 n \n`);
+  write(
+    `trailer\n<</Size ${count} /Root 1 0 R>>\nstartxref\n${String(table)}\n%%EOF\n`,
+  );
   return new Blob(parts, { type: "application/pdf" });
 }

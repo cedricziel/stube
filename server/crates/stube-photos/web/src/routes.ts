@@ -21,7 +21,11 @@ export const ALBUM_PATH = "/album";
  * `undefined` for an empty or extra segment, an encoded slash, a malformed escape, or an id that
  * is not `pattern`'s. It never throws.
  */
-export function idUnder(path: string, base: string, pattern: RegExp): string | null | undefined {
+export function idUnder(
+  path: string,
+  base: string,
+  pattern: RegExp,
+): string | null | undefined {
   if (path !== base && !path.startsWith(`${base}/`)) return null;
   const rest = path.slice(base.length + 1);
   const segments = (rest.endsWith("/") ? rest.slice(0, -1) : rest).split("/");

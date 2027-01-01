@@ -109,8 +109,7 @@
   /** A link's requests are signed in the page, which a media element's own are not. */
   const signed = $derived(ctx.session.kind === "link");
   /** A link cannot read a file on a mounted folder. */
-  const withheld = (node: FileNode): boolean =>
-    signed && mounted(node);
+  const withheld = (node: FileNode): boolean => signed && mounted(node);
   let shown = $state.raw<Shown>({ kind: "loading" });
   let downloading = $state(false);
   /** Why a recording stopped: a lost connection may pass, an unknown format does not. */
@@ -127,16 +126,30 @@
     readonly desk: InstanceType<(typeof import("./notes/desk.ts"))["Desk"]>;
     readonly read: Read;
   }>();
-  let pane: (Leaving & { flush: () => Promise<boolean>; saying: () => { words: string; loud: boolean } }) | undefined =
-    $state.raw();
+  let pane:
+    | (Leaving & {
+        flush: () => Promise<boolean>;
+        saying: () => { words: string; loud: boolean };
+      })
+    | undefined = $state.raw();
   /** The note whose page to write in was asked for. */
   let prepared: string | undefined;
   $effect(() => {
-    if (!mayEdit || shown.kind !== "file" || !shown.read || prepared === shown.node.id) return;
+    if (
+      !mayEdit ||
+      shown.kind !== "file" ||
+      !shown.read ||
+      prepared === shown.node.id
+    )
+      return;
     prepared = shown.node.id;
     void prepare(shown.node.id, shown.read, shown.ticks);
   });
-  async function prepare(note: string, read: Read, ticks: Ticks | undefined): Promise<void> {
+  async function prepare(
+    note: string,
+    read: Read,
+    ticks: Ticks | undefined,
+  ): Promise<void> {
     try {
       const [{ default: Pane }, { Desk }, texts] = await Promise.all([
         import("./notes/NotePane.svelte"),
@@ -149,7 +162,11 @@
       while (ticks?.waiting) await ticks.flush();
       if (prepared !== note) return;
       const top = article?.scrollTop ?? 0;
-      writing = { Pane, desk: new Desk(ctx.api, texts), read: ticks?.base ?? read };
+      writing = {
+        Pane,
+        desk: new Desk(ctx.api, texts),
+        read: ticks?.base ?? read,
+      };
       await tick();
       // Somebody who read on already stays about there.
       if (top) article?.querySelector("[role=region]")?.scrollTo({ top });
@@ -168,7 +185,12 @@
   }
   onMount(() =>
     ctx.window.onBeforeClose(() =>
-      ticks?.waiting ? inTime(ctx, ticks.flush().then(() => true)) : true,
+      ticks?.waiting
+        ? inTime(
+            ctx,
+            ticks.flush().then(() => true),
+          )
+        : true,
     ),
   );
   $effect(() => {
@@ -178,7 +200,9 @@
 
   /** The checkboxes of a note that was read whole, for the version that was read. */
   async function ticksOf(
-    node: FileNode, read: Read, note: readonly NotePart[],
+    node: FileNode,
+    read: Read,
+    note: readonly NotePart[],
   ): Promise<Ticks> {
     const [{ Ticks }, texts] = await Promise.all([
       import("./note-tick.ts"),
@@ -188,7 +212,11 @@
       texts,
       show: (base, other) => {
         if (shown.kind === "file" && shown.node.id === node.id)
-          shown = { ...shown, body: base.text, ...(other !== undefined && { note: other }) };
+          shown = {
+            ...shown,
+            body: base.text,
+            ...(other !== undefined && { note: other }),
+          };
       },
       say: (words) => {
         ctx.toast(words, { kind: "error" });
@@ -235,13 +263,21 @@
       let offer: string | undefined;
       if (preview === "picture") {
         shown = { kind: "file", node, preview, body: null };
-        const picture = await pictureOf(ctx.api, node, signal).catch((error: unknown) => {
-          // A guest gets this for a file that is only called a photo, and may still save it.
-          if (signed && error instanceof ProblemError && error.type === "urn:stube:problem:not-found") return null;
-          throw error;
-        });
+        const picture = await pictureOf(ctx.api, node, signal).catch(
+          (error: unknown) => {
+            // A guest gets this for a file that is only called a photo, and may still save it.
+            if (
+              signed &&
+              error instanceof ProblemError &&
+              error.type === "urn:stube:problem:not-found"
+            )
+              return null;
+            throw error;
+          },
+        );
         if (signal.aborted) return null;
-        if (!picture) return { kind: "file", node, preview: null, body: null } as const;
+        if (!picture)
+          return { kind: "file", node, preview: null, body: null } as const;
         url = URL.createObjectURL(picture);
         return { kind: "file", node, preview, body: url } as const;
       }
@@ -273,25 +309,50 @@
         } as const;
       const response = await fileContent(ctx.api, id, true, signal);
       if (preview === "text") {
-        const csv = !signed && isCsv(node) ? await import("./document-text.ts") : null;
+        const csv =
+          !signed && isCsv(node) ? await import("./document-text.ts") : null;
         const bytes = await response.arrayBuffer();
         const text = csv ? csv.decoded(bytes) : new TextDecoder().decode(bytes);
         if (signed && isNote(node))
-          return { kind: "file", node, preview, body: text, note: await readNote(text, signal) } as const;
+          return {
+            kind: "file",
+            node,
+            preview,
+            body: text,
+            note: await readNote(text, signal),
+          } as const;
         if (isNote(node)) {
           const { exact } = await import("./note-save.ts");
           const typed = exact(bytes);
           const etag = response.headers.get("etag");
-          const read = etag && typed !== undefined ? { file: node.id, etag, text: typed } : undefined;
+          const read =
+            etag && typed !== undefined
+              ? { file: node.id, etag, text: typed }
+              : undefined;
           const note = await readNote(typed ?? text, signal);
-          const ticks = note && read ? await ticksOf(node, read, note) : undefined;
-          return { kind: "file", node, preview, body: text, note, read, ticks } as const;
+          const ticks =
+            note && read ? await ticksOf(node, read, note) : undefined;
+          return {
+            kind: "file",
+            node,
+            preview,
+            body: text,
+            note,
+            read,
+            ticks,
+          } as const;
         }
         const letter = csv?.csvOf(text, node.name) ?? null;
         return { kind: "file", node, preview, body: text, letter } as const;
       }
       if (preview === "pdf")
-        return { kind: "file", node, preview, body: null, paper: await response.arrayBuffer() } as const;
+        return {
+          kind: "file",
+          node,
+          preview,
+          body: null,
+          paper: await response.arrayBuffer(),
+        } as const;
       const blob = await response.blob();
       if (signal.aborted) return null;
       url = URL.createObjectURL(blob);
@@ -336,12 +397,17 @@
     if (shown === at) mediaFailed = lost ? "lost" : "unplayable";
   }
 
-  const sized = (event: Event & { currentTarget: EventTarget & HTMLVideoElement }): void => {
+  const sized = (
+    event: Event & { currentTarget: EventTarget & HTMLVideoElement },
+  ): void => {
     soundOnly = event.currentTarget.videoWidth === 0;
   };
 
   /** What a guest can open from the links of this note; until it is known, and without it, nothing. */
-  let guest = $state.raw<{ readonly keyOf: (link: NoteLink | PathLink) => string; readonly ways: Ways }>();
+  let guest = $state.raw<{
+    readonly keyOf: (link: NoteLink | PathLink) => string;
+    readonly ways: Ways;
+  }>();
   $effect(() => {
     guest = undefined;
     if (!signed || shown.kind !== "file" || !shown.note) return;
@@ -360,11 +426,16 @@
       leave.abort();
     };
   });
-  const wayOf = (link: NoteLink | PathLink): string | undefined => guest?.ways.get(guest.keyOf(link));
-  const inNote = (link: NoteLink | PathLink): boolean => !("path" in link) && !link.name;
+  const wayOf = (link: NoteLink | PathLink): string | undefined =>
+    guest?.ways.get(guest.keyOf(link));
+  const inNote = (link: NoteLink | PathLink): boolean =>
+    !("path" in link) && !link.name;
 
   /** Opens the note that a link in this one names. */
-  async function follow(from: FileNode, link: NoteLink | PathLink): Promise<void> {
+  async function follow(
+    from: FileNode,
+    link: NoteLink | PathLink,
+  ): Promise<void> {
     try {
       if (inNote(link) && !("path" in link)) {
         const { goToHeading } = await import("./note-heading.ts");
@@ -385,7 +456,8 @@
       if ("id" in found) ctx.navigate(`/file/${found.id}`);
       else ctx.toast(found.says);
     } catch (error) {
-      if (!ctx.signal.aborted) ctx.toast(toProblem(error, frame.unread).title, { kind: "error" });
+      if (!ctx.signal.aborted)
+        ctx.toast(toProblem(error, frame.unread).title, { kind: "error" });
     }
   }
 
@@ -405,19 +477,16 @@
       if (pane) {
         const kept = await pane.flush();
         // The save may have put the text into a file of its own.
-        if (shown.kind === "file" && shown.preview === "text") node = shown.node;
-        if (!kept)
-          ctx.toast(t.notInDownload(node.name));
+        if (shown.kind === "file" && shown.preview === "text")
+          node = shown.node;
+        if (!kept) ctx.toast(t.notInDownload(node.name));
       }
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(node.id);
         if (saved)
-          ctx.toast(
-            signed
-              ? frame.download.started
-              : t.saved(node.name),
-            { kind: "success" },
-          );
+          ctx.toast(signed ? frame.download.started : t.saved(node.name), {
+            kind: "success",
+          });
       } else if (
         // Only bytes the page already holds; a media element's address is not for saving.
         held?.startsWith("blob:") &&
@@ -478,12 +547,19 @@
     {@const { node, preview, body, offer, note, letter, paper } = shown}
     {@const saying = writing && pane?.saying()}
     {@const url = preview === "text" ? null : body}
-    <header class="bar" class:many={preview === "text" && (letter ?? isNote(node))}>
+    <header
+      class="bar"
+      class:many={preview === "text" && (letter ?? isNote(node))}
+    >
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <!-- As in Notes: read out is only a save that was asked for, failed, or works again. -->
-      <span class="size" role={saying && "status"} aria-live={saying && (saying.loud ? "polite" : "off")}>
+      <span
+        class="size"
+        role={saying && "status"}
+        aria-live={saying && (saying.loud ? "polite" : "off")}
+      >
         {saying ? saying.words : formats.size(node.size)}
       </span>
       {#if (writing ?? note ?? letter) && preview === "text"}
@@ -530,8 +606,10 @@
                   mediaFailed = null;
                   soundOnly = false;
                   mediaRetry += 1;
-                }}>{t.stopped.again}</Button
+                }}
               >
+                {t.stopped.again}
+              </Button>
             {/if}
           </div>
         </div>
@@ -545,7 +623,13 @@
             {desk}
             {read}
             id={node.id}
-            entry={{ id: node.id, name: node.name, parent: node.parent ?? null, kind: "file", modified_at: "" }}
+            entry={{
+              id: node.id,
+              name: node.name,
+              parent: node.parent ?? null,
+              kind: "file",
+              modified_at: "",
+            }}
             folder={node.parent ?? null}
             canEdit
             spot={HERE}
@@ -566,7 +650,10 @@
           <NoteView
             tree={note}
             onfollow={(link: NoteLink | PathLink) => void follow(node, link)}
-            opens={signed ? (link: NoteLink | PathLink) => inNote(link) || wayOf(link) !== undefined : undefined}
+            opens={signed
+              ? (link: NoteLink | PathLink) =>
+                  inNote(link) || wayOf(link) !== undefined
+              : undefined}
             ticks={mayEdit ? ticks : undefined}
           />
         {:catch}
@@ -600,7 +687,8 @@
             src={url}
             controls
             preload="metadata"
-            onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
+            onerror={(event) =>
+              void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></audio>
         {/key}
       {:else if url && preview === "video"}
@@ -613,7 +701,8 @@
             preload="metadata"
             onloadedmetadata={sized}
             onresize={sized}
-            onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
+            onerror={(event) =>
+              void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></video>
         {/key}
         {#if soundOnly}
@@ -642,17 +731,17 @@
               {/snippet}
             </EmptyState>
           {:else}
-          <p>
-            {#if withheld(node)}
-              {frame.download.notFromLink}.
-            {:else}
-              {!node.available
-                ? t.unavailable
-                : !signed && previewOf(node.media_type) === "pdf"
-                  ? t.pdfTooLarge
-                  : t.notShown}
-            {/if}
-          </p>
+            <p>
+              {#if withheld(node)}
+                {frame.download.notFromLink}.
+              {:else}
+                {!node.available
+                  ? t.unavailable
+                  : !signed && previewOf(node.media_type) === "pdf"
+                    ? t.pdfTooLarge
+                    : t.notShown}
+              {/if}
+            </p>
           {/if}
         </div>
       {/if}

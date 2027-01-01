@@ -53,7 +53,10 @@ const gate = () => {
  * count afterwards is 9 (its own to decide). The answer of the removal and the second read of the
  * list wait for `removal` and `refresh` when they are given.
  */
-async function openAlbums(width: number, hold: { removal?: Promise<void>; refresh?: Promise<void> }) {
+async function openAlbums(
+  width: number,
+  hold: { removal?: Promise<void>; refresh?: Promise<void> },
+) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
@@ -71,14 +74,25 @@ async function openAlbums(width: number, hold: { removal?: Promise<void>; refres
     const url = new URL(target, location.origin);
     // The switch's number reads the shared list beside every visit; these tests are about the own one.
     // The sidebar's reads, in the largest pages, are not the ones counted here.
-    if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
-    if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
-    if (url.pathname === "/api/photos/v1/timeline/buckets") return json({ buckets: [] });
-    if (url.pathname === `/api/photos/v1/albums/${UUID}/assets/remove` && init?.method === "POST") {
+    if (url.searchParams.has("limit"))
+      return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
+    if (url.searchParams.get("filter") === "shared")
+      return Promise.resolve(json({ items: [], next_cursor: null }));
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return json({ buckets: [] });
+    if (
+      url.pathname === `/api/photos/v1/albums/${UUID}/assets/remove` &&
+      init?.method === "POST"
+    ) {
       posts.push(typeof init.body === "string" ? init.body : "");
       await hold.removal;
-      const wanted = (JSON.parse(posts.at(-1) ?? "{}") as { assets: string[] }).assets;
-      for (const asset of wanted) present.splice(present.findIndex((n) => id(n) === asset), 1);
+      const wanted = (JSON.parse(posts.at(-1) ?? "{}") as { assets: string[] })
+        .assets;
+      for (const asset of wanted)
+        present.splice(
+          present.findIndex((n) => id(n) === asset),
+          1,
+        );
       count = 9;
       return json({ removed: wanted, skipped: [] });
     }
@@ -125,7 +139,8 @@ async function openAlbums(width: number, hold: { removal?: Promise<void>; refres
   return { posts, lists: () => lists };
 }
 
-const tile = () => document.querySelector<HTMLElement>(`[data-album-id="${ALBUM}"]`);
+const tile = () =>
+  document.querySelector<HTMLElement>(`[data-album-id="${ALBUM}"]`);
 /** The album's tile, which the test needs on screen. */
 const shownTile = (): HTMLElement => {
   const found = tile();
@@ -133,19 +148,26 @@ const shownTile = (): HTMLElement => {
   return found;
 };
 const countText = () =>
-  (tile()?.querySelector(".count")?.textContent ?? "").replace(/\s+/g, " ").trim();
+  (tile()?.querySelector(".count")?.textContent ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
 const viewer = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const viewerButton = (name: string) => {
-  const found = [...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+  const found = [
+    ...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? []),
+  ].find(
     (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name,
   );
   if (!found) throw new Error(`no ${name} button`);
   return found;
 };
-const options = () =>
-  [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
+const options = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+];
 const statusText = () =>
-  [...document.querySelectorAll('[role="status"]')].map((node) => node.textContent.trim()).join("");
+  [...document.querySelectorAll('[role="status"]')]
+    .map((node) => node.textContent.trim())
+    .join("");
 
 /** Album, then its second photo in the viewer, and Remove pressed. */
 async function removeSecondPhoto(): Promise<void> {
@@ -173,7 +195,9 @@ async function backToTheList(): Promise<void> {
   await waitFor(() => {
     expect(viewer()).toBeNull();
   });
-  await userEvent.click(page.getByRole("button", { name: "Back to Albums", exact: true }));
+  await userEvent.click(
+    page.getByRole("button", { name: "Back to Albums", exact: true }),
+  );
   await waitFor(() => {
     expect(tile()).not.toBeNull();
   });
@@ -185,7 +209,9 @@ function fits(): void {
   const box = count.getBoundingClientRect();
   expect(box.left).toBeGreaterThanOrEqual(0);
   expect(box.right).toBeLessThanOrEqual(window.innerWidth);
-  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+    window.innerWidth,
+  );
   expect(shownTile().scrollWidth).toBeLessThanOrEqual(shownTile().clientWidth);
 }
 

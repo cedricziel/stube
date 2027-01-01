@@ -67,9 +67,14 @@
   }
 
   function close(event: MouseEvent): void {
-    const line = (event.currentTarget as Element).closest("[data-download-note]");
+    const line = (event.currentTarget as Element).closest(
+      "[data-download-note]",
+    );
     // The button that was pressed to get the message stands right before its line.
-    (opener ? opener() : (line?.previousElementSibling as HTMLElement | null))?.focus();
+    (opener
+      ? opener()
+      : (line?.previousElementSibling as HTMLElement | null)
+    )?.focus();
     note = undefined;
   }
 
@@ -88,7 +93,11 @@
         return texts.download.failed;
     }
   });
-  const retry = $derived(note?.kind === "started" || note?.kind === "gone" || note?.kind === "failed");
+  const retry = $derived(
+    note?.kind === "started" ||
+      note?.kind === "gone" ||
+      note?.kind === "failed",
+  );
 </script>
 
 {#if opener}
@@ -110,11 +119,18 @@
   <span class="note" aria-live="polite">{text}</span>
   {#if retry}
     <Button variant="quiet" onclick={() => void start()}>
-      {note?.kind === "started" ? texts.download.notStarted : texts.download.tryAgain}
+      {note?.kind === "started"
+        ? texts.download.notStarted
+        : texts.download.tryAgain}
     </Button>
   {/if}
   {#if text || retry}
-    <IconButton label={texts.download.close} icon="close" size="sm" onclick={close} />
+    <IconButton
+      label={texts.download.close}
+      icon="close"
+      size="sm"
+      onclick={close}
+    />
   {/if}
 </span>
 

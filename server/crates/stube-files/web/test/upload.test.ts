@@ -3,7 +3,12 @@ import { waitFor } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { UploadQueue } from "../src/upload.ts";
 import { folderId, problem } from "./fixtures.ts";
-import { type FakeServer, fakeServer, fileOf, hashOf } from "./upload-server.ts";
+import {
+  type FakeServer,
+  fakeServer,
+  fileOf,
+  hashOf,
+} from "./upload-server.ts";
 
 const DOCS = folderId(3);
 const HASH = "ab".repeat(32);
@@ -280,11 +285,22 @@ describe("UploadQueue", () => {
       const { server, queue } = setup();
       let refused = 0;
       server.onRequest = (method, url) => {
-        if (method !== "POST" || url !== `/api/files/v1/${route}`) return undefined;
+        if (method !== "POST" || url !== `/api/files/v1/${route}`)
+          return undefined;
         refused += 1;
-        return problem(400, "urn:stube:problem:validation", "Validation failed", {
-          errors: [{ pointer: "/name", detail: "must not start or end with whitespace" }],
-        });
+        return problem(
+          400,
+          "urn:stube:problem:validation",
+          "Validation failed",
+          {
+            errors: [
+              {
+                pointer: "/name",
+                detail: "must not start or end with whitespace",
+              },
+            ],
+          },
+        );
       };
       const [id] = queue.add([{ file: fileOf(name, 4), parent: DOCS, path }]);
       await queue.idle();
@@ -381,7 +397,9 @@ describe("UploadQueue", () => {
     const { server, queue } = setup();
     const sent = creates(server, queue);
     // The server stores a refusal, so repeating its key would only replay it.
-    sent.answerWith(() => problem(403, "urn:stube:problem:forbidden", "Forbidden"));
+    sent.answerWith(() =>
+      problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+    );
     const [id] = queue.add([{ file: fileOf("a.bin", 3), parent: DOCS }]);
     await queue.idle();
     expect(queue.items.at(0)?.error).toBe("Forbidden");
@@ -431,7 +449,10 @@ describe("UploadQueue", () => {
       });
       const [id] = queue.add([{ claim: claim("scan.pdf"), parent: DOCS }]);
       await queue.idle();
-      expect(queue.items.at(0)).toMatchObject({ state: "failed", retryable: true });
+      expect(queue.items.at(0)).toMatchObject({
+        state: "failed",
+        retryable: true,
+      });
 
       sent.answerWith(null);
       queue.retry(id ?? "");
@@ -444,7 +465,9 @@ describe("UploadQueue", () => {
     it("refused_claim_create_can_be_retried_with_a_fresh_key", async () => {
       const { server, queue } = setup();
       const sent = creates(server, queue);
-      sent.answerWith(() => problem(403, "urn:stube:problem:forbidden", "Forbidden"));
+      sent.answerWith(() =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      );
       const [id] = queue.add([{ claim: claim("scan.pdf"), parent: DOCS }]);
       await queue.idle();
       expect(queue.items.at(0)).toMatchObject({
@@ -480,13 +503,16 @@ describe("UploadQueue", () => {
     it("claim_the_server_no_longer_knows_ends_without_a_retry", async () => {
       const { server, queue } = setup();
       const sent = creates(server, queue);
-      sent.answerWith(() => problem(404, "urn:stube:problem:not-found", "Not found"));
+      sent.answerWith(() =>
+        problem(404, "urn:stube:problem:not-found", "Not found"),
+      );
       const [id] = queue.add([{ claim: claim("scan.pdf"), parent: DOCS }]);
       await queue.idle();
       expect(queue.items.at(0)).toMatchObject({
         state: "failed",
         retryable: false,
-        error: "The shared file is no longer available. Share it to Files again.",
+        error:
+          "The shared file is no longer available. Share it to Files again.",
       });
 
       queue.retry(id ?? "");
@@ -502,7 +528,8 @@ describe("UploadQueue", () => {
       const queue = new UploadQueue({
         parallel,
         chunkSize: 4,
-        hash: async (file) => hashOf([new Uint8Array(await file.arrayBuffer())]),
+        hash: async (file) =>
+          hashOf([new Uint8Array(await file.arrayBuffer())]),
         retryDelay: () => 0,
       });
       queue.attach({
@@ -526,13 +553,21 @@ describe("UploadQueue", () => {
       queue.add(tree([1, 2, 3]));
       await queue.idle();
       // A new folder has nothing to ask about.
-      expect(server.log.filter((l) => l === "POST /api/files/v1/files")).toHaveLength(3);
+      expect(
+        server.log.filter((l) => l === "POST /api/files/v1/files"),
+      ).toHaveLength(3);
       expect(said).toEqual([]);
 
       const before = sent(server);
       queue.add(tree([1, 2, 3, 4, 5]));
       await queue.idle();
-      expect(server.files.map((f) => f.name)).toEqual(["n0.md", "n1.md", "n2.md", "n3.md", "n4.md"]);
+      expect(server.files.map((f) => f.name)).toEqual([
+        "n0.md",
+        "n1.md",
+        "n2.md",
+        "n3.md",
+        "n4.md",
+      ]);
       // Only the two new files are sent, the one of five bytes in two parts.
       expect(sent(server) - before).toBe(3);
       expect(said).toEqual(["2 files added, 3 were already here."]);

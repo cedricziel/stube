@@ -9,7 +9,10 @@ export interface Piece {
 }
 
 export interface InText {
-  readonly matches: readonly { readonly id: string; readonly pieces: readonly Piece[] }[];
+  readonly matches: readonly {
+    readonly id: string;
+    readonly pieces: readonly Piece[];
+  }[];
   /** The server looked at its most matches, so there may be others. */
   readonly truncated: boolean;
 }
@@ -43,9 +46,15 @@ export async function searchText(
   signal: AbortSignal,
 ): Promise<InText> {
   const query = { q: words, folder: book, media: "text" };
-  const { data } = await clientOf(api).GET("/api/files/v1/search", { params: { query }, signal });
+  const { data } = await clientOf(api).GET("/api/files/v1/search", {
+    params: { query },
+    signal,
+  });
   return {
-    matches: data.items.map(({ id, snippet }) => ({ id, pieces: excerpt(snippet) })),
+    matches: data.items.map(({ id, snippet }) => ({
+      id,
+      pieces: excerpt(snippet),
+    })),
     truncated: data.truncated,
   };
 }

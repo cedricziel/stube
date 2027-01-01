@@ -17,7 +17,9 @@ function intercept(server: NotesServer, handle: Hook) {
   server.api = {
     ...api,
     fetch: (path, init) =>
-      handle((init?.method ?? "GET").toUpperCase(), path, init, () => api.fetch(path, init)),
+      handle((init?.method ?? "GET").toUpperCase(), path, init, () =>
+        api.fetch(path, init),
+      ),
   };
 }
 
@@ -49,20 +51,38 @@ describe("Retrying a note save without an answer", () => {
       if (!isPut(method, path)) return go();
       keys.push(new Headers(init?.headers).get("idempotency-key"));
       puts += 1;
-      if (puts === 2) return problem(409, "urn:stube:problem:conflict", "Conflict");
+      if (puts === 2)
+        return problem(409, "urn:stube:problem:conflict", "Conflict");
       const response = await go();
       if (puts === 1) lost();
       return response;
     });
     const request = replaced("Beans in June");
-    expect(await save(server.api, request, texts)).toMatchObject({ unsure: true, unanswered: true });
-    expect(await save(server.api, request, texts)).toMatchObject({ unsure: true, unanswered: true });
+    expect(await save(server.api, request, texts)).toMatchObject({
+      unsure: true,
+      unanswered: true,
+    });
+    expect(await save(server.api, request, texts)).toMatchObject({
+      unsure: true,
+      unanswered: true,
+    });
     const saved = await save(server.api, request, texts);
-    expect(saved.written?.base).toMatchObject({ etag: '"2"', text: "Beans in June" });
+    expect(saved.written?.base).toMatchObject({
+      etag: '"2"',
+      text: "Beans in June",
+    });
     expect(keys[0]).toEqual(expect.any(String) as unknown);
     expect(keys).toEqual([keys[0], keys[0], keys[0]]);
-    expect(server.files.get(GARDEN)).toMatchObject({ text: "Beans in June", version: 2 });
-    expect(server.writes.map(({ key, replay }) => ({ same: key === keys[0], replay }))).toEqual([
+    expect(server.files.get(GARDEN)).toMatchObject({
+      text: "Beans in June",
+      version: 2,
+    });
+    expect(
+      server.writes.map(({ key, replay }) => ({
+        same: key === keys[0],
+        replay,
+      })),
+    ).toEqual([
       { same: true, replay: false },
       { same: true, replay: true },
     ]);
@@ -76,12 +96,17 @@ describe("Retrying a note save without an answer", () => {
       if (!isNew(method, path)) return go();
       keys.push(new Headers(init?.headers).get("idempotency-key"));
       posts += 1;
-      if (posts === 2) return problem(409, "urn:stube:problem:conflict", "Conflict");
+      if (posts === 2)
+        return problem(409, "urn:stube:problem:conflict", "Conflict");
       const response = await go();
       if (posts === 1) lost();
       return response;
     });
-    const request = { parent: BOOK, name: "Shopping.md", text: "Shopping\nMilk" };
+    const request = {
+      parent: BOOK,
+      name: "Shopping.md",
+      text: "Shopping\nMilk",
+    };
     expect(await saveCopy(server.api, request, texts)).toMatchObject({
       unsure: true,
       unanswered: true,
@@ -91,11 +116,21 @@ describe("Retrying a note save without an answer", () => {
       unanswered: true,
     });
     const saved = await saveCopy(server.api, request, texts);
-    expect(saved.written).toMatchObject({ name: "Shopping.md", copy: fileId(503) });
-    expect([...server.files.values()].filter(({ name }) => name === "Shopping.md")).toHaveLength(1);
+    expect(saved.written).toMatchObject({
+      name: "Shopping.md",
+      copy: fileId(503),
+    });
+    expect(
+      [...server.files.values()].filter(({ name }) => name === "Shopping.md"),
+    ).toHaveLength(1);
     expect(keys[0]).toEqual(expect.any(String) as unknown);
     expect(keys).toEqual([keys[0], keys[0], keys[0]]);
-    expect(server.writes.map(({ key, replay }) => ({ same: key === keys[0], replay }))).toEqual([
+    expect(
+      server.writes.map(({ key, replay }) => ({
+        same: key === keys[0],
+        replay,
+      })),
+    ).toEqual([
       { same: true, replay: false },
       { same: true, replay: true },
     ]);
@@ -112,7 +147,10 @@ describe("Retrying a note save without an answer", () => {
     expect(report.message).toContain("Name taken");
     expect(report.unsure).toBeUndefined();
     expect(report.unanswered).toBeUndefined();
-    expect(server.files.get(GARDEN)).toMatchObject({ text: "Beans in May", version: 1 });
+    expect(server.files.get(GARDEN)).toMatchObject({
+      text: "Beans in May",
+      version: 1,
+    });
   });
 
   it.each([502, 408])("a_plain_proxy_%i_replays_a_replace", async (status) => {
@@ -123,10 +161,19 @@ describe("Retrying a note save without an answer", () => {
       return isPut(method, path) && puts++ === 0 ? proxy(status) : response;
     });
     const request = replaced("Beans in June");
-    expect(await save(server.api, request, texts)).toMatchObject({ unsure: true, unanswered: true });
+    expect(await save(server.api, request, texts)).toMatchObject({
+      unsure: true,
+      unanswered: true,
+    });
     const saved = await save(server.api, request, texts);
-    expect(saved.written?.base).toMatchObject({ etag: '"2"', text: "Beans in June" });
-    expect(server.files.get(GARDEN)).toMatchObject({ text: "Beans in June", version: 2 });
+    expect(saved.written?.base).toMatchObject({
+      etag: '"2"',
+      text: "Beans in June",
+    });
+    expect(server.files.get(GARDEN)).toMatchObject({
+      text: "Beans in June",
+      version: 2,
+    });
     expect(server.writes).toHaveLength(2);
     expect(server.writes[0]?.key).toEqual(server.writes[1]?.key);
     expect(server.writes.map(({ replay }) => replay)).toEqual([false, true]);
@@ -139,14 +186,23 @@ describe("Retrying a note save without an answer", () => {
       const response = await go();
       return isNew(method, path) && creates++ === 0 ? proxy(status) : response;
     });
-    const request = { parent: BOOK, name: "Shopping.md", text: "Shopping\nMilk" };
+    const request = {
+      parent: BOOK,
+      name: "Shopping.md",
+      text: "Shopping\nMilk",
+    };
     expect(await saveCopy(server.api, request, texts)).toMatchObject({
       unsure: true,
       unanswered: true,
     });
     const saved = await saveCopy(server.api, request, texts);
-    expect(saved.written).toMatchObject({ name: "Shopping.md", copy: fileId(503) });
-    expect([...server.files.values()].filter(({ name }) => name === "Shopping.md")).toHaveLength(1);
+    expect(saved.written).toMatchObject({
+      name: "Shopping.md",
+      copy: fileId(503),
+    });
+    expect(
+      [...server.files.values()].filter(({ name }) => name === "Shopping.md"),
+    ).toHaveLength(1);
     expect(server.writes).toHaveLength(2);
     expect(server.writes[0]?.key).toEqual(server.writes[1]?.key);
     expect(server.writes.map(({ replay }) => replay)).toEqual([false, true]);
@@ -154,18 +210,26 @@ describe("Retrying a note save without an answer", () => {
 
   it("an_upload_that_fails_before_a_keyed_write_is_not_unanswered", async () => {
     const server = filled();
-    intercept(server, async (method, _path, _init, go) => (method === "GET" ? go() : lost()));
+    intercept(server, async (method, _path, _init, go) =>
+      method === "GET" ? go() : lost(),
+    );
     const replace = await save(server.api, replaced("Beans in June"), texts);
     expect(replace).toMatchObject({ unsure: true });
     expect(replace.unanswered).toBeUndefined();
-    const copy = await saveCopy(server.api, {
-      parent: BOOK,
-      name: "Shopping.md",
-      text: "Shopping\nMilk",
-    }, texts);
+    const copy = await saveCopy(
+      server.api,
+      {
+        parent: BOOK,
+        name: "Shopping.md",
+        text: "Shopping\nMilk",
+      },
+      texts,
+    );
     expect(copy).toMatchObject({ unsure: true });
     expect(copy.unanswered).toBeUndefined();
     expect(server.writes).toEqual([]);
-    expect([...server.files.values()].some(({ name }) => name === "Shopping.md")).toBe(false);
+    expect(
+      [...server.files.values()].some(({ name }) => name === "Shopping.md"),
+    ).toBe(false);
   });
 });

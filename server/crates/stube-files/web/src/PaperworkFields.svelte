@@ -19,21 +19,31 @@
 
   const t = paperworkTexts().fields;
   const mark = (name: keyof Draft, unit = name): string | undefined =>
-    suggested?.[name] && draft[name] === suggested[name] && draft[unit] === suggested[unit]
+    suggested?.[name] &&
+    draft[name] === suggested[name] &&
+    draft[unit] === suggested[unit]
       ? t.suggested
       : undefined;
 
   // The one in use comes first, the others by their code, which a person can type.
-  const names = untrack(() => new Intl.DisplayNames(locale, { type: "currency" }));
-  const first = untrack(() => draft.currency);
-  const currencies = [first, ...[...DIGITS.keys()].filter((code) => code !== first).sort()].map(
-    (code) => ({ value: code, label: `${code} · ${names.of(code) ?? code}` }),
+  const names = untrack(
+    () => new Intl.DisplayNames(locale, { type: "currency" }),
   );
+  const first = untrack(() => draft.currency);
+  const currencies = [
+    first,
+    ...[...DIGITS.keys()].filter((code) => code !== first).sort(),
+  ].map((code) => ({
+    value: code,
+    label: `${code} · ${names.of(code) ?? code}`,
+  }));
 
   /** No error while somebody is still typing. */
   let left = $state(false);
   const typed = $derived(draft.amount.trim());
-  const amount = $derived(typed === "" ? undefined : readAmount(typed, draft.currency));
+  const amount = $derived(
+    typed === "" ? undefined : readAmount(typed, draft.currency),
+  );
   const error = $derived.by(() => {
     if (typed === "" || amount !== undefined || !left) return undefined;
     return t.noAmount(showAmount(8420, draft.currency, locale));
@@ -70,7 +80,9 @@
       autocomplete="off"
       {disabled}
       {error}
-      description={[mark("amount", "currency"), reading].filter(Boolean).join(". ") || undefined}
+      description={[mark("amount", "currency"), reading]
+        .filter(Boolean)
+        .join(". ") || undefined}
       bind:value={draft.amount}
       onfocus={() => {
         left = false;
@@ -79,7 +91,12 @@
         left = true;
       }}
     />
-    <Select label={t.currency} options={currencies} {disabled} bind:value={draft.currency} />
+    <Select
+      label={t.currency}
+      options={currencies}
+      {disabled}
+      bind:value={draft.currency}
+    />
   </div>
 </div>
 

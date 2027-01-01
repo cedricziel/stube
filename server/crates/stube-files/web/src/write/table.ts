@@ -25,15 +25,28 @@ export function rowOf(state: EditorState, node: SyntaxNode): Row {
   const first = line.from + line.text.length - line.text.trimStart().length;
   const starts = signs[0] === first ? [...signs] : [line.from, ...signs];
   // What follows the last sign is a cell only when something is in it.
-  if (starts.length > 1 && !state.sliceDoc((starts.at(-1) ?? 0) + 1, line.to).trim()) starts.pop();
+  if (
+    starts.length > 1 &&
+    !state.sliceDoc((starts.at(-1) ?? 0) + 1, line.to).trim()
+  )
+    starts.pop();
   const cells = starts.map((start, at) => {
     const next = starts[at + 1] ?? line.to;
     const last = signs.find((sign) => sign > start) ?? next;
-    const inside = state.sliceDoc(start, last).startsWith("|") ? start + 1 : start;
+    const inside = state.sliceDoc(start, last).startsWith("|")
+      ? start + 1
+      : start;
     const text = state.sliceDoc(inside, last);
     const blank = !text.trim();
-    const from = blank ? inside + (text.length > 1 ? 1 : 0) : inside + text.length - text.trimStart().length;
-    return { start, end: next, from, to: blank ? from : inside + text.trimEnd().length };
+    const from = blank
+      ? inside + (text.length > 1 ? 1 : 0)
+      : inside + text.length - text.trimStart().length;
+    return {
+      start,
+      end: next,
+      from,
+      to: blank ? from : inside + text.trimEnd().length,
+    };
   });
   return { line, rule: node.name === "TableDelimiter", cells };
 }
@@ -42,7 +55,11 @@ export function rowOf(state: EditorState, node: SyntaxNode): Row {
 export function rowAt(state: EditorState, at: number): Row | undefined {
   const line = state.doc.lineAt(at);
   const middle = line.from + line.text.length - line.text.trimStart().length;
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(middle, 1); node; node = node.parent)
+  for (
+    let node: SyntaxNode | null = syntaxTree(state).resolveInner(middle, 1);
+    node;
+    node = node.parent
+  )
     if (
       node.name === "TableHeader" ||
       node.name === "TableRow" ||

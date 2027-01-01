@@ -1,4 +1,8 @@
-import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js/index-native.js";
+import {
+  BlobReader,
+  BlobWriter,
+  ZipWriter,
+} from "@zip.js/zip.js/index-native.js";
 import { page, userEvent } from "vitest/browser";
 import { expect, it, vi } from "vitest";
 import { mount } from "../../test/mount.ts";
@@ -16,7 +20,8 @@ import {
   problem,
 } from "../../test/fixtures.ts";
 
-const button = (name: string) => page.getByRole("button", { name, exact: true });
+const button = (name: string) =>
+  page.getByRole("button", { name, exact: true });
 
 async function trial(
   mode:
@@ -45,7 +50,8 @@ async function trial(
   const writer = await handle.createWritable();
   await writer.write("abc");
   await writer.close();
-  if (mode === "deleted") await root.getDirectoryHandle("Empty", { create: true });
+  if (mode === "deleted")
+    await root.getDirectoryHandle("Empty", { create: true });
   const file = await handle.getFile();
   const hash = await blake3Hex(file);
   const inApp = mode === "app" || mode === "app-denied";
@@ -54,7 +60,9 @@ async function trial(
   const item = {
     ...node(fileId(8), file.name, {
       size: file.size,
-      modified_at: new Date(inApp ? Date.UTC(2025, 0, 1) : file.lastModified).toISOString(),
+      modified_at: new Date(
+        inApp ? Date.UTC(2025, 0, 1) : file.lastModified,
+      ).toISOString(),
       blake3: hash,
     }),
     parent: dest.id,
@@ -80,11 +88,16 @@ async function trial(
           household_id: mode === "switch" ? "other" : "family",
         }),
       ...folder(home, [dest]),
-      ...folder(dest, [mode === "mismatch" ? { ...item, blake3: "bad" } : item]),
+      ...folder(dest, [
+        mode === "mismatch" ? { ...item, blake3: "bad" } : item,
+      ]),
       [nodePath(HOME) + "?private_home_only=true"]: () =>
-        reopened && mode === "other" ? problem(403, "urn:stube:problem:forbidden") : checked(home),
+        reopened && mode === "other"
+          ? problem(403, "urn:stube:problem:forbidden")
+          : checked(home),
       [nodePath(dest.id) + "?private_home_only=true"]: () =>
-        (++checks > 1 && (mode === "shared" || mode === "app-denied")) || (reopened && mode === "revoked")
+        (++checks > 1 && (mode === "shared" || mode === "app-denied")) ||
+        (reopened && mode === "revoked")
           ? problem(403, "urn:stube:problem:forbidden")
           : checked(dest),
       [nodePath(item.id) + "?private_home_only=true"]: () => checked(item),
@@ -96,12 +109,16 @@ async function trial(
         starts.push(request.headers.get("Idempotency-Key"));
         const headers = { location: "/api/v1/uploads/session" };
         return uploads
-          ? Response.json({ blake3: hash }, { status: 201, headers: { ...headers, "Upload-Complete": "?1" } })
+          ? Response.json(
+              { blake3: hash },
+              { status: 201, headers: { ...headers, "Upload-Complete": "?1" } },
+            )
           : new Response(null, { status: 201, headers });
       },
       "PATCH /api/v1/uploads/session": async (r: Request) => {
         uploads++;
-        if (mode === "patch" && uploads === 1) throw new TypeError("disconnected");
+        if (mode === "patch" && uploads === 1)
+          throw new TypeError("disconnected");
         expect(await r.text()).toBe("abc");
         return Response.json({ blake3: hash }, { status: 201 });
       },
@@ -109,7 +126,15 @@ async function trial(
         keys.push(r.headers.get("Idempotency-Key"));
         creates.push(await r.json());
         if (
-          ["lost", "restart", "revoked", "other", "changed", "corrupt", "busy"].includes(mode) &&
+          [
+            "lost",
+            "restart",
+            "revoked",
+            "other",
+            "changed",
+            "corrupt",
+            "busy",
+          ].includes(mode) &&
           keys.length === 1
         )
           throw new TypeError("disconnected");
@@ -117,7 +142,10 @@ async function trial(
       },
     },
   });
-  vi.stubGlobal("showDirectoryPicker", inApp ? undefined : vi.fn().mockResolvedValue(root));
+  vi.stubGlobal(
+    "showDirectoryPicker",
+    inApp ? undefined : vi.fn().mockResolvedValue(root),
+  );
   const el = document.createElement("div");
   document.body.append(el);
   let app = mount(el, ctx);
@@ -126,34 +154,58 @@ async function trial(
     await page.getByText("Preview Nextcloud folder").click();
     if (inApp) {
       const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
-      await zip.add("Holiday/Image.txt", new BlobReader(file), { lastModDate: new Date(item.modified_at) });
+      await zip.add("Holiday/Image.txt", new BlobReader(file), {
+        lastModDate: new Date(item.modified_at),
+      });
       await expect.element(button("Choose ZIP")).toBeVisible();
-      const input = el.querySelector<HTMLInputElement>("dialog input[type=file]");
+      const input = el.querySelector<HTMLInputElement>(
+        "dialog input[type=file]",
+      );
       if (!input) throw new Error("Missing file picker");
       await userEvent.upload(
         input,
-        new File([await zip.close()], "Holiday.zip", { type: "application/zip" }),
+        new File([await zip.close()], "Holiday.zip", {
+          type: "application/zip",
+        }),
       );
-      await expect.element(page.getByText("Holiday", { exact: true })).toBeVisible();
+      await expect
+        .element(page.getByText("Holiday", { exact: true }))
+        .toBeVisible();
     } else await button("Choose folder").click();
-    await page.getByRole("textbox", { name: "New folder in Home" }).fill("Trial");
+    await page
+      .getByRole("textbox", { name: "New folder in Home" })
+      .fill("Trial");
   }
   try {
     await select();
     if (mode === "deleted") await root.removeEntry("Empty");
     expect(creates).toEqual([]);
     await button("Copy to private Home").click();
-    if (["restart", "revoked", "other", "changed", "corrupt", "busy"].includes(mode)) {
+    if (
+      ["restart", "revoked", "other", "changed", "corrupt", "busy"].includes(
+        mode,
+      )
+    ) {
       await expect.element(button("Retry copy")).toBeVisible();
       await app.unmount();
       reopened = true;
       const saved = JSON.stringify(localStorage);
       expect(saved).not.toContain("Image.txt");
       expect(saved).not.toContain(root.name);
-      app = mount(el, mode === "other" ? { ...ctx, session: { ...ctx.session, accountId: "another" } } : ctx);
-      const key = Object.keys(localStorage).find((k) => k.startsWith("stube.files.trial.")) ?? "";
+      app = mount(
+        el,
+        mode === "other"
+          ? { ...ctx, session: { ...ctx.session, accountId: "another" } }
+          : ctx,
+      );
+      const key =
+        Object.keys(localStorage).find((k) =>
+          k.startsWith("stube.files.trial."),
+        ) ?? "";
       if (mode === "corrupt") {
-        const record = JSON.parse(localStorage.getItem(key) ?? "") as { rows: { blob?: string }[] };
+        const record = JSON.parse(localStorage.getItem(key) ?? "") as {
+          rows: { blob?: string }[];
+        };
         for (const row of record.rows) delete row.blob;
         localStorage.setItem(key, JSON.stringify(record));
       }
@@ -197,7 +249,11 @@ async function trial(
         expect(keys).toEqual([keys[0], keys[0]]);
       }
       expect(uploads).toBe(1);
-      expect(Object.keys(localStorage).filter((key) => key.startsWith("stube.files.trial."))).toHaveLength(0);
+      expect(
+        Object.keys(localStorage).filter((key) =>
+          key.startsWith("stube.files.trial."),
+        ),
+      ).toHaveLength(0);
     } else if (mode === "lost" || mode === "patch") {
       await button("Retry copy").click();
       await expect.element(button("Open in Files")).toBeVisible();
@@ -225,7 +281,8 @@ async function trial(
       expect(await (await handle.getFile()).text()).toBe("abc");
     } else {
       await expect.element(page.getByRole("alert")).toBeVisible();
-      if (mode !== "shared" && mode !== "app-denied" && mode !== "mismatch") expect(creates).toEqual([]);
+      if (mode !== "shared" && mode !== "app-denied" && mode !== "mismatch")
+        expect(creates).toEqual([]);
       if (mode !== "mismatch") expect(uploads).toBe(0);
       await expect.element(button("Open in Files")).not.toBeInTheDocument();
     }
@@ -250,9 +307,11 @@ it("stops if an empty folder disappeared", () => trial("deleted"));
 it("recovers a lost upload completion", () => trial("patch"));
 it("resumes after browser restart", () => trial("restart"));
 it("another account cannot resume", () => trial("other"));
-it("revocation stops restart and forgetting leaves the copy", () => trial("revoked"));
+it("revocation stops restart and forgetting leaves the copy", () =>
+  trial("revoked"));
 it("refuses a record missing its upload digest", () => trial("corrupt"));
-it("rejects changed bytes with identical size and date", () => trial("changed"));
+it("rejects changed bytes with identical size and date", () =>
+  trial("changed"));
 it("respects another tab copying to the same destination", () => trial("busy"));
 it("previews in app and verifies the copy", () => trial("app"));
 it("revocation stops transfer in app", () => trial("app-denied"));

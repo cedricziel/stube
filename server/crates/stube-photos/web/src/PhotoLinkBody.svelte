@@ -55,7 +55,14 @@
   <p>{words.gives}</p>
   {#if motion}<p>{words.noMotion}</p>{/if}
   {#key id}
-    <SharePanel {ctx} object={id} {formats} people={false} password heading={false} />
+    <SharePanel
+      {ctx}
+      object={id}
+      {formats}
+      people={false}
+      password
+      heading={false}
+    />
   {/key}
 {:else if preview.state === "pending"}
   <p>{words.pending}</p>

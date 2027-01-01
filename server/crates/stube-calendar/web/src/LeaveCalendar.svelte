@@ -30,7 +30,9 @@
   action={t.menu.leave}
   danger
   ask={(header: Key) =>
-    clientOf(ctx).DELETE("/api/v1/shares/{id}", { params: { path: { id: share }, header } })}
+    clientOf(ctx).DELETE("/api/v1/shares/{id}", {
+      params: { path: { id: share }, header },
+    })}
   unknown={t.unanswered.left}
   bind:busy
   done={(result: Outcome, denied?: ProblemError) =>

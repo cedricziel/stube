@@ -190,10 +190,7 @@ export class SharedColumn {
     }
   }
 
-  async #readRows(
-    ids: readonly string[],
-    signal: AbortSignal,
-  ): Promise<void> {
+  async #readRows(ids: readonly string[], signal: AbortSignal): Promise<void> {
     try {
       const answer = await this.#ask(
         ids,
@@ -291,7 +288,9 @@ export class SharedColumn {
         (who) => !who.household || who.reach > space,
       );
       if (first)
-        said.push(t.folder(first.reach || first.name, rest.length, space !== 0));
+        said.push(
+          t.folder(first.reach || first.name, rest.length, space !== 0),
+        );
       if (above.linked.size > 0) said.push(t.linked(said.length > 0));
     }
     return said.join(". ");

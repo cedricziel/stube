@@ -24,8 +24,6 @@ export function clock(seconds: number): string {
   const two = (n: number) => String(n).padStart(2, "0");
   const hours = Math.floor(whole / 3600);
   const minutes = Math.floor(whole / 60) % 60;
-  const start = hours
-    ? `${String(hours)}:${two(minutes)}`
-    : String(minutes);
+  const start = hours ? `${String(hours)}:${two(minutes)}` : String(minutes);
   return `${start}:${two(whole % 60)}`;
 }

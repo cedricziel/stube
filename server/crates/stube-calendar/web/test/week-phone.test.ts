@@ -123,7 +123,9 @@ test("Month shows which calendars a day has", async () => {
   const cell = day.closest("td");
   const dots = [...(cell?.querySelectorAll<HTMLElement>(".dot") ?? [])];
   expect(dots.filter((dot) => dot.offsetWidth > 0)).toHaveLength(3);
-  expect(new Set(dots.map((dot) => getComputedStyle(dot).backgroundColor)).size).toBe(3);
+  expect(
+    new Set(dots.map((dot) => getComputedStyle(dot).backgroundColor)).size,
+  ).toBe(3);
   // A colour is never the only sign, and the names are not cut at three.
   const names = document.getElementById(
     day.getAttribute("aria-describedby") ?? "",

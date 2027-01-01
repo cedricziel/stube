@@ -32,14 +32,21 @@ export async function fileAt(
   for (const [at, name] of names.entries()) {
     if (place === undefined) return undefined;
     const wanted = at === names.length - 1 ? "file" : "folder";
-    found = (await childrenNamed(api, place, name, signal)).find(({ kind }) => kind === wanted);
+    found = (await childrenNamed(api, place, name, signal)).find(
+      ({ kind }) => kind === wanted,
+    );
     place = found?.id;
   }
   return found;
 }
 
 /** What a link says that opens nothing. It never tells a hidden file from a missing one. */
-export function unopened({ path }: PathLink, found: "outside" | undefined, within: "notebook" | "folder", t: NoteTexts["links"]): string {
+export function unopened(
+  { path }: PathLink,
+  found: "outside" | undefined,
+  within: "notebook" | "folder",
+  t: NoteTexts["links"],
+): string {
   if (found) return within === "notebook" ? t.outsideBook : t.outsideFolder;
   const name = lastOf(path);
   const title = titleOf(name);

@@ -51,7 +51,11 @@ function watchCount(n: number): { stop: () => string[] } {
   };
   read();
   const observer = new MutationObserver(read);
-  observer.observe(tileOf(n), { subtree: true, childList: true, characterData: true });
+  observer.observe(tileOf(n), {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  });
   return {
     stop: () => {
       observer.disconnect();
@@ -100,7 +104,8 @@ describe("A removal still out when the member is back on the list", () => {
     const read = held();
     const s = server({
       count: 5,
-      after: (n) => (n === 1 ? first.promise : n === 2 ? second.promise : undefined),
+      after: (n) =>
+        n === 1 ? first.promise : n === 2 ? second.promise : undefined,
       list: (n) => (n === 2 ? read.promise : undefined),
     });
     await openFirstAlbum();
@@ -108,7 +113,9 @@ describe("A removal still out when the member is back on the list", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
     await screen.findByRole("dialog", { name: /^Photo from/ });
     await fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Remove from album" }),
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Remove from album",
+      }),
     );
     await waitFor(() => {
       expect(s.removes).toHaveLength(2);
@@ -142,7 +149,8 @@ describe("A removal still out when the member is back on the list", () => {
     const read = held();
     const s = server({
       count: 5,
-      after: (n) => (n === 1 ? first.promise : n === 2 ? second.promise : undefined),
+      after: (n) =>
+        n === 1 ? first.promise : n === 2 ? second.promise : undefined,
       list: (n) => (n === 2 ? read.promise : undefined),
     });
     await openFirstAlbum();
@@ -150,7 +158,9 @@ describe("A removal still out when the member is back on the list", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Next photo" }));
     await screen.findByRole("dialog", { name: /^Photo from/ });
     await fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Remove from album" }),
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Remove from album",
+      }),
     );
     await waitFor(() => {
       expect(s.removes).toHaveLength(2);
@@ -204,7 +214,10 @@ describe("A removal still out when the member is back on the list", () => {
 
   it("leaving_the_section_aborts_the_request_and_nothing_comes_of_a_late_answer", async () => {
     const answer = hold();
-    const s = server({ count: 5, after: (n) => (n === 1 ? answer.promise : undefined) });
+    const s = server({
+      count: 5,
+      after: (n) => (n === 1 ? answer.promise : undefined),
+    });
     await openFirstAlbum();
     await startRemoval(2, 2);
     await waitFor(() => {

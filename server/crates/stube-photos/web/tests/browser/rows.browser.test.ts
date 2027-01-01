@@ -33,23 +33,38 @@ describe("The rows of the timeline", () => {
     await page.viewport(1280, 800);
     const element = document.createElement("div");
     document.body.append(element);
-    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const ctx = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
     ctx.api.fetch = async (path) => {
       const url = new URL(path, location.origin);
       const key = url.pathname.split("/").pop() ?? "";
       const body =
         key === "buckets"
-          ? { buckets: KEYS.map((each) => ({ key: each, count: 30, etag: `"${each}"` })) }
+          ? {
+              buckets: KEYS.map((each) => ({
+                key: each,
+                count: 30,
+                etag: `"${each}"`,
+              })),
+            }
           : { items: items(key) };
       // Months answer late and one after another, as over a slow line.
-      if (key !== "buckets") await new Promise((resolve) => setTimeout(resolve, 150 + (Number(key.slice(5)) % 3) * 100));
-      return new Response(JSON.stringify(body), { headers: { etag: `"${key}"` } });
+      if (key !== "buckets")
+        await new Promise((resolve) =>
+          setTimeout(resolve, 150 + (Number(key.slice(5)) % 3) * 100),
+        );
+      return new Response(JSON.stringify(body), {
+        headers: { etag: `"${key}"` },
+      });
     };
     const handle = mount(element, ctx);
     element.style.height = "100vh";
     mounted.push(() => void handle.unmount());
     const slider = await waitFor(() => {
-      const found = document.querySelector<HTMLInputElement>('input[type="range"]');
+      const found = document.querySelector<HTMLInputElement>(
+        'input[type="range"]',
+      );
       if (!found) throw new Error("no slider yet");
       return found;
     });
@@ -57,13 +72,20 @@ describe("The rows of the timeline", () => {
     await fireEvent.input(slider, { target: { value: "3" } });
     await fireEvent.change(slider);
 
-    const month = () => document.querySelector<HTMLElement>('[data-month-key="2026-03"]');
+    const month = () =>
+      document.querySelector<HTMLElement>('[data-month-key="2026-03"]');
     const grid = () => document.querySelector<HTMLElement>('[role="listbox"]');
-    const off = () => (month()?.getBoundingClientRect().top ?? 999) - (grid()?.getBoundingClientRect().top ?? 0);
+    const off = () =>
+      (month()?.getBoundingClientRect().top ?? 999) -
+      (grid()?.getBoundingClientRect().top ?? 0);
     await waitFor(
       () => {
         for (const key of ["2026-04", "2026-03", "2026-02"])
-          expect(document.querySelector(`[data-month-key="${key}"]`)?.getAttribute("data-loaded")).toBe("true");
+          expect(
+            document
+              .querySelector(`[data-month-key="${key}"]`)
+              ?.getAttribute("data-loaded"),
+          ).toBe("true");
       },
       { timeout: 4000 },
     );

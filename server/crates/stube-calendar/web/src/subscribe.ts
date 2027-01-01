@@ -7,7 +7,12 @@ export type SubscribeOutcome =
   | { kind: "closed" }
   | { kind: "denied"; problem: ProblemError }
   | { kind: "invalid"; pointer: string | undefined }
-  | { kind: "limited"; wait: number | undefined; problem: ProblemError; uncertain: boolean }
+  | {
+      kind: "limited";
+      wait: number | undefined;
+      problem: ProblemError;
+      uncertain: boolean;
+    }
   | { kind: "full" }
   | { kind: "refused"; detail: string | undefined }
   | { kind: "signedOut" }

@@ -131,14 +131,17 @@ describe("Saving while writing", () => {
     await vi.waitFor(() => {
       expect(garden()).toMatchObject({ text: "One two", version: 3 });
     });
-    expect([...server.files.values()].filter((one) => one.name.includes("(")))
-      .toEqual([]);
+    expect(
+      [...server.files.values()].filter((one) => one.name.includes("(")),
+    ).toEqual([]);
   });
 
   it("without_a_connection_the_text_stays_and_goes_later", async () => {
     const { area, server, garden, said, ui } = await edit();
     server.fail = (method) =>
-      method === "PUT" ? problem(503, "urn:stube:problem:unavailable") : undefined;
+      method === "PUT"
+        ? problem(503, "urn:stube:problem:unavailable")
+        : undefined;
     write(area, "Beans in June");
     await pass(PAUSE_MS + 200);
     await vi.waitFor(() => {
@@ -169,9 +172,7 @@ describe("Saving while writing", () => {
       return problem(503, "urn:stube:problem:unavailable");
     };
     const pauses = () =>
-      asked
-        .slice(1)
-        .map((at, n) => Math.round((at - (asked[n] ?? 0)) / 1000));
+      asked.slice(1).map((at, n) => Math.round((at - (asked[n] ?? 0)) / 1000));
     write(area, "Beans in June");
     for (let n = 0; n < 260; n++) await pass(500);
     expect(pauses().slice(0, 5)).toEqual([5, 10, 20, 30, 30]);
@@ -318,10 +319,15 @@ describe("Saving while writing", () => {
 
     server.fail = undefined;
     await pass(LONGEST_MS + 1000);
-    expect(await ui.findByText("Garden (1)", { selector: ".file" })).toBeTruthy();
+    expect(
+      await ui.findByText("Garden (1)", { selector: ".file" }),
+    ).toBeTruthy();
     await pass(LONGEST_MS * 2);
     expect(others()).toHaveLength(before + 1);
-    expect(others().at(-1)).toMatchObject({ name: "Garden (1).md", text: "Mine" });
+    expect(others().at(-1)).toMatchObject({
+      name: "Garden (1).md",
+      text: "Mine",
+    });
     expect(garden()?.text).toBe("Theirs");
   });
 
@@ -335,7 +341,9 @@ describe("Saving while writing", () => {
     });
     write(area, "Mine");
     await pass(PAUSE_MS + 200);
-    expect(await ui.findByText("Garden (1)", { selector: ".file" })).toBeTruthy();
+    expect(
+      await ui.findByText("Garden (1)", { selector: ".file" }),
+    ).toBeTruthy();
     expect(garden()?.text).toBe("Theirs");
     // Writing goes on in the separate note, which stays the only one.
     write(area, "Mine, and more");

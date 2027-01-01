@@ -10,7 +10,7 @@
 !/server
 /server/*
 !/server/crates
-/server/crates/*
+/server/crates/*/*
 !/server/crates/*/web
 **/node_modules
 **/dist

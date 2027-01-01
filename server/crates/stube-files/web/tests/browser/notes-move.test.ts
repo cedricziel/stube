@@ -35,7 +35,9 @@ describe("The question before a move", () => {
       cleanup.push(() => app.unmount());
       const shot = async (name: string): Promise<void> => {
         if (capture)
-          await page.screenshot({ path: `${capture}/move-${where}-${theme}${name}.png` });
+          await page.screenshot({
+            path: `${capture}/move-${where}-${theme}${name}.png`,
+          });
       };
       await page.getByRole("button", { name: "More" }).click();
       await page.getByRole("menuitem", { name: "Move" }).click();
@@ -45,7 +47,9 @@ describe("The question before a move", () => {
       const box = option.element().getBoundingClientRect();
       expect(box.bottom).toBeLessThanOrEqual(height);
       await option.click();
-      await expect.element(page.getByText("Links in these notes may stop working:")).toBeVisible();
+      await expect
+        .element(page.getByText("Links in these notes may stop working:"))
+        .toBeVisible();
       await shot("");
       await page.getByRole("button", { name: "Move", exact: true }).click();
       const undo = page.getByRole("button", { name: "Undo" });

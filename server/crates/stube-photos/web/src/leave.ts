@@ -20,7 +20,10 @@ export interface Reach {
 }
 
 /** Tells the shares of `album` that name the member's account from the household's. */
-export function reachOf(shares: readonly ReceivedShare[], album: string): Reach {
+export function reachOf(
+  shares: readonly ReceivedShare[],
+  album: string,
+): Reach {
   const own: string[] = [];
   const household: string[] = [];
   for (const share of shares) {
@@ -32,12 +35,21 @@ export function reachOf(shares: readonly ReceivedShare[], album: string): Reach 
 }
 
 /** How the member reaches `album`; it needs no right on the album beyond seeing it. */
-export async function reach(api: ApiAccess, album: string, signal: AbortSignal): Promise<Reach> {
+export async function reach(
+  api: ApiAccess,
+  album: string,
+  signal: AbortSignal,
+): Promise<Reach> {
   return reachOf(await sharesWithMe(api, signal), album);
 }
 
 /** Leaves the household's share. The route takes the share's global id. */
-async function leaveShare(api: ApiAccess, id: string, signal: AbortSignal, failure: string): Promise<void> {
+async function leaveShare(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+  failure: string,
+): Promise<void> {
   try {
     await clientOf(api).POST("/api/v1/shares/{id}/leave", {
       params: { path: { id } },

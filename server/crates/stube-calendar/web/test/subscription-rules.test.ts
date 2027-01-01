@@ -368,7 +368,6 @@ test("leaves the count out when the client has none", async () => {
   expect(dialog.textContent).not.toContain("The others");
 });
 
-
 test("stops following after unsubscribing", async () => {
   await page.viewport(1100, 800);
   const fake = household();
@@ -423,13 +422,15 @@ test("stops following after unsubscribing", async () => {
   const before = lists;
   await fireEvent.click(
     found(
-        view.getAllByRole("button", { name: "More for School" })[0],
-        "More for School",
-      ),
+      view.getAllByRole("button", { name: "More for School" })[0],
+      "More for School",
+    ),
   );
   await fireEvent.click(view.getByRole("menuitem", { name: "Unsubscribe" }));
   await fireEvent.click(
-    within(view.getByRole("dialog")).getByRole("button", { name: "Unsubscribe" }),
+    within(view.getByRole("dialog")).getByRole("button", {
+      name: "Unsubscribe",
+    }),
   );
   await advance();
   await advance(2_000);
@@ -452,9 +453,9 @@ test("tells a subscription's new owner what taking it over does", async () => {
   await view.findByRole("checkbox", { name: "School" });
   await fireEvent.click(
     found(
-        view.getAllByRole("button", { name: "More for School" })[0],
-        "More for School",
-      ),
+      view.getAllByRole("button", { name: "More for School" })[0],
+      "More for School",
+    ),
   );
   await fireEvent.click(
     view.getByRole("menuitem", { name: "Take over calendar" }),
@@ -500,10 +501,7 @@ test("tells a subscription's new owner in German and formal German", async () =>
     const view = fake.open(locale);
     await view.findByRole("checkbox", { name: "School" });
     await fireEvent.click(
-      found(
-        view.getAllByRole("button", { name: more })[0],
-        more,
-      ),
+      found(view.getAllByRole("button", { name: more })[0], more),
     );
     await fireEvent.click(view.getByRole("menuitem", { name: action }));
     const dialog = view.getByRole("dialog");
@@ -515,7 +513,13 @@ test("tells a subscription's new owner in German and formal German", async () =>
 });
 
 test("speaks German about a subscription share in every case", async () => {
-  const gain = (over: Partial<Parameters<ReturnType<typeof texts>["subscription"]["sharing"]["gains"]>[0]>) => ({
+  const gain = (
+    over: Partial<
+      Parameters<
+        ReturnType<typeof texts>["subscription"]["sharing"]["gains"]
+      >[0]
+    >,
+  ) => ({
     who: "Anna",
     household: false,
     guest: false,
@@ -615,7 +619,9 @@ test("changes a role of an ordinary calendar when the server has no etag", async
   await fireEvent.click(
     await panel.findByRole("combobox", { name: "Access for Anna" }),
   );
-  await fireEvent.click(await view.findByRole("option", { name: "Can change" }));
+  await fireEvent.click(
+    await view.findByRole("option", { name: "Can change" }),
+  );
   await panel.findByText(/Anna will be able to change all 3 events/);
   await fireEvent.click(panel.getByRole("button", { name: "Give access" }));
   await waitFor(() => {

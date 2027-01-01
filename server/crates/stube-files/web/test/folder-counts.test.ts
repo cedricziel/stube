@@ -18,7 +18,12 @@ import {
 } from "./fixtures.ts";
 
 const ROOT = node(HOME, "");
-const holding = (id: number, name: string, shown: number, hidden = 0): FileNode =>
+const holding = (
+  id: number,
+  name: string,
+  shown: number,
+  hidden = 0,
+): FileNode =>
   node(folderId(id), name, {
     modified_at: "2026-07-12T10:00:00Z",
     child_count: { shown, hidden },
@@ -29,7 +34,9 @@ const NONE = holding(5, "None", 0, 3);
 // At the cap the server leaves the hidden entries uncounted.
 const FULL = { ...holding(6, "Full", 1000), child_count: { shown: 1000 } };
 const NEARLY = holding(7, "Nearly", 998, 5);
-const UNREAD = node(folderId(8), "Unread", { modified_at: "2026-07-12T10:00:00Z" });
+const UNREAD = node(folderId(8), "Unread", {
+  modified_at: "2026-07-12T10:00:00Z",
+});
 const ALL = [MANY, ONE, NONE, FULL, NEARLY, UNREAD];
 
 const cleanup: (() => unknown)[] = [];
@@ -60,7 +67,8 @@ async function open(api: Record<string, unknown> = {}) {
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   const text = (item: FileNode, part: ".size" | ".under"): string =>
-    el.querySelector(`[data-node="${item.id}"] ${part}`)?.textContent.trim() ?? "no row";
+    el.querySelector(`[data-node="${item.id}"] ${part}`)?.textContent.trim() ??
+    "no row";
   await waitFor(() => {
     expect(text(ONE, ".size")).not.toBe("no row");
   });
@@ -83,7 +91,9 @@ describe("What a folder holds", () => {
 
   it("counts_hidden_entries_for_someone_who_shows_them", async () => {
     const { text } = await open({
-      [SETTINGS]: { account: { default_view: "list", show_hidden: true, sort: "name" } },
+      [SETTINGS]: {
+        account: { default_view: "list", show_hidden: true, sort: "name" },
+      },
     });
 
     await waitFor(() => {
@@ -109,7 +119,10 @@ describe("What a folder holds", () => {
         placed(() => [holding(3, "Many", shown), ...ALL.slice(1)])(request),
       // The file that was put into Many.
       [HOME_CHANGES]: () =>
-        Response.json({ ...NO_CHANGES, created: shown === 129 ? [fileId(9)] : [] }),
+        Response.json({
+          ...NO_CHANGES,
+          created: shown === 129 ? [fileId(9)] : [],
+        }),
     });
     expect(text(MANY, ".size")).toBe("128 items");
 

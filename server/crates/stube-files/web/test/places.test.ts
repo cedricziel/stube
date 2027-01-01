@@ -128,7 +128,8 @@ describe("Files places", () => {
             object: objectDto(TRIPS.id, "files/folder", "Trips"),
             subject: "stube:core:account:00000000-0000-7000-8000-000000000001",
             role: "viewer",
-            created_by: "stube:core:account:0190aa00-0000-7000-8000-000000000099",
+            created_by:
+              "stube:core:account:0190aa00-0000-7000-8000-000000000099",
           }),
         ],
         next_cursor: null,

@@ -40,7 +40,9 @@ function household(last = "month") {
 }
 
 const lineThrough = (element: Element) =>
-  getComputedStyle(element).textDecorationLine.split(/\s+/).includes("line-through");
+  getComputedStyle(element)
+    .textDecorationLine.split(/\s+/)
+    .includes("line-through");
 
 const colourOf = (root: HTMLElement, variable: string) => {
   const probe = document.createElement("span");
@@ -56,7 +58,11 @@ function found<T>(value: T | null | undefined, what: string): T {
   return value;
 }
 
-function expectDayList(view: ReturnType<Fake["open"]>, title: string, word: string) {
+function expectDayList(
+  view: ReturnType<Fake["open"]>,
+  title: string,
+  word: string,
+) {
   const list = found(view.container.querySelector("ol"), "day list");
   expect(list, "day list").toBeTruthy();
   const row = found(
@@ -119,10 +125,7 @@ function expectHoursBar(hours: HTMLElement, title: string, word: string) {
     "all-day bar",
   );
   expect(bar, "all-day bar").toBeTruthy();
-  const strike = found(
-    bar.querySelector<HTMLElement>(".strike"),
-    "bar title",
-  );
+  const strike = found(bar.querySelector<HTMLElement>(".strike"), "bar title");
   expect(strike.textContent.trim()).toBe(title);
   expect(lineThrough(strike), "bar title crossed out").toBe(true);
   const mark = found(
@@ -134,7 +137,11 @@ function expectHoursBar(hours: HTMLElement, title: string, word: string) {
   expect(bar.getAttribute("aria-label") ?? "").toMatch(new RegExp(word, "i"));
 }
 
-function expectMonthTitle(view: ReturnType<Fake["open"]>, title: string, word: string) {
+function expectMonthTitle(
+  view: ReturnType<Fake["open"]>,
+  title: string,
+  word: string,
+) {
   const grid = view.getByRole("grid");
   const cell = found(
     grid.querySelector<HTMLElement>('td[data-day="2027-03-17"]'),
@@ -165,19 +172,14 @@ test("says that an event is cancelled", async () => {
     expectDayList(view, "School trip", "Cancelled");
     if (viewName === "Day") {
       expectHoursBlock(
-        found(
-        view.container.querySelector<HTMLElement>(".hours"),
-        "hours",
-      ),
+        found(view.container.querySelector<HTMLElement>(".hours"), "hours"),
         "School trip",
         "Cancelled",
       );
       expect(view.container.querySelector("[data-list]")).toBeTruthy();
     } else {
       const cell = found(
-        view.container.querySelector<HTMLElement>(
-          'td[data-day="2027-03-17"]',
-        ),
+        view.container.querySelector<HTMLElement>('td[data-day="2027-03-17"]'),
         "month cell",
       );
       expect(cell.querySelector(".many")?.textContent.trim()).toBe("1");
@@ -234,10 +236,7 @@ test("keeps a cancelled all-day bar visible at 360 pixels with a long title", as
     bar.querySelector<HTMLElement>(".cancelled-word"),
     "bar cancelled word",
   );
-  const strike = found(
-    bar.querySelector<HTMLElement>(".strike"),
-    "bar title",
-  );
+  const strike = found(bar.querySelector<HTMLElement>(".strike"), "bar title");
   const bounds = bar.getBoundingClientRect();
   const word = mark.getBoundingClientRect();
   expect(lineThrough(strike), "bar title crossed out").toBe(true);
@@ -293,8 +292,13 @@ test.each([
     expect(strike.textContent.trim()).toBe("School trip");
     expect(mark.textContent.trim()).toBe(word);
     expect(bar.getAttribute("aria-label") ?? "").toMatch(new RegExp(word, "i"));
-    expect(strike.getBoundingClientRect().width, "title width").toBeGreaterThanOrEqual(10);
-    expect(mark.getBoundingClientRect().width, "label width").toBeGreaterThan(0);
+    expect(
+      strike.getBoundingClientRect().width,
+      "title width",
+    ).toBeGreaterThanOrEqual(10);
+    expect(mark.getBoundingClientRect().width, "label width").toBeGreaterThan(
+      0,
+    );
   },
 );
 
@@ -310,10 +314,7 @@ test.each([
   });
   expectDayList(view, "School trip", word);
   expectHoursBlock(
-    found(
-        view.container.querySelector<HTMLElement>(".hours"),
-        "hours",
-      ),
+    found(view.container.querySelector<HTMLElement>(".hours"), "hours"),
     "School trip",
     word,
   );

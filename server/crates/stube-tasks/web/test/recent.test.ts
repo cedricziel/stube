@@ -30,8 +30,15 @@ function open(kind = "private") {
   const ctx = createTestContext({ route: "/lists/mine" });
   const state = {
     lists: [
-      { id: "mine", name: "Mine", kind, legacy: null, revision: 0, tasks: 0,
-        seen_by: kind === "private" ? "you" : "household" },
+      {
+        id: "mine",
+        name: "Mine",
+        kind,
+        legacy: null,
+        revision: 0,
+        tasks: 0,
+        seen_by: kind === "private" ? "you" : "household",
+      },
     ],
     deletions: [milk, cleared],
     rows: [] as object[],
@@ -56,8 +63,12 @@ function open(kind = "private") {
       state.keys.push(new Headers(init?.headers).get("Idempotency-Key"));
       reply = state.restore?.() ?? Response.json({ restored: 1 });
       if (reply.ok) {
-        state.deletions = state.deletions.filter((row) => !url.includes(row.id));
-        state.rows = [{ id: "milk", label: "Milk", checked: false, revision: 1 }];
+        state.deletions = state.deletions.filter(
+          (row) => !url.includes(row.id),
+        );
+        state.rows = [
+          { id: "milk", label: "Milk", checked: false, revision: 1 },
+        ];
       }
     } else if (url.startsWith("/lists") && !url.includes("deleted=true"))
       reply = answer(state.lists);

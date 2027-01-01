@@ -1,7 +1,17 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { grid, held, server as albumServer, settle } from "./album-remove-helpers.ts";
-import { picked, removeSelected, select, tile } from "./album-remove-selection-helpers.ts";
+import {
+  grid,
+  held,
+  server as albumServer,
+  settle,
+} from "./album-remove-helpers.ts";
+import {
+  picked,
+  removeSelected,
+  select,
+  tile,
+} from "./album-remove-selection-helpers.ts";
 import { asset, json, open, photo, problem } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { pageStatus, recordStatus } from "./status.ts";
@@ -15,9 +25,11 @@ beforeAll(() => {
   });
 });
 
-const note = () => document.querySelector("[data-selection-note]")?.textContent ?? "";
-const toasts = (app: { ctx: { calls: { toast: readonly { message: string }[] } } }) =>
-  app.ctx.calls.toast.map((toast) => toast.message);
+const note = () =>
+  document.querySelector("[data-selection-note]")?.textContent ?? "";
+const toasts = (app: {
+  ctx: { calls: { toast: readonly { message: string }[] } };
+}) => app.ctx.calls.toast.map((toast) => toast.message);
 
 /** A library of two photos; `state` answers the state writes. */
 function library(state: (assets: readonly string[]) => Response) {
@@ -27,14 +39,21 @@ function library(state: (assets: readonly string[]) => Response) {
         ? json({ buckets: [{ key: "2026-07", count: 2, etag: '"a"' }] })
         : json({ items: [photo(1), photo(2)] }),
     other: (url, init) => {
-      if (url.pathname !== "/api/photos/v1/assets/state" || init?.method !== "POST")
+      if (
+        url.pathname !== "/api/photos/v1/assets/state" ||
+        init?.method !== "POST"
+      )
         return undefined;
-      return state((JSON.parse(init.body as string) as { assets: string[] }).assets);
+      return state(
+        (JSON.parse(init.body as string) as { assets: string[] }).assets,
+      );
     },
   });
 }
-const answered = (assets: readonly string[], status: (id: string) => string = () => "updated") =>
-  json({ results: assets.map((id) => ({ id, status: status(id) })) });
+const answered = (
+  assets: readonly string[],
+  status: (id: string) => string = () => "updated",
+) => json({ results: assets.map((id) => ({ id, status: status(id) })) });
 
 async function favouriteBoth(): Promise<void> {
   const tiles = await screen.findAllByRole("option");
@@ -65,7 +84,9 @@ describe("What an action did is shown once and spoken once", () => {
     await favouriteBoth();
 
     await waitFor(() => {
-      expect(toasts(app)).toEqual(["Favourited 1 photo; 1 is no longer available"]);
+      expect(toasts(app)).toEqual([
+        "Favourited 1 photo; 1 is no longer available",
+      ]);
     });
   });
 
@@ -78,8 +99,12 @@ describe("What an action did is shown once and spoken once", () => {
     await waitFor(() => {
       expect(note()).toBe("Try later");
     });
-    expect(screen.getByRole("toolbar", { name: "Selection" }).textContent).toContain("2 selected");
-    expect(status.stop().filter((text) => text === "Try later")).toHaveLength(1);
+    expect(
+      screen.getByRole("toolbar", { name: "Selection" }).textContent,
+    ).toContain("2 selected");
+    expect(status.stop().filter((text) => text === "Try later")).toHaveLength(
+      1,
+    );
     expect(toasts(app)).toEqual([]);
   });
 
@@ -136,7 +161,9 @@ describe("What an action did is shown once and spoken once", () => {
     const app = library(() => gate.promise as unknown as Response);
     const status = recordStatus(pageStatus());
     await favouriteBoth();
-    await fireEvent.click(screen.getByRole("button", { name: "Leave selection" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Leave selection" }),
+    );
 
     gate.resolve(problem("Try later", 503));
 

@@ -2,7 +2,12 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { fileId } from "./fixtures.ts";
-import { type NotesServer, filled, notePath, openNotes } from "./notes-server.ts";
+import {
+  type NotesServer,
+  filled,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 import { enter } from "./writing.ts";
 
@@ -43,13 +48,17 @@ describe("Tags", () => {
     fireEvent.click(within(list).getByText("Packing list"));
     expect(await ui.findByText("Shoes and a map")).toBeTruthy();
     fireEvent.click(ui.getByRole("button", { name: "Show all notes" }));
-    expect(await ui.findByRole("tree", { name: "Notes in Notes" })).toBeTruthy();
+    expect(
+      await ui.findByRole("tree", { name: "Notes in Notes" }),
+    ).toBeTruthy();
   });
 
   it("a_tag_in_a_note_lists_the_notes_with_it", async () => {
     const { ui } = open(tagged(), notePath(GARDEN));
     enter(await ui.findByRole("textbox"), "#garden");
-    fireEvent.click(await ui.findByRole("button", { name: "Notes with #garden" }));
+    fireEvent.click(
+      await ui.findByRole("button", { name: "Notes with #garden" }),
+    );
     const list = await ui.findByRole("tree", { name: "Notes with #garden" });
     expect(within(list).getAllByRole("treeitem")).toHaveLength(1);
   });

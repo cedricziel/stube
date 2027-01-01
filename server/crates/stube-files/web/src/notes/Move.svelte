@@ -38,18 +38,20 @@
   let sent = { folder: "", alone: false, key: "" };
 
   const folders = $derived(
-    [{ id: book.id, path: book.name }, ...tree.folders].filter(({ id }) => id !== note.parent),
+    [{ id: book.id, path: book.name }, ...tree.folders].filter(
+      ({ id }) => id !== note.parent,
+    ),
   );
-  const options = $derived(folders.map(({ id, path }) => ({ value: id, label: path })));
+  const options = $derived(
+    folders.map(({ id, path }) => ({ value: id, label: path })),
+  );
   /** Too many notes would change, so only the note itself can be moved. */
   const alone = $derived(would?.too_many_links ?? false);
   const kept = $derived(would && !alone ? would.kept : []);
   const says = $derived.by(() => {
     if (!would) return undefined;
-    if (alone)
-      return t.move.tooMany(would.not_changed);
-    if (!would.links_checked)
-      return t.move.unchecked;
+    if (alone) return t.move.tooMany(would.not_changed);
+    if (!would.links_checked) return t.move.unchecked;
     if (!would.changed) return undefined;
     return t.move.will(would.changed, book.shared);
   });
@@ -105,7 +107,8 @@
       // A refusal is kept for its key, and would be given again.
       if (problem.status < 500) sent = { folder: "", alone: false, key: "" };
       // Sent before the count was there: the next press moves only the note.
-      if (problem.type === "urn:stube:problem:files:too-many-links") await look(parent);
+      if (problem.type === "urn:stube:problem:files:too-many-links")
+        await look(parent);
       failure = problem.detail ?? problem.title;
     } finally {
       busy = false;
@@ -113,7 +116,12 @@
   }
 </script>
 
-<Dialog bind:open title={t.move.title} description={titleOf(note.name)} onclose={tell}>
+<Dialog
+  bind:open
+  title={t.move.title}
+  description={titleOf(note.name)}
+  onclose={tell}
+>
   <div class="move">
     {#if options.length}
       <Select

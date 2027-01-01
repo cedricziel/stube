@@ -26,7 +26,8 @@ afterEach(async () => {
   await page.viewport(360, 740);
 });
 
-const birthdays = "stube:calendar:birthdays:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b30";
+const birthdays =
+  "stube:calendar:birthdays:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b30";
 
 function household(last = "month") {
   const fake = new Fake();
@@ -67,7 +68,9 @@ test("opens the month in German", async () => {
   expect(screen.getByRole("heading", { name: "März 2027" })).toBeTruthy();
   expect(screen.getByRole("radiogroup", { name: "Ansicht" })).toBeTruthy();
   expect(
-    screen.getByRole("button", { name: /^Mittwoch, 17\. März 2027, heute, 2 Termine/ }),
+    screen.getByRole("button", {
+      name: /^Mittwoch, 17\. März 2027, heute, 2 Termine/,
+    }),
   ).toBeTruthy();
   const list = within(
     screen.getByRole("group", { name: "Kalender, die zu sehen sind" }),
@@ -89,7 +92,9 @@ test("names birthdays in German", async () => {
 test("adds an event in German and says what is missing", async () => {
   await open();
   await userEvent.click(screen.getByRole("button", { name: "Neuer Termin" }));
-  const form = within(await screen.findByRole("form", { name: "Neuer Termin" }));
+  const form = within(
+    await screen.findByRole("form", { name: "Neuer Termin" }),
+  );
   await userEvent.click(form.getByRole("button", { name: "Speichern" }));
   expect(form.getByText("Gib einen Titel ein.")).toBeTruthy();
 });
@@ -98,7 +103,9 @@ test("says in German that the server refused", async () => {
   const fake = household();
   await open(fake);
   fake.denied = 403;
-  await userEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "Weitere Aktionen" }),
+  );
   await userEvent.click(
     await screen.findByRole("menuitem", { name: "Neu laden" }),
   );
@@ -141,12 +148,18 @@ const spoken = ({ reminders, deleteEvent, ...rest }: Texts) => [
 ];
 
 test("says in German when events may be private", () => {
-  expect(de.import.reasons.may_be_private.one).toBe("Termin, der privat sein kann");
-  expect(de.import.reasons.may_be_private.many).toBe("Termine, die privat sein können");
+  expect(de.import.reasons.may_be_private.one).toBe(
+    "Termin, der privat sein kann",
+  );
+  expect(de.import.reasons.may_be_private.many).toBe(
+    "Termine, die privat sein können",
+  );
   expect(de.import.reasons.may_be_private.why).toContain(
     "nicht erkennen, welche Termine",
   );
-  expect(deFormal.import.reasons.may_be_private.why).toContain("wenn Sie sie mitnehmen");
+  expect(deFormal.import.reasons.may_be_private.why).toContain(
+    "wenn Sie sie mitnehmen",
+  );
   expect(de.import.withUnclearPrivate(1, "1 Termin")).toBe(
     "Auch 1 Termin mitnehmen, der privat sein kann",
   );
@@ -189,7 +202,9 @@ function said(texts: object, path = ""): [string, string][] {
 
 test("translates every text", () => {
   const english = new Map(said(en));
-  const same = said(de).filter(([at, words]) => words && english.get(at) === words);
+  const same = said(de).filter(
+    ([at, words]) => words && english.get(at) === words,
+  );
   expect(same).toEqual([
     ["naming.name", "Name"],
     ["naming.colours.orange", "Orange"],

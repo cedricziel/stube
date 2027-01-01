@@ -66,9 +66,12 @@
       label={t.one(n + 1)}
       options={options(line)}
       disabled={locked}
-      bind:value={() => value(line.minutes), (chosen) => {
+      bind:value={
+        () => value(line.minutes),
+        (chosen) => {
           choose(n, chosen);
-        }}
+        }
+      }
       error={problems.reminders?.[n]}
     />
   {/each}

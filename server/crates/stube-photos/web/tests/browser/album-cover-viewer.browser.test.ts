@@ -28,7 +28,8 @@ const json = (body: unknown) =>
     headers: { "content-type": "application/json", etag: '"x"' },
   });
 
-const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const PIXEL =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 const mounted: (() => void)[] = [];
 afterEach(async () => {
@@ -61,7 +62,9 @@ async function openAlbum(width: number) {
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [] }));
     if (url.pathname.endsWith("/assets"))
-      return Promise.resolve(json({ items: [1, 2, 3].map(photo), next_cursor: null }));
+      return Promise.resolve(
+        json({ items: [1, 2, 3].map(photo), next_cursor: null }),
+      );
     if (url.pathname.endsWith(UUID)) {
       if (init?.method === "PATCH") {
         const sent = {
@@ -77,7 +80,10 @@ async function openAlbum(width: number) {
                 title: "Precondition failed",
                 status: 412,
               }),
-              { status: 412, headers: { "content-type": "application/problem+json" } },
+              {
+                status: 412,
+                headers: { "content-type": "application/problem+json" },
+              },
             ),
           );
         const wanted = JSON.parse(sent.body) as { cover?: string | null };
@@ -112,12 +118,18 @@ async function openAlbum(width: number) {
   };
 }
 
-const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
+const tiles = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+];
 const viewer = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const button = (name: string) => {
-  const found = [...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+  const found = [
+    ...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? []),
+  ].find(
     // The narrow and the wide form of an action are both there; only one of them is shown.
-    (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name && b.checkVisibility(),
+    (b) =>
+      (b.getAttribute("aria-label") ?? b.textContent.trim()) === name &&
+      b.checkVisibility(),
   );
   if (!found) throw new Error(`no ${name} button`);
   return found;
@@ -135,7 +147,11 @@ function listen(region: Element) {
     const text = region.textContent.trim();
     if (text !== "" && said.at(-1) !== text) said.push(text);
   });
-  observer.observe(region, { subtree: true, childList: true, characterData: true });
+  observer.observe(region, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  });
   return {
     said,
     stop: () => {
@@ -165,7 +181,9 @@ const coverOpener = (width: number) => button(width < 496 ? "More" : NAME);
 /** Chooses the cover with the keyboard. */
 async function chooseCover(width: number) {
   await waitFor(() => {
-    expect(coverOpener(width).getBoundingClientRect().height).toBeGreaterThan(0);
+    expect(coverOpener(width).getBoundingClientRect().height).toBeGreaterThan(
+      0,
+    );
   });
   coverOpener(width).focus();
   await userEvent.keyboard("{Enter}");
@@ -178,32 +196,45 @@ async function chooseCover(width: number) {
 const CONFLICT = "The album was changed elsewhere. Choose the cover again.";
 
 describe("The album actions of the viewer on a phone", () => {
-  it.each([320, 390])("sit_behind_more_at_%i_and_the_buttons_keep_to_two_rows", async (width) => {
-    const server = await openViewerOnSecond(width);
+  it.each([320, 390])(
+    "sit_behind_more_at_%i_and_the_buttons_keep_to_two_rows",
+    async (width) => {
+      const server = await openViewerOnSecond(width);
 
-    await waitFor(() => {
-      expect(button("More").getBoundingClientRect().height).toBeGreaterThan(0);
-    });
-    const inTheRow = [...(viewer()?.querySelectorAll(".tools button:not([role='menuitem'])") ?? [])]
-      .filter((each) => each.checkVisibility())
-      .map((each) => each.textContent.trim());
-    expect(inTheRow).not.toContain(NAME);
-    expect(inTheRow).not.toContain("Remove from album");
-    const rows = new Set(
-      [...(viewer()?.querySelectorAll(".viewer-actions button:not([role='menuitem'])") ?? [])]
-        .map((each) => each.getBoundingClientRect())
-        .filter((box) => box.height > 0)
-        .map((box) => Math.round(box.top)),
-    );
-    expect(rows.size).toBeLessThanOrEqual(2);
+      await waitFor(() => {
+        expect(button("More").getBoundingClientRect().height).toBeGreaterThan(
+          0,
+        );
+      });
+      const inTheRow = [
+        ...(viewer()?.querySelectorAll(
+          ".tools button:not([role='menuitem'])",
+        ) ?? []),
+      ]
+        .filter((each) => each.checkVisibility())
+        .map((each) => each.textContent.trim());
+      expect(inTheRow).not.toContain(NAME);
+      expect(inTheRow).not.toContain("Remove from album");
+      const rows = new Set(
+        [
+          ...(viewer()?.querySelectorAll(
+            ".viewer-actions button:not([role='menuitem'])",
+          ) ?? []),
+        ]
+          .map((each) => each.getBoundingClientRect())
+          .filter((box) => box.height > 0)
+          .map((box) => Math.round(box.top)),
+      );
+      expect(rows.size).toBeLessThanOrEqual(2);
 
-    await userEvent.click(button("More"));
-    await userEvent.click(page.getByRole("menuitem", { name: NAME }));
-    await waitFor(() => {
-      expect(server.state.cover).toBe(id(2));
-    });
-    expect(document.activeElement).toBe(button("More"));
-  });
+      await userEvent.click(button("More"));
+      await userEvent.click(page.getByRole("menuitem", { name: NAME }));
+      await waitFor(() => {
+        expect(server.state.cover).toBe(id(2));
+      });
+      expect(document.activeElement).toBe(button("More"));
+    },
+  );
 });
 
 describe("The menu of the viewer on a phone", () => {
@@ -253,12 +284,19 @@ describe.each([
       expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
       // Neither button covers the other.
       const apart =
-        box.right <= other.left || other.right <= box.left || box.bottom <= other.top || other.bottom <= box.top;
+        box.right <= other.left ||
+        other.right <= box.left ||
+        box.bottom <= other.top ||
+        other.bottom <= box.top;
       expect(apart).toBe(true);
     }
     // Nothing in the page or the dialog scrolls sideways.
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
-    expect(viewer()?.scrollWidth).toBeLessThanOrEqual(viewer()?.clientWidth ?? 0);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
+    expect(viewer()?.scrollWidth).toBeLessThanOrEqual(
+      viewer()?.clientWidth ?? 0,
+    );
 
     const heard = listen(statusRegion());
     await chooseCover(width);
@@ -267,11 +305,15 @@ describe.each([
     });
     heard.stop();
 
-    expect(server.patches).toEqual([{ ifMatch: '"1"', body: JSON.stringify({ cover: id(2) }) }]);
+    expect(server.patches).toEqual([
+      { ifMatch: '"1"', body: JSON.stringify({ cover: id(2) }) },
+    ]);
     expect(server.state.cover).toBe(id(2));
     expect(document.activeElement).toBe(coverOpener(width));
     expect(coverOpener(width).getAttribute("aria-busy")).toBeNull();
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
   });
 
   it("a_stale_choice_is_a_conflict_said_once_nothing_is_resent_and_the_action_stays", async () => {
@@ -292,7 +334,9 @@ describe.each([
     expect(heard.said).toEqual([CONFLICT]);
     expect(document.activeElement).toBe(coverOpener(width));
     expect(coverOpener(width).getAttribute("aria-busy")).toBeNull();
-    expect(coverOpener(width).getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    expect(
+      coverOpener(width).getBoundingClientRect().right,
+    ).toBeLessThanOrEqual(window.innerWidth);
 
     await chooseCover(width);
     await waitFor(() => {

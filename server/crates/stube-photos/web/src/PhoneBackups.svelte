@@ -108,7 +108,11 @@
           error instanceof ProblemError
             ? error
             : new ProblemError(
-                { type: "urn:stube:problem:internal", title: words.checkFailed, status: 500 },
+                {
+                  type: "urn:stube:problem:internal",
+                  title: words.checkFailed,
+                  status: 500,
+                },
                 new Response(null, { status: 500 }),
               );
     }
@@ -139,8 +143,10 @@
   <FootLine
     onclick={() => {
       open = true;
-    }}>{summary}</FootLine
+    }}
   >
+    {summary}
+  </FootLine>
 {:else if variant === "button"}
   <Button
     onclick={() => {
@@ -166,7 +172,9 @@
       {#each reports as report (report.device_id)}
         {@const last = report.last_completed_ms}
         <section>
-          <h3>{words.phone(report.device_id.slice(-6), date(report.observed_ms))}</h3>
+          <h3>
+            {words.phone(report.device_id.slice(-6), date(report.observed_ms))}
+          </h3>
           {#if !report.completed}<p>{words.interrupted}</p>{/if}
           {#if !last}
             <p>{words.never}</p>
@@ -176,7 +184,13 @@
             <p>{words.completed(date(last))}</p>
           {/if}
           <p>
-            {words.counts(report.done, report.failed, report.queued, report.skipped, report.unread_shared)}
+            {words.counts(
+              report.done,
+              report.failed,
+              report.queued,
+              report.skipped,
+              report.unread_shared,
+            )}
           </p>
         </section>
       {/each}

@@ -35,9 +35,7 @@ export type PlaceTarget =
   | { readonly key: "trash"; readonly space: string };
 export type PlaceKey = PlaceTarget["key"];
 
-const PLACES: Readonly<
-  Record<PlaceKey, { route: string; icon: IconName }>
-> = {
+const PLACES: Readonly<Record<PlaceKey, { route: string; icon: IconName }>> = {
   shared: { route: "/shared", icon: "share" },
   paperwork: { route: "/paperwork", icon: "file-text" },
   trash: { route: "/trash/{space}", icon: "trash" },
@@ -69,7 +67,10 @@ export function placeLink(
     key: target.key,
     label: names[target.key],
     icon,
-    path: target.key === "trash" ? fillRoute(route, { space: target.space }) : route,
+    path:
+      target.key === "trash"
+        ? fillRoute(route, { space: target.space })
+        : route,
   };
 }
 
@@ -169,12 +170,13 @@ async function shared(
     ),
     // Names are a nicety; the list stands without them. Only the household's own list has them:
     // no resolver answers for an account.
-    (shares.length === 0 ? Promise.resolve([]) : listMembers(ctx.api, signal)).catch(
-      (error: unknown) => {
-        if (!signal.aborted) console.error(error);
-        return [];
-      },
-    ),
+    (shares.length === 0
+      ? Promise.resolve([])
+      : listMembers(ctx.api, signal)
+    ).catch((error: unknown) => {
+      if (!signal.aborted) console.error(error);
+      return [];
+    }),
   ]);
   const names = new Map(members.map((who) => [who.id, who.display_name]));
   return {
@@ -262,8 +264,15 @@ export async function loadPlace(
       ? await shared(ctx, t.shared, t.places.filesOf, signal)
       : target.key !== "trash"
         ? MANAGED
-        : await trash(ctx, target.space, formats, t.trash, signal, (listing) => {
-            onChange(view(listing));
-          }),
+        : await trash(
+            ctx,
+            target.space,
+            formats,
+            t.trash,
+            signal,
+            (listing) => {
+              onChange(view(listing));
+            },
+          ),
   );
 }

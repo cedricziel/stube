@@ -50,10 +50,16 @@ export async function fileBill(
     (space) => space.kind === "home",
   );
   if (!home) throw new Error("Missing Home");
-  const { response: check } = await clientOf(api).GET("/api/files/v1/nodes/{id}", {
-    params: { path: { id: pathId(home.root) }, query: { private_home_only: true } },
-    signal,
-  });
+  const { response: check } = await clientOf(api).GET(
+    "/api/files/v1/nodes/{id}",
+    {
+      params: {
+        path: { id: pathId(home.root) },
+        query: { private_home_only: true },
+      },
+      signal,
+    },
+  );
   if (check.headers.get("Stube-Private-Home") !== "true")
     throw new Error("Private Home unavailable");
   const folder = "Bill-" + crypto.randomUUID().replaceAll("-", "");

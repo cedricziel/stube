@@ -38,7 +38,12 @@ export function archiveRefusal(error: unknown): ArchiveRefusal {
 
 function directory(name: string) {
   const children = new Map<string, Entry>();
-  return { kind: "directory" as const, name, children, values: () => children.values() };
+  return {
+    kind: "directory" as const,
+    name,
+    children,
+    values: () => children.values(),
+  };
 }
 
 // Nextcloud writes only the ZIP format's DOS time, in UTC. The format names no
@@ -66,7 +71,10 @@ function modified(entry: FileEntry) {
 }
 
 /** The document picker grants a single read. Never extract paths onto the device. */
-export async function archiveFolder(source: File, signal: AbortSignal): Promise<Directory> {
+export async function archiveFolder(
+  source: File,
+  signal: AbortSignal,
+): Promise<Directory> {
   if (source.size > limit) throw new ArchiveError("too-large");
   const reader = new ZipReader(new BlobReader(source), {
     useWebWorkers: false,
@@ -83,7 +91,9 @@ export async function archiveFolder(source: File, signal: AbortSignal): Promise<
     for await (const entry of reader.getEntriesGenerator({ signal })) {
       signal.throwIfAborted();
       total += entry.uncompressedSize;
-      const path = entry.directory ? entry.filename.replace(/\/$/u, "") : entry.filename;
+      const path = entry.directory
+        ? entry.filename.replace(/\/$/u, "")
+        : entry.filename;
       const parts = path.split("/");
       const kind = (entry.externalFileAttributes >>> 16) & 0o170000;
       if (total > limit) throw new ArchiveError("too-large");
@@ -93,7 +103,9 @@ export async function archiveFolder(source: File, signal: AbortSignal): Promise<
         (kind !== 0 && kind !== (entry.directory ? 0o040000 : 0o100000)) ||
         (entry.directory && entry.uncompressedSize !== 0) ||
         parts.length > 33 ||
-        parts.some((p) => !p || p === ".." || p === "." || /[\\\p{Cc}]/u.test(p))
+        parts.some(
+          (p) => !p || p === ".." || p === "." || /[\\\p{Cc}]/u.test(p),
+        )
       )
         throw new ArchiveError("unsafe-path");
       if (seen.size >= 1000) throw new ArchiveError("too-many-items");
@@ -106,16 +118,23 @@ export async function archiveFolder(source: File, signal: AbortSignal): Promise<
           throw new ArchiveError("too-many-items");
         prefix = prefix ? prefix + "/" + name : name;
         if (!entry.directory && prefix === path) {
-          if (parent.children.has(name)) throw new ArchiveError("ambiguous-path");
+          if (parent.children.has(name))
+            throw new ArchiveError("ambiguous-path");
           const bytes = await entry.getData(new Uint8ArrayWriter(), { signal });
           const lastModified = modified(entry);
-          if (!Number.isFinite(lastModified)) throw new ArchiveError("unreadable");
+          if (!Number.isFinite(lastModified))
+            throw new ArchiveError("unreadable");
           const file = new File([bytes], name, { lastModified });
-          parent.children.set(name, { name, kind: "file", getFile: () => Promise.resolve(file) });
+          parent.children.set(name, {
+            name,
+            kind: "file",
+            getFile: () => Promise.resolve(file),
+          });
         } else {
           let folder = folders.get(prefix);
           if (!folder) {
-            if (parent.children.has(name)) throw new ArchiveError("ambiguous-path");
+            if (parent.children.has(name))
+              throw new ArchiveError("ambiguous-path");
             folder = directory(name);
             parent.children.set(name, folder);
             folders.set(prefix, folder);

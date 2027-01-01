@@ -177,7 +177,9 @@ describe("Files search window", () => {
     fireEvent.click(limit);
     await waitFor(() => {
       expect(ctx.calls.api).toContain(
-        searchKey({ q: "tax", folder: DOCS.id }).slice("GET ".length).replace(/^/, "GET "),
+        searchKey({ q: "tax", folder: DOCS.id })
+          .slice("GET ".length)
+          .replace(/^/, "GET "),
       );
     });
     expect(ctx.calls.navigate.at(-1)?.path).toBe(
@@ -214,9 +216,9 @@ describe("Files search window", () => {
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${DOCS.id}`);
     await waitFor(() => {
       expect(
-        el.querySelector("[aria-selected=true] [data-node]")?.getAttribute(
-          "data-node",
-        ),
+        el
+          .querySelector("[aria-selected=true] [data-node]")
+          ?.getAttribute("data-node"),
       ).toBe(TAX.id);
     });
   });
@@ -233,7 +235,9 @@ describe("Files search window", () => {
     await waitFor(() => {
       expect(el.querySelectorAll(".result .detail")).toHaveLength(3);
     });
-    const [first, second] = [...el.querySelectorAll<HTMLElement>("[data-open]")] as [HTMLElement, HTMLElement];
+    const [first, second] = [
+      ...el.querySelectorAll<HTMLElement>("[data-open]"),
+    ] as [HTMLElement, HTMLElement];
     first.focus();
     fireEvent.keyDown(first, { key: "ArrowDown" });
     expect(document.activeElement).toBe(second);
@@ -330,11 +334,15 @@ describe("Files search window", () => {
     });
     type(input, "xy");
     await waitFor(() => {
-      expect(el.textContent).toContain("Try a whole word or at least three letters.");
+      expect(el.textContent).toContain(
+        "Try a whole word or at least three letters.",
+      );
     });
     type(input, "xyz");
     await waitFor(() => {
-      expect(el.textContent).toContain("Check the spelling, or try fewer words.");
+      expect(el.textContent).toContain(
+        "Check the spelling, or try fewer words.",
+      );
     });
     type(input, "bad");
     await waitFor(() => {
@@ -394,7 +402,9 @@ describe("Files search window", () => {
     fireEvent.click(button(el, "Search files"));
     type(await field(el), "tax");
     await waitFor(() => {
-      expect(el.querySelector(".result .detail")?.textContent).toBe("Home / Docs");
+      expect(el.querySelector(".result .detail")?.textContent).toBe(
+        "Home / Docs",
+      );
     });
     // Back in the folder, a file is trashed; the places found so far are stale.
     fireEvent.keyDown(await field(el), { key: "Escape" });
@@ -458,12 +468,17 @@ function clipboard(data: Record<string, string> = {}, files: File[] = []) {
 /** What the window sent besides reads. */
 const writes = (ctx: ReturnType<typeof open>["ctx"]): string[] =>
   // A permission check is a POST that changes nothing.
-  ctx.calls.api.filter((key) => !key.startsWith("GET ") && !key.endsWith("/authz/check"));
+  ctx.calls.api.filter(
+    (key) => !key.startsWith("GET ") && !key.endsWith("/authz/check"),
+  );
 
 /** The window on Docs with `tax.pdf` selected and the search open on "tax", its hit shown. */
 async function searchingFromDocs() {
   const win = open(`/folder/${DOCS.id}`, {
-    [searchKey({ q: "tax" })]: page([TAX_HIT, searchHit(NOTE.id, "Entwurf.txt")]),
+    [searchKey({ q: "tax" })]: page([
+      TAX_HIT,
+      searchHit(NOTE.id, "Entwurf.txt"),
+    ]),
     [searchKey({ q: "tax", folder: DOCS.id })]: page([TAX_HIT]),
   });
   const list = await waitFor(() => {
@@ -704,11 +719,15 @@ describe("Files search window: keyboard and focus", () => {
     fireEvent.keyDown(input, { key: "F6" });
     expect(document.activeElement).toBe(first);
     fireEvent.keyDown(first, { key: "F6" });
-    expect(document.activeElement?.closest("nav[aria-label=Places]")).not.toBeNull();
+    expect(
+      document.activeElement?.closest("nav[aria-label=Places]"),
+    ).not.toBeNull();
     fireEvent.keyDown(document.activeElement ?? root, { key: "F6" });
     expect(document.activeElement).toBe(input);
     fireEvent.keyDown(input, { key: "F6", shiftKey: true });
-    expect(document.activeElement?.closest("nav[aria-label=Places]")).not.toBeNull();
+    expect(
+      document.activeElement?.closest("nav[aria-label=Places]"),
+    ).not.toBeNull();
   });
 
   it("a_route_back_to_a_text_typed_earlier_is_not_swallowed_by_a_coalesced_echo", async () => {

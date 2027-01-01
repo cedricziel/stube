@@ -1,7 +1,11 @@
 /** The element that scrolls `node`, or `null` when the page does or nothing has to. */
 function scrollerOf(node: HTMLElement): HTMLElement | null {
   for (let at = node.parentElement; at; at = at.parentElement)
-    if (at.scrollHeight > at.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(at).overflowY)) return at;
+    if (
+      at.scrollHeight > at.clientHeight &&
+      /^(auto|scroll)$/.test(getComputedStyle(at).overflowY)
+    )
+      return at;
   return null;
 }
 

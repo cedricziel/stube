@@ -24,10 +24,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function open(
-  create: (request: Request) => Promise<Response>,
-  locale = "en",
-) {
+function open(create: (request: Request) => Promise<Response>, locale = "en") {
   const el = document.createElement("div");
   document.body.append(el);
   let created = false;
@@ -59,9 +56,8 @@ function open(
 }
 
 const newFolderButton = (el: HTMLElement): HTMLElement | undefined =>
-  [...el.querySelectorAll<HTMLElement>(".bar button")].find(
-    (candidate) =>
-      ["New folder", "Neuer Ordner"].includes(candidate.textContent.trim()),
+  [...el.querySelectorAll<HTMLElement>(".bar button")].find((candidate) =>
+    ["New folder", "Neuer Ordner"].includes(candidate.textContent.trim()),
   );
 
 async function name(el: HTMLElement, value: string): Promise<HTMLElement> {

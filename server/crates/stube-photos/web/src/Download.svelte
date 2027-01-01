@@ -47,13 +47,24 @@
 {#snippet part()}
   <Lazy load={() => import("./DownloadButton.svelte")}>
     {#snippet children({ default: DownloadButton })}
-      <DownloadButton bind:this={button} {api} {signal} {target} {locale} {compact} {label} {opener} />
+      <DownloadButton
+        bind:this={button}
+        {api}
+        {signal}
+        {target}
+        {locale}
+        {compact}
+        {label}
+        {opener}
+      />
     {/snippet}
   </Lazy>
 {/snippet}
 
 <!-- With no button of its own there is nothing a spinner would stand in for: it would only push. -->
-{#if opener}<span class="unseen">{@render part()}</span>{:else}{@render part()}{/if}
+{#if opener}<span class="unseen">
+    {@render part()}
+  </span>{:else}{@render part()}{/if}
 
 <style>
   .unseen {

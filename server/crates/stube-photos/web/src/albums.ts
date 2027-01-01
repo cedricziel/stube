@@ -40,7 +40,13 @@ export async function listAlbums(
   failure = "The albums could not be loaded",
 ): Promise<AlbumPage> {
   const { data } = await clientOf(api).GET("/api/photos/v1/albums", {
-    params: { query: { filter, ...(limit ? { limit } : {}), ...(cursor ? { cursor } : {}) } },
+    params: {
+      query: {
+        filter,
+        ...(limit ? { limit } : {}),
+        ...(cursor ? { cursor } : {}),
+      },
+    },
     signal,
     failure: said(failure),
   });
@@ -63,7 +69,8 @@ export const listShared = (
   api: ApiAccess,
   signal: AbortSignal,
   failure?: string,
-): Promise<readonly AlbumSummary[]> => listEvery(api, signal, "shared", undefined, failure);
+): Promise<readonly AlbumSummary[]> =>
+  listEvery(api, signal, "shared", undefined, failure);
 
 /** Every album of a list, over every page; `limit` is the page size. */
 export async function listEvery(
@@ -77,7 +84,14 @@ export async function listEvery(
   const found = new Map<string, AlbumSummary>();
   let cursor: string | null = null;
   do {
-    const page: AlbumPage = await listAlbums(api, cursor, signal, filter, limit, failure);
+    const page: AlbumPage = await listAlbums(
+      api,
+      cursor,
+      signal,
+      filter,
+      limit,
+      failure,
+    );
     for (const album of page.items) found.set(album.id, album);
     cursor = page.nextCursor;
   } while (cursor);
@@ -88,9 +102,15 @@ export async function listEvery(
  * The thumbnail of an album's cover. A summary carries no `thumb_v`, so the URL has no version and
  * the browser revalidates it by its ETag.
  */
-export const coverUrl = (api: ApiAccess, cover: string, variant: "thumb" | "preview" = "thumb"): string =>
-  // eslint-disable-next-line stube/generated-client -- the address of a picture or video
-  api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(cover))}/thumbnail/${variant}`);
+export const coverUrl = (
+  api: ApiAccess,
+  cover: string,
+  variant: "thumb" | "preview" = "thumb",
+): string =>
+  api.mediaUrl(
+    // eslint-disable-next-line stube/generated-client -- the address of a picture or video
+    `/api/photos/v1/assets/${encodeURIComponent(localId(cover))}/thumbnail/${variant}`,
+  );
 
 /** The module-relative route of the Albums screen. */
 export const ALBUMS_PATH = "/albums";
@@ -98,7 +118,9 @@ export const ALBUMS_PATH = "/albums";
 /** What the server is sent for `draft`: trimmed, and no description when there is none. */
 function bodyFor(draft: AlbumDraft): { title: string; description?: string } {
   const title = draft.title.trim();
-  return draft.description === "" ? { title } : { title, description: draft.description };
+  return draft.description === ""
+    ? { title }
+    : { title, description: draft.description };
 }
 
 /**
@@ -136,7 +158,9 @@ export interface KeyHolder {
   reset(): void;
 }
 
-export function createKeyHolder(newKey: () => string = () => crypto.randomUUID()): KeyHolder {
+export function createKeyHolder(
+  newKey: () => string = () => crypto.randomUUID(),
+): KeyHolder {
   let held: { readonly body: string; readonly key: string } | null = null;
   return {
     keyFor(draft) {
@@ -191,11 +215,14 @@ let ticks = 0;
 export const stamp = (): number => (ticks += 1);
 
 /** A validation problem's errors by field; `other` holds the ones that name neither field. */
-export function serverFieldErrors(problem: ProblemError): DraftErrors & { other?: string } {
+export function serverFieldErrors(
+  problem: ProblemError,
+): DraftErrors & { other?: string } {
   const found: DraftErrors & { other?: string } = {};
   for (const error of problem.errors) {
     if (error.pointer === "/title") found.title ??= error.detail;
-    else if (error.pointer === "/description") found.description ??= error.detail;
+    else if (error.pointer === "/description")
+      found.description ??= error.detail;
     else found.other ??= error.detail;
   }
   return found;
@@ -243,10 +270,18 @@ export async function getAlbum(
 }
 
 /** Says the caller saw the album as it was at `through`; whether the server took it. */
-export async function markSeen(api: ApiAccess, id: string, through: string, signal: AbortSignal): Promise<boolean> {
+export async function markSeen(
+  api: ApiAccess,
+  id: string,
+  through: string,
+  signal: AbortSignal,
+): Promise<boolean> {
   try {
     await clientOf(api).POST("/api/photos/v1/albums/{id}/seen", {
-      params: { path: { id: localId(id) }, header: idempotent(crypto.randomUUID()) },
+      params: {
+        path: { id: localId(id) },
+        header: idempotent(crypto.randomUUID()),
+      },
       body: { through },
       signal,
     });
@@ -286,14 +321,18 @@ export interface AlbumEdit {
  * retry under the same `Idempotency-Key` is the same request; an empty edit sends nothing.
  */
 export function editBody(
-  album: Pick<AlbumDetail, "title" | "description"> & { readonly sort?: string },
+  album: Pick<AlbumDetail, "title" | "description"> & {
+    readonly sort?: string;
+  },
   draft: AlbumDraft & { readonly sort?: string },
 ): AlbumEdit {
   const edit: AlbumEdit = {};
   const title = draft.title.trim();
   if (title !== album.title) edit.title = title;
-  if (draft.description !== album.description) edit.description = draft.description;
-  if (draft.sort !== undefined && draft.sort !== album.sort) edit.sort = draft.sort;
+  if (draft.description !== album.description)
+    edit.description = draft.description;
+  if (draft.sort !== undefined && draft.sort !== album.sort)
+    edit.sort = draft.sort;
   return edit;
 }
 
@@ -304,7 +343,9 @@ export function editBody(
  * The cover is chosen by the photo's global id; `null` clears the choice and goes out as an
  * explicit `null`, while a key left out of an edit leaves the cover as it is.
  */
-export const coverEdit = (photo: string | null): AlbumEdit => ({ cover: photo });
+export const coverEdit = (photo: string | null): AlbumEdit => ({
+  cover: photo,
+});
 
 /** What a failed cover change means for the screen that asked. */
 export type CoverFailure =
@@ -374,11 +415,21 @@ export type EditFailure =
   /** The album is gone or no longer the member's. */
   | { readonly kind: "gone" }
   /** The server refused a field. */
-  | { readonly kind: "fields"; readonly errors: DraftErrors & { other?: string } }
+  | {
+      readonly kind: "fields";
+      readonly errors: DraftErrors & { other?: string };
+    }
   /** Anything else; `retry` when the same request may pass. */
-  | { readonly kind: "failed"; readonly message: string; readonly retry: boolean };
+  | {
+      readonly kind: "failed";
+      readonly message: string;
+      readonly retry: boolean;
+    };
 
-export function editFailure(error: unknown, failed = "The album couldn't be saved. Try again."): EditFailure {
+export function editFailure(
+  error: unknown,
+  failed = "The album couldn't be saved. Try again.",
+): EditFailure {
   if (!(error instanceof ProblemError) || retriesWithSameKey(error))
     return { kind: "failed", message: failed, retry: true };
   if (error.status === 412) return { kind: "stale" };
@@ -412,11 +463,17 @@ export async function listAlbumAssets(
   const failure = "The photos could not be loaded";
   // A later page's cursor carries the time it counts from.
   const since = newSince === undefined ? {} : { new_since: newSince };
-  const { data, response } = await clientOf(api).GET("/api/photos/v1/albums/{id}/assets", {
-    params: { path: { id: localId(id) }, query: cursor ? { cursor, limit: NEXT_PAGE } : since },
-    signal,
-    failure: said(failure),
-  });
+  const { data, response } = await clientOf(api).GET(
+    "/api/photos/v1/albums/{id}/assets",
+    {
+      params: {
+        path: { id: localId(id) },
+        query: cursor ? { cursor, limit: NEXT_PAGE } : since,
+      },
+      signal,
+      failure: said(failure),
+    },
+  );
   const body = data as Partial<typeof data> | null;
   // A page that is no list of photos is a failure like any other, never something for the screen.
   if (!Array.isArray(body?.items)) {
@@ -425,7 +482,11 @@ export async function listAlbumAssets(
       response,
     );
   }
-  return { items: body.items, nextCursor: body.next_cursor ?? null, totals: body.totals ?? null };
+  return {
+    items: body.items,
+    nextCursor: body.next_cursor ?? null,
+    totals: body.totals ?? null,
+  };
 }
 
 /** What one visit of an album counts as new from; its first read fixes it. */
@@ -436,7 +497,11 @@ export interface Visit {
   since: string | undefined;
 }
 
-export const newVisit = (): Visit => ({ read: false, neverOpened: false, since: undefined });
+export const newVisit = (): Visit => ({
+  read: false,
+  neverOpened: false,
+  since: undefined,
+});
 
 /** The first page of an album as `visit` sees it. */
 export async function listFirstAssets(
@@ -462,7 +527,10 @@ export async function listFirstAssets(
     visit.neverOpened = page.totals?.never_opened === true;
   }
   visit.since ??= page.totals?.new_since ?? undefined;
-  return { ...page, totals: page.totals && { ...page.totals, never_opened: visit.neverOpened } };
+  return {
+    ...page,
+    totals: page.totals && { ...page.totals, never_opened: visit.neverOpened },
+  };
 }
 
 /** What `POST /albums/{id}/assets` answers. */
@@ -487,12 +555,15 @@ export async function addToAlbum(
   key: string,
   signal?: AbortSignal,
 ): Promise<AddResult> {
-  const { data } = await clientOf(api).POST("/api/photos/v1/albums/{id}/assets", {
-    params: { path: { id: localId(id) }, header: idempotent(key) },
-    body: { assets: canonicalAssetIds(assetIds) },
-    ...(signal ? { signal } : {}),
-    failure: said("The photos could not be added"),
-  });
+  const { data } = await clientOf(api).POST(
+    "/api/photos/v1/albums/{id}/assets",
+    {
+      params: { path: { id: localId(id) }, header: idempotent(key) },
+      body: { assets: canonicalAssetIds(assetIds) },
+      ...(signal ? { signal } : {}),
+      failure: said("The photos could not be added"),
+    },
+  );
   return data;
 }
 
@@ -505,7 +576,9 @@ export interface AddKeyHolder {
   release(key: string): void;
 }
 
-export function createAddKeyHolder(newKey: () => string = () => crypto.randomUUID()): AddKeyHolder {
+export function createAddKeyHolder(
+  newKey: () => string = () => crypto.randomUUID(),
+): AddKeyHolder {
   let held: { readonly request: string; readonly key: string } | null = null;
   return {
     keyFor(album, assetIds) {
@@ -537,12 +610,15 @@ export async function removeFromAlbum(
   key: string,
   signal?: AbortSignal,
 ): Promise<RemoveResult> {
-  const { data } = await clientOf(api).POST("/api/photos/v1/albums/{id}/assets/remove", {
-    params: { path: { id: localId(id) }, header: idempotent(key) },
-    body: { assets: canonicalAssetIds(assetIds) },
-    ...(signal ? { signal } : {}),
-    failure: said("The photos could not be removed"),
-  });
+  const { data } = await clientOf(api).POST(
+    "/api/photos/v1/albums/{id}/assets/remove",
+    {
+      params: { path: { id: localId(id) }, header: idempotent(key) },
+      body: { assets: canonicalAssetIds(assetIds) },
+      ...(signal ? { signal } : {}),
+      failure: said("The photos could not be removed"),
+    },
+  );
   return data;
 }
 
@@ -554,15 +630,15 @@ export type RemoveAnswer =
   | { readonly kind: "removed" | "gone"; readonly message: string }
   | { readonly kind: "failed"; readonly message: string };
 
-
-
 /**
  * What an add did, in a sentence. A photo that was not found and one the member does not hold are
  * worded alike, so the sentence never tells more than the server's answer allows; a photo the album
  * already held is told apart.
  */
 export function addSummary(result: AddResult, texts: PhotosTexts = en): string {
-  const already = result.skipped.filter((skipped) => skipped.reason === "already-present").length;
+  const already = result.skipped.filter(
+    (skipped) => skipped.reason === "already-present",
+  ).length;
   const failed = result.skipped.length - already;
   const parts: string[] = [];
   if (result.added.length > 0) parts.push(texts.add.added(result.added.length));
@@ -572,7 +648,8 @@ export function addSummary(result: AddResult, texts: PhotosTexts = en): string {
 }
 
 /** The module-relative path of one album: its whole global id as ONE encoded path segment. */
-export const albumPath = (id: string): string => `${ALBUMS_PATH}/${encodeURIComponent(id)}`;
+export const albumPath = (id: string): string =>
+  `${ALBUMS_PATH}/${encodeURIComponent(id)}`;
 
 const ALBUM_ID =
   /^stube:photos:album:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -590,12 +667,17 @@ export type AlbumRoute =
  */
 export function parseAlbumRoute(path: string): AlbumRoute | null {
   const canonical = idUnder(path, ALBUM_PATH, ALBUM_ID);
-  if (canonical !== null) return canonical === undefined ? { kind: "unavailable" } : { kind: "detail", id: canonical };
+  if (canonical !== null)
+    return canonical === undefined
+      ? { kind: "unavailable" }
+      : { kind: "detail", id: canonical };
   if (path !== ALBUMS_PATH && !path.startsWith(`${ALBUMS_PATH}/`)) return null;
   const rest = path.slice(ALBUMS_PATH.length + 1);
   if (rest === "" || rest === "/") return { kind: "list" };
   const id = idUnder(path, ALBUMS_PATH, ALBUM_ID);
-  return id === undefined || id === null ? { kind: "unavailable" } : { kind: "detail", id };
+  return id === undefined || id === null
+    ? { kind: "unavailable" }
+    : { kind: "detail", id };
 }
 
 /** What adding to the chosen album came to; the album picker shows `message` and stays open. */
@@ -618,7 +700,10 @@ export type PickerOutcome =
 export const ADD_LIMIT = 500;
 
 /** Why a set of this many photos cannot be added, or null when it can. */
-export const addBlock = (count: number, texts: PhotosTexts = en): string | null =>
+export const addBlock = (
+  count: number,
+  texts: PhotosTexts = en,
+): string | null =>
   count > ADD_LIMIT ? texts.selection.addCap(ADD_LIMIT) : null;
 
 /**
@@ -627,19 +712,26 @@ export const addBlock = (count: number, texts: PhotosTexts = en): string | null 
  * that may pass (no answer, a 5xx, a 429, a request still running under the same key) is offered
  * again.
  */
-export function addOutcome(error: unknown, texts: PhotosTexts = en): Extract<PickerOutcome, { ok: false }> {
+export function addOutcome(
+  error: unknown,
+  texts: PhotosTexts = en,
+): Extract<PickerOutcome, { ok: false }> {
   if (!(error instanceof ProblemError) || retriesWithSameKey(error))
     return { ok: false, message: texts.add.notAdded, retry: true };
   if (error.status === 404 || error.status === 403)
     return { ok: false, message: texts.add.notAllowed, refresh: true };
-  if (error.status === 409 && error.type === "urn:stube:problem:photos:album-limit")
+  if (
+    error.status === 409 &&
+    error.type === "urn:stube:problem:photos:album-limit"
+  )
     return { ok: false, message: texts.add.full };
   return { ok: false, message: error.title };
 }
 
 /** The problem a failed read of the albums shows: a failure without a problem of its own is an internal one. */
 export function readProblem(error: unknown, title: string): ProblemError {
-  if (error instanceof ProblemError && error.type !== "about:blank") return error;
+  if (error instanceof ProblemError && error.type !== "about:blank")
+    return error;
   const failure = error instanceof ProblemError ? error : null;
   return new ProblemError(
     {

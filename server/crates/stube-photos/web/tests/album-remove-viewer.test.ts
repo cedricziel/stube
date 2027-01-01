@@ -3,7 +3,15 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { ALBUMS_PATH, albumPath } from "../src/albums.ts";
 import { albumPhotosEn } from "../src/texts/album-photos-en.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { album, asset, detailOf, json, open, pageOf, problem } from "./albums-helpers.ts";
+import {
+  album,
+  asset,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  problem,
+} from "./albums-helpers.ts";
 import {
   A,
   REMOVE,
@@ -61,8 +69,12 @@ describe("Removing a photo from an album in the viewer", () => {
     });
     await settle();
     expect(screen.getByText("No photos in this album yet")).not.toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
-    expect(status.stop().filter((text) => text !== "")).toEqual([albumPhotosEn.removed]);
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1 }),
+    );
+    expect(status.stop().filter((text) => text !== "")).toEqual([
+      albumPhotosEn.removed,
+    ]);
   });
 
   it("closing_the_viewer_after_a_removal_puts_focus_on_the_neighbour_tile", async () => {
@@ -81,9 +93,9 @@ describe("Removing a photo from an album in the viewer", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("listbox", { name: "Photos in this album" }),
     );
-    expect(screen.getByRole("listbox").getAttribute("aria-activedescendant")).toBe(
-      screen.getAllByRole("option")[1]?.id,
-    );
+    expect(
+      screen.getByRole("listbox").getAttribute("aria-activedescendant"),
+    ).toBe(screen.getAllByRole("option")[1]?.id);
   });
 
   it("reads_the_album_and_the_listing_again_after_the_removal", async () => {
@@ -103,7 +115,13 @@ describe("Removing a photo from an album in the viewer", () => {
   it("a_photo_the_server_did_not_find_leaves_the_grid_and_is_said_so_accurately", async () => {
     const s = server(
       [1, 2, 3],
-      [() => json({ removed: [], skipped: [{ id: asset(2), reason: "not-found" }] })],
+      [
+        () =>
+          json({
+            removed: [],
+            skipped: [{ id: asset(2), reason: "not-found" }],
+          }),
+      ],
     );
     const view = await viewer(2, label(2));
 
@@ -119,7 +137,9 @@ describe("Removing a photo from an album in the viewer", () => {
     server([1, 2], [], "member");
     const view = await viewer(1, label(1));
 
-    expect(within(view).queryByRole("button", { name: "Remove from album" })).toBeNull();
+    expect(
+      within(view).queryByRole("button", { name: "Remove from album" }),
+    ).toBeNull();
   });
 
   it("a_failed_removal_keeps_the_photo_and_a_retry_sends_the_same_key_and_bytes", async () => {
@@ -128,7 +148,9 @@ describe("Removing a photo from an album in the viewer", () => {
 
     await fireEvent.click(removeButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe("The photo couldn't be removed from the album");
+      expect(viewerStatusText()).toBe(
+        "The photo couldn't be removed from the album",
+      );
     });
     expect(screen.getAllByRole("option")).toHaveLength(3);
     expect(screen.getByRole("dialog", { name: label(2) })).toBe(view);
@@ -141,12 +163,17 @@ describe("Removing a photo from an album in the viewer", () => {
   });
 
   it("a_refused_removal_ends_its_key_so_the_next_try_is_a_new_request", async () => {
-    const s = server([1, 2, 3], [() => problem("No", 400, "urn:stube:problem:validation")]);
+    const s = server(
+      [1, 2, 3],
+      [() => problem("No", 400, "urn:stube:problem:validation")],
+    );
     const view = await viewer(2, label(2));
 
     await fireEvent.click(removeButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe("The photo couldn't be removed from the album");
+      expect(viewerStatusText()).toBe(
+        "The photo couldn't be removed from the album",
+      );
     });
     await fireEvent.click(removeButton(view));
     await screen.findByRole("dialog", { name: label(3) });
@@ -157,7 +184,10 @@ describe("Removing a photo from an album in the viewer", () => {
   });
 
   it("an_album_that_is_gone_says_so_and_keeps_the_photos", async () => {
-    server([1, 2], [() => problem("Not found", 404, "urn:stube:problem:not-found")]);
+    server(
+      [1, 2],
+      [() => problem("Not found", 404, "urn:stube:problem:not-found")],
+    );
     const view = await viewer(1, label(1));
 
     await fireEvent.click(removeButton(view));
@@ -203,7 +233,9 @@ describe("Removing a photo from an album in the viewer", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("listbox", { name: "Photos in this album" }),
     );
-    expect(status.stop().filter((text) => text !== "")).toEqual([albumPhotosEn.removed]);
+    expect(status.stop().filter((text) => text !== "")).toEqual([
+      albumPhotosEn.removed,
+    ]);
   });
 
   it("an_answer_after_the_member_left_the_album_changes_nothing_and_steals_no_focus", async () => {
@@ -232,18 +264,34 @@ describe("The albums list after a removal", () => {
     let cleared = false;
     const app = open(ALBUMS_PATH, {
       albums: () =>
-        pageOf([album(1, { cover: cleared ? asset(2) : asset(1), count: cleared ? 1 : 2 })]),
+        pageOf([
+          album(1, {
+            cover: cleared ? asset(2) : asset(1),
+            count: cleared ? 1 : 2,
+          }),
+        ]),
       detail: () =>
-        json(detailOf(1, { cover: cleared ? asset(2) : asset(1), revision: cleared ? 2 : 1 })),
-      assets: () => pageOf([day(1), day(2)].filter((p) => !cleared || p.id !== asset(1))),
+        json(
+          detailOf(1, {
+            cover: cleared ? asset(2) : asset(1),
+            revision: cleared ? 2 : 1,
+          }),
+        ),
+      assets: () =>
+        pageOf([day(1), day(2)].filter((p) => !cleared || p.id !== asset(1))),
       other: (url, init) => {
-        if (url.pathname !== REMOVE || init?.method !== "POST") return undefined;
+        if (url.pathname !== REMOVE || init?.method !== "POST")
+          return undefined;
         cleared = true;
         return json({ removed: [asset(1)], skipped: [] });
       },
     });
-    const tile = (await screen.findByText("Album 1")).closest("li") as HTMLElement;
-    expect(tile.querySelector("img")?.getAttribute("src")).toContain(asset(1).slice(-12));
+    const tile = (await screen.findByText("Album 1")).closest(
+      "li",
+    ) as HTMLElement;
+    expect(tile.querySelector("img")?.getAttribute("src")).toContain(
+      asset(1).slice(-12),
+    );
     app.ctx.navigate(albumPath(A));
     const view = await viewer(1, label(1));
 
@@ -253,8 +301,12 @@ describe("The albums list after a removal", () => {
     app.ctx.navigate(ALBUMS_PATH);
 
     await screen.findByRole("heading", { level: 1, name: "Albums" });
-    const back = (await screen.findByText("Album 1")).closest("li") as HTMLElement;
-    expect(back.querySelector("img")?.getAttribute("src")).toContain(asset(2).slice(-12));
+    const back = (await screen.findByText("Album 1")).closest(
+      "li",
+    ) as HTMLElement;
+    expect(back.querySelector("img")?.getAttribute("src")).toContain(
+      asset(2).slice(-12),
+    );
     await waitFor(() => {
       expect(within(back).getByText("1 item")).not.toBeNull();
     });

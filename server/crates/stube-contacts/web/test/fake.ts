@@ -214,7 +214,9 @@ export class Fake {
     const answer = this.next.shift();
     if (answer) return answer();
     if (this.refuses) return problem(this.refuses);
-    const place = /\/books(?:\/([^/]+))?(\/restore|\/take-over)?$/.exec(url.pathname);
+    const place = /\/books(?:\/([^/]+))?(\/restore|\/take-over)?$/.exec(
+      url.pathname,
+    );
     if (place) return this.changeBook(method, place[1], body, place[2]);
     const name = decodeURIComponent(
       url.pathname.replace(/^\/api\/contacts\/v1\/cards\/?/, ""),
@@ -229,7 +231,9 @@ export class Fake {
     }
     if (method === "GET" && name) {
       const card = this.cards.get(name);
-      return card?.book === book ? Response.json(card) : problem(404, "Not found");
+      return card?.book === book
+        ? Response.json(card)
+        : problem(404, "Not found");
     }
     if (method === "GET") return this.list(url.searchParams);
     return this.write(
@@ -240,7 +244,12 @@ export class Fake {
     );
   };
 
-  private changeBook(method: string, id: string | undefined, body: unknown, step?: string) {
+  private changeBook(
+    method: string,
+    id: string | undefined,
+    body: unknown,
+    step?: string,
+  ) {
     const { name } = (body ?? {}) as { name: string };
     const at = (books: Shelf[]) =>
       books.findIndex((book) => book.id.endsWith(":" + String(id)));
@@ -261,7 +270,12 @@ export class Fake {
       const [back] = id ? this.deleted.splice(at(this.deleted), 1) : [];
       if (id && !back) return problem(404);
       const book: Shelf = back
-        ? { id: back.id, kind: back.kind, name: back.name, contacts: back.contacts }
+        ? {
+            id: back.id,
+            kind: back.kind,
+            name: back.name,
+            contacts: back.contacts,
+          }
         : { id: added, kind: "added", name, contacts: 0 };
       this.books.push(book);
       return Response.json(this.listed(book), { status: id ? 200 : 201 });

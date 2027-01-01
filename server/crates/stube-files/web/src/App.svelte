@@ -76,7 +76,12 @@
     parseSearchRoute,
     searchPath,
   } from "./search.ts";
-  import { type Leaving, type MayLeave, addressOf, followRoutes } from "./leave.ts";
+  import {
+    type Leaving,
+    type MayLeave,
+    addressOf,
+    followRoutes,
+  } from "./leave.ts";
   import { type Following, followSpace } from "./live.ts";
   import { type Kept, type Listed, Listing } from "./listing.ts";
   import { MARKER, claim, hold, keepOnly, nameList } from "./clipboard.ts";
@@ -249,7 +254,8 @@
     if (view.kind === "place") lastPlace = view;
     return lastPlace;
   });
-  let PlaceList = $state.raw<(typeof import("./PlaceList.svelte"))["default"]>();
+  let PlaceList =
+    $state.raw<(typeof import("./PlaceList.svelte"))["default"]>();
   let selected = $state.raw<readonly string[]>([]);
   let details = $state(false);
   /**
@@ -289,15 +295,18 @@
   ): Promise<FolderView> {
     const id =
       folder ?? (await readSpaces()).find((s) => s.kind === "home")?.root;
-    if (id === undefined)
-      throw clientProblem(w.noHome.title, w.noHome.detail);
+    if (id === undefined) throw clientProblem(w.noHome.title, w.noHome.detail);
     const pages = new Listing(
       ctx.api,
       id,
       untrack(() => ({ sort, descending })),
       signal,
       (listed) => {
-        if (listing === pages && view.kind === "folder" && view.folder.id === id)
+        if (
+          listing === pages &&
+          view.kind === "folder" &&
+          view.folder.id === id
+        )
           showRows(listed);
       },
     );
@@ -390,7 +399,11 @@
     sheetOpen = false;
     if (at.kind === "search") return;
     // Its year and words are in the address; the page that is there follows them.
-    if (at.kind === "place" && at.place.key === "paperwork" && untrack(() => view.kind === "place" && view.key === "paperwork"))
+    if (
+      at.kind === "place" &&
+      at.place.key === "paperwork" &&
+      untrack(() => view.kind === "place" && view.key === "paperwork")
+    )
       return;
     const leave = new AbortController();
     const { signal } = leave;
@@ -417,9 +430,16 @@
         if (at.kind === "folder") {
           next = await load(at.id, signal);
         } else {
-          const place = loadPlace(ctx, at.place, formats, t, signal, (later) => {
-            if (!signal.aborted && ready) view = later;
-          });
+          const place = loadPlace(
+            ctx,
+            at.place,
+            formats,
+            t,
+            signal,
+            (later) => {
+              if (!signal.aborted && ready) view = later;
+            },
+          );
           if (loadPlaceList) {
             const [nextPlace, module] = await Promise.all([
               place,
@@ -607,7 +627,9 @@
 
   /** Down from the field goes to the first hit; false when there is none. */
   function focusFirstHit(): boolean {
-    const first = filesEl?.querySelector<HTMLElement>(".search-results [data-open]");
+    const first = filesEl?.querySelector<HTMLElement>(
+      ".search-results [data-open]",
+    );
     first?.focus();
     return first !== null && first !== undefined;
   }
@@ -660,7 +682,9 @@
     const seen = settings.show_hidden
       ? view.items
       : view.items.filter((item) => !item.name.startsWith("."));
-    return view.whole ? sortNodes(seen, sort, descending, formats.collator) : seen;
+    return view.whole
+      ? sortNodes(seen, sort, descending, formats.collator)
+      : seen;
   });
   // Apart from the rows: a page or a changed row reads nothing about the folder again.
   const here = $derived(view.kind === "folder" ? view.folder : null);
@@ -711,13 +735,16 @@
     ...spaces.map((space) => ({
       key: space.id,
       label: space.name ?? t.places.home,
-      icon: space.kind === "home" ? ("household" as const) : ("folder" as const),
+      icon:
+        space.kind === "home" ? ("household" as const) : ("folder" as const),
       path: fillRoute(FOLDER, { id: space.root }),
       folder: space.root,
     })),
     placeLink({ key: "shared" }, t.places),
     placeLink({ key: "paperwork" }, t.places),
-    ...(trashSpace ? [placeLink({ key: "trash", space: trashSpace }, t.places)] : []),
+    ...(trashSpace
+      ? [placeLink({ key: "trash", space: trashSpace }, t.places)]
+      : []),
     ...(admin ? [placeLink({ key: "mounts" }, t.places)] : []),
   ]);
   const currentPlace = $derived(
@@ -772,7 +799,10 @@
     // Routes take the object as `{id}`, as the shell fills them (client-architecture D3).
     const route = fillRoute(opener.route, { id: file.id });
     ctx
-      .openModule(opener.module, toModulePath(opener.module, route) ?? undefined)
+      .openModule(
+        opener.module,
+        toModulePath(opener.module, route) ?? undefined,
+      )
       .catch((error: unknown) => {
         // The host already told the person about its window limit.
         if ((error as Error).name === "QuotaExceededError") return;
@@ -833,7 +863,12 @@
         } catch (error) {
           // Keep the follower mounted for transient failures so it can retry.
           const problem = toProblem(error, w.unread);
-          if (!signal.aborted && problem.status < 500 && problem.status !== 429 && problem.status !== 408)
+          if (
+            !signal.aborted &&
+            problem.status < 500 &&
+            problem.status !== 429 &&
+            problem.status !== 408
+          )
             view = { kind: "failed", problem };
           throw error;
         }
@@ -892,11 +927,11 @@
       : viewOnly
         ? { folder: null, refusal: w.refused.viewOnly(labelOf(view.folder)) }
         : view.folder.origin === "external"
-        ? {
-            folder: null,
-            refusal: w.refused.external(labelOf(view.folder)),
-          }
-        : { folder: view.folder.id, refusal: null },
+          ? {
+              folder: null,
+              refusal: w.refused.external(labelOf(view.folder)),
+            }
+          : { folder: view.folder.id, refusal: null },
   );
 
   /** Queues what `pick` reads for `target`, or says why it takes no uploads. */
@@ -946,7 +981,8 @@
     const input = event.currentTarget;
     const files = [...(input.files ?? [])];
     input.value = "";
-    if (pickTarget) void upload(pickTarget, (parent) => fromPicker(files, parent));
+    if (pickTarget)
+      void upload(pickTarget, (parent) => fromPicker(files, parent));
   }
 
   /** Makes `el` take dropped Files objects into `folder`: a move, or a copy with Ctrl or Option. */
@@ -1005,7 +1041,9 @@
     const ids = trail.map((node) => node.id);
     const at = ids.indexOf(folder);
     if (at >= 0) return ids.slice(0, at + 1);
-    return shown.some((node) => node.id === folder) ? [...ids, folder] : [folder];
+    return shown.some((node) => node.id === folder)
+      ? [...ids, folder]
+      : [folder];
   }
 
   /** The selection when `item` is part of it, else `item` alone, as dragged objects. */
@@ -1040,7 +1078,9 @@
 
   /** The shown folder's drop target, by value, so a refresh of the listing keeps it. */
   const dropFolder = $derived(uploadTarget.folder ?? undefined);
-  const dropLabel = $derived(view.kind === "folder" ? labelOf(view.folder) : "");
+  const dropLabel = $derived(
+    view.kind === "folder" ? labelOf(view.folder) : "",
+  );
 
   /** Whether the shown folder takes new folders and uploads. */
   const canCreate = $derived(
@@ -1055,12 +1095,15 @@
   const compact = $derived(filesWidth > 0 && filesWidth < 560);
   /** Details leave no room for the sidebar here, so its places move to More. */
   const alone = $derived(
-    compact || (details && focus !== null && filesWidth > 0 && filesWidth < 720),
+    compact ||
+      (details && focus !== null && filesWidth > 0 && filesWidth < 720),
   );
   /** The path of the folder. A page has none, so it says its name where no sidebar does. */
   const heading: BreadcrumbItem[] = $derived(
     alone && view.kind === "place"
-      ? places.filter(({ key }) => key === currentPlace).map(({ label }) => ({ label }))
+      ? places
+          .filter(({ key }) => key === currentPlace)
+          .map(({ label }) => ({ label }))
       : crumbs,
   );
   /** No room for named buttons beside the path: "+" and More. */
@@ -1116,7 +1159,8 @@
   } | null>(null);
   let editing = $state(false);
   // Loaded beside the window, while there is a connection: it works offline afterwards.
-  let NoteEditor = $state.raw<(typeof import("./NoteEditor.svelte"))["default"]>();
+  let NoteEditor =
+    $state.raw<(typeof import("./NoteEditor.svelte"))["default"]>();
   const loadEditor = () => {
     import("./NoteEditor.svelte").then(
       (module) => (NoteEditor = module.default),
@@ -1154,7 +1198,10 @@
   }
   let Bills = $state.raw<(typeof import("./Bills.svelte"))["default"]>();
   /** A window that few people open, read when it is opened; undefined, with a word, when it cannot be. */
-  async function lazily<T>(label: string, read: Promise<{ default: T }>): Promise<T | undefined> {
+  async function lazily<T>(
+    label: string,
+    read: Promise<{ default: T }>,
+  ): Promise<T | undefined> {
     try {
       return (await read).default;
     } catch (error) {
@@ -1163,16 +1210,24 @@
       return undefined;
     }
   }
-  let AddPaperwork = $state.raw<(typeof import("./AddPaperwork.svelte"))["default"]>();
-  let NextcloudPreview = $state.raw<(typeof import("./NextcloudPreview.svelte"))["default"]>();
+  let AddPaperwork =
+    $state.raw<(typeof import("./AddPaperwork.svelte"))["default"]>();
+  let NextcloudPreview =
+    $state.raw<(typeof import("./NextcloudPreview.svelte"))["default"]>();
   const inspecting = $derived(NextcloudPreview !== undefined);
   let Requests = $state.raw<(typeof import("./Requests.svelte"))["default"]>();
   let scans = $state(false);
 
   function noteAction(item: FileNode): MenuItem | null {
-    if (!uploadTarget.folder || !shown.some((entry) => entry.id === item.id) ||
-        item.kind !== "file" || item.origin !== "managed" ||
-        !item.available || !/\.(md|markdown)$/i.test(item.name)) return null;
+    if (
+      !uploadTarget.folder ||
+      !shown.some((entry) => entry.id === item.id) ||
+      item.kind !== "file" ||
+      item.origin !== "managed" ||
+      !item.available ||
+      !/\.(md|markdown)$/i.test(item.name)
+    )
+      return null;
     const parent = uploadTarget.folder;
     const label = dropLabel;
     return {
@@ -1261,8 +1316,7 @@
       ctx.toast(
         w.trashed(managed.find((item) => gone.has(item.id))?.name, gone.size),
       );
-    if (failed > 0)
-      ctx.toast(w.notTrashed(failed), { kind: "error" });
+    if (failed > 0) ctx.toast(w.notTrashed(failed), { kind: "error" });
   }
 
   /** The ids "Move to…" is moving, fixed when it opens; the dialog is open while `moveOpen`. */
@@ -1282,7 +1336,8 @@
   /** The moving items that are still in the shown folder. */
   const moveSources = $derived(among(moving));
 
-  let MoveDialog = $state.raw<(typeof import("./MoveDialog.svelte"))["default"]>();
+  let MoveDialog =
+    $state.raw<(typeof import("./MoveDialog.svelte"))["default"]>();
   async function startMove(items: readonly FileNode[]): Promise<void> {
     if (items.length === 0) return;
     moving = items.map((item) => item.id);
@@ -1381,7 +1436,9 @@
     const items = carried(event);
     if (!data || items.length === 0) return;
     const takes =
-      mode === "cut" ? items.filter((item) => item.origin === "managed") : items;
+      mode === "cut"
+        ? items.filter((item) => item.origin === "managed")
+        : items;
     if (takes.length === 0) {
       ctx.toast(
         items.length === 1 && items[0]
@@ -1404,7 +1461,9 @@
   let pasting = false;
 
   /** Paste of what `carry` kept: moves or copies it into the shown folder. */
-  async function pasteHere(clip: NonNullable<ReturnType<typeof claim>>): Promise<void> {
+  async function pasteHere(
+    clip: NonNullable<ReturnType<typeof claim>>,
+  ): Promise<void> {
     const into = uploadTarget;
     if (into.refusal !== null) {
       ctx.toast(into.refusal, { kind: "error" });
@@ -1420,7 +1479,8 @@
     try {
       here = await (effect === "move" ? alreadyIn(folder, clip.items) : none);
     } catch (error) {
-      if (!ctx.signal.aborted) ctx.toast(toProblem(error, w.unread).title, { kind: "error" });
+      if (!ctx.signal.aborted)
+        ctx.toast(toProblem(error, w.unread).title, { kind: "error" });
       return;
     } finally {
       pasting = false;
@@ -1454,10 +1514,16 @@
       if (clip.mode === "cut")
         keepOnly(
           clip.token,
-          failures.filter(({ error }) => !isGone(error)).map(({ item }) => item),
+          failures
+            .filter(({ error }) => !isGone(error))
+            .map(({ item }) => item),
         );
       refreshFolder(folder);
-      const failure = failureSentence(failures, effect === "move" ? "moved" : "copied", w);
+      const failure = failureSentence(
+        failures,
+        effect === "move" ? "moved" : "copied",
+        w,
+      );
       if (failure) ctx.toast(failure, { kind: "error" });
       if (done.length > 0)
         ctx.toast(
@@ -1476,7 +1542,14 @@
   function pasted(event: ClipboardEvent): void {
     const data = event.clipboardData;
     // The folder under a search is not a place to paste into.
-    if (!data || inspecting || editing || searching || leaveClipboardToBrowser(event)) return;
+    if (
+      !data ||
+      inspecting ||
+      editing ||
+      searching ||
+      leaveClipboardToBrowser(event)
+    )
+      return;
     if (data.files.length > 0) {
       event.preventDefault();
       void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -1507,7 +1580,11 @@
       '[role=listbox], button[aria-current="page"], a[aria-current="page"], input[type=search], [data-open]',
     ) ?? region.querySelector<HTMLElement>(FOCUSABLE);
 
-  function cycleRegion(root: Element, from: EventTarget | null, step: 1 | -1): void {
+  function cycleRegion(
+    root: Element,
+    from: EventTarget | null,
+    step: 1 | -1,
+  ): void {
     const regions = REGIONS.flatMap((selector) => {
       const region = root.querySelector(selector);
       // The folder's own regions are hidden while a search is open.
@@ -1515,7 +1592,8 @@
       const entry = region && entryOf(region);
       // One the layout hides takes no focus, and F6 would stick before it. jsdom has no layout
       // and no `checkVisibility`.
-      const hidden = entry && "checkVisibility" in entry && !entry.checkVisibility();
+      const hidden =
+        entry && "checkVisibility" in entry && !entry.checkVisibility();
       return region && entry && !hidden ? [{ region, entry }] : [];
     });
     const at = regions.findIndex(
@@ -1553,7 +1631,10 @@
     const waiting = [editor, preview]
       .map((held) => held?.mayLeave() ?? true)
       .filter((may) => may !== true);
-    return waiting.length === 0 || Promise.all(waiting).then((all) => all.every(Boolean));
+    return (
+      waiting.length === 0 ||
+      Promise.all(waiting).then((all) => all.every(Boolean))
+    );
   }
 
   async function closePreview(): Promise<void> {
@@ -1574,13 +1655,21 @@
 
   /** Space or Escape in the preview closes it, unless the focused control owns the key. */
   function onpreviewkey(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey)
+    if (
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    )
       return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("dialog[open]")) return;
     if (event.key === " ") {
       if (event.shiftKey || target?.closest(OWN_KEYS)) return;
-    } else if (event.key !== "Escape" || target?.closest("input, textarea, select, [contenteditable]")) {
+    } else if (
+      event.key !== "Escape" ||
+      target?.closest("input, textarea, select, [contenteditable]")
+    ) {
       return;
     }
     event.preventDefault();
@@ -1597,10 +1686,13 @@
   }
 
   /** Keys anywhere in the window. */
-  function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
+  function onkeydown(
+    event: KeyboardEvent & { currentTarget: HTMLElement },
+  ): void {
     // A dialog's keys are its own, and a preview's keys are the preview's.
     if (inspecting || naming || renameOpen || previewing) return;
-    if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
+    if (event.target instanceof Element && event.target.closest("dialog[open]"))
+      return;
     const mod = event.ctrlKey || event.metaKey;
     if (event.key === "/" && !mod && !event.altKey && !typing(event.target)) {
       event.preventDefault();
@@ -1609,7 +1701,12 @@
     } else if (event.key === "F6") {
       event.preventDefault();
       cycleRegion(event.currentTarget, event.target, event.shiftKey ? -1 : 1);
-    } else if (mod && event.shiftKey && event.key.toLowerCase() === "n" && !searching) {
+    } else if (
+      mod &&
+      event.shiftKey &&
+      event.key.toLowerCase() === "n" &&
+      !searching
+    ) {
       event.preventDefault();
       if (canCreate) naming = true;
     }
@@ -1634,7 +1731,8 @@
       renameOpen = true;
       return;
     }
-    const up = event.key === "Backspace" || (event.altKey && event.key === "ArrowUp");
+    const up =
+      event.key === "Backspace" || (event.altKey && event.key === "ArrowUp");
     if (!up || !parent) return;
     event.preventDefault();
     go(parent.id);
@@ -1664,28 +1762,34 @@
   }
 
   const actionsOn = (items: readonly FileNode[]): MenuItem[] =>
-    fileActions(items, {
-      mayChange: !viewOnly,
-      openers,
-      note: noteAction,
-      open,
-      openIn,
-      details: showDetails,
-      move: (items) => void startMove(items),
-      rename: (item) => {
-        renaming = item;
-        renameOpen = true;
+    fileActions(
+      items,
+      {
+        mayChange: !viewOnly,
+        openers,
+        note: noteAction,
+        open,
+        openIn,
+        details: showDetails,
+        move: (items) => void startMove(items),
+        rename: (item) => {
+          renaming = item;
+          renameOpen = true;
+        },
+        trash: (items) => {
+          void trash(items);
+        },
       },
-      trash: (items) => {
-        void trash(items);
-      },
-    }, t.actions);
+      t.actions,
+    );
   const sheetActions = $derived(acting ? actionsOn([acting]) : []);
 
   /** What the bar offers for the selected items. */
   const offered = $derived(actionsOn(chosenItems));
   const moveAction = $derived(offered.find((action) => action.id === "move"));
-  const editAction = $derived(offered.find((action) => action.id === "edit-note"));
+  const editAction = $derived(
+    offered.find((action) => action.id === "edit-note"),
+  );
   const openWith = $derived(offered.filter(opensWith));
   /** The app an "Open with" action is for; its own label says the whole sentence. */
   const appOf = (action: MenuItem): string =>
@@ -1743,7 +1847,10 @@
       label: w.tools.paperwork,
       icon: "file-text",
       onselect: async () => {
-        AddPaperwork = await lazily(w.pages.paperwork, import("./AddPaperwork.svelte"));
+        AddPaperwork = await lazily(
+          w.pages.paperwork,
+          import("./AddPaperwork.svelte"),
+        );
       },
     },
   ]);
@@ -1754,7 +1861,10 @@
       label: w.tools.preview,
       icon: "folder",
       onselect: async () => {
-        NextcloudPreview = await lazily(w.pages.preview, import("./NextcloudPreview.svelte"));
+        NextcloudPreview = await lazily(
+          w.pages.preview,
+          import("./NextcloudPreview.svelte"),
+        );
       },
     },
     // Where nothing can be added, only a note that is already open can go on.
@@ -1767,7 +1877,8 @@
             icon: "file-text" as const,
             disabled: !note && !canCreate,
             onselect: () => {
-              if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+              if (!note && uploadTarget.folder)
+                note = { parent: uploadTarget.folder, label: dropLabel };
               editing = true;
             },
           },
@@ -1803,7 +1914,10 @@
       : []),
   ]);
   /** Pages of their own are no listing, so they have no list or grid view. */
-  const onPage = $derived(view.kind === "place" && (view.key === "mounts" || view.key === "paperwork"));
+  const onPage = $derived(
+    view.kind === "place" &&
+      (view.key === "mounts" || view.key === "paperwork"),
+  );
   const moreItems = $derived<MenuItem[]>([
     ...(alone ? places : []).map((place) => ({
       id: `place-${place.key}`,
@@ -1813,7 +1927,12 @@
         ctx.navigate(place.path);
       },
     })),
-    { id: "search", label: w.tools.search, icon: "search", onselect: openSearch },
+    {
+      id: "search",
+      label: w.tools.search,
+      icon: "search",
+      onselect: openSearch,
+    },
     ...(onPage
       ? []
       : [
@@ -1842,11 +1961,23 @@
           },
         ]),
     // The folder's own tools below resume the note already.
-    ...(editAction && !toolItems.some((item) => item.label === editAction.label && view.kind === "folder")
-      ? [{ id: "edit", label: editAction.label, icon: "file-text" as const, onselect: editAction.onselect }]
+    ...(editAction &&
+    !toolItems.some(
+      (item) => item.label === editAction.label && view.kind === "folder",
+    )
+      ? [
+          {
+            id: "edit",
+            label: editAction.label,
+            icon: "file-text" as const,
+            onselect: editAction.onselect,
+          },
+        ]
       : []),
     ...openWith,
-    ...(view.kind === "folder" ? toolItems : toolItems.filter((item) => item.id === "note" && note && !editAction)),
+    ...(view.kind === "folder"
+      ? toolItems
+      : toolItems.filter((item) => item.id === "note" && note && !editAction)),
   ]);
 </script>
 
@@ -1891,519 +2022,611 @@
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
   }}
 >
-{#snippet selectionActions(size: "sm" | "md")}
-  {#if moveAction}
-    <Button variant="quiet" {size} onclick={moveAction.onselect}>
-      {moveAction.label}
-    </Button>
-  {/if}
-  {#if editAction}
-    <Button {size} onclick={editAction.onselect}>{editAction.label}</Button>
-  {/if}
-  {#if openWith.length > 0}
-    <MenuButton
-      label={w.tools.openWith}
-      {size}
-      items={openWith.map((action) => ({ ...action, label: appOf(action) }))}
-    />
-  {/if}
-{/snippet}
+  {#snippet selectionActions(size: "sm" | "md")}
+    {#if moveAction}
+      <Button variant="quiet" {size} onclick={moveAction.onselect}>
+        {moveAction.label}
+      </Button>
+    {/if}
+    {#if editAction}
+      <Button {size} onclick={editAction.onselect}>{editAction.label}</Button>
+    {/if}
+    {#if openWith.length > 0}
+      <MenuButton
+        label={w.tools.openWith}
+        {size}
+        items={openWith.map((action) => ({ ...action, label: appOf(action) }))}
+      />
+    {/if}
+  {/snippet}
 
-<div
-  class="layout"
-  class:details={details && focus !== null}
-  class:alone={alone && !compact}
-  inert={previewing !== null}
->
-  <Sidebar
-    {places}
-    attach={(el: HTMLElement, place: Place) =>
-      folderTarget(el, place.folder, place.label)}
-    current={currentPlace}
-    onopen={(place: Place) => {
-      ctx.navigate(place.path);
-    }}
-  />
-  <section class="main" bind:this={paneEl}>
-    <header class="bar" hidden={searching !== null}>
-      <div class="location">
-        {#if canGoBack}
-          <!-- The app's bar has its own Back, so here the way to the parent says where it goes. -->
-          {@const up = !details && typeof ctx.objects.save === "function"}
-          <span class="back">
-            <IconButton
-              label={up ? w.upFolder : w.back}
-              icon={up ? "chevron-up" : "chevron-left"}
-              onclick={back}
-            />
-          </span>
-        {/if}
-        <div class="trail">
-          {#if heading.length > 0}
-            <Breadcrumbs
-              items={heading}
-              attach={(el: HTMLElement, item: BreadcrumbItem) => {
-                const node = trail[crumbs.indexOf(item)];
-                return node && canReceive(node)
-                  ? folderTarget(el, node.id, item.label)
-                  : undefined;
-              }}
-              onnavigate={(item: BreadcrumbItem) => {
-                const node = trail[crumbs.indexOf(item)];
-                if (node) go(node.id);
-              }}
-            />
-          {/if}
-        </div>
-      </div>
-      {#if menus}
-        {#if view.kind === "folder" && !closed}
-          <MenuButton
-            label={w.tools.add}
-            icon="plus"
-            items={[newFolderItem, newNoteItem, ...uploadItems]}
-          />
-        {/if}
-        <MenuButton label={w.tools.more} icon="more" items={moreItems} />
-      {:else}
-        {#if closed}
-          <MenuButton label={w.tools.more} items={toolItems} />
-        {:else if view.kind === "folder"}
-          <Button disabled={!canCreate} onclick={startNaming}>
-            <Icon name="folder" size="sm" />
-            {w.tools.newFolder}
-          </Button>
-          {#if !crowded}
-            <Button disabled={!canCreate} onclick={startNote}>
-              <Icon name="file-text" size="sm" />
-              {w.tools.newNote}
-            </Button>
-          {/if}
-          <MenuButton
-            label={w.tools.upload}
-            variant="primary"
-            items={[...(crowded ? [newNoteItem] : []), ...uploadItems, ...toolItems]}
-          />
-        {/if}
-        {#if !tight}
-          {@render selectionActions("md")}
-        {/if}
-        {#if view.kind !== "folder" && note}
-          <Button
-            onclick={() => {
-              editing = true;
-            }}
-          >
-            {w.tools.resumeNote}
-          </Button>
-        {/if}
-        <Toolbar label={w.tools.view}>
-          {#if !onPage}
-            <span class="switch">
-              {#each ["list", "grid"] as const as choice (choice)}
-                <IconButton
-                  label={w.tools[choice]}
-                  icon={choice}
-                  aria-pressed={mode === choice}
-                  onclick={() => {
-                    show(choice);
-                  }}
-                />
-              {/each}
+  <div
+    class="layout"
+    class:details={details && focus !== null}
+    class:alone={alone && !compact}
+    inert={previewing !== null}
+  >
+    <Sidebar
+      {places}
+      attach={(el: HTMLElement, place: Place) =>
+        folderTarget(el, place.folder, place.label)}
+      current={currentPlace}
+      onopen={(place: Place) => {
+        ctx.navigate(place.path);
+      }}
+    />
+    <section class="main" bind:this={paneEl}>
+      <header class="bar" hidden={searching !== null}>
+        <div class="location">
+          {#if canGoBack}
+            <!-- The app's bar has its own Back, so here the way to the parent says where it goes. -->
+            {@const up = !details && typeof ctx.objects.save === "function"}
+            <span class="back">
+              <IconButton
+                label={up ? w.upFolder : w.back}
+                icon={up ? "chevron-up" : "chevron-left"}
+                onclick={back}
+              />
             </span>
           {/if}
-          <IconButton label={w.tools.search} icon="search" onclick={openSearch} />
-          {#if view.kind !== "place"}
-            <IconButton
-              label={w.tools.details}
-              icon="info"
-              aria-pressed={details}
-              onclick={() => {
-                details = !details;
-              }}
+          <div class="trail">
+            {#if heading.length > 0}
+              <Breadcrumbs
+                items={heading}
+                attach={(el: HTMLElement, item: BreadcrumbItem) => {
+                  const node = trail[crumbs.indexOf(item)];
+                  return node && canReceive(node)
+                    ? folderTarget(el, node.id, item.label)
+                    : undefined;
+                }}
+                onnavigate={(item: BreadcrumbItem) => {
+                  const node = trail[crumbs.indexOf(item)];
+                  if (node) go(node.id);
+                }}
+              />
+            {/if}
+          </div>
+        </div>
+        {#if menus}
+          {#if view.kind === "folder" && !closed}
+            <MenuButton
+              label={w.tools.add}
+              icon="plus"
+              items={[newFolderItem, newNoteItem, ...uploadItems]}
             />
           {/if}
-        </Toolbar>
-      {/if}
-      {#if view.kind === "folder"}
-        <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
-        <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
-      {/if}
-    </header>
-    <div hidden={searching !== null}>
-      {#if trail.some((node) => node.origin === "external")}
-        {#await import("./MountBanner.svelte") then { default: MountBanner }}
-          <MountBanner {ctx} {trail} {labelOf} />
-        {/await}
-      {/if}
-    </div>
-    {#if searching}
-      <div class="search-bar">
-        <SearchHeader
-          bind:input={searchInput}
-          bind:value={draft}
-          oninput={typedText}
-          onclose={closeSearch}
-          ondown={focusFirstHit}
-          onenter={openFirstHit}
-          scope={origin === null ? null : (originName ?? t.search.here)}
-          scoped={searching.folder !== null}
-          onscope={limitSearch}
-        />
-      </div>
-      <div class="search-results">
-        <SearchPane
-          search={found}
-          {formats}
-          scope={searching.folder === null ? null : (originName ?? t.search.here)}
-          onopen={openHit}
-          onfolder={showHit}
-          onup={() => {
-            searchInput?.focus();
-          }}
-          onmore={() => {
-            fileSearch.more();
-          }}
-          onretry={() => {
-            fileSearch.retry();
-          }}
-        />
-      </div>
-    {/if}
-    <div
-      class="content"
-      hidden={searching !== null}
-      class:dropping
-      class:lined={view.kind === "folder" && shared.line !== ""}
-      {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
-    >
-      {#if view.kind === "loading"}
-        <div class="center"><Spinner label={w.loading} /></div>
-      {:else if view.kind === "failed"}
-        <ProblemView problem={view.problem} onretry={retry} />
-        {#if view.problem.type === "about:blank"}
-          <!-- A problem the client raised has no type that offers a retry. -->
-          <div class="center"><Button onclick={retry}>{w.tryAgain}</Button></div>
-        {/if}
-      {:else if view.kind === "place"}
-        {#if view.key === "mounts"}
-          {#await import("./Mounts.svelte")}
-            <div class="center"><Spinner label={w.loading} /></div>
-          {:then { default: Mounts }}
-            <Mounts
-              {ctx}
-              {formats}
-              {spaces}
-              {labelOf}
-              showHidden={settings.show_hidden}
-              onopen={go}
-            />
-          {:catch error}
-            <ProblemView problem={toProblem(error, w.unread)} onretry={retry} />
-          {/await}
-        {:else if view.key === "paperwork"}
-          {#await import("./PaperworkList.svelte")}
-            <div class="center"><Spinner label={w.loading} /></div>
-          {:then { default: PaperworkList }}
-            <PaperworkList
-              {ctx}
-              {formats}
-              query={route.query}
-              {readSpaces}
-              onopen={(file: PaperworkFile) => {
-                openObject(file.id, file.name, file.media_type ?? null);
-              }}
-              onfolder={(file: PaperworkFile) => {
-                showIn(file.id, file.parent);
-              }}
-            />
-          {:catch error}
-            <ProblemView problem={toProblem(error, w.unread)} onretry={retry} />
-          {/await}
+          <MenuButton label={w.tools.more} icon="more" items={moreItems} />
         {:else}
-          {#key route.path}
-            {#if PlaceList && place}
-              <PlaceList {ctx} {place} home={spaces.find((s) => s.kind === "home")?.root} onopen={openEntry} />
+          {#if closed}
+            <MenuButton label={w.tools.more} items={toolItems} />
+          {:else if view.kind === "folder"}
+            <Button disabled={!canCreate} onclick={startNaming}>
+              <Icon name="folder" size="sm" />
+              {w.tools.newFolder}
+            </Button>
+            {#if !crowded}
+              <Button disabled={!canCreate} onclick={startNote}>
+                <Icon name="file-text" size="sm" />
+                {w.tools.newNote}
+              </Button>
             {/if}
-          {/key}
-        {/if}
-      {:else}
-        {@const folder = view.folder.id}
-        <Items
-          {...closed ? { emptyHint: "" } : {}}
-          {previews}
-          sharing={shared.column ? shared.rows : undefined}
-          onvisible={(visible: readonly string[], order: readonly string[]) => {
-            sharedColumn.need(visible, order);
-          }}
-          items={shown}
-          label={labelOf(view.folder)}
-          view={mode}
-          bind:selected
-          bind:scrollTop={
-            () => scrolled[folder] ?? 0,
-            (top) => {
-              scrolled[folder] = top;
-            }
-          }
-          {sort}
-          {descending}
-          {onsort}
-          onopen={open}
-          onpreview={previewFile}
-          onkey={onitemkey}
-          attach={attachRow}
-          tapToOpen={touch.current}
-          onlongpress={longPressed}
-          onmenu={askMenu}
-          {formats}
-          showHidden={settings.show_hidden}
-          reveal={revealed}
-          more={view.more}
-          onmore={() => void listing?.more()}
-          onselectall={() => void selectAll()}
-        />
-        <!-- It comes after the rows; above them it would push them from under a press. -->
-        {#if shared.line}
-          <p class="shared-line" data-shared-line>{shared.line}</p>
-        {/if}
-      {/if}
-    </div>
-    <div class="status" class:gathering={gathering !== null}>
-      {#if view.kind === "folder" && searching === null}
-        <p data-summary>{summary}</p>
-        {#if gathering}
-          <Button variant="quiet" size="sm" onclick={() => gathering?.abort()}>
-            {w.cancel}
-          </Button>
-        {/if}
-        {#if menus && moveAction}
-          <Button variant="quiet" size="sm" onclick={moveAction.onselect}>
-            {moveAction.label}
-          </Button>
-        {:else if tight}
-          <span class="actions">{@render selectionActions("sm")}</span>
-        {/if}
-      {/if}
-      <UploadPanel queue={uploads} />
-    </div>
-    <NameDialog
-      bind:open={naming}
-      title={w.tools.newFolder}
-      action={w.dialogs.create}
-      initial={w.tools.newFolder}
-      submit={newFolder}
-    />
-    <NameDialog
-      bind:open={namingNote}
-      title={w.tools.newNote}
-      action={w.dialogs.write}
-      initial={w.tools.newNote}
-      submit={nameNote}
-      onclose={() => {
-        // Opening after the name dialog is gone lets the editor return focus to its opener.
-        if (note?.created) editing = true;
-      }}
-    />
-    <NameDialog
-      bind:open={renameOpen}
-      title={w.dialogs.rename}
-      action={w.dialogs.rename}
-      initial={renaming?.name ?? ""}
-      submit={rename}
-    />
-    {#if view.kind === "folder" && MoveDialog}
-      <MoveDialog
-        bind:open={moveOpen}
-        api={ctx.api}
-        signal={ctx.signal}
-        items={moveSources}
-        from={view.folder}
-        trail={[...view.ancestors, view.folder]}
-        {spaces}
-        {labelOf}
-        showHidden={settings.show_hidden}
-        onmoved={moved}
-        onclose={movedFocus}
-      />
-    {/if}
-    <Menu
-      id="{menuId}-items"
-      label={w.actionsFor(
-        askedItems.length === 1 && askedItems[0]
-          ? labelOf(askedItems[0])
-          : undefined,
-        askedItems.length,
-      )}
-      items={actionsOn(askedItems)}
-      at={askedItems.length > 0 ? (asked?.at ?? null) : null}
-      ontoggle={(opened: boolean) => {
-        if (!opened) asked = null;
-      }}
-    />
-    {#if acting}
-      <ActionSheet
-        bind:open={sheetOpen}
-        title={labelOf(acting)}
-        items={sheetActions}
-        onclose={() => {
-          acting = null;
-        }}
-      />
-    {/if}
-  </section>
-  {#if details && detailed}
-    <Details
-      node={detailed}
-      label={labelOf(detailed)}
-      {formats}
-      loadActivity={(id: string, signal: AbortSignal) =>
-        recentActivity(ctx.api, id, AbortSignal.any([ctx.signal, signal]))}
-      onclose={() => {
-        details = false;
-      }}
-    >
-      {#snippet history(item: FileNode)}
-        {#if item.kind === "folder" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
-          {#key item.id}
-            <SyncReport {ctx} {formats} id={item.id} label={labelOf(item)} />
-          {/key}
-        {/if}
-        {#if item.kind === "file" && item.origin === "managed"}
-          {#key item.id}
-            {#await import("./SaveHistory.svelte") then { default: SaveHistory }}
-              <SaveHistory
-                {ctx}
-                {formats}
-                id={item.id}
-                name={item.name}
-                refresh={() => {
-                  if (shownFolder) refreshFolder(shownFolder);
+            <MenuButton
+              label={w.tools.upload}
+              variant="primary"
+              items={[
+                ...(crowded ? [newNoteItem] : []),
+                ...uploadItems,
+                ...toolItems,
+              ]}
+            />
+          {/if}
+          {#if !tight}
+            {@render selectionActions("md")}
+          {/if}
+          {#if view.kind !== "folder" && note}
+            <Button
+              onclick={() => {
+                editing = true;
+              }}
+            >
+              {w.tools.resumeNote}
+            </Button>
+          {/if}
+          <Toolbar label={w.tools.view}>
+            {#if !onPage}
+              <span class="switch">
+                {#each ["list", "grid"] as const as choice (choice)}
+                  <IconButton
+                    label={w.tools[choice]}
+                    icon={choice}
+                    aria-pressed={mode === choice}
+                    onclick={() => {
+                      show(choice);
+                    }}
+                  />
+                {/each}
+              </span>
+            {/if}
+            <IconButton
+              label={w.tools.search}
+              icon="search"
+              onclick={openSearch}
+            />
+            {#if view.kind !== "place"}
+              <IconButton
+                label={w.tools.details}
+                icon="info"
+                aria-pressed={details}
+                onclick={() => {
+                  details = !details;
                 }}
               />
-            {:catch}
-              <p role="status">{w.unread.saves}</p>
-            {/await}
-          {/key}
+            {/if}
+          </Toolbar>
         {/if}
-      {/snippet}
-      {#snippet link(item: FileNode)}
-        {#key item.id}
-          <CopyLink {ctx} node={item} label={labelOf(item)} />
-        {/key}
-      {/snippet}
-      {#snippet paperwork(item: FileNode)}
-        {#if item.kind === "file" && item.origin === "managed"}
-          {#key item.id}
-            {#await import("./Paperwork.svelte") then { default: Paperwork }}
-              <Paperwork
-                {ctx}
-                id={item.id}
-                version={item.version}
-                onchange={() => {
-                  if (shownFolder) refreshFolder(shownFolder);
-                }}
-              />
-            {:catch}
-              <p role="status">{w.unread.paperwork}</p>
-            {/await}
-          {/key}
+        {#if view.kind === "folder"}
+          <input
+            bind:this={filePicker}
+            type="file"
+            multiple
+            hidden
+            onchange={picked}
+          />
+          <input
+            bind:this={folderPicker}
+            type="file"
+            webkitdirectory
+            hidden
+            onchange={picked}
+          />
         {/if}
-      {/snippet}
-      {#snippet archive(item: FileNode)}
-        {#if item.kind === "folder" && item.available}
-          {#key item.id}
-            <div class="take-out">
-              {#if item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
-                <Button
-                  variant="secondary"
-                  onclick={() => {
-                    exporting = { folder: item.id, label: labelOf(item), space: currentSpace };
-                  }}
-                >
-                  {w.tools.exportFolder}
-                </Button>
-              {/if}
-              <FolderDownload {ctx} folder={item} label={labelOf(item)} action={w.tools.download} />
-            </div>
-          {/key}
+      </header>
+      <div hidden={searching !== null}>
+        {#if trail.some((node) => node.origin === "external")}
+          {#await import("./MountBanner.svelte") then { default: MountBanner }}
+            <MountBanner {ctx} {trail} {labelOf} />
+          {/await}
         {/if}
-      {/snippet}
-      {#snippet sharing(object: string)}
-        {#key object}
-          <SharePanel
-            changeRoles="members"
-            {ctx}
-            {object}
+      </div>
+      {#if searching}
+        <div class="search-bar">
+          <SearchHeader
+            bind:input={searchInput}
+            bind:value={draft}
+            oninput={typedText}
+            onclose={closeSearch}
+            ondown={focusFirstHit}
+            onenter={openFirstHit}
+            scope={origin === null ? null : (originName ?? t.search.here)}
+            scoped={searching.folder !== null}
+            onscope={limitSearch}
+          />
+        </div>
+        <div class="search-results">
+          <SearchPane
+            search={found}
             {formats}
-            onchange={() => {
-              sharedColumn.refresh(trail);
+            scope={searching.folder === null
+              ? null
+              : (originName ?? t.search.here)}
+            onopen={openHit}
+            onfolder={showHit}
+            onup={() => {
+              searchInput?.focus();
+            }}
+            onmore={() => {
+              fileSearch.more();
+            }}
+            onretry={() => {
+              fileSearch.retry();
             }}
           />
-        {/key}
-      {/snippet}
-    </Details>
+        </div>
+      {/if}
+      <div
+        class="content"
+        hidden={searching !== null}
+        class:dropping
+        class:lined={view.kind === "folder" && shared.line !== ""}
+        {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
+      >
+        {#if view.kind === "loading"}
+          <div class="center"><Spinner label={w.loading} /></div>
+        {:else if view.kind === "failed"}
+          <ProblemView problem={view.problem} onretry={retry} />
+          {#if view.problem.type === "about:blank"}
+            <!-- A problem the client raised has no type that offers a retry. -->
+            <div class="center">
+              <Button onclick={retry}>{w.tryAgain}</Button>
+            </div>
+          {/if}
+        {:else if view.kind === "place"}
+          {#if view.key === "mounts"}
+            {#await import("./Mounts.svelte")}
+              <div class="center"><Spinner label={w.loading} /></div>
+            {:then { default: Mounts }}
+              <Mounts
+                {ctx}
+                {formats}
+                {spaces}
+                {labelOf}
+                showHidden={settings.show_hidden}
+                onopen={go}
+              />
+            {:catch error}
+              <ProblemView
+                problem={toProblem(error, w.unread)}
+                onretry={retry}
+              />
+            {/await}
+          {:else if view.key === "paperwork"}
+            {#await import("./PaperworkList.svelte")}
+              <div class="center"><Spinner label={w.loading} /></div>
+            {:then { default: PaperworkList }}
+              <PaperworkList
+                {ctx}
+                {formats}
+                query={route.query}
+                {readSpaces}
+                onopen={(file: PaperworkFile) => {
+                  openObject(file.id, file.name, file.media_type ?? null);
+                }}
+                onfolder={(file: PaperworkFile) => {
+                  showIn(file.id, file.parent);
+                }}
+              />
+            {:catch error}
+              <ProblemView
+                problem={toProblem(error, w.unread)}
+                onretry={retry}
+              />
+            {/await}
+          {:else}
+            {#key route.path}
+              {#if PlaceList && place}
+                <PlaceList
+                  {ctx}
+                  {place}
+                  home={spaces.find((s) => s.kind === "home")?.root}
+                  onopen={openEntry}
+                />
+              {/if}
+            {/key}
+          {/if}
+        {:else}
+          {@const folder = view.folder.id}
+          <Items
+            {...closed ? { emptyHint: "" } : {}}
+            {previews}
+            sharing={shared.column ? shared.rows : undefined}
+            onvisible={(
+              visible: readonly string[],
+              order: readonly string[],
+            ) => {
+              sharedColumn.need(visible, order);
+            }}
+            items={shown}
+            label={labelOf(view.folder)}
+            view={mode}
+            bind:selected
+            bind:scrollTop={
+              () => scrolled[folder] ?? 0,
+              (top) => {
+                scrolled[folder] = top;
+              }
+            }
+            {sort}
+            {descending}
+            {onsort}
+            onopen={open}
+            onpreview={previewFile}
+            onkey={onitemkey}
+            attach={attachRow}
+            tapToOpen={touch.current}
+            onlongpress={longPressed}
+            onmenu={askMenu}
+            {formats}
+            showHidden={settings.show_hidden}
+            reveal={revealed}
+            more={view.more}
+            onmore={() => void listing?.more()}
+            onselectall={() => void selectAll()}
+          />
+          <!-- It comes after the rows; above them it would push them from under a press. -->
+          {#if shared.line}
+            <p class="shared-line" data-shared-line>{shared.line}</p>
+          {/if}
+        {/if}
+      </div>
+      <div class="status" class:gathering={gathering !== null}>
+        {#if view.kind === "folder" && searching === null}
+          <p data-summary>{summary}</p>
+          {#if gathering}
+            <Button
+              variant="quiet"
+              size="sm"
+              onclick={() => gathering?.abort()}
+            >
+              {w.cancel}
+            </Button>
+          {/if}
+          {#if menus && moveAction}
+            <Button variant="quiet" size="sm" onclick={moveAction.onselect}>
+              {moveAction.label}
+            </Button>
+          {:else if tight}
+            <span class="actions">{@render selectionActions("sm")}</span>
+          {/if}
+        {/if}
+        <UploadPanel queue={uploads} />
+      </div>
+      <NameDialog
+        bind:open={naming}
+        title={w.tools.newFolder}
+        action={w.dialogs.create}
+        initial={w.tools.newFolder}
+        submit={newFolder}
+      />
+      <NameDialog
+        bind:open={namingNote}
+        title={w.tools.newNote}
+        action={w.dialogs.write}
+        initial={w.tools.newNote}
+        submit={nameNote}
+        onclose={() => {
+          // Opening after the name dialog is gone lets the editor return focus to its opener.
+          if (note?.created) editing = true;
+        }}
+      />
+      <NameDialog
+        bind:open={renameOpen}
+        title={w.dialogs.rename}
+        action={w.dialogs.rename}
+        initial={renaming?.name ?? ""}
+        submit={rename}
+      />
+      {#if view.kind === "folder" && MoveDialog}
+        <MoveDialog
+          bind:open={moveOpen}
+          api={ctx.api}
+          signal={ctx.signal}
+          items={moveSources}
+          from={view.folder}
+          trail={[...view.ancestors, view.folder]}
+          {spaces}
+          {labelOf}
+          showHidden={settings.show_hidden}
+          onmoved={moved}
+          onclose={movedFocus}
+        />
+      {/if}
+      <Menu
+        id="{menuId}-items"
+        label={w.actionsFor(
+          askedItems.length === 1 && askedItems[0]
+            ? labelOf(askedItems[0])
+            : undefined,
+          askedItems.length,
+        )}
+        items={actionsOn(askedItems)}
+        at={askedItems.length > 0 ? (asked?.at ?? null) : null}
+        ontoggle={(opened: boolean) => {
+          if (!opened) asked = null;
+        }}
+      />
+      {#if acting}
+        <ActionSheet
+          bind:open={sheetOpen}
+          title={labelOf(acting)}
+          items={sheetActions}
+          onclose={() => {
+            acting = null;
+          }}
+        />
+      {/if}
+    </section>
+    {#if details && detailed}
+      <Details
+        node={detailed}
+        label={labelOf(detailed)}
+        {formats}
+        loadActivity={(id: string, signal: AbortSignal) =>
+          recentActivity(ctx.api, id, AbortSignal.any([ctx.signal, signal]))}
+        onclose={() => {
+          details = false;
+        }}
+      >
+        {#snippet history(item: FileNode)}
+          {#if item.kind === "folder" && item.origin === "managed" && spaces.some((space) => space.kind === "home" && space.id === currentSpace)}
+            {#key item.id}
+              <SyncReport {ctx} {formats} id={item.id} label={labelOf(item)} />
+            {/key}
+          {/if}
+          {#if item.kind === "file" && item.origin === "managed"}
+            {#key item.id}
+              {#await import("./SaveHistory.svelte") then { default: SaveHistory }}
+                <SaveHistory
+                  {ctx}
+                  {formats}
+                  id={item.id}
+                  name={item.name}
+                  refresh={() => {
+                    if (shownFolder) refreshFolder(shownFolder);
+                  }}
+                />
+              {:catch}
+                <p role="status">{w.unread.saves}</p>
+              {/await}
+            {/key}
+          {/if}
+        {/snippet}
+        {#snippet link(item: FileNode)}
+          {#key item.id}
+            <CopyLink {ctx} node={item} label={labelOf(item)} />
+          {/key}
+        {/snippet}
+        {#snippet paperwork(item: FileNode)}
+          {#if item.kind === "file" && item.origin === "managed"}
+            {#key item.id}
+              {#await import("./Paperwork.svelte") then { default: Paperwork }}
+                <Paperwork
+                  {ctx}
+                  id={item.id}
+                  version={item.version}
+                  onchange={() => {
+                    if (shownFolder) refreshFolder(shownFolder);
+                  }}
+                />
+              {:catch}
+                <p role="status">{w.unread.paperwork}</p>
+              {/await}
+            {/key}
+          {/if}
+        {/snippet}
+        {#snippet archive(item: FileNode)}
+          {#if item.kind === "folder" && item.available}
+            {#key item.id}
+              <div class="take-out">
+                {#if item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
+                  <Button
+                    variant="secondary"
+                    onclick={() => {
+                      exporting = {
+                        folder: item.id,
+                        label: labelOf(item),
+                        space: currentSpace,
+                      };
+                    }}
+                  >
+                    {w.tools.exportFolder}
+                  </Button>
+                {/if}
+                <FolderDownload
+                  {ctx}
+                  folder={item}
+                  label={labelOf(item)}
+                  action={w.tools.download}
+                />
+              </div>
+            {/key}
+          {/if}
+        {/snippet}
+        {#snippet sharing(object: string)}
+          {#key object}
+            <SharePanel
+              changeRoles="members"
+              {ctx}
+              {object}
+              {formats}
+              onchange={() => {
+                sharedColumn.refresh(trail);
+              }}
+            />
+          {/key}
+        {/snippet}
+      </Details>
+    {/if}
+  </div>
+  {#if note && NoteEditor}
+    <NoteEditor
+      bind:this={editor}
+      {ctx}
+      bind:open={editing}
+      {...note}
+      {uploadSource}
+      discard={() => {
+        note = null;
+      }}
+    />
   {/if}
-</div>
-{#if note && NoteEditor}
-  <NoteEditor bind:this={editor} {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
-{/if}
-{#if scans}
-  <ReadScans {ctx} onclose={() => { scans = false; }} />
-{/if}
-{#if Requests}
-  <Requests
-    {ctx}
-    folder={canCreate ? shownFolder : null}
-    label={dropLabel}
-    {formats}
-    onclose={() => { Requests = undefined; }}
-  />
-{/if}
-{#if NextcloudPreview}
-  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { NextcloudPreview = undefined; }} />
-{/if}
-{#if exporting}
-  <FolderExport
-    {ctx}
-    {...exporting}
-    onclose={() => {
-      exporting = null;
-      movedFocus();
-    }}
-  />
-{/if}
-{#if previewing}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <section
-    class="preview"
-    aria-label={w.previewOf(previewing.name)}
-    tabindex="-1"
-    onkeydown={onpreviewkey}
-    {@attach (el: HTMLElement) => {
-      el.focus();
-    }}
-  >
-    <Viewer bind:this={preview} {ctx} id={previewing.id} onclose={() => void closePreview()} />
-  </section>
-{/if}
+  {#if scans}
+    <ReadScans
+      {ctx}
+      onclose={() => {
+        scans = false;
+      }}
+    />
+  {/if}
+  {#if Requests}
+    <Requests
+      {ctx}
+      folder={canCreate ? shownFolder : null}
+      label={dropLabel}
+      {formats}
+      onclose={() => {
+        Requests = undefined;
+      }}
+    />
+  {/if}
+  {#if NextcloudPreview}
+    <NextcloudPreview
+      {ctx}
+      {formats}
+      home={spaces.find((s) => s.kind === "home")?.root}
+      onclose={() => {
+        NextcloudPreview = undefined;
+      }}
+    />
+  {/if}
+  {#if exporting}
+    <FolderExport
+      {ctx}
+      {...exporting}
+      onclose={() => {
+        exporting = null;
+        movedFocus();
+      }}
+    />
+  {/if}
+  {#if previewing}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <section
+      class="preview"
+      aria-label={w.previewOf(previewing.name)}
+      tabindex="-1"
+      onkeydown={onpreviewkey}
+      {@attach (el: HTMLElement) => {
+        el.focus();
+      }}
+    >
+      <Viewer
+        bind:this={preview}
+        {ctx}
+        id={previewing.id}
+        onclose={() => void closePreview()}
+      />
+    </section>
+  {/if}
 </div>
 
 <!-- Keep private inputs outside the folder's upload, paste and shortcut handlers. -->
 {#if Bills}
   <div
     role="presentation"
-    ondragover={(event) => { event.preventDefault(); }}
-    ondrop={(event) => { event.preventDefault(); }}
+    ondragover={(event) => {
+      event.preventDefault();
+    }}
+    ondrop={(event) => {
+      event.preventDefault();
+    }}
   >
-    <Bills {ctx} onclose={() => { Bills = undefined; }} />
+    <Bills
+      {ctx}
+      onclose={() => {
+        Bills = undefined;
+      }}
+    />
   </div>
 {/if}
 {#if AddPaperwork}
   <div
     role="presentation"
-    ondragover={(event) => { event.preventDefault(); }}
-    ondrop={(event) => { event.preventDefault(); }}
+    ondragover={(event) => {
+      event.preventDefault();
+    }}
+    ondrop={(event) => {
+      event.preventDefault();
+    }}
   >
     <AddPaperwork
       {ctx}
@@ -2412,7 +2635,9 @@
       showHidden={settings.show_hidden}
       {uploadSource}
       onfolder={refreshFolder}
-      onclose={() => { AddPaperwork = undefined; }}
+      onclose={() => {
+        AddPaperwork = undefined;
+      }}
     />
   </div>
 {/if}

@@ -28,17 +28,25 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 describe("Photos Favourite in a real browser", () => {
   it("favourite_by_keyboard", async () => {
     const element = document.createElement("div");
     element.style.height = "100vh";
     document.body.append(element);
-    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const ctx = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
     let favourite = false;
     let release: (() => void) | undefined;
-    const writes: { path: string; method: string | undefined; body: unknown }[] = [];
+    const writes: {
+      path: string;
+      method: string | undefined;
+      body: unknown;
+    }[] = [];
     ctx.api.fetch = (path, init) => {
       const { pathname } = new URL(path, location.origin);
       if (pathname === "/api/photos/v1/assets/state") {
@@ -50,21 +58,39 @@ describe("Photos Favourite in a real browser", () => {
         return new Promise<Response>((resolve) => {
           release = () => {
             favourite = true;
-            resolve(json({ results: [{ id: global, status: "updated" }] }, '"s"'));
+            resolve(
+              json({ results: [{ id: global, status: "updated" }] }, '"s"'),
+            );
           };
         });
       }
       return Promise.resolve(
         pathname === "/api/photos/v1/timeline/buckets"
-          ? json({ buckets: [{ key: "2026-07", count: 1, etag: favourite ? '"b2"' : '"b"' }] }, favourite ? '"l2"' : '"l"')
-          : json({ items: [{ ...tile, favourite }] }, favourite ? '"c2"' : '"c"'),
+          ? json(
+              {
+                buckets: [
+                  {
+                    key: "2026-07",
+                    count: 1,
+                    etag: favourite ? '"b2"' : '"b"',
+                  },
+                ],
+              },
+              favourite ? '"l2"' : '"l"',
+            )
+          : json(
+              { items: [{ ...tile, favourite }] },
+              favourite ? '"c2"' : '"c"',
+            ),
       );
     };
     const handle = mount(element, ctx);
     mounted.push(() => {
       void handle.unmount();
     });
-    const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+    const listbox = await screen.findByRole("listbox", {
+      name: "Photo timeline",
+    });
     await waitFor(() => {
       expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(1);
     });
@@ -94,7 +120,11 @@ describe("Photos Favourite in a real browser", () => {
       expect(button.getAttribute("aria-pressed")).toBe("true");
     });
     expect(writes).toEqual([
-      { path: "/api/photos/v1/assets/state", method: "POST", body: { assets: [global], favourite: true } },
+      {
+        path: "/api/photos/v1/assets/state",
+        method: "POST",
+        body: { assets: [global], favourite: true },
+      },
     ]);
     expect(document.activeElement).toBe(button);
     expect(screen.queryByRole("dialog")).toBe(dialog);

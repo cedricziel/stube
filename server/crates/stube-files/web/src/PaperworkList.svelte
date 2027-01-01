@@ -77,14 +77,22 @@
   /** Hub saves a table only where the host offers `saveText`; a browser always downloads it. */
   const saveText = untrack(() => {
     const objects = ctx.objects;
-    return objects.saveText === undefined ? undefined : objects.saveText.bind(objects);
+    return objects.saveText === undefined
+      ? undefined
+      : objects.saveText.bind(objects);
   });
-  const offersDownload = untrack(() => !ctx.objects.save || saveText !== undefined);
+  const offersDownload = untrack(
+    () => !ctx.objects.save || saveText !== undefined,
+  );
 
-  let choices = $state.raw<Awaited<ReturnType<typeof choicesOf>>>({ years: [], bare: false });
+  let choices = $state.raw<Awaited<ReturnType<typeof choicesOf>>>({
+    years: [],
+    bare: false,
+  });
   let pages = $state.raw<PaperworkPages>();
   /** What `pages` held when it last changed. */
-  let shown = $state.raw<Pick<PaperworkPages, "rows" | "more" | "cut" | "whole">>();
+  let shown =
+    $state.raw<Pick<PaperworkPages, "rows" | "more" | "cut" | "whole">>();
   let problem = $state.raw<ProblemError | null>(null);
   let loading = $state(true);
   let moreFailed = $state(false);
@@ -117,9 +125,16 @@
     const run = new AbortController();
     const typed = asked !== last;
     last = asked;
-    const next = new PaperworkPages(ctx.api, { year, words: asked, bare }, AbortSignal.any([signal, run.signal]));
+    const next = new PaperworkPages(
+      ctx.api,
+      { year, words: asked, bare },
+      AbortSignal.any([signal, run.signal]),
+    );
     loading = true;
-    const timer = setTimeout(() => void first(next, run.signal), typed ? TYPING_DELAY : 0);
+    const timer = setTimeout(
+      () => void first(next, run.signal),
+      typed ? TYPING_DELAY : 0,
+    );
     return () => {
       clearTimeout(timer);
       run.abort();
@@ -147,7 +162,11 @@
       await next.first();
       if (run.aborted) return;
       // Another filter starts in its own order; the same one keeps what the person chose.
-      if (next.filter.year !== pages?.filter.year || next.filter.words !== pages.filter.words || next.filter.bare !== pages.filter.bare)
+      if (
+        next.filter.year !== pages?.filter.year ||
+        next.filter.words !== pages.filter.words ||
+        next.filter.bare !== pages.filter.bare
+      )
         order =
           next.whole && next.filter.year && !next.filter.words
             ? { column: "date", direction: "descending" }
@@ -194,16 +213,24 @@
   }
 
   const listed = $derived(
-    order && shown ? sorted(shown.rows, order, formats.collator) : (shown?.rows ?? []),
+    order && shown
+      ? sorted(shown.rows, order, formats.collator)
+      : (shown?.rows ?? []),
   );
   /** What got details here leaves the filter at once. */
   const rows = $derived(bare ? listed.filter(isBare) : listed);
   /** Whether the rows are those of the filter, not of the one before it. */
-  const current = $derived(pages?.filter.year === year && pages.filter.words === asked && pages.filter.bare === bare);
+  const current = $derived(
+    pages?.filter.year === year &&
+      pages.filter.words === asked &&
+      pages.filter.bare === bare,
+  );
   const filtered = $derived(year !== "" || asked.trim() !== "");
   /** Search learns of a year that was just saved a moment later. */
   const datesHere = $derived(
-    listed.flatMap(({ paperwork: { document_date: day } }) => (day ? [day.slice(0, 4)] : [])),
+    listed.flatMap(({ paperwork: { document_date: day } }) =>
+      day ? [day.slice(0, 4)] : [],
+    ),
   );
   const options = $derived([
     { value: "", label: t.allYears },
@@ -215,18 +242,25 @@
     (
       [
         { id: "name", header: t.name, priority: 1, render: ({ name }) => name },
-        { id: "supplier", header: fields.sender, render: ({ paperwork }) => paperwork.supplier ?? "" },
+        {
+          id: "supplier",
+          header: fields.sender,
+          render: ({ paperwork }) => paperwork.supplier ?? "",
+        },
         {
           id: "date",
           header: fields.date,
-          render: ({ paperwork: { document_date: day } }) => (day ? showDay(day, locale) : ""),
+          render: ({ paperwork: { document_date: day } }) =>
+            day ? showDay(day, locale) : "",
         },
         {
           id: "amount",
           header: fields.amount,
           align: "end",
           render: ({ paperwork: { amount_minor: amount, currency } }) =>
-            amount != null && currency ? showAmount(amount, currency, locale) : "",
+            amount != null && currency
+              ? showAmount(amount, currency, locale)
+              : "",
         },
       ] satisfies TableColumn<PaperworkFile>[]
     ).map((column) => ({ ...column, sortable: shown?.whole === true })),
@@ -249,7 +283,8 @@
   async function described(id: string): Promise<void> {
     describing = undefined;
     // Search learns of it a moment later.
-    if (!asked && !year && !shown?.more && !listed.some(isBare)) choices = { ...choices, bare: false };
+    if (!asked && !year && !shown?.more && !listed.some(isBare))
+      choices = { ...choices, bare: false };
     await tick();
     const at = listed.findIndex((row) => row.id === id);
     let next = listed.slice(at).find(isBare);
@@ -261,8 +296,13 @@
       if (document.activeElement !== list) return;
     }
     next ??= listed.find(isBare);
-    const button = next && list?.querySelector<HTMLElement>(`[data-letter="${next.id}"]`);
-    (button ?? list?.querySelector<HTMLElement>("[data-done]") ?? list)?.focus();
+    const button =
+      next && list?.querySelector<HTMLElement>(`[data-letter="${next.id}"]`);
+    (
+      button ??
+      list?.querySelector<HTMLElement>("[data-done]") ??
+      list
+    )?.focus();
   }
   function onsaved(id: string, values: Paperwork): void {
     if (!pages) return;
@@ -304,13 +344,18 @@
       if (saveText) {
         await saveText({ name, type: "text/csv", text: make });
       } else {
-        saveBlob(new Blob([await make()], { type: "text/csv;charset=utf-8" }), name);
+        saveBlob(
+          new Blob([await make()], { type: "text/csv;charset=utf-8" }),
+          name,
+        );
       }
     } catch (error) {
       if (signal.aborted) return;
       console.error(error);
       const code =
-        typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+        typeof error === "object" && error !== null && "code" in error
+          ? error.code
+          : undefined;
       ctx.toast(
         status.readFailed
           ? t.notSaved
@@ -325,7 +370,13 @@
   }
 </script>
 
-<div class="paperwork" role="group" aria-label={title} tabindex="-1" bind:this={list}>
+<div
+  class="paperwork"
+  role="group"
+  aria-label={title}
+  tabindex="-1"
+  bind:this={list}
+>
   <div class="filter">
     <Select
       label={t.year}
@@ -387,10 +438,18 @@
   {:else if rows.length === 0 && !loading && !shown.more}
     {#if bare && !asked.trim()}
       <div data-done tabindex="-1">
-        <EmptyState icon="check" title={t.done.title} description={t.done.about} />
+        <EmptyState
+          icon="check"
+          title={t.done.title}
+          description={t.done.about}
+        />
       </div>
     {:else if filtered || bare}
-      <EmptyState icon="search" title={t.nothing.title} description={t.nothing.about} />
+      <EmptyState
+        icon="search"
+        title={t.nothing.title}
+        description={t.nothing.about}
+      />
     {:else}
       <EmptyState
         icon="file-text"
@@ -405,7 +464,10 @@
       {rows}
       sort={order}
       onSortChange={(next: TableSort) => {
-        order = next && { column: next.column as Column, direction: next.direction };
+        order = next && {
+          column: next.column as Column,
+          direction: next.direction,
+        };
       }}
       {loading}
       hasMore={shown.more && !moreFailed}

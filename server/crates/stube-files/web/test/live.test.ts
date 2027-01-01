@@ -177,23 +177,28 @@ describe("Files live updates", () => {
     let revoked = false;
     const { el, emit } = open(`/folder/${DOCS.id}`, {
       ...folder(DOCS, [], [HOME_ROOT]),
-      [nodePath(DOCS.id)]: () => revoked
-        ? problem(404, "urn:stube:problem:not-found", "Folder unavailable")
-        : Response.json(DOCS),
+      [nodePath(DOCS.id)]: () =>
+        revoked
+          ? problem(404, "urn:stube:problem:not-found", "Folder unavailable")
+          : Response.json(DOCS),
     });
     const ui = within(el);
-    fireEvent.click(await ui.findByRole("button", {name:"Upload"}));
+    fireEvent.click(await ui.findByRole("button", { name: "Upload" }));
     fireEvent.click(await ui.findByText("Edit offline note"));
     const note = new File(["# Bridge"], "directions.md");
-    fireEvent.change(await ui.findByLabelText("Markdown file"), {target:{files:[note]}});
+    fireEvent.change(await ui.findByLabelText("Markdown file"), {
+      target: { files: [note] },
+    });
     const editor = await ui.findByRole("textbox", { name: /^Text of/ });
     write(editor, "# Detour");
     fireEvent.click(ui.getByText("Close"));
     revoked = true;
     emit({ kind: "reset" });
     expect(await ui.findByText("Folder unavailable")).toBeTruthy();
-    fireEvent.click(await ui.findByRole("button", {name:"Resume note"}));
-    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Detour");
+    fireEvent.click(await ui.findByRole("button", { name: "Resume note" }));
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe(
+      "# Detour",
+    );
   });
 
   it("ended_session_replaces_listing_with_sign_in_problem", async () => {
@@ -236,19 +241,22 @@ describe("Files live updates", () => {
     let ended = false;
     const { el, emit } = open(`/folder/${DOCS.id}`, {
       ...folder(DOCS, [], [HOME_ROOT]),
-      [nodePath(DOCS.id)]: () => ended
-        ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
-        : Response.json(DOCS),
-      [childrenPath(DOCS.id)]: () => ended
-        ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
-        : Response.json({
-            items: [node(fileId(8), "family.jpg")],
-            next_cursor: null,
-            state: "s1",
-          }),
-      [changesPath("s1")]: () => ended
-        ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
-        : Response.json(NO_CHANGES),
+      [nodePath(DOCS.id)]: () =>
+        ended
+          ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
+          : Response.json(DOCS),
+      [childrenPath(DOCS.id)]: () =>
+        ended
+          ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
+          : Response.json({
+              items: [node(fileId(8), "family.jpg")],
+              next_cursor: null,
+              state: "s1",
+            }),
+      [changesPath("s1")]: () =>
+        ended
+          ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
+          : Response.json(NO_CHANGES),
     });
     const ui = within(el);
     fireEvent.click(await ui.findByRole("button", { name: "Upload" }));
@@ -265,9 +273,9 @@ describe("Files live updates", () => {
     expect(await ui.findByText("Sign in again")).toBeTruthy();
     expect(names(el)).toEqual([]);
     fireEvent.click(await ui.findByRole("button", { name: "Resume note" }));
-    expect(
-      textOf(await ui.findByRole("textbox", { name: /^Text of/ })),
-    ).toBe("# Detour");
+    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe(
+      "# Detour",
+    );
   });
 
   it("revoked_space_rechecks_folder_access", async () => {
@@ -456,7 +464,10 @@ const MEDIA = node(folderId(20), "Media", {
 });
 const MOUNT_ID = "stube:files:mount:0190aa00-0000-7000-8000-000000000020";
 const MOUNTS = "GET /api/files/v1/mounts";
-const mediaApi = (state: "unavailable" | "removal_held", extra: Record<string, unknown> = {}) => ({
+const mediaApi = (
+  state: "unavailable" | "removal_held",
+  extra: Record<string, unknown> = {},
+) => ({
   ...folder(
     MEDIA,
     [node(fileId(21), "film.mkv", { origin: "external", available: false })],

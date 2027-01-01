@@ -39,7 +39,9 @@ async function open(width: number) {
   ctx.api.fetch = (target) => {
     const url = new URL(target, location.origin);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
-      return Promise.resolve(json({ buckets: [{ key: "2026-09", count: 3, etag: '"a"' }] }));
+      return Promise.resolve(
+        json({ buckets: [{ key: "2026-09", count: 3, etag: '"a"' }] }),
+      );
     if (url.pathname.includes("/timeline/buckets/"))
       return Promise.resolve(json({ items: [photo(1), photo(2), photo(3)] }));
     return Promise.resolve(json({ items: [], albums: [] }));
@@ -52,21 +54,34 @@ async function open(width: number) {
   });
 }
 
-const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
+const tiles = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+];
 const bar = () => screen.queryByRole("toolbar", { name: "Selection" });
 const select = () => screen.getByRole("button", { name: "Select" });
-const gridTop = () => document.querySelector('[role="listbox"]')?.getBoundingClientRect().top;
+const gridTop = () =>
+  document.querySelector('[role="listbox"]')?.getBoundingClientRect().top;
 const inBar = () =>
-  [...(bar()?.querySelectorAll<HTMLElement>(":scope > button, :scope > span") ?? [])]
+  [
+    ...(bar()?.querySelectorAll<HTMLElement>(
+      ":scope > button, :scope > span",
+    ) ?? []),
+  ]
     // The More wrapper has no box of its own: its button stands for it.
-    .map((each) => (each.matches(".more") ? (each.querySelector("button") ?? each) : each))
+    .map((each) =>
+      each.matches(".more") ? (each.querySelector("button") ?? each) : each,
+    )
     .filter((each) => each.getBoundingClientRect().width > 0);
 
 const names = () =>
   inBar().flatMap((each) => {
     if (each.matches(".count")) return [each.textContent.trim()];
-    const control = each.matches("button") ? each : each.querySelector("button");
-    return control ? [control.getAttribute("aria-label") ?? control.textContent.trim()] : [];
+    const control = each.matches("button")
+      ? each
+      : each.querySelector("button");
+    return control
+      ? [control.getAttribute("aria-label") ?? control.textContent.trim()]
+      : [];
   });
 
 async function choose(count: number) {
@@ -99,7 +114,9 @@ describe("The selection bar", () => {
         expect(each.getBoundingClientRect().right).toBeLessThanOrEqual(width);
         expect(each.getBoundingClientRect().height).toBeLessThanOrEqual(48);
       }
-      await userEvent.click(screen.getByRole("button", { name: "Leave selection" }));
+      await userEvent.click(
+        screen.getByRole("button", { name: "Leave selection" }),
+      );
       expect(bar()).toBeNull();
       expect(gridTop()).toBe(before);
       await waitFor(() => {
@@ -115,8 +132,14 @@ describe("The selection bar", () => {
     const more = await screen.findByRole("button", { name: "More" });
     await userEvent.click(more);
 
-    const offered = [...document.querySelectorAll('[role="menu"]:popover-open [role="menuitem"]')];
-    expect(offered.map((each) => each.textContent.trim())).toContain("Select September 2026");
+    const offered = [
+      ...document.querySelectorAll(
+        '[role="menu"]:popover-open [role="menuitem"]',
+      ),
+    ];
+    expect(offered.map((each) => each.textContent.trim())).toContain(
+      "Select September 2026",
+    );
     await userEvent.keyboard("{Escape}");
     expect(bar()).not.toBeNull();
   });
@@ -127,11 +150,22 @@ describe("The selection bar", () => {
     await screen.findByRole("button", { name: "Download" });
 
     await waitFor(() => {
-      expect(names()).toEqual(["Leave selection", "2 selected", "Add to album", "Download", "More"]);
+      expect(names()).toEqual([
+        "Leave selection",
+        "2 selected",
+        "Add to album",
+        "Download",
+        "More",
+      ]);
     });
     // The number alone does not say what it counts.
-    expect(document.querySelector(".count")?.textContent.trim()).toBe("2 selected");
-    expect(document.querySelector<HTMLElement>(".count")?.getBoundingClientRect().width).toBeGreaterThan(40);
+    expect(document.querySelector(".count")?.textContent.trim()).toBe(
+      "2 selected",
+    );
+    expect(
+      document.querySelector<HTMLElement>(".count")?.getBoundingClientRect()
+        .width,
+    ).toBeGreaterThan(40);
     const download = screen.getByRole("button", { name: "Download" });
     expect(download.getAttribute("aria-label")).toBe("Download");
     expect(download.textContent.trim()).toBe("");
@@ -159,9 +193,13 @@ describe("The selection bar", () => {
     const download = await screen.findByRole("button", { name: "Download" });
     await userEvent.click(download);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Close message" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Close message" }),
+    );
 
-    expect(document.querySelector("[data-download-note]:not(.empty)")).toBeNull();
+    expect(
+      document.querySelector("[data-download-note]:not(.empty)"),
+    ).toBeNull();
     expect(document.activeElement).toBe(download);
   });
 
@@ -171,16 +209,20 @@ describe("The selection bar", () => {
     const toolbar = await screen.findByRole("toolbar", { name: "Selection" });
     let arrived = false;
     const observer = new MutationObserver(() => {
-      if (arrived || toolbar.querySelectorAll(":scope > button").length === 4) return;
+      if (arrived || toolbar.querySelectorAll(":scope > button").length === 4)
+        return;
       arrived = true;
       void view.rerender({ late: true });
     });
     observer.observe(toolbar, { childList: true });
     // Narrow enough that the bar has to take an action out, which is when the button arrives.
-    (view.container.firstElementChild as HTMLElement).style.inlineSize = "420px";
+    (view.container.firstElementChild as HTMLElement).style.inlineSize =
+      "420px";
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Download these photos" })).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Download these photos" }),
+      ).not.toBeNull();
       expect(toolbar.scrollWidth).toBeLessThanOrEqual(toolbar.clientWidth);
     });
     observer.disconnect();
@@ -191,10 +233,14 @@ describe("The selection bar", () => {
     const before = gridTop();
     await choose(2);
 
-    await userEvent.click(await screen.findByRole("button", { name: "Download" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Download" }),
+    );
 
     await waitFor(() => {
-      expect(document.querySelector("[data-download-note]:not(.empty)")).not.toBeNull();
+      expect(
+        document.querySelector("[data-download-note]:not(.empty)"),
+      ).not.toBeNull();
     });
     expect(gridTop()).toBe(before);
   });

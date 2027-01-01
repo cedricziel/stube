@@ -6,11 +6,17 @@ import { hasMore, nearEnd } from "./near-end.ts";
 
 const A = album(1).id;
 const page = (items: unknown[]) => json({ items, next_cursor: null });
-const options = () => within(screen.getByRole("listbox", { name: "Photos in this album" })).getAllByRole("option");
+const options = () =>
+  within(
+    screen.getByRole("listbox", { name: "Photos in this album" }),
+  ).getAllByRole("option");
 
 /** An open album whose photos are whatever `held` has at the time of the read. */
 async function openAlbum(held: { photos: unknown[] }) {
-  const app = open(albumPath(A), { detail: () => json(detailOf(1)), assets: () => page(held.photos) });
+  const app = open(albumPath(A), {
+    detail: () => json(detailOf(1)),
+    assets: () => page(held.photos),
+  });
   await screen.findByRole("listbox", { name: "Photos in this album" });
   return app;
 }
@@ -48,27 +54,54 @@ describe("An open album", () => {
 
   it.each([
     ["offline", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["429", () => json({ type: "urn:stube:problem:rate-limited", title: "Too many requests", status: 429 }, { status: 429 })],
-    ["503", () => json({ type: "urn:stube:problem:internal", title: "Unavailable", status: 503 }, { status: 503 })],
-  ])("a_failed_quiet_read_says_nothing_and_keeps_the_photos (%s)", async (_, fail) => {
-    let failing = false;
-    const app = open(albumPath(A), {
-      detail: () => json(detailOf(1)),
-      assets: () => (failing ? fail() : page([photo(1)])),
-    });
-    await screen.findByRole("listbox", { name: "Photos in this album" });
+    [
+      "429",
+      () =>
+        json(
+          {
+            type: "urn:stube:problem:rate-limited",
+            title: "Too many requests",
+            status: 429,
+          },
+          { status: 429 },
+        ),
+    ],
+    [
+      "503",
+      () =>
+        json(
+          {
+            type: "urn:stube:problem:internal",
+            title: "Unavailable",
+            status: 503,
+          },
+          { status: 503 },
+        ),
+    ],
+  ])(
+    "a_failed_quiet_read_says_nothing_and_keeps_the_photos (%s)",
+    async (_, fail) => {
+      let failing = false;
+      const app = open(albumPath(A), {
+        detail: () => json(detailOf(1)),
+        assets: () => (failing ? fail() : page([photo(1)])),
+      });
+      await screen.findByRole("listbox", { name: "Photos in this album" });
 
-    failing = true;
-    window.dispatchEvent(new Event("focus"));
-    await waitFor(() => {
-      expect(app.photoRequests()).toHaveLength(2);
-    });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+      failing = true;
+      window.dispatchEvent(new Event("focus"));
+      await waitFor(() => {
+        expect(app.photoRequests()).toHaveLength(2);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(options()).toHaveLength(1);
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByText(/Unavailable|Too many requests|could not/)).toBeNull();
-  });
+      expect(options()).toHaveLength(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(
+        screen.queryByText(/Unavailable|Too many requests|could not/),
+      ).toBeNull();
+    },
+  );
 
   it("asks_nothing_while_the_page_is_hidden", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -88,13 +121,22 @@ describe("A long album that is open", () => {
     vi.restoreAllMocks();
   });
   const ids = () => options().map((option) => Number(option.id.slice(-4)));
-  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, at) => from + at);
+  const range = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, at) => from + at);
   /** Newest first, `size` to a page; a cursor names the photo the page before ended on. */
   const pages = (held: { numbers: number[] }, size: number) => (url: URL) => {
     const after = url.searchParams.get("cursor");
-    const rest = after === null ? held.numbers : held.numbers.filter((n) => n < Number(after));
+    const rest =
+      after === null
+        ? held.numbers
+        : held.numbers.filter((n) => n < Number(after));
     const shown = rest.slice(0, size);
-    const totals = { photos: held.numbers.length, videos: 0, new: 0, never_opened: false };
+    const totals = {
+      photos: held.numbers.length,
+      videos: 0,
+      new: 0,
+      never_opened: false,
+    };
     return json({
       items: shown.map((n) => photo(n)),
       next_cursor: rest.length > size ? String(shown.at(-1)) : null,
@@ -102,7 +144,10 @@ describe("A long album that is open", () => {
     });
   };
   async function openLong(held: { numbers: number[] }) {
-    const app = open(albumPath(A), { detail: () => json(detailOf(1)), assets: pages(held, 3) });
+    const app = open(albumPath(A), {
+      detail: () => json(detailOf(1)),
+      assets: pages(held, 3),
+    });
     await screen.findByRole("listbox", { name: "Photos in this album" });
     nearEnd();
     await waitFor(() => {

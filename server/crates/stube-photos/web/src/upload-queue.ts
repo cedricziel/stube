@@ -16,11 +16,7 @@ import { clientOf } from "./client.ts";
 import { uploadEn, type UploadTexts } from "./texts/upload-en.ts";
 import { NOTES } from "./upload-notes.ts";
 import { addToAlbum, retriesWithSameKey } from "./albums.ts";
-import {
-  accepted,
-  findDestination,
-  homeRoot,
-} from "./upload-destination.ts";
+import { accepted, findDestination, homeRoot } from "./upload-destination.ts";
 
 export type UploadState =
   | "queued"
@@ -333,7 +329,9 @@ export class UploadQueue {
   }
 
   #settled(): boolean {
-    return this.#running === 0 && !this.#items.some((i) => i.state === "queued");
+    return (
+      this.#running === 0 && !this.#items.some((i) => i.state === "queued")
+    );
   }
 
   #pump(): void {
@@ -420,9 +418,7 @@ export class UploadQueue {
       item.sent = item.file.size;
     } catch (caught) {
       const api = this.#host?.api;
-      const error = api
-        ? await this.#reason(api, caught, signal)
-        : caught;
+      const error = api ? await this.#reason(api, caught, signal) : caught;
       if (signal.aborted) return;
       item.state = "failed";
       item.note = why(error);
@@ -461,7 +457,7 @@ export class UploadQueue {
       await this.#send(api, item, parent, signal);
       return;
     }
-    for (let first; (first = this.#sending.get(hash)); ) {
+    for (let first; (first = this.#sending.get(hash));) {
       if (await first) {
         this.#known(item);
         return;
@@ -469,10 +465,7 @@ export class UploadQueue {
       signal.throwIfAborted();
     }
     let settle: (sent: boolean) => void = () => undefined;
-    this.#sending.set(
-      hash,
-      new Promise((resolve) => (settle = resolve)),
-    );
+    this.#sending.set(hash, new Promise((resolve) => (settle = resolve)));
     let sent = false;
     try {
       if (await this.#assetOf(api, hash, signal)) this.#known(item);
@@ -502,10 +495,7 @@ export class UploadQueue {
   }
 
   /** The folder of the batch, checked once; null while the person has not agreed to it. */
-  #folder(
-    api: ApiAccess,
-    batch: Batch,
-  ): Promise<string | null> {
+  #folder(api: ApiAccess, batch: Batch): Promise<string | null> {
     batch.folder ??= findDestination(api, {
       acknowledged: batch.acknowledged,
       // The batch's check outlives the file that happens to start it.
@@ -546,10 +536,13 @@ export class UploadQueue {
   ): Promise<Record<string, string>> {
     const all: Record<string, string> = {};
     for (let at = 0; at < hashes.length; at += LOOKUP_MAX) {
-      const { data } = await clientOf(api).POST("/api/photos/v1/assets/lookup", {
-        body: { blake3: hashes.slice(at, at + LOOKUP_MAX) },
-        signal,
-      });
+      const { data } = await clientOf(api).POST(
+        "/api/photos/v1/assets/lookup",
+        {
+          body: { blake3: hashes.slice(at, at + LOOKUP_MAX) },
+          signal,
+        },
+      );
       Object.assign(all, data.found);
     }
     return all;
@@ -648,7 +641,13 @@ export class UploadQueue {
     await this.#sameHome(api, signal);
     let skipped;
     try {
-      ({ skipped } = await addToAlbum(api, album, [asset], item.addKey, signal));
+      ({ skipped } = await addToAlbum(
+        api,
+        album,
+        [asset],
+        item.addKey,
+        signal,
+      ));
     } catch (error) {
       if (!retriesWithSameKey(error)) item.addKey = crypto.randomUUID();
       if (

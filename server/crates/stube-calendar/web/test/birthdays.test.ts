@@ -2,7 +2,16 @@ import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { action, calendar, club, Fake, newEvent, occurrence, own, place } from "./fake.ts";
+import {
+  action,
+  calendar,
+  club,
+  Fake,
+  newEvent,
+  occurrence,
+  own,
+  place,
+} from "./fake.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -46,13 +55,17 @@ function household() {
 type View = ReturnType<Fake["open"]>;
 const text = (element: Element | null | undefined) =>
   element?.textContent.replace(/\s+/g, " ").trim();
-const menu = () => document.querySelector<HTMLElement>("[role=menu]:popover-open");
+const menu = () =>
+  document.querySelector<HTMLElement>("[role=menu]:popover-open");
 const offered = () =>
   [...(menu()?.querySelectorAll("[role=menuitem]") ?? [])].map(text);
 const rightClick = (element: Element) =>
   userEvent.click(element, { button: "right" });
 const opened = (fake: Fake) => fake.ctx.calls.openModule;
-const CONTACT = { moduleId: "contacts", path: `/contact/stube:contacts:card:${uuid("41")}` };
+const CONTACT = {
+  moduleId: "contacts",
+  path: `/contact/stube:contacts:card:${uuid("41")}`,
+};
 
 test("shows a birthday with and without an age", async () => {
   const view = household().open();
@@ -139,9 +152,13 @@ test("hides birthdays", async () => {
 test("offers only the colour for Birthdays", async () => {
   const fake = household();
   const view = fake.open();
-  await rightClick(await view.findByRole("button", { name: "More for Birthdays" }));
+  await rightClick(
+    await view.findByRole("button", { name: "More for Birthdays" }),
+  );
   expect(offered()).toEqual(["Change colour for you"]);
-  await userEvent.click(view.getByRole("menuitem", { name: "Change colour for you" }));
+  await userEvent.click(
+    view.getByRole("menuitem", { name: "Change colour for you" }),
+  );
   const dialog = within(
     await view.findByRole("dialog", { name: "Your colour for “Birthdays”" }),
   );
@@ -152,20 +169,23 @@ test("offers only the colour for Birthdays", async () => {
   });
 });
 
-test.each(["day", "month"])("opens the contact of a birthday from %s", async (last) => {
-  const fake = household();
-  fake.last = last;
-  const view = fake.open();
-  const [robin] = await view.findAllByRole("button", { name: /^Robin/ });
-  if (!robin) throw new Error("no birthday");
-  await userEvent.click(robin);
-  expect(opened(fake)).toEqual([CONTACT]);
-  // No question which day, no form, and nothing asked about an event.
-  expect(view.queryByRole("dialog")).toBeNull();
-  expect(view.queryByRole("form")).toBeNull();
-  expect(fake.ctx.route.path).toBe("/");
-  expect(view.getAllByRole("button", { name: /^Robin/ })[0]).toBe(robin);
-});
+test.each(["day", "month"])(
+  "opens the contact of a birthday from %s",
+  async (last) => {
+    const fake = household();
+    fake.last = last;
+    const view = fake.open();
+    const [robin] = await view.findAllByRole("button", { name: /^Robin/ });
+    if (!robin) throw new Error("no birthday");
+    await userEvent.click(robin);
+    expect(opened(fake)).toEqual([CONTACT]);
+    // No question which day, no form, and nothing asked about an event.
+    expect(view.queryByRole("dialog")).toBeNull();
+    expect(view.queryByRole("form")).toBeNull();
+    expect(fake.ctx.route.path).toBe("/");
+    expect(view.getAllByRole("button", { name: /^Robin/ })[0]).toBe(robin);
+  },
+);
 
 test("offers no change of a birthday", async () => {
   const fake = household();
@@ -194,9 +214,11 @@ test("says when the contact cannot be opened", async () => {
 
 /** The calendars that a view lets a person choose from. */
 const choices = (view: View) =>
-  view.queryAllByRole("radio").map((radio) =>
-    (radio as HTMLInputElement).labels?.[0]?.textContent.trim(),
-  );
+  view
+    .queryAllByRole("radio")
+    .map((radio) =>
+      (radio as HTMLInputElement).labels?.[0]?.textContent.trim(),
+    );
 
 test("never offers Birthdays to write into", async () => {
   const fake = household();
@@ -233,7 +255,10 @@ test("offers nothing to write into with Birthdays alone", async () => {
   fake.days = fake.days.slice(0, 2);
   const view = fake.open();
   await view.findByRole("button", { name: "Robin" });
-  expect((view.getByRole("button", { name: "New event" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(
+    (view.getByRole("button", { name: "New event" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
   const free = document.querySelector('[data-day="2027-03-24"]');
   if (!free) throw new Error("no day");
   await rightClick(free);
@@ -243,7 +268,11 @@ test("offers nothing to write into with Birthdays alone", async () => {
   await userEvent.keyboard("{Escape}");
   await userEvent.click(view.getByRole("button", { name: "More actions" }));
   expect(offered().filter((item) => item?.startsWith("Save"))).toEqual([]);
-  expect(menu()?.querySelector<HTMLButtonElement>("[role=menuitem]:disabled")?.textContent.trim()).toBe("Import");
+  expect(
+    menu()
+      ?.querySelector<HTMLButtonElement>("[role=menuitem]:disabled")
+      ?.textContent.trim(),
+  ).toBe("Import");
 });
 
 test("a new calendar does not start in the colour of Birthdays", async () => {
@@ -254,8 +283,14 @@ test("a new calendar does not start in the colour of Birthdays", async () => {
     place(own, "private", "Private", "teal"),
   ];
   const view = fake.open();
-  await fireEvent.click(await view.findByRole("button", { name: "New calendar" }));
-  const dialog = within(await view.findByRole("dialog", { name: "New calendar" }));
-  const purple = dialog.getByRole<HTMLInputElement>("radio", { name: "Purple" });
+  await fireEvent.click(
+    await view.findByRole("button", { name: "New calendar" }),
+  );
+  const dialog = within(
+    await view.findByRole("dialog", { name: "New calendar" }),
+  );
+  const purple = dialog.getByRole<HTMLInputElement>("radio", {
+    name: "Purple",
+  });
   expect(purple.checked).toBe(false);
 });
