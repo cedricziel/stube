@@ -30,6 +30,7 @@ const en = {
     `Try again in ${minutes === 1 ? "a minute" : `${String(minutes)} minutes`}.`,
   shared: "Shared with you",
   sharedBy: "Somebody shared this with you.",
+  lookAndDownload: "You can look and download.",
   didNotLoad: "This did not load",
   closed: "You can close this tab.",
   tooManyRequests: "Too many requests just now. Try again in a minute.",
@@ -62,6 +63,7 @@ const de: typeof en = {
     `Versuche es in ${minutes === 1 ? "einer Minute" : `${String(minutes)} Minuten`} noch einmal.`,
   shared: "Mit dir geteilt",
   sharedBy: "Jemand hat das mit dir geteilt.",
+  lookAndDownload: "Du kannst es ansehen und herunterladen.",
   didNotLoad: "Das konnte nicht geladen werden",
   closed: "Du kannst diesen Tab schließen.",
   tooManyRequests:
@@ -76,6 +78,12 @@ export const browserLanguage = (): Language =>
 export const words = (language: Language): typeof en =>
   language === "de" ? de : en;
 
-/** Whether the module shows this object in the browser's language. A shared photo does. */
-export const translated = (object: string): boolean =>
+const isPhoto = (object: string): boolean =>
   object.startsWith("stube:photos:asset:");
+
+/** Whether the module shows this object in the browser's language. Files and photos do. */
+export const translated = (object: string): boolean =>
+  isPhoto(object) || object.startsWith("stube:files:");
+
+/** A photo may turn out to be over or without a picture, so its page promises nothing. */
+export const promisesDownload = (object: string): boolean => !isPhoto(object);
