@@ -263,6 +263,11 @@ test("offers nothing where you can only see", async () => {
   await userEvent.click(box, { button: "right" });
   await view.findByRole("menuitem", { name: "Save Household as a file" });
   expect(view.queryByRole("menuitem", { name: "Recently deleted" })).toBeNull();
+  await userEvent.keyboard("{Escape}");
+  const writable = view.getByRole("checkbox", { name: "Private" });
+  writable.focus();
+  await userEvent.click(writable, { button: "right" });
+  await view.findByRole("menuitem", { name: "Recently deleted" });
 });
 
 test("shows the next page", async () => {
