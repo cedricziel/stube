@@ -6665,6 +6665,10 @@
             "description": "The version's UUID on this server.",
             "type": "string"
           },
+          "last_approved": {
+            "description": "Whether it is the version of its module that was approved last, also if it was stopped\nsince. Only this one is kept when another version is approved.",
+            "type": "boolean"
+          },
           "module_id": {
             "description": "The module's ID, once it was checked.",
             "type": [
@@ -6726,6 +6730,7 @@
           "state",
           "actions",
           "used_before",
+          "last_approved",
           "running",
           "requested_at"
         ],

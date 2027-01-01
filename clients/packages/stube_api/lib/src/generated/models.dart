@@ -6820,6 +6820,7 @@ class ModulePackage {
     this.failure,
     this.failureDetail,
     required this.id,
+    required this.lastApproved,
     this.moduleId,
     this.moduleName,
     this.notRunning,
@@ -6843,6 +6844,7 @@ class ModulePackage {
         ? null
         : json['failure_detail'] as String,
     id: json['id'] as String,
+    lastApproved: json['last_approved'] as bool,
     moduleId: json['module_id'] == null ? null : json['module_id'] as String,
     moduleName: json['module_name'] == null
         ? null
@@ -6863,6 +6865,7 @@ class ModulePackage {
   final String? failure;
   final String? failureDetail;
   final String id;
+  final bool lastApproved;
   final String? moduleId;
   final String? moduleName;
   final String? notRunning;
@@ -6878,6 +6881,7 @@ class ModulePackage {
     if (failure != null) 'failure': failure!,
     if (failureDetail != null) 'failure_detail': failureDetail!,
     'id': id,
+    'last_approved': lastApproved,
     if (moduleId != null) 'module_id': moduleId!,
     if (moduleName != null) 'module_name': moduleName!,
     if (notRunning != null) 'not_running': notRunning!,
