@@ -419,6 +419,17 @@ class PhotosApi {
             PhotosAlbumPending.fromJson(json as Map<String, dynamic>),
       );
 
+  /// takeOffPerson
+  Future<PhotosTakenOffPerson> takeOffPerson({
+    required String id,
+    required PhotosTakeOffPerson body,
+  }) => _client.post<PhotosTakenOffPerson>(
+    '/api/photos/v1/persons/${id}/assets/remove',
+    body: body.toJson(),
+    decode: (json) =>
+        PhotosTakenOffPerson.fromJson(json as Map<String, dynamic>),
+  );
+
   /// updateAlbum
   Future<PhotosAlbum> updateAlbum({
     required String id,

@@ -887,6 +887,7 @@ impl Fixture {
                     "photos_merge_persons".to_owned(),
                     "photos_split_person".to_owned(),
                     "photos_assign_face".to_owned(),
+                    "photos_take_off_person".to_owned(),
                     "photos_delete_person".to_owned(),
                     "photos_suggest_album".to_owned(),
                     "photos_get_album_suggestion".to_owned(),

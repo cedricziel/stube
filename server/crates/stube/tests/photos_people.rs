@@ -109,6 +109,12 @@ fn corrections_happen_once(f: &Fixture, anna: &str, photo: &str) {
     let back = f.rest(&owner, "PUT", &path, Some(json!({"person": anna})));
     assert_eq!(back.body["person"]["id"], anna, "{}", back.text);
 
+    let remove = format!("persons/{}/assets/remove", local(anna));
+    let off = twice("POST", &remove, &json!({"assets": [photo]}));
+    assert_eq!(off, json!({"assets": [photo]}));
+    let back = f.rest(&owner, "PUT", &path, Some(json!({"person": anna})));
+    assert_eq!(back.body["person"]["id"], anna, "{}", back.text);
+
     let split = json!({"faces": [face]});
     let key = [("Idempotency-Key", "\"once\"".to_owned())];
     let path = format!("/api/photos/v1/persons/{}/split", local(anna));
@@ -176,7 +182,8 @@ fn bob_corrects_with_tools(
     for (tool, args) in &calls {
         let [first, again] =
             [(); 2].map(|()| told(f, bob, tool, args, &json!({"action": "accept"})));
-        assert_eq!(first.structured(), again.structured(), "{}", first.text);
+        assert_eq!(first.structured(), again.structured(), "{}", again.text);
+        assert!(first.structured().is_object(), "{}", first.text);
     }
     let owner = f.token("user", SCOPES, "/api", f.home);
     let path = format!("/api/photos/v1/faces/{face}/person");
@@ -516,6 +523,11 @@ fn others_are_refused(f: &Fixture, [bob, guest]: [AccountId; 2], anna: &str, fac
             json!({"person": anna, "sources": [ben]}),
             "not-found",
         ),
+        (
+            "take_off_person",
+            json!({"person": anna, "assets": ["stube:photos:asset:0190aa00-0000-7000-8000-000000000001"]}),
+            "not-found",
+        ),
         ("delete_person", json!({"person": anna}), "forbidden"),
     ] {
         for (account, problem) in [(bob, for_bob), (guest, "forbidden")] {
@@ -574,7 +586,8 @@ async fn assistants_correct_people_as_their_member_may() {
         args["idempotency_key"] = json!(tool);
         let first = told(&f, f.account, tool, &args, &yes);
         let again = told(&f, f.account, tool, &args, &yes);
-        assert_eq!(first.structured(), again.structured(), "{}", first.text);
+        assert_eq!(first.structured(), again.structured(), "{}", again.text);
+        assert!(first.structured().is_object(), "{}", first.text);
         first.structured().clone()
     };
     let ben = twice(
@@ -627,7 +640,12 @@ async fn assistants_correct_people_as_their_member_may() {
     assert_eq!(people(&f, f.account), [anna.as_str()]);
     let nobodys = twice("assign_face", json!({"face": moved, "person": null}));
     assert_eq!(nobodys["person"], json!(null));
-    assert_eq!(photos(&f, f.account, &anna).len(), 2);
+    let left = photos(&f, f.account, &anna);
+    assert_eq!(left.len(), 2);
+    let off = json!({"person": anna, "assets": [left[0]]});
+    let off = twice("take_off_person", off);
+    assert_eq!(off, json!({"assets": [left[0]]}));
+    assert_eq!(photos(&f, f.account, &anna), left[1..]);
     assert_eq!(twice("delete_person", delete), json!({"deleted": true}));
     assert_eq!(people(&f, f.account), Vec::<String>::new());
     f.stop().await;

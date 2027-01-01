@@ -9562,6 +9562,40 @@ class PhotosSuggestAlbum {
   Map<String, dynamic> toJson() => {'album': album};
 }
 
+/// Which photos do not show a person.
+class PhotosTakeOffPerson {
+  const PhotosTakeOffPerson({required this.assets});
+
+  factory PhotosTakeOffPerson.fromJson(Map<String, dynamic> json) =>
+      PhotosTakeOffPerson(
+        assets: (json['assets'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<String> assets;
+  Map<String, dynamic> toJson() => {
+    'assets': assets.map((item) => item).toList(),
+  };
+}
+
+/// The photos that showed the person until now.
+class PhotosTakenOffPerson {
+  const PhotosTakenOffPerson({required this.assets});
+
+  factory PhotosTakenOffPerson.fromJson(Map<String, dynamic> json) =>
+      PhotosTakenOffPerson(
+        assets: (json['assets'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<String> assets;
+  Map<String, dynamic> toJson() => {
+    'assets': assets.map((item) => item).toList(),
+  };
+}
+
 class PhotosTimelineBucket {
   const PhotosTimelineBucket({
     required this.count,

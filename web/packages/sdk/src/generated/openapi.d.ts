@@ -1689,6 +1689,23 @@ export interface paths {
         patch: operations["updatePerson"];
         trace?: never;
     };
+    "/api/photos/v1/persons/{id}/assets/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Says that photos do not show a person, for the whole household: the person's faces in them, and in every copy of them that the caller sees, are not theirs, and Stube never gives them back. Photos that did not show the person, or that the caller does not see, are left out of the answer. A person without a name who has no face left is gone. */
+        post: operations["takeOffPerson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/v1/persons/{id}/faces": {
         parameters: {
             query?: never;
@@ -7213,6 +7230,19 @@ export interface components {
         };
         PhotosSuggestAlbum: {
             album: string;
+        };
+        /** @description The photos that showed the person until now. */
+        PhotosTakenOffPerson: {
+            /**
+             * @description Those of the named photos that are changed, by their global ids. Any other did not show
+             *     the person, or the caller does not see it.
+             */
+            assets: string[];
+        };
+        /** @description Which photos do not show a person. */
+        PhotosTakeOffPerson: {
+            /** @description The global ids, `stube:photos:asset:<uuid>`, of 1 to 500 photos. */
+            assets: string[];
         };
         PhotosTimelineBucket: {
             /** Format: int64 */
@@ -17495,6 +17525,108 @@ export interface operations {
             };
             /** @description `precondition-required`: `If-Match` is missing */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeOffPerson: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The local UUID of the person */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotosTakeOffPerson"];
+            };
+        };
+        responses: {
+            /** @description The photos that are changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosTakenOffPerson"];
+                };
+            };
+            /** @description `validation`: the pointer names the field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: guests change nobody */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not-found`: the caller does not see the person */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `faces-disabled`: faces are not recognised in this household */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

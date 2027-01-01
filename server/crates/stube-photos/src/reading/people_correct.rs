@@ -89,16 +89,16 @@ impl PhotosAssignFace {
 }
 
 #[derive(sqlx::FromRow)]
-struct Held {
-    id: Uuid,
-    asset_id: Uuid,
+pub(super) struct Held {
+    pub id: Uuid,
+    pub asset_id: Uuid,
     #[sqlx(rename = "box")]
     place: Vec<f32>,
-    person_id: Option<Uuid>,
+    pub person_id: Option<Uuid>,
     assignment: String,
 }
 
-async fn hold(tx: &mut HouseholdTx, faces: &[Uuid]) -> Result<Vec<Held>, Problem> {
+pub(super) async fn hold(tx: &mut HouseholdTx, faces: &[Uuid]) -> Result<Vec<Held>, Problem> {
     sqlx::query_as(
         "SELECT id, asset_id, box, person_id, assignment FROM m_photos.ml_faces \
          WHERE household_id = $1 AND id = ANY($2) ORDER BY asset_id, id FOR UPDATE",
@@ -121,7 +121,7 @@ fn all_in(seen: &[Uuid], held: &[Held], count: usize) -> Result<(), Problem> {
 }
 
 /// Locks `people` after the faces (D11); the names of those who are there.
-async fn hold_people(
+pub(super) async fn hold_people(
     tx: &mut HouseholdTx,
     people: &[Uuid],
 ) -> Result<HashMap<Uuid, (Option<String>, i64, bool)>, Problem> {
@@ -239,18 +239,22 @@ async fn give(tx: &mut HouseholdTx, faces: &[Uuid], person: Uuid) -> Result<(), 
     Ok(())
 }
 
-/// Takes `face` from `person`, whom it is not. It is compared with everybody else again.
-async fn take(tx: &mut HouseholdTx, face: Uuid, person: Uuid) -> Result<(), Problem> {
+/// Takes `faces` from `person`, whom they are not. They are compared with everybody else again.
+pub(super) async fn take(
+    tx: &mut HouseholdTx,
+    faces: &[Uuid],
+    person: Uuid,
+) -> Result<(), Problem> {
     for statement in [
         "INSERT INTO m_photos.ml_face_rejections (household_id, face_id, person_id) \
-         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+         SELECT $1, face, $3 FROM unnest($2) AS taken (face) ON CONFLICT DO NOTHING",
         "UPDATE m_photos.ml_faces SET person_id = NULL, assignment = 'pending', settled = false, \
            seed_tried = false, updated_at = now() \
-         WHERE household_id = $1 AND id = $2 AND person_id = $3",
+         WHERE household_id = $1 AND id = ANY($2) AND person_id = $3",
     ] {
         sqlx::query(statement)
             .bind(tx.household())
-            .bind(face)
+            .bind(faces)
             .bind(person)
             .execute(tx.conn())
             .await
@@ -296,7 +300,7 @@ pub(super) async fn assign(
                 people::publish(ctx, &mut tx, UPDATED, person, &data).await?;
             }
         }
-        (Some(before), None) => take(&mut tx, id, before).await?,
+        (Some(before), None) => take(&mut tx, &[id], before).await?,
         _ => {}
     }
     if let Some(before) = before.filter(|before| Some(*before) != person)
@@ -429,7 +433,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     ]
 }
 
-fn refusals(operation: OperationBuilder, not_found: &str) -> Operation {
+pub(super) fn refusals(operation: OperationBuilder, not_found: &str) -> Operation {
     operation
         .tag("photos")
         .response(

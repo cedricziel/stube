@@ -103,7 +103,11 @@ impl World {
     }
 
     /// The photos in which `principal` sees `person`, or the type of the problem.
-    async fn seen(&self, principal: &Principal, person: Uuid) -> Result<Vec<Uuid>, String> {
+    pub(super) async fn seen(
+        &self,
+        principal: &Principal,
+        person: Uuid,
+    ) -> Result<Vec<Uuid>, String> {
         self.seen_with(principal, person, ON).await
     }
 
