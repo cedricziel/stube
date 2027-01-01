@@ -78,7 +78,8 @@ one address book, the newest first, with name, reason, time and the end of the 3
 
 `POST /api/contacts/v1/books/{id}/deletions/{deletion}/restore` and
 `contacts_restore_card` SHALL bring a row back into its address book. When the contact exists there, its current
-version SHALL be kept first.
+version SHALL be kept first. A kept contact that cannot be read SHALL be refused with 409
+`urn:stube:problem:contacts:unreadable` and its row SHALL stay.
 
 #### Scenario: Deleted by mistake
 
@@ -104,6 +105,18 @@ version SHALL be kept first.
 
 - **WHEN** the address book is full
 - **THEN** the answer is 507 `urn:stube:problem:insufficient-storage` and the row stays
+
+#### Scenario: Unreadable kept contact
+
+- **WHEN** a member restores a kept contact that cannot be read, whether or not a contact with its UID is in the book
+- **THEN** the answer is 409 `urn:stube:problem:contacts:unreadable` with a detail that it cannot be restored
+- **AND** the row stays and nothing else changes
+
+#### Scenario: Tried again while the first request still runs
+
+- **WHEN** the answer is lost, a member tries again, and the first request with the same `Idempotency-Key` still runs
+- **THEN** the answer is 409 `urn:stube:problem:conflict`, and the screen says that it is not known whether the contact was restored
+- **AND** trying once more gives the first answer
 
 #### Scenario: Repeated request
 

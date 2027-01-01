@@ -60,9 +60,9 @@ ETags, depth-one enumeration and addressbook-multiget.
 - **THEN** HTTP 401 or 403 prevents disclosure and leaves A's card unchanged
 
 #### Scenario: Missing write protection
-- **WHEN** an editor sends a `PUT` without a condition to an address that already has a card, or tries to replace or delete without a specific strong `If-Match`, including a wildcard
+- **WHEN** an editor tries to replace or delete with a wildcard, repeated or unreadable condition
 - **THEN** HTTP 428 leaves the book unchanged
-- **AND** a `PUT` without a condition to a free address creates the card, as defined in [`contacts-without-condition`](../../../dav-writes-without-condition/specs/contacts-without-condition/spec.md)
+- **AND** a `PUT` or `DELETE` without a condition changes or deletes what is there, or creates or answers 404 where nothing is, as defined in [`contacts-without-condition`](../../../dav-writes-without-condition/specs/contacts-without-condition/spec.md)
 
 #### Scenario: Conflicting identity
 - **WHEN** a member replaces a UID in place or creates a second resource for an existing UID

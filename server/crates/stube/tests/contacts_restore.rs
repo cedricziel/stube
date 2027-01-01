@@ -31,6 +31,7 @@ const SHARES: &str = "/api/v1/shares";
 const SCOPES: &str = "core:read core:write contacts:read contacts:write";
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const FORBIDDEN: &str = "urn:stube:problem:forbidden";
+const UNREADABLE: &str = "urn:stube:problem:contacts:unreadable";
 const FULL: &str = "urn:stube:problem:insufficient-storage";
 const PRIVATE: &str = "/dav/contacts/private/";
 const APRIL: [(&str, &str); 3] = [
@@ -255,6 +256,25 @@ async fn wait_for_search(f: &Fixture, token: &str, query: &str, present: bool) -
         let found = f.rest(token, "GET", &path, None);
         if found.text.to_lowercase().contains(query) == present {
             return found;
+        }
+        assert!(Instant::now() < deadline, "{}", found.text);
+        sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn wait_for_search_ids(f: &Fixture, token: &str, query: &str, wanted: &[String]) {
+    let path = format!("/api/v1/search?mode=lexical&query={query}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let found = f.rest(token, "GET", &path, None);
+        assert_eq!(found.status, 200, "{}", found.text);
+        let items = found.body["items"].as_array().unwrap();
+        let found_ids: Vec<&str> = items
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        if wanted.iter().all(|id| found_ids.contains(&id.as_str())) {
+            return;
         }
         assert!(Instant::now() < deadline, "{}", found.text);
         sleep(Duration::from_millis(50)).await;
@@ -942,6 +962,135 @@ async fn restoring_when_the_address_is_taken() {
         card
     );
     assert_eq!(kept_count(&f).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restoring_when_another_card_kept_the_old_id() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let phone = Phone::new(&f, anna.account).await;
+    let shared = anna.book(&f, "shared");
+    let uid = "old-id-taken";
+    let card = card_with(uid, "Taken Person");
+    let tag = save_dav(&phone, BOOK, "taken.vcf", &card);
+    let old = card_row(&f, "taken.vcf", None).await.unwrap();
+    delete_dav(&phone, "taken.vcf", &tag);
+    let deletion = newest_deletion(&f, &anna, &shared);
+    wait_for_search(&f, &anna.rest, "taken", false).await;
+    // Another card takes the old address and the old card ID. The kept row still names the ID.
+    let other = card_with("other-uid", "Other Person");
+    save_dav(&phone, BOOK, "taken.vcf", &other);
+    wait_for_search(&f, &anna.rest, "other", true).await;
+    let pool = f.admin_pool().await;
+    let taken_id = old.id.unwrap();
+    sqlx::query("UPDATE m_contacts.cards SET id=$1 WHERE href='taken.vcf' AND book_id IS NULL")
+        .bind(taken_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core.search_documents SET object_id=$1
+         WHERE kind='contacts/card' AND title='Other Person'",
+    )
+    .bind(taken_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let restored = restore_rest(&f, &anna, &shared, &deletion);
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    let href = restored.body["href"].as_str().unwrap();
+    assert_ne!(href, "taken.vcf");
+    let live = card_row(&f, href, None).await.unwrap();
+    assert_eq!(live.payload, card);
+    assert_ne!(live.id, old.id);
+    let other_still = card_row(&f, "taken.vcf", None).await.unwrap();
+    assert_eq!(other_still.payload, other);
+    assert_eq!(other_still.id, old.id);
+    let wanted = [
+        format!("stube:contacts:card:{}", live.id.unwrap()),
+        format!("stube:contacts:card:{}", other_still.id.unwrap()),
+    ];
+    wait_for_search_ids(&f, &anna.rest, "person", &wanted).await;
+    assert_eq!(kept_count(&f).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_contact_is_refused_and_stays() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let phone = Phone::new(&f, anna.account).await;
+    let shared = anna.book(&f, "shared");
+    let (href, revision) = anna.create(&f, &shared, "Broken Person");
+    assert_eq!(
+        delete_card(&f, &anna, &shared, &href, &revision).status,
+        204
+    );
+    let deletion = deletion_of(&f, &anna, &shared, "Broken Person");
+    let before = kept_rows(&f).await.pop().unwrap();
+    let unreadable = "BEGIN:VCARD\r\nVERSION:3.0\r\nEND:VCARD\r\n";
+    let pool = f.admin_pool().await;
+    sqlx::query("UPDATE m_contacts.kept_cards SET payload=$1 WHERE id=$2")
+        .bind(unreadable)
+        .bind(Uuid::parse_str(&deletion).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    let assert_refused = |reply: &Reply, tool: bool| {
+        if tool {
+            let problem = reply.tool_problem();
+            assert_eq!(problem["type"], UNREADABLE, "{}", reply.text);
+            assert_eq!(problem["status"], 409, "{}", reply.text);
+            let detail = problem["detail"].as_str().unwrap_or_default();
+            assert!(
+                detail.contains("cannot be read") && detail.contains("cannot be restored"),
+                "{}",
+                reply.text
+            );
+        } else {
+            assert_eq!(
+                (reply.status, reply.problem()),
+                (409, UNREADABLE),
+                "{}",
+                reply.text
+            );
+            let detail = reply.body["detail"].as_str().unwrap_or_default();
+            assert!(
+                detail.contains("cannot be read") && detail.contains("cannot be restored"),
+                "{}",
+                reply.text
+            );
+        }
+    };
+    assert_refused(&restore_rest(&f, &anna, &shared, &deletion), false);
+    assert_refused(&restore_tool(&f, &anna, &shared, &deletion), true);
+    let rows = kept_rows(&f).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, before.id);
+    assert_eq!(rows[0].payload, unreadable);
+    assert_eq!(cards_in(&f, None).await, 0);
+
+    // Now a contact with the same UID is in the book.
+    let current = card_with(&before.uid, "Current Person");
+    save_dav(&phone, BOOK, "current.vcf", &current);
+    let live = card_row(&f, "current.vcf", None).await.unwrap();
+    assert_refused(&restore_rest(&f, &anna, &shared, &deletion), false);
+    assert_refused(&restore_tool(&f, &anna, &shared, &deletion), true);
+    let rows = kept_rows(&f).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, before.id);
+    assert_eq!(rows[0].payload, unreadable);
+    let after = card_row(&f, "current.vcf", None).await.unwrap();
+    assert_eq!(after.id, live.id);
+    assert_eq!(after.etag, live.etag);
+    assert_eq!(after.revision, live.revision);
+    assert_eq!(after.payload, current);
+    assert_eq!(cards_in(&f, None).await, 1);
     f.stop().await;
 }
 

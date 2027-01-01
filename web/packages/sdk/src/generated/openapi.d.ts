@@ -10289,6 +10289,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description `urn:stube:problem:contacts:unreadable`: the kept contact cannot be read and so cannot be restored. `urn:stube:problem:conflict`: the first request with this `Idempotency-Key` still runs */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Invalid request */
             422: {
                 headers: {

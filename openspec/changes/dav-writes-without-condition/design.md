@@ -34,10 +34,11 @@ card still answer 428.
 
 Whether something is there is decided in the writing transaction, under the lock that
 creating a card already takes, with the row locked. Of two such creations at once, one
-creates. The other finds a card, and is answered as in the first column: 428 in group 1, 204
-with a kept version from group 3 on. An `If-Match` edit does not take the lock, so it meets
-the row lock: whichever is second sees the other's revision, and the `If-Match` edit then
-answers 412 as today.
+creates. The other finds a card: in group 1 it is answered 428; from group 3 on, a card with
+the same UID is replaced with the earlier version kept, and a card with another UID is
+refused with `no-uid-conflict`. An `If-Match` edit does not take the lock, so it meets the
+row lock: whichever is second sees the other's revision, and the `If-Match` edit then answers
+412 as today.
 
 A card whose UID is at another address of that book is refused with `no-uid-conflict`, also
 when something is at the requested address. Replacing never changes a UID.
@@ -144,9 +145,11 @@ Restoring takes the book's lock and then:
 2. **The contact is still or again there:** its current version becomes a `replaced` row, then
    the kept one takes its place. When both say the same, nothing is written.
 
-Then the restored row goes. A book that is full answers 507 and the row stays. Search, sync
-and birthdays follow as with any creation or edit, and an event gets its reminders back; one
-whose time has passed does not ring.
+Then the restored row goes. A book that is full answers 507 and the row stays. A kept contact
+that cannot be read answers 409 `urn:stube:problem:contacts:unreadable` with a detail that it cannot be
+restored, whether or not a contact with its UID is there; the row stays and nothing else
+changes. Search, sync and birthdays follow as with any creation or edit, and an event gets its
+reminders back; one whose time has passed does not ring.
 
 A repeated request with the same `Idempotency-Key` gets the first answer. Without one it
 answers 404, because the row is gone.

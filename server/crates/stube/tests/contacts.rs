@@ -393,24 +393,21 @@ async fn a_converted_card_has_no_etag() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_existing_card_still_needs_a_condition() {
+async fn an_existing_card_changes_without_a_condition() {
     let f = enabled().await;
     let phone = Phone::new(&f, f.account).await;
     let path = format!("{BOOK}exists.vcf");
     let card = card_3("exists-uid", "Exists");
     let created = phone.send("PUT", &path, &[("If-None-Match", "*"), VCARD], &card);
     assert_eq!(created.status, 201, "{}", created.text);
-    let before = created.headers["etag"].clone();
 
-    for body in [card_4("exists-uid", "Changed"), card.clone()] {
-        let put = phone.send("PUT", &path, &[VCARD], &body);
-        assert_eq!(put.status, 428, "{}", put.text);
-        let delete = phone.send("DELETE", &path, &[], "");
-        assert_eq!(delete.status, 428, "{}", delete.text);
-    }
-    let stored = phone.send("GET", &path, &[], "");
-    assert_eq!(stored.text, card);
-    assert_eq!(stored.headers["etag"], before);
+    let changed = card_3("exists-uid", "Changed");
+    let put = phone.send("PUT", &path, &[VCARD], &changed);
+    assert_eq!(put.status, 204, "{}", put.text);
+    assert_eq!(phone.send("GET", &path, &[], "").text, changed);
+    let delete = phone.send("DELETE", &path, &[], "");
+    assert_eq!(delete.status, 204, "{}", delete.text);
+    assert_eq!(phone.send("GET", &path, &[], "").status, 404);
     f.stop().await;
 }
 
@@ -622,7 +619,9 @@ async fn two_creations_at_once_keep_one() {
     let (one, two) = tokio::join!(send(first.clone()), send(second.clone()));
     let mut statuses = [one.status, two.status];
     statuses.sort_unstable();
-    assert_eq!(statuses, [201, 428], "{} / {}", one.text, two.text);
+    assert_eq!(statuses, [201, 403], "{} / {}", one.text, two.text);
+    let refused = if one.status == 403 { &one } else { &two };
+    assert!(refused.text.contains("no-uid-conflict"), "{}", refused.text);
     let stored = if one.status == 201 { first } else { second };
     assert_eq!(phone.card("race.vcf"), stored);
     assert_eq!(card_count(&f).await, 1);

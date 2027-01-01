@@ -19,7 +19,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use http::{HeaderMap, Method};
+use http::{HeaderMap, Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Value, json};
 use stube_sdk::{
@@ -112,6 +112,18 @@ fn unavailable() -> Problem {
 
 fn internal() -> Problem {
     Problem::core(CoreProblem::Internal)
+}
+
+/// Has a type of its own, because the gateway answers a repeated request with `conflict` while
+/// the first one still runs.
+fn unreadable_kept() -> Problem {
+    Problem::module(
+        "contacts",
+        "unreadable",
+        StatusCode::CONFLICT,
+        "Unreadable contact",
+    )
+    .with_detail("This contact cannot be read and so cannot be restored.")
 }
 
 fn timestamp(time: OffsetDateTime) -> Result<String, Problem> {
@@ -336,6 +348,7 @@ async fn restore_over_current(
     books: &mut Books,
     place: Place,
     kept: &KeptCard,
+    card: &Card<'_>,
     current: CurrentCard,
 ) -> Result<Value, Problem> {
     if same_lines(&current.payload, &kept.payload) {
@@ -347,7 +360,6 @@ async fn restore_over_current(
             &card,
         ));
     }
-    let kept_card = Card::parse(&kept.payload).ok_or_else(internal)?;
     kept::keep(
         &books.ctx,
         &mut books.tx,
@@ -364,14 +376,9 @@ async fn restore_over_current(
     )
     .await?;
     let etag = books
-        .replace(place, &current.href, current.etag, &kept_card)
+        .replace(place, &current.href, current.etag, card)
         .await?;
-    Ok(crate::details::shown(
-        place,
-        &current.href,
-        etag,
-        &kept_card,
-    ))
+    Ok(crate::details::shown(place, &current.href, etag, card))
 }
 
 async fn free_href(books: &mut Books, place: Place, preferred: &str) -> Result<String, Problem> {
@@ -392,6 +399,7 @@ async fn restore_into_book(
     books: &mut Books,
     place: Place,
     kept: &KeptCard,
+    card: &Card<'_>,
 ) -> Result<Value, Problem> {
     let household = books.tx.household().uuid();
     let count: i64 = sqlx::query_scalar(
@@ -406,7 +414,6 @@ async fn restore_into_book(
     if count >= MOST_CARDS {
         return Err(Problem::core(CoreProblem::InsufficientStorage));
     }
-    let card = Card::parse(&kept.payload).ok_or_else(internal)?;
     // Only a deletion knows the last revision of its ID. Search would ignore an earlier version
     // that comes back with an ID whose later revisions it has seen.
     let last_id = kept
@@ -418,8 +425,8 @@ async fn restore_into_book(
     };
     let href = free_href(books, place, &kept.href).await?;
     let etag = Uuid::now_v7();
-    let summary = summaries::of(&card);
-    let birthday = birthdays::of(&card);
+    let summary = summaries::of(card);
+    let birthday = birthdays::of(card);
     let revision: i64 = sqlx::query_scalar(
         "INSERT INTO cards
            (household_id,href,uid,etag,payload,summary,book_id,id,birthday,revision)
@@ -440,19 +447,20 @@ async fn restore_into_book(
     .await
     .map_err(database_error)?;
     books
-        .found(place, (id, revision, etag), Words::of(&card))
+        .found(place, (id, revision, etag), Words::of(card))
         .await?;
     keep_as_replaced(books, place, &kept.uid).await?;
-    Ok(crate::details::shown(place, &href, etag, &card))
+    Ok(crate::details::shown(place, &href, etag, card))
 }
 
 async fn restore_card(books: &mut Books, place: Place, deletion: Uuid) -> Result<Value, Problem> {
     books.lock(place).await?;
     let kept = take_kept(books, place, deletion).await?;
+    let card = Card::parse(&kept.payload).ok_or_else(unreadable_kept)?;
     let current = lock_current(books, place, &kept.uid).await?;
     match current {
-        Some(current) => restore_over_current(books, place, &kept, current).await,
-        None => restore_into_book(books, place, &kept).await,
+        Some(current) => restore_over_current(books, place, &kept, &card, current).await,
+        None => restore_into_book(books, place, &kept, &card).await,
     }
 }
 
@@ -683,6 +691,7 @@ pub(crate) fn contribute(out: &mut stube_sdk::Contributions) -> Result<(), Modul
                 "content":named("ContactCard")},
             "403":{"description":"The caller cannot change what is in the address book"},
             "404":{"description":"Unknown or hidden address book or deletion, or the 30 days are over"},
+            "409":{"description":"`urn:stube:problem:contacts:unreadable`: the kept contact cannot be read and so cannot be restored. `urn:stube:problem:conflict`: the first request with this `Idempotency-Key` still runs"},
             "507":{"description":"The address book is full"}
         }}))
     .map_err(|e| ModuleError(e.to_string()))?;
