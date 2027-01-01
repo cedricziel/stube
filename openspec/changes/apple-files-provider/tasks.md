@@ -50,7 +50,7 @@ A member attaches a Stube document to a mail without opening Hub.
 
 Requires group 5.
 
-- [ ] 6.1 Add the macOS extension target with the same package. Prove by building it and running the package's tests for macOS.
+- [x] 6.1 Add the macOS extension target with the same package. Prove by building it and running the package's tests for macOS.
 - [ ] 6.2 Add **Show in Finder** to Hub, with the state for the approval in System Settings. Prove with failing widget tests `showsTheWayToSystemSettings` and `turnsOffWithoutAServer`.
 - [ ] 6.3 Keep unsent drafts when the place is removed, and name their folder. Prove with the failing test `namesTheFolderOfUnsentDrafts`.
 - [ ] 6.4 Open a document from Finder on a real Mac and record it. Extend the guide.
