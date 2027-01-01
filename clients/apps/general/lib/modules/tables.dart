@@ -5,6 +5,7 @@ import 'dart:math' show max;
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:general/modules/chip_label.dart';
+import 'package:general/modules/held_form.dart';
 import 'package:material_ui/material_ui.dart' hide TableRow, TableCell;
 import 'package:stube_core/stube_core.dart'
     show HouseholdMember, StubeProblem, newIdempotencyKey;
@@ -23,7 +24,13 @@ part 'tables_share.dart';
 /// Household Tables in Hub: discovery, schema editing, the grid and row editing.
 class TablesModule implements host.NativeModule {
   /// Creates the native module.
-  const TablesModule({this.saveDialog});
+  const TablesModule({this.saveDialog, this.held, this.account});
+
+  /// Where an open row form waits while [account] signs in again.
+  final HeldForm? held;
+
+  /// The account the form belongs to, as the app stores it.
+  final String? account;
 
   /// Where an export is offered; absent when the host has no save dialog.
   final host.SaveDialog? saveDialog;
@@ -35,8 +42,13 @@ class TablesModule implements host.NativeModule {
   String get contract => '^1';
 
   @override
-  Widget build(BuildContext context, host.NativeModuleContext ctx) =>
-      _Tables(key: ObjectKey(ctx), ctx: ctx, saveDialog: saveDialog);
+  Widget build(BuildContext context, host.NativeModuleContext ctx) => _Tables(
+    key: ObjectKey(ctx),
+    ctx: ctx,
+    saveDialog: saveDialog,
+    held: held,
+    account: account,
+  );
 }
 
 enum _SchemaMode { renameTable, addField, renameField }
@@ -53,9 +65,30 @@ class _Sort {
   final bool descending;
 }
 
+/// What an open row form holds: the row as last read, what is typed, and the key that keeps a
+/// repeated add from adding twice.
+typedef _RowDraft = ({
+  TableRow? row,
+  Map<String, String> texts,
+  Map<String, bool?> booleans,
+  bool conflict,
+  _DraftWrite create,
+});
+
+/// A row form and its table, as left to sign in again.
+typedef _LeftRow = ({String tableId, String? appId, _RowDraft draft});
+
 class _EditTarget {
-  const _EditTarget(this.row);
+  _EditTarget(this.row, {this.restore});
   final TableRow? row;
+
+  /// What the form starts with, after signing in again.
+  final _RowDraft? restore;
+
+  /// Reads the open form.
+  _RowDraft Function()? read;
+
+  _RowDraft? get draft => read?.call() ?? restore;
 }
 
 String _localId(String id) =>
@@ -296,9 +329,17 @@ String _schemaDescription(_SchemaMode mode, _TablesCopy copy) => switch (mode) {
 };
 
 class _Tables extends StatefulWidget {
-  const _Tables({required this.ctx, this.saveDialog, super.key});
+  const _Tables({
+    required this.ctx,
+    this.saveDialog,
+    this.held,
+    this.account,
+    super.key,
+  });
   final host.NativeModuleContext ctx;
   final host.SaveDialog? saveDialog;
+  final HeldForm? held;
+  final String? account;
 
   @override
   State<_Tables> createState() => _TablesState();
@@ -362,6 +403,18 @@ class _TablesState extends State<_Tables> {
   GlobalKey _schemaEditorKey = GlobalKey();
   bool _columnsOpen = false;
   _EditTarget? _editing;
+
+  /// A form left to sign in again, until its table is open.
+  _LeftRow? _pending;
+
+  /// What is left to the next page if the person signs in again now.
+  Object? _left() {
+    if (_pending case final left?) return left;
+    final draft = _editing?.draft;
+    final tableId = _routeTableId;
+    if (draft == null || tableId == null) return null;
+    return (tableId: tableId, appId: _routeAppId, draft: draft);
+  }
 
   bool _filterOpen = false;
   String _filterFieldId = '';
@@ -435,6 +488,9 @@ class _TablesState extends State<_Tables> {
     _routeAppId = route.appId;
     _routeTableId = route.tableId;
     _routes = widget.ctx.routeChanges.listen(_routeChanged);
+    if (widget.account case final account?) {
+      widget.held?.watch(account, widget.ctx.session.householdId, _left);
+    }
     _lifecycle = AppLifecycleListener(
       onResume: () {
         if (_visible && _started) unawaited(_resync());
@@ -482,6 +538,7 @@ class _TablesState extends State<_Tables> {
   @override
   void dispose() {
     _ended = true;
+    widget.held?.unwatch(_left);
     _closeDialogs();
     _lifecycle.dispose();
     unawaited(_routes.cancel());
@@ -490,6 +547,17 @@ class _TablesState extends State<_Tables> {
   }
 
   void _start() {
+    if (widget.account case final account?) {
+      final was = widget.held?.take(account, widget.ctx.session.householdId);
+      if (was is _LeftRow) _pending = was;
+    }
+    // Back to the form, from wherever Tables would have started.
+    if (_pending case final left? when _routeKind == _RouteKind.discovery) {
+      final appId = left.appId;
+      unawaited(_openTable(appId == null ? left.tableId : null, appId: appId));
+      unawaited(_loadList(quiet: true));
+      return;
+    }
     switch (_routeKind) {
       case _RouteKind.app:
         final appId = _routeAppId;
@@ -585,6 +653,7 @@ class _TablesState extends State<_Tables> {
   }
 
   void _closeTable() {
+    _pending = null;
     _routeGeneration++;
     _tableRun++;
     _rowsRun++;
@@ -639,6 +708,7 @@ class _TablesState extends State<_Tables> {
     _openRowRun++;
     _publicationRun++;
     _closeDialogs();
+    _pending = null;
     setState(() {
       _problem = problem;
       _problemKind = null;
@@ -870,6 +940,13 @@ class _TablesState extends State<_Tables> {
             next.insert(0, table);
           }
           _tables = next;
+        }
+        // The first table that opens takes it: any other one drops it.
+        if (_pending case final left?) {
+          _pending = null;
+          if (left.tableId == local) {
+            _editing = _EditTarget(left.draft.row, restore: left.draft);
+          }
         }
       });
       if (table.role == TableRole.owner) {
@@ -1635,6 +1712,7 @@ class _TablesState extends State<_Tables> {
               copy: copy,
               table: table,
               row: editing.row,
+              target: editing,
               isCurrent: () =>
                   _alive() &&
                   _routeTableId != null &&
@@ -1747,7 +1825,7 @@ class _TablesState extends State<_Tables> {
     _openRowRun++;
     setState(() {
       _openingRowId = null;
-      _editing = const _EditTarget(null);
+      _editing = _EditTarget(null);
       _schemaMode = null;
       _columnsOpen = false;
       _filterOpen = false;
@@ -2721,6 +2799,7 @@ class _RowEditor extends StatefulWidget {
     required this.copy,
     required this.table,
     required this.row,
+    required this.target,
     required this.isCurrent,
     required this.onClose,
     required this.onSaved,
@@ -2735,6 +2814,7 @@ class _RowEditor extends StatefulWidget {
   final _TablesCopy copy;
   final HouseholdTable table;
   final TableRow? row;
+  final _EditTarget target;
   final bool Function() isCurrent;
   final VoidCallback onClose;
   final ValueChanged<TableRow> onSaved;
@@ -2750,7 +2830,10 @@ class _RowEditorState extends State<_RowEditor> {
   late TableRow? _base = widget.row;
   final _controllers = <String, TextEditingController>{};
   final _booleans = <String, bool?>{};
-  final _createDraft = _DraftWrite();
+  late final _createDraft = widget.target.restore?.create ?? _DraftWrite();
+
+  /// The row of a restored form was deleted meanwhile.
+  bool _gone = false;
   bool _busy = false;
   bool _removing = false;
   bool _reloading = false;
@@ -2769,6 +2852,53 @@ class _RowEditorState extends State<_RowEditor> {
   void initState() {
     super.initState();
     _ensureFields();
+    final left = widget.target.restore;
+    if (left != null) _restore(left);
+    widget.target.read = _draft;
+  }
+
+  void _restore(_RowDraft left) {
+    left.texts.forEach((id, text) => _controllers[id]?.text = text);
+    for (final MapEntry(:key, :value) in left.booleans.entries) {
+      if (_booleans.containsKey(key)) _booleans[key] = value;
+    }
+    if (left.conflict) {
+      _conflict = true;
+      _failedKind = _TablesText.changedRow;
+    }
+    if (left.row case final row?) unawaited(_checkStillThere(row));
+  }
+
+  _RowDraft _draft() => (
+    row: _base,
+    texts: {
+      for (final MapEntry(:key, :value) in _controllers.entries)
+        key: value.text,
+    },
+    booleans: Map.of(_booleans),
+    conflict: _conflict,
+    create: _createDraft,
+  );
+
+  /// Says that [row] is gone. What is typed stays, and nothing read replaces it.
+  Future<void> _checkStillThere(TableRow row) async {
+    try {
+      await widget.api.getTableRow(
+        id: _localId(widget.table.id),
+        row: _localId(row.id),
+      );
+    } on StubeProblem catch (e) {
+      if (!mounted || !widget.isCurrent()) return;
+      if (e.status == 403) widget.onLost(e);
+      if (e.status != 404) return;
+      setState(() {
+        _gone = true;
+        _failedKind = null;
+        _failedServer = e;
+      });
+    } on Object {
+      // Saving finds out.
+    }
   }
 
   @override
@@ -2899,7 +3029,7 @@ class _RowEditorState extends State<_RowEditor> {
   }
 
   Future<void> _save() async {
-    if (_busy || _removing || _reloading || _conflict) return;
+    if (_busy || _removing || _reloading || _conflict || _gone) return;
     final base = _base;
     if (base != null && !_changed) {
       widget.onClose();
@@ -3211,21 +3341,23 @@ class _RowEditorState extends State<_RowEditor> {
                     onPressed: active ? widget.onClose : null,
                     child: Text(_editable ? copy.cancel : copy.close),
                   ),
-                  if (!isNew && _editable && !_conflict)
+                  if (!isNew && _editable && !_conflict && !_gone)
                     TextButton(
                       onPressed: enabled
                           ? () => setState(() => _confirmingDelete = true)
                           : null,
                       child: Text(copy.deleteRow),
                     ),
-                  if (_conflict)
+                  if (_conflict && !_gone)
                     FilledButton(
                       onPressed: _reloading ? null : () => unawaited(_reload()),
                       child: Text(copy.reloadLatest),
                     )
                   else if (_editable)
                     FilledButton(
-                      onPressed: enabled ? () => unawaited(_save()) : null,
+                      onPressed: enabled && !_gone
+                          ? () => unawaited(_save())
+                          : null,
                       child: Text(isNew ? copy.addRow : copy.save),
                     ),
                 ],

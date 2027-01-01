@@ -61,3 +61,21 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 #### Scenario: Retry each mutation
 - **WHEN** an authorized caller repeats any successful mutation with the same inputs and Idempotency-Key
 - **THEN** the original result is returned without duplicate objects, revision increments or grant changes
+
+### Requirement: Keep an open row across signing in again
+Hub SHALL keep an open row form and what is typed in it while the same account signs in again, and SHALL show it again when Tables is next opened. It SHALL send nothing by itself, SHALL NOT read over typed values, and SHALL keep a retried add from adding twice. Another account or household SHALL NOT see it. It is kept in memory only.
+
+#### Scenario: The sign-in ends while a row is open
+- **WHEN** saving a row is refused and the person signs in again and opens Tables
+- **THEN** that table is open with the form and the typed values, and nothing was written
+
+#### Scenario: The row or table is gone meanwhile
+- **WHEN** the row was deleted while the person was signing in
+- **THEN** Tables says it is not found, keeps the typed values on screen and offers no save
+- **WHEN** the table cannot be opened because it is gone or no longer shared
+- **THEN** Tables says it is not found and shows nothing of the table
+
+#### Scenario: Another account signs in
+- **WHEN** another account signs in on the same device
+- **THEN** it sees none of the typed values
+
