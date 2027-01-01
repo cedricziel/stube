@@ -16,6 +16,10 @@ export const handed = {
     unsure:
       "Some files may not be in the ZIP. The ZIP lists what was left out.",
     empty: "Nothing has been shared in this folder.",
+    /** Going from one file of the folder to another. */
+    files: "Files in this folder",
+    previous: "Previous file",
+    next: "Next file",
   },
   save: {
     title: "Save to Files",

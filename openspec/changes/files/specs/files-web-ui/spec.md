@@ -497,7 +497,7 @@ Files SHALL draw the pages of a PDF itself for a signed-in member, without a fra
 
 ### Requirement: Share and link modes
 
-The details panel SHALL show a node's shares and links and let users with `share` create and revoke them through the core sharing endpoints. On the shell's public share page, the bundle SHALL run in link mode: read-only, rooted at the linked node, with listing, preview, download and folder download as ZIP only.
+The details panel SHALL show a node's shares and links and let users with `share` create and revoke them through the core sharing endpoints. On the shell's public share page, the bundle SHALL run in link mode: read-only, rooted at the linked node, with listing, preview, download and folder download as ZIP only, and a way from one file of a folder to the one before or after it.
 
 #### Scenario: Create a link
 
@@ -508,6 +508,11 @@ The details panel SHALL show a node's shares and links and let users with `share
 
 - **WHEN** a visitor opens a folder link on a phone
 - **THEN** the visitor sees the folder's files, can download one or the whole folder, and sees no sidebar, upload or edit action
+
+#### Scenario: One file after another
+
+- **WHEN** a visitor opens a file of a shared folder and presses Next file, Previous file or an arrow key outside a player
+- **THEN** the next or previous file of that folder opens in the order of the list, folders are left out, nothing comes before the first or after the last, and Back in the page and in the browser leads to the list in the same order
 
 #### Scenario: Path on a narrow screen
 
