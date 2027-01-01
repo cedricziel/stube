@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { afterAll, beforeAll, describe, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Api, type Backend, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 import { letterPhotos } from "./letter-photos.ts";
@@ -620,7 +620,9 @@ describe("the screens the guides show", () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
     await toolbar(page, "Details");
-    await page.getByRole("button", { name: /^Show/ }).first().scrollIntoViewIfNeeded();
+    const show = page.getByRole("button", { name: /^Show/ }).first();
+    // Details draws its rows again when more about the file arrives, and scrolling to a row that is gone fails.
+    await expect.poll(() => show.scrollIntoViewIfNeeded().then(() => true, () => false)).toBe(true);
     await save(page, "files/versions.png");
   });
 
