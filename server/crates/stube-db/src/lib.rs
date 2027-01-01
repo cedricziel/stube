@@ -11,6 +11,7 @@ pub mod instance_settings;
 pub mod invariants;
 pub mod master_key;
 pub mod migrate;
+pub mod module_packages;
 mod pool;
 pub mod records;
 pub mod restores;
@@ -46,7 +47,7 @@ pub(crate) const CORE_DB_0010: Migration = Migration {
     sql: include_str!("../migrations/0010_backup_recorder.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 15] = [
+static CORE_DB_MIGRATIONS: [Migration; 16] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -113,6 +114,11 @@ static CORE_DB_MIGRATIONS: [Migration; 15] = [
         version: 15,
         name: "record_approvals",
         sql: include_str!("../migrations/0015_record_approvals.sql"),
+    },
+    Migration {
+        version: 16,
+        name: "module_packages",
+        sql: include_str!("../migrations/0016_module_packages.sql"),
     },
 ];
 

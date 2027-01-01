@@ -28,12 +28,12 @@ use testcontainers::{ContainerAsync, GenericImage, ImageExt, TestcontainersError
 use crate::migrate::MigrationSource;
 use crate::{Db, DbError, DbSettings};
 
-/// The `core/db` migrations before `0015_record_approvals`, for upgrade tests.
+/// The `core/db` migrations up to `version`, for upgrade tests.
 ///
 /// Testing-only: production always applies the full [`crate::core_migrations`].
 #[must_use]
-pub fn core_migrations_before_record_approvals() -> MigrationSource {
-    MigrationSource::core("db", &crate::CORE_DB_MIGRATIONS[..14])
+pub fn core_migrations_until(version: usize) -> MigrationSource {
+    MigrationSource::core("db", &crate::CORE_DB_MIGRATIONS[..version])
 }
 
 /// The environment variable naming an admin URL of a test server.

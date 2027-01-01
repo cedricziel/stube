@@ -24,7 +24,7 @@ Facts that shape the design:
 
 `core.module_packages` stores every version with its two files. There is no copy on disk that could be out of date.
 
-Before it builds its modules, the server reads the approved versions and the known module IDs with one short-lived connection. It checks both SHA-256 values and loads the packages after those of the operator's folder. Approving and stopping only change the row, so the next start applies them, however soon it comes. A restore brings the packages back with everything else. An unapproved version never answers a request.
+Before it builds its modules, the server reads the approved versions and the known module IDs with one short-lived connection. It checks the SHA-256 over both files and loads the packages after those of the operator's folder. Approving and stopping only change the row, so the next start applies them, however soon it comes. A restore brings the packages back with everything else. An unapproved version never answers a request.
 
 - **No table yet:** nothing is installed. The migration runs later in the same start.
 - **Database not reachable:** the server starts without installed modules, so `/healthz` answers as today. Once the database is there and has approved versions, the server ends with an error before it is ready, and the service manager starts it again. Compose starts the database first, so this is rare.
@@ -58,7 +58,7 @@ The job asks for `repos/{owner}/{name}` and `repos/{owner}/{name}/releases/tags/
 
 `stube-egress` gets a second constructor for the core with a list of allowed hosts, 20 MiB and 60 seconds. Only `api.github.com`, `github.com` and `release-assets.githubusercontent.com` are allowed, also after a redirect. The address guard stays. Modules keep the present limits.
 
-No GitHub token is stored. Without one GitHub allows 60 requests an hour, and one installation needs about four.
+No GitHub token is stored. Without one GitHub allows 60 requests an hour, and one installation needs about three. If GitHub does not answer or refuses, the job asks up to five times and waits 1, 4, 16 and 64 minutes between, so it outlasts that hour.
 
 ### D4. Check and review
 
@@ -90,7 +90,7 @@ Texts stay factual: "This module can delete records" and not a risk score. The p
 
 ## Data
 
-Schema `core`, one new table, `core.module_packages`: id, repository name and ID, version, module ID and name, state, failure code, both files and their SHA-256, actions as JSON, who asked and approved, and times. It has no `household_id` and uses `core.enable_instance_scope`. No other table changes. No CloudEvents are emitted or consumed.
+Schema `core`, one new table, `core.module_packages`: id, repository name and ID, version, module ID and name, state, failure code, both files and the SHA-256 over them, actions as JSON, who asked and approved, and times. It has no `household_id` and uses `core.enable_instance_scope`. No other table changes. No CloudEvents are emitted or consumed.
 
 Nothing new lands on disk. The two files are stored as the author published them, and the release has them too. Records are not touched by any step.
 
