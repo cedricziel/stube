@@ -148,9 +148,17 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 13e.1 Fail `activation_question_names_the_table` before Tables resolves its collections by name for members who can view them. Until then the question names the list and label, and shows the table, row and fields only as IDs.
 
-## 14. Inspect and retry
+## 14a. Show what a rule did
 
-- [ ] 14.1 Fail `history_parity_redacts_after_revocation` and `concurrent_retry_parity_one_effect` before exposing paged history, detail and guarded retry through REST and MCP. Show an uncertain run as one whose item may already be on the list. A run can stay marked as running after its Job ended, because the worker died, an operator cancelled the Job or the outcome could not be saved. Show such a run as failed and uncertain.
+- [ ] 14a.1 After 13d, fail `history_parity_redacts_after_revocation`, `history_shows_each_outcome` and `history_pages_only_own_runs` before exposing paged history and detail through REST and MCP. Show an uncertain run as one whose item may already be on the list. Record each run's source and list, and fail `history_follows_the_run_source` before hiding runs by access to those (D5). Show a running run as uncertain. Export the owner's runs under the same hiding rule.
+
+## 14b. Let the host repeat an approved execution
+
+- [ ] 14b.1 Fail `repeat_keeps_the_execution_identity`, `repeat_refuses_ended_consent` and `ended_job_is_reported` before the host lets a module ask whether the Job of its execution ended and start that Job again (D10). Change the public contract additively.
+
+## 14c. Retry a run
+
+- [ ] 14c.1 After 14a and 14b, fail `concurrent_retry_parity_one_effect` and `ended_job_shows_as_failed_and_uncertain` before exposing guarded retry through REST and MCP. A run can stay marked as running after its Job ended, because the worker died, an operator cancelled the Job or the outcome could not be saved. Show such a run as failed and uncertain, and allow its retry.
 
 ## 15. Configure on web
 
