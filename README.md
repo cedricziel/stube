@@ -120,4 +120,4 @@ Please report vulnerabilities privately, as described in the [security policy](S
 
 ## License
 
-Stube is free and open source under [AGPL-3.0](LICENSE).
+Stube is free and open source under [AGPL-3.0](LICENSE). The [example module](examples/modules/inventory) and the four interface files that a module copies are under the [MIT license](examples/modules/inventory/LICENSE), so you can choose the license of your own module.

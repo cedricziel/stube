@@ -19,7 +19,7 @@ A module reaches Records and nothing else: no network, files or environment.
 
 ## Build it
 
-The [inventory example](../examples/modules/inventory) keeps track of things and where they are. Copy that folder into your own repository.
+The [inventory example](../examples/modules/inventory) keeps track of things and where they are. Copy that folder into your own repository. The example and its interface files are under the MIT license, so you can choose another license for your module. Keep the MIT notice with the parts you copy.
 
 Its `wit/` folder holds four files that describe what the server offers: `mcp.wit`, `records.wit`, `types.wit` and `wasm-module.wit`. Take them from `server/crates/stube-sdk/wit` at the release tag of your server. If your server runs a build without a release tag, take them from the commit it was built from.
 
