@@ -161,6 +161,8 @@ export const en = {
     addedBy: (name: string): string => `Added by ${name}`,
     close: "Close",
     info: "Info",
+    faces: "Show faces",
+    facesFailed: "The people in this photo could not be loaded.",
     play: "Play Live Photo",
     zoom: "Zoom",
     zoomOut: "Zoom out",

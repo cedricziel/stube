@@ -38,18 +38,25 @@ export async function facesAreOn(
   return data.intelligence?.faces?.enabled ?? false;
 }
 
-/** One page of the people in photos the caller sees, those in the most photos first; the hidden ones too with `hidden`. */
+/**
+ * One page of the people in photos the caller sees, those in the most photos first; the hidden ones
+ * too with `hidden`, and with `name` only those whose name begins with it, whatever the case.
+ */
 export async function listPeople(
   api: ApiAccess,
   cursor: string | null,
   signal: AbortSignal,
   hidden = false,
+  name?: string,
 ): Promise<PeoplePage> {
   const { data } = await clientOf(api).GET("/api/photos/v1/persons", {
     params: {
       query: {
         ...(cursor ? { cursor } : {}),
         ...(hidden ? { include_hidden: true } : {}),
+        // Whoever looks for a name wants all that match, not a page of them.
+        ...(name === undefined ? {} : { limit: 200 }),
+        ...(name ? { q: name } : {}),
       },
     },
     signal,
@@ -122,8 +129,8 @@ export async function hidePerson(
 /** Gives all faces of `other` to `person`; `other` is gone afterwards. */
 export async function mergePeople(
   api: ApiAccess,
-  person: Person,
-  other: Person,
+  person: Pick<Person, "id">,
+  other: Pick<Person, "id">,
   key: string,
   signal: AbortSignal,
 ): Promise<Person> {
@@ -153,12 +160,31 @@ export async function takeOff(
   });
 }
 
+/** Says whose face it is: a person's, somebody new with a name, or nobody's that is known. */
+export async function assignFace(
+  api: ApiAccess,
+  face: string,
+  whose: { readonly person: string | null; readonly name?: string },
+  key: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await clientOf(api).PUT("/api/photos/v1/faces/{id}/person", {
+    params: { path: { id: localId(face) }, header: idempotent(key) },
+    body: whose,
+    signal,
+  });
+}
+
 export const isProblem = (error: unknown, status: number): boolean =>
   error instanceof ProblemError && error.status === status;
 
-/** The picture of a person: the clearest face that the caller sees. */
-export const faceUrl = (api: ApiAccess, person: Person): string =>
+/** The picture of one face, by its global id. */
+export const pictureOf = (api: ApiAccess, face: string): string =>
   api.mediaUrl(
     // eslint-disable-next-line stube/generated-client -- the address of a picture
-    `/api/photos/v1/faces/${encodeURIComponent(localId(person.cover.face))}/thumbnail?size=320`,
+    `/api/photos/v1/faces/${encodeURIComponent(localId(face))}/thumbnail?size=320`,
   );
+
+/** The picture of a person: the clearest face that the caller sees. */
+export const faceUrl = (api: ApiAccess, person: Person): string =>
+  pictureOf(api, person.cover.face);

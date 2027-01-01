@@ -203,6 +203,8 @@ export const de: PhotosTexts = {
     addedBy: (name) => `Hinzugefügt von ${name}`,
     close: "Foto schließen",
     info: "Fotoinfos",
+    faces: "Gesichter zeigen",
+    facesFailed: "Die Personen auf diesem Foto konnten nicht geladen werden.",
     play: "Bewegung abspielen",
     zoom: "Vergrößern",
     zoomOut: "Verkleinern",

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { keepFresh, LIST_MS } from "./fresh.ts";
-  import { onMount, tick, untrack } from "svelte";
+  import { FACES, type FacesHere } from "./faces.ts";
+  import { onMount, setContext, tick, untrack } from "svelte";
   import {
     SvelteMap,
     SvelteSet,
@@ -281,6 +282,22 @@
     }
     facesAsked = true;
   }
+  /** Counts the corrections made in a viewer, after which the page of a person reads them again. */
+  let corrected = $state(0);
+  setContext(FACES, {
+    get on() {
+      return albumsAllowed && faces === true;
+    },
+    show: (id: string) => {
+      // The viewer of this page closes by itself only when the page changes.
+      viewerOpen = false;
+      ctx.navigate(personPath(id));
+    },
+    changed: () => {
+      corrected += 1;
+      void revalidate();
+    },
+  } satisfies FacesHere);
   /** What the route asks of the single-asset viewer, `null` outside `/asset`. */
   const assetRoute = $derived(parseAssetRoute(current.path));
   /** Whether the single asset is up; the timeline stays hidden until then. */
@@ -2311,7 +2328,7 @@
           {#if narrowed && away}
             <!-- Read again, and given the focus, when the same page is opened again. -->
           {:else if person !== null}
-            {#key person}
+            {#key `${String(person)} ${String(corrected)}`}
               <Lazy load={loadPersonHead}>
                 {#snippet children({ default: PersonHead })}
                   <PersonHead

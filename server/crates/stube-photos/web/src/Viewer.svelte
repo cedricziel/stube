@@ -31,6 +31,7 @@
     thumbHashDataUrl,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { facesHere, readFaces, type Face } from "./faces.ts";
   import { linkSharing } from "./link-share.ts";
   import PhotoLink from "./PhotoLink.svelte";
   import { swipeStep, type Point } from "./swipe.ts";
@@ -154,6 +155,71 @@
   let problem = $state<{ id: string; error: unknown } | null>(null);
   const index = $derived(items.findIndex((item) => item.id === assetId));
   const asset = $derived(items[index]);
+
+  const people = facesHere();
+  /** The faces of one photo; shown only while `id` is the photo on screen. */
+  let found = $state.raw<{ id: string; faces: readonly Face[] } | null>(null);
+  /** The photo whose faces could not be read. */
+  let unread = $state<string | null>(null);
+  /** Counts what the member corrected here, to read the faces again and tell the window at the end. */
+  let corrections = $state(0);
+  let told = 0;
+  /** The frames, the list and the dialog, fetched with the first face. */
+  let parts = $state.raw<typeof import("./faces-in-photo.ts") | null>(null);
+  /** Every frame is shown, for as long as the viewer is open. */
+  let framesOn = $state(false);
+  /** The face whose line in the list is pointed at. */
+  let marked = $state<string | null>(null);
+  let asking = $state(false);
+  let asked = $state.raw<Face | null>(null);
+  const withFaces = $derived(
+    open && people?.on === true && asset?.kind === "photo" ? asset.id : null,
+  );
+  const faces = $derived(parts && found?.id === withFaces ? found.faces : []);
+  /** What to read; a correction makes it a new read of the same photo. */
+  const facesWanted = $derived(
+    withFaces === null ? null : { id: withFaces, corrections },
+  );
+  $effect(() => {
+    if (!facesWanted) return;
+    const { id } = facesWanted;
+    const gone = new AbortController();
+    const stop = AbortSignal.any([signal, gone.signal]);
+    void (async () => {
+      try {
+        const now = await readFaces(api, id, stop);
+        if (now.length > 0) parts ??= await import("./faces-in-photo.ts");
+        if (stop.aborted) return;
+        found = { id, faces: now };
+        unread = null;
+      } catch {
+        if (!stop.aborted) unread = id;
+      }
+    })();
+    return () => {
+      gone.abort();
+    };
+  });
+  // The dialog answers for a face of the photo it was opened on.
+  $effect(() => {
+    if (asking && !faces.some(({ id }) => id === asked?.id)) asking = false;
+  });
+  $effect(() => {
+    if (open) return;
+    untrack(() => {
+      framesOn = false;
+      marked = null;
+      if (corrections !== told) {
+        told = corrections;
+        people?.changed();
+      }
+    });
+  });
+  function pick(face: Face): void {
+    asked = face;
+    asking = true;
+  }
+
   const playing = $derived(asset?.kind === "video" && unplayable !== asset.id);
 
   const previewSrc = $derived(asset ? previewUrl(api, asset) : undefined);
@@ -347,7 +413,7 @@
     lastShape = shape;
     if (first || !changed) return;
     void tick().then(() => {
-      if (!open || adding || linking) return;
+      if (!open || adding || linking || asking) return;
       const active = focusedElement();
       const stranded =
         !active ||
@@ -373,7 +439,7 @@
 
   // A swipe of one finger across the stage goes to the next or previous asset, as the arrow keys do.
   // It is left to the browser at actual size, where the photo pans, and to a player with controls,
-  // wherever on it the swipe starts; a second finger cancels it. The stage holds no other control.
+  // wherever on it the swipe starts; a second finger cancels it.
   let swipe: { id: number; at: Point; time: number } | null = null;
   const touching = new SvelteSet<number>();
   // A finger that never lifted inside the stage must not cancel the swipes that follow.
@@ -401,6 +467,8 @@
       at: { x: event.clientX, y: event.clientY },
       time: event.timeStamp,
     };
+    // A face keeps its finger by itself; taken from it, a tap would never reach it.
+    if (target?.closest("[data-face]")) return;
     // The release then comes to the stage even when it happens outside it or the pressed element is gone.
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -916,6 +984,7 @@
       !open ||
       adding ||
       linking ||
+      asking ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey
@@ -1021,22 +1090,34 @@
                     onerror={() => failed.add(src)}
                   />
                 {/if}
-                {#if zoomed && originalStatus !== "failed"}
-                  {#key originalKey}
-                    {const key = $derived(originalKey)}
-                    <img
-                      class="original"
-                      hidden={originalStatus !== "ready"}
-                      src={originalUrl(api, asset)}
-                      alt={assetLabel(asset, locale, texts)}
-                      onload={(event) =>
-                        void settled(event.currentTarget, key, true)}
-                      onerror={(event) =>
-                        void settled(event.currentTarget, key, false)}
-                      {@attach track}
+                <div class="sheet">
+                  {#if zoomed && originalStatus !== "failed"}
+                    {#key originalKey}
+                      {const key = $derived(originalKey)}
+                      <img
+                        class="original"
+                        hidden={originalStatus !== "ready"}
+                        src={originalUrl(api, asset)}
+                        alt={assetLabel(asset, locale, texts)}
+                        onload={(event) =>
+                          void settled(event.currentTarget, key, true)}
+                        onerror={(event) =>
+                          void settled(event.currentTarget, key, false)}
+                        {@attach track}
+                      />
+                    {/key}
+                  {/if}
+                  {#if parts && faces.length > 0 && !motionPlaying && asset.w && asset.h}
+                    <parts.FaceFrames
+                      {faces}
+                      width={asset.w}
+                      height={asset.h}
+                      shown={framesOn}
+                      {marked}
+                      onpick={pick}
                     />
-                  {/key}
-                {/if}
+                  {/if}
+                </div>
               {/if}
             </div>
             {#if motionPlaying}
@@ -1082,6 +1163,16 @@
           hidden={!infoOpen}
           tabindex="0"
         >
+          {#if infoOpen && parts && faces.length > 0}
+            <parts.FaceList
+              {api}
+              {faces}
+              onmark={(face: string | null) => (marked = face)}
+              onpick={pick}
+            />
+          {:else if unread !== null && unread === withFaces}
+            <p class="problem">{texts.viewer.facesFailed}</p>
+          {/if}
           {#if loading}
             <Spinner label={texts.details.loading} />
           {:else if shownProblem}
@@ -1129,6 +1220,14 @@
             aria-expanded={infoOpen}
             aria-controls={panelId}
             onclick={toggleInfo}
+          />
+        {/if}
+        {#if faces.length > 0}
+          <IconButton
+            label={texts.viewer.faces}
+            icon="people"
+            aria-pressed={framesOn}
+            onclick={() => (framesOn = !framesOn)}
           />
         {/if}
         {#if liveShown}
@@ -1245,6 +1344,23 @@
   />
 {/if}
 
+{#if parts && asked}
+  <parts.WhoIsThis
+    bind:open={asking}
+    {api}
+    {signal}
+    face={asked}
+    onphotos={(person: string) => people?.show(person)}
+    onsaved={(message: string) => {
+      note = message;
+      corrections += 1;
+    }}
+    onchanged={() => {
+      corrections += 1;
+    }}
+  />
+{/if}
+
 {#if canAddToAlbum}
   <AddToAlbum bind:open={adding} {api} {signal} ids={addIds} ondone={added} />
 {/if}
@@ -1337,13 +1453,19 @@
     /* The photo pans every way here. */
     touch-action: auto;
   }
-  .canvas.actual img {
-    position: static;
+  /* The photo and the frames on it, which scroll together at actual size. */
+  .sheet {
+    display: contents;
+  }
+  .canvas.actual .sheet {
+    display: block;
+    position: relative;
     flex: none;
     margin: auto;
     width: calc(var(--zoom-w) * 1px);
     height: calc(var(--zoom-h) * 1px);
-    max-width: none;
+  }
+  .canvas.actual img {
     object-fit: fill;
   }
   .canvas.actual .placeholder {
