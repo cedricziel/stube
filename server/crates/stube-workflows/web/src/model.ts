@@ -134,12 +134,41 @@ export function reviewView(
   };
 }
 
-export type Screen = "list" | "editor";
+export type Screen =
+  { name: "list" } | { name: "new" } | { name: "edit"; id: string };
+
+const localRule =
+  /^\/rule\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/edit$/i;
+
+export const validRuleId = (id: string): boolean =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 export function routeOf(path: string): Screen | undefined {
-  if (path === "/" || path === "") return "list";
-  if (path === "/new") return "editor";
+  if (path === "/" || path === "") return { name: "list" };
+  if (path === "/new") return { name: "new" };
+  const match = localRule.exec(path);
+  if (match?.[1]) return { name: "edit", id: match[1].toLowerCase() };
+  const anyEdit = /^\/rule\/[^/]+\/edit$/.exec(path);
+  if (anyEdit) return { name: "edit", id: anyEdit[0].split("/")[2] ?? "" };
   return undefined;
+}
+
+export function sameScreen(a: Screen, b: Screen): boolean {
+  return (
+    a.name === b.name &&
+    (a.name !== "edit" || b.name !== "edit" || a.id === b.id)
+  );
+}
+
+export function sameDefinition(a: RuleInput, b: RuleInput): boolean {
+  return (
+    a.collection_id === b.collection_id &&
+    a.row_id === b.row_id &&
+    a.stock_field_id === b.stock_field_id &&
+    a.minimum_field_id === b.minimum_field_id &&
+    a.list_id === b.list_id &&
+    a.label.trim() === b.label.trim()
+  );
 }
 
 export const decimalFields = (table: Table): Field[] =>

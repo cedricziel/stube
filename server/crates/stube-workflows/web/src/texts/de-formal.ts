@@ -4,6 +4,7 @@ import type { Texts } from "./index.ts";
 const replacements: [string, string][] = [
   ["Du kannst", "Sie können"],
   ["Deine ", "Ihre "],
+  ["Dein ", "Ihr "],
   ["die du nicht sehen kannst", "die Sie nicht sehen können"],
   ["in deinem Haushalt", "in Ihrem Haushalt"],
   ["Nur du kannst", "Nur Sie können"],

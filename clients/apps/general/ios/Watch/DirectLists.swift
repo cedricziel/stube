@@ -78,12 +78,12 @@ struct DirectLists {
   }
 
   private func fields(
-    _ member: StoredWatchSignIn, _ lists: [TaskList], selected: String?, items: [ShoppingItem],
+    _ signIn: StoredWatchSignIn, _ lists: [TaskList], selected: String?, items: [ShoppingItem],
     chores: [WeeklyChore], at now: Date
   ) throws -> [String: Any] {
     let today = now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
     let page = Shopping.Page(
-      context: Self.context, household: member.name,
+      context: Self.context, household: signIn.name,
       lists: lists.map { .init(id: $0.id, name: $0.name, legacy: $0.legacy) },
       selected: selected,
       items: items.map {
@@ -93,11 +93,11 @@ struct DirectLists {
       event: nil, zone: nil, calendarAvailable: nil, today: today, next: nil,
       chores: chores.map { chore in
         let repeats = chore.repeatsOnPhone == true
-        let due = chore.assignee == member.account && chore.dueOn <= today
+        let due = chore.assignee == signIn.account && chore.dueOn <= today
         return .init(
           id: chore.id, title: chore.title, dueOn: chore.dueOn,
           list: due && !repeats ? selected : nil, repeatsOnPhone: repeats ? true : nil)
-      })
+      }, member: signIn.member)
     let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(page))
     guard var fields = encoded as? [String: Any] else { return ["status": "unavailable"] }
     fields["status"] = "ok"

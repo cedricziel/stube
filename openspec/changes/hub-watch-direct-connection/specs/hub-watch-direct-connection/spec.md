@@ -68,6 +68,12 @@ A Watch with its own sign-in SHALL keep the shared list opened last for four hou
 
 - **WHEN** four hours have passed since the last successful refresh
 - **THEN** the stored list is deleted and the Watch says that it is offline.
+- **AND** if the app was closed by then, the list is deleted when the app next runs, before anything is shown.
+
+#### Scenario: Phone in another household
+
+- **WHEN** the iPhone answers for another account or household than the Watch's own sign-in, or does not say for which
+- **THEN** the Watch does not store that list and deletes the one it stored.
 
 #### Scenario: Access ended while offline
 

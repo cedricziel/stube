@@ -38,9 +38,14 @@ export const de: Texts = {
     unknownTable: "eine Tabelle, die du nicht sehen kannst",
     unknownList: "eine Einkaufsliste, die du nicht sehen kannst",
     unnamed: "Regel ohne Namen",
+    moreActions: (rule) => `Weitere Aktionen für ${rule}`,
+    change: "Ändern",
+    delete: "Löschen",
+    deleted: "Regel gelöscht.",
   },
   editor: {
     title: "Regel einrichten",
+    titleEdit: "Regel ändern",
     loading: "Tabellen und Listen werden geladen",
     loadFailed: "Die Tabellen und Listen konnten nicht geladen werden",
     table: "Tabelle",
@@ -70,8 +75,16 @@ export const de: Texts = {
     reviewPending:
       "Wähle eine Tabelle, eine Zeile, zwei Felder und eine Einkaufsliste, um zu sehen, was passiert.",
     confirm: "Regel einschalten",
+    saveAndTurnOn: "Speichern und einschalten",
+    saveOff: "Speichern und aus lassen",
     cancel: "Abbrechen",
     savedOff: "Die Regel ist gespeichert, aber aus.",
+    savedOffEdit: "Regel gespeichert. Sie ist aus.",
+    changedElsewhere: "Diese Regel wurde woanders geändert.",
+    useMine: "Meine Version verwenden",
+    loadNewer: "Neuere Regel laden",
+    nowOn:
+      "Diese Regel ist jetzt eingeschaltet. Ihr neuer Stand wird angezeigt.",
     savedNotConfirmed:
       "Die Regel ist gespeichert. Das Einschalten konnte nicht bestätigt werden; prüfe, ob sie an ist.",
     notConfirmed:
@@ -86,6 +99,21 @@ export const de: Texts = {
   confirm: {
     title: "Regel einschalten",
     action: "Regel einschalten",
+    cancel: "Abbrechen",
+  },
+  change: {
+    title: "Regel ändern",
+    offFirst:
+      "Um diese Regel zu ändern, wird sie zuerst ausgeschaltet. Noch wartende Ergänzungen werden abgebrochen.",
+    action: "Ausschalten und ändern",
+    cancel: "Abbrechen",
+  },
+  remove: {
+    title: "Regel löschen?",
+    warning:
+      "Noch wartende Ergänzungen werden abgebrochen. Artikel, die schon auf der Liste sind, bleiben. Das kann nicht rückgängig gemacht werden.",
+    history: "Dein Verlauf wird ebenfalls gelöscht.",
+    action: "Regel löschen",
     cancel: "Abbrechen",
   },
   review: {

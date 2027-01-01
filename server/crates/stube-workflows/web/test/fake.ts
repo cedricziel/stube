@@ -308,7 +308,11 @@ export class Fake {
       });
     const headers = new Headers();
     for (const [name, value] of stored.headers) headers.set(name, value);
-    return new Response(stored.body, { status: stored.status, headers });
+    const body =
+      stored.status === 204 || stored.status === 205 || stored.status === 304
+        ? null
+        : stored.body;
+    return new Response(body, { status: stored.status, headers });
   }
 
   private route(call: Call): Response {
@@ -382,8 +386,70 @@ export class Fake {
       const found = this.findRule(ruleAt[1] ?? "");
       if (!found) return refused(404, "Not found");
       if (ruleAt[2] === undefined) {
-        if (method !== "GET") return refused(404, "Not found");
-        return Fake.json(this.immutable(found));
+        if (method === "GET") return Fake.json(this.immutable(found));
+        if (method === "PUT") {
+          const tag = this.tag(headers);
+          if (tag === undefined)
+            return problem(
+              412,
+              "urn:stube:problem:precondition-failed",
+              "Precondition failed",
+            );
+          if (tag !== found.revision || found.enabled)
+            return problem(409, "urn:stube:problem:conflict", "Conflict");
+          if (!found.available) return refused(404, "Not found");
+          const input = body as RuleInput;
+          const label = input.label.trim();
+          if (label.length < 1 || label.length > 200)
+            return problem(
+              400,
+              "urn:stube:problem:validation",
+              "Validation failed",
+              {
+                errors: [
+                  {
+                    pointer: "/label",
+                    detail:
+                      "Use 1 to 200 characters without control characters.",
+                  },
+                ],
+              },
+            );
+          if (
+            !this.tables.some(
+              (table) =>
+                `stube:tables:collection:${table.id}` === input.collection_id,
+            ) ||
+            !this.lists.some(
+              (list) => `stube:tasks:list:${list.id}` === input.list_id,
+            )
+          )
+            return refused(404, "Not found");
+          found.label = label;
+          found.collection_id = input.collection_id;
+          found.row_id = input.row_id;
+          found.stock_field_id = input.stock_field_id;
+          found.minimum_field_id = input.minimum_field_id;
+          found.list_id = input.list_id;
+          found.revision += 1;
+          return Fake.json(this.immutable(found), 200, {
+            ETag: JSON.stringify(String(found.revision)),
+          });
+        }
+        if (method === "DELETE") {
+          const tag = this.tag(headers);
+          if (tag === undefined)
+            return problem(
+              412,
+              "urn:stube:problem:precondition-failed",
+              "Precondition failed",
+            );
+          if (tag !== found.revision)
+            return problem(409, "urn:stube:problem:conflict", "Conflict");
+          this.rules = this.rules.filter((one) => one !== found);
+          return new Response(null, { status: 204 });
+        }
+        return refused(404, "Not found");
       }
       if (method !== "POST") return refused(404, "Not found");
       const tag = this.tag(headers);

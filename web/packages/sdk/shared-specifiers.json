@@ -1,5 +1,5 @@
 {
-  "svelte": "5.60.2",
+  "svelte": "5.63.0",
   "specifiers": [
     "@stube/sdk",
     "@stube/ui",

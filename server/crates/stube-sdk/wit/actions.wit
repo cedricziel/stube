@@ -1,4 +1,4 @@
-package stube:core@1.67.0;
+package stube:core@1.68.0;
 
 // Host-dispatched module actions (household-workflows design D6). The host validates
 // descriptors at startup and binds the verified actor and execution key at dispatch;

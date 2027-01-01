@@ -104,6 +104,9 @@ struct DirectListsTests {
 
     #expect(page.removeValue(forKey: "status") as? String == "ok")
     #expect(page.removeValue(forKey: "context") != nil)
+    let member = try #require(page.removeValue(forKey: "member") as? [String: String])
+    #expect(member["household"] == "home" && member["account"] == "me")
+    #expect(member["server"]?.hasPrefix("https://") == true)
     #expect(page as NSDictionary == example.page)
 
     // The phone stays away: the list stays, and nothing can be changed.
@@ -182,6 +185,23 @@ struct DirectListsTests {
     }
     #expect(tokens.asked.count == 2)
     #expect(store.token == nil)
+  }
+}
+
+struct ServerReturnsTests {
+  @Test(arguments: [200, 502, nil])
+  func asksForTheServerWithoutAToken(status: Int?) async throws {
+    let tokens = WatchTokens(["r0"])
+    let lists = try Example().lists(WatchMemory(), tokens) { request in
+      guard request.url?.path == "/.well-known/stube",
+        request.value(forHTTPHeaderField: "Authorization") == nil
+      else { return nil }
+      guard let status else { throw URLError(.notConnectedToInternet) }
+      return (status, Data())
+    }
+    let back = await lists.signIn.serverAnswers()
+    #expect(back == (status == 200))
+    #expect(tokens.asked.isEmpty)
   }
 }
 
