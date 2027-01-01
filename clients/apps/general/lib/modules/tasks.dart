@@ -17,14 +17,14 @@ import 'tasks_hold.dart';
 
 /// Household shopping and weekly chores in one Hub destination.
 class TasksModule implements host.NativeModule {
-  /// Uses the client supplied by the active native mount. [held] carries an unsent change of
-  /// [account] across signing in again.
+  /// Uses the client supplied by the active native mount. [held] carries what [account] typed,
+  /// and an unsent change, across signing in again.
   const TasksModule({this.held, this.account});
 
-  /// Where an unsent change waits while the person signs in again.
+  /// Where what is typed or unsent waits while the person signs in again.
   final HeldTaskChange? held;
 
-  /// The account the change belongs to, as the app stores it.
+  /// The account they belong to, as the app stores it.
   final String? account;
   @override
   String get id => 'tasks';
@@ -99,9 +99,9 @@ typedef _Change = ({
   String? gone,
 });
 
-/// What the page shows around a change that waits, as it was left to sign in again.
+/// What was typed, and a change that waits, as the page was left to sign in again.
 typedef _Left = ({
-  _Change change,
+  _Change? change,
   String? selected,
   _Edit? editing,
   _ListInfo? original,
@@ -281,10 +281,14 @@ class _TasksState extends State<_Tasks> {
 
   /// What is left to the next page if the person signs in again now.
   Object? left() {
-    final change = waiting;
-    if (change == null) return null;
+    if (waiting == null &&
+        editing == null &&
+        task == null &&
+        label.text.isEmpty) {
+      return null;
+    }
     return (
-      change: change,
+      change: waiting,
       selected: selected,
       editing: editing,
       original: original,
@@ -313,7 +317,7 @@ class _TasksState extends State<_Tasks> {
     final was = held.take(account, household);
     if (was is! _Left) return;
     waiting = was.change;
-    tookOverChange = true;
+    tookOverChange = was.change != null;
     selected = was.selected;
     editing = was.editing;
     original = was.original;

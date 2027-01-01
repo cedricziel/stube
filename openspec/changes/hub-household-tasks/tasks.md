@@ -13,3 +13,4 @@
 ## 4. Keep Tasks under a refused sign-in
 
 - [x] 4.1 A refused sign-in that has not ended keeps Tasks, and a waiting change survives signing in again. Failing tests `keeps the lists, the open form and what was typed`, `sends a waiting change once after signing in again` and `sends no waiting change under another account` in `clients/apps/general/test/tasks_tab_test.dart`.
+- [x] 4.2 Typed input and its open form survive signing in again, also with no waiting change. Failing tests `keeps a typed task across signing in again`, `keeps an open task edit across signing in again` and `keeps a typed list name across signing in again` in `clients/apps/general/test/tasks_tab_test.dart`.
