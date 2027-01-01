@@ -137,6 +137,10 @@ export const deFormal: Texts = {
     description:
       "„Ansehen“ heißt, die Termine zu sehen. „Ändern“ heißt auch, sie hinzuzufügen, zu ändern und zu löschen. Nur Sie können den Kalender teilen, umbenennen oder löschen.",
   },
+  subscription: {
+    ...de.subscription,
+    stoppedOwner: "Geben Sie im Menü des Kalenders eine neue Adresse ein.",
+  },
   event: {
     ...de.event,
     unreadableChange:

@@ -172,8 +172,9 @@ SELECT core.enable_tenant_isolation('subscription_requests');
 
 The calendar keeps the type `calendar/added` and its row in `calendars`, so shares, colours,
 hiding, search, CalDAV addresses, deletion and the rules for leavers apply without new code.
-Clients know its `kind`. A new kind would break lists of kinds that they hold on to, as
-`calendar-birthdays` found. A calendar is a subscription from its first moment or never.
+Clients know its `kind` (`added`) and the `subscription` field that only a subscription has.
+A new kind would break lists of kinds that they hold on to, as `calendar-birthdays` found. A
+calendar is a subscription from its first moment or never.
 
 `GET /calendars` adds, only for a subscription:
 

@@ -396,6 +396,53 @@ export const en = {
     gains,
     loses,
   },
+  subscription: {
+    label: "Subscribed",
+    state: {
+      waiting: "Waiting for the first read",
+      failing: "Could not refresh",
+      stopped: "No longer refreshed",
+      unknown: "Status not known",
+    },
+    stoppedOwner: "Enter a new address in the calendar’s menu.",
+    refreshed: (day: string, time: string) =>
+      `Last refreshed ${day} at ${time}`,
+    today: "today",
+    yesterday: "yesterday",
+    on: (date: string) => `on ${date}`,
+    server: (server: string, answeredBy?: string | null) =>
+      answeredBy ? `${server}, answered by ${answeredBy}` : server,
+    privateEvents: (count: number, shown: string) =>
+      `${shown} private ${count === 1 ? "event is" : "events are"} not shown`,
+    skippedEvents: (count: number, shown: string) =>
+      `${shown} ${count === 1 ? "event" : "events"} could not be read`,
+    problems: {
+      address:
+        "Stube does not read this address. It only reads public HTTPS addresses. Enter a new address in the calendar’s menu.",
+      unreachable:
+        "Stube could not reach the server. It tries again every hour. Check the address at the publisher, or enter a new address in the calendar’s menu.",
+      answer:
+        "The server answered with an error. Stube tries again every hour. Try again later with Refresh now, or check the address at the publisher.",
+      not_calendar:
+        "The address does not lead to a calendar. The answer may be a web page. Enter the address of the calendar file in the calendar’s menu.",
+      too_large:
+        "The calendar is too large for Stube. Ask the publisher for a smaller calendar, or enter another address.",
+      damaged:
+        "This calendar cannot be read fully. Nothing was changed. Ask the publisher to check the file.",
+      no_uid:
+        "The calendar has an event without a usable ID. Nothing was changed. Ask the publisher to give every event a UID.",
+      private:
+        "Stube cannot tell which events are private, so it did not read this calendar. Nothing was changed. Ask the publisher to mark private events clearly.",
+      empty:
+        "The calendar is empty, so Stube kept its events. The publisher may have cleared it by mistake. Ask the publisher, or unsubscribe in the calendar’s menu.",
+      delayed:
+        "Stube could not read this calendar for some time. It tries again every hour.",
+      sealed:
+        "Stube cannot open the stored address. The events stay. Enter a new address in the calendar’s menu.",
+      unknown:
+        "Stube could not refresh this calendar. Try again later with Refresh now, or enter a new address in the calendar’s menu.",
+    },
+  },
   /** An event, as the form and its details name it. */
   event: {
     onlyDay: (day: string) => `Only ${day}`,
