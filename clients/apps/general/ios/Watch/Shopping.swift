@@ -172,7 +172,7 @@ struct Shopping {
   /// The page that names the household's lists. Today does not.
   var directory: Page? {
     if let page, page.selected != Self.todayRoute { return page }
-    return kept.values.filter { $0.page.selected != Self.todayRoute }
+    return known(at: .now).values.filter { $0.page.selected != Self.todayRoute }
       .max { $0.updated < $1.updated }?.page
   }
   var deadline: Date? { updated.map { Self.expiry(of: page, read: $0) } }
@@ -187,14 +187,18 @@ struct Shopping {
     return min(expiry, calendar.dateInterval(of: .day, for: updated)?.end ?? expiry)
   }
 
-  func pageForList(_ id: String) -> Page? {
-    page?.selected == id ? page : kept[id]?.page
+  func pageForList(_ id: String, at now: Date = .now) -> Page? {
+    page?.selected == id ? page : known(at: now)[id]?.page
+  }
+
+  /// Kept pages that may still be shown.
+  private func known(at now: Date) -> [String: (page: Page, updated: Date)] {
+    kept.filter { now < Self.expiry(of: $0.value.page, read: $0.value.updated) }
   }
 
   /// Shows a page read before while it is read again. False if there is none to show.
   mutating func reopen(_ id: String, at now: Date) -> Bool {
-    guard message == nil, page?.selected != id, let known = kept[id],
-      now < Self.expiry(of: known.page, read: known.updated)
+    guard message == nil, page?.selected != id, let known = known(at: now)[id]
     else { return false }
     page = known.page
     updated = known.updated
@@ -299,7 +303,7 @@ struct Shopping {
 
   mutating func expire(at now: Date) {
     if face?.value(at: now) == nil { face = nil }
-    kept = kept.filter { now < Self.expiry(of: $0.value.page, read: $0.value.updated) }
+    kept = known(at: now)
     guard let deadline, now >= deadline else { return }
     draft = nil
     addition = nil

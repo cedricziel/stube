@@ -521,6 +521,12 @@ extension ShoppingTests {
     #expect(reader.pageForList("b") != nil)
   }
 
+  @Test func expiredPageIsNotShownDuringAChange() {
+    let reader = visited()
+    #expect(reader.pageForList("l", at: now.addingTimeInterval(299)) != nil)
+    #expect(reader.pageForList("l", at: now.addingTimeInterval(300)) == nil)
+  }
+
   @Test(arguments: ["denied", "signedOut", "reset", "unavailable", "offline"])
   func visitedListsGoWithAccess(status: String) {
     var reader = visited()

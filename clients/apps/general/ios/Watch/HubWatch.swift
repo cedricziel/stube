@@ -365,7 +365,7 @@ private struct WatchControls: ViewModifier {
   /// An empty screen shows its own progress.
   private var showsContent: Bool {
     let shopping = phone.shopping
-    let page = list.map(shopping.pageForList) ?? shopping.directory
+    let page = list.map { shopping.pageForList($0) } ?? shopping.directory
     return page != nil || shopping.message != nil
   }
 
