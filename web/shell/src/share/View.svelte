@@ -6,7 +6,7 @@
 <script lang="ts">
   import { CONTRACT_VERSION } from "@stube/sdk";
   import { Button, ProgressBar } from "@stube/ui";
-  import { onDestroy, onMount } from "svelte";
+  import { flushSync, onDestroy, onMount } from "svelte";
   import Mark from "../apps/Mark.svelte";
   import type { BundleInfo, ManifestModule } from "../boot/types.ts";
   import { Progress, type ProgressTask } from "../context/progress.ts";
@@ -41,6 +41,26 @@
   let missing = $state(false);
   let module = $state.raw<ManifestModule>();
   let tasks = $state.raw<readonly ProgressTask[]>([]);
+
+  let header: HTMLElement;
+  let sentence = $state<HTMLElement>();
+  /** The list whose scrolling took the sentence away. */
+  let readPast = $state.raw<Element>();
+
+  /** With large text the sentence takes the room of the list, so it scrolls away with it. */
+  function scrolled(list: Element) {
+    if (readPast) {
+      if (list === readPast && list.scrollTop <= 0) readPast = undefined;
+      return;
+    }
+    const before = header.offsetHeight;
+    if (!sentence || before * 4 < window.innerHeight) return;
+    // Further than it is tall, so that the list isn't back at its top once it is gone.
+    if (list.scrollTop < sentence.offsetHeight + 24) return;
+    const top = list.scrollTop;
+    flushSync(() => (readPast = list));
+    list.scrollTop = top - (before - header.offsetHeight);
+  }
 
   const toasts = new Toasts();
   const progress = new Progress();
@@ -153,12 +173,12 @@
 </script>
 
 <div class="page">
-  <header>
+  <header bind:this={header}>
     <span class="mark"><Mark /></span>
     <div>
       <h1>{phase === "gone" ? w.deadTitle : (title ?? w.shared)}</h1>
-      {#if phase === "open" && !missing}
-        <p>
+      {#if phase === "open" && !missing && !readPast}
+        <p bind:this={sentence}>
           {w.sharedBy}
           {promise(grant.object, w)}
         </p>
@@ -184,6 +204,7 @@
         mountTimeoutMs={20_000}
         context={context(module)}
         onclose={() => (phase = "closed")}
+        onscrolled={scrolled}
         words={{
           loading: w.opening,
           failed: w.didNotLoad,
