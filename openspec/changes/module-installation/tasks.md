@@ -8,7 +8,7 @@ Unblocks the administrator, who today needs the server's files to get a module o
 
 - [x] 1.1 Fail `core_client_reaches_only_its_hosts_also_after_a_redirect` and `core_client_allows_a_full_component` before adding the second constructor to `stube-egress`.
 - [x] 1.2 Fail `module_packages_are_instance_scoped` before adding the migration. State the rollback in the file.
-- [ ] 1.3 Fail `exact_version_becomes_ready`, `changeable_release_is_refused`, `wrong_digest_keeps_nothing`, `other_version_in_the_manifest_is_refused`, `path_as_an_id_writes_nothing`, `unfit_component_names_what_does_not_fit`, `taken_id_is_refused`, `unreachable_github_fails_after_its_retries` and `check_that_ended_the_server_is_not_repeated` before adding the job. Use a fake GitHub behind `HttpOutbound`.
+- [x] 1.3 Fail `exact_version_becomes_ready`, `changeable_release_is_refused`, `wrong_digest_keeps_nothing`, `other_version_in_the_manifest_is_refused`, `path_as_an_id_writes_nothing`, `unfit_component_names_what_does_not_fit`, `taken_id_is_refused`, `unreachable_github_fails_after_its_retries` and `check_that_ended_the_server_is_not_repeated` before adding the job. Use a fake GitHub behind `HttpOutbound`.
 - [ ] 1.4 Fail `household_admin_cannot_manage_packages`, `old_sign_in_is_asked_again`, `repeated_request_fetches_once`, `range_or_other_host_is_refused`, `sixth_waiting_version_is_refused`, `waiting_version_can_be_discarded_in_any_state` and `no_tool_manages_packages` before adding the list, request and discard routes. State the missing MCP tools in the module's documentation, as `instance_audit.rs` does. Regenerate the API clients.
 
 ## 2. Approve it and run it

@@ -35,6 +35,7 @@ opentelemetry_sdk = { workspace = true, default-features = false, features = ["t
 serde.workspace = true
 serde_ignored = { workspace = true }
 serde_json.workspace = true
+sha2.workspace = true
 stube-authz.workspace = true
 stube-blobs.workspace = true
 stube-calendar = { workspace = true, optional = true }
@@ -97,7 +98,6 @@ image = { workspace = true, default-features = false, features = ["jpeg", "png",
 jsonschema = { workspace = true, default-features = false }
 log.workspace = true
 blake3 = { workspace = true }
-sha2.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }
 bytes = { workspace = true }
 futures-util = { workspace = true, default-features = false, features = ["std"] }

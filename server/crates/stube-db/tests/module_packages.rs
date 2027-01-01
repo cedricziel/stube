@@ -33,6 +33,7 @@ const CHECKED: Checked<'_> = Checked {
     module_name: "Shelf",
     manifest: b"manifest",
     component: b"component",
+    sha256: [0; 32],
     actions: serde_json::Value::Null,
 };
 

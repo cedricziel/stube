@@ -458,6 +458,10 @@ async fn faulty_package_is_left_out_and_the_rest_starts() {
             "broken", "core", "dangling", "empty", "endless", "future", "other", "silent", "tables"
         ]
     );
+    // The second one's manifest cannot be read, so only its folder names it.
+    for id in ["renamed", "silent"] {
+        assert!(found.claimed().contains(&id.to_owned()), "{id}");
+    }
     server::load(&sources, found.beside(built_in())).unwrap();
 }
 

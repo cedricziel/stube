@@ -54,17 +54,17 @@ Whether a version *runs* is not a state. The list compares it with the packages 
 
 ### D3. Fetch
 
-The job asks for `repos/{owner}/{name}` and `repos/{owner}/{name}/releases/tags/{tag}`, where the tag is the version with or without `v`. It then loads the two files and checks size and SHA-256. The repository is pinned by GitHub's numeric ID, which survives a rename and differs for a new repository under an old name.
+The job asks for `repos/{owner}/{name}`, which gives the numeric ID, and `repositories/{id}/releases/tags/{tag}`, where the tag is the version with or without `v`. It then loads the two files and checks size and SHA-256. The repository is pinned by GitHub's numeric ID, which survives a rename and differs for a new repository under an old name.
 
 `stube-egress` gets a second constructor for the core with a list of allowed hosts, 20 MiB and 60 seconds. Only `api.github.com`, `github.com` and `release-assets.githubusercontent.com` are allowed, also after a redirect. The address guard stays. Modules keep the present limits.
 
-No GitHub token is stored. Without one GitHub allows 60 requests an hour, and one installation needs about three. If GitHub does not answer or refuses, the job asks up to five times and waits 1, 4, 16 and 64 minutes between, so it outlasts that hour.
+No GitHub token is stored. Without one GitHub allows 60 requests an hour, and one installation needs about three. If GitHub does not answer or refuses, the job asks up to five times and waits 2, 8, 32 and 128 minutes between. The job queue shortens each wait by up to half, and the job still outlasts that hour.
 
 ### D4. Check and review
 
 The same job builds the package from the downloaded bytes, never from a path that the download names. The ID is checked against the rule for module IDs before anything uses it. The job then builds the OpenAPI document next to the built-in modules, as startup does. So a version that is `ready` also starts on this server version. The list of actions is stored with the row, and the review compares it with the approved version's. An action may do more if it moves from reading to changing or to deleting, or if it no longer asks every time.
 
-Asking for the actions runs the component before anyone approved it. That happens in the sandbox, with no member, no Records, and the limits of a call. Compiling has no time limit; the size and structure limits bound it, and it runs outside the request path on the blocking pool. The job's queue joins `SERVER_ONLY_QUEUES`, because only the server knows which packages it loaded.
+Asking for the actions runs the component before anyone approved it. That happens in the sandbox, with no member, no Records, and the limits of a call. Compiling has no time limit; the size and structure limits bound it, and it runs outside the request path on the blocking pool. The job's queue joins `SERVER_ONLY_QUEUES`, because only the server knows which packages it loaded. It checks one version at a time, so a version that ends the server fails alone. Nothing can interrupt a compile, so a server that is told to stop meanwhile ends when the compile does, or when the service manager ends it.
 
 Today a module can reach Records and nothing else, so its actions are all there is to review. When the contract offers more, such as network access, that change must add it to the review.
 
