@@ -325,9 +325,13 @@ without a zone: neither says what the server should write. From group 10 on, `PU
 400 on purpose: the alternative is that they publish. Replacing an event does not
 need it, and refuses another calendar than the one the event is in with 400.
 
-`PATCH` and `DELETE` need `If-Match`. CalDAV `DELETE` without one answers 428, as
-`PUT` does, and 404 for an event that is already gone, so that a phone which lost the
-first answer stops trying. With `recurrence_id`, the value that
+`PATCH` and `DELETE` need `If-Match`. CalDAV `PUT` and `DELETE` also work with neither
+`If-Match` nor `If-None-Match`: `PUT` creates the event or replaces what is there, `DELETE`
+deletes it, and the version before is kept for 30 days. `DELETE` answers 404 for an event that
+is already gone, so that a phone which lost the first answer stops trying. A wildcard, repeated
+or unreadable `If-Match` answers 428. The rule is defined in
+[`contacts-without-condition`](../../dav-writes-without-condition/specs/contacts-without-condition/spec.md).
+With `recurrence_id`, the value that
 `GET /occurrences` returned for that day, they act on one day: a change writes one
 changed `VEVENT`, a deletion adds an `EXDATE` and removes a changed day. Without it
 they act on the series. Changing the start or the repeat of a series that has changed,

@@ -2,7 +2,7 @@
 mod colour;
 mod report;
 use crate::{
-    Store,
+    PutWithoutCondition, Store,
     calendars::{CalendarColour, CalendarKind, Place},
     display::Display,
     import::MAX_EVENTS,
@@ -366,6 +366,10 @@ async fn upload(
             None => needs(Write::Bind, &folder.path),
         });
     }
+    let without_condition = !headers.contains_key(IF_MATCH) && !headers.contains_key(IF_NONE_MATCH);
+    if without_condition {
+        store.readable().map_err(|e| e.status())?;
+    }
     let media = headers
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -379,6 +383,19 @@ async fn upload(
         })
     {
         return Err(Status::UNSUPPORTED_MEDIA_TYPE);
+    }
+    if without_condition {
+        let source = std::str::from_utf8(bytes).map_err(|_| Status::BAD_REQUEST)?;
+        return match store
+            .put_without_condition(folder.place, href, source)
+            .await
+        {
+            Ok(result) => unconditional_put(result, &folder.path),
+            Err(e) if e.status() == Status::BAD_REQUEST => {
+                Ok(calendar_error("<C:valid-calendar-object-resource/>"))
+            }
+            Err(e) => Err(e.status()),
+        };
     }
     let mut edits = headers.get_all(IF_MATCH).iter();
     let mut creates = headers.get_all(IF_NONE_MATCH).iter();
@@ -445,6 +462,7 @@ async fn remove(
     headers: &HeaderMap,
     matching: IfMatch,
 ) -> Result<Response, Status> {
+    use http::header::{IF_MATCH, IF_NONE_MATCH};
     if folder.as_ref().is_none_or(|folder| folder.path == path) {
         return Err(Status::FORBIDDEN);
     }
@@ -452,7 +470,19 @@ async fn remove(
     if !folder.place.edits() {
         return Ok(needs(Write::Unbind, &folder.path));
     }
-    let mut tags = headers.get_all(http::header::IF_MATCH).iter();
+    if !headers.contains_key(IF_MATCH) && !headers.contains_key(IF_NONE_MATCH) {
+        store.readable().map_err(|e| e.status())?;
+        let deleted = store
+            .delete_without_condition(folder.place, href)
+            .await
+            .map_err(|e| e.status())?;
+        return if deleted {
+            Ok(Status::NO_CONTENT.into_response())
+        } else {
+            Err(Status::NOT_FOUND)
+        };
+    }
+    let mut tags = headers.get_all(IF_MATCH).iter();
     if tags.next().and_then(ETag::parse).is_none() || tags.next().is_some() {
         return Err(Status::PRECONDITION_REQUIRED);
     }
@@ -463,6 +493,24 @@ async fn remove(
     matching.check(&current).map_err(|e| e.status())?;
     store.delete(id, tag).await.map_err(|e| e.status())?;
     Ok(Status::NO_CONTENT.into_response())
+}
+
+fn unconditional_put(result: PutWithoutCondition, folder: &str) -> Result<Response, Status> {
+    match result {
+        PutWithoutCondition::Created(tag) => tagged(Status::CREATED, tag),
+        PutWithoutCondition::Replaced(tag) | PutWithoutCondition::Unchanged(Some(tag)) => {
+            tagged(Status::NO_CONTENT, tag)
+        }
+        PutWithoutCondition::Unchanged(None) => Ok(Status::NO_CONTENT.into_response()),
+        PutWithoutCondition::UidConflict(href) => Ok(calendar_error(&format!(
+            "<C:no-uid-conflict><D:href>{folder}{href}</D:href></C:no-uid-conflict>"
+        ))),
+    }
+}
+
+fn tagged(status: Status, tag: Uuid) -> Result<Response, Status> {
+    let tag = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
+    Ok((status, tag, ()).into_response())
 }
 
 /// The refusal of RFC 3744, section 7.1.1, for a calendar that the caller can only see.

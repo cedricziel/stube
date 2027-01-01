@@ -2,7 +2,7 @@
 //! for an assistant. A kept row belongs to its calendar and to the people who saw it; an added
 //! calendar hides older rows from people whose access came later.
 use crate::{
-    Place, Store,
+    CurrentEvent, Place, Store,
     api::{components, inline, operation, parameter, respond, revision_answer},
     database_error,
     fields::{self, CalendarEventFields},
@@ -107,15 +107,6 @@ struct KeptEvent {
     payload: String,
     revision: i64,
     reason: String,
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct CurrentEvent {
-    id: Uuid,
-    href: String,
-    etag: Uuid,
-    payload: String,
-    revision: i64,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -374,7 +365,7 @@ async fn lock_current(
 ) -> Result<Option<CurrentEvent>, Problem> {
     let household = store.tx.household().uuid();
     sqlx::query_as(
-        "SELECT id,href,etag,payload,revision
+        "SELECT id,href,etag,uid,payload,revision
          FROM events
          WHERE household_id=$1 AND uid=$2 AND calendar_id IS NOT DISTINCT FROM $3
          FOR UPDATE",
@@ -406,52 +397,14 @@ async fn restore_over_current(
     current: CurrentEvent,
     range: (Option<f64>, Option<f64>),
 ) -> Result<CalendarRestoredEvent, Problem> {
-    if stube_ical::digest(&current.payload) == stube_ical::digest(&kept.payload) {
-        return shown(place, current.id, current.etag, current.payload).await;
+    let (id, etag) = (current.id, current.etag);
+    match store
+        .replace_over_current(place, &current, &kept.payload, range)
+        .await?
+    {
+        Some(tag) => shown(place, id, tag, kept.payload.clone()).await,
+        None => shown(place, id, etag, current.payload).await,
     }
-    kept::keep(
-        &store.ctx,
-        &mut store.tx,
-        place,
-        kept::Reason::Replaced,
-        kept::DeletedEvent {
-            event_id: Some(current.id),
-            href: current.href.clone(),
-            uid: kept.uid.clone(),
-            payload: current.payload,
-            revision: current.revision,
-        },
-    )
-    .await?;
-    let (first, last) = range;
-    let tag = Uuid::now_v7();
-    let revision: i64 = sqlx::query_scalar(
-        "UPDATE events SET etag=$1,payload=$2,indexed=true,
-                revision=core.next_version(revision),unsearched=false,
-                first_start=to_timestamp($5),last_end=to_timestamp($6)
-         WHERE household_id=$3 AND id=$4 AND etag=$7
-           AND calendar_id IS NOT DISTINCT FROM $8
-         RETURNING revision",
-    )
-    .bind(tag)
-    .bind(&kept.payload)
-    .bind(store.tx.household().uuid())
-    .bind(current.id)
-    .bind(first)
-    .bind(last)
-    .bind(current.etag)
-    .bind(place.column())
-    .fetch_one(store.tx.conn())
-    .await
-    .map_err(database_error)?;
-    store
-        .searched(
-            place.global_id()?,
-            (current.id, revision, tag),
-            crate::search::Words::of(&kept.payload),
-        )
-        .await?;
-    shown(place, current.id, tag, kept.payload.clone()).await
 }
 
 async fn free_href(store: &mut Store, place: Place, preferred: &str) -> Result<String, Problem> {
