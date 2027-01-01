@@ -1085,7 +1085,7 @@
         <IconButton label={t.back} icon="chevron-left" onclick={onback} />
       {/if}
       <!-- The page says its title itself: here it is for the eye only. -->
-      <p class="path" class:scrolled>
+      <p class={["path", { scrolled }]}>
         {#if where}<span class="where">{where}</span><span aria-hidden="true">
             ›
           </span>{/if}<span class="file">{title}</span>
@@ -1145,10 +1145,14 @@
   <!-- Focusable where nothing in it is, so the keyboard can scroll a long note. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
-    class="body"
-    class:text={phase === "ready" && !writing && text.trim() !== ""}
-    class:page={phase === "ready" && writing}
-    class:named={phase === "ready" && above}
+    class={[
+      "body",
+      {
+        text: phase === "ready" && !writing && text.trim() !== "",
+        page: phase === "ready" && writing,
+        named: phase === "ready" && above,
+      },
+    ]}
     bind:this={page}
     {@attach aboveKeyboard}
     {onscroll}
@@ -1180,7 +1184,7 @@
     aria-label={lost && !changed ? t.note : title}
   >
     {#if phase === "ready" && above && !(lost && !changed)}
-      <h1 class="name" class:gone={begins}>
+      <h1 class={["name", { gone: begins }]}>
         {#if begins}
           {title}
         {:else if entry && canEdit}

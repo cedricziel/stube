@@ -188,6 +188,8 @@
           loading: w.opening,
           failed: w.didNotLoad,
           advice: w.checkConnection,
+          unfit: w.didNotLoad,
+          tryAgain: w.tryAgain,
         }}
       />
     {/if}

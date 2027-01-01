@@ -280,6 +280,23 @@ it("an app that did not load says to check the connection and loads again", asyn
   });
 });
 
+it("offers to load an app again in German", async () => {
+  const language = vi
+    .spyOn(navigator, "language", "get")
+    .mockReturnValue("de-DE");
+  // Files speaks German, so the page around it does too.
+  const object = FOLDER.replace("fixture", "files");
+  const entry = script(`throw new Error("weak signal");`);
+  try {
+    await withPage(server(entry, { ...granted, object }), async (target) => {
+      await says(target, "Das konnte nicht geladen werden");
+      await button(target, "Noch einmal versuchen");
+    });
+  } finally {
+    language.mockRestore();
+  }
+});
+
 it("says it is loading until the app is there", async () => {
   const entry = script(`
     await new Promise((done) => { globalThis.__arrive = done; });

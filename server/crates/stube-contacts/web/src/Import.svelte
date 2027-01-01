@@ -200,7 +200,7 @@
   {/if}
 {/snippet}
 {#snippet left(report: Report, was: boolean)}
-  {@const { left_out, filled, converted } = report.counts}
+  {const { left_out, filled, converted } = $derived(report.counts)}
   {@render notes(
     was ? t.leftOut(left_out) : t.willLeaveOut(left_out),
     report.left_out,
@@ -219,7 +219,7 @@
     {result ? t.finished : t.title}
   </h2>
   {#if result}
-    {@const { added, unchanged, kept, replaced } = result.counts}
+    {const { added, unchanged, kept, replaced } = $derived(result.counts)}
     <p role="status">
       {t.result.all(added + unchanged + kept + replaced, name)}
     </p>
@@ -265,7 +265,7 @@
       {#if checking}
         <Spinner label={t.checking} />
       {:else if preview}
-        {@const { unchanged, left_out } = preview.counts}
+        {const { unchanged, left_out } = $derived(preview.counts)}
         <div class="preview">
           <p role="status">
             {#if added}

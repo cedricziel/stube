@@ -2579,6 +2579,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/module-packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["coreAdminListModulePackages"];
+        put?: never;
+        post: operations["coreAdminRequestModulePackage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/module-packages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["coreAdminDiscardModulePackage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/authz/audit": {
         parameters: {
             query?: never;
@@ -6319,6 +6351,59 @@ export interface components {
             surface?: Record<string, unknown> | null;
             /** @description The module version. */
             version: string;
+        };
+        /** @description One version of a module that somebody asked for. */
+        ModulePackage: {
+            /** @description What the module can do; empty until it was checked. */
+            actions: components["schemas"]["ModulePackageAction"][];
+            /** @description Why it failed. */
+            failure?: string | null;
+            /** @description What does not fit, for the module's author. */
+            failure_detail?: string | null;
+            /** @description The version's UUID on this server. */
+            id: string;
+            /** @description The module's ID, once it was checked. */
+            module_id?: string | null;
+            /** @description The module's name, once it was checked. */
+            module_name?: string | null;
+            /** @description The repository, as `owner/name`. */
+            repository: string;
+            /**
+             * Format: date-time
+             * @description When somebody asked for it.
+             */
+            requested_at: string;
+            /** @description The SHA-256 over both files in hexadecimal, once they were checked. */
+            sha256?: string | null;
+            /** @description `fetching`, `checking`, `failed`, `ready`, `approved` or `retired`. */
+            state: string;
+            /** @description The version. */
+            version: string;
+        };
+        /** @description What one action of a module can do. */
+        ModulePackageAction: {
+            /** @description The action's name. */
+            action: string;
+            /** @description Whether an assistant asks the member before every call. */
+            asks: boolean;
+            /** @description What assistants are told about it. */
+            description: string;
+            /** @description What it does to records: `read`, `write` or `delete`. */
+            effect: string;
+            /** @description Its title. */
+            title: string;
+        };
+        /** @description Asks for one version of a module. */
+        ModulePackageRequest: {
+            /** @description The public repository on GitHub, as `owner/name` or its address. */
+            repository: string;
+            /** @description The exact version, such as `1.2.0`. */
+            version: string;
+        };
+        /** @description The versions of modules on this server, newest first. */
+        ModulePackages: {
+            /** @description The versions. */
+            items: components["schemas"]["ModulePackage"][];
         };
         /** @description The response of an accepted purge. */
         ModulePurgeAccepted: {
@@ -22882,6 +22967,209 @@ export interface operations {
                 };
             };
             /** @description Job cannot be retried */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminListModulePackages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModulePackages"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminRequestModulePackage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModulePackageRequest"];
+            };
+        };
+        responses: {
+            /** @description The version, which is fetched now */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModulePackage"];
+                };
+            };
+            /** @description Not an exact version on GitHub */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many versions wait, or installing is off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminDiscardModulePackage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The version's UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version and its files are gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version was approved */
             409: {
                 headers: {
                     [name: string]: unknown;

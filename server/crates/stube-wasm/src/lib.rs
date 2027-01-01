@@ -20,7 +20,7 @@ use wasmtime::{Config, Engine, Store, UpdateDeadline};
 use bindings::stube::core::mcp_types::ToolSpec as Tool;
 use bindings::{WasmModule, WasmModulePre};
 pub use limits::Limits;
-pub use module::{Package, PackageError};
+pub use module::{MANIFEST, Offer, Package, PackageError};
 pub use records::{Caller, Rights, Seen};
 use state::State;
 

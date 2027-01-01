@@ -26,7 +26,8 @@
     type Table,
     type TaskList,
   } from "./client.ts";
-  import { problemWords } from "./model.ts";
+  import { problemWords, routeOf, type Screen } from "./model.ts";
+  import Editor from "./Editor.svelte";
   import TurnOn from "./TurnOn.svelte";
   import { texts } from "./texts/index.ts";
 
@@ -54,7 +55,12 @@
     pending?: Pending;
     failed: string;
   }
+  let route = $state.raw<Screen>(
+    untrack(() => routeOf(ctx.route.path) ?? "list"),
+  );
+  let returning = false;
   let heading = $state<HTMLElement>();
+  let newButton = $state<HTMLElement>();
   let rules = $state.raw<Rule[]>();
   let nextCursor = $state.raw<string | null>(null);
   let tables = $state.raw<Table[]>([]);
@@ -187,7 +193,42 @@
   function reread() {
     if (!still()) return;
     refreshSignal++;
-    void loadList(true);
+    if (route === "list") void loadList(true);
+  }
+
+  function follow(path: string) {
+    const next = routeOf(path);
+    if (next === undefined) {
+      route = "list";
+      ctx.navigate("/", { replace: true });
+      void loadList(false);
+      return;
+    }
+    if (next === route) return;
+    route = next;
+    if (next === "editor") {
+      turningOn = undefined;
+      notice = "";
+      return;
+    }
+    void loadList(false);
+    void tick().then(() => {
+      if (!alive || route !== "list") return;
+      if (returning) {
+        returning = false;
+        newButton?.querySelector<HTMLElement>("button")?.focus();
+      } else heading?.focus();
+    });
+  }
+
+  function closeEditor() {
+    returning = true;
+    ctx.navigate("/", { replace: true });
+  }
+
+  function finishedEditor(message: string) {
+    notice = message;
+    closeEditor();
   }
 
   function updateRule(next: Rule) {
@@ -278,6 +319,9 @@
 
   onMount(() => {
     alive = true;
+    const stopRoute = ctx.onRouteChange(({ path }) => {
+      follow(path);
+    });
     ctx.signal.addEventListener("abort", () => {
       alive = false;
       clearAll();
@@ -299,12 +343,22 @@
     } catch {
       stopEvents = undefined;
     }
-    void loadList(false);
-    void tick().then(() => {
-      if (alive) heading?.focus();
-    });
+    const initial = routeOf(ctx.route.path);
+    if (initial === undefined) {
+      route = "list";
+      ctx.navigate("/", { replace: true });
+      void loadList(false);
+    } else {
+      route = initial;
+      if (initial === "list") void loadList(false);
+    }
+    if (route === "list")
+      void tick().then(() => {
+        if (alive && route === "list") heading?.focus();
+      });
     return () => {
       alive = false;
+      stopRoute();
       stopFocus();
       stopEvents?.();
       document.removeEventListener("visibilitychange", onVisibility);
@@ -313,72 +367,97 @@
   });
 </script>
 
-<section class="page" aria-label={t.list.title}>
-  <h1 bind:this={heading} tabindex="-1">{t.list.title}</h1>
-  <p class="live" class:shown={notice !== ""} role="status" aria-live="polite">
-    {notice}
-  </p>
-  {#if loading && rules === undefined}
-    <div class="center"><Spinner label={t.list.loading} /></div>
-  {:else if problem}
-    <ProblemView {problem} onretry={() => void loadList(false)} />
-  {:else if rules?.length === 0}
-    <EmptyState icon="play" title={t.list.empty} description={t.list.start} />
-  {:else if rules}
-    <ul class="rules" aria-label={t.list.yours}>
-      {#each rules as rule (rule.id)}
-        <li class="rule">
-          <div class="rule-text">
-            {#if rule.available}
-              <span class="label">{rule.label ?? t.list.unnamed}</span>
-              <span class="meta">
-                {t.list.tableAndList(tableNameOf(rule), listNameOf(rule))}
-              </span>
-            {:else}
-              <span class="meta">{t.list.stopped}</span>
-            {/if}
-          </div>
-          <div class="rule-side">
-            <span class="state">{rule.enabled ? t.list.on : t.list.off}</span>
-            {#if rule.enabled}
-              <Button
-                loading={off?.id === rule.id && off.busy}
-                onclick={() => void turnOff(rule)}
-              >
-                {off?.id === rule.id && off.pending && !off.busy
-                  ? t.buttons.tryAgain
-                  : t.list.turnOff}
-              </Button>
-            {:else if rule.available}
-              <Button
-                onclick={() => {
-                  turningOn = rule;
-                }}
-              >
-                {t.list.turnOn}
-              </Button>
-            {/if}
-          </div>
-          {#if off?.id === rule.id && off.failed}<p role="alert">
-              {off.failed}
-            </p>{/if}
-        </li>
-      {/each}
-    </ul>
-    {#if moreFailed}<p role="alert">{moreFailed}</p>{/if}
-    {#if nextCursor !== null}
-      <div class="more">
+{#if route === "editor"}
+  <Editor
+    {ctx}
+    {refreshSignal}
+    onfinished={finishedEditor}
+    onclose={closeEditor}
+  />
+{:else}
+  <section class="page" aria-label={t.list.title}>
+    <header class="head">
+      <h1 bind:this={heading} tabindex="-1">{t.list.title}</h1>
+      <span class="new" bind:this={newButton}>
         <Button
-          loading={loadingMore}
-          disabled={loading || loadingMore}
-          onclick={() => void moreRules()}
+          variant="primary"
+          onclick={() => {
+            ctx.navigate("/new");
+          }}
         >
-          {moreFailed ? t.buttons.tryAgain : t.list.more}
+          {t.list.new}
         </Button>
-      </div>
+      </span>
+    </header>
+    <p
+      class={["live", { shown: notice !== "" }]}
+      role="status"
+      aria-live="polite"
+    >
+      {notice}
+    </p>
+    {#if loading && rules === undefined}
+      <div class="center"><Spinner label={t.list.loading} /></div>
+    {:else if problem}
+      <ProblemView {problem} onretry={() => void loadList(false)} />
+    {:else if rules?.length === 0}
+      <EmptyState icon="play" title={t.list.empty} description={t.list.start} />
+    {:else if rules}
+      <ul class="rules" aria-label={t.list.yours}>
+        {#each rules as rule (rule.id)}
+          <li class="rule">
+            <div class="rule-text">
+              {#if rule.available}
+                <span class="label">{rule.label ?? t.list.unnamed}</span>
+                <span class="meta">
+                  {t.list.tableAndList(tableNameOf(rule), listNameOf(rule))}
+                </span>
+              {:else}
+                <span class="meta">{t.list.stopped}</span>
+              {/if}
+            </div>
+            <div class="rule-side">
+              <span class="state">{rule.enabled ? t.list.on : t.list.off}</span>
+              {#if rule.enabled}
+                <Button
+                  loading={off?.id === rule.id && off.busy}
+                  onclick={() => void turnOff(rule)}
+                >
+                  {off?.id === rule.id && off.pending && !off.busy
+                    ? t.buttons.tryAgain
+                    : t.list.turnOff}
+                </Button>
+              {:else if rule.available}
+                <Button
+                  onclick={() => {
+                    turningOn = rule;
+                  }}
+                >
+                  {t.list.turnOn}
+                </Button>
+              {/if}
+            </div>
+            {#if off?.id === rule.id && off.failed}<p role="alert">
+                {off.failed}
+              </p>{/if}
+          </li>
+        {/each}
+      </ul>
+      {#if moreFailed}<p role="alert">{moreFailed}</p>{/if}
+      {#if nextCursor !== null}
+        <div class="more">
+          <Button
+            loading={loadingMore}
+            disabled={loading || loadingMore}
+            onclick={() => void moreRules()}
+          >
+            {moreFailed ? t.buttons.tryAgain : t.list.more}
+          </Button>
+        </div>
+      {/if}
     {/if}
-  {/if}
-</section>
+  </section>
+{/if}
 
 {#if turningOn}
   <TurnOn
@@ -401,8 +480,16 @@
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
   }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+  }
   h1 {
-    margin: 0 0 var(--space-4);
+    margin: 0;
     font: var(--type-title);
     letter-spacing: var(--type-title-tracking);
     overflow-wrap: anywhere;

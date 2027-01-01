@@ -53,7 +53,7 @@
   );
 </script>
 
-<div class="frame" class:narrow bind:this={frame}>
+<div class={["frame", { narrow }]} bind:this={frame}>
   <div class="cover" data-album-header data-plain={pictured ? undefined : ""}>
     {#if pictured && source}
       <img

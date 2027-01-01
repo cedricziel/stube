@@ -286,7 +286,7 @@
         scrollTop = viewport?.scrollTop ?? 0;
       }}
       {onkeydown}
-      use:itemMenu={{ items: "[data-index]", ask: askMenu }}
+      {@attach itemMenu({ items: "[data-index]", ask: askMenu })}
       {onclick}
       ondblclick={(event) => {
         const item = items[indexAt(event) ?? -1];
@@ -299,11 +299,10 @@
         style:height="{(rows + (more === 'loading' ? 1 : 0)) * rowHeight}px"
       >
         {#each visible as { item, k, index } (k)}
-          {@const isSelected = chosen.has(k)}
+          {const isSelected = $derived(chosen.has(k))}
           <div
             id="{id}-{index}"
-            class="item"
-            class:active={index === active}
+            class={["item", { active: index === active }]}
             role="option"
             aria-selected={isSelected}
             aria-setsize={more === undefined ? items.length : -1}

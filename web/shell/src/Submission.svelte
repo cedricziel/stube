@@ -230,7 +230,7 @@
     {:else if phase === "reopen"}
       <p role="status">{w.reopen}</p>
     {:else if phase === "full"}
-      <p role="status" tabindex="-1" use:land>
+      <p role="status" tabindex="-1" {@attach land}>
         {t.full}
       </p>
       {#if sent > 0}<p>{t.sentBefore(sent)}</p>{/if}
@@ -275,12 +275,12 @@
         <Button variant="primary" type="submit">{w.continue}</Button>
       </form>
     {:else if phase === "sent"}
-      <p role="status" tabindex="-1" use:land>
+      <p role="status" tabindex="-1" {@attach land}>
         {t.sent(sent)}
       </p>
       <Button variant="primary" onclick={addMore}>{t.addMore}</Button>
     {:else if phase === "sending"}
-      <div class="progress" tabindex="-1" use:land>
+      <div class="progress" tabindex="-1" {@attach land}>
         <p role="status">
           {t.sending(sent + 1, sent + queue.length)}
           {#if waiting}{t.waiting}{/if}
@@ -333,7 +333,7 @@
       </div>
     {/if}
     {#if message && phase === "password"}<p role="alert">{message}</p>
-    {:else if message}<p role="alert" tabindex="-1" use:land>{message}</p>
+    {:else if message}<p role="alert" tabindex="-1" {@attach land}>{message}</p>
       {#if sent > 0}<p>{t.sentBefore(sent)}</p>{/if}{/if}
   </section>
 </main>

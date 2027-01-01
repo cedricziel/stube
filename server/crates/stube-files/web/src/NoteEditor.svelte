@@ -406,7 +406,7 @@
     {#if parent && open && !reading && (!source || name)}
       {#await recovery then module}
         {#if module}
-          {@const DraftCopy = module.default}
+          {const DraftCopy = $derived(module.default)}
           <DraftCopy
             {ctx}
             {parent}

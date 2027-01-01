@@ -39,7 +39,7 @@
 </script>
 
 {#snippet trigger()}
-  {@const attributes = {
+  {const attributes = $derived({
     id: `${id}-button`,
     size,
     popovertarget: `${id}-menu`,
@@ -56,7 +56,7 @@
     onclick: () => {
       focus = "first";
     },
-  }}
+  })}
   {#if icon}
     <IconButton
       {...attributes}

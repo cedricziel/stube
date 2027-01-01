@@ -3,7 +3,7 @@
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use stube_db::Db;
 use stube_db::migrate::{MigrationSource, migrate};
-use stube_db::testing::{TestDb, core_migrations_before_record_approvals};
+use stube_db::testing::{TestDb, core_migrations_until};
 use stube_sdk::Migration;
 
 const ROLLBACK_BEGIN: &str = "-- ROLLBACK SQL BEGIN";
@@ -54,7 +54,7 @@ async fn record_approvals_rollback_and_reapply() {
     migrate(
         db,
         &[
-            stube_db::core_migrations(),
+            core_migrations_until(15),
             stube_identity::migrations(),
             crate::migrations(),
         ],
@@ -114,7 +114,7 @@ async fn record_approvals_rollback_and_reapply() {
     let pre = migrate(
         db,
         &[
-            core_migrations_before_record_approvals(),
+            core_migrations_until(14),
             stube_identity::migrations(),
             MigrationSource::core("authz", &authz_migrations[..7]),
         ],
@@ -126,7 +126,7 @@ async fn record_approvals_rollback_and_reapply() {
     let reapplied = migrate(
         db,
         &[
-            stube_db::core_migrations(),
+            core_migrations_until(15),
             stube_identity::migrations(),
             crate::migrations(),
         ],

@@ -17,7 +17,8 @@ use crate::state::State;
 type Answer<T> = wasmtime::Result<Result<T, wit::Problem>>;
 
 /// What an action declared that it does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Rights {
     /// It only reads.
     Read,

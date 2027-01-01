@@ -91,23 +91,23 @@ fn refused(args: &[&str], config: &str) -> (Option<i32>, String) {
 }
 
 #[test]
-fn the_upload_expiry_queue_cannot_be_moved_to_a_worker() {
-    let (code, output) = refused(&[], "[jobs.queues.core-uploads]\nrun_in = \"worker\"\n");
+fn the_queues_of_the_server_cannot_be_moved_to_a_worker() {
+    for queue in ["core-uploads", "core-modules"] {
+        let section = format!("jobs.queues.{queue}");
+        let (code, output) = refused(&[], &format!("[{section}]\nrun_in = \"worker\"\n"));
 
-    assert_eq!(code, Some(2), "{output}");
-    assert!(
-        output.contains("jobs.queues.core-uploads.run_in"),
-        "{output}"
-    );
+        assert_eq!(code, Some(2), "{output}");
+        assert!(output.contains(&format!("{section}.run_in")), "{output}");
+    }
 }
 
 #[test]
-fn a_worker_refuses_the_upload_expiry_queue() {
-    let (code, output) = refused(&["worker", "--queues", "default,core-uploads"], "");
+fn a_worker_refuses_the_queues_of_the_server() {
+    for queue in ["core-uploads", "core-modules"] {
+        let (code, output) = refused(&["worker", "--queues", &format!("default,{queue}")], "");
 
-    assert_eq!(code, Some(1), "{output}");
-    assert!(
-        output.contains("a worker cannot run the queue `core-uploads`"),
-        "{output}"
-    );
+        assert_eq!(code, Some(1), "{output}");
+        let refusal = format!("a worker cannot run the queue `{queue}`");
+        assert!(output.contains(&refusal), "{output}");
+    }
 }

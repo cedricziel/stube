@@ -63,7 +63,7 @@
       />
     </div>
   {:else}
-    {@const known = names}
+    {const known = $derived(names)}
     <AlbumGrid
       {api}
       {items}

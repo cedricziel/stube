@@ -1091,10 +1091,10 @@
   {:else}
     <div
       class="workspace"
-      use:itemMenu={{
+      {@attach itemMenu({
         items: "[data-item]",
         ask: (item, at) => menus?.ask(item, at) ?? false,
-      }}
+      })}
     >
       <nav aria-label={t.nav}>
         <div class="wide">
@@ -1423,7 +1423,7 @@
             <p>
               {notice.text}
               {#if notice.undo}
-                {@const offer = notice.undo}
+                {const offer = $derived(notice.undo)}
                 <Button
                   variant="quiet"
                   size="sm"
@@ -1460,11 +1460,12 @@
             {t.state.stale}
           </p>{/if}
         {#each [false, true] as done (done)}
-          {@const group =
+          {const group = $derived(
             rows?.filter(
               (row) =>
                 (row.id === edited?.id ? editedDone : isDone(row)) === done,
-            ) ?? []}
+            ) ?? [],
+          )}
           {#if group.length}
             {#if done}
               <div class="completed">
@@ -1483,8 +1484,10 @@
             {/if}
             <ul>
               {#each group as item (("title" in item ? "weekly" : "once") + item.id)}
-                {@const title = "title" in item ? item.title : item.label}
-                {@const action = completeWord(item)}
+                {const title = $derived(
+                  "title" in item ? item.title : item.label,
+                )}
+                {const action = $derived(completeWord(item))}
                 <li
                   data-item={looks || edited?.id === item.id
                     ? undefined
@@ -1523,15 +1526,17 @@
                       oncancel={() => void closeEditor()}
                     />
                   {:else}
-                    <span class:done>
+                    <span class={{ done }}>
                       <b>{title}</b>
                       {#if "title" in item}
-                        {@const when = dueWords(
-                          item.due_on,
-                          new Date(),
-                          ctx.session.timeZone,
-                          ctx.session.locale,
-                          t.due,
+                        {const when = $derived(
+                          dueWords(
+                            item.due_on,
+                            new Date(),
+                            ctx.session.timeZone,
+                            ctx.session.locale,
+                            t.due,
+                          ),
                         )}
                         <small>
                           {t.task.due_on(
@@ -1584,7 +1589,7 @@
       </article>
     </div>
     {#if moving}
-      {@const { row, to } = moving}
+      {const { row, to } = $derived(moving)}
       <Dialog
         bind:open={
           () => true,
@@ -1615,7 +1620,7 @@
       </Dialog>
     {/if}
     {#if deleting}
-      {@const list = deleting}
+      {const list = $derived(deleting)}
       <Dialog
         bind:open={
           () => true,
@@ -1644,7 +1649,7 @@
       </Dialog>
     {/if}
     {#if leaving}
-      {@const list = leaving}
+      {const list = $derived(leaving)}
       <Dialog
         bind:open={
           () => true,
@@ -1671,7 +1676,7 @@
       </Dialog>
     {/if}
     {#if taking}
-      {@const list = taking}
+      {const list = $derived(taking)}
       <Dialog
         bind:open={
           () => true,
@@ -1696,7 +1701,7 @@
       </Dialog>
     {/if}
     {#if sharing}
-      {@const { id, name } = sharing}
+      {const { id, name } = $derived(sharing)}
       <ShareDialog
         {ctx}
         object={idOf(sharing)}

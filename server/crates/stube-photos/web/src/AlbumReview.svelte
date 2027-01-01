@@ -116,10 +116,8 @@
   function watchCancel(node: HTMLElement) {
     const dialog = node.closest("dialog");
     dialog?.addEventListener("cancel", cancel);
-    return {
-      destroy() {
-        dialog?.removeEventListener("cancel", cancel);
-      },
+    return () => {
+      dialog?.removeEventListener("cancel", cancel);
     };
   }
 </script>
@@ -137,7 +135,7 @@
   />
 </span>
 <Dialog bind:open title={words.title} onclose={clear}>
-  <div class="review" use:watchCancel>
+  <div class="review" {@attach watchCancel}>
     {#if unavailable}
       <p role="status">{words.unavailable}</p>
     {:else if review && identity}

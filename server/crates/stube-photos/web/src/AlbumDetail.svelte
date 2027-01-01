@@ -284,7 +284,7 @@
   /** Below the compact breakpoint there is room for Add photos and Share; the rest goes into a menu. */
   let width = $state(0);
   const narrow = $derived(width > 0 && width < 496);
-  function measured(node: HTMLElement): { destroy: () => void } | undefined {
+  function measured(node: HTMLElement): (() => void) | undefined {
     if (typeof ResizeObserver === "undefined") return;
     const measure = (): void => {
       width = node.clientWidth;
@@ -294,10 +294,8 @@
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    return {
-      destroy: () => {
-        observer.disconnect();
-      },
+    return () => {
+      observer.disconnect();
     };
   }
   let download: { start: () => void } | undefined = $state();
@@ -464,9 +462,9 @@
   aria-busy={status === "loading" || undefined}
   data-album-detail
   ondrop={drop}
-  use:measured
+  {@attach measured}
 >
-  <div class="head" class:narrow data-album-actions>
+  <div class={["head", { narrow }]} data-album-actions>
     {#if narrow}
       <span>
         <IconButton label={texts.back} icon="chevron-left" onclick={onback} />
@@ -567,7 +565,7 @@
         {texts.sharedBy(ownerName)}
       </p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
-    {@const opened = album}
+    {const opened = $derived(album)}
     <Lazy
       load={() => import("./EditAlbumDialog.svelte")}
       wanted={editing}
@@ -588,8 +586,8 @@
       {/snippet}
     </Lazy>
     {#if offersAdding(album)}
-      {@const target = album.id}
-      {@const name = album.title}
+      {const target = $derived(album.id)}
+      {const name = $derived(album.title)}
       <Lazy
         load={() => import("./AddPhotos.svelte")}
         wanted={adding}

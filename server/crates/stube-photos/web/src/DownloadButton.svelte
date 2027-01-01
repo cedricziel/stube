@@ -115,7 +115,7 @@
 <!-- The note takes a row of its own below the buttons, so that it moves none of them. It is always in
      the page, so that a screen reader which watches it sees the text arrive; it is not a `status`
      region, as the page keeps exactly one of those. -->
-<span class="line" class:empty={!text && !retry} data-download-note>
+<span class={["line", { empty: !text && !retry }]} data-download-note>
   <span class="note" aria-live="polite">{text}</span>
   {#if retry}
     <Button variant="quiet" onclick={() => void start()}>

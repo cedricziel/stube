@@ -256,11 +256,10 @@
 </script>
 
 {#snippet face(item: FileNode, size: "md" | "lg")}
-  {@const src = previews?.url(item)}
+  {const src = $derived(previews?.url(item))}
   {#if src}
     <img
-      class="preview"
-      class:page={item.media_type === "application/pdf"}
+      class={["preview", { page: item.media_type === "application/pdf" }]}
       {src}
       alt=""
     />
@@ -283,10 +282,14 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   bind:this={host}
-  class="items {view}"
+  class={[
+    `items ${view}`,
+    {
+      headed: view === "list" && items.length > 0,
+      sharing: view === "list" && sharing !== undefined,
+    },
+  ]}
   bind:clientWidth={width}
-  class:headed={view === "list" && items.length > 0}
-  class:sharing={view === "list" && sharing !== undefined}
   onclick={ontap}
   onpointerdown={press}
   onpointerup={lift}
@@ -324,7 +327,7 @@
     <div class="body" bind:clientHeight={height}>
       <ListView {...common} bind:selected bind:scrollTop {rowHeight} {empty}>
         {#snippet row(item: FileNode)}
-          {@const said = note?.(item)}
+          {const said = $derived(note?.(item))}
           <div class="row" data-node={item.id}>
             <span class="title">
               <span
@@ -337,7 +340,7 @@
               </span>
               <span class="names">
                 <span class="name">{item.name}</span>
-                <span class="under" class:noted={said}>
+                <span class={["under", { noted: said }]}>
                   {said ??
                     [formats.day(item.modified_at), amount(item)]
                       .filter(Boolean)
@@ -368,7 +371,7 @@
         {empty}
       >
         {#snippet row(item: FileNode)}
-          {@const said = note?.(item)}
+          {const said = $derived(note?.(item))}
           <div class="tile" data-node={item.id}>
             <span class="glyph" {@attach previews?.watch(item)}>
               {@render face(item, "lg")}

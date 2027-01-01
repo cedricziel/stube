@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use sqlx::{Connection, PgConnection};
 use stube_db::migrate::{MigrateReport, MigrationSource, migrate};
-use stube_db::testing::{TestDb, core_migrations_before_record_approvals};
+use stube_db::testing::{TestDb, core_migrations_until};
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::scope::{TxScope, TxSource};
@@ -18,7 +18,7 @@ async fn migrate_pre_approval(db: &Db, authz_migrations: &'static [Migration]) {
     migrate(
         db,
         &[
-            core_migrations_before_record_approvals(),
+            core_migrations_until(14),
             stube_identity::migrations(),
             MigrationSource::core("authz", &authz_migrations[..7]),
         ],
@@ -31,7 +31,7 @@ async fn migrate_approvals(db: &Db, authz_migrations: &'static [Migration]) -> M
     migrate(
         db,
         &[
-            stube_db::core_migrations(),
+            core_migrations_until(15),
             MigrationSource::core("authz", authz_migrations),
         ],
     )

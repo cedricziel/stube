@@ -1482,7 +1482,7 @@
   bind:this={root}
   bind:offsetWidth={width}
   aria-label={t.calendar}
-  class:beside={beside && !form && !subscribing}
+  class={{ beside: beside && !form && !subscribing }}
 >
   {#if subscribing}
     {#if problem}
@@ -1543,7 +1543,7 @@
     />
   {:else}
     {#if beside}
-      <aside use:itemMenu={{ items: ITEMS, ask: askMenu }}>
+      <aside {@attach itemMenu({ items: ITEMS, ask: askMenu })}>
         {@render add()}
         <Calendars
           places={places ?? []}
@@ -1558,7 +1558,7 @@
       </aside>
     {/if}
     <div class="main">
-      <header class:narrow>
+      <header class={{ narrow }}>
         <h2 aria-live="polite">{narrow ? shortName : name}</h2>
         {#if narrow && !problem}
           {@render list()}
@@ -1625,7 +1625,7 @@
             {t.page.incomplete((places?.length ?? 0) > 1)}
           </p>
         {/if}
-        <div class="items" use:itemMenu={{ items: ITEMS, ask: askMenu }}>
+        <div class="items" {@attach itemMenu({ items: ITEMS, ask: askMenu })}>
           {#if shown !== "month" && !strip}
             {#if opening}<Spinner label={t.page.opening} />{/if}
             {#if !events}<Spinner label={t.page.loading} />{/if}
@@ -1695,7 +1695,7 @@
         title={t.calendars}
       >
         {#if notice}<p role="alert">{notice}</p>{/if}
-        <div use:itemMenu={{ items: ITEMS, ask: askInPanel }}>
+        <div {@attach itemMenu({ items: ITEMS, ask: askInPanel })}>
           <Calendars
             places={places ?? []}
             {hidden}
@@ -1769,7 +1769,7 @@
     />
   {/if}
   {#if listing}
-    {@const day = listing}
+    {const day = $derived(listing)}
     <Dialog
       bind:open={
         () => true,
@@ -1779,7 +1779,7 @@
       }
       title={dateFormat(locale, { dateStyle: "full" })(day)}
     >
-      <div use:itemMenu={{ items: ITEMS, ask: askListed }}>
+      <div {@attach itemMenu({ items: ITEMS, ask: askListed })}>
         {@render rows(day)}
       </div>
       <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
@@ -1790,7 +1790,7 @@
     </Dialog>
   {/if}
   {#if choosing}
-    {@const event = choosing}
+    {const event = $derived(choosing)}
     <Dialog
       bind:open={
         () => true,

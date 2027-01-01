@@ -158,7 +158,7 @@
 <nav class="sidebar" data-photos-sections aria-label={texts.nav.sections}>
   <div
     class="scroll"
-    use:itemMenu={{
+    {@attach itemMenu({
       items: "[data-album-row]",
       ask: (item, at) => {
         const album = [...own, ...shared].find(
@@ -166,7 +166,7 @@
         );
         return album !== undefined && onmenu(album, at);
       },
-    }}
+    })}
   >
     {#each views as view (view.id)}
       {@render place(view.id, view.label, view.icon, () => {

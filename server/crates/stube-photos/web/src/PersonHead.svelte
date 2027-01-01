@@ -74,7 +74,7 @@
   });
 </script>
 
-<div class="head" class:compact>
+<div class={["head", { compact }]}>
   <IconButton icon="chevron-left" label={texts.back} onclick={onback} />
   <h1 bind:this={heading} tabindex="-1" title={known?.name}>
     {known ? (known.name ?? texts.unnamed) : texts.person}

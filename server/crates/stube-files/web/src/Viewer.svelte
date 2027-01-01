@@ -511,7 +511,7 @@
   {#if onclose}
     <IconButton label={t.close} icon="close" onclick={onclose} />
   {:else if back}
-    {@const to = back}
+    {const to = $derived(back)}
     <IconButton
       label={frame.back}
       icon="chevron-left"
@@ -544,12 +544,12 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {@const { node, preview, body, offer, note, letter, paper } = shown}
-    {@const saying = writing && pane?.saying()}
-    {@const url = preview === "text" ? null : body}
+    {const { node, preview, body, offer, note, letter, paper } =
+      $derived(shown)}
+    {const saying = $derived(writing && pane?.saying())}
+    {const url = $derived(preview === "text" ? null : body)}
     <header
-      class="bar"
-      class:many={preview === "text" && (letter ?? isNote(node))}
+      class={["bar", { many: preview === "text" && (letter ?? isNote(node)) }]}
     >
       {@render backButton()}
       <Icon name={iconOf(node)} />
@@ -614,7 +614,7 @@
           </div>
         </div>
       {:else if writing}
-        {@const { Pane, desk, read } = writing}
+        {const { Pane, desk, read } = $derived(writing)}
         <div class="pane">
           <Pane
             bind:this={pane}

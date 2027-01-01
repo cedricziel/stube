@@ -427,7 +427,7 @@
       {#if pages.length > 0}
         <ol class="pages" aria-label={t.pages} bind:this={list}>
           {#each pages as page, i (page)}
-            {@const n = i + 1}
+            {const n = $derived(i + 1)}
             <li>
               <img src={page.url} alt="" />
               <span class="name">{t.page(n)}</span>

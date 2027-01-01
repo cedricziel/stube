@@ -65,6 +65,9 @@ pub struct Loaded {
     /// Filled with the core database once startup has migrated it; instance job
     /// administration is unavailable until then.
     household_jobs: crate::household_jobs::InstanceApiHandle,
+    /// Filled once the core started; the routes for installing modules answer `not-ready`
+    /// until then.
+    module_packages: crate::module_packages::ApiHandle,
     /// Filled with the module purge service once the core started; the purge route
     /// answers `not-ready` until then.
     module_purge: crate::module_purge::ApiHandle,
@@ -109,6 +112,10 @@ pub struct Loaded {
     notify: stube_notify::http::ApiHandle,
     /// The shared guarded outbound HTTP client.
     egress: Arc<dyn HttpOutbound>,
+    /// The client that fetches modules, and reaches nothing else.
+    module_egress: Arc<dyn HttpOutbound>,
+    /// What a new module has to fit beside. Unset, none can be installed.
+    beside: Option<Arc<crate::module_packages::Beside>>,
     /// Every contributed MCP tool, by its full name.
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
@@ -130,11 +137,26 @@ impl fmt::Debug for Loaded {
 /// What a process needs from a resolved configuration when it starts no modules of its
 /// own, such as `stube worker` (D11).
 impl Loaded {
+    /// Lets this process install modules that fit beside `beside`.
+    #[must_use]
+    pub fn installing(mut self, beside: Arc<crate::module_packages::Beside>) -> Self {
+        self.beside = Some(beside);
+        self
+    }
+
     /// Replaces the guarded outbound client, for tests that script its answers.
     #[doc(hidden)]
     #[must_use]
     pub fn with_egress(mut self, egress: Arc<dyn HttpOutbound>) -> Self {
         self.egress = egress;
+        self
+    }
+
+    /// Replaces the client that fetches modules, for tests that script its answers.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_module_egress(mut self, egress: Arc<dyn HttpOutbound>) -> Self {
+        self.module_egress = egress;
         self
     }
 
@@ -421,7 +443,11 @@ pub enum LoadError {
 }
 
 /// The queues only the server runs, never `stube worker`, and what their jobs need.
-pub(crate) const SERVER_ONLY_QUEUES: [(&str, &str); 2] = [
+pub(crate) const SERVER_ONLY_QUEUES: [(&str, &str); 3] = [
+    (
+        crate::module_packages::QUEUE,
+        "checking a module needs the modules that the server loaded and must run in the server",
+    ),
     (
         stube_jobs::backfill::QUEUE,
         "snapshot backfill needs server module contexts and must run in the server",
@@ -492,7 +518,11 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         config.section(stube_egress::HttpOutboundConfig::SECTION)?;
     let mut deny = http_outbound.deny;
     deny.extend(identity.egress_deny.iter().copied());
-    let egress: Arc<dyn HttpOutbound> = Arc::new(stube_egress::Egress::new(deny)?);
+    let egress: Arc<dyn HttpOutbound> = Arc::new(stube_egress::Egress::new(deny.clone())?);
+    let module_egress = Arc::new(stube_egress::Egress::for_hosts(
+        deny,
+        crate::module_packages::HOSTS,
+    )?);
     let cors_policy: stube_gateway::CorsConfig =
         config.section(stube_gateway::CorsConfig::SECTION)?;
     let limits = rate_limits(
@@ -526,6 +556,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         thumbnails,
         household_modules,
         household_jobs,
+        module_packages,
         module_purge,
         settings,
         exports,
@@ -631,6 +662,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         thumbnails,
         household_modules,
         household_jobs,
+        module_packages,
         module_purge,
         settings,
         exports,
@@ -652,6 +684,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         search,
         notify,
         egress,
+        module_egress,
+        beside: None,
         mcp_catalog,
         openapi,
         schemas,
@@ -821,6 +855,7 @@ type CoreHandles = (
     stube_thumbnails::ThumbnailsHandle,
     crate::household_modules::ApiHandle,
     crate::household_jobs::InstanceApiHandle,
+    crate::module_packages::ApiHandle,
     crate::module_purge::ApiHandle,
     crate::settings::ApiHandle,
     crate::exports::ApiHandle,
@@ -860,6 +895,7 @@ pub(crate) fn registry_with_core(
     let thumbnails = stube_thumbnails::ThumbnailsHandle::default();
     let household_modules = crate::household_modules::ApiHandle::default();
     let household_jobs = crate::household_jobs::InstanceApiHandle::default();
+    let module_packages = crate::module_packages::ApiHandle::default();
     let module_purge = crate::module_purge::ApiHandle::default();
     let settings = crate::settings::ApiHandle::default();
     let exports = crate::exports::ApiHandle::default();
@@ -874,6 +910,7 @@ pub(crate) fn registry_with_core(
         &thumbnails,
         &household_modules,
         &household_jobs,
+        &module_packages,
         &module_purge,
         &settings,
         &exports,
@@ -896,6 +933,7 @@ pub(crate) fn registry_with_core(
             thumbnails,
             household_modules,
             household_jobs,
+            module_packages,
             module_purge,
             settings,
             exports,
@@ -981,6 +1019,7 @@ pub(crate) fn core_module(
     thumbnails: &stube_thumbnails::ThumbnailsHandle,
     household_modules: &crate::household_modules::ApiHandle,
     household_jobs: &crate::household_jobs::InstanceApiHandle,
+    module_packages: &crate::module_packages::ApiHandle,
     module_purge: &crate::module_purge::ApiHandle,
     settings: &crate::settings::ApiHandle,
     exports: &crate::exports::ApiHandle,
@@ -1019,6 +1058,10 @@ pub(crate) fn core_module(
             }
         })
         .with_part("system", crate::system::contribute(household_jobs))
+        .with_part(
+            "module-packages",
+            crate::module_packages::contribute(module_packages),
+        )
         .with_part(
             "module-purge",
             crate::module_purge::contribute(module_purge),
@@ -1153,6 +1196,7 @@ pub async fn serve(
         thumbnails,
         household_modules,
         household_jobs,
+        module_packages,
         module_purge,
         settings,
         exports,
@@ -1175,6 +1219,8 @@ pub async fn serve(
         search,
         notify,
         egress,
+        module_egress,
+        beside,
         mcp_catalog,
         schemas,
         ..
@@ -1289,6 +1335,11 @@ pub async fn serve(
     blobs_api.set(services.blobs.clone());
     crate::thumbnails::start(&thumbnails, &services, &sections).await;
     household_jobs.set(services.db.clone());
+    let installer = beside.map(|beside| crate::module_packages::Installer {
+        outbound: module_egress,
+        beside,
+    });
+    module_packages.set(services.db.clone(), installer);
     household_jobs.show_kinds(services.kind_registry.household_visible());
     household_jobs.set_update_record(core.server.update_record_file());
     set_household_modules_api(&household_modules, &services);

@@ -9,7 +9,7 @@
   const t = paperTexts();
 </script>
 
-<div class="letter" class:wide={letter.sheets}>
+<div class={["letter", { wide: letter.sheets }]}>
   {#if letter.without !== undefined || letter.cut}<p>
       {letter.without && t.without[letter.without]}
       {#if letter.cut}<strong>{t.cut}</strong>{/if}
