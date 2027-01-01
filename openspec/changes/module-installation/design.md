@@ -126,6 +126,21 @@ One additive migration. An existing server behaves as before until someone insta
 
 To roll back the feature, set `install = false` and restart. Installed modules then do not run, and their records stay. To keep a module running, put the two files of its release into the operator's folder first. An older server ignores the table. It does stop at a `[modules.<id>]` section of an installed module, so remove that section first. Dropping the table loses the packages but no records.
 
+## Evidence
+
+On 2027-01-01, with the releases 0.1.0 and 0.2.0 of [`cedricziel/stube-inventory`](https://github.com/cedricziel/stube-inventory), which the actions of D7 built, checked and published on GitHub's runners. The server was a debug build on Linux with PostgreSQL 19, used through the web in Chromium with a virtual passkey. "Without internet" means that every connection and name lookup of the server beyond the loopback address failed and was logged.
+
+| Step | Result |
+| --- | --- |
+| Add 0.1.0 | Ready after a few seconds. The SHA-256 in the review is the one that the check printed on GitHub. |
+| Approve it | The server asked for a recent sign-in. The page then asked for a restart. |
+| Restart without internet | 0.1.0 runs. The start made no attempt to reach anything outside. |
+| Use it | The owner created an inventory and added an item through REST. The action that only 0.2.0 has answers 404. |
+| Add 0.2.0 and decline | The review marks "Remove an item" as new and as able to delete. 0.1.0 went on running. |
+| Denied access | A member without admin rights gets 403 for the page's requests and sees no private inventory of the owner. Without a sign-in, the answer is 401. |
+| Restore without internet | `pg_dump`, `pg_restore` into an empty database and a copy of the data folder: same version, records and permissions. |
+| Export | The owner's archive has the inventory. It was missing at first, see task 4.5. |
+
 ## Risks / Trade-offs
 
 - **The database grows** by up to 16 MiB for each kept version, and so does every backup. D2 bounds it to two versions for each module and five that were not approved.
