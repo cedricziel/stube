@@ -126,16 +126,25 @@
   let meta = $state(0);
   /** The name and the line under it. */
   const rowHeight = $derived(Math.max(48, body + meta + 8));
-  /** A grid row; a note takes up to three more lines, and every row is as tall. */
-  const tall = $derived(items.some((item) => note?.(item) !== undefined));
-  /** Its picture and up to two lines of its name. */
-  const tileHeight = $derived(
-    tall
-      ? Math.max(192, 2 * body + 3 * meta + 80)
-      : Math.max(120, 2 * body + 72),
+  /** Until the width is known the rows need some height, or the list forgets where it was. */
+  const room = $derived(width || 400);
+  /** What a scrollbar may take; with it or without, the columns below fit. */
+  const BAR = 20;
+  /** Fewer for large text, but always two. */
+  const columns = $derived(
+    Math.max(2, Math.floor((room - BAR) / Math.max(200, 5.8 * body))),
   );
-  /** Wider for large text, but two still fit beside each other. */
-  const cellWidth = $derived(Math.max(128, Math.min(5.8 * body, width / 2)));
+  /** The height of a picture that fills its cell less 12 px on each side. */
+  const picture = $derived(0.75 * (room / columns - 24));
+  /** The picture, up to two lines of the name, the lines of a note in any of them, and the gaps of `.tile`. */
+  const tileHeight = $derived(
+    picture +
+      2 * body +
+      16 +
+      (items.some((item) => note?.(item))
+        ? meta * Math.ceil((14 * meta) / picture)
+        : 0),
+  );
   /** Rows asked about beyond those in view, so a short scroll finds them known. */
   const AHEAD = 10;
   /** The list's own width under which it has one column, as the container query below. */
@@ -366,14 +375,18 @@
         {...common}
         bind:selected
         bind:scrollTop
-        {cellWidth}
+        cellWidth={(room - BAR) / columns}
         rowHeight={tileHeight}
         {empty}
       >
         {#snippet row(item: FileNode)}
           {const said = $derived(note?.(item))}
           <div class="tile" data-node={item.id}>
-            <span class="glyph" {@attach previews?.watch(item)}>
+            <span
+              class="glyph"
+              data-tile={item.kind}
+              {@attach previews?.watch(item)}
+            >
               {@render face(item, "lg")}
             </span>
             <span class="name">{item.name}</span>
@@ -457,17 +470,22 @@
   }
 
   .badge {
-    display: grid;
     flex: none;
-    place-items: center;
     inline-size: var(--space-8);
     block-size: var(--space-8);
+  }
+
+  .badge,
+  .glyph {
+    position: relative;
+    display: grid;
+    place-items: center;
     border-radius: var(--radius-md);
     background: var(--surface-sunken);
     color: var(--ink-muted);
   }
 
-  .badge[data-tile="folder"] {
+  [data-tile="folder"] {
     background: var(--accent-soft);
     color: var(--accent-ink);
   }
@@ -486,11 +504,6 @@
     object-position: top;
   }
 
-  .badge,
-  .glyph {
-    position: relative;
-  }
-
   /* It hangs over the corner, so that it hides little of a small picture and moves nothing. */
   .type {
     position: absolute;
@@ -507,8 +520,13 @@
     color: var(--ink);
   }
 
+  /* A large picture has room for it. */
+  .glyph .type {
+    inset: auto var(--space-1) var(--space-1) auto;
+  }
+
   /* On a selected row the soft accent is the row's: the tile stands out from it. */
-  :global([aria-selected="true"]) .badge {
+  :global([aria-selected="true"]) :is(.badge, .glyph) {
     background: var(--surface-raised);
   }
 
@@ -530,10 +548,13 @@
     text-overflow: ellipsis;
   }
 
+  /* Close to the name it is about. */
   .said {
+    margin-block-start: calc(-1 * var(--space-1));
+    hyphens: auto;
+    overflow-wrap: anywhere;
     color: var(--ink-muted);
     font: var(--type-meta);
-    text-align: center;
   }
 
   .spoken {
@@ -566,17 +587,17 @@
   .tile {
     flex: 1;
     display: grid;
-    justify-items: center;
-    align-content: center;
-    gap: var(--space-2);
+    align-content: start;
+    gap: var(--space-1);
+    box-sizing: border-box;
+    min-inline-size: 0;
     block-size: 100%;
-    padding: var(--space-2);
+    padding-block: var(--space-2) var(--space-1);
     text-align: center;
   }
 
   .tile .name {
     display: -webkit-box;
-    max-inline-size: 100%;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -585,13 +606,13 @@
   }
 
   .glyph {
-    display: grid;
-    place-items: center;
-    inline-size: 3rem;
-    block-size: 3rem;
-    border-radius: var(--radius-md);
-    background: var(--accent-soft);
-    color: var(--accent-ink);
+    aspect-ratio: 4 / 3;
+    min-block-size: 0;
+  }
+
+  .glyph > :global(svg) {
+    inline-size: var(--space-10);
+    block-size: var(--space-10);
   }
 
   /* A narrow list is one column, the date and size under the name. */

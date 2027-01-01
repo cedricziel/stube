@@ -340,7 +340,7 @@ describe("the screens the guides show", () => {
   });
 
   it("files-previews.md: pictures in the grid", async () => {
-    const page = await open([TRIP.name], { height: 400 });
+    const page = await open([TRIP.name], { width: 900, height: 540 });
     await page.getByRole("radio", { name: /grid/i }).or(page.getByRole("button", { name: /grid/i })).first().click();
     await page.locator("img").nth(PICTURES.length).waitFor();
     await save(page, "files/previews.png");

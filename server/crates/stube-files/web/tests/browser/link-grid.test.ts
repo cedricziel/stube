@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { mount as mountWindow } from "../../src/index.ts";
 import { mount } from "../../test/mount.ts";
 import {
   fileId,
@@ -17,60 +18,82 @@ const LINK_WINDOW = { timeout: 10_000 };
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
+  document.documentElement.style.removeProperty("--text-scale");
   document.body.replaceChildren();
 });
 
-it("keeps the note on a connected-drive file inside its grid row", async () => {
-  await page.viewport(320, 640);
-  const trip = node(folderId(20), "Trip");
-  const scans = [30, 31, 32, 33].map((n) =>
-    node(
-      fileId(n),
-      `scanned invitation from the summer party ${String(n)}.pdf`,
-      {
-        media_type: "application/pdf",
-        origin: "external",
-      },
-    ),
-  );
-  const el = document.createElement("div");
-  el.style.height = "600px";
-  document.body.style.margin = "0";
-  document.body.append(el);
-  const ctx = filesContext({
-    session: { kind: "link" },
-    intent: { kind: "open", objects: [{ id: trip.id, type: "files/folder" }] },
-    api: folder(trip, scans),
-  });
-  const handle = mount(el, ctx);
-  cleanup.push(() => handle.unmount());
-  await waitFor(() => {
-    expect(el.querySelectorAll("[data-node]")).toHaveLength(4);
-  }, LINK_WINDOW);
-  el.querySelector<HTMLButtonElement>(
-    'button[aria-label="Show as grid"]',
-  )?.click();
-  await waitFor(() => {
-    expect(el.querySelector(".tile")).not.toBeNull();
-  });
-
-  for (const tile of el.querySelectorAll(".tile")) {
-    const row = tile.closest("[role=option]")?.getBoundingClientRect();
-    if (!row) throw new Error("tile outside a row");
-    // Both lines of the name still show: a row too short squeezes it away first.
-    const name = tile.querySelector(".name");
-    if (!name) throw new Error("tile without a name");
-    const line = parseFloat(getComputedStyle(name).lineHeight);
-    expect(name.getBoundingClientRect().height).toBeGreaterThanOrEqual(
-      2 * line - 1,
+it.each([
+  [320, 1, "en"],
+  [320, 2, "en"],
+  [320, 1, "de"],
+  [320, 2, "de"],
+  [768, 1, "de"],
+  [768, 2, "de"],
+  [1280, 1, "de"],
+])(
+  "keeps the note on a connected-drive file inside its grid row at %i px with text %i in %s",
+  async (width, scale, locale) => {
+    await page.viewport(width, 640);
+    document.documentElement.style.setProperty("--text-scale", String(scale));
+    const trip = node(folderId(20), "Trip");
+    const scans = [30, 31, 32, 33].map((n) =>
+      node(
+        fileId(n),
+        `scanned invitation from the summer party ${String(n)}.pdf`,
+        {
+          media_type: "application/pdf",
+          origin: "external",
+        },
+      ),
     );
-    for (const part of tile.children) {
-      const box = part.getBoundingClientRect();
-      expect(box.top).toBeGreaterThanOrEqual(row.top);
-      expect(box.bottom).toBeLessThanOrEqual(row.bottom);
+    const el = document.createElement("div");
+    el.style.height = "600px";
+    document.body.style.margin = "0";
+    document.body.append(el);
+    const ctx = filesContext({
+      session: { kind: "link", locale },
+      intent: {
+        kind: "open",
+        objects: [{ id: trip.id, type: "files/folder" }],
+      },
+      api: folder(trip, scans),
+    });
+    const handle = await mountWindow(el, ctx);
+    cleanup.push(() => handle.unmount());
+    await waitFor(() => {
+      expect(el.querySelectorAll("[data-node]")).toHaveLength(4);
+    }, LINK_WINDOW);
+    el.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show as grid"], button[aria-label="Als Raster anzeigen"]',
+    )?.click();
+    await waitFor(() => {
+      expect(el.querySelector(".tile")).not.toBeNull();
+    });
+
+    if (import.meta.env["VITE_CAPTURE"])
+      await page.screenshot({
+        path: `${String(import.meta.env["VITE_CAPTURE"])}/link-note-${locale}-${String(width)}-${String(scale)}.png`,
+      });
+    for (const tile of el.querySelectorAll(".tile")) {
+      const row = tile.closest("[role=option]")?.getBoundingClientRect();
+      if (!row) throw new Error("tile outside a row");
+      // Both lines of the name still show: a row too short squeezes it away first.
+      const name = tile.querySelector(".name");
+      if (!name) throw new Error("tile without a name");
+      const line = parseFloat(getComputedStyle(name).lineHeight);
+      expect(name.getBoundingClientRect().height).toBeGreaterThanOrEqual(
+        2 * line - 1,
+      );
+      for (const part of tile.children) {
+        const box = part.getBoundingClientRect();
+        expect(box.top).toBeGreaterThanOrEqual(row.top);
+        expect(box.bottom).toBeLessThanOrEqual(row.bottom);
+        expect(box.left).toBeGreaterThanOrEqual(row.left);
+        expect(box.right).toBeLessThanOrEqual(row.right);
+      }
     }
-  }
-});
+  },
+);
 
 it("the path of a shared folder is not covered on a small phone", async () => {
   await page.viewport(320, 640);
