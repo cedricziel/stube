@@ -30,6 +30,16 @@ class AdminApi {
         decode: (json) => AdminMount.fromJson(json as Map<String, dynamic>),
       );
 
+  /// coreAdminApproveModulePackage
+  Future<ModulePackage> coreAdminApproveModulePackage({
+    required String id,
+    required ModulePackageApproval body,
+  }) => _client.post<ModulePackage>(
+    '/api/v1/admin/module-packages/${id}/approval',
+    body: body.toJson(),
+    decode: (json) => ModulePackage.fromJson(json as Map<String, dynamic>),
+  );
+
   /// coreAdminCancelJob
   Future<AdminJobItem> coreAdminCancelJob({required String id}) =>
       _client.post<AdminJobItem>(

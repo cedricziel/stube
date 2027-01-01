@@ -43,6 +43,16 @@ pub struct Beside {
     pub claimed: Vec<String>,
 }
 
+impl Beside {
+    /// Whether one of these modules has `id`.
+    fn has(&self, id: &str) -> bool {
+        self.claimed.iter().any(|claimed| claimed == id)
+            || (self.modules)()
+                .iter()
+                .any(|module| module.manifest().id == id)
+    }
+}
+
 impl std::fmt::Debug for Beside {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Beside").finish_non_exhaustive()
@@ -72,6 +82,8 @@ enum Failure {
     OtherVersion,
     /// The module's ID is not a valid one.
     Id,
+    /// Versions from another repository were approved for the module.
+    OtherPublisher,
     /// Another module of this server has the ID.
     Taken,
     /// The server ended while it checked the version.
@@ -96,6 +108,7 @@ impl Failure {
             Self::OtherVersion => "version-mismatch",
             Self::Id => "id-invalid",
             Self::Taken => "id-taken",
+            Self::OtherPublisher => "other-publisher",
             Self::Interrupted => "check-interrupted",
             Self::Off => "installing-off",
             Self::Unfit(_) => "cannot-run",
@@ -274,6 +287,12 @@ impl Services {
             Ok(checked) => checked,
             Err(failure) => return self.fail(id, &failure).await,
         };
+        let mut tx = self.db.instance_tx().await?;
+        let other = packages::other_publisher(&mut tx, package.id(), release.repository_id).await?;
+        tx.commit().await?;
+        if other {
+            return self.fail(id, &Failure::OtherPublisher).await;
+        }
         let actions = match serde_json::to_value(package.offers().collect::<Vec<_>>()) {
             Ok(actions) => actions,
             Err(error) => return self.fail(id, &Failure::unfit(error)).await,
@@ -318,7 +337,7 @@ async fn check(
         if package.version() != version {
             return Err(Failure::OtherVersion);
         }
-        if beside.claimed.iter().any(|id| id == package.id()) {
+        if beside.has(package.id()) {
             return Err(Failure::Taken);
         }
         let mut modules = (beside.modules)();

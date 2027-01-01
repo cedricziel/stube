@@ -4,7 +4,7 @@
 
 use stube_db::ModuleTxSource;
 use stube_db::households::Households;
-use stube_db::module_packages::{self, Checked, State};
+use stube_db::module_packages::{self, Approval, Checked, Discarded, State};
 use stube_db::testing::TestDb;
 use stube_sdk::AccountId;
 use stube_sdk::scope::{TxScope, TxSource};
@@ -87,6 +87,140 @@ async fn a_version_changes_only_from_the_state_it_is_in() {
     let gone = Uuid::now_v7();
     assert!(module_packages::asked(db, gone).await.unwrap().is_none());
     assert!(!module_packages::checking(db, gone).await.unwrap());
+}
+
+/// A version of `shelf` from the repository `publisher` that waits for an approval.
+async fn waiting(test: &TestDb, publisher: i64) -> Uuid {
+    let id = requested(test).await;
+    let checked = Checked {
+        repository_id: publisher,
+        ..CHECKED
+    };
+    assert!(module_packages::checking(test.db(), id).await.unwrap());
+    let kept = module_packages::ready(test.db(), id, &checked).await;
+    assert!(kept.unwrap());
+    id
+}
+
+/// Approves `id` and keeps it if that went well.
+async fn approve(test: &TestDb, id: Uuid) -> Approval {
+    let mut tx = test.db().instance_tx().await.unwrap();
+    let digest = "00".repeat(32);
+    let approval = module_packages::approve(&mut tx, id, &digest, AccountId::new())
+        .await
+        .unwrap();
+    if approval == Approval::Done {
+        tx.commit().await.unwrap();
+    }
+    approval
+}
+
+#[tokio::test]
+async fn two_approvals_leave_one_version() {
+    let test = TestDb::migrated().await.unwrap();
+    let (one, two) = (waiting(&test, 7).await, waiting(&test, 7).await);
+    let both = tokio::join!(approve(&test, one), approve(&test, two));
+    assert_eq!(both, (Approval::Done, Approval::Done));
+    let mut states = [state(&test, one).await, state(&test, two).await];
+    states.sort_by_key(|state| *state == State::Retired);
+    assert_eq!(states, [State::Approved, State::Retired]);
+}
+
+#[tokio::test]
+async fn approval_and_discard_do_not_both_win() {
+    let test = TestDb::migrated().await.unwrap();
+    for _ in 0..5 {
+        let id = waiting(&test, 7).await;
+        let discard = async {
+            let mut tx = test.db().instance_tx().await.unwrap();
+            let discarded = module_packages::discard(&mut tx, id).await.unwrap();
+            tx.commit().await.unwrap();
+            discarded
+        };
+        let (approval, discarded) = tokio::join!(approve(&test, id), discard);
+        let left = module_packages::asked(test.db(), id).await.unwrap();
+        if approval == Approval::Done {
+            assert_eq!(discarded, Discarded::Approved);
+            assert_eq!(left.unwrap().state, State::Approved);
+        } else {
+            assert_eq!(discarded, Discarded::Done);
+            assert!(left.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn another_repository_cannot_take_over_an_id() {
+    let test = TestDb::migrated().await.unwrap();
+    let (mine, theirs) = (waiting(&test, 7).await, waiting(&test, 8).await);
+    assert_eq!(approve(&test, mine).await, Approval::Done);
+    assert_eq!(approve(&test, theirs).await, Approval::OtherPublisher);
+    assert_eq!(state(&test, mine).await, State::Approved);
+    assert_eq!(state(&test, theirs).await, State::Ready);
+
+    // At the same time, only one of them gets the ID.
+    let test = TestDb::migrated().await.unwrap();
+    let (mine, theirs) = (waiting(&test, 7).await, waiting(&test, 8).await);
+    let both = tokio::join!(approve(&test, mine), approve(&test, theirs));
+    let won = [both.0, both.1].map(|one| one == Approval::Done);
+    assert!(won[0] != won[1], "{both:?}");
+}
+
+#[tokio::test]
+async fn first_approval_turns_old_choices_off() {
+    let test = TestDb::migrated().await.unwrap();
+    let households = Households::new(test.db().clone());
+    let source = ModuleTxSource::core(test.db().clone());
+    let mut homes = Vec::new();
+    for name in ["Home", "Cabin"] {
+        let home = households.create(name).await.unwrap().id;
+        let mut tx = source.begin(&TxScope::for_job(home, "test")).await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+             VALUES ($1, 'shelf', true), ($1, 'files', true)",
+        )
+        .bind(home.uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        homes.push(home);
+    }
+    let on = async || {
+        let mut tx = test.db().instance_tx().await.unwrap();
+        let on: Vec<String> = sqlx::query_scalar(
+            "SELECT module_id FROM core.household_modules WHERE enabled ORDER BY module_id",
+        )
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        on
+    };
+    let id = waiting(&test, 7).await;
+
+    let mut tx = test.db().instance_tx().await.unwrap();
+    let digest = "00".repeat(32);
+    let approval = module_packages::approve(&mut tx, id, &digest, AccountId::new()).await;
+    assert_eq!(approval.unwrap(), Approval::Done);
+    tx.rollback().await.unwrap();
+    assert_eq!(on().await, ["files", "files", "shelf", "shelf"]);
+
+    assert_eq!(approve(&test, id).await, Approval::Done);
+    assert_eq!(on().await, ["files", "files"]);
+
+    // An update does not ask the households again.
+    let mut tx = source
+        .begin(&TxScope::for_job(homes[0], "test"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core.household_modules SET enabled = true WHERE module_id = 'shelf'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let update = waiting(&test, 7).await;
+    assert_eq!(approve(&test, update).await, Approval::Done);
+    assert_eq!(on().await, ["files", "files", "shelf"]);
 }
 
 #[test]

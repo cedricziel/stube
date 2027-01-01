@@ -6910,6 +6910,17 @@ class ModulePackageAction {
   };
 }
 
+/// Approves the version that was shown.
+class ModulePackageApproval {
+  const ModulePackageApproval({required this.sha256});
+
+  factory ModulePackageApproval.fromJson(Map<String, dynamic> json) =>
+      ModulePackageApproval(sha256: json['sha256'] as String);
+
+  final String sha256;
+  Map<String, dynamic> toJson() => {'sha256': sha256};
+}
+
 /// Asks for one version of a module.
 class ModulePackageRequest {
   const ModulePackageRequest({required this.repository, required this.version});
