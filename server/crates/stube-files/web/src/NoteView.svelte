@@ -16,6 +16,7 @@
   let {
     tree,
     onfollow,
+    opens,
     known,
     ontag,
     picture,
@@ -26,6 +27,8 @@
     tree: readonly NotePart[];
     /** Opens what a link inside the notebook names; without it, such a link is only its words. */
     onfollow?: ((link: NoteLink | PathLink) => void) | undefined;
+    /** Whether a link inside the notebook opens anything; one that does not is only its words. */
+    opens?: ((link: NoteLink | PathLink) => boolean) | undefined;
     /** Whether a link leads to a note the reader may open. */
     known?: ((link: NoteLink) => boolean) | undefined;
     /** Lists the notes with a tag; without it, a tag is only its words. */
@@ -105,7 +108,7 @@
         width ? part.link.name : words(part.link),
         part.link.name,
         width,
-      )}{:else if part.is === "note"}{#if onfollow}{@const missing =
+      )}{:else if part.is === "note"}{#if onfollow && (!opens || opens(part.link))}{@const missing =
           known !== undefined && !known(part.link)}<button
           type="button"
           role="link"
@@ -115,7 +118,7 @@
           onclick={() => {
             onfollow(part.link);
           }}>{words(part.link)}</button
-        >{:else}{words(part.link)}{/if}{:else if part.is === "path"}{#if onfollow}<button
+        >{:else}{words(part.link)}{/if}{:else if part.is === "path"}{#if onfollow && (!opens || opens(part.to))}<button
           type="button"
           role="link"
           class="note"

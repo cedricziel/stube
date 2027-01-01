@@ -105,7 +105,9 @@ If a save does not go through, your text stays on the page and Files says why. W
 
 If you may share the note, **Share** lets you choose who can view or edit it. To write without a connection for longer, open the note with **Edit note** in the list of files, as in [Take directions offline](offline-directions.md).
 
-A note that is nested very deeply or has very many parts shows as its source. People who open a share link always see the source.
+A note that is nested very deeply or has very many parts shows as its source.
+
+People who open a view link read the note formatted too, and **Source** shows them the text as typed. They can't tick a box or change anything. A link to another file works for them only if that file is in the folder you shared. Any other link to a file is plain text, and pictures in the note show as their description.
 
 <!-- contributors -->
 

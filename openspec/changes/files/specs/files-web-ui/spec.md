@@ -473,7 +473,7 @@ Files SHALL navigate into opened folders and send a file's global ID to shell di
 
 ### Requirement: Further types for members
 
-Files SHALL show a signed-in member HEIC and HEIF photos as the picture the server makes for lists, and CSV, code and other plain text formats, known by extension or type, as source text (`files-known-types`), and a Markdown note formatted (`files-notes`). A guest SHALL be offered their download, and SHALL see a note as source text.
+Files SHALL show a signed-in member HEIC and HEIF photos as the picture the server makes for lists, and CSV, code and other plain text formats, known by extension or type, as source text (`files-known-types`), and a Markdown note formatted (`files-notes`). A guest SHALL be offered their download, and SHALL see a note formatted too.
 
 #### Scenario: Open an iPhone photo as a member and as a guest
 
