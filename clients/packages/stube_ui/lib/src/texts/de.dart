@@ -216,6 +216,9 @@ class GermanTexts extends StubeTexts {
   @override
   String get offlineSaved => 'Offline. Zu sehen ist, was hier gespeichert ist';
   @override
+  String get notRefreshed =>
+      'Nicht aktualisiert. Der Stand ist vielleicht veraltet.';
+  @override
   String retryIn(int seconds) => 'Noch einmal versuchen in $seconds s';
   @override
   String traceId(String id) => 'Fehler-ID: $id';

@@ -193,6 +193,8 @@ class EnglishTexts extends StubeTexts {
   @override
   String get offlineSaved => 'Offline, showing saved items';
   @override
+  String get notRefreshed => 'Couldn’t refresh. This may be out of date.';
+  @override
   String retryIn(int seconds) => 'Retry in $seconds s';
   @override
   String traceId(String id) => 'Trace ID: $id';

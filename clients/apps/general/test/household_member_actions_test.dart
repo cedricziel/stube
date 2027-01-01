@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/household_members_page.dart';
 import 'package:material_ui/material_ui.dart';
@@ -276,4 +278,100 @@ void main() {
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     semantics.dispose();
   });
+
+  const old = 'Couldn’t refresh. This may be out of date.';
+  TextButton button(WidgetTester tester, Finder label) => tester.widget(
+    find.ancestor(of: label, matching: find.byType(TextButton)).first,
+  );
+
+  for (final status in [500, 401]) {
+    testWidgets('a_reload_answered_$status keeps_the_list_and_holds_changes', (
+      tester,
+    ) async {
+      await open(tester);
+      server.rosterStatus = status;
+      // A refused read asks for a new token first, which takes real time.
+      await tester.ensureVisible(find.text('Reload'));
+      await tester.tap(find.text('Reload'));
+      await settle(tester, done: () => find.text(old).evaluate().isNotEmpty);
+
+      expect(find.text('Sam Reed'), findsOneWidget);
+      expect(find.text(old), findsOneWidget);
+      expect(button(tester, remove('Sam Reed')).onPressed, isNull);
+      final invite = find.widgetWithText(FilledButton, 'Invite a member');
+      expect(tester.widget<FilledButton>(invite).onPressed, isNull);
+
+      server.rosterStatus = null;
+      await tap(tester, find.text('Retry'));
+      expect(find.text(old), findsNothing);
+      expect(button(tester, remove('Sam Reed')).onPressed, isNotNull);
+      expect(tester.widget<FilledButton>(invite).onPressed, isNotNull);
+    });
+  }
+
+  for (final status in [403, 404]) {
+    testWidgets('a_reload_answered_$status removes_the_list', (tester) async {
+      await open(tester);
+      server.rosterStatus = status;
+      await tap(tester, find.text('Reload'));
+
+      expect(find.text('Sam Reed'), findsNothing);
+      expect(find.text(old), findsNothing);
+    });
+  }
+
+  testWidgets('the_kept_list_stays_while_it_is_read_again', (tester) async {
+    await open(tester);
+    final gate = server.holdRoster = Completer<void>();
+    await tester.tap(find.text('Reload'));
+    await tester.pump();
+
+    expect(find.text('Sam Reed'), findsOneWidget);
+    expect(find.byType(StubeLoading), findsOneWidget);
+    expect(button(tester, remove('Sam Reed')).onPressed, isNull);
+    server.holdRoster = null;
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(button(tester, remove('Sam Reed')).onPressed, isNotNull);
+  });
+
+  testWidgets('a_removed_member_does_not_stay_when_the_list_cannot_be_read', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, remove('Sam Reed'));
+    server.rosterStatusAfterRemoval = 500;
+    await confirm(tester);
+
+    expect(find.text('Sam Reed'), findsNothing);
+    expect(find.text('Kim Ash'), findsOneWidget);
+    expect(find.text(old), findsOneWidget);
+  });
+
+  for (final status in [500, 403]) {
+    testWidgets('invitations_answered_$status', (tester) async {
+      server.pendingInvites['one'] = {
+        'id': 'one',
+        'role': 'guest',
+        'expires_at': '2027-01-03T12:00:00Z',
+        'max_uses': 1,
+        'uses': 0,
+        'created_at': '2026-12-27T12:00:00Z',
+        'url': '$home/invite/secret-link',
+      };
+      await open(tester);
+      final revoke = find.text('Revoke');
+      expect(revoke, findsOneWidget);
+      server.pendingStatus = status;
+      await tap(tester, find.text('Reload'));
+
+      if (status == 500) {
+        expect(find.text(old), findsOneWidget);
+        expect(button(tester, revoke).onPressed, isNull);
+      } else {
+        expect(revoke, findsNothing);
+        expect(find.text(old), findsNothing);
+      }
+    });
+  }
 }

@@ -24,6 +24,8 @@ class _SessionsPageState extends State<SessionsPage> {
   DeviceSession? _selected;
   String? _error;
   bool _busy = false;
+  // Kept from an earlier read, because the latest one has not worked.
+  bool _stale = false;
 
   DevicesTexts get _says => HubTexts.of(context).devices;
 
@@ -38,20 +40,37 @@ class _SessionsPageState extends State<SessionsPage> {
     setState(() {
       _busy = true;
       _selected = null;
-      _sessions = [];
       _error = null;
     });
     try {
-      if (end != null) await widget.client.end(end);
+      if (end != null) {
+        await _end(end);
+        _sessions = [..._sessions.where((session) => session != end)];
+      }
       if (!mounted) return;
       _sessions = await widget.client.list();
+      _stale = false;
     } on Object catch (error) {
       if (!mounted) return;
-      _error = error is StubeProblem && error.status == 403
-          ? _says.sessionsDenied
-          : _says.sessionsNotLoaded;
+      final status = error is StubeProblem ? error.status : null;
+      if (_sessions.isNotEmpty && status != 403 && status != 404) {
+        _stale = true;
+        return;
+      }
+      _sessions = [];
+      _stale = false;
+      _error = status == 403 ? _says.sessionsDenied : _says.sessionsNotLoaded;
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _end(DeviceSession session) async {
+    try {
+      await widget.client.end(session);
+    } on StubeProblem catch (problem) {
+      // Already over.
+      if (problem.status != 404) rethrow;
     }
   }
 
@@ -70,12 +89,16 @@ class _SessionsPageState extends State<SessionsPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(_says.sessions)),
-    body: _busy
+    body: _busy && _sessions.isEmpty
         ? StubeLoading(label: _says.checkingSessions)
         : StubeActionPage(
             body: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (_busy)
+                  StubeLoading(label: _says.checkingSessions)
+                else if (_stale)
+                  StubeStaleNotice(onRetry: () => unawaited(_reload())),
                 if (_error case final message?)
                   StubeMessageBlock.error(message: message)
                 else if (_sessions.isEmpty)
@@ -117,7 +140,9 @@ class _SessionsPageState extends State<SessionsPage> {
                       ),
                     ] else if (!session.current)
                       TextButton(
-                        onPressed: () => setState(() => _selected = session),
+                        onPressed: _busy || _stale
+                            ? null
+                            : () => setState(() => _selected = session),
                         style: touchTarget(),
                         child: Text(
                           _says.signOut,

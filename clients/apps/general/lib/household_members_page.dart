@@ -41,6 +41,10 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   String? _error;
   bool _loading = false;
 
+  // Kept from an earlier read, because the latest one has not worked.
+  bool _stale = false;
+  bool _pendingStale = false;
+
   MemberInvitation? _attempt;
   bool _confirming = false;
   bool _creating = false;
@@ -87,12 +91,18 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       setState(() {
         _pending = pending;
         _pendingError = null;
+        _pendingStale = false;
       });
     } on Object catch (error) {
       if (!mounted) return;
       setState(() {
-        _pending = null;
         _revoking = null;
+        if (_pending != null && !_gone(error)) {
+          _pendingStale = true;
+          return;
+        }
+        _pending = null;
+        _pendingStale = false;
         _pendingError = switch (error) {
           StubeProblem(status: 403) => _says.deniedRole,
           _ => _says.invitationsNotLoaded,
@@ -100,6 +110,13 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       });
     }
   }
+
+  // The server no longer shows it to this person, so neither does the page.
+  static bool _gone(Object error) =>
+      error is StubeProblem && (error.status == 403 || error.status == 404);
+
+  // Nothing is changed on the strength of a list that may be old.
+  bool get _current => !_loading && !_stale;
 
   String get _me => widget.client.session.record.accountId;
 
@@ -172,6 +189,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         );
         left = self;
         notice = _says.removed(name, house, self: self);
+        _members = [...?_members?.where((m) => m.id != member.id)];
       }
     } on Object catch (error) {
       if (!mounted) return;
@@ -336,7 +354,8 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     final name = member.displayName;
     final house = widget.household.name;
     final self = member.id == _me;
-    final VoidCallback? choose = _confirming || _removeBusy || _revokeBusy
+    final VoidCallback? choose =
+        !_current || _confirming || _removeBusy || _revokeBusy
         ? null
         : () => _selectMember(member);
     return [
@@ -430,6 +449,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       if (current.any((row) => row.id == invitation.id)) {
         await widget.client.revokeInvitation(invitation.id);
         notice = _says.revoked;
+        _pending = [...?_pending?.where((row) => row.id != invitation.id)];
       } else {
         notice = gone;
       }
@@ -482,6 +502,8 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       ),
       if (_revokeNotice case final notice?)
         Semantics(liveRegion: true, child: Text(notice)),
+      if (_pendingStale && !_stale)
+        StubeStaleNotice(onRetry: () => unawaited(_load())),
       if (_pendingError case final message?)
         StubeMessageBlock.error(message: message)
       else if (pending != null && pending.isEmpty)
@@ -498,7 +520,12 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         if (_revoking?.id != invitation.id)
           TextButton(
             // An open invite flow may be showing the link this would end.
-            onPressed: _confirming || _revokeBusy || _removeBusy
+            onPressed:
+                !_current ||
+                    _pendingStale ||
+                    _confirming ||
+                    _revokeBusy ||
+                    _removeBusy
                 ? null
                 : () => _select(invitation),
             style: touchTarget(),
@@ -599,14 +626,16 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       if (_members != null &&
           const {'owner', 'admin'}.contains(widget.household.role))
         FilledButton(
-          onPressed: () {
-            if (_loading || _removeBusy) return;
-            // The roster is not read again while an invitation is open.
-            setState(() {
-              _removing = null;
-              _confirming = true;
-            });
-          },
+          onPressed: !_current
+              ? null
+              : () {
+                  if (_removeBusy) return;
+                  // The roster is not read again while an invitation is open.
+                  setState(() {
+                    _removing = null;
+                    _confirming = true;
+                  });
+                },
           child: Text(_says.invite),
         ),
       TextButton(
@@ -630,9 +659,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     if (_loading || _confirming || _removeBusy) return;
     setState(() {
       _loading = true;
-      _members = null;
       _error = null;
-      _pending = null;
       _pendingError = null;
       _revoking = null;
       _removing = null;
@@ -641,9 +668,18 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       final members = await widget.client.listMembers();
       if (!mounted) return;
       _members = members;
+      _stale = false;
       await _loadPending();
     } on Object catch (error) {
       if (!mounted) return;
+      if (_members != null && !_gone(error)) {
+        _stale = true;
+        return;
+      }
+      _members = null;
+      _pending = null;
+      _stale = false;
+      _pendingStale = false;
       _error = switch (error) {
         StubeProblem(status: 403) => _says.deniedHousehold,
         _ => _says.notLoaded,
@@ -658,7 +694,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     final members = _members;
     return Scaffold(
       appBar: AppBar(title: Text(_says.title)),
-      body: _loading
+      body: _loading && members == null
           ? StubeLoading(label: _says.loading)
           : StubeActionPage(
               body: Column(
@@ -671,6 +707,10 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                   else if (members == null)
                     StubeMessageBlock.error(message: _error!)
                   else ...[
+                    if (_loading)
+                      StubeLoading(label: _says.loading)
+                    else if (_stale)
+                      StubeStaleNotice(onRetry: () => unawaited(_load())),
                     Text(
                       widget.household.name,
                       style: Theme.of(context).textTheme.titleLarge,
