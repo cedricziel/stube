@@ -14,9 +14,9 @@ async fn old_attempt_cannot_finish_or_write_after_a_repeat() {
     let admin = case.f.admin_pool().await;
     // Slow kind: its 120s lease keeps the old attempt's heartbeat from aborting it while it waits.
     let job = case.enqueue(r#"{"slow":true}"#).await;
+    let (mut guard, guard_pid) = case.stop_before_write().await;
     case.release(job).await;
     case.worked(async {
-        let (mut guard, guard_pid) = case.stop_before_write().await;
         wait_until_blocked(guard.conn(), guard_pid, 1).await;
         let old = job_json(&admin, job).await;
         assert_eq!(old["state"], "running", "{old}");
