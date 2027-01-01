@@ -92,7 +92,7 @@ The administrator SHALL see what a version can do before approving it, and SHALL
 
 #### Scenario: First version
 - **WHEN** a version is `ready`
-- **THEN** the page shows its name, repository, version and SHA-256, and each action with its title, description and whether it reads, changes or deletes
+- **THEN** the page shows its name, repository, version and SHA-256, and each action with its title, its description, whether it reads, changes or deletes, and whether it asks every time
 
 #### Scenario: Later version
 - **WHEN** another version of the module is approved already
@@ -143,8 +143,8 @@ The server SHALL load the approved versions at startup from its own copy. A new 
 - **THEN** households that had the module on use the new version with their existing records
 
 #### Scenario: Assistant that was allowed to act unasked
-- **WHEN** a member allowed an assistant to use an action without asking, and the action deletes in the newly approved version but did not before
-- **THEN** the assistant cannot use it until the member allows it again, and its other actions work as before
+- **WHEN** a member allowed an assistant to make changes without asking, and an action deletes in the newly approved version but did not before
+- **THEN** the assistant asks the member before every such call, also if the member confirmed the assistant again before the restart
 
 #### Scenario: Database starts late
 - **WHEN** the server starts before its database and the database has approved versions

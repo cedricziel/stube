@@ -62,7 +62,7 @@ No GitHub token is stored. Without one GitHub allows 60 requests an hour, and on
 
 ### D4. Check and review
 
-The same job builds the package from the downloaded bytes, never from a path that the download names. The ID is checked against the rule for module IDs before anything uses it. The job then builds the OpenAPI document next to the built-in modules, as startup does. So a version that is `ready` also starts on this server version. The list of actions is stored with the row, and the review compares it with the approved version's.
+The same job builds the package from the downloaded bytes, never from a path that the download names. The ID is checked against the rule for module IDs before anything uses it. The job then builds the OpenAPI document next to the built-in modules, as startup does. So a version that is `ready` also starts on this server version. The list of actions is stored with the row, and the review compares it with the approved version's. An action may do more if it moves from reading to changing or to deleting, or if it no longer asks every time.
 
 Asking for the actions runs the component before anyone approved it. That happens in the sandbox, with no member, no Records, and the limits of a call. Compiling has no time limit; the size and structure limits bound it, and it runs outside the request path on the blocking pool. The job's queue joins `SERVER_ONLY_QUEUES`, because only the server knows which packages it loaded.
 
@@ -74,7 +74,9 @@ Approve and stop change the row and write the audit entry in one transaction. On
 
 A household that turned the module on is not asked again for an update.
 
-An assistant is asked where it matters. A member's approval of an assistant lists tools by name and can allow changes without a question, deletions included. So an action that only changed things, and deletes in the new version, would run unasked. In the same transaction, approving removes from these lists every tool of the module that is new or may do more than in the version approved last. The member has to allow it again.
+An assistant needs a stricter rule. A member's approval of an assistant lists tools by name and can allow changes without a question, deletions included. An action that only changed things, and deletes in the new version, would then run unasked. So the host sets `always_confirm` on every deleting action of a module from outside, from a release or from the folder. No standing approval covers such a tool, whatever an update or a consent page says. Members lose the choice to let an assistant delete unasked in these modules. Tools with a new name need a new approval already.
+
+*Alternative: remove changed tools from the approvals.* A consent given between the approval and the restart would put them back.
 
 A version from another repository is refused for an ID that ever had an approved version. There is no way around this in the page, because the new code would act on the old records.
 
@@ -92,7 +94,7 @@ Schema `core`, one new table, `core.module_packages`: id, repository name and ID
 
 Nothing new lands on disk. The two files are stored as the author published them, and the release has them too. Records are not touched by any step.
 
-Approving also changes existing rows: `core.household_modules` at the first approval, and the tool lists of `core.mcp_approvals`. Neither table changes its shape.
+The first approval for an ID also changes existing rows of `core.household_modules`, not the shape of the table.
 
 The instance audit log gets `module.approved` and `module.stopped`.
 

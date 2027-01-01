@@ -35,7 +35,7 @@ Authors have the same gap from the other side. They can build a module, but have
 
 ### Modified Capabilities
 
-- `wasm-modules`: the server also loads approved packages, not only those in the operator's folder.
+- `wasm-modules`: the server also loads approved packages, not only those in the operator's folder. An assistant asks before every deletion by a module from outside, also if the member allowed it to make changes without asking.
 
 ## Impact
 

@@ -34,3 +34,17 @@ The server SHALL load components only at startup, and only from the folder that 
 #### Scenario: Same ID in both places
 - **WHEN** the folder holds a package with the ID of an approved version
 - **THEN** the one in the folder runs, and the page says why the approved version does not
+
+## ADDED Requirements
+
+### Requirement: Deletions always ask
+
+An assistant SHALL ask the member before every call of an action that a component declares as destructive. No standing approval SHALL replace that question.
+
+#### Scenario: Member allowed unasked changes
+- **WHEN** a member allowed an assistant to make changes in a module from outside without asking, and the assistant calls a destructive action
+- **THEN** the assistant asks first, and a decline changes nothing
+
+#### Scenario: Other changes
+- **WHEN** the same assistant calls an action that changes but does not delete
+- **THEN** it runs without a question, as before
