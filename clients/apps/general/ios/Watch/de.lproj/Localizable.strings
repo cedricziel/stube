@@ -52,7 +52,6 @@
 
 /* When something is missing */
 "Offline" = "Offline";
-"Today needs the iPhone nearby." = "Für „Heute“ muss das iPhone in der Nähe sein.";
 "The last change went through the iPhone. Bring it nearby to check." = "Die letzte Änderung lief über das iPhone. Zum Prüfen muss es in der Nähe sein.";
 "Access without iPhone ended. Turn on “Use the Watch without iPhone” again in Hub." = "Der Zugriff ohne iPhone ist beendet. Bitte „Watch ohne iPhone nutzen“ in Hub wieder einschalten.";
 "Sign in to Hub on iPhone." = "Bitte in Hub auf dem iPhone anmelden.";

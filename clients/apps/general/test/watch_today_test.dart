@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/watch_shopping.dart';
@@ -160,5 +161,72 @@ void main() {
     watch.end();
     gate!.complete();
     expect(await late, {'status': 'reset'});
+  });
+
+  /// The Watch does the same directly (`DirectTodayTests.swift`).
+  test('reads the shared days as the Watch does', () async {
+    final example = jsonDecode(
+      File('../../fixtures/watch/today.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final answers = example['answers'] as Map<String, dynamic>;
+    final window = (example['window'] as Map<String, dynamic>)
+        .cast<String, String>();
+    for (final day in (example['days'] as List).cast<Map<String, dynamic>>()) {
+      final pages = day['pages'] as List<dynamic>;
+      final api = StubeClient(
+        baseUrl: Uri.https('example.test'),
+        httpClient: MockClient((request) async {
+          final asked = {...request.url.queryParameters}..remove('limit');
+          Object answer;
+          if (request.url.path == '/api/v1/ui/manifest') {
+            answer = {
+              'household': {'id': 'home', 'name': 'Home'},
+            };
+          } else if (request.url.path == '/api/calendar/v1/occurrences') {
+            final page = int.parse(asked.remove('cursor') ?? '0');
+            expect(asked, {
+              'from': window['from'],
+              'to': window['to'],
+              'time_zone': window['zone'],
+              'shown': 'true',
+            });
+            answer = {
+              'incomplete': day['incomplete'] ?? false,
+              'items': [
+                for (final event in pages[page] as List)
+                  {
+                    ...example['event'] as Map<String, dynamic>,
+                    ...event as Map<String, dynamic>,
+                  },
+              ],
+              if (page + 1 < pages.length) 'next_cursor': '${page + 1}',
+            };
+          } else {
+            final query = [
+              for (final MapEntry(:key, :value) in asked.entries) '$key=$value',
+            ]..sort();
+            final key = [
+              request.url.path,
+              if (query.isNotEmpty) query.join('&'),
+            ];
+            answer = answers[key.join('?')] as Object;
+          }
+          return http.Response(jsonEncode(answer), 200);
+        }),
+      );
+      final page = await WatchShopping(
+        api,
+        'home',
+        'me',
+      ).read({'list': 'today', ...window});
+      for (final key in ['status', 'context', 'member']) {
+        page.remove(key);
+      }
+      expect(jsonDecode(jsonEncode(page)), {
+        ...example['page'] as Map<String, dynamic>,
+        'calendarAvailable': day['unavailable'] != true,
+        'event': ?day['event'],
+      }, reason: day['about'] as String);
+    }
   });
 }

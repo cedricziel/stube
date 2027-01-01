@@ -1,0 +1,71 @@
+{
+  "about": "Today, read directly (DirectTodayTests.swift) or through Hub (watch_today_test.dart). It is half past midnight where the Watch is, still the day before in UTC, and the clocks go forward at two. A calendar that the member hides comes only without shown.",
+  "now": "2027-03-27T23:30:00Z",
+  "zone": "Europe/Berlin",
+  "window": { "from": "2027-03-28", "to": "2027-03-29", "now": "2027-03-27T23:30:00Z", "zone": "Europe/Berlin" },
+  "answers": {
+    "/api/tasks/v1/lists": {
+      "items": [
+        { "id": "secret", "name": "Surprise", "revision": 1, "kind": "private" },
+        { "id": "garden", "name": "Garden", "revision": 1, "kind": "shared" }
+      ]
+    },
+    "/api/tasks/v1/chores?list_id=garden": {
+      "items": [
+        { "id": "lawn", "title": "Lawn", "due_on": "2027-03-28", "assignee": "me" },
+        { "id": "hedge", "title": "Hedge", "due_on": "2027-03-29", "assignee": "me" },
+        { "id": "pond", "title": "Pond", "due_on": "2027-03-27", "assignee": "other" }
+      ],
+      "next_cursor": "weekly"
+    },
+    "/api/tasks/v1/chores?cursor=weekly&list_id=garden": {
+      "items": [{ "id": "plants", "title": "Plants", "due_on": "2027-03-27", "assignee": "me", "repeats_on_phone": true }]
+    }
+  },
+  "page": {
+    "household": "Home",
+    "selected": "today",
+    "lists": [],
+    "items": [],
+    "zone": "Europe/Berlin",
+    "today": "2027-03-28",
+    "chores": [
+      { "id": "plants", "title": "Plants", "due_on": "2027-03-27", "list": "garden" },
+      { "id": "lawn", "title": "Lawn", "due_on": "2027-03-28", "list": "garden" }
+    ]
+  },
+  "event": { "id": "e", "calendar": "c", "end": "2027-03-28T23:00:00+02:00", "all_day": false, "repeats": false, "first": true, "changed": false, "too_often": false, "etag": "1" },
+  "days": [
+    {
+      "about": "An event of the day before, an all-day one, one that is over and a cancelled one come first",
+      "pages": [
+        [
+          { "title": "Party", "start": "2027-03-27T22:00:00+01:00" },
+          { "title": "Holiday", "start": "2027-03-28", "all_day": true, "too_often": true },
+          { "title": "Over", "start": "2027-03-28T00:15:00+01:00" }
+        ],
+        [
+          { "title": "Off", "start": "2027-03-28T01:00:00+01:00", "cancelled": true },
+          { "title": "Lunch", "start": "2027-03-28T13:00:00+02:00" },
+          { "title": "Dinner", "start": "2027-03-28T19:00:00+02:00" }
+        ]
+      ],
+      "event": { "title": "Lunch", "start": "2027-03-28T13:00:00+02:00" }
+    },
+    {
+      "about": "Right now, in the hour before the clocks go forward",
+      "pages": [[{ "title": "Shift", "start": "2027-03-28T00:30:00+01:00" }]],
+      "event": { "title": "Shift", "start": "2027-03-28T00:30:00+01:00" }
+    },
+    {
+      "about": "Nothing more today",
+      "pages": [[], [{ "title": "Tomorrow", "start": "2027-03-29T00:00:00+02:00" }]]
+    },
+    { "about": "Some are missing", "pages": [[], [{ "title": "Lunch", "start": "2027-03-28T13:00:00+02:00" }]], "incomplete": true, "unavailable": true },
+    {
+      "about": "One repeats too often to list its days",
+      "pages": [[{ "title": "Pill", "start": "2027-03-01T08:00:00+01:00", "too_often": true }, { "title": "Lunch", "start": "2027-03-28T13:00:00+02:00" }]],
+      "unavailable": true
+    }
+  ]
+}

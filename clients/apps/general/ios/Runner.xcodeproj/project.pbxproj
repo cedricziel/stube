@@ -11,6 +11,7 @@
 		ABC261800000000000000236 /* StoredListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000206 /* StoredListTests.swift */; };
 		ABC261800000000000000237 /* DirectChangesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000207 /* DirectChangesTests.swift */; };
 		ABC261800000000000000238 /* DirectChoresTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000208 /* DirectChoresTests.swift */; };
+		ABC261800000000000000239 /* DirectTodayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000209 /* DirectTodayTests.swift */; };
 		ABC261800000000000000222 /* DirectLists.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000202 /* DirectLists.swift */; };
 		ABC261800000000000000225 /* StoredList.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000205 /* StoredList.swift */; };
 		ABC261800000000000000212 /* DirectLists.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000202 /* DirectLists.swift */; };
@@ -138,6 +139,7 @@
 		ABC261800000000000000206 /* StoredListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredListTests.swift; sourceTree = "<group>"; };
 		ABC261800000000000000207 /* DirectChangesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectChangesTests.swift; sourceTree = "<group>"; };
 		ABC261800000000000000208 /* DirectChoresTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectChoresTests.swift; sourceTree = "<group>"; };
+		ABC261800000000000000209 /* DirectTodayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectTodayTests.swift; sourceTree = "<group>"; };
 		ABC261800000000000000202 /* DirectLists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectLists.swift; sourceTree = "<group>"; };
 		ABC261800000000000000205 /* StoredList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoredList.swift; sourceTree = "<group>"; };
 		ABC261800000000000000203 /* WatchSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSignInTests.swift; sourceTree = "<group>"; };
@@ -228,6 +230,7 @@
 				ABC261800000000000000206 /* StoredListTests.swift */,
 				ABC261800000000000000207 /* DirectChangesTests.swift */,
 				ABC261800000000000000208 /* DirectChoresTests.swift */,
+				ABC261800000000000000209 /* DirectTodayTests.swift */,
 				ABC261800000000000000203 /* WatchSignInTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				27A100062F00000100000001 /* PrivateLinkTests.swift */,
@@ -569,6 +572,7 @@
 				ABC261800000000000000236 /* StoredListTests.swift in Sources */,
 				ABC261800000000000000237 /* DirectChangesTests.swift in Sources */,
 				ABC261800000000000000238 /* DirectChoresTests.swift in Sources */,
+				ABC261800000000000000239 /* DirectTodayTests.swift in Sources */,
 				ABC261800000000000000233 /* WatchSignInTests.swift in Sources */,
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				27A100052F00000100000001 /* PrivateLinkTests.swift in Sources */,

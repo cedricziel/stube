@@ -27,8 +27,9 @@ A Watch with its own sign-in SHALL ask the server directly and SHALL ask the pai
 
 #### Scenario: Only the server is reachable
 
-- **WHEN** the Watch reaches the server but not the iPhone, and what the member wants still needs the iPhone
-- **THEN** shared lists, their weekly tasks and **My due tasks** stay usable, and the Watch turns off what needs the iPhone and says so.
+- **WHEN** the Watch reaches the server but not the iPhone
+- **THEN** shared lists, weekly tasks, **My due tasks** and Today all work.
+- **AND** only a change that the iPhone may already have sent waits for the iPhone, and the Watch says so.
 
 #### Scenario: Sign-in ended
 
@@ -44,6 +45,18 @@ Shared lists, items, chores and Today SHALL follow the same rules whether they c
 - **WHEN** the same member reads the same data directly and through the iPhone
 - **THEN** both show the same lists, items, chores and event, and match REST, MCP, the web and Hub within the Watch's filters.
 - **AND** after access is taken away neither path shows protected data.
+
+#### Scenario: Today on the Watch's own clock
+
+- **WHEN** a member opens Today with the iPhone switched off
+- **THEN** it shows the day in the Watch's own time zone, without events of calendars that the member hides.
+- **AND** at midnight, or when the time zone of the Watch changes, the old day disappears and the new one is read.
+
+#### Scenario: Only one part of Today
+
+- **WHEN** the calendar or the tasks answer 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`, or cannot be read while the other part can
+- **THEN** that part is shown as unavailable, never as empty, and the other one stays.
+- **AND** if neither part reaches the server, the Watch asks the iPhone.
 
 #### Scenario: Private list
 

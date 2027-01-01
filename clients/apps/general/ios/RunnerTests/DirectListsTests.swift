@@ -240,7 +240,8 @@ struct WatchWayTests {
     #expect(way(reader, "l", false, false) == .server)
     // The phone answers nothing about a list before it gave its handle.
     #expect(way(reader, nil, false, true) == .phone)
-    #expect(way(reader, "today", false, false) == .phone)
+    #expect(way(reader, "today", false, false) == .server)
+    #expect(way(reader, "today", false, true) == .phone)
     #expect(way(reader, "assigned", false, false) == .server)
     #expect(way(reader, "assigned", true, false) == .server)
     #expect(way(reader, "assigned", true, true) == .meeting)
@@ -275,7 +276,7 @@ struct WatchWayTests {
     #expect(reader.begin().arguments["context"] == "session")
   }
 
-  @Test func withoutThePhoneItsPagesGo() {
+  @Test func withoutThePhoneItsPagesStay() {
     var reader = Shopping()
     read(&reader, response, direct: true)
     let day: [String: Any] = [
@@ -286,11 +287,10 @@ struct WatchWayTests {
     #expect(!reader.phoneAway)
     reader.interrupt(holding: true)
     reader.losePhone()
-    #expect(reader.page == nil)
-    #expect(reader.pageForList("today") == nil)
+    #expect(reader.pageForList("today") != nil)
     #expect(reader.pageForList("l") != nil)
     #expect(reader.phoneAway && !reader.holding && !reader.interrupted)
-    #expect(reader.begin().list == nil)
+    #expect(!reader.changeNeedsPhone)
     reader.findPhone()
     #expect(!reader.phoneAway)
   }

@@ -61,6 +61,12 @@ The Watch gets Swift versions of the three Dart files. Shared JSON examples in `
 
 The Swift generator learns `POST` and `PUT` with a JSON body and `Idempotency-Key`, for the operations in the proposal only.
 
+### Today has two parts
+
+The Watch reads the tasks and the calendar at the same time. Each part fails alone, as in Hub. An answer 401 ends both, and so does 410. A lost connection in one part only makes that part unavailable, because the other one shows that the server can be reached. If both parts lose it, the iPhone is asked.
+
+The age of a page counts from the moment the Watch asks, not from the answer. So an answer that arrives after midnight is not taken for the new day, and the Watch asks again. Without the iPhone nobody reports a new time zone or a changed clock, so a Watch with its own sign-in listens for both itself.
+
 ### What stays on the Watch
 
 - Keychain: server address, household with its name, account ID, refresh token and when it was first sent without an answer, readable only while the Watch is unlocked. Hub passes the name and the account ID with the code, because the Watch's scopes do not open them. The account ID tells which weekly tasks the member can complete.

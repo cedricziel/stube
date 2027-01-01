@@ -52,7 +52,7 @@ A member finishes a shopping trip with only the Watch.
 Requires group 5.
 
 - [x] 6.1 Read and complete chores directly. Prove with failing Swift tests on the shared examples: `dueChoresMatchHub`, `completesOnce`, `lostReplyCompletesOnce` and `otherPeoplesChoresStayAway`.
-- [ ] 6.2 Show Today directly with the Watch's own date and time zone. Prove with failing Swift tests: `nextEventMatchesHub`, `hiddenCalendarStaysHidden`, `midnightStartsANewDay` and `deniedCalendarKeepsChores`.
+- [x] 6.2 Show Today directly with the Watch's own date and time zone. Prove with failing Swift tests: `nextEventMatchesHub`, `hiddenCalendarStaysHidden`, `midnightStartsANewDay` and `deniedCalendarKeepsChores`.
 - [ ] 6.3 Update the guide and check both on a real Watch with the iPhone switched off.
 
 A member checks the day and finishes a chore with only the Watch.
