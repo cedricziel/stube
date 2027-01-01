@@ -95,7 +95,7 @@ describe("the screens the server guides show", () => {
     await page.viewport(1000, 640);
     open("/sign-in");
     await press("Choose a person");
-    await press("Make a recovery link for Ada");
+    await press("Make link: Ada");
     expect(await screen.findByRole("dialog")).toBeTruthy();
     await save("recovery-link.png");
   });

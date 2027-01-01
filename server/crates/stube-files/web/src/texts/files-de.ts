@@ -33,7 +33,7 @@ export const files: FilesTexts = {
   },
   sortBy: {
     name: "Nach Namen sortieren",
-    modified: "Nach Änderungsdatum sortieren",
+    modified: "Nach „Geändert“ sortieren",
     size: "Nach Größe sortieren",
   },
   sorts: {
