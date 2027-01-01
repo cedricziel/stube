@@ -16,11 +16,12 @@ function network(send: Send) {
   vi.stubGlobal(
     "XMLHttpRequest",
     class {
-      upload: { onprogress?: (event: { loaded: number }) => void } = {};
+      upload: {
+        onprogress?: (event: { loaded: number; total: number }) => void;
+      } = {};
       status = 0;
       responseText = "";
-      onload?: () => void;
-      onerror?: () => void;
+      onloadend?: () => void;
       #url = "";
       #headers: Record<string, string> = {};
       #answer?: Response;
@@ -38,16 +39,16 @@ function network(send: Send) {
           send(
             this.#url,
             { method: "POST", headers: this.#headers, body },
-            (loaded) => this.upload.onprogress?.({ loaded }),
+            (loaded) => this.upload.onprogress?.({ loaded, total: body.size }),
           ),
         ).then(
           async (answer) => {
             this.#answer = answer;
             this.status = answer.status;
             this.responseText = await answer.text();
-            this.onload?.();
+            this.onloadend?.();
           },
-          () => this.onerror?.(),
+          () => this.onloadend?.(),
         );
       }
     },

@@ -25,13 +25,10 @@ export class ViewLink extends ClosedRequest {
 
 async function isAway(result: Response): Promise<boolean> {
   if (result.status !== 503) return false;
-  const problem: unknown = await result.json().catch(() => null);
-  return (
-    typeof problem === "object" &&
-    problem !== null &&
-    "type" in problem &&
-    problem.type === "urn:stube:problem:blobs:storage-unavailable"
-  );
+  const problem = (await result.json().catch(() => null)) as {
+    type?: unknown;
+  } | null;
+  return problem?.type === "urn:stube:problem:blobs:storage-unavailable";
 }
 
 async function credential(
