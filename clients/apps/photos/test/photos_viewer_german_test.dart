@@ -41,7 +41,7 @@ const _details = {
   'revision': 1,
   'size': 3214567,
   'source': {'file': 'stube:files:file:0190aa00-0000-7000-8000-000000000001'},
-  'sources': {'description': 'file', 'location': 'file', 'taken': 'file'},
+  'sources': {'description': 'file', 'location': 'file', 'taken': 'file-name'},
   'state': 'ready',
   'taken_at': '2026-07-04T10:00:00Z',
   'taken_local': '2026-07-04T12:00:00',
@@ -294,6 +294,10 @@ void main() {
       await tester.pumpAndSettle();
       check(tester);
       expect(find.text('Samstag, 4. Juli 2026 · 12:00'), findsOneWidget);
+      expect(
+        find.text('Aus dem Dateinamen; Zeitzone unbekannt'),
+        findsOneWidget,
+      );
       expect(find.textContaining('3,2 MB'), findsOneWidget);
       expect(find.text('München, Bayern, Deutschland'), findsOneWidget);
       final open = find.text('In Dateien öffnen', skipOffstage: false);

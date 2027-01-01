@@ -141,6 +141,12 @@ abstract class ViewerWords {
   /// Closes them.
   String get closeInfo;
 
+  /// Below a date that the file's name gave.
+  String get takenFromFileName;
+
+  /// Below the file's own time, shown when there is no capture date.
+  String get takenFromFileTime;
+
   /// While they are read.
   String get loadingInfo;
 
@@ -448,6 +454,11 @@ class EnglishViewerWords extends ViewerWords {
   String get info => 'Photo info';
   @override
   String get closeInfo => 'Close photo info';
+  @override
+  String get takenFromFileName => 'Taken from the file name; time zone unknown';
+  @override
+  String get takenFromFileTime =>
+      'No capture date; this is when the file was added or last changed';
   @override
   String get loadingInfo => 'Loading photo info';
   @override

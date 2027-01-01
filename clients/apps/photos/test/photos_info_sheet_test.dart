@@ -21,7 +21,7 @@ final _pixel = base64.decode(
 
 /// What the server answers for a photo. A person it was only shared with gets no place and no
 /// source file.
-Map<String, Object?> _asset({bool full = true}) => {
+Map<String, Object?> _asset({bool full = true, String taken = 'exif'}) => {
   'account_state': {'archived': false, 'favourite': false, 'hidden': false},
   'camera': full
       ? {'make': 'Example', 'model': 'Pocket 3'}
@@ -38,7 +38,7 @@ Map<String, Object?> _asset({bool full = true}) => {
   'revision': 1,
   'size': 3214567,
   if (full) 'source': {'file': 'stube:files:file:$_id'},
-  'sources': {'description': 'file', 'location': 'file', 'taken': 'file'},
+  'sources': {'description': 'file', 'location': 'file', 'taken': taken},
   'state': 'ready',
   'taken_at': '2026-07-04T10:00:00Z',
   'taken_local': '2026-07-04T12:00:00',
@@ -66,6 +66,7 @@ void main() {
     WidgetTester tester, {
     Size size = _phone,
     bool full = true,
+    String taken = 'exif',
     bool files = false,
     double textScale = 1,
     bool use24h = false,
@@ -77,7 +78,7 @@ void main() {
     final client = MockClient(
       (request) async => request.url.path.endsWith('/assets/$_id')
           ? http.Response(
-              jsonEncode(_asset(full: full)),
+              jsonEncode(_asset(full: full, taken: taken)),
               200,
               headers: {'content-type': 'application/json; charset=utf-8'},
             )
@@ -140,6 +141,39 @@ void main() {
       'Open in Files',
     ].map((words) => tester.getTopLeft(find.text(words)).dy).toList();
     expect(tops, [...tops]..sort());
+  });
+
+  testWidgets('a date from the file name says so', (tester) async {
+    await open(tester, taken: 'file-name');
+    await openInfo(tester);
+
+    final date = tester.getBottomLeft(find.text(_date)).dy;
+    final said = find.text('Taken from the file name; time zone unknown');
+    expect(tester.getTopLeft(said).dy, greaterThanOrEqualTo(date));
+  });
+
+  testWidgets('without a capture date it shows the file’s own time, on the '
+      'phone’s clock, and says so', (tester) async {
+    await open(tester, taken: 'file-time', use24h: true);
+    await openInfo(tester);
+
+    final at = DateTime.utc(2026, 7, 4, 10).toLocal();
+    final clock = '${at.hour}'.padLeft(2, '0');
+    expect(find.textContaining(' · $clock:00'), findsOneWidget);
+    expect(
+      find.text(
+        'No capture date; this is when the file was added or last changed',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a recorded date says nothing more', (tester) async {
+    await open(tester);
+    await openInfo(tester);
+
+    expect(find.textContaining('file name;'), findsNothing);
+    expect(find.textContaining('No capture date'), findsNothing);
   });
 
   testWidgets('the button closes it and focus goes back to the info button', (

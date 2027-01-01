@@ -22,6 +22,12 @@ typedef LibraryPhotoInfo = ({
   String name,
   String? sourceFile,
   String takenLocal,
+
+  /// Set when no capture date is known: when the file was added or last changed.
+  DateTime? fileTime,
+
+  /// Whether the date was read from the file's name.
+  bool fromFileName,
   int bytes,
   String? dimensions,
   String camera,
@@ -465,6 +471,10 @@ class OwnerAlbumContentsClient {
       sourceFile: asset.source?.file,
       name: asset.fileName,
       takenLocal: asset.takenLocal,
+      fileTime: asset.sources.taken == 'file-time'
+          ? DateTime.tryParse(asset.takenAt)
+          : null,
+      fromFileName: asset.sources.taken == 'file-name',
       bytes: asset.size,
       dimensions: asset.width != null && asset.height != null
           ? '${asset.width} × ${asset.height}'
