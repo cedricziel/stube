@@ -1129,7 +1129,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (info == null) return StubeLoading(label: _says.loadingInfo);
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final taken = _takenWords(context, info.takenLocal);
+    final taken = photoTakenWords(context, info.takenLocal);
     final size = [?info.dimensions, _says.size(info.bytes)].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1186,19 +1186,6 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         SizedBox(height: tokens.space4),
       ],
     );
-  }
-
-  /// The day and the clock where the photo was taken, in the phone's language; null without one.
-  String? _takenWords(BuildContext context, String takenLocal) {
-    final clock = photoCaptureTime(takenLocal);
-    final at = clock == null ? null : DateTime.tryParse(clock);
-    if (at == null) return null;
-    final words = MaterialLocalizations.of(context);
-    final time = words.formatTimeOfDay(
-      TimeOfDay.fromDateTime(at),
-      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
-    );
-    return '${words.formatFullDate(at)} · $time';
   }
 
   /// The info over the lower part of the photo, on a phone: pulled or tapped away, or closed.

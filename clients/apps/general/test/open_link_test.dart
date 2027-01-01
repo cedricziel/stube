@@ -1949,16 +1949,16 @@ void main() {
       'Füge eine Adresse aus Einstellungen → Apps oder einen Link zu einem '
           'Ordner oder einer Datei auf home.example.org ein.',
       'Dieser Ordner oder diese Datei ist im Haushalt „Flat“ nicht verfügbar. '
-          'Vielleicht wurde etwas gelöscht, nicht mit dir geteilt oder gehört '
-          'zu einem anderen Haushalt.',
+          'Vielleicht wurde der Inhalt gelöscht oder nicht mit dir geteilt, '
+          'oder er gehört zu einem anderen Haushalt.',
     ),
     (
       StubeLanguage.germanFormal,
       'Fügen Sie eine Adresse aus Einstellungen → Apps oder einen Link zu '
           'einem Ordner oder einer Datei auf home.example.org ein.',
       'Dieser Ordner oder diese Datei ist im Haushalt „Flat“ nicht verfügbar. '
-          'Vielleicht wurde etwas gelöscht, nicht mit Ihnen geteilt oder '
-          'gehört zu einem anderen Haushalt.',
+          'Vielleicht wurde der Inhalt gelöscht oder nicht mit Ihnen geteilt, '
+          'oder er gehört zu einem anderen Haushalt.',
     ),
   ]) {
     testWidgets('the_page_for_a_link_is_in_${language.name}', (tester) async {

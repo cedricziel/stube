@@ -313,6 +313,12 @@ void main() {
         find.text('1.–4. Juli 2026 · 4 Objekte · Geteilt'),
         findsOneWidget,
       );
+      expect(
+        find.bySemanticsLabel(
+          RegExp(r'^Foto 1, Mittwoch, 1\. Juli 2026 · 12:00'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Mit Alex geteilt'), findsOneWidget);
       expect(find.byTooltip('Album „Hof“ teilen'), findsOneWidget);
       checkScreen(tester);
