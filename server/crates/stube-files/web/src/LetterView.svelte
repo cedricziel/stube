@@ -17,7 +17,12 @@
   {#each letter.sheets ?? [] as sheet, at (at)}
     <div class="sheet">
       {#if sheet.columns.length > 0}
-        <Table label={sheet.name} columns={sheet.columns} rows={sheet.rows} />
+        <Table
+          fit
+          label={sheet.name}
+          columns={sheet.columns}
+          rows={sheet.rows}
+        />
       {:else}
         <h2>{sheet.name}</h2>
         <p>{t.emptySheet}</p>

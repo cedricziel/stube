@@ -26,6 +26,7 @@
     cell,
     actions,
     actionHeader = t.table.actions,
+    fit = false,
   }: {
     label: string;
     columns: readonly TableColumn<T>[];
@@ -51,6 +52,11 @@
     actions?: Snippet<[T]>;
     /** The trailing column's header; only used with `actions`. */
     actionHeader?: string;
+    /**
+     * For a parent that is as wide as the table. Such a table cannot go by its own width, so it
+     * keeps its columns in a wide window and scrolls in its frame.
+     */
+    fit?: boolean;
   } = $props();
   // Selection and the filter row only appear when the screen asks for them.
   const selectable = $derived(onSelectionChange !== undefined);
@@ -108,7 +114,7 @@
   }
 </script>
 
-<section class="frame" aria-label={label}>
+<section class={["frame", { fit }]} aria-label={label}>
   {#if selectable || filterable || onExport}<div class="actions">
       {#if selectable && selection.length}<span role="status">
           {t.table.selected(selection.length)}
@@ -257,10 +263,14 @@
 
 <style>
   .frame {
-    container-type: inline-size;
+    container: table / inline-size;
     min-width: 0;
     color: var(--ink);
     font: var(--type-body);
+  }
+  /* A container has no width of its own for a parent that asks for it. */
+  .frame.fit {
+    container: none;
   }
   .actions {
     display: flex;
@@ -378,7 +388,7 @@
   }
   /* The same in a wider window where the table itself is narrow for its text: 360 pixels at the
      usual size, and twice that with text of twice the size. */
-  @container (inline-size < 24em) {
+  @container table (inline-size < 24em) {
     .detail:has(dd:not(:empty)) {
       display: table-row;
     }
@@ -391,7 +401,7 @@
     }
   }
   /* Large text on a small phone: not even the name and the action fit side by side. */
-  @container (inline-size < 14em) {
+  @container table (inline-size < 14em) {
     table,
     caption,
     thead,
