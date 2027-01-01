@@ -20,7 +20,7 @@ catalog:
   # TypeScript 7 (the native port) is not yet supported by typescript-eslint
   # or svelte-check.
   typescript: 6.0.3
-  "@sveltejs/vite-plugin-svelte": 7.3.3
+  "@sveltejs/vite-plugin-svelte": 7.4.0
   # Icon source (design D19); bump deliberately, icons.json names must exist in it.
   lucide-static: 1.82.0
 
