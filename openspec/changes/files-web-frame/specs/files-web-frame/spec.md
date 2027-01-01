@@ -28,6 +28,20 @@ A list row SHALL be 48 px with a 32 px tile: a folder on the accent colour, else
 - **WHEN** a person wants an item's kind
 - **THEN** Details says it, and there is no Kind column
 
+### Requirement: The grid shows large pictures
+
+The grid SHALL show at least two items in a row, each with an area four wide to three high that fills its column, and up to two lines of its name below. The area SHALL show the preview, with the type's icon at its corner, or else a large icon: a folder on the accent colour, another file on the quiet one. It SHALL keep its size while a preview loads or fails. On a selected item it SHALL stand out from the selection.
+
+#### Scenario: A phone
+
+- **WHEN** a person or a guest opens a folder as a grid in a window 320 px wide
+- **THEN** two items share a row and each area is more than 120 px wide
+
+#### Scenario: Large text
+
+- **WHEN** the text is twice as large
+- **THEN** names and notes stay inside their own item
+
 ### Requirement: The footer
 
 Under a folder the window SHALL say how many items it shows and, when some are selected, how many. While files upload it SHALL also say how many, with a bar and a percentage; pausing, cancelling and retrying SHALL stay reachable there.

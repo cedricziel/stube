@@ -5,13 +5,13 @@ slug: file-previews
 
 # Pictures and previews in Files
 
-A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), the first page of your PDFs and a picture from your videos, in the list and in the grid. A small icon at the corner of each preview still tells you what kind of file it is.
+A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), the first page of your PDFs and a picture from your videos, in the list and, larger, in the grid. A small icon at the corner of each preview still tells you what kind of file it is.
 
-![The folder Summer trip as a grid: three pictures, one of them from an iPhone, show a small preview with a picture icon at its corner, a video shows a picture with a video icon, a PDF shows its first page with a PDF icon, a note keeps its icon](images/files/previews.png)
+![The folder Summer trip as a grid: three pictures, one of them from an iPhone, show a large preview with a picture icon at its corner, a video shows a picture with a video icon, a PDF shows its first page with a PDF icon, a note keeps its icon](images/files/previews.png)
 
 A preview is made when a file first comes into view, so the icon stays for a moment on new files. Some keep their icon: files in mounted folders, pictures, PDFs and videos the server cannot read, pictures and PDFs that are too large, PDFs with a password, and other documents.
 
-Only people who can view a file see its preview. The list behind a share link shows icons.
+Only people who can view a file see its preview. People who open a view link see previews of pictures only; PDFs and videos keep their icon there.
 
 ## Open a file
 
