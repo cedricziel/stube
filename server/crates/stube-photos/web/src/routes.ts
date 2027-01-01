@@ -67,3 +67,17 @@ export const parseAreaRoute = (path: string): string | null | undefined =>
 /** Whether `path` is the map or the photos of one of its areas. */
 export const isMapRoute = (path: string): boolean =>
   path === MAP_PATH || parseAreaRoute(path) !== null;
+
+/** The module-relative route of the People screen. */
+export const PEOPLE_PATH = "/people";
+
+const PERSON_PATH = "/person";
+const PERSON_ID =
+  /^stube:photos:person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const personPath = (id: string): string =>
+  `${PERSON_PATH}/${encodeURIComponent(id)}`;
+
+/** The person whose photos `path` shows; `null` for every other path, `undefined` for no person's id. */
+export const parsePersonRoute = (path: string): string | null | undefined =>
+  idUnder(path, PERSON_PATH, PERSON_ID);

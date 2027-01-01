@@ -82,6 +82,33 @@ export const peopleDe: PeopleTexts = {
     gone: "Eine der beiden Personen gibt es hier nicht mehr.",
     failed: "Das hat nicht geklappt. Versuche es noch einmal.",
   },
+  faces: {
+    heading: "Auf diesem Foto",
+    place: (place) => `Wer ist das? Gesicht ${String(place)} von links`,
+    without: (faces) =>
+      faces === 1
+        ? "1 Gesicht hat keinen Namen"
+        : `${String(faces)} Gesichter haben keinen Namen`,
+    photos: "Fotos zeigen",
+    somebodyElse: "Jemand anderes",
+    known: "Personen mit Namen",
+    everywhere:
+      "Den Namen bekommen alle Fotos, die Stube von dieser Person gefunden hat, für alle im Haushalt, die sie sehen.",
+    onlyHere:
+      "Das ändert nur dieses Gesicht. Wer im Haushalt das Foto sieht, sieht auch den Namen.",
+    joins: (name) =>
+      `Alle Fotos dieser Person stehen dann für alle im Haushalt unter ${name}. Das lässt sich nicht rückgängig machen.`,
+    exists: (name) =>
+      `${name} gibt es schon. Wähle die Person unten aus oder speichere noch einmal, um jemand anderen mit diesem Namen hinzuzufügen.`,
+    already: (name) =>
+      `Dieses Gesicht gehört schon zu ${name}. Speichere noch einmal, um jemand anderen mit diesem Namen hinzuzufügen.`,
+    nobody: (name) => `Nicht ${name}, ich weiß nicht, wer`,
+    saved: (name) => `Als ${name} gespeichert`,
+    taken: (name) => `Steht nicht mehr unter ${name}`,
+    gone: "Das hat sich inzwischen geändert. Schließe das Fenster und sieh noch einmal nach.",
+    denied: "Du kannst in diesem Haushalt keine Personen ändern.",
+    failed: "Das hat nicht geklappt. Versuche es noch einmal.",
+  },
   name: {
     label: "Name",
     audience:
@@ -122,6 +149,16 @@ export const peopleDeFormal: PeopleTexts = {
     ...peopleDe.same,
     about:
       "Wählen Sie jemanden, der dieselbe Person ist. Stube zeigt dann alle Fotos auf einer Seite.",
+    failed: "Das hat nicht geklappt. Versuchen Sie es noch einmal.",
+  },
+  faces: {
+    ...peopleDe.faces,
+    exists: (name) =>
+      `${name} gibt es schon. Wählen Sie die Person unten aus oder speichern Sie noch einmal, um jemand anderen mit diesem Namen hinzuzufügen.`,
+    already: (name) =>
+      `Dieses Gesicht gehört schon zu ${name}. Speichern Sie noch einmal, um jemand anderen mit diesem Namen hinzuzufügen.`,
+    gone: "Das hat sich inzwischen geändert. Schließen Sie das Fenster und sehen Sie noch einmal nach.",
+    denied: "Sie können in diesem Haushalt keine Personen ändern.",
     failed: "Das hat nicht geklappt. Versuchen Sie es noch einmal.",
   },
   name: {
