@@ -318,6 +318,17 @@ void main() {
     await open(tester, two, size: const Size(600, 900), textScale: 2);
     expect(card, findsOneWidget);
     expect(tester.getSize(card).height, greaterThanOrEqualTo(330));
+    // The shade above the words keeps room to darken gently.
+    final ramp = inCard(find.byType(DecoratedBox)).evaluate().firstWhere((box) {
+      final decoration = (box.widget as DecoratedBox).decoration;
+      return decoration is BoxDecoration && decoration.gradient != null;
+    });
+    expect(
+      ramp.size!.height,
+      greaterThanOrEqualTo(
+        StubeTheme.light().extension<StubeTokens>()!.space16,
+      ),
+    );
     expect(tester.takeException(), isNull);
   });
 

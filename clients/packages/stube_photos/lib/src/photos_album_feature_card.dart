@@ -131,7 +131,7 @@ class PhotosAlbumFeatureCard extends StatelessWidget {
                                     0.59,
                                     0.7,
                                   ]),
-                                  child: SizedBox(height: tokens.space10),
+                                  child: SizedBox(height: tokens.space16),
                                 ),
                               ),
                               DecoratedBox(
