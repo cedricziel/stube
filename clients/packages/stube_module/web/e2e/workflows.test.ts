@@ -945,3 +945,530 @@ test.skipIf(!built)(
     }
   },
 );
+
+type WorkflowsBundle = {
+  entry: string;
+  css: string[];
+  contract: string;
+  files: string[];
+};
+
+function workflowsBundle(): WorkflowsBundle {
+  return JSON.parse(readFileSync(manifest, "utf8")) as WorkflowsBundle;
+}
+
+function workflowsHost(
+  bundle: WorkflowsBundle,
+  options: {
+    scheme?: "light" | "dark";
+    route?: string;
+    textScale?: number;
+  } = {},
+): string {
+  const at = (name: string) => "/ui/modules/workflows/" + name;
+  const importMap = (
+    JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as {
+      imports: Record<string, string>;
+    }
+  ).imports;
+  return renderHostPage({
+    bridge: hostScript(),
+    importMap,
+    config: {
+      contractVersion: "1.5.0",
+      module: { id: "workflows", version: "0.1.0" },
+      bundle: {
+        entry: at(bundle.entry),
+        css: bundle.css.map(at),
+        contract: bundle.contract,
+      },
+      route: options.route ?? "/",
+      theme: {
+        scheme: options.scheme ?? "light",
+        contrast: "normal",
+        reducedMotion: true,
+        ...(options.textScale === undefined
+          ? {}
+          : { textScale: options.textScale }),
+      },
+    },
+  }).html;
+}
+
+async function touchTarget(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const value = getComputedStyle(document.documentElement)
+      .getPropertyValue("--touch-target")
+      .trim();
+    return Number.parseFloat(value);
+  });
+}
+
+async function shortControls(page: Page, minimum: number): Promise<string[]> {
+  return page.evaluate((min: number) => {
+    const root = document.querySelector<HTMLElement>("#module")?.shadowRoot;
+    if (!root) return ["module not mounted"];
+    const selector = [
+      "button",
+      "[role=button]",
+      "[role=combobox]",
+      "[role=menuitem]",
+      "[role=option]",
+      "input:not([type=hidden])",
+      "textarea",
+      "select",
+      "a[href]",
+    ].join(",");
+    const bad: string[] = [];
+    for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+      const style = getComputedStyle(element);
+      if (style.visibility === "hidden" || style.display === "none") continue;
+      const target = element.matches('input[type="radio"]')
+        ? (element.parentElement ?? element)
+        : element;
+      const rect = target.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (rect.height < min) {
+        const name = (
+          element.getAttribute("aria-label") ??
+          element.textContent ??
+          ""
+        )
+          .trim()
+          .slice(0, 30);
+        bad.push(
+          `${element.tagName.toLowerCase()} ${JSON.stringify(name)} ${rect.height.toFixed(1)} < ${String(min)}`,
+        );
+      }
+    }
+    return bad;
+  }, minimum);
+}
+
+async function visitWorkflowScreens(
+  page: Page,
+  options: { minimum: number; fits: boolean; shots?: string | undefined },
+): Promise<void> {
+  const tall = async (where: string): Promise<void> => {
+    expect(await shortControls(page, options.minimum), where).toEqual([]);
+    if (options.fits) await expectFits(page, 390);
+  };
+  const shot = async (name: string): Promise<void> => {
+    if (options.shots)
+      await page.screenshot({
+        path: join(options.shots, name),
+        animations: "disabled",
+      });
+  };
+
+  await page.getByRole("heading", { name: "Workflows" }).waitFor();
+  const milk = page.getByRole("listitem").filter({ hasText: "Milk" });
+  const bread = page.getByRole("listitem").filter({ hasText: "Bread" });
+  await milk.getByText("Off", { exact: true }).waitFor();
+  await bread.getByText("On", { exact: true }).waitFor();
+  await tall("list");
+  await shot("workflows-390-list.png");
+
+  await milk.getByRole("button", { name: "Turn on" }).click();
+  const turnOn = page.getByRole("dialog", { name: "Turn on rule" });
+  await turnOn
+    .getByText("When Stock of Milk falls below Minimum (now 5, minimum 2)")
+    .waitFor();
+  await tall("turn on dialog");
+  await turnOn.getByRole("button", { name: "Cancel" }).click();
+  await turnOn.waitFor({ state: "hidden" });
+
+  await bread.getByRole("button", { name: "More actions for Bread" }).click();
+  const menu = page.getByRole("menu");
+  await menu.waitFor();
+  await tall("rule menu");
+  await page.getByRole("menuitem", { name: "Change" }).click();
+  const change = page.getByRole("dialog", { name: "Change rule" });
+  await change
+    .getByText(
+      "To change this rule, it is turned off first. Additions that are still waiting are cancelled.",
+    )
+    .waitFor();
+  await tall("change dialog");
+  await change.getByRole("button", { name: "Cancel" }).click();
+  await change.waitFor({ state: "hidden" });
+
+  await bread.getByRole("button", { name: "More actions for Bread" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const remove = page.getByRole("dialog", { name: "Delete rule?" });
+  await remove.getByText("Bread").first().waitFor();
+  await tall("delete dialog");
+  await remove.getByRole("button", { name: "Cancel" }).click();
+  await remove.waitFor({ state: "hidden" });
+
+  await page.getByRole("button", { name: "New rule" }).click();
+  await page.getByRole("heading", { name: "Set up a rule" }).waitFor();
+  await tall("editor start");
+  await page.getByRole("radio", { name: "Pantry" }).check();
+  await page.getByRole("combobox", { name: "Row" }).click();
+  await tall("row options");
+  await page.getByRole("option", { name: "Milk", exact: true }).click();
+  await page.getByRole("combobox", { name: "Stock field" }).click();
+  await page.getByRole("option", { name: "Stock", exact: true }).click();
+  await page.getByRole("combobox", { name: "Minimum field" }).click();
+  await page.getByRole("option", { name: "Minimum", exact: true }).click();
+  await page.getByRole("radio", { name: "Shopping" }).check();
+  await page
+    .getByText("When Stock of Milk falls below Minimum (now 5, minimum 2)")
+    .waitFor();
+  await tall("editor filled");
+  await shot("workflows-390-editor.png");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("heading", { name: "Workflows" }).waitFor();
+  await bread.getByText("On", { exact: true }).waitFor();
+
+  await bread.getByRole("button", { name: "More actions for Bread" }).click();
+  await page.getByRole("menuitem", { name: "History" }).click();
+  await page.getByRole("heading", { name: "History" }).waitFor();
+  await page
+    .getByText("Did not work because of a temporary problem.")
+    .waitFor();
+  await page.getByRole("button", { name: "Try again" }).waitFor();
+  await tall("history");
+  await shot("workflows-390-history.png");
+}
+
+const onRule = {
+  ...offRule,
+  id: `stube:workflows:rule:${uuid(52)}`,
+  revision: 2,
+  enabled: true,
+  label: "Bread",
+};
+
+const breadRun = {
+  id: `stube:workflows:run:${uuid(60)}`,
+  rule_id: onRule.id,
+  available: true,
+  status: "failed",
+  reason: "temporary_failure",
+  uncertain: true,
+  can_retry: true,
+  created_at: "2027-01-01T10:00:00Z",
+  updated_at: "2027-01-01T10:00:05Z",
+};
+
+function pantryApi(
+  rules: Record<string, unknown>[],
+  runs: Record<string, unknown>[],
+) {
+  return ({
+    method,
+    path,
+  }: {
+    method: string;
+    path: string;
+  }): { body: unknown } | undefined => {
+    const { pathname } = new URL(path, "http://stube.test");
+    if (method === "GET" && pathname === "/api/tables/v1/tables")
+      return { body: { items: [table] } };
+    if (
+      method === "GET" &&
+      pathname === `/api/tables/v1/tables/${table.id}/rows`
+    )
+      return { body: { items: [row], next_cursor: null } };
+    if (
+      method === "GET" &&
+      pathname === `/api/tables/v1/tables/${table.id}/rows/${row.id}`
+    )
+      return { body: row };
+    if (method === "GET" && pathname === "/api/tasks/v1/lists")
+      return { body: { items: [list], next_cursor: null } };
+    if (method === "GET" && pathname === "/api/workflows/v1/rules")
+      return { body: { items: rules, next_cursor: null } };
+    const ruleAt = /^\/api\/workflows\/v1\/rules\/([^/]+)$/.exec(pathname);
+    if (method === "GET" && ruleAt) {
+      const found = rules.find((one) =>
+        String(one["id"]).endsWith(ruleAt[1] ?? ""),
+      );
+      return found ? { body: found } : undefined;
+    }
+    const runsAt = /^\/api\/workflows\/v1\/rules\/([^/]+)\/runs$/.exec(
+      pathname,
+    );
+    if (method === "GET" && runsAt) {
+      const found = rules.find((one) =>
+        String(one["id"]).endsWith(runsAt[1] ?? ""),
+      );
+      const own = found
+        ? runs.filter((one) =>
+            String(one["rule_id"]).endsWith(runsAt[1] ?? ""),
+          )
+        : [];
+      return { body: { items: own, next_cursor: null } };
+    }
+    return undefined;
+  };
+}
+
+test.skipIf(!built)(
+  "hub_retry_reflects_web_run_and_revocation",
+  async () => {
+    const bundle = workflowsBundle();
+    const rule = { ...offRule, enabled: true, revision: 2 };
+    const elsewhere = {
+      id: `stube:workflows:run:${uuid(60)}`,
+      rule_id: offRule.id,
+      available: true,
+      status: "failed",
+      reason: "temporary_failure",
+      uncertain: true,
+      can_retry: true,
+      created_at: "2027-01-01T10:00:00Z",
+      updated_at: "2027-01-01T10:00:05Z",
+    };
+    const toRetry = {
+      id: `stube:workflows:run:${uuid(61)}`,
+      rule_id: offRule.id,
+      available: true,
+      status: "failed",
+      reason: "temporary_failure",
+      uncertain: true,
+      can_retry: true,
+      created_at: "2027-01-01T09:00:00Z",
+      updated_at: "2027-01-01T09:00:05Z",
+    };
+    let runs: Record<string, unknown>[] = [elsewhere, toRetry];
+    let revoked = false;
+    let dropNextRetry = 1;
+    const hostPage = workflowsHost(bundle, {
+      route: `/rule/${uuid(50)}/history`,
+    });
+    const backend = await startBackend({
+      hostPage,
+      api: ({ method, path, headers }) => {
+        for (const file of bundle.files)
+          if (path === "/ui/modules/workflows/" + file)
+            return {
+              body: readFileSync(join(dist, file)),
+              type: file.endsWith(".js") ? "text/javascript" : "text/css",
+            };
+        const { pathname } = new URL(path, "http://stube.test");
+        if (method === "GET" && pathname === "/api/tables/v1/tables")
+          return { body: { items: [table] } };
+        if (method === "GET" && pathname === "/api/tasks/v1/lists")
+          return { body: { items: [list], next_cursor: null } };
+        if (
+          method === "GET" &&
+          pathname === `/api/workflows/v1/rules/${uuid(50)}`
+        )
+          return {
+            body: revoked
+              ? { id: offRule.id, revision: 3, enabled: true, available: false }
+              : rule,
+          };
+        if (
+          method === "GET" &&
+          pathname === `/api/workflows/v1/rules/${uuid(50)}/runs`
+        )
+          return {
+            body: {
+              items: revoked
+                ? runs.map((one) => ({
+                    id: one["id"],
+                    rule_id: offRule.id,
+                    available: false,
+                    status: "stopped",
+                  }))
+                : runs,
+              next_cursor: null,
+            },
+          };
+        const retryAt =
+          /^\/api\/workflows\/v1\/runs\/([^/]+)\/retry$/.exec(pathname);
+        if (method === "POST" && retryAt) {
+          if (!headers["idempotency-key"])
+            return {
+              status: 400,
+              type: "application/problem+json",
+              body: {
+                type: "urn:stube:problem:validation",
+                title: "Missing key",
+                status: 400,
+              },
+            };
+          if (dropNextRetry > 0) {
+            dropNextRetry--;
+            return {
+              status: 503,
+              type: "application/problem+json",
+              body: {
+                type: "urn:stube:problem:unavailable",
+                title: "Unavailable",
+                status: 503,
+              },
+            };
+          }
+          const index = runs.findIndex((one) =>
+            String(one["id"]).endsWith(retryAt[1] ?? ""),
+          );
+          const found = runs[index];
+          if (!found || found["can_retry"] !== true)
+            return {
+              status: 409,
+              type: "application/problem+json",
+              body: {
+                type: "urn:stube:problem:conflict",
+                title: "Conflict",
+                status: 409,
+              },
+            };
+          const next = {
+            ...found,
+            status: "pending",
+            reason: null,
+            uncertain: false,
+            can_retry: false,
+          };
+          runs.splice(index, 1, next);
+          return { body: next };
+        }
+        return undefined;
+      },
+    });
+    const browser = await chromium.launch();
+    try {
+      const { page, errors } = await openFilesHost(
+        browser,
+        backend,
+        COMPACT,
+      );
+      await page.getByRole("heading", { name: "History" }).waitFor();
+      const elsewhereLine = page.locator(`[data-run="${uuid(60)}"]`);
+      const retryLine = page.locator(`[data-run="${uuid(61)}"]`);
+      await page.getByText("Milk").waitFor();
+      await page.getByText("Pantry → Shopping").waitFor();
+      await elsewhereLine
+        .getByText("Did not work because of a temporary problem.")
+        .waitFor();
+      await retryLine.getByRole("button", { name: "Try again" }).waitFor();
+
+      runs = runs.map((one) =>
+        one["id"] === elsewhere.id
+          ? {
+              ...one,
+              status: "succeeded",
+              reason: null,
+              uncertain: false,
+              can_retry: false,
+            }
+          : one,
+      );
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await elsewhereLine.getByText("Added to the list.").waitFor();
+      expect(
+        await elsewhereLine.getByRole("button", { name: "Try again" }).count(),
+      ).toBe(0);
+
+      await retryLine.getByRole("button", { name: "Try again" }).click();
+      await page
+        .getByText("Could not confirm. Try again: an item is not added twice.")
+        .waitFor();
+      await retryLine.getByRole("button", { name: "Try again" }).click();
+      await retryLine.getByText("Waiting.").waitFor();
+      const retries = backend.requests.filter(
+        (request) =>
+          request.method === "POST" &&
+          request.path === `/api/workflows/v1/runs/${uuid(61)}/retry`,
+      );
+      expect(retries).toHaveLength(2);
+      expect(retries.every((request) => request.body === "")).toBe(true);
+      expect(
+        retries.every((request) => request.headers["idempotency-key"]),
+      ).toBe(true);
+      expect(retries[1]?.headers["idempotency-key"]).toBe(
+        retries[0]?.headers["idempotency-key"],
+      );
+
+      revoked = true;
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await page
+        .getByText("You can no longer see the table or list of this rule.")
+        .waitFor();
+      await page
+        .getByText("Stopped because access ended or the rule was turned off.")
+        .first()
+        .waitFor();
+      for (const hidden of [
+        "Milk",
+        "Pantry → Shopping",
+        "Did not work because of a temporary problem.",
+        "The item may already be on the list.",
+        "An item that is already on the list is not added twice.",
+        "Trying again.",
+        "Waiting.",
+      ])
+        expect(await page.getByText(hidden).count(), hidden).toBe(0);
+      expect(
+        await page.getByRole("button", { name: "Try again" }).count(),
+      ).toBe(0);
+      expect(await page.locator("time").count()).toBe(0);
+      expect(errors).toEqual([]);
+      await page.close();
+    } finally {
+      await browser.close();
+      await backend.close();
+    }
+  },
+);
+
+for (const [name, textScale, fits] of [
+  ["hub_web_touch_targets_at_390", undefined, false],
+  ["hub_web_large_text_fits_at_390", 2, true],
+] as const) {
+  test.skipIf(!built)(name, async () => {
+    const bundle = workflowsBundle();
+    const hostPage = workflowsHost(bundle, {
+      ...(textScale === undefined ? {} : { textScale }),
+    });
+    const rules = [offRule, onRule];
+    const backend = await startBackend({
+      hostPage,
+      api: ({ method, path }) => {
+        for (const file of bundle.files)
+          if (path === "/ui/modules/workflows/" + file)
+            return {
+              body: readFileSync(join(dist, file)),
+              type: file.endsWith(".js") ? "text/javascript" : "text/css",
+            };
+        return pantryApi(rules, [breadRun])({ method, path });
+      },
+    });
+    const browser = await chromium.launch();
+    try {
+      const { page, errors } = await openFilesHost(
+        browser,
+        backend,
+        COMPACT,
+      );
+      await page.getByRole("heading", { name: "Workflows" }).waitFor();
+      if (textScale === 2)
+        expect(
+          await page
+            .locator("h1")
+            .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize)),
+        ).toBeGreaterThanOrEqual(40);
+      const minimum = await touchTarget(page);
+      expect(minimum).toBeGreaterThanOrEqual(44);
+      await visitWorkflowScreens(page, {
+        minimum,
+        fits,
+        shots: textScale === undefined ? shots : undefined,
+      });
+      expect(errors).toEqual([]);
+      await page.close();
+    } finally {
+      await browser.close();
+      await backend.close();
+    }
+  });
+}

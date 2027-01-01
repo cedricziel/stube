@@ -296,4 +296,9 @@
     margin: var(--space-1) 0;
     background: var(--line);
   }
+  @media (pointer: coarse) {
+    [role="menuitem"] {
+      min-height: var(--touch-target);
+    }
+  }
 </style>

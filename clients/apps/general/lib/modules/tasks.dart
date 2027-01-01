@@ -10,10 +10,10 @@ import '../texts/hub_texts.dart';
 import '../texts/list_share_texts.dart';
 import '../texts/tasks_texts.dart';
 import 'chip_label.dart';
+import 'held_form.dart';
 import 'module_status_page.dart';
 import 'task_lines.dart';
 import 'task_share.dart';
-import 'tasks_hold.dart';
 
 /// Household shopping and weekly chores in one Hub destination.
 class TasksModule implements host.NativeModule {
@@ -22,7 +22,7 @@ class TasksModule implements host.NativeModule {
   const TasksModule({this.held, this.account});
 
   /// Where what is typed or unsent waits while the person signs in again.
-  final HeldTaskChange? held;
+  final HeldForm? held;
 
   /// The account they belong to, as the app stores it.
   final String? account;
@@ -38,7 +38,7 @@ class TasksModule implements host.NativeModule {
 class _Tasks extends StatefulWidget {
   const _Tasks({required this.ctx, this.held, this.account, super.key});
   final host.NativeModuleContext ctx;
-  final HeldTaskChange? held;
+  final HeldForm? held;
   final String? account;
   host.StubeClient get api => ctx.api;
   @override

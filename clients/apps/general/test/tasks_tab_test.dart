@@ -9,8 +9,8 @@ import 'package:flutter/services.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/main.dart';
+import 'package:general/modules/held_form.dart';
 import 'package:general/modules/module_shell.dart';
-import 'package:general/modules/tasks_hold.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:http/http.dart' as http;
 import 'package:jose_plus/jose.dart';
@@ -565,7 +565,7 @@ void main() {
 
   test('what was left is handed out once, to its account and household', () {
     const left = 'draft';
-    HeldTaskChange kept() => HeldTaskChange()
+    HeldForm kept() => HeldForm()
       ..watch('me', 'home', () => left)
       ..keep();
 

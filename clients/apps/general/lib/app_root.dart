@@ -15,9 +15,9 @@ import 'copy_address_button.dart';
 import 'files_place.dart' show endFilesPlace;
 import 'guest_page.dart';
 import 'incoming_links.dart';
+import 'modules/held_form.dart';
 import 'modules/module_shell.dart';
 import 'modules/native_modules.dart';
-import 'modules/tasks_hold.dart';
 import 'modules_index.dart';
 import 'shared_link.dart';
 import 'sharing/share_upload.dart' show UploadFile;
@@ -38,6 +38,7 @@ const generalOAuthApp = OAuthApp(
     'music',
     'tasks',
     'tables',
+    'workflows',
     'calendar',
     'contacts',
   ],
@@ -175,7 +176,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   final SharedLinkInbox _inbox = SharedLinkInbox();
 
   // Outlives the signed-in shell, which signing in again replaces.
-  final _heldTasks = HeldTaskChange();
+  final _heldTasks = HeldForm();
+  final _heldTables = HeldForm();
+  late final _heldForms = [_heldTasks, _heldTables];
   late final SharedFilesSource _files =
       widget.sharedFiles ?? PlatformSharedFiles();
   late final SharedFilesInbox _filesInbox = SharedFilesInbox(
@@ -404,7 +407,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     busy: _keeping,
     onUseAnotherAddress: useAnotherAddress,
     onSignedIn: (session) {
-      _heldTasks.signedIn(session.record.accountKey);
+      for (final held in _heldForms) {
+        held.signedIn(session.record.accountKey);
+      }
       if (mounted) _show(_SignedIn(session));
     },
   );
@@ -466,6 +471,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _services!.registry,
       saveDialog: widget.saveDialog,
       heldTasks: _heldTasks,
+      heldTables: _heldTables,
     ),
     key: ValueKey(session.record.accountKey),
     session: session,
@@ -496,11 +502,15 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     shareUpload: widget.shareUpload,
     saveDialog: widget.saveDialog,
     onSignInAgain: () {
-      _heldTasks.keep();
+      for (final held in _heldForms) {
+        held.keep();
+      }
       _show(_SignIn(session.server, notice: _says.signInAgainForApps));
     },
     onSignedOut: (server, notice) {
-      _heldTasks.drop();
+      for (final held in _heldForms) {
+        held.drop();
+      }
       _holdsAccount = false;
       _show(_SignIn(server, notice: _webSession.withNotice(notice, _says)));
     },

@@ -170,6 +170,9 @@
   function stopAll(fresh: Run[] = []): true {
     runs = stoppedRuns(mergeRuns(runs, fresh, true));
     tellId = "";
+    notice = "";
+    msg = "";
+    moreMsg = "";
     return true;
   }
   function report(next: ProblemError): true {
