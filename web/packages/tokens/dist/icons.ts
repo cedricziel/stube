@@ -57,6 +57,8 @@ export const ICON_NAMES = [
   "volume",
   "volume-off",
   "warning",
+  "zoom-in",
+  "zoom-out",
 ] as const;
 
 /** A name of the shared icon set. */
