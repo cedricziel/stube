@@ -1531,7 +1531,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         // The endings that Files opens as a note.
         final note = RegExp(r'\.(md|markdown)$', caseSensitive: false);
         final isNote = item.type_ == 'files/file' && note.hasMatch(item.title);
-        return row(item.icon, says.files, isNote ? says.note : null);
+        final space = item.sharedSpace;
+        return row(
+          item.icon,
+          says.files,
+          isNote ? says.note : null,
+          space?.itself ?? false ? says.filesOf(space?.ownerName) : null,
+        );
       }
       if (_hostsTasks && _tasksPath(item) != null) {
         final isList = item.type_ == 'tasks/list';

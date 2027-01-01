@@ -28,6 +28,7 @@
   import { frameTexts } from "./texts/frame.ts";
   import { paperworkTexts } from "./texts/paperwork.ts";
   import { NOTHING_SHARED, SharedColumn, type SharedColumnState } from "./shared-column.ts";
+  import { pathLabels } from "./shared-space.ts";
   import { uploads } from "./upload.ts";
 
   let {
@@ -104,7 +105,7 @@
 
   const target = $derived(path?.at(-1));
   const label = $derived(create ? PAPERWORK : target ? labelOf(target) : "");
-  const where = $derived([...(path ?? []).map(labelOf), ...(create ? [PAPERWORK] : [])].join(" / "));
+  const where = $derived([...pathLabels(path ?? [], labelOf), ...(create ? [PAPERWORK] : [])].join(" / "));
   const who = $derived(
     sharing.line ||
       (sharing.column ? t.onlyYou : t.whoUnknown),

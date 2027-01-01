@@ -11,6 +11,7 @@ final class Notice {
     required this.createdAt,
     this.read = false,
     this.subject,
+    this.space,
     this.actor,
   });
 
@@ -29,6 +30,10 @@ final class Notice {
   /// What it is about; null for a notice about nothing that opens.
   final NoticeSubject? subject;
 
+  /// Set when the subject is the whole space of somebody else, with the owner's name if the
+  /// person may see it. The subject's title says the same in English.
+  final ({String? owner})? space;
+
   /// Who did it; null when nobody in particular did.
   final NoticeActor? actor;
 
@@ -39,6 +44,7 @@ final class Notice {
     createdAt: createdAt,
     read: true,
     subject: subject,
+    space: space,
     actor: actor,
   );
 }

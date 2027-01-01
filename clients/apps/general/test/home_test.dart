@@ -120,12 +120,14 @@ void main() {
     required DateTime changed,
     String subtitle = 'Home \u203a Contracts',
     bool ownSpace = false,
+    Map<String, Object>? sharedSpace,
   }) => {
     'id': id,
     'type': 'files/file',
     'title': title,
     'subtitle': subtitle,
     if (ownSpace) 'in_own_space': true,
+    'shared_space': ?sharedSpace,
     'icon': 'file-text',
     'updated_at': changed.toUtc().toIso8601String(),
     'deep_link': '/files/file/$id',
@@ -477,6 +479,47 @@ void main() {
       expect(find.text(line), findsOneWidget, reason: line);
     }
   });
+
+  for (final (language, named, unnamed) in [
+    (StubeLanguage.english, "Robin \u203a K/S's files", 'Shared files'),
+    (StubeLanguage.german, 'Dateien von Robin \u203a K/S', 'Geteilte Dateien'),
+  ]) {
+    testWidgets('recent_files_say_whose_space_it_is_${language.name}', (
+      tester,
+    ) async {
+      hostFiles();
+      const owner = {'owner_name': 'Robin \u203a K/S'};
+      server.tripHits = [
+        for (final (n, space) in [
+          (1, {...owner, 'folders': <String>[]}),
+          (2, {'folders': <String>[]}),
+          (
+            3,
+            {
+              ...owner,
+              'folders': ['Plans', 'K: 1 \u203a 2'],
+            },
+          ),
+        ])
+          hit(
+            '${file.substring(0, file.length - 1)}$n',
+            'Brief $n.pdf',
+            changed: now.subtract(Duration(hours: n)),
+            subtitle: 'not read',
+            sharedSpace: space,
+          ),
+      ];
+      await open(tester, language: language);
+      await waitFor(tester, find.text('Brief 1.pdf'));
+      for (final place in [named, unnamed, 'K: 1 \u203a 2']) {
+        expect(
+          find.textContaining(RegExp('\u00b7 ${RegExp.escape(place)}\$')),
+          findsOneWidget,
+          reason: place,
+        );
+      }
+    });
+  }
 
   testWidgets('recent_files_open_their_file', (tester) async {
     hostFiles();

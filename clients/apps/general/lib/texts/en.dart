@@ -273,6 +273,9 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get ownFiles => 'Home';
   @override
+  String filesOf(String? owner) =>
+      owner == null ? 'Shared files' : "$owner's files";
+  @override
   String changed(String age) => 'Changed · $age';
   @override
   String ago(Duration gap) => switch (gap) {

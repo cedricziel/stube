@@ -181,6 +181,39 @@ describe("Link mode", () => {
       (b) => b.textContent.trim() === name,
     );
 
+  // The server answers a link's visitor 403 there, and a whole space and a folder called "Home"
+  // look the same to them.
+  it("a_guest_is_never_asked_for_or_told_whose_space_it_is", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const space = node(folderId(8), "Home", { parent: null });
+    const asked = vi.fn(() => new Response(null, { status: 403 }));
+    const ctx = filesContext({
+      route: `/folder/${DAY.id}`,
+      session: { kind: "link" },
+      intent: { kind: "open", objects: [{ id: space.id, type: "files/folder" }] },
+      api: {
+        ...folder(space, [DAY]),
+        ...folder(DAY, [BEACH], [space]),
+        "POST /api/v1/objects/resolve": asked,
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+    await waitFor(() => {
+      expect(crumbs(el)).toEqual(["Home", "Day 1"]);
+    });
+    expect(rows(el)).toEqual([BEACH.id]);
+    const up = el.querySelector("nav[aria-label=Breadcrumb] a");
+    if (!up) throw new Error("no way up");
+    fireEvent.click(up);
+    await waitFor(() => {
+      expect(ctx.calls.window).toContainEqual(["setTitle", "Home"]);
+    });
+    expect(rows(el)).toEqual([DAY.id]);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it("names a mounted file and says the ZIP leaves it out", async () => {
     const { el } = open(TRIP, folder(TRIP, [BEACH, NAS]));
     await waitFor(() => {

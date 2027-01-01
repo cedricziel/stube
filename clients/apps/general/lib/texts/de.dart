@@ -287,6 +287,9 @@ class GermanHubTexts extends HubTexts {
   @override
   String get ownFiles => 'Eigene Dateien';
   @override
+  String filesOf(String? owner) =>
+      owner == null ? 'Geteilte Dateien' : 'Dateien von $owner';
+  @override
   String changed(String age) => 'Geändert · $age';
   @override
   String ago(Duration gap) => switch (gap) {

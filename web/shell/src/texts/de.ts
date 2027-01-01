@@ -13,6 +13,7 @@ export const de: Texts = {
     search: "Suchen",
     apps: "Apps",
     ownFiles: "Eigene Dateien",
+    filesOf: (owner) => (owner ? `Dateien von ${owner}` : "Geteilte Dateien"),
   },
   systemApps: {
     search: "Suche",

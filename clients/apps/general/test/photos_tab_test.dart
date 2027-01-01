@@ -763,6 +763,24 @@ void main() {
       expect(launched, isEmpty);
     });
 
+    testWidgets('search_names_whose_whole_space_it_found', (tester) async {
+      Map<String, Object?> space(String n, Map<String, Object> shared) => {
+        ...hit(
+          id.replaceFirst('02', n).replaceFirst(':file:', ':folder:'),
+          'files/folder',
+          'not read',
+        ),
+        'shared_space': {'folders': <String>[], 'itself': true, ...shared},
+      };
+      await findHits(tester, [
+        space('03', {'owner_name': 'Robin'}),
+        space('04', {}),
+      ]);
+      expect(find.text("Robin's files"), findsOneWidget);
+      expect(find.text('Shared files'), findsOneWidget);
+      expect(find.text('not read'), findsNothing);
+    });
+
     testWidgets('search_note_denied_on_open', (tester) async {
       await findHits(tester, [hit(id, 'files/file', 'Itinerary.md')]);
       households.objects[homeId]!.clear();

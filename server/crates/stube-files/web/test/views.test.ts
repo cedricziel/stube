@@ -130,6 +130,59 @@ describe("Files views", () => {
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${DOCS.id}`);
   });
 
+  const THEIRS = node(folderId(8), "Home", { parent: null });
+  const space = (shared_space?: object) => ({
+    "POST /api/v1/objects/resolve": {
+      items: [
+        { id: THEIRS.id, type: "files/folder", title: "-", shared_space },
+      ],
+      not_found: [],
+    },
+  });
+  const crumbs = (el: HTMLElement) =>
+    [...el.querySelectorAll("nav[aria-label=Breadcrumb] li")].map((li) =>
+      li.textContent.trim(),
+    );
+
+  it.each([
+    ["Robin › K/S", "Robin › K/S", "Robin › K/S's files"],
+    [undefined, "Shared files", "Shared files"],
+  ])(
+    "the_space_of_somebody_else_is_named_%s",
+    async (owner_name, above, alone) => {
+      const theirs = space({ folders: [], itself: true, owner_name });
+      const inside = open(`/folder/${YEAR.id}`, {
+        ...folder(YEAR, [], [THEIRS, DOCS]),
+        ...theirs,
+      });
+      await waitFor(() => {
+        expect(crumbs(inside.el)).toEqual([above, "Documents", "2024"]);
+      });
+      const whole = open(`/folder/${THEIRS.id}`, {
+        ...folder(THEIRS, [], []),
+        ...theirs,
+      });
+      await waitFor(() => {
+        expect(whole.ctx.calls.window).toContainEqual(["setTitle", alone]);
+      });
+      expect(whole.el.textContent).toContain(alone);
+      expect(
+        whole.el.querySelector("h1, h2, nav[aria-label=Breadcrumb]")
+          ?.textContent,
+      ).not.toContain("Home");
+    },
+  );
+
+  it("a_shared_folder_that_is_called_home_keeps_its_name", async () => {
+    const { el } = open(`/folder/${YEAR.id}`, {
+      ...folder(YEAR, [], [THEIRS]),
+      ...space(),
+    });
+    await waitFor(() => {
+      expect(crumbs(el)).toEqual(["Home", "2024"]);
+    });
+  });
+
   it.each([
     ["its global id", DOCS.id],
     // The server's own links, such as a notice's, name it so.

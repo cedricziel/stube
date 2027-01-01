@@ -292,7 +292,10 @@ class _NoticeRow extends StatelessWidget {
       (name: final name?) => says.fromPerson(name),
       _ => says.fromFormerMember,
     };
-    final subject = notice.subject?.title;
+    final subject = switch (notice.space) {
+      (:final owner) => says.filesOf(owner),
+      null => notice.subject?.title,
+    };
     final spoken = [
       if (!notice.read) says.unread,
       notice.title,

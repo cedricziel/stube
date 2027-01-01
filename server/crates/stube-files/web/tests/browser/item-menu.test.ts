@@ -293,6 +293,10 @@ describe("The menu of an item in a place", () => {
             created_by: null,
           }),
         ]),
+        "POST /api/v1/objects/resolve": {
+          items: [objectDto(TRIPS.id, "files/folder", "Trips")],
+          not_found: [],
+        },
       },
     });
 

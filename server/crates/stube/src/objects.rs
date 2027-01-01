@@ -12,6 +12,7 @@ use axum::http::Method;
 use axum::routing::post;
 use serde::{Deserialize, Serialize};
 use stube_db::{Db, ModuleTxSource};
+use stube_identity::household::HouseholdStore;
 use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::household_modules::HouseholdModules;
@@ -22,9 +23,9 @@ use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
-    Contributions, CoreProblem, FieldError, GlobalId, IdempotencyMode, LinePlace, ModuleCtx,
-    ModuleError, ObjectResolver, ObjectSummary, Principal, Problem, RouteMeta, RouteSpec,
-    ScopeLevel, SummaryLine, TxScope, TxSource,
+    AccountId, Contributions, CoreProblem, FieldError, GlobalId, IdempotencyMode, LinePlace,
+    ModuleCtx, ModuleError, ObjectResolver, ObjectSummary, Principal, PrincipalKind, Problem,
+    RouteMeta, RouteSpec, ScopeLevel, SharedSpace, SummaryLine, TxScope, TxSource,
 };
 
 /// The most IDs one resolve request accepts.
@@ -39,6 +40,7 @@ struct Shared {
     household_modules: Arc<dyn HouseholdModules>,
     authz: Arc<dyn Authz>,
     tx: ModuleTxSource,
+    households: HouseholdStore,
     /// The started modules' contexts, by module id. Each resolver runs in its own
     /// module's context, like a content source.
     contexts: RwLock<BTreeMap<&'static str, ModuleCtx>>,
@@ -60,6 +62,7 @@ impl Api {
         authz: Arc<dyn Authz>,
         db: Db,
     ) -> Self {
+        let households = HouseholdStore::new(db.clone());
         let tx = ModuleTxSource::new(db, stube_sdk::CORE_ID)
             .unwrap_or_else(|_| unreachable!("`m_core` is a valid schema name"));
         Self(Arc::new(Shared {
@@ -67,6 +70,7 @@ impl Api {
             household_modules,
             authz,
             tx,
+            households,
             contexts: RwLock::new(BTreeMap::new()),
         }))
     }
@@ -206,6 +210,7 @@ impl Api {
                 Err(error) => return Err(internal(&error)),
             }
         }
+        self.name_owners(&scope, principal, &mut summaries).await;
         let mut items = Vec::new();
         let mut not_found = Vec::new();
         for id in ids {
@@ -215,6 +220,86 @@ impl Api {
             }
         }
         Ok((items, not_found))
+    }
+
+    /// Adds the owner's name to what lies in somebody else's space, for a person who may see
+    /// the names of the household's members. Without it the neutral wording stays: a name is
+    /// never a reason to fail the read.
+    async fn name_owners(
+        &self,
+        scope: &TxScope,
+        principal: &Principal,
+        summaries: &mut BTreeMap<GlobalId, ObjectSummary>,
+    ) {
+        let owners: BTreeSet<AccountId> = summaries
+            .values()
+            .filter_map(|summary| summary.shared_space.as_ref()?.owner)
+            .collect();
+        if owners.is_empty() {
+            return;
+        }
+        let members = match self.member_names(scope, principal, &owners).await {
+            Ok(members) => members,
+            Err(error) => {
+                tracing::warn!(
+                    problem = error.type_uri(),
+                    "the owners of shared spaces stay unnamed"
+                );
+                return;
+            }
+        };
+        for summary in summaries.values_mut() {
+            let Some(space) = &summary.shared_space else {
+                continue;
+            };
+            let Some(name) = space.owner.and_then(|owner| members.get(&owner)) else {
+                continue;
+            };
+            let named = space.clone().with_owner_name(name);
+            *summary = summary.clone().with_shared_space(named);
+        }
+    }
+
+    /// The names of those `accounts` that are members of the household, if `principal` may
+    /// see them. A link's guest never may.
+    async fn member_names(
+        &self,
+        scope: &TxScope,
+        principal: &Principal,
+        accounts: &BTreeSet<AccountId>,
+    ) -> Result<BTreeMap<AccountId, String>, Problem> {
+        if principal.kind() == PrincipalKind::Link {
+            return Ok(BTreeMap::new());
+        }
+        let Some(household) = principal.household_id() else {
+            return Ok(BTreeMap::new());
+        };
+        let mut tx = self.0.tx.begin(scope).await?;
+        let allowed = self
+            .0
+            .authz
+            .check(
+                &mut tx,
+                principal,
+                "view_members",
+                &ObjectRef::new("core/household", household.uuid()),
+            )
+            .await;
+        tx.rollback().await?;
+        if !allowed? {
+            return Ok(BTreeMap::new());
+        }
+        let members = self
+            .0
+            .households
+            .members(household)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        Ok(members
+            .into_iter()
+            .filter(|member| accounts.contains(&member.id))
+            .map(|member| (member.id, member.display_name))
+            .collect())
     }
 
     /// The ids `principal` may view, with one batch check in the request's household.
@@ -301,6 +386,10 @@ pub struct SummaryDto {
     /// part can be shown in the caller's language. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_own_space: Option<bool>,
+    /// Where the object lies, when that is in somebody else's own space; `subtitle` says the
+    /// same in English. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_space: Option<SharedSpaceDto>,
     /// The parts of `subtitle`, so that a client can say them in the reader's language. Absent
     /// when the module does not send them.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -327,12 +416,37 @@ impl From<ObjectSummary> for SummaryDto {
             title: summary.title,
             subtitle: summary.subtitle,
             in_own_space: summary.in_own_space.then_some(true),
+            shared_space: summary.shared_space.map(SharedSpaceDto::from),
             line: summary.line.map(SummaryLineDto::from),
             icon: summary.icon,
             mime: summary.mime,
             updated_at: summary.updated_at.format(&Rfc3339).unwrap_or_default(),
             deep_link: summary.deep_link,
             web_url: summary.web_url,
+        }
+    }
+}
+
+/// The own space of somebody else, for a client that names it in the reader's language.
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+pub struct SharedSpaceDto {
+    /// The name of whose space it is. Absent when the reader may not see it or nobody owns the
+    /// space any more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    /// The folders from the space down to the object.
+    pub folders: Vec<String>,
+    /// `true` when the object is the whole space, so `title` names it too. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub itself: Option<bool>,
+}
+
+impl From<SharedSpace> for SharedSpaceDto {
+    fn from(space: SharedSpace) -> Self {
+        Self {
+            owner_name: space.owner_name,
+            folders: space.folders,
+            itself: space.itself.then_some(true),
         }
     }
 }
@@ -530,6 +644,7 @@ fn components() -> Components {
         ("ResolveRequest", ResolveRequest::schema()),
         ("ResolveResult", ResolveResult::schema()),
         ("SummaryDto", SummaryDto::schema()),
+        ("SharedSpaceDto", SharedSpaceDto::schema()),
         ("SummaryLineDto", SummaryLineDto::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
