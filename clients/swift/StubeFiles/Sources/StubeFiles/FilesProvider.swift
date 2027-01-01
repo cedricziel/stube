@@ -27,7 +27,8 @@
                 server: { try? await signIn(identifier).server() })
         }
 
-        init(
+        /// Public, or a subclass in another module would not inherit `init(domain:)`.
+        public init(
             domain: NSFileProviderDomain, place: FilesPlace, anchors: URL,
             server: @escaping @Sendable () async -> String?
         ) {
