@@ -736,16 +736,19 @@ class OwnerAlbumContentsClient {
   }
 
   /// Reads the server's current online timeline bucket index.
+  ///
+  /// With [person], only the photos that show that person.
   Future<PhotosTimelineBucketList> listTimelineBuckets({
     String? view,
     String? kind,
+    String? person,
     bool Function()? isFresh,
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
     try {
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: _guardedTransport(isFresh)),
-      ).listTimelineBuckets(view: view, kind: kind);
+      ).listTimelineBuckets(view: view, kind: kind, person: person);
       _checkCurrent(isFresh: isFresh);
       return result;
     } on Object {
@@ -754,11 +757,13 @@ class OwnerAlbumContentsClient {
     }
   }
 
-  /// Reads one complete online timeline bucket.
+  /// Reads one complete online timeline bucket, as [listTimelineBuckets] with the same filters
+  /// counted it.
   Future<PhotosTimelineBucketContents> getTimelineBucket({
     required String key,
     String? view,
     String? kind,
+    String? person,
     bool Function()? isFresh,
   }) async {
     await _prepareReadForPolicy(isFresh: isFresh);
@@ -766,7 +771,7 @@ class OwnerAlbumContentsClient {
       final transport = _EtagTransport(_guardedTransport(isFresh));
       final result = await PhotosApi(
         _client(isFresh: isFresh, transport: transport),
-      ).getTimelineBucket(key: key, view: view, kind: kind);
+      ).getTimelineBucket(key: key, view: view, kind: kind, person: person);
       _checkCurrent(isFresh: isFresh);
       tagPhotosTimelineBucket(result, transport.etag);
       return result;
@@ -798,6 +803,21 @@ class OwnerAlbumContentsClient {
     assetId: assetId,
     open: (api, id) =>
         api.getAssetThumbnail(id: id, variant: variant, v: version),
+    canSendRequest: canSendRequest,
+    isFresh: isFresh,
+    transfer: transfer,
+  );
+
+  /// Opens the picture of the face [faceId], as [getAssetThumbnail] does for a photo.
+  Future<Stream<List<int>>> getFaceThumbnail({
+    required String faceId,
+    bool Function()? canSendRequest,
+    bool Function()? isFresh,
+    ThumbnailTransfer? transfer,
+  }) => _openAssetStream(
+    assetId: faceId,
+    kind: 'face',
+    open: (api, id) => api.getFaceThumbnail(id: id, size: 320),
     canSendRequest: canSendRequest,
     isFresh: isFresh,
     transfer: transfer,
@@ -844,10 +864,12 @@ class OwnerAlbumContentsClient {
     required bool Function()? canSendRequest,
     required bool Function()? isFresh,
     required ThumbnailTransfer? transfer,
+    String kind = 'asset',
   }) async {
     if (transfer == null) {
       return _openStream(
         assetId: assetId,
+        kind: kind,
         open: open,
         canSendRequest: canSendRequest,
         isFresh: isFresh,
@@ -856,6 +878,7 @@ class OwnerAlbumContentsClient {
     try {
       return await _openStream(
         assetId: assetId,
+        kind: kind,
         open: open,
         canSendRequest: canSendRequest,
         isFresh: () => !transfer.isCancelled && (isFresh?.call() ?? true),
@@ -872,8 +895,9 @@ class OwnerAlbumContentsClient {
     required bool Function()? canSendRequest,
     required bool Function()? isFresh,
     ThumbnailTransfer? transfer,
+    String kind = 'asset',
   }) async {
-    final localId = _localId(assetId, 'asset');
+    final localId = _localId(assetId, kind);
     await _prepareReadForPolicy(isFresh: isFresh);
     final Stream<List<int>> stream;
     try {
