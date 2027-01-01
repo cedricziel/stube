@@ -220,6 +220,12 @@ The upload page SHALL say what a guest can do, send several chosen files one aft
 - **WHEN** the connection is lost after some of the chosen files arrived
 - **THEN** the page says so, says how many files arrived before that, and sends only the others when the guest presses Send again
 
+#### Scenario: A connection that hangs
+
+- **WHEN** no byte of a file has moved for 60 seconds, or the answer is missing 10 minutes after the browser handed on the last byte
+- **THEN** the page gives the file up and treats it as a lost connection
+- **AND** Send again leaves exactly one file, also while the server still stores the first try
+
 #### Scenario: While sending
 
 - **WHEN** a file is on the way

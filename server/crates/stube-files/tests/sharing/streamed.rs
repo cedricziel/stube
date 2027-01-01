@@ -450,6 +450,73 @@ async fn a_retry_is_recognised_by_its_key() {
     assert_eq!(answered(bad.answer).await.0, StatusCode::BAD_REQUEST);
 }
 
+/// Until somebody waits for a lock that `holder` has.
+async fn until_awaited(holder: &mut stube_sdk::HouseholdTx) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted \
+                 AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(holder.conn())
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("nobody waits for the lock");
+}
+
+/// The page gives a silent upload up and sends it again, while the server may still be
+/// storing the first try.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_sent_again_while_the_first_try_is_stored_arrives_once() {
+    for (case, guest_left) in [("still connected", false), ("gone", true)] {
+        let f = submission_fixture().await;
+        let token = &f.tokens[0];
+        let key = [("idempotency-key", "\"one\"")];
+        let mut first = open(&f, token, "a.jpg", &key);
+        first.chunk(b"photo").await;
+        until_holds(&f, (1, 8 * MIB)).await;
+        // Every byte is there, and storing the file waits for the folder.
+        let mut slow = begin(f.db.db(), f.h).await;
+        sqlx::query("SELECT id FROM m_files.nodes WHERE id = $1 FOR UPDATE")
+            .bind(f.folder)
+            .execute(slow.conn())
+            .await
+            .unwrap();
+        first.body = None;
+        until_awaited(&mut slow).await;
+        if guest_left {
+            first.answer.abort();
+        }
+
+        let again = open(&f, token, "a.jpg", &key);
+        again.chunk(b"photo").await;
+        slow.commit().await.unwrap();
+
+        let mut status = again.finish().await.0;
+        // The page comes back when it is told that the first try still runs.
+        while status == StatusCode::CONFLICT {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let next = open(&f, token, "a.jpg", &key);
+            next.chunk(b"photo").await;
+            status = next.finish().await.0;
+        }
+        assert_eq!(status, StatusCode::NO_CONTENT, "{case}");
+        if !guest_left {
+            assert_eq!(answered(first.answer).await.0, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(f.stored().await, (1, 1), "{case}");
+        assert_eq!(charged(&f).await, (1, 5), "{case}");
+        until_holds(&f, (0, 0)).await;
+    }
+}
+
 /// A publication locks the folder and then the link's budget row. An admission that took
 /// them the other way round would deadlock with it.
 #[tokio::test(flavor = "multi_thread")]
@@ -463,23 +530,7 @@ async fn an_admission_waits_for_the_folder_before_it_locks_the_budget() {
         .await
         .unwrap();
     let sending = open(&f, &f.tokens[0], "a", &[]);
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted \
-                 AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
-            )
-            .fetch_one(publication.conn())
-            .await
-            .unwrap();
-            if waiting {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the admission never reached the folder");
+    until_awaited(&mut publication).await;
 
     // What the publication does next: it must not be held by the waiting admission.
     sqlx::query("SELECT 1 FROM m_files.link_budgets WHERE link_id = $1 FOR UPDATE NOWAIT")
