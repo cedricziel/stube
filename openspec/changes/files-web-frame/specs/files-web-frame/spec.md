@@ -79,6 +79,15 @@ Every width in this specification SHALL be read for a browser font of 16 px. Wit
 - **WHEN** a person with a browser font of 24 px opens Details in a 768 px window
 - **THEN** Details fill the window instead of covering the names
 
+### Requirement: Details as a page of their own
+
+Where Details fill the window, opening them SHALL move focus into them. Closing them SHALL return to the folder at the same scroll position, with focus on the list or the button they were opened from.
+
+#### Scenario: Back to the same file
+
+- **WHEN** a person scrolls a long folder in a narrow window, opens a file's details from its menu and closes them
+- **THEN** the same files are in view and focus is on the list, at that file
+
 ### Requirement: The phone layout
 
 A list narrower than 560 px, and so every list in a window below that width, SHALL show the date and size under the name; its header SHALL name the active sort alone. Below 560 px the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.

@@ -1612,6 +1612,26 @@
     regions[next]?.entry.focus();
   }
 
+  /** What had focus in the folder last; a menu there hands it back to its button. */
+  let leftAt: HTMLElement | undefined;
+  const covered = $derived(compact && details && focus !== null);
+  // Details that fill the window take focus, and closing them gives it back.
+  $effect(() => {
+    if (!covered) return;
+    untrack(() => {
+      const el = filesEl?.querySelector("aside.details");
+      if (el) entryOf(el)?.focus();
+    });
+    return () => {
+      // Once the folder shows again. A wider window keeps the details, and their focus.
+      void tick().then(() => {
+        if (details || focusInside()) return;
+        leftAt?.focus({ preventScroll: true });
+        movedFocus();
+      });
+    };
+  });
+
   /**
    * The file whose preview covers the window. The folder stays mounted beneath it, so closing
    * returns to the same selection, scroll position and focused row.
@@ -2062,7 +2082,14 @@
         ctx.navigate(place.path);
       }}
     />
-    <section class="main" bind:this={paneEl}>
+    <section
+      class="main"
+      bind:this={paneEl}
+      onfocusin={({ target }) => {
+        if (target instanceof HTMLElement && !target.closest("[popover]"))
+          leftAt = target;
+      }}
+    >
       <header class="bar" hidden={searching !== null}>
         <div class="location">
           {#if canGoBack}

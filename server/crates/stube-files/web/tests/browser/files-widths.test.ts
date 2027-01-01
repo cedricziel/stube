@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import type { FileNode } from "../../src/api.ts";
 import { mount } from "../../test/mount.ts";
 import {
   HOME,
@@ -37,7 +38,7 @@ afterEach(async () => {
 });
 
 /** A folder two levels down with a Markdown file selected, the most the toolbar ever holds. */
-async function open(width: number, height = 700) {
+async function open(width: number, height = 700, more: FileNode[] = []) {
   await page.viewport(width, height);
   const box = document.createElement("div");
   box.style.cssText =
@@ -50,7 +51,7 @@ async function open(width: number, height = 700) {
     route: `/folder/${HERE.id}`,
     api: {
       ...SPACES,
-      ...folder(HERE, [NOTE], [ROOT, PARENT]),
+      ...folder(HERE, [NOTE, ...more], [ROOT, PARENT]),
       "GET /api/v1/household/modules": {
         items: [{ ...NOTES_MODULE, enabled: true, protocols: [] }],
       },
@@ -238,6 +239,67 @@ describe("A larger font in the browser", () => {
       if (!el.querySelector(".main")?.checkVisibility()) return;
       await fits(el);
       namesShow(el);
+    },
+  );
+});
+
+describe("Details as a page of their own", () => {
+  const MANY = Array.from({ length: 60 }, (_, i) =>
+    node(fileId(100 + i), `page ${String(i).padStart(2, "0")}.pdf`, {
+      media_type: "application/pdf",
+    }),
+  );
+
+  it.each([
+    [768, 32, "toolbar"],
+    [768, 32, "row"],
+    [390, 16, "toolbar"],
+    [390, 16, "row"],
+  ])(
+    "closing_returns_to_the_same_place_and_focus_at_%i_px_with_a_font_of_%i_px_from_the_%s",
+    async (width, font, from) => {
+      document.documentElement.style.fontSize = `${String(font)}px`;
+      const el = await open(width, 700, MANY);
+      const list = el.querySelector<HTMLElement>("[role=listbox]");
+      if (!list) throw new Error("no list");
+      list.scrollTop = 1200;
+      const row = await waitFor(() => {
+        const found = [
+          ...list.querySelectorAll<HTMLElement>("[data-node]"),
+        ].find((each) => {
+          const box = each.getBoundingClientRect();
+          return box.top > 300 && box.bottom < 600;
+        });
+        if (!found) throw new Error("no row in view");
+        return found;
+      });
+      await userEvent.click(row);
+      const place = list.scrollTop;
+      const top = row.getBoundingClientRect().top;
+      const active = list.getAttribute("aria-activedescendant");
+
+      if (from === "toolbar") await openDetails(el);
+      else {
+        await userEvent.click(row, { button: "right" });
+        await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
+      }
+      await waitFor(() => {
+        expect(el.querySelector(".main")?.checkVisibility()).toBe(false);
+      });
+      expect(region(), "opened").toBe("details");
+      await userEvent.click(
+        page.getByRole("button", { name: "Close details" }),
+      );
+
+      await waitFor(() => {
+        expect(list.checkVisibility()).toBe(true);
+        expect(list.scrollTop).toBe(place);
+        expect(row.isConnected && row.getBoundingClientRect().top).toBe(top);
+      });
+      expect(list.getAttribute("aria-activedescendant")).toBe(active);
+      expect(document.activeElement).toBe(
+        from === "row" ? list : button(el, "More"),
+      );
     },
   );
 });
