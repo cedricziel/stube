@@ -1101,7 +1101,7 @@ Hub SHALL keep the last member, invitation and session lists while reading them 
 
 ### Requirement: Table rows survive a failed read
 
-When reading a table's rows again fails other than by a refusal, Hub SHALL keep the rows it read with the same filter and sort, marked as possibly out of date with a retry. Rows read with another filter or sort MUST NOT stand in. A refused read removes the table as before.
+When reading a table's rows again fails other than by a refusal, Hub SHALL keep the rows it read with the same filter and sort, marked as possibly out of date with a retry. Rows read with another filter or sort MUST NOT stand in. A 403 or 404 removes the table.
 
 #### Scenario: A reload of the rows fails
 - **WHEN** a member refreshes an open table and reading the rows fails
@@ -1115,3 +1115,14 @@ Hub SHALL keep the notifications it read when reading them again fails, a refuse
 - **WHEN** reading the notifications again answers 403 or 404
 - **THEN** no earlier notice is shown and the problem is shown with "Retry"
 
+### Requirement: Tables stay under a refused sign-in
+
+A 401 in Tables, while the sign-in has not ended, SHALL keep the page, table, rows and typed input. A 403 or 404 SHALL remove them, and an ended sign-in closes Tables. The way to further rows SHALL stay with the rows it belongs to when reads fail or replace each other.
+
+#### Scenario: The sign-in is refused
+- **WHEN** reading an open table answers 401 and the sign-in has not ended
+- **THEN** the rows stay and Hub asks to sign in again
+
+#### Scenario: Further rows after failed reads
+- **WHEN** rows are kept after a failed read and more of them exist
+- **THEN** "Load more" reads the next of them

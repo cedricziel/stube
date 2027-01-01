@@ -650,9 +650,9 @@ void main() {
   });
 
   for (final status in [401, 403, 404]) {
-    testWidgets('hub_direct_table_late_list_${status}_clears_grid_and_draft', (
-      tester,
-    ) async {
+    final kept = status == 401;
+    testWidgets('hub_direct_table_late_list_${status}_'
+        '${kept ? 'keeps' : 'clears'}_grid_and_draft', (tester) async {
       final seed = await _seedInventory(server);
       await _share(server, seed.tableId, TableGrantRole.editor);
       server.clearLog();
@@ -702,9 +702,17 @@ void main() {
         tester,
         done: () =>
             server.tableListReplies == 1 &&
-            find.byType(StubeProblemView).evaluate().isNotEmpty,
-        what: '$status late list denial',
+            (kept || find.byType(StubeProblemView).evaluate().isNotEmpty),
+        what: '$status late list reply',
       );
+      if (kept) {
+        // A refused sign-in that has not ended takes nothing away.
+        await settle(tester);
+        expect(find.text('Basement'), findsOneWidget);
+        expect(find.byType(TextField), findsWidgets);
+        expect(find.byType(StubeProblemView), findsNothing);
+        return;
+      }
       expect(find.text('Drill'), findsNothing);
       expect(find.text('Inventory'), findsNothing);
       expect(find.text('Basement'), findsNothing);
