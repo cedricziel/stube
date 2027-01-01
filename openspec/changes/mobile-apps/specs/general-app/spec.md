@@ -1095,3 +1095,6 @@ Hub SHALL keep the last member, invitation and session lists while reading them 
 - **WHEN** the server answers 403 or 404, or the sign-in has ended
 - **THEN** the list is no longer shown
 
+#### Scenario: Ending a session gets no clear answer
+- **WHEN** ending another session fails without a refusal
+- **THEN** the list stays and says that the sessions could not be verified
