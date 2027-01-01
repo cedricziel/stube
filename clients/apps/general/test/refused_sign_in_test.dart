@@ -349,6 +349,9 @@ void main() {
       await refusedInTheBackground(tester);
 
       await destination(tester, 'Tables');
+      // The refusal is reported only after the token was refreshed, which is real work that
+      // [quiet] does not see.
+      await bannerShows(tester);
       await quiet(tester);
       expect(find.byType(MaterialBanner), findsOneWidget);
     },
