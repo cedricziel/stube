@@ -1981,6 +1981,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         left: tokens.space5,
         top: tokens.space3,
         right: tokens.space5,
+        // Large text leaves the list's line no room of its own above it.
+        bottom: tokens.space2,
       ),
       child: _withSharpCover(
         album,
@@ -2033,6 +2035,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Widget _grid(List<PhotosAlbumSummary> albums) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final seen = <String>{};
+    final tablet =
+        MediaQuery.sizeOf(context).width >= StubeScaffold.railBreakpoint;
     return LayoutBuilder(
       builder: (context, constraints) {
         // Two covers beside large text leave no room for an album's name.
@@ -2053,12 +2057,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             children: [
               for (var first = 0; first < albums.length; first += columns)
                 Padding(
-                  padding: EdgeInsets.only(bottom: tokens.space4),
+                  padding: EdgeInsets.only(
+                    bottom: tablet ? tokens.space5 : tokens.space4,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       for (var i = 0; i < columns; i++) ...[
-                        if (i > 0) SizedBox(width: tokens.space3),
+                        if (i > 0)
+                          SizedBox(
+                            width: tablet ? tokens.space4 : tokens.space3,
+                          ),
                         Expanded(
                           child: first + i < albums.length
                               ? _card(albums[first + i], seen)
@@ -2461,6 +2470,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                 ),
                 const Divider(height: 1),
               ],
+            // Keeps its place without a card, so what is typed below keeps focus.
+            featured == null ? const SizedBox.shrink() : _featureCard(featured),
             _heading(error),
             if (_showFilter)
               Padding(
@@ -2555,7 +2566,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                   ),
                 ),
           if (widget.addAssetIds == null) ...[
-            if (featured != null) _featureCard(featured),
             _grid([
               for (final album in matches)
                 if (!identical(album, featured)) album,
