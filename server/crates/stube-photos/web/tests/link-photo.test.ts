@@ -8,6 +8,8 @@ const id = `stube:photos:asset:${uuid}`;
 const ASSET = `GET /api/photos/v1/assets/${uuid}`;
 const PREVIEW = `GET /api/photos/v1/assets/${uuid}/thumbnail/preview`;
 const ready = { id, kind: "photo", state: "ready", width: 1920, height: 1440 };
+const GONE =
+  "This photo is no longer shared. Ask the person who sent you the link for a new one.";
 const picture = () =>
   new Response("bytes", { headers: { "content-type": "image/jpeg" } });
 
@@ -82,10 +84,10 @@ describe("a shared photo", () => {
     });
   });
 
-  it("says a photo that is gone is no longer shared", async () => {
+  it("says a photo that is gone is no longer shared, and whom to ask", async () => {
     open({});
 
-    await screen.findByText("This photo is no longer shared.");
+    await screen.findByText(GONE);
 
     expect(screen.queryByRole("button")).toBeNull();
   });
@@ -93,7 +95,9 @@ describe("a shared photo", () => {
   it("says a photo that failed can't be shown, with nothing to try", async () => {
     const ctx = open({ [ASSET]: { ...ready, state: "failed" } });
 
-    await screen.findByText("This photo can't be shown.");
+    await screen.findByText(
+      "This photo can't be shown. Ask the person who sent you the link to send the photo another way.",
+    );
 
     expect(screen.queryByRole("button")).toBeNull();
     expect(ctx.calls.api).toEqual([ASSET]);
@@ -108,7 +112,7 @@ describe("a shared photo", () => {
         { [ASSET]: ready, [PREVIEW]: refused },
       ]) {
         open(api);
-        await screen.findByText("This photo is no longer shared.");
+        await screen.findByText(GONE);
         expect(screen.queryByRole("button")).toBeNull();
         stop?.();
       }
@@ -119,7 +123,14 @@ describe("a shared photo", () => {
   it("says these things in German", async () => {
     open({ [ASSET]: { ...ready, state: "failed" } }, "de-DE");
 
-    await screen.findByText("Dieses Foto kann nicht angezeigt werden.");
+    await screen.findByText(
+      "Dieses Foto kann nicht angezeigt werden. Bitte die Person, die dir den Link geschickt hat, dir das Foto anders zu schicken.",
+    );
+    stop?.();
+    open({}, "de-DE");
+    await screen.findByText(
+      "Dieses Foto wird nicht mehr geteilt. Bitte die Person, die dir den Link geschickt hat, um einen neuen.",
+    );
   });
 
   it("speaks German to a German browser", async () => {
