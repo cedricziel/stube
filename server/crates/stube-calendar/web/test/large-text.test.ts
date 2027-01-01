@@ -3,6 +3,7 @@ import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import "../../../../../web/packages/tokens/dist/fonts.css";
 import { largeText } from "../../../../../web/packages/ui/test/large-text.ts";
+import { touch } from "../../../../../web/packages/ui/test/browser/touch.ts";
 import { loadTexts } from "../src/texts/index.ts";
 import { Fake, newEvent, occurrence } from "./fake.ts";
 
@@ -12,9 +13,11 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   cleanup();
+  await touch(false);
   await loadTexts("en");
   vi.useRealTimers();
   document.documentElement.style.removeProperty("--text-scale");
+  document.documentElement.style.fontSize = "";
   await page.viewport(360, 740);
 });
 
@@ -45,6 +48,12 @@ async function open(width: number, as: string, locale = "en") {
     expect(view.container.textContent).toContain("Dentist");
   });
   return view.container;
+}
+
+/** As in a browser set to a larger font, which also widens every `rem`. */
+function largeBrowserFont(scale = 2) {
+  document.documentElement.style.fontSize = `${String(16 * scale)}px`;
+  largeText(scale);
 }
 
 /** How far the corners of the digits are from the middle of the circle, 1 being its edge. */
@@ -111,4 +120,87 @@ test("a_date_and_its_time_do_not_touch", async () => {
   expect(time().top).toBe(day().top);
   largeText();
   expect(time().top).toBeGreaterThanOrEqual(day().bottom);
+});
+
+test("the_hours_leave_room_for_the_events_in_a_browser_with_large_text", async () => {
+  largeBrowserFont();
+  const root = await open(320, "Tag", "de");
+  const clock = find(root, ".clock");
+  expect(box(clock).width).toBeLessThanOrEqual(100);
+  for (const hour of clock.querySelectorAll(".day span"))
+    expect(words(hour).left).toBeGreaterThanOrEqual(box(clock).left);
+  expect(box(find(root, ".column")).width).toBeGreaterThan(
+    1.5 * box(clock).width,
+  );
+  const section = find(root, "section");
+  expect(section.scrollWidth).toBe(section.clientWidth);
+});
+
+test("a_phone_keeps_the_date_in_one_line_and_a_short_bar_with_large_text", async () => {
+  largeBrowserFont();
+  const root = await open(320, "Tag", "de");
+  const title = find(root, "h2");
+  const line = parseFloat(getComputedStyle(title).lineHeight);
+  expect(words(title).height).toBeLessThan(1.5 * line);
+  const add = within(root).getByRole("button", { name: "Neuer Termin" });
+  const now = within(root).getByRole("button", { name: "Heute" });
+  expect(box(add).top).toBeLessThan(box(now).bottom);
+  expect(box(add).right).toBeLessThanOrEqual(304);
+  expect(box(find(root, "header")).height).toBeLessThan(320);
+});
+
+test("a_week_leaves_its_width_to_the_days_with_large_text", async () => {
+  const usual = await open(1040, "Woche", "de");
+  expect(usual.querySelector("aside")).not.toBeNull();
+  cleanup();
+  largeBrowserFont();
+  const root = await open(1040, "Woche", "de");
+  expect(root.querySelector("aside")).toBeNull();
+  const day = find(root, ".column");
+  expect(box(day).width).toBeGreaterThan(box(find(root, ".clock")).width);
+  expect(box(find(day, ".head")).height).toBeLessThanOrEqual(104);
+});
+
+test("save_stays_at_the_end_of_the_form_where_large_text_needs_the_page", async () => {
+  await page.viewport(320, 640);
+  const view = new Fake().open();
+  view.container.style.width = "320px";
+  view.container.style.height = "640px";
+  const form = await newEvent(view);
+  const bar = find(form, ".actions:last-child");
+  expect(getComputedStyle(bar).position).toBe("sticky");
+  largeBrowserFont();
+  expect(getComputedStyle(bar).position).toBe("static");
+});
+
+test("a_new_event_is_a_plus_only_where_its_words_do_not_fit_beside_the_steps", async () => {
+  await touch(true);
+  const root = await open(320, "Tag", "de");
+  const add = () => within(root).getByRole("button", { name: "Neuer Termin" });
+  const beside = () => {
+    const next = within(root).getByRole("button", { name: "Nächster Tag" });
+    expect(box(add()).top).toBeLessThan(box(next).bottom);
+    expect(box(add()).left).toBeGreaterThanOrEqual(box(next).right);
+    const section = find(root, "section");
+    expect(section.scrollWidth).toBe(section.clientWidth);
+  };
+  await waitFor(() => {
+    expect(add().querySelector("svg")).not.toBeNull();
+  });
+  expect(box(add()).width).toBeGreaterThanOrEqual(44);
+  beside();
+
+  await page.viewport(390, 740);
+  root.style.width = "390px";
+  await waitFor(() => {
+    expect(add().querySelector("svg")).toBeNull();
+  });
+  expect(box(add()).width).toBeGreaterThan(words(add()).width);
+  beside();
+
+  root.style.width = "320px";
+  await waitFor(() => {
+    expect(add().querySelector("svg")).not.toBeNull();
+  });
+  beside();
 });

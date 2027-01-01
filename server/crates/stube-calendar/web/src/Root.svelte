@@ -5,6 +5,7 @@
   import {
     Button,
     Dialog,
+    Icon,
     IconButton,
     itemMenu,
     listMembers,
@@ -118,11 +119,58 @@
   let selected = $state(todayIn(deviceZone()));
   // svelte-ignore state_referenced_locally
   let view = $state<View>(lastView(ctx.session) ?? "week");
+  let root = $state<HTMLElement>();
   let width = $state(0);
   /** No room for a line of buttons. Its scrollbar does not count, or it could flicker. */
   const narrow = $derived(width > 0 && width < 560);
+  /** How large the text is beside its usual size. A new width measures it again. */
+  const scale = $derived(
+    width > 0 && root ? parseFloat(getComputedStyle(root).fontSize) / 15 : 1,
+  );
   /** Room for the calendars at the side. Else they are behind a button. */
-  const wide = $derived(width >= 860);
+  const wide = $derived(width >= 860 * Math.max(1, scale));
+  /** Large text on a small phone: the date needs a line of its own. */
+  const tight = $derived(narrow && width < 240 * scale);
+  let stepsLine = $state<HTMLElement>();
+  let newWords = $state<HTMLElement>();
+  /** The words of a new event do not fit beside the steps of a narrow window. */
+  let short = $state(false);
+  $effect(() => {
+    const line = stepsLine;
+    const text = newWords;
+    const button = text?.closest("button");
+    // Each width of the window measures again. The line itself changes its height with the words.
+    if (!width || !narrow || !line || !text || !button) {
+      short = false;
+      return;
+    }
+    const own = (style: CSSStyleDeclaration, ...names: string[]) =>
+      names.reduce((sum, n) => sum + parseFloat(style.getPropertyValue(n)), 0);
+    const measure = () => {
+      let needed =
+        text.offsetWidth +
+        own(
+          getComputedStyle(button),
+          "padding-left",
+          "padding-right",
+          "border-left-width",
+          "border-right-width",
+        );
+      const gap = own(getComputedStyle(line), "column-gap");
+      for (const item of line.children)
+        if (!item.contains(button))
+          needed += item.getBoundingClientRect().width + gap;
+      short = Math.ceil(needed) > line.clientWidth;
+    };
+    measure();
+    // A font that comes late, or other words.
+    const resized = new ResizeObserver(measure);
+    for (const item of [text, ...line.children])
+      if (!item.contains(button)) resized.observe(item);
+    return () => {
+      resized.disconnect();
+    };
+  });
   /**
    * The view on screen. A narrow window has no room for a work week and shows the week; what
    * they chose is kept for a wide one.
@@ -247,7 +295,6 @@
   let holding = $state(false);
   /** Counts local changes of the calendar list, so that an older read cannot undo one. */
   let listVersion = 0;
-  let root = $state<HTMLElement>();
   let notice = $state<string>();
   /** The calendar whose requested read is followed. */
   let watching = $state.raw<readonly string[]>([]);
@@ -1440,11 +1487,15 @@
     <Button
       variant="primary"
       disabled={!writable}
+      aria-label={short ? t.page.newEvent : undefined}
       onclick={() => {
         openForm({});
       }}
     >
-      {t.page.newEvent}
+      {#if short}<Icon name="plus" />{/if}
+      <span bind:this={newWords} class={{ unseen: short }}>
+        {t.page.newEvent}
+      </span>
     </Button>
   </span>
 {/snippet}
@@ -1591,13 +1642,13 @@
       </aside>
     {/if}
     <div class="main">
-      <header class={{ narrow }}>
+      <header class={{ narrow, tight }}>
         <h2 aria-live="polite">{narrow ? shortName : name}</h2>
         {#if narrow && !problem}
           {@render list()}
           {@render more()}
         {/if}
-        <div class="actions">
+        <div bind:this={stepsLine} class="actions">
           <IconButton
             icon="chevron-left"
             label={t.steps.previous[unit]}
@@ -1964,7 +2015,7 @@
     /* The month takes the height the window has left, and scrolls where its rows do not fit. */
     .view {
       flex: 1 0 auto;
-      grid-template-columns: minmax(0, 1fr) 18rem;
+      grid-template-columns: minmax(0, 1fr) min(18rem, 35%);
       align-items: start;
     }
   }
@@ -1976,10 +2027,26 @@
     flex-basis: 0;
     text-wrap: balance;
   }
+  .tight h2 {
+    flex-basis: 100%;
+    font: var(--type-heading);
+  }
   .narrow > .actions {
     flex-basis: 100%;
   }
   .narrow [data-new] {
+    position: relative;
     margin-inline-start: auto;
+  }
+  .narrow [data-new] span {
+    display: inline-block;
+  }
+  /* Still there to be measured, for when they fit again. */
+  .unseen {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    visibility: hidden;
+    white-space: nowrap;
   }
 </style>
