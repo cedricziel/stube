@@ -50,6 +50,7 @@ mod pairing_sweep;
 mod phone_backups;
 mod place;
 pub mod reading;
+mod reread;
 mod resolver;
 mod search;
 pub mod settings;
@@ -129,6 +130,7 @@ impl Module for Photos {
         pairing_job::contribute(contributions, self.0.clone());
         pairing_sweep::contribute(contributions, self.0.clone());
         geocode::contribute(contributions, self.0.clone());
+        reread::contribute(contributions, self.0.clone());
         waiting::contribute(contributions, self.0.clone());
         curation::contribute(contributions, self.0.clone());
         catch_up::contribute(contributions, self.0.clone(), &self.2);

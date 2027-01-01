@@ -267,38 +267,9 @@ pub(crate) async fn extract(
         load_sidecar(ctx, &scope, asset).await?
     };
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
-    let override_row = sqlx::query_as::<
-        _,
-        (
-            Option<String>,
-            Option<PrimitiveDateTime>,
-            Option<i16>,
-            Option<f64>,
-            Option<f64>,
-            bool,
-        ),
-    >(
-        "SELECT description, taken_local, tz_offset_min, latitude, longitude, location_cleared \
-         FROM m_photos.asset_overrides WHERE household_id = $1 AND asset_id = $2",
-    )
-    .bind(tx.household())
-    .bind(asset)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|_| retry("database"))?;
-    let overrides = override_row.map(
-        |(description, taken_local, tz_offset_min, latitude, longitude, location_cleared)| {
-            crate::meta::precedence::Overrides {
-                description,
-                taken_local,
-                tz_offset_min,
-                location: latitude.zip(longitude).and_then(|(latitude, longitude)| {
-                    crate::meta::Geo::checked(latitude, longitude, None)
-                }),
-                location_cleared,
-            }
-        },
-    );
+    let overrides = load_overrides(&mut tx, asset)
+        .await
+        .map_err(|_| retry("database"))?;
     let xmp_meta = embedded_xmp.as_ref();
     let resolved = crate::meta::precedence::resolve(&crate::meta::precedence::Sources {
         overrides: overrides.as_ref(),
@@ -340,7 +311,7 @@ pub(crate) async fn extract(
          altitude = $11, width = $12, height = $13, orientation = $14, duration_ms = $15, description = $16, \
          camera_make = $17, camera_model = $18, lens = $19, f_number = $20, exposure_s = $21, \
          iso = $22, focal_mm = $23, rating = $24, content_identifier = $28, identifier_version = $25, \
-         place_city = $29, place_region = $30, place_country = $31, place_geoname = $32, place_version = $33, revision = revision + 1, updated_at = now() \
+         place_city = $29, place_region = $30, place_country = $31, place_geoname = $32, place_version = $33, exif_version = $34, revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $25 \
            AND state = 'pending' AND trashed_at IS NULL \
            AND (SELECT effective.file_id FROM (", effective_sidecar!(), ") AS effective) \
@@ -439,6 +410,7 @@ pub(crate) async fn extract(
     .bind(place.country)
     .bind(place.geoname)
     .bind(crate::place::VERSION)
+    .bind(crate::reread::VERSION)
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
@@ -673,6 +645,44 @@ impl Seek for RangedMedia<'_> {
     }
 }
 
+/// What the member set by hand on `asset`.
+pub(crate) async fn load_overrides(
+    tx: &mut stube_sdk::HouseholdTx,
+    asset: Uuid,
+) -> Result<Option<crate::meta::precedence::Overrides>, sqlx::Error> {
+    let override_row = sqlx::query_as::<
+        _,
+        (
+            Option<String>,
+            Option<PrimitiveDateTime>,
+            Option<i16>,
+            Option<f64>,
+            Option<f64>,
+            bool,
+        ),
+    >(
+        "SELECT description, taken_local, tz_offset_min, latitude, longitude, location_cleared \
+         FROM m_photos.asset_overrides WHERE household_id = $1 AND asset_id = $2",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await?;
+    Ok(override_row.map(
+        |(description, taken_local, tz_offset_min, latitude, longitude, location_cleared)| {
+            crate::meta::precedence::Overrides {
+                description,
+                taken_local,
+                tz_offset_min,
+                location: latitude.zip(longitude).and_then(|(latitude, longitude)| {
+                    crate::meta::Geo::checked(latitude, longitude, None)
+                }),
+                location_cleared,
+            }
+        },
+    ))
+}
+
 /// The effective sidecar. A file with the supplement mark is remembered as such, which may
 /// put another one before it; that one is read then.
 async fn load_sidecar(
@@ -787,7 +797,7 @@ fn error_code(code: &'static str) -> ErrorCode {
     ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }
 
-fn to_f32(value: f64) -> Option<f32> {
+pub(crate) fn to_f32(value: f64) -> Option<f32> {
     if value.is_finite() && value.abs() <= f64::from(f32::MAX) {
         #[expect(
             clippy::cast_possible_truncation,
@@ -3382,8 +3392,9 @@ pub(crate) mod tests {
             Option<i32>,
             Option<String>,
             Option<i16>,
+            i16,
         ) = sqlx::query_as(
-            "SELECT taken_source, width, height, camera_make, tz_offset_min \
+            "SELECT taken_source, width, height, camera_make, tz_offset_min, exif_version \
              FROM m_photos.assets WHERE household_id = $1 AND id = $2",
         )
         .bind(home)
@@ -3399,7 +3410,8 @@ pub(crate) mod tests {
                 Some(4032),
                 Some(3024),
                 Some("Google".to_owned()),
-                Some(120)
+                Some(120),
+                crate::reread::VERSION
             )
         );
 
