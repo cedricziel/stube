@@ -136,13 +136,13 @@
   );
   /** The height of a picture that fills its cell less 12 px on each side. */
   const picture = $derived(0.75 * (room / columns - 24));
-  /** The picture, up to two lines of the name, the lines of a note in any of them, and the gaps of `.tile`. */
+  /** The picture, two lines of the name, those of a note, with room for words that break early, and the gaps of `.tile`. */
   const tileHeight = $derived(
     picture +
       2 * body +
       16 +
       (items.some((item) => note?.(item))
-        ? meta * Math.ceil((14 * meta) / picture)
+        ? meta * Math.ceil((12 * meta) / (picture - meta))
         : 0),
   );
   /** Rows asked about beyond those in view, so a short scroll finds them known. */
@@ -587,6 +587,9 @@
   .tile {
     flex: 1;
     display: grid;
+    /* Text wider than expected takes its room from the picture, never from the name. */
+    grid-template-rows: minmax(0, auto);
+    grid-auto-rows: max-content;
     align-content: start;
     gap: var(--space-1);
     box-sizing: border-box;
@@ -608,6 +611,8 @@
   .glyph {
     aspect-ratio: 4 / 3;
     min-block-size: 0;
+    inline-size: 100%;
+    max-block-size: 100%;
   }
 
   .glyph > :global(svg) {

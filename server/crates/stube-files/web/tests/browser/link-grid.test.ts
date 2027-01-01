@@ -23,16 +23,21 @@ afterEach(async () => {
 });
 
 it.each([
-  [320, 1, "en"],
-  [320, 2, "en"],
-  [320, 1, "de"],
-  [320, 2, "de"],
-  [768, 1, "de"],
-  [768, 2, "de"],
-  [1280, 1, "de"],
+  [320, 1, "en", 0],
+  [320, 2, "en", 0],
+  [320, 1, "de", 0],
+  [320, 2, "de", 0],
+  [768, 1, "de", 0],
+  [768, 2, "de", 0],
+  [1280, 1, "de", 0],
+  // A fallback font about a fifth wider, then one wider than any.
+  [320, 1, "de", 0.1],
+  [320, 2, "en", 0.1],
+  [320, 2, "de", 0.1],
+  [320, 2, "de", 0.2],
 ])(
-  "keeps the note on a connected-drive file inside its grid row at %i px with text %i in %s",
-  async (width, scale, locale) => {
+  "keeps the note on a connected-drive file inside its grid row at %i px with text %i in %s, letters %f em apart",
+  async (width, scale, locale, apart) => {
     await page.viewport(width, 640);
     document.documentElement.style.setProperty("--text-scale", String(scale));
     const trip = node(folderId(20), "Trip");
@@ -48,6 +53,7 @@ it.each([
     );
     const el = document.createElement("div");
     el.style.height = "600px";
+    el.style.setProperty("--type-body-tracking", `${String(apart)}em`);
     document.body.style.margin = "0";
     document.body.append(el);
     const ctx = filesContext({
@@ -77,13 +83,18 @@ it.each([
     for (const tile of el.querySelectorAll(".tile")) {
       const row = tile.closest("[role=option]")?.getBoundingClientRect();
       if (!row) throw new Error("tile outside a row");
-      // Both lines of the name still show: a row too short squeezes it away first.
+      // Both lines of the name always show. The picture gives way, and only to text wider than any.
       const name = tile.querySelector(".name");
       if (!name) throw new Error("tile without a name");
       const line = parseFloat(getComputedStyle(name).lineHeight);
       expect(name.getBoundingClientRect().height).toBeGreaterThanOrEqual(
         2 * line - 1,
       );
+      const picture = tile.querySelector(".glyph")?.getBoundingClientRect();
+      if (!picture) throw new Error("tile without a picture");
+      if (apart < 0.2)
+        expect(picture.height).toBeGreaterThanOrEqual(0.75 * picture.width - 1);
+      expect(picture.width).toBeCloseTo(name.getBoundingClientRect().width, 0);
       for (const part of tile.children) {
         const box = part.getBoundingClientRect();
         expect(box.top).toBeGreaterThanOrEqual(row.top);
