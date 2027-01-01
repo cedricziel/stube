@@ -112,6 +112,11 @@ The Files answers a link receives SHALL carry the nil UUID as `space` and no `mo
 - **WHEN** a link reads the folder, its listing or a file in it
 - **THEN** `space` is the nil UUID, `modified_by` is null and the folder's `parent` is null
 
+#### Scenario: A link to a whole space
+
+- **WHEN** a link to the top of a person's own space is opened
+- **THEN** the folder and its entry in a path say `whole_space` true and name nobody, and the page's title, path and list and the ZIP say "Shared files", in German "Geteilte Dateien", instead of "Home"; a listing, a link to a folder below and a member's answer carry no `whole_space`
+
 #### Scenario: Outside the folder
 
 - **WHEN** a link asks for the parent, a sibling, a file moved out or trashed, or a node of another household

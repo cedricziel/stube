@@ -74,6 +74,10 @@ pub struct PathItem {
     pub kind: &'static str,
     /// The name.
     pub name: String,
+    /// Whether this is the top of a whole space; only a share link is told, and only when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub whole_space: Option<bool>,
 }
 
 /// The answer of `GET /nodes/{id}/path`.
@@ -367,17 +371,20 @@ pub async fn path(
         .filter(|_| chain.is_live())
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     tx.commit().await?;
+    let tells_space = principal.kind() == stube_sdk::PrincipalKind::Link && !path.is_cut();
     Ok(PathBody {
         items: path
             .nodes()
             .iter()
-            .map(|node| PathItem {
+            .enumerate()
+            .map(|(i, node)| PathItem {
                 id: global_id(node.kind, node.id),
                 kind: match node.kind {
                     Kind::Folder => "folder",
                     Kind::File => "file",
                 },
                 name: node.name.clone(),
+                whole_space: (tells_space && i == 0).then_some(true),
             })
             .collect(),
     })

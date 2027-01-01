@@ -5622,6 +5622,8 @@ export interface components {
              * @description The row version (metadata `ETag`).
              */
             version: number;
+            /** @description Whether this is the top of a whole space; only a share link is told, and only when it is. */
+            whole_space?: boolean;
         };
         /** @description The body of `POST /nodes/stat`. */
         FilesNodeIds: {
@@ -5665,6 +5667,8 @@ export interface components {
             kind: string;
             /** @description The name. */
             name: string;
+            /** @description Whether this is the top of a whole space; only a share link is told, and only when it is. */
+            whole_space?: boolean;
         };
         FilesPlacedChild: components["schemas"]["FilesNode"] & {
             previous?: string | null;
