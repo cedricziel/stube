@@ -19,7 +19,10 @@ async fn manifest_offers_workflows_with_bundle_only_when_on() {
     );
     assert_eq!(offered["surface"]["nav"]["icon"], "play");
     assert_eq!(offered["surface"]["nav"]["names"]["de"], "Abläufe");
-    assert_eq!(offered["surface"]["routes"], json!(["/workflows"]));
+    assert_eq!(
+        offered["surface"]["routes"],
+        json!(["/workflows", "/workflows/new"])
+    );
     if offered["bundle"].is_null() {
         assert_eq!(offered["reason"], "not-built");
     } else {

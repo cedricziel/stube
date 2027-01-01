@@ -294,3 +294,215 @@ test.skipIf(!built)(
     }
   },
 );
+
+test.skipIf(!built)(
+  "creates a pantry rule at compact and wide widths",
+  async () => {
+    const bundle = JSON.parse(readFileSync(manifest, "utf8")) as {
+      entry: string;
+      css: string[];
+      contract: string;
+      files: string[];
+    };
+    const at = (name: string) => "/ui/modules/workflows/" + name;
+    const importMap = (
+      JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as {
+        imports: Record<string, string>;
+      }
+    ).imports;
+    const hostPage = (scheme: "light" | "dark") =>
+      renderHostPage({
+        bridge: hostScript(),
+        importMap,
+        config: {
+          contractVersion: "1.5.0",
+          module: { id: "workflows", version: "0.1.0" },
+          bundle: {
+            entry: at(bundle.entry),
+            css: bundle.css.map(at),
+            contract: bundle.contract,
+          },
+          route: "/",
+          theme: { scheme, contrast: "normal", reducedMotion: true },
+        },
+      }).html;
+    const browser = await chromium.launch();
+    try {
+      for (const scheme of shots
+        ? (["light", "dark"] as const)
+        : (["light"] as const)) {
+        const time = scheme === "light" ? "day" : "evening";
+        const pageHtml = hostPage(scheme);
+        for (const [size, viewport] of [
+          ["compact", COMPACT],
+          ["wide", WIDE],
+        ] as const) {
+          const rules: Record<string, unknown>[] = [];
+          const backend = await startBackend({
+            hostPage: pageHtml,
+            api: ({ method, path, body, headers }) => {
+              for (const file of bundle.files)
+                if (path === at(file))
+                  return {
+                    body: readFileSync(join(dist, file)),
+                    type: file.endsWith(".js") ? "text/javascript" : "text/css",
+                  };
+              const { pathname } = new URL(path, "http://stube.test");
+              if (method === "GET" && pathname === "/api/tables/v1/tables")
+                return { body: { items: [table] } };
+              if (
+                method === "GET" &&
+                pathname === `/api/tables/v1/tables/${table.id}/rows`
+              )
+                return { body: { items: [row], next_cursor: null } };
+              if (
+                method === "GET" &&
+                pathname === `/api/tables/v1/tables/${table.id}/rows/${row.id}`
+              )
+                return { body: row };
+              if (method === "GET" && pathname === "/api/tasks/v1/lists")
+                return { body: { items: [list], next_cursor: null } };
+              if (method === "GET" && pathname === "/api/workflows/v1/rules")
+                return { body: { items: rules, next_cursor: null } };
+              const ruleAt = /^\/api\/workflows\/v1\/rules\/([^/]+)$/.exec(
+                pathname,
+              );
+              if (method === "GET" && ruleAt) {
+                const found = rules.find((one) =>
+                  String(one["id"]).endsWith(ruleAt[1] ?? ""),
+                );
+                return found ? { body: found } : undefined;
+              }
+              if (method === "POST" && pathname === "/api/workflows/v1/rules") {
+                const input = JSON.parse(body) as Record<string, unknown>;
+                const made = {
+                  id: `stube:workflows:rule:${uuid(50)}`,
+                  revision: 1,
+                  enabled: false,
+                  available: true,
+                  ...input,
+                };
+                rules.push(made);
+                return {
+                  status: 201,
+                  headers: { etag: '"1"' },
+                  body: made,
+                };
+              }
+              const enableAt =
+                /^\/api\/workflows\/v1\/rules\/([^/]+)\/enable$/.exec(pathname);
+              if (method === "POST" && enableAt) {
+                const found = rules.find((one) =>
+                  String(one["id"]).endsWith(enableAt[1] ?? ""),
+                );
+                if (!found || headers["if-match"] !== '"1"')
+                  return {
+                    status: 409,
+                    body: {
+                      type: "urn:stube:problem:conflict",
+                      title: "Conflict",
+                      status: 409,
+                    },
+                    type: "application/problem+json",
+                  };
+                const next = { ...found, enabled: true, revision: 2 };
+                rules.splice(rules.indexOf(found), 1, next);
+                return { body: next };
+              }
+              return undefined;
+            },
+          });
+          try {
+            const { page, errors } = await openFilesHost(
+              browser,
+              backend,
+              viewport,
+            );
+            await page.getByRole("heading", { name: "Workflows" }).waitFor();
+            await page.getByRole("button", { name: "New rule" }).click();
+            await page
+              .getByRole("heading", { name: "Set up a rule" })
+              .waitFor();
+            await page.getByRole("radio", { name: "Pantry" }).check();
+            await page.getByRole("combobox", { name: "Row" }).click();
+            await page
+              .getByRole("option", { name: "Milk", exact: true })
+              .click();
+            await page.getByRole("combobox", { name: "Stock field" }).click();
+            await page
+              .getByRole("option", { name: "Stock", exact: true })
+              .click();
+            await page.getByRole("combobox", { name: "Minimum field" }).click();
+            await page
+              .getByRole("option", { name: "Minimum", exact: true })
+              .click();
+            await page.getByRole("radio", { name: "Shopping" }).check();
+            expect(await page.getByLabel("Item").inputValue()).toBe("Milk");
+            await page
+              .getByText(
+                "When Stock of Milk falls below Minimum (now 5, minimum 2)",
+              )
+              .waitFor();
+            await page.getByText("Milk is added to Shopping.").waitFor();
+            await page
+              .getByText(
+                "Nothing is added now. It happens each time the stock falls from the minimum or more to below it.",
+              )
+              .waitFor();
+            await expectFits(page, viewport.width);
+            if (shots)
+              await page.screenshot({
+                path: join(shots, `workflows-editor-${size}-${time}.png`),
+                animations: "disabled",
+              });
+
+            await page.getByRole("button", { name: "Turn on rule" }).click();
+            await page.getByRole("heading", { name: "Workflows" }).waitFor();
+            const item = page.getByRole("listitem").filter({ hasText: "Milk" });
+            await item.getByText("On", { exact: true }).waitFor();
+            await expectFits(page, viewport.width);
+            if (shots)
+              await page.screenshot({
+                path: join(shots, `workflows-created-${size}-${time}.png`),
+                animations: "disabled",
+              });
+            expect(rules).toHaveLength(1);
+            expect(rules[0]).toMatchObject({
+              enabled: true,
+              label: "Milk",
+              collection_id: `stube:tables:collection:${table.id}`,
+              row_id: `stube:tables:record:${row.id}`,
+              stock_field_id: `stube:tables:field:${fields.stock}`,
+              minimum_field_id: `stube:tables:field:${fields.minimum}`,
+              list_id: `stube:tasks:list:${list.id}`,
+            });
+            const creates = backend.requests.filter(
+              (request) =>
+                request.method === "POST" &&
+                request.path === "/api/workflows/v1/rules",
+            );
+            const enables = backend.requests.filter(
+              (request) =>
+                request.method === "POST" &&
+                request.path === `/api/workflows/v1/rules/${uuid(50)}/enable`,
+            );
+            expect(creates).toHaveLength(1);
+            expect(enables).toHaveLength(1);
+            expect(enables[0]?.headers["if-match"]).toBe('"1"');
+            expect(creates[0]?.headers["idempotency-key"]).toBeTruthy();
+            expect(enables[0]?.headers["idempotency-key"]).toBeTruthy();
+            expect(enables[0]?.headers["idempotency-key"]).not.toBe(
+              creates[0]?.headers["idempotency-key"],
+            );
+            expect(errors).toEqual([]);
+            await page.close();
+          } finally {
+            await backend.close();
+          }
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+);

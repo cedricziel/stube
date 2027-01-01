@@ -15,7 +15,9 @@ export const de: Texts = {
     loadFailed: "Die Regeln konnten nicht geladen werden",
     moreFailed: "Weitere Regeln konnten nicht geladen werden",
     empty: "Noch keine Regeln",
-    start: "Regeln lassen sich vorerst über einen Assistenten einrichten.",
+    start:
+      "Lege eine Regel an, die einen Einkaufsartikel hinzufügt, wenn der Bestand knapp wird.",
+    new: "Neue Regel",
     yours: "Deine Regeln",
     more: "Weitere Regeln laden",
     on: "Ein",
@@ -36,6 +38,50 @@ export const de: Texts = {
     unknownTable: "eine Tabelle, die du nicht sehen kannst",
     unknownList: "eine Einkaufsliste, die du nicht sehen kannst",
     unnamed: "Regel ohne Namen",
+  },
+  editor: {
+    title: "Regel einrichten",
+    loading: "Tabellen und Listen werden geladen",
+    loadFailed: "Die Tabellen und Listen konnten nicht geladen werden",
+    table: "Tabelle",
+    needsTables:
+      "Abläufe braucht Tabellen. Bitte einen Admin, es einzuschalten, oder prüfe deinen Zugriff.",
+    needsTasks:
+      "Abläufe braucht Aufgaben. Bitte einen Admin, es einzuschalten, oder prüfe deinen Zugriff.",
+    noTables: "Lege in Tabellen eine Tabelle mit zwei Zahlenfeldern an.",
+    needsTwoDecimals: "Braucht zwei Zahlenfelder.",
+    row: "Zeile",
+    search: "Zeilen suchen",
+    noRows: "Keine Zeilen zum Auswählen.",
+    noRowsMatch: "Keine Zeilen gefunden.",
+    moreRows: "Weitere Zeilen laden",
+    rowsLoading: "Zeilen werden geladen",
+    rowsFailed: "Die Zeilen konnten nicht geladen werden",
+    stock: "Bestandsfeld",
+    minimum: "Mindestfeld",
+    list: "Einkaufsliste",
+    noList:
+      "In Aufgaben wird eine geteilte Liste gebraucht. Lege dort eine an oder teile eine, und komm dann zurück.",
+    item: "Artikel",
+    itemDescription: "Der Einkaufsartikel, den diese Regel hinzufügt.",
+    itemRequired: "Gib 1 bis 200 Zeichen ein.",
+    itemTooLong: "Höchstens 200 Zeichen.",
+    review: "Prüfen",
+    reviewPending:
+      "Wähle eine Tabelle, eine Zeile, zwei Felder und eine Einkaufsliste, um zu sehen, was passiert.",
+    confirm: "Regel einschalten",
+    cancel: "Abbrechen",
+    savedOff: "Die Regel ist gespeichert, aber aus.",
+    savedNotConfirmed:
+      "Die Regel ist gespeichert. Das Einschalten konnte nicht bestätigt werden; prüfe, ob sie an ist.",
+    notConfirmed:
+      "Es ist nicht sicher, ob es geklappt hat. Versuche es noch einmal: Es passiert nur einmal.",
+    lostTable: "Du kannst diese Tabelle nicht mehr sehen. Wähle neu.",
+    lostRows: "Du kannst diese Zeilen nicht mehr sehen. Wähle neu.",
+    lostRow: "Du kannst diese Zeile nicht mehr sehen. Wähle neu.",
+    lostList: "Du kannst diese Einkaufsliste nicht mehr sehen. Wähle neu.",
+    fieldsChanged:
+      "Die Zahlenfelder der Tabelle haben sich geändert. Wähle sie neu.",
   },
   confirm: {
     title: "Regel einschalten",

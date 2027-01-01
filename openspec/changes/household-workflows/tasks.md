@@ -166,7 +166,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 15b. Create a rule on web
 
-- [ ] 15b.1 Fail `web_launcher_to_confirmed_pantry_rule` and `web_revoked_picker_clears` before adding the accessible guided editor. It picks a table, a row, the stock and minimum fields, a shared list and a label, and shows the same review before the member confirms. Creating and turning on are two requests. When the second is refused or unanswered, return to the list, which shows whether the rule is on.
+- [x] 15b.1 Fail `web_launcher_to_confirmed_pantry_rule` and `web_revoked_picker_clears` before adding the accessible guided editor. It picks a table, a row, the stock and minimum fields, a shared list and a label, and shows the same review before the member confirms. Creating and turning on are two requests. When the second is refused or unanswered, return to the list, which shows whether the rule is on.
 
 ## 15c. Change or delete a rule on web
 

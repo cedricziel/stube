@@ -313,15 +313,16 @@ test("web_list_stale_turn_off_reloads", async () => {
   ).toBeGreaterThan(before);
 });
 
-test("web_empty_list_points_to_assistant", async () => {
+test("web_empty_list_offers_new_rule", async () => {
   const fake = household();
   fake.rules = [];
   const { view } = await open(fake, "/");
   await view.findByRole("heading", { name: "Workflows" });
   expect(await view.findByText("No rules yet")).toBeTruthy();
   expect(
-    view.getByText("Rules can be set up through an assistant for now."),
+    view.getByText("Set up a rule to add a shopping item when stock runs low."),
   ).toBeTruthy();
+  expect(view.getByRole("button", { name: "New rule" })).toBeTruthy();
 });
 
 test("web_list_error_retries", async () => {
