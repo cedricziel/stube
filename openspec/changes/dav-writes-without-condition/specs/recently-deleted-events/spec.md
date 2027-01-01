@@ -67,7 +67,10 @@ one calendar, the newest first, with name, reason, time and the end of the 30 da
 
 `POST /api/calendar/v1/calendars/{id}/deletions/{deletion}/restore` and
 `calendar_restore_event` SHALL bring a row back into its calendar. When the event exists there, its current
-version SHALL be kept first.
+version SHALL be kept first. A kept event that cannot be read SHALL be refused with 409
+`urn:stube:problem:calendar:unreadable` and its row SHALL stay; clients can tell that apart
+from `urn:stube:problem:conflict` while a first request with the same `Idempotency-Key` still
+runs.
 
 #### Scenario: Deleted by mistake
 
@@ -88,6 +91,14 @@ version SHALL be kept first.
 
 - **WHEN** the calendar is full
 - **THEN** the answer is 507 `urn:stube:problem:insufficient-storage` and the row stays
+
+#### Scenario: Unreadable kept event
+
+- **WHEN** a member restores a kept event that cannot be read, whether or not an event with
+  its UID is in the calendar
+- **THEN** the answer is 409 `urn:stube:problem:calendar:unreadable` with a detail that it
+  cannot be restored
+- **AND** the row stays and nothing else changes
 
 #### Scenario: Repeated request
 
