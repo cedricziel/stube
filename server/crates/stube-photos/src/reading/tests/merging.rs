@@ -10,7 +10,12 @@ use super::*;
 use crate::test_support::{through_album, wait_for_lock_waiter};
 
 impl World {
-    async fn merge(&self, principal: &Principal, target: Uuid, body: &Value) -> (u16, Value) {
+    pub(super) async fn merge(
+        &self,
+        principal: &Principal,
+        target: Uuid,
+        body: &Value,
+    ) -> (u16, Value) {
         let request = Request::post(format!("/persons/{target}/merge"));
         let request = request.body(Body::from(body.to_string())).unwrap();
         let routes = vec![people_merge::route(&self.reading.store)];

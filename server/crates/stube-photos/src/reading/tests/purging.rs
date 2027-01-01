@@ -20,7 +20,7 @@ const PLACE: &str = "INSERT INTO m_photos.ml_face_suppressions \
 const PLACES: &str = "SELECT count(*) FROM m_photos.ml_face_suppressions";
 
 impl World {
-    async fn delete_all_faces(&self, principal: &Principal) -> (u16, serde_json::Value) {
+    pub(super) async fn delete_all_faces(&self, principal: &Principal) -> (u16, serde_json::Value) {
         let request = Request::delete("/faces").body(Body::empty()).unwrap();
         let routes = vec![people_purge::route(&self.reading.store)];
         let (status, _, body) = self.send(routes, principal, request).await;
@@ -32,7 +32,7 @@ impl World {
             .is_some()
     }
 
-    async fn purge(&self) {
+    pub(super) async fn purge(&self) {
         let purge = people_purge::Handler(self.reading.clone());
         let job = self.job(people_purge::PURGE);
         assert_eq!(purge.run(job, "{}".to_owned()).await, JobOutcome::Done);

@@ -206,7 +206,7 @@ Stube can also find the people in your photos. This is off until somebody who ma
 
 1. On the web, open **System → Search**, switch on **Recognise people in photos** and confirm. Or, in the Photos app or in Hub, open **Albums → My albums → People**, choose **Switch on** and confirm.
 2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
-3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums.
+3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums. Who has a name is also found by it in the search of the web desktop.
 
 Stube is sometimes wrong. You can correct that on the page of the person, on the web and in the apps:
 

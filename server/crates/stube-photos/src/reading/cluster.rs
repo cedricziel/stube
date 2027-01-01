@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::batch::is_wanted;
 use super::work::Work;
-use super::{CLUSTER, QUEUE, Reading, database, enqueue, people, seed};
+use super::{CLUSTER, QUEUE, Reading, database, enqueue, people, people_search, seed};
 use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
 
@@ -62,6 +62,7 @@ pub(super) fn contribute(contributions: &mut Contributions, reading: &Reading) {
             .max_attempts(10),
     );
     people::contribute(contributions);
+    people_search::contribute(contributions, &reading.store);
 }
 
 /// Queues the job when a face of the model waits for it. One that already waits is enough.

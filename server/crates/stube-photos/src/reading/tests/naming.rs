@@ -12,7 +12,7 @@ use crate::test_support::{through_album, wait_for_lock_waiter};
 
 impl World {
     /// Asks for a change of `person` that was read at `revision`; the status and the answer.
-    async fn patch(
+    pub(super) async fn patch(
         &self,
         principal: &Principal,
         person: Uuid,
