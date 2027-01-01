@@ -17,6 +17,7 @@ class PersonQuestionDialog extends StatefulWidget {
     required this.send,
     required this.isCurrent,
     this.picture,
+    this.refused,
     super.key,
   });
 
@@ -38,6 +39,9 @@ class PersonQuestionDialog extends StatefulWidget {
   /// Whether the account that asked is still active.
   final bool Function() isCurrent;
 
+  /// What it means that the account may not do it, where trying again is no help.
+  final String Function(PeopleWords says)? refused;
+
   /// Above the words, such as who is meant.
   final Widget? picture;
 
@@ -48,6 +52,9 @@ class PersonQuestionDialog extends StatefulWidget {
 class _PersonQuestionDialogState extends State<PersonQuestionDialog> {
   String Function(PeopleWords says)? _message;
   bool _sending = false;
+
+  /// Whether the account may not do it, so that the question is over.
+  bool _refused = false;
 
   Future<void> _send() async {
     if (_sending) return;
@@ -62,9 +69,13 @@ class _PersonQuestionDialogState extends State<PersonQuestionDialog> {
       if (!mounted || !widget.isCurrent()) return;
       setState(() {
         _sending = false;
-        _message = error is StubeProblem && error.status == 404
-            ? widget.gone
-            : (says) => says.failedAgain;
+        final refused = widget.refused;
+        _message = switch (error) {
+          StubeProblem(status: 404) => widget.gone,
+          StubeProblem(status: 403) when refused != null => refused,
+          _ => (says) => says.failedAgain,
+        };
+        _refused = refused != null && _message == refused;
       });
     }
   }
@@ -81,7 +92,7 @@ class _PersonQuestionDialogState extends State<PersonQuestionDialog> {
         title: widget.title(says),
         confirmLabel: widget.confirm(says),
         cancelLabel: says.cancel,
-        onConfirm: _sending ? null : () => unawaited(_send()),
+        onConfirm: _sending || _refused ? null : () => unawaited(_send()),
         onCancel: _sending ? null : () => Navigator.pop(context),
         body: Column(
           mainAxisSize: MainAxisSize.min,

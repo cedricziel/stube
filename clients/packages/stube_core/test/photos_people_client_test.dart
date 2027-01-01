@@ -214,6 +214,35 @@ void main() {
       throwsArgumentError,
     );
   });
+
+  test('recognition_is_read_and_switched_for_the_household', () async {
+    final sent = <http.Request>[];
+    final people = client(
+      MockClient((request) async {
+        sent.add(request);
+        return request.method == 'GET'
+            ? json({
+                'intelligence': {
+                  'semantic': {'enabled': false, 'reading': false},
+                  'worker': {'state': 'ready'},
+                  'faces': {'enabled': false, 'data': 'none'},
+                },
+              })
+            : json({
+                'household': {'face_recognition': true},
+                'account': <String, Object>{},
+              });
+      }),
+    );
+    final found = await people.recognition();
+    await people.recognise(on: true);
+
+    expect(found?.faces?.enabled, isFalse);
+    expect(found?.faces?.data, PhotosFaceData.none);
+    expect(sent.last.method, 'PATCH');
+    expect(sent.last.url.path, '/api/v1/settings/photos/household');
+    expect(jsonDecode(sent.last.body), {'face_recognition': true});
+  });
 }
 
 final class _Store implements SecretStore {

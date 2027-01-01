@@ -65,6 +65,9 @@ class NativeServer extends http.BaseClient {
   /// The name of the one person found in the photos; empty finds nobody.
   String person = '';
 
+  /// Whether the household lets Stube look for people; null for an older server.
+  bool? faces;
+
   /// Lists enough further albums for the list to have its filter.
   bool manyAlbums = false;
   String albumDescription = '';
@@ -324,6 +327,23 @@ class NativeServer extends http.BaseClient {
               },
           ],
           'next_cursor': null,
+        }, request);
+      case '/api/photos/v1/status':
+        return _json({
+          'intelligence': {
+            'semantic': {'enabled': false, 'reading': false},
+            'worker': {'state': 'ready'},
+            if (faces case final enabled?)
+              'faces': {'enabled': enabled, 'data': 'none'},
+          },
+        }, request);
+      case '/api/v1/settings/photos/household':
+        final body =
+            jsonDecode((request as http.Request).body) as Map<String, dynamic>;
+        faces = body['face_recognition'] as bool;
+        return _json({
+          'household': body,
+          'account': <String, Object>{},
         }, request);
       case '/api/photos/v1/album-handoff':
         await holdSuggestion?.future;

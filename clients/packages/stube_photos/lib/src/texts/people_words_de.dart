@@ -115,4 +115,55 @@ class GermanPeopleWords extends PeopleWords {
   String get failedAgain =>
       'Das hat nicht geklappt. ${_say('Versuche', 'Versuchen Sie')} es noch '
       'einmal.';
+
+  @override
+  String get facesTitle => 'Personen auf Fotos erkennen';
+  @override
+  String get facesAbout =>
+      'Stube findet die Gesichter auf den Fotos des Haushalts. Mitglieder '
+      'können dann hier Namen vergeben und die Fotos einer Person öffnen.';
+  @override
+  String get facesOn => 'Einschalten';
+  @override
+  String get facesOnQuestion => 'Personen auf Fotos erkennen?';
+  @override
+  String get facesOnDetail =>
+      'Stube sucht in allen Fotos dieses Haushalts nach Gesichtern, auch in '
+      'denen anderer Mitglieder, und speichert, wie jedes Gesicht aussieht. '
+      '${_say('Frage vorher die Menschen auf deinen Fotos. Alles bleibt auf '
+          'eurem Stube-Server.', 'Fragen Sie vorher die Menschen auf Ihren '
+          'Fotos. Alles bleibt auf Ihrem Stube-Server.')} '
+      'Mitglieder sehen nur Personen auf Fotos, die sie sehen dürfen, und '
+      'Gäste sehen niemanden. '
+      '${_say('Du kannst', 'Sie können')} es hier jederzeit ausschalten und im '
+      'Web alles davon löschen.';
+  @override
+  String get facesKept =>
+      'Die bisher gefundenen Gesichter und Namen sind noch gespeichert. '
+      '${_say('Du kannst', 'Sie können')} sie im Web unter System → Suche '
+      'löschen.';
+  @override
+  String get facesDeleting => 'Alle Gesichtsdaten werden gelöscht …';
+  @override
+  String get facesNoWorker =>
+      'Personen lassen sich auf Fotos noch nicht finden, denn auf diesem '
+      'Server ist der Foto-Dienst nicht eingerichtet.';
+  @override
+  String get facesWorkerGone =>
+      'Der Foto-Dienst antwortet seit einiger Zeit nicht. So lange werden auf '
+      'Fotos keine neuen Personen gefunden.';
+  @override
+  String get facesRefused => 'Das kann nur ändern, wer den Haushalt verwaltet.';
+  @override
+  String get facesOff => 'Personen nicht mehr erkennen';
+  @override
+  String get facesOffQuestion => 'Personen nicht mehr erkennen?';
+  @override
+  String get facesOffDetail =>
+      'Stube sucht dann nicht mehr nach Gesichtern und zeigt niemandem im '
+      'Haushalt mehr die Personen. Die Gesichter und Namen bleiben '
+      'gespeichert, bis ${_say('du sie im Web löschst', 'Sie sie im Web löschen')}. '
+      'Die Fotos bleiben, wie sie sind.';
+  @override
+  String get facesOffConfirm => 'Ausschalten';
 }

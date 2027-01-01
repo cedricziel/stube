@@ -253,7 +253,7 @@ export const de: AdminTexts = {
       noWorker:
         "Fotos lassen sich noch nicht nach dem finden, was sie zeigen, denn auf diesem Server ist der Foto-Dienst nicht eingerichtet.",
       workerGone:
-        "Der Foto-Dienst antwortet seit einiger Zeit nicht. Solange lassen sich Fotos nicht nach dem finden, was sie zeigen.",
+        "Der Foto-Dienst antwortet seit einiger Zeit nicht. So lange lassen sich Fotos nicht nach dem finden, was sie zeigen.",
       guide: "Foto-Dienst einrichten",
       offQuestion: "Fotos nicht mehr nach dem finden, was sie zeigen?",
       offDetail:
@@ -267,7 +267,7 @@ export const de: AdminTexts = {
       noWorker:
         "Personen lassen sich auf Fotos noch nicht finden, denn auf diesem Server ist der Foto-Dienst nicht eingerichtet.",
       workerGone:
-        "Der Foto-Dienst antwortet seit einiger Zeit nicht. Solange werden auf Fotos keine neuen Personen gefunden.",
+        "Der Foto-Dienst antwortet seit einiger Zeit nicht. So lange werden auf Fotos keine neuen Personen gefunden.",
       onQuestion: "Personen auf Fotos erkennen?",
       onDetail:
         "Stube sucht in allen Fotos dieses Haushalts nach Gesichtern, auch in denen anderer Mitglieder, und speichert, wie jedes Gesicht aussieht. Frage vorher die Menschen auf deinen Fotos. Alles bleibt auf diesem Server. Mitglieder sehen nur Personen auf Fotos, die sie sehen dürfen, und Gäste sehen niemanden. Du kannst es jederzeit ausschalten und alles davon löschen.",

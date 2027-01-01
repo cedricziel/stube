@@ -1707,6 +1707,20 @@ void main() {
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
   });
 
+  testWidgets('hub_switches_recognition_on', (tester) async {
+    server.faces = false;
+    await openAlbums(tester);
+    await tester.tap(find.text('People'));
+    await idle(tester);
+    await tester.tap(find.text('Switch on'));
+    await idle(tester);
+    expect(server.faces, isFalse);
+    await tester.tap(find.text('Switch on').last);
+    await idle(tester);
+    expect(server.faces, isTrue);
+    expect(find.text('No people yet'), findsOneWidget);
+  });
+
   const handoff = '/api/photos/v1/album-handoff';
   const suggested = 'stube:photos:album:$albumUuid';
 
