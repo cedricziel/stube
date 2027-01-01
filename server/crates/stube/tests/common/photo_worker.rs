@@ -83,6 +83,8 @@ pub(crate) async fn server(url: &str, token: &str) -> Fixture {
         ),
         ("STUBE_MODULES__PHOTOS__ML_URL", url),
         ("STUBE_MODULES__PHOTOS__ML_TOKEN", token),
+        // A test asks more in a minute than an assistant may.
+        ("STUBE_MCP__RATE_LIMIT__TOOL_CALL_BURST", "1000"),
     ];
     Fixture::with_modules_and_env(modules, &env).await
 }

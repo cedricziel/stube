@@ -663,6 +663,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     routes.extend(people_edit::routes(store));
     routes.push(super::people_merge::route(store));
     routes.extend(super::people_correct::routes(store));
+    routes.push(super::people_take_off::route(store));
     routes.push(super::people_delete::route(store));
     routes.push(super::people_purge::route(store));
     routes
@@ -680,6 +681,10 @@ pub(super) fn components() -> Components {
         ("PhotosAssetFaces", PhotosAssetFaces::schema()),
         ("PhotosAssetFace", PhotosAssetFace::schema()),
         ("PhotosFaceOwner", PhotosFaceOwner::schema()),
+        (
+            "PhotosTakenOffPerson",
+            super::people_take_off::PhotosTakenOffPerson::schema(),
+        ),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }

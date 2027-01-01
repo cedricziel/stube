@@ -9526,6 +9526,41 @@
         ],
         "type": "object"
       },
+      "PhotosTakeOffPerson": {
+        "additionalProperties": false,
+        "description": "Which photos do not show a person.",
+        "properties": {
+          "assets": {
+            "description": "The global ids, `stube:photos:asset:<uuid>`, of 1 to 500 photos.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "assets"
+        ],
+        "type": "object"
+      },
+      "PhotosTakenOffPerson": {
+        "description": "The photos that showed the person until now.",
+        "properties": {
+          "assets": {
+            "description": "Those of the named photos that are changed, by their global ids. Any other did not show\nthe person, or the caller does not see it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "assets"
+        ],
+        "type": "object"
+      },
       "PhotosTimelineBucket": {
         "properties": {
           "count": {
@@ -26053,6 +26088,144 @@
               }
             },
             "description": "`precondition-required`: `If-Match` is missing"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller sees more photos than Stube can check"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/persons/{id}/assets/remove": {
+      "post": {
+        "description": "Says that photos do not show a person, for the whole household: the person's faces in them, and in every copy of them that the caller sees, are not theirs, and Stube never gives them back. Photos that did not show the person, or that the caller does not see, are left out of the answer. A person without a name who has no face left is gone.",
+        "operationId": "takeOffPerson",
+        "parameters": [
+          {
+            "description": "The local UUID of the person",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosTakeOffPerson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosTakenOffPerson"
+                }
+              }
+            },
+            "description": "The photos that are changed"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: the pointer names the field"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: guests change nobody"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: the caller does not see the person"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`faces-disabled`: faces are not recognised in this household"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
           },
           "429": {
             "content": {

@@ -480,6 +480,30 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 - **WHEN** Alice assigns a face through REST and the same face back through `photos_assign_face`
 - **THEN** both return the face object of the same shape with the requested person
 
+### Requirement: Taking photos off a person
+
+`POST /api/photos/v1/persons/{id}/assets/remove` with `{"assets": [1 to 500 asset IDs]}` and MCP `photos_take_off_person` SHALL detach and reject the person's faces in the named photos and in every copy of them the caller sees, in one transaction, and answer 200 with the named photos that changed. A photo the caller does not see SHALL be left out of the answer like one without the person. It SHALL require `edit` on the person and the visible-face rule, and support `Idempotency-Key`.
+
+#### Scenario: Two copies of one photo
+
+- **WHEN** Alice holds the same photo twice, a face in only one of them is "Anna", and Alice takes the photo that is listed off "Anna"
+- **THEN** the face has no person, a rejection is stored, and the photo is no longer among the photos of "Anna"
+
+#### Scenario: A copy that only somebody else sees
+
+- **WHEN** Bob holds another copy of that photo
+- **THEN** it stays with "Anna" for Bob, and nothing in the answer tells Alice of it
+
+#### Scenario: Photo the caller may not view
+
+- **WHEN** Bob takes a photo off "Anna" that only Alice sees
+- **THEN** the answer is 200 without that photo, as for one that does not exist, and nothing changes
+
+#### Scenario: Guest denied
+
+- **WHEN** a guest takes a photo off a person
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
 ### Requirement: Deleting a person
 
 `DELETE /api/photos/v1/persons/{id}` and MCP `photos_delete_person` SHALL require `delete` on the person (household `manage`), delete the person, its name and all its faces and face embeddings, record a suppression per deleted face, resubmit the affected search documents, publish `dev.stube.photos.person.deleted`, and answer 204. It SHALL support `Idempotency-Key`. Over MCP it is destructive (deletes data) and needs confirmation.

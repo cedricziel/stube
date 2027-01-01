@@ -28,6 +28,7 @@ mod people_edit;
 mod people_mcp;
 mod people_merge;
 mod people_purge;
+mod people_take_off;
 mod query;
 mod seed;
 mod work;
