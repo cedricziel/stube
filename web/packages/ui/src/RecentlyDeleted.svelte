@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends RecentlyDeletedRow">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { ProblemError } from "@stube/sdk";
   import type {
     RecentlyDeletedOutcome,
@@ -43,6 +43,11 @@
   /** One key for every try to restore a row, so that a lost answer does no harm. */
   const keys: Record<string, string> = {};
 
+  /** An answer that comes after the window closed must not reach the next one. */
+  let closed = false;
+  onDestroy(() => (closed = true));
+  const over = () => closed || signal.aborted;
+
   const signedOut = (error: unknown) =>
     error instanceof ProblemError &&
     (error.status === 401 ||
@@ -50,7 +55,7 @@
 
   /** Whether reading the list again is no use. It then says why. */
   function ended(error: unknown) {
-    if (signal.aborted) return true;
+    if (over()) return true;
     if (signedOut(error)) {
       failed = texts.signedOut;
       return true;
@@ -95,9 +100,9 @@
     const key = (keys[row.id] ??= JSON.stringify(crypto.randomUUID()));
     try {
       await restore(row, key);
-      done({ result: "restored" });
+      if (!over()) done({ result: "restored" });
     } catch (error) {
-      if (signal.aborted) return;
+      if (over()) return;
       if (error instanceof ProblemError) {
         if (error.status === 404) {
           rows = rows?.filter((other) => other.id !== row.id);

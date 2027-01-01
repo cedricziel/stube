@@ -154,3 +154,33 @@ test("shows the next page and what failed", async () => {
   expect(load).toHaveBeenLastCalledWith("next");
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 });
+
+test("says nothing more once it is closed", async () => {
+  for (const status of [403, 404]) {
+    const done = vi.fn();
+    const response = problem(status, "Not there");
+    let refuse: (error: unknown) => void = () => undefined;
+    const late = new Promise<never>((_, reject) => (refuse = reject));
+    const { unmount } = render(RecentlyDeletedHarness, {
+      props: {
+        load: () => late,
+        restore: () => Promise.resolve(undefined),
+        about: (row: Row) => row.note,
+        texts,
+        unreadableType: "urn:stube:problem:contacts:unreadable",
+        done,
+      },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(done).toHaveBeenCalledWith({ result: "closed" });
+    unmount();
+    // The list for this window is refused while another one may be open.
+    refuse(await ProblemError.fromResponse(response));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const results = done.mock.calls.map(([outcome]) => outcome as unknown);
+    expect(
+      results.every((one) => JSON.stringify(one) === '{"result":"closed"}'),
+      String(status),
+    ).toBe(true);
+  }
+});

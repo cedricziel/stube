@@ -69,7 +69,7 @@ clients:
     results: [U, U, U, U, U, U, U]
   - app: Thunderbird
     workflow: CalDAV events
-    results: [Verified, Verified, Verified, Verified, Failed, Partial, Verified]
+    results: [U, Verified, Verified, Verified, U, Partial, U]
     evidence:
       build: 776e06da1970e1e481260b62ca119843c634e53c
       version: Thunderbird 153.9.0esr build 20261207181813
@@ -78,7 +78,7 @@ clients:
       url: https://github.com/cedricziel/stube/issues/2635#issuecomment-8289166937
   - app: Thunderbird
     workflow: CardDAV contacts
-    results: [Verified, Verified, Verified, Verified, Failed, Partial, Verified]
+    results: [U, Verified, Verified, Verified, U, Partial, U]
     evidence:
       build: 0872f674848d44833c34546da4bc7949f4ffa1c0
       version: Thunderbird 153.9.0esr build 20261207181813
