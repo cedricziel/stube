@@ -524,7 +524,7 @@
                 select(table);
               }}
             >
-              <Icon name="grid" /><span>{table.title}</span>
+              <Icon name="grid" /><span class="title">{table.title}</span>
             </Button>
             <span class="role">{roleLabel(table.role)}</span>
           </li>
@@ -572,6 +572,7 @@
 
 <style>
   .tables {
+    container-type: inline-size;
     box-sizing: border-box;
     min-height: 100%;
     padding: var(--space-4);
@@ -617,6 +618,28 @@
     gap: var(--space-3);
     padding: var(--space-1) var(--space-2);
     border-bottom: 1px solid var(--line);
+  }
+  .list :global(button) {
+    min-width: 0;
+  }
+  .title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    text-align: start;
+  }
+  /* With large text, here measured in its own size, a small phone has no room for both. */
+  @container (inline-size < 14em) {
+    .list li {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
+    .role {
+      /* Below the name, behind the button's inset and its icon. */
+      padding: 0 0 var(--space-2)
+        calc(var(--space-4) + var(--icon-md) + var(--space-2));
+    }
   }
   .role {
     color: var(--ink-muted);

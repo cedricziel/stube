@@ -10,6 +10,7 @@ import { deFormal } from "../src/texts/de-formal.ts";
 import { en } from "../src/texts/en.ts";
 import { loadTexts } from "../src/texts/index.ts";
 import {
+  choose,
   dateField,
   drill,
   Fake,
@@ -68,17 +69,18 @@ test("opens a table in German", async () => {
 
   expect(await screen.findByText("Drill")).toBeTruthy();
   expect(screen.getByRole("cell", { name: "Ja" })).toBeTruthy();
+  for (const name of ["Alle Tabellen", "Neue Zeile", "Zeile Drill öffnen"])
+    expect(await screen.findByRole("button", { name })).toBeTruthy();
+  await press("Weitere Aktionen");
   for (const name of [
-    "Alle Tabellen",
     "Neu laden",
-    "Exportieren",
     "Tabelle umbenennen",
     "Teilen",
+    "Exportieren",
     "Als App anbieten",
-    "Neue Zeile",
-    "Zeile Drill öffnen",
   ])
-    expect(await screen.findByRole("button", { name })).toBeTruthy();
+    expect(await screen.findByRole("menuitem", { name })).toBeTruthy();
+  await userEvent.keyboard("{Escape}");
   await press("Spalten");
   expect(screen.getByText("Ja oder Nein")).toBeTruthy();
   expect(await axeViolations(el)).toEqual([]);
@@ -264,7 +266,7 @@ test("shows in German which number and date somebody else saved", async () => {
 test("shares a table in German", async () => {
   const fake = household();
   await open(fake, TABLE);
-  await press("Teilen");
+  await choose(screen, "Teilen");
   const share = await dialog();
   expect(await share.findByText("Diese Tabelle siehst nur du.")).toBeTruthy();
   await userEvent.click(await share.findByRole("combobox", { name: "Person" }));
@@ -279,11 +281,11 @@ test("shares a table in German", async () => {
 
 test("offers a table as an app and exports it in German", async () => {
   const fake = await open(household(), TABLE);
-  await press("Als App anbieten");
+  await choose(screen, "Als App anbieten");
   await userEvent.click(
     (await dialog()).getByRole("button", { name: "Anbieten" }),
   );
-  await press("App „Inventory“ entfernen");
+  await choose(screen, "App entfernen");
   expect((await dialog()).getByText(de.app.aboutRemove)).toBeTruthy();
   await userEvent.click(
     (await dialog()).getByRole("button", { name: "Abbrechen" }),
@@ -294,7 +296,7 @@ test("offers a table as an app and exports it in German", async () => {
   fake.archive = new Response("", {
     headers: { "Content-Type": "application/zip" },
   });
-  await press("Exportieren");
+  await choose(screen, "Exportieren");
   const saving = await dialog();
   await userEvent.click(saving.getByRole("button", { name: "ZIP speichern" }));
   expect((await saving.findByRole("alert")).textContent).toBe(de.export.empty);
@@ -303,7 +305,7 @@ test("offers a table as an app and exports it in German", async () => {
 test("says in German what the server and the browser refuse", async () => {
   const fake = household();
   await open(fake, TABLE);
-  await press("Exportieren");
+  await choose(screen, "Exportieren");
   const saving = await dialog();
   const save = saving.getByRole("button", { name: "ZIP speichern" });
   for (const [answer, words] of [
