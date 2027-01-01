@@ -18,6 +18,10 @@ use crate::resolver::{CheckedResolver, Lookup, LookupTimeout, NoAllowedAddress, 
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Largest accepted response body, in bytes.
 pub const MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024;
+/// Longest a call of a [`Egress::for_hosts`] client may take.
+pub const HOSTS_TIMEOUT: Duration = Duration::from_secs(60);
+/// Largest response body a [`Egress::for_hosts`] client accepts, in bytes.
+pub const HOSTS_MAX_RESPONSE_BYTES: u64 = 20 * 1024 * 1024;
 /// Most redirects a call follows.
 pub const MAX_REDIRECTS: u8 = 3;
 /// Most bytes a module-supplied `Accept` value may have.
@@ -45,6 +49,7 @@ pub struct Egress {
     timeout: Duration,
     max_response_bytes: u64,
     max_redirects: u8,
+    hosts: Option<&'static [&'static str]>,
 }
 
 /// One complete bounded answer, with the server that sent it.
@@ -64,25 +69,53 @@ impl Egress {
     /// [`BuildError`] when no root certificate loads or the client cannot be
     /// built.
     pub fn new(deny: Vec<ipnet::IpNet>) -> Result<Self, BuildError> {
-        let mut roots = rustls::RootCertStore::empty();
-        let loaded = rustls_native_certs::load_native_certs();
-        for cert in loaded.certs {
-            // Unparseable system certificates are skipped, as browsers do.
-            let _ = roots.add(cert);
-        }
-        if roots.is_empty() {
-            let causes: Vec<String> = loaded.errors.iter().map(ToString::to_string).collect();
-            return Err(BuildError::NoRoots(causes.join("; ")));
-        }
-        let policy = Arc::new(AddressPolicy::new(deny));
         Self::with_policy(
-            roots,
-            policy,
+            system_roots()?,
+            Arc::new(AddressPolicy::new(deny)),
             Arc::new(SystemLookup),
             TIMEOUT,
             MAX_RESPONSE_BYTES,
             MAX_REDIRECTS,
         )
+    }
+
+    /// A client for the core that reaches only `hosts`, also after a redirect,
+    /// and may take longer and read more than the one modules share. `hosts`
+    /// are lower-case names; the address rules of [`Egress::new`] still apply.
+    ///
+    /// # Errors
+    ///
+    /// As [`Egress::new`].
+    pub fn for_hosts(
+        deny: Vec<ipnet::IpNet>,
+        hosts: &'static [&'static str],
+    ) -> Result<Self, BuildError> {
+        Self::for_hosts_with(
+            system_roots()?,
+            Arc::new(AddressPolicy::new(deny)),
+            Arc::new(SystemLookup),
+            hosts,
+        )
+    }
+
+    fn for_hosts_with(
+        roots: rustls::RootCertStore,
+        policy: Arc<AddressPolicy>,
+        lookup: Arc<dyn Lookup>,
+        hosts: &'static [&'static str],
+    ) -> Result<Self, BuildError> {
+        let egress = Self::with_policy(
+            roots,
+            policy,
+            lookup,
+            HOSTS_TIMEOUT,
+            HOSTS_MAX_RESPONSE_BYTES,
+            MAX_REDIRECTS,
+        )?;
+        Ok(Self {
+            hosts: Some(hosts),
+            ..egress
+        })
     }
 
     pub(crate) fn with_policy(
@@ -124,6 +157,7 @@ impl Egress {
             timeout,
             max_response_bytes,
             max_redirects,
+            hosts: None,
         })
     }
 
@@ -144,6 +178,16 @@ impl Egress {
             .map_err(|_| EgressError::UpstreamTimeout)?
     }
 
+    fn check_hop(&self, url: &Url, redirect: bool) -> Result<(), EgressError> {
+        check_url(&self.policy, url, redirect)?;
+        match self.hosts {
+            Some(hosts) if !url.host_str().is_some_and(|host| hosts.contains(&host)) => {
+                Err(EgressError::DestinationNotAllowed(Reason::Host))
+            }
+            _ => Ok(()),
+        }
+    }
+
     async fn fetch_loop(
         &self,
         url: String,
@@ -154,7 +198,7 @@ impl Egress {
         let mut current = parse_initial(&url)?;
         let mut redirects: u8 = 0;
         loop {
-            check_url(&self.policy, &current, redirects > 0)?;
+            self.check_hop(&current, redirects > 0)?;
             let response = self
                 .client
                 .get(current.clone())
@@ -194,7 +238,7 @@ impl Egress {
 
 impl HttpOutbound for Egress {
     fn check(&self, url: &str) -> Result<(), EgressError> {
-        check_initial(&self.policy, url)
+        self.check_hop(&parse_initial(url)?, false)
     }
 
     fn send(
@@ -212,9 +256,18 @@ impl HttpOutbound for Egress {
     }
 }
 
-fn check_initial(policy: &AddressPolicy, url: &str) -> Result<(), EgressError> {
-    let parsed = parse_initial(url)?;
-    check_url(policy, &parsed, false)
+fn system_roots() -> Result<rustls::RootCertStore, BuildError> {
+    let mut roots = rustls::RootCertStore::empty();
+    let loaded = rustls_native_certs::load_native_certs();
+    for cert in loaded.certs {
+        // Unparseable system certificates are skipped, as browsers do.
+        let _ = roots.add(cert);
+    }
+    if roots.is_empty() {
+        let causes: Vec<String> = loaded.errors.iter().map(ToString::to_string).collect();
+        return Err(BuildError::NoRoots(causes.join("; ")));
+    }
+    Ok(roots)
 }
 
 fn validate_accept(accept: &str) -> Result<(), EgressError> {
@@ -327,6 +380,10 @@ mod tests {
     use crate::address::AddressPolicy;
     use crate::test_server::{Body, Reply, TestLookup, TestServer, loopback_ip, roots};
 
+    fn check_initial(policy: &AddressPolicy, url: &str) -> Result<(), EgressError> {
+        check_url(policy, &parse_initial(url)?, false)
+    }
+
     fn policy(allow_loopback: bool, deny: Vec<ipnet::IpNet>) -> Arc<AddressPolicy> {
         Arc::new(AddressPolicy::for_test(deny, &[], allow_loopback))
     }
@@ -350,6 +407,89 @@ mod tests {
             MAX_REDIRECTS,
         )
         .expect("test egress")
+    }
+
+    const HOSTS: &[&str] = &["api.example.org", "files.example.org"];
+
+    #[tokio::test]
+    async fn core_client_reaches_only_its_hosts_also_after_a_redirect() {
+        let api = TestServer::start(loopback_ip(41), |request| match request.target.as_str() {
+            "/inside" => Reply::redirect("https://files.example.org/module"),
+            "/outside" => Reply::redirect("https://other.example.org/module"),
+            "/suffix" => Reply::redirect("https://files.example.org.other.example/module"),
+            _ => Reply::ok("api"),
+        });
+        let files = TestServer::start(loopback_ip(42), |_| Reply::ok("module"));
+        let other = TestServer::start(loopback_ip(43), |_| Reply::ok("other"));
+        let lookup = TestLookup::new()
+            .answer("api.example.org", [api.addr().to_string()])
+            .answer("files.example.org", [files.addr().to_string()])
+            .answer("other.example.org", [other.addr().to_string()])
+            .answer(
+                "files.example.org.other.example",
+                [other.addr().to_string()],
+            );
+        let egress =
+            Egress::for_hosts_with(roots(), policy(true, Vec::new()), lookup.clone(), HOSTS)
+                .expect("test egress");
+        let get = |url: &str| egress.send(OutboundRequest::get(url.to_owned(), "*/*"));
+        let refused = Err(EgressError::DestinationNotAllowed(Reason::Host));
+
+        let answer = get("https://API.example.org/inside")
+            .await
+            .expect("own hosts");
+        assert_eq!(answer.body, Bytes::from_static(b"module"));
+        assert_eq!(answer.host, "files.example.org");
+
+        for url in [
+            "https://other.example.org/",
+            "https://api.example.org/outside",
+            "https://api.example.org/suffix",
+            "https://127.0.1.43/",
+        ] {
+            assert_eq!(get(url).await, refused, "{url}");
+        }
+        assert_eq!(
+            egress.check("https://other.example.org/"),
+            refused.map(drop)
+        );
+        assert_eq!(egress.check("https://files.example.org/module"), Ok(()));
+        assert_eq!(lookup.calls("other.example.org"), 0);
+        assert_eq!(lookup.calls("files.example.org.other.example"), 0);
+        assert_eq!(other.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn core_client_still_refuses_private_addresses() {
+        let lookup = TestLookup::new().answer("api.example.org", ["10.0.0.5:443"]);
+        let egress = Egress::for_hosts_with(roots(), policy(false, Vec::new()), lookup, HOSTS)
+            .expect("test egress");
+        assert_eq!(
+            egress
+                .send(OutboundRequest::get("https://api.example.org/", "*/*"))
+                .await,
+            Err(EgressError::DestinationNotAllowed(Reason::Address))
+        );
+    }
+
+    #[tokio::test]
+    async fn core_client_allows_a_full_component() {
+        const FULL: usize = 20 * 1024 * 1024;
+        let server = TestServer::start(loopback_ip(44), |request| match request.target.as_str() {
+            "/full" => Reply::ok(vec![0; FULL]),
+            _ => Reply::status(200, Vec::new()).body(Body::Declared(FULL + 1)),
+        });
+        let lookup = TestLookup::new().answer("api.example.org", [server.addr().to_string()]);
+        let egress = Egress::for_hosts_with(roots(), policy(true, Vec::new()), lookup, HOSTS)
+            .expect("test egress");
+        let get = |url: &'static str| egress.send(OutboundRequest::get(url, "*/*"));
+        let answer = get("https://api.example.org/full").await.expect("20 MiB");
+        assert_eq!(answer.body.len(), FULL);
+        assert_eq!(
+            get("https://api.example.org/over").await,
+            Err(EgressError::ResponseTooLarge)
+        );
+        assert_eq!(egress.timeout, Duration::from_secs(60));
     }
 
     #[test]
