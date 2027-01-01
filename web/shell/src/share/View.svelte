@@ -18,7 +18,12 @@
   import { createLinkContext } from "./context.ts";
   import { startMedia } from "./media.ts";
   import { type Grant, LinkSession, redeem } from "./redeem.ts";
-  import { browserLanguage, translated, words } from "./words.ts";
+  import {
+    browserLanguage,
+    promisesDownload,
+    translated,
+    words,
+  } from "./words.ts";
 
   let {
     secret,
@@ -156,10 +161,9 @@
     <div>
       <h1>{phase === "gone" ? w.deadTitle : (title ?? w.shared)}</h1>
       {#if phase === "open"}
-        <!-- A photo may turn out to be over or without a picture: it promises nothing. -->
         <p>
           {w.sharedBy}
-          {#if !translated(grant.object)}You can look and download.{/if}
+          {#if promisesDownload(grant.object)}{w.lookAndDownload}{/if}
         </p>
       {/if}
     </div>

@@ -3,7 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import GuestPage from "../../src/GuestPage.svelte";
 
 const PHOTO = "stube:photos:asset:0190aa00-0000-7000-8000-000000000051";
+const PLUGIN = "stube:recipes:book:0190aa00-0000-7000-8000-000000000071";
 const FOLDER = "stube:files:folder:0190aa00-0000-7000-8000-000000000001";
+const FILE = "stube:files:file:0190aa00-0000-7000-8000-000000000002";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -95,8 +97,22 @@ it("a shared photo's frame promises no download it cannot keep", async () => {
   });
 });
 
-it("a shared folder keeps the English frame, as its content is English", async () => {
-  await page("de-DE", linkTo(FOLDER), async (says) => {
+it.each([FOLDER, FILE])(
+  "the frame around %s is German for a German browser",
+  async (object) => {
+    await page("de-DE", linkTo(object), async (says, target) => {
+      await says(
+        "Jemand hat das mit dir geteilt. Du kannst es ansehen und herunterladen.",
+        "de",
+      );
+      await says("mounted", "de");
+      expect(words(target)).not.toMatch(/shared|Opening|You can/i);
+    });
+  },
+);
+
+it("content in English only keeps the English frame", async () => {
+  await page("de-DE", linkTo(PLUGIN), async (says) => {
     await says(
       "Somebody shared this with you. You can look and download.",
       "en",
