@@ -60,6 +60,29 @@ class ContactsApi {
         decode: (json) => ContactBooks.fromJson(json as Map<String, dynamic>),
       );
 
+  /// listContactDeletions
+  Future<ContactDeletionPage> listContactDeletions({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<ContactDeletionPage>(
+    '/api/contacts/v1/books/${id}/deletions',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) =>
+        ContactDeletionPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listContactDeletions, all pages.
+  Stream<ContactDeletion> listContactDeletionsAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/contacts/v1/books/${id}/deletions',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => ContactDeletion.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listSharedContacts
   Future<Object> listSharedContacts({
     String? cursor,
@@ -99,6 +122,17 @@ class ContactsApi {
     '/api/contacts/v1/books/${id}',
     body: body.toJson(),
     decode: (json) => ContactBook.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// restoreContact
+  Future<ContactCard> restoreContact({
+    required String id,
+    required String deletion,
+    String? ifMatch,
+  }) => _client.post<ContactCard>(
+    '/api/contacts/v1/books/${id}/deletions/${deletion}/restore',
+    ifMatch: ifMatch,
+    decode: (json) => ContactCard.fromJson(json as Map<String, dynamic>),
   );
 
   /// restoreContactBook
