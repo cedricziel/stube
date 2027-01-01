@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
@@ -40,7 +41,10 @@ const WORKER_ONLY: (&str, &str) = ("STUBE_JOBS__QUEUES__PANTRY__RUN_IN", "worker
 type Ran = Result<(), ActionError>;
 
 /// A consumer whose job only asks the host to run its action, and reports the answer.
-struct Pantry(mpsc::UnboundedSender<Ran>);
+struct Pantry {
+    sent: mpsc::UnboundedSender<Ran>,
+    once: Arc<AtomicBool>,
+}
 
 impl Module for Pantry {
     fn manifest(&self) -> Manifest {
@@ -55,7 +59,7 @@ impl Module for Pantry {
     }
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
-        for kind in kinds(&self.0) {
+        for kind in kinds(&self.sent, &self.once) {
             out.add(kind);
         }
         out.add::<Box<dyn ActionHandler>>(Box::new(Strict(ActionDescriptor::new(
@@ -90,31 +94,49 @@ impl ActionHandler for Strict {
 
 /// One with the shortest lease, so a dispatch that kept heartbeats waiting would lose its
 /// claim, and one whose heartbeat does not come up during a test.
-fn kinds(sent: &mpsc::UnboundedSender<Ran>) -> [JobKind; 2] {
+fn kinds(sent: &mpsc::UnboundedSender<Ran>, once: &Arc<AtomicBool>) -> [JobKind; 2] {
     [(KIND, 1), (SLOW_KIND, 120)].map(|(name, lease)| {
-        JobKind::new(name, Arc::new(Purchase(sent.clone())))
-            .queue(QUEUE)
-            .lease(Duration::from_secs(lease))
+        JobKind::new(
+            name,
+            Arc::new(Purchase {
+                sent: sent.clone(),
+                once: Arc::clone(once),
+            }),
+        )
+        .queue(QUEUE)
+        .lease(Duration::from_secs(lease))
     })
 }
 
-struct Purchase(mpsc::UnboundedSender<Ran>);
+struct Purchase {
+    sent: mpsc::UnboundedSender<Ran>,
+    once: Arc<AtomicBool>,
+}
 
 impl JobHandler for Purchase {
     fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
-        let sent = self.0.clone();
+        let sent = self.sent.clone();
+        let once = Arc::clone(&self.once);
         Box::pin(async move {
+            let unavailable = || JobOutcome::Retry {
+                after: Some(Duration::ZERO),
+                code: stube_sdk::jobs::ErrorCode::new("unavailable").unwrap(),
+            };
+            if payload.contains("fail-once") && !once.swap(true, Ordering::SeqCst) {
+                return unavailable();
+            }
             if payload.contains("twice") {
                 sent.send(ctx.dispatch_action().await).unwrap();
             }
             let ran = ctx.dispatch_action().await;
+            if payload.contains("lost-ack") && ran.is_ok() && !once.swap(true, Ordering::SeqCst) {
+                sent.send(ran).unwrap();
+                return unavailable();
+            }
             sent.send(ran).unwrap();
             match ran {
                 Ok(()) => JobOutcome::Done,
-                Err(ActionError::Unavailable) => JobOutcome::Retry {
-                    after: Some(Duration::ZERO),
-                    code: stube_sdk::jobs::ErrorCode::new("unavailable").unwrap(),
-                },
+                Err(ActionError::Unavailable) => unavailable(),
                 Err(_) => JobOutcome::Permanent {
                     code: stube_sdk::jobs::ErrorCode::new("refused").unwrap(),
                 },
@@ -135,14 +157,18 @@ pub(crate) struct Case {
     pub(crate) event: Uuid,
     pub(crate) approval: Uuid,
     sent: mpsc::UnboundedSender<Ran>,
+    once: Arc<AtomicBool>,
     results: Mutex<mpsc::UnboundedReceiver<Ran>>,
 }
 
-fn modules(sent: &mpsc::UnboundedSender<Ran>) -> Vec<Box<dyn Module>> {
+fn modules(sent: &mpsc::UnboundedSender<Ran>, once: &Arc<AtomicBool>) -> Vec<Box<dyn Module>> {
     vec![
         Box::new(stube_tables::Tables::default()),
         Box::new(stube_tasks::Tasks::default()),
-        Box::new(Pantry(sent.clone())),
+        Box::new(Pantry {
+            sent: sent.clone(),
+            once: Arc::clone(once),
+        }),
     ]
 }
 
@@ -231,7 +257,7 @@ impl Case {
         let mut env = self.f.env();
         env.push((WORKER_ONLY.0, WORKER_ONLY.1.to_owned()));
         let sources = crate::inprocess::sources(&env, self.f.dir());
-        let loaded = stube::server::load(&sources, modules(&self.sent)).unwrap();
+        let loaded = stube::server::load(&sources, modules(&self.sent, &self.once)).unwrap();
         let worker = stube::worker::Worker {
             queues: vec![QUEUE.into()],
             concurrency: None,
@@ -249,7 +275,8 @@ impl Case {
 
     async fn built(action: &str, scopes: &[&str], env: &[(&str, &str)]) -> Self {
         let (sent, results) = mpsc::unbounded_channel();
-        let f = Fixture::with_modules_and_env(modules(&sent), env).await;
+        let once = Arc::new(AtomicBool::new(false));
+        let f = Fixture::with_modules_and_env(modules(&sent, &once), env).await;
         for household in [f.home, f.other] {
             choose(&f, household, "tables", true).await;
         }
@@ -316,6 +343,7 @@ impl Case {
             event,
             approval,
             sent,
+            once,
             results: Mutex::new(results),
         }
     }
@@ -472,10 +500,11 @@ impl Case {
     }
 }
 
-fn service() -> ModuleJobs {
+pub(crate) fn service() -> ModuleJobs {
     let mut kinds = KindRegistry::default();
     let (sent, _) = mpsc::unbounded_channel();
-    for kind in self::kinds(&sent) {
+    let once = Arc::new(AtomicBool::new(false));
+    for kind in self::kinds(&sent, &once) {
         kinds.register(MODULE, kind);
     }
     ModuleJobs::new(MODULE, Arc::new(kinds))
@@ -487,5 +516,11 @@ fn later(payload: &str) -> EnqueueRequest {
     } else {
         KIND
     };
-    EnqueueRequest::new(kind, payload).run_at(OffsetDateTime::now_utc() + Span::hours(1))
+    let request =
+        EnqueueRequest::new(kind, payload).run_at(OffsetDateTime::now_utc() + Span::hours(1));
+    if payload.contains("fail-once") || payload.contains("lost-ack") {
+        request.max_attempts(1)
+    } else {
+        request
+    }
 }

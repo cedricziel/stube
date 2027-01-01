@@ -13,6 +13,16 @@ mod net;
 mod parity;
 #[path = "action_dispatch/races.rs"]
 mod races;
+#[path = "action_dispatch/repeat.rs"]
+mod repeat;
+#[path = "action_dispatch/repeat_claim.rs"]
+mod repeat_claim;
+#[path = "action_dispatch/repeat_consent.rs"]
+mod repeat_consent;
+#[path = "action_dispatch/repeat_prune.rs"]
+mod repeat_prune;
+#[path = "action_dispatch/repeat_support.rs"]
+mod repeat_support;
 #[path = "action_dispatch/setup.rs"]
 mod setup;
 

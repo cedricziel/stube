@@ -154,11 +154,11 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 14b. Let the host repeat an approved execution
 
-- [ ] 14b.1 Fail `repeat_keeps_the_execution_identity`, `repeat_refuses_ended_consent` and `ended_job_is_reported` before the host lets a module ask whether the Job of its execution ended and start that Job again (D10). Change the public contract additively.
+- [x] 14b.1 Fail `repeat_keeps_the_execution_identity`, `repeat_refuses_ended_consent` and `ended_job_is_reported` before the host lets a module ask whether the Job of its execution ended and start that Job again (D10). Change the public contract additively.
 
 ## 14c. Retry a run
 
-- [ ] 14c.1 After 14a and 14b, fail `concurrent_retry_parity_one_effect` and `ended_job_shows_as_failed_and_uncertain` before exposing guarded retry through REST and MCP. A run can stay marked as running after its Job ended, because the worker died, an operator cancelled the Job or the outcome could not be saved. Show such a run as failed and uncertain, and allow its retry.
+- [ ] 14c.1 After 14a and 14b, fail `concurrent_retry_parity_one_effect` and `ended_job_shows_as_failed_and_uncertain` before exposing guarded retry through REST and MCP. A run can stay marked as running after its Job ended, because the worker died, an operator cancelled the Job or the outcome could not be saved. Show such a run as failed and uncertain, and allow its retry. A run whose Job was cancelled before its first attempt never started: show it as failed and not uncertain. Keep an uncertain mark when a retry starts, until the run succeeds. Fail `stale_attempt_cannot_end_a_retried_run`: an attempt from before the retry must not write its outcome on the run. The attempt number starts again with each retry, so the run needs its own retry count.
 
 ## 15. Configure on web
 

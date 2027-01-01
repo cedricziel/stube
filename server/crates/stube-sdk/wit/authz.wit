@@ -1,4 +1,4 @@
-package stube:core@1.66.0;
+package stube:core@1.67.0;
 
 // Authorization host interface (authorization design D1, D2). The principal and the
 // household transaction are implicit in the host call context, so a WASM module cannot

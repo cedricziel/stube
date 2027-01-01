@@ -132,6 +132,9 @@ pub enum JobError {
     /// The job's claim is no longer current; the handler's transaction must roll back.
     #[error("lease-lost")]
     LeaseLost,
+    /// The job is not dead or cancelled; only such a job can be started again.
+    #[error("the job is not dead or cancelled")]
+    NotEnded,
     /// The caller lacks the host-issued authority this request requires.
     #[error("forbidden")]
     Forbidden,
@@ -154,15 +157,32 @@ pub enum JobError {
 impl JobError {
     /// The answer to a request whose job was refused. A module the household turned
     /// off answers like any request for it and is not replayed, so a retry runs once
-    /// it is on again (core-foundation D14). Everything else is `internal`.
+    /// it is on again (core-foundation D14); a missing job is `not-found`, a refused
+    /// authority is `forbidden` and a job that is not dead or cancelled is a `conflict`.
+    /// Everything else is `internal`.
     #[must_use]
     pub fn into_problem(self) -> Problem {
         match self {
             Self::ModuleDisabled => Problem::core(CoreProblem::NotFound).not_replayable(),
             Self::Forbidden => Problem::core(CoreProblem::Forbidden),
+            Self::NotFound => Problem::core(CoreProblem::NotFound),
+            Self::NotEnded => Problem::core(CoreProblem::Conflict),
             other => Problem::internal(&other),
         }
     }
+}
+
+/// Whether a Job that holds one of this module's executions is still to come, is running, or
+/// has ended. Unknown, pruned, foreign and execution-less Jobs all answer [`Self::Ended`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExecutionState {
+    /// Scheduled or pending.
+    Waiting,
+    /// Claimed and running.
+    Running,
+    /// Succeeded, dead, cancelled or not this module's execution.
+    Ended,
 }
 
 /// A request to run a job once, built with [`EnqueueRequest::new`].
@@ -316,6 +336,42 @@ pub trait Jobs: Send + Sync {
         _matched: &'a RecordMatch,
         _req: EnqueueRequest,
     ) -> BoxFuture<'a, Result<JobId, JobError>> {
+        Box::pin(async { Err(JobError::Forbidden) })
+    }
+
+    /// Reports [`ExecutionState`] for each of `jobs` in order, from one query. More than
+    /// `authz::MAX_BATCH` IDs fail with [`JobError::Invalid`]. A Job that is unknown,
+    /// pruned, of another module or household, or without an execution answers
+    /// [`ExecutionState::Ended`]; nothing tells these apart. The default refuses.
+    fn execution_states<'a>(
+        &'a self,
+        _tx: &'a mut HouseholdTx,
+        _jobs: &'a [JobId],
+    ) -> BoxFuture<'a, Result<Vec<ExecutionState>, JobError>> {
+        Box::pin(async { Err(JobError::Forbidden) })
+    }
+
+    /// Starts a dead or cancelled Job of this module's execution again in `tx`, keeping its
+    /// Job ID and execution key so a repeat reaches the target's receipt. The Job must
+    /// belong to this module in the transaction's household and have an execution, its live
+    /// approval must still hold, and the module must be enabled; otherwise
+    /// [`JobError::NotFound`], [`JobError::Forbidden`] or [`JobError::ModuleDisabled`]. A
+    /// Job that is not dead or cancelled, including one that reports
+    /// [`ExecutionState::Ended`] because it succeeded, fails with [`JobError::NotEnded`]. A
+    /// Job that vanished meanwhile is [`JobError::NotFound`].
+    ///
+    /// Lock order: membership, grant, comparison, approval, the calling module's shared lock,
+    /// then the Job. The caller locks its own rows after this call (household-workflows D10).
+    /// Locks stay held until the caller's transaction ends, also after a refusal.
+    /// [`JobError::Internal`] can leave the caller's transaction aborted, so roll back after
+    /// a refusal or an error rather than committing the caller's own work beside it.
+    ///
+    /// The default refuses.
+    fn repeat_execution<'a>(
+        &'a self,
+        _tx: &'a mut HouseholdTx,
+        _job: JobId,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(async { Err(JobError::Forbidden) })
     }
 }
@@ -812,6 +868,14 @@ mod tests {
 
         let other = JobError::HouseholdDeleted.into_problem();
         assert_eq!(other.type_uri(), CoreProblem::Internal.type_uri());
+
+        let missing = JobError::NotFound.into_problem();
+        assert_eq!(missing.type_uri(), CoreProblem::NotFound.type_uri());
+        assert_eq!(missing.status().as_u16(), 404);
+
+        let conflict = JobError::NotEnded.into_problem();
+        assert_eq!(conflict.type_uri(), CoreProblem::Conflict.type_uri());
+        assert_eq!(conflict.status().as_u16(), 409);
     }
 
     struct NoControl;

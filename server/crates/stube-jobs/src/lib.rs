@@ -57,6 +57,7 @@ pub mod config;
 pub mod dispatch;
 mod enqueue;
 pub mod events;
+mod execution;
 pub mod lanes;
 pub mod maintenance;
 mod matched;

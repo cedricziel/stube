@@ -31,7 +31,8 @@ pub async fn prune_batch(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
            WHERE state IN ('succeeded', 'cancelled', 'dead') \
              AND finished_at < now() - interval '7 days' \
              AND (state <> 'dead' OR finished_at < now() - interval '30 days') \
-           ORDER BY finished_at LIMIT $1)",
+           ORDER BY finished_at LIMIT $1 \
+           FOR UPDATE SKIP LOCKED)",
     )
     .bind(BATCH)
     .execute(tx.conn())
