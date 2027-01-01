@@ -155,6 +155,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "face-purge",
         sql: include_str!("../migrations/0030_face_purge.sql"),
     },
+    Migration {
+        version: 31,
+        name: "exif-version",
+        sql: include_str!("../migrations/0031_exif_version.sql"),
+    },
 ];
 
 #[cfg(test)]

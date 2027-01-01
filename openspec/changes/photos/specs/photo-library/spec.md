@@ -411,6 +411,13 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 - **WHEN** a HEIC or AVIF image larger than 4 MiB is indexed whose container places the EXIF behind the first 4 MiB, at the end or between other data
 - **THEN** exactly the bytes the container names are read too, once, and give the same metadata; a place past the end of the file, or one of more than 4 MiB, is not read and counts as no EXIF
 
+#### Scenario: HEIC and AVIF photos at the date of their file are read again
+
+- **WHEN** a HEIC, HEIF or AVIF photo, also one stored as `application/octet-stream` with such a name, was indexed by a release that did not read EXIF without the marker, and its capture time came from the file name or the file's time
+- **THEN** its EXIF is read once more in the background, behind new uploads and going on after a restart: the photo moves to the month it was taken in, and gains the place, description and camera it lacks; apps learn of it as of any change of a photo's details
+- **AND** what a member set by hand stays, the file is only read and no thumbnail is made again
+- **AND** a photo in whose file nothing is found stays as it is, and one in the trash or on a disk that is away is read later, tried every hour and after a day once a day, and holds up no other
+
 #### Scenario: Photos that failed for lack of a size are tried again
 
 - **WHEN** a photo failed with `unsupported-format` and has no stored size, and the server starts with a release that reads the size of HEIF containers
