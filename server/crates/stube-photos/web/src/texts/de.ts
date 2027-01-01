@@ -210,6 +210,7 @@ export const de: PhotosTexts = {
     file: "Datei",
     path: "Pfad",
     fileTime: "(kein Aufnahmedatum; zu diesem Zeitpunkt wurde die Datei hinzugefügt oder zuletzt geändert)",
+    fileName: "(aus dem Dateinamen; Zeitzone unbekannt)",
     unknownZone: "(Zeitzone unbekannt)",
   },
   link: {

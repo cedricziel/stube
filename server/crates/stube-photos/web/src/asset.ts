@@ -28,14 +28,15 @@ const join = (separator: string, ...parts: readonly (string | null | undefined)[
 export const fileDate = (details: AssetDetails): string | undefined =>
   details.sources.taken === "file-time" ? details.taken_at : undefined;
 
-/** The capture time in the viewer's locale, with the capture offset or that it is unknown. */
+/** The capture time in the viewer's locale, with the capture offset or that it is unknown, and where a guess comes from. */
 export function takenLabel(details: AssetDetails, locale?: string, texts: PhotosTexts = en): string {
   const file = fileDate(details);
   if (file !== undefined)
     return `${takenText(file, "medium", locale)} ${texts.details.fileTime}`;
   const date = takenText(details.taken_local, "medium", locale);
   const minutes = details.tz_offset_min;
-  if (minutes == null) return `${date} ${texts.details.unknownZone}`;
+  if (minutes == null)
+    return `${date} ${details.sources.taken === "file-name" ? texts.details.fileName : texts.details.unknownZone}`;
   const hours = String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0");
   const rest = String(Math.abs(minutes) % 60).padStart(2, "0");
   return `${date} (UTC${minutes < 0 ? "−" : "+"}${hours}:${rest})`;

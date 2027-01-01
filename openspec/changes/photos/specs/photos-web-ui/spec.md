@@ -486,7 +486,12 @@ The viewer SHALL offer a "Play Live Photo" toggle for a photo whose timeline ite
 
 ### Requirement: Viewer info panel
 
-The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel with only the read-only fields `GET /api/photos/v1/assets/{id}` returned for the shown asset, never those of a previous asset, and that says when details are unavailable. The toggle and the panel SHALL work by keyboard, and on compact screens the panel SHALL stack below the preview.
+The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel with only the read-only fields `GET /api/photos/v1/assets/{id}` returned for the shown asset, never those of a previous asset, and that says when details are unavailable. The toggle and the panel SHALL work by keyboard, and on compact screens the panel SHALL stack below the preview. A date that no camera recorded SHALL say whether it is from the file name or from the file's own time.
+
+#### Scenario: A date from the file name
+
+- **WHEN** a photo without camera data is named `IMG_20260712_100000.jpg`
+- **THEN** the panel shows July 12, 2026, 10:00 and says that the date is from the file name and the time zone is unknown
 
 #### Scenario: Only returned fields
 

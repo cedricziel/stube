@@ -79,5 +79,7 @@ describe("The viewer in German", () => {
     expect(detailRows(filed, "de", deFormal)[0]?.[1]).toContain(
       "(kein Aufnahmedatum; zu diesem Zeitpunkt wurde die Datei hinzugefügt oder zuletzt geändert)",
     );
+    const named = { ...details, tz_offset_min: null, sources: { taken: "file-name" } } as unknown as AssetDetails;
+    expect(detailRows(named, "de", deFormal)[0]?.[1]).toContain("(aus dem Dateinamen; Zeitzone unbekannt)");
   });
 });
