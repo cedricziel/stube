@@ -542,6 +542,45 @@ extension ShoppingTests {
     #expect(reader.pageForList("l") == nil)
   }
 
+  /// A reader that opened My due tasks, then Today, both with a chore from Market.
+  private func summaries(todayChores: Bool) -> Shopping {
+    var reader = Shopping()
+    let chores = [["id": "c", "title": "Bins", "due_on": "2026-12-25", "list": "l"]]
+    var assigned = response
+    assigned["selected"] = "assigned"
+    assigned["items"] = []
+    assigned["today"] = "2027-01-03"
+    assigned["chores"] = chores
+    reader.receive(assigned, for: reader.begin(list: "assigned"), at: now)
+    var day: [String: Any] = [
+      "context": "session", "household": "Home", "status": "ok", "selected": "today",
+      "items": [], "lists": [], "zone": "Europe/Berlin", "calendarAvailable": true,
+    ]
+    if todayChores { day["chores"] = chores }
+    reader.receive(day, for: reader.begin(list: "today"), at: now)
+    return reader
+  }
+
+  @Test func todayWithoutTasksForgetsChores() {
+    let allowed = summaries(todayChores: true)
+    #expect(allowed.pageForList("assigned")?.chores?.count == 1)
+    let refused = summaries(todayChores: false)
+    #expect(refused.pageForList("assigned") == nil)
+    #expect(refused.pageForList("today") != nil)
+  }
+
+  @Test(arguments: [true, false])
+  func summariesForgetUnsharedLists(shared: Bool) {
+    var reader = summaries(todayChores: true)
+    var bakery = response
+    bakery["selected"] = "b"
+    if !shared { bakery["lists"] = [["id": "b", "name": "Bakery"]] }
+    reader.receive(bakery, for: reader.begin(list: "b"), at: now)
+    #expect((reader.pageForList("assigned") != nil) == shared)
+    #expect((reader.pageForList("today") != nil) == shared)
+    #expect(reader.pageForList("b") != nil)
+  }
+
   @Test func offlineShowsTheReopenedList() {
     var reader = visited()
     let reopened = reader.reopen("l", at: now.addingTimeInterval(60))
@@ -555,7 +594,7 @@ extension ShoppingTests {
     var reader = visited()
     let day: [String: Any] = [
       "context": "session", "household": "Home", "status": "ok", "selected": "today",
-      "items": [], "lists": [], "zone": "Europe/Berlin", "calendarAvailable": true,
+      "items": [], "lists": [], "zone": "Europe/Berlin", "calendarAvailable": true, "chores": [],
     ]
     reader.receive(day, for: reader.begin(list: "today"), at: now)
     #expect(reader.directory?.lists.map(\.id) == ["l", "b"])

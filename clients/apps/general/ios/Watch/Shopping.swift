@@ -379,13 +379,18 @@ struct Shopping {
     return false
   }
 
+  /// Today leaves chores out if Tasks is unavailable. Other pages name every shared list.
+  private func lostAccess(_ incoming: Page) -> Bool {
+    if incoming.selected == Self.todayRoute { return incoming.chores == nil }
+    let known = kept.values.flatMap { entry in
+      entry.page.lists.map(\.id) + (entry.page.chores ?? []).compactMap(\.list)
+    }
+    return !Set(known).isSubset(of: incoming.lists.map(\.id))
+  }
+
   private mutating func keep(_ incoming: Page, completed: Bool, at now: Date) {
     // The finished chore may also stand on other pages.
-    if completed { kept = [:] }
-    if incoming.selected != Self.todayRoute {
-      let shared = Set(incoming.lists.map(\.id) + [Self.todayRoute, Self.assigned])
-      kept = kept.filter { shared.contains($0.key) }
-    }
+    if completed || lostAccess(incoming) { kept = [:] }
     guard let selected = incoming.selected else { return }
     var page = incoming
     page.next = nil
