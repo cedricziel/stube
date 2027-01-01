@@ -34,6 +34,14 @@ updates:
     schedule:
       interval: daily
     assignees: [cedricziel]
+    ignore:
+      # The `catalog` of `/pnpm-workspace.yaml`. Dependabot finds it above this folder, but can
+      # only update it from the root, and the job fails. The website uses none of these.
+      - dependency-name: "@sveltejs/vite-plugin-svelte"
+      - dependency-name: lucide-static
+      - dependency-name: svelte
+      - dependency-name: typescript
+      - dependency-name: vite
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
@@ -45,6 +53,8 @@ updates:
       interval: daily
     assignees: [cedricziel]
     registries: [pytorch-cpu]
+    # Refused by default beside a registry, to protect its credentials. This one is public.
+    insecure-external-code-execution: allow
     groups:
       pytorch-cpu:
         patterns: ["torch", "torchvision"]
