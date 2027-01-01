@@ -135,6 +135,19 @@ void main() {
             'body': '',
             'created_at': '2026-03-01T10:00:00Z',
             'read_at': '2026-03-01T11:00:00Z',
+            'subject': {
+              'id': 'stube:files:folder:f1',
+              'type': 'files/folder',
+              'title': "Robin's files",
+              'shared_space': {
+                'owner_name': 'Robin',
+                'folders': <String>[],
+                'itself': true,
+              },
+              'icon': 'folder',
+              'deep_link': '/files/folder/f1',
+              'updated_at': '2026-03-01T10:00:00Z',
+            },
           },
         ],
         'next_cursor': 'more',
@@ -154,7 +167,9 @@ void main() {
     expect(first.subject, (id: 'stube:photos:album:a1', title: 'Hillside'));
     expect(first.actor, (name: null));
     expect(second.read, isTrue);
-    expect(second.subject, isNull);
+    expect(first.space, isNull);
+    expect(second.space, (owner: 'Robin'));
+    expect(second.asRead().space, second.space);
     expect(second.actor, isNull);
   });
 

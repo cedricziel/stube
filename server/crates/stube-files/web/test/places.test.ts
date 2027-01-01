@@ -1,4 +1,3 @@
-import type { ObjectRef } from "@stube/sdk";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "./mount.ts";
@@ -20,8 +19,11 @@ const GRACE = "stube:core:account:0190aa00-0000-7000-8000-000000000009";
 const TRIPS = node(folderId(40), "Trips");
 const SHARED = "GET /api/v1/shares?subject=me&limit=200";
 const RESOLVE = "POST /api/v1/objects/resolve";
-const TITLES: Record<string, ObjectRef> = {
-  [GRACE]: { id: GRACE, type: "core/account", title: "Grace" },
+const MEMBERS = {
+  "GET /api/v1/household/members": {
+    items: [{ id: GRACE, display_name: "Grace" }],
+    next_cursor: null,
+  },
 };
 
 const cleanup: (() => unknown)[] = [];
@@ -42,15 +44,7 @@ function open(
     api: { ...SPACES, ...api },
     session: { role },
   });
-  const ctx = {
-    ...base,
-    objects: {
-      ...base.objects,
-      resolve: (ids: readonly string[]) =>
-        Promise.resolve(ids.flatMap((id) => TITLES[id] ?? [])),
-    },
-  };
-  const handle = mount(el, ctx);
+  const handle = mount(el, base);
   cleanup.push(() => handle.unmount());
   return { el, ctx: base };
 }
@@ -110,6 +104,7 @@ describe("Files places", () => {
         items: [objectDto(TRIPS.id, "files/folder", "Trips")],
         not_found: [],
       },
+      ...MEMBERS,
     });
     const row = await waitFor(() => rowWith(el, "Trips"));
     expect(row.textContent).toContain("Shared by Grace");
@@ -122,6 +117,30 @@ describe("Files places", () => {
     expect(ctx.calls.navigate).toEqual([
       { path: `/folder/${TRIPS.id}`, replace: false },
     ]);
+  });
+
+  it("shared_with_me_names_nobody_who_is_no_member", async () => {
+    const { el } = open("/shared", {
+      [SHARED]: {
+        items: [
+          shareItem({
+            id: "stube:core:share:0190aa00-0000-7000-8000-000000000041",
+            object: objectDto(TRIPS.id, "files/folder", "Trips"),
+            subject: "stube:core:account:00000000-0000-7000-8000-000000000001",
+            role: "viewer",
+            created_by: "stube:core:account:0190aa00-0000-7000-8000-000000000099",
+          }),
+        ],
+        next_cursor: null,
+      },
+      [RESOLVE]: {
+        items: [objectDto(TRIPS.id, "files/folder", "Trips")],
+        not_found: [],
+      },
+      ...MEMBERS,
+    });
+    const row = await waitFor(() => rowWith(el, "Trips"));
+    expect(row.textContent).toContain("Shared with you");
   });
 
   it("shared_with_me_names_the_whole_space_of_somebody", async () => {

@@ -27,7 +27,7 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 #### Scenario: Shared with me
 
 - **WHEN** a user opens "Shared with me"
-- **THEN** the view lists files and folders shared with the user, with the sharer's name, and opening one shows its contents
+- **THEN** the view lists files and folders shared with the user, with the sharer's name when the recipient may see it and the sharer is a member, else "Shared with you", and opening one shows its contents
 
 #### Scenario: The whole space of somebody else
 
