@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/main.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/tasks_hold.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:http/http.dart' as http;
 import 'package:jose_plus/jose.dart';
@@ -436,7 +437,7 @@ void main() {
       await until(t, find.text('Tasks'), 'the signed-in shell');
       await t.pumpAndSettle();
       await t.tap(find.text('Tasks').last);
-      await until(t, find.text('Shopping'), 'Tasks again');
+      await until(t, find.byType(TextField), 'Tasks again');
       await t.pumpAndSettle();
     }
 
@@ -502,6 +503,83 @@ void main() {
       expect(find.text('Retry'), findsNothing);
       expect(server.writes, isEmpty);
     });
+
+    /// Goes from a refused read to Tasks under a new sign-in.
+    Future<void> refuseAndSignInAgain(
+      WidgetTester t, {
+      String account = subject,
+    }) async {
+      await refuseAndRefresh(t);
+      await signInAgain(t, account: account);
+    }
+
+    testWidgets('keeps a typed task across signing in again', (t) async {
+      await start(t);
+      await t.enterText(find.byType(TextField).first, 'Butter');
+
+      await refuseAndSignInAgain(t);
+
+      expect(find.text('Butter'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(server.writes, isEmpty, reason: 'nothing is sent by itself');
+    });
+
+    testWidgets('keeps an open task edit across signing in again', (t) async {
+      server.kinds = true;
+      await start(t);
+      await t.ensureVisible(find.byTooltip('Edit Milk'));
+      await t.tap(find.byTooltip('Edit Milk'));
+      await t.pumpAndSettle();
+      await t.enterText(find.widgetWithText(TextField, 'Milk'), 'Oat milk');
+
+      await refuseAndSignInAgain(t);
+
+      expect(find.text('Oat milk'), findsOneWidget);
+      expect(find.text('Save'), findsOneWidget);
+      expect(server.writes, isEmpty);
+    });
+
+    testWidgets('keeps a typed list name across signing in again', (t) async {
+      await start(t);
+      await tap(t, 'Rename');
+      await t.enterText(
+        find.widgetWithText(TextField, 'Shopping'),
+        'Weekend shop',
+      );
+
+      await refuseAndSignInAgain(t);
+
+      expect(find.text('Weekend shop'), findsOneWidget);
+      expect(server.writes, isEmpty);
+    });
+
+    testWidgets('shows typed text to no other account', (t) async {
+      await start(t);
+      await t.enterText(find.byType(TextField).first, 'Butter');
+
+      await refuseAndSignInAgain(t, account: 'stube:identity:account:other');
+
+      expect(find.text('Butter'), findsNothing);
+    });
+  });
+
+  test('what was left is handed out once, to its account and household', () {
+    const left = 'draft';
+    HeldTaskChange kept() => HeldTaskChange()
+      ..watch('me', 'home', () => left)
+      ..keep();
+
+    final mine = kept();
+    expect(mine.take('me', 'home'), left);
+    expect(mine.take('me', 'home'), isNull);
+
+    final otherAccount = kept()..signedIn('other');
+    expect(otherAccount.take('me', 'home'), isNull);
+    expect(kept().take('other', 'home'), isNull);
+
+    final otherHousehold = kept();
+    expect(otherHousehold.take('me', 'cabin'), isNull);
+    expect(otherHousehold.take('me', 'home'), isNull);
   });
 
   for (final theme in [StubeTheme.light(), StubeTheme.dark()]) {

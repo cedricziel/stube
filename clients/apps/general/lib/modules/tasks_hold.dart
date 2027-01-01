@@ -1,10 +1,10 @@
-/// Carries the change Tasks is still waiting to send across signing in again, which replaces the
-/// whole signed-in shell. Only the same account and household get it back, once.
+/// Carries what was typed in Tasks, and a change it still waits to send, across signing in again,
+/// which replaces the whole signed-in shell. Only the same account and household get it back, once.
 final class HeldTaskChange {
   ({String account, String household, Object state})? _held;
   ({String account, String household, Object? Function() read})? _page;
 
-  /// [read] answers what the open Tasks page is waiting to send, or null.
+  /// [read] answers what the open Tasks page would lose, or null.
   void watch(String account, String household, Object? Function() read) =>
       _page = (account: account, household: household, read: read);
 
