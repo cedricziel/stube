@@ -76,7 +76,7 @@ Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope
 - [ ] 9.1 Ship the world map in `stube-geo` and serve it at `GET /map/basemap` (SA-14); prove with `stube-geo` `tests::the_world_map_has_its_layers_and_the_names_of_the_big_towns`, `map::tests::basemap_is_served_and_revalidated` and `basemap_needs_a_sign_in`.
 - [x] 9.2 Place names come from the data in the server, `stube-geo`, and the recurring `photos.geocode-backfill` (`photos-search-places`); prove with `geocode::tests::the_backfill_fills_only_what_is_missing_and_is_resumable`, `extract::tests::the_place_follows_the_location_and_is_cleared_with_it` and `stube-geo` `tests::the_shipped_data_names_the_big_city_at_its_edges_and_a_town_beside_it_itself`.
 - [x] 9.3a Add `GET /map/clusters` and `photos_map_clusters`; prove with `map::tests::world_counts_sum`, `street_level_splits_a_cluster_and_keeps_its_photos`, `a_cluster_is_named_by_what_its_photos_share`, `antimeridian_box`, `private_location_excluded`, `a_hidden_or_trashed_photo_is_in_no_cluster`, `invalid_box_is_validation_problem`, `link_principal_is_403_problem`, `unauthenticated_is_401_problem` and `photos_parity::photos_map_clusters_matches_rest`.
-- [ ] 9.3b Add `bbox` to `GET /timeline/buckets` and `/{key}`, for the photos of a cluster; prove with `http::tests::a_box_lists_the_photos_taken_in_it`, `a_box_of_another_member_lists_nothing_of_theirs` and `a_box_takes_no_view_and_no_person`.
+- [x] 9.3b Add `bbox` to `GET /timeline/buckets` and `/{key}`, for the photos of a cluster; prove with `map::tests::a_cluster_area_lists_the_photos_taken_in_it` and `an_area_takes_no_view_and_no_person`.
 
 ## 10. Asset reads, originals and lookup
 

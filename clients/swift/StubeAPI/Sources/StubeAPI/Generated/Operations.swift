@@ -138,14 +138,14 @@ extension StubeClient {
     }
 
     /// The request `getTimelineBucket` sends.
-    public func getTimelineBucketRequest(key: String, view: String? = nil, kind: String? = nil, person: String? = nil) throws -> URLRequest {
+    public func getTimelineBucketRequest(key: String, view: String? = nil, kind: String? = nil, person: String? = nil, bbox: String? = nil) throws -> URLRequest {
         try request(
             ["api", "photos", "v1", "timeline", "buckets", key],
-            query: [("view", view), ("kind", kind), ("person", person)])
+            query: [("view", view), ("kind", kind), ("person", person), ("bbox", bbox)])
     }
 
-    public func getTimelineBucket(key: String, view: String? = nil, kind: String? = nil, person: String? = nil) async throws -> PhotosTimelineBucketContents {
-        try await send(getTimelineBucketRequest(key: key, view: view, kind: kind, person: person))
+    public func getTimelineBucket(key: String, view: String? = nil, kind: String? = nil, person: String? = nil, bbox: String? = nil) async throws -> PhotosTimelineBucketContents {
+        try await send(getTimelineBucketRequest(key: key, view: view, kind: kind, person: person, bbox: bbox))
     }
 
     /// The request `getTrackLyrics` sends.
@@ -287,14 +287,14 @@ extension StubeClient {
     }
 
     /// The request `listTimelineBuckets` sends.
-    public func listTimelineBucketsRequest(view: String? = nil, kind: String? = nil, person: String? = nil) throws -> URLRequest {
+    public func listTimelineBucketsRequest(view: String? = nil, kind: String? = nil, person: String? = nil, bbox: String? = nil) throws -> URLRequest {
         try request(
             ["api", "photos", "v1", "timeline", "buckets"],
-            query: [("view", view), ("kind", kind), ("person", person)])
+            query: [("view", view), ("kind", kind), ("person", person), ("bbox", bbox)])
     }
 
-    public func listTimelineBuckets(view: String? = nil, kind: String? = nil, person: String? = nil) async throws -> PhotosTimelineBucketList {
-        try await send(listTimelineBucketsRequest(view: view, kind: kind, person: person))
+    public func listTimelineBuckets(view: String? = nil, kind: String? = nil, person: String? = nil, bbox: String? = nil) async throws -> PhotosTimelineBucketList {
+        try await send(listTimelineBucketsRequest(view: view, kind: kind, person: person, bbox: bbox))
     }
 
     /// The request `listTracks` sends.
