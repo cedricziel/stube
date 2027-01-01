@@ -1,6 +1,7 @@
 //! Modules that an instance administrator installs from a release on GitHub (change
 //! `module-installation`). A job fetches and checks the version that was asked for.
 
+mod api;
 mod github;
 
 use std::sync::{Arc, OnceLock};
@@ -9,9 +10,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use stube_db::module_packages::{self as packages, Checked, State};
 use stube_db::{Db, DbError};
+use stube_jobs::KindRegistry;
 use stube_sdk::http_outbound::HttpOutbound;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
-use stube_sdk::{BoxFuture, Contributions, Module, ModuleError, RegistryError};
+use stube_sdk::{
+    BoxFuture, CORE_ID, Contributions, CoreProblem, Module, ModuleError, Problem, RegistryError,
+};
 use stube_wasm::{Host, Limits, Package};
 use uuid::Uuid;
 
@@ -72,6 +76,8 @@ enum Failure {
     Taken,
     /// The server ended while it checked the version.
     Interrupted,
+    /// The operator switched off installing.
+    Off,
     /// The module cannot run on this server.
     Unfit(String),
 }
@@ -91,6 +97,7 @@ impl Failure {
             Self::Id => "id-invalid",
             Self::Taken => "id-taken",
             Self::Interrupted => "check-interrupted",
+            Self::Off => "installing-off",
             Self::Unfit(_) => "cannot-run",
         }
     }
@@ -113,13 +120,26 @@ impl Failure {
     }
 }
 
-struct Services {
-    db: Db,
-    outbound: Arc<dyn HttpOutbound>,
-    beside: Arc<Beside>,
+/// What it takes to install a module.
+pub struct Installer {
+    /// Fetches the releases; it should reach only [`HOSTS`].
+    pub outbound: Arc<dyn HttpOutbound>,
+    /// Makes the modules that each version is checked beside.
+    pub beside: Arc<Beside>,
 }
 
-/// What the job works with, filled once the database is there.
+impl std::fmt::Debug for Installer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Installer").finish_non_exhaustive()
+    }
+}
+
+struct Services {
+    db: Db,
+    installer: Option<Installer>,
+}
+
+/// What the routes and the job work with, filled once the database is there.
 #[derive(Clone, Default)]
 pub struct ApiHandle(Arc<OnceLock<Services>>);
 
@@ -130,14 +150,15 @@ impl std::fmt::Debug for ApiHandle {
 }
 
 impl ApiHandle {
-    /// Fetches through `outbound`, which should reach only [`HOSTS`], and checks each version
-    /// beside `beside`.
-    pub fn set(&self, db: Db, outbound: Arc<dyn HttpOutbound>, beside: Arc<Beside>) {
-        let _ = self.0.set(Services {
-            db,
-            outbound,
-            beside,
-        });
+    /// Opens the routes. Without an installer they only list and discard.
+    pub fn set(&self, db: Db, installer: Option<Installer>) {
+        let _ = self.0.set(Services { db, installer });
+    }
+
+    fn get(&self) -> Result<&Services, Problem> {
+        self.0
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 }
 
@@ -148,17 +169,22 @@ pub struct Fetch {
     pub id: Uuid,
 }
 
-/// Contributes the job.
+/// Contributes the routes and the job.
 pub fn contribute(
     handle: &ApiHandle,
 ) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
     let handle = handle.clone();
     move |contributions| {
-        contributions.add(
-            JobKind::new(FETCH_JOB, Arc::new(Fetcher(handle.clone())))
-                .queue(QUEUE)
-                .max_attempts(ATTEMPTS),
-        );
+        let job = JobKind::new(FETCH_JOB, Arc::new(Fetcher(handle.clone())))
+            .queue(QUEUE)
+            .max_attempts(ATTEMPTS);
+        // What a request enqueues by: this kind alone.
+        let mut kinds = KindRegistry::default();
+        kinds.register(CORE_ID, job.clone());
+        contributions.add(job);
+        for route in api::routes(&handle, kinds) {
+            contributions.add(route);
+        }
         Ok(())
     }
 }
@@ -174,7 +200,7 @@ impl JobHandler for Fetcher {
                     code: ErrorCode::PAYLOAD_INVALID,
                 };
             };
-            let Some(services) = handle.0.get() else {
+            let Ok(services) = handle.get() else {
                 return retry("not-ready", None);
             };
             services.run(id, &job).await.unwrap_or_else(|error| {
@@ -197,8 +223,8 @@ impl Services {
         let Some(asked) = packages::asked(&self.db, id).await? else {
             return Ok(JobOutcome::Done);
         };
-        let failure = match asked.state {
-            State::Fetching => {
+        let failure = match (asked.state, &self.installer) {
+            (State::Fetching, Some(installer)) => {
                 let fetched = tokio::select! {
                     biased;
                     () = job.cancelled() => {
@@ -207,15 +233,20 @@ impl Services {
                             code: ErrorCode::CANCELLED,
                         });
                     }
-                    fetched = release(&*self.outbound, &asked.repository, &asked.version) => fetched,
+                    fetched = release(&*installer.outbound, &asked.repository, &asked.version) => fetched,
                 };
                 match fetched {
-                    Ok(release) => return self.check(id, release, asked.version).await,
+                    Ok(release) => {
+                        return self
+                            .check(id, release, asked.version, &installer.beside)
+                            .await;
+                    }
                     Err(failure) => failure,
                 }
             }
+            (State::Fetching, None) => Failure::Off,
             // Trying again could end the server again.
-            State::Checking => Failure::Interrupted,
+            (State::Checking, _) => Failure::Interrupted,
             _ => return Ok(JobOutcome::Done),
         };
         let attempt = job.attempt();
@@ -231,17 +262,18 @@ impl Services {
         id: Uuid,
         release: Release,
         version: String,
+        beside: &Arc<Beside>,
     ) -> Result<JobOutcome, DbError> {
         // From here on the version's own code could end the server.
         if !packages::checking(&self.db, id).await? {
             return Ok(JobOutcome::Done);
         }
         let release = Arc::new(release);
-        let (package, sha256) =
-            match check(Arc::clone(&release), version, Arc::clone(&self.beside)).await {
-                Ok(checked) => checked,
-                Err(failure) => return self.fail(id, &failure).await,
-            };
+        let (package, sha256) = match check(Arc::clone(&release), version, Arc::clone(beside)).await
+        {
+            Ok(checked) => checked,
+            Err(failure) => return self.fail(id, &failure).await,
+        };
         let actions = match serde_json::to_value(package.offers().collect::<Vec<_>>()) {
             Ok(actions) => actions,
             Err(error) => return self.fail(id, &Failure::unfit(error)).await,

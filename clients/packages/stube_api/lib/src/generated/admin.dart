@@ -37,6 +37,10 @@ class AdminApi {
         decode: (json) => AdminJobItem.fromJson(json as Map<String, dynamic>),
       );
 
+  /// coreAdminDiscardModulePackage
+  Future<void> coreAdminDiscardModulePackage({required String id}) =>
+      _client.delete<void>('/api/v1/admin/module-packages/${id}');
+
   /// coreAdminListAudit
   Future<InstanceAuditPage> coreAdminListAudit({String? cursor, int? limit}) =>
       _client.get<InstanceAuditPage>(
@@ -96,6 +100,22 @@ class AdminApi {
       'limit': limit?.toString(),
     },
     item: (json) => AdminJobItem.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// coreAdminListModulePackages
+  Future<ModulePackages> coreAdminListModulePackages() =>
+      _client.get<ModulePackages>(
+        '/api/v1/admin/module-packages',
+        decode: (json) => ModulePackages.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// coreAdminRequestModulePackage
+  Future<ModulePackage> coreAdminRequestModulePackage({
+    required ModulePackageRequest body,
+  }) => _client.post<ModulePackage>(
+    '/api/v1/admin/module-packages',
+    body: body.toJson(),
+    decode: (json) => ModulePackage.fromJson(json as Map<String, dynamic>),
   );
 
   /// coreAdminRetryJob

@@ -65,8 +65,8 @@ pub struct Loaded {
     /// Filled with the core database once startup has migrated it; instance job
     /// administration is unavailable until then.
     household_jobs: crate::household_jobs::InstanceApiHandle,
-    /// Filled once the core started; until then the job that fetches a module's version
-    /// waits.
+    /// Filled once the core started; the routes for installing modules answer `not-ready`
+    /// until then.
     module_packages: crate::module_packages::ApiHandle,
     /// Filled with the module purge service once the core started; the purge route
     /// answers `not-ready` until then.
@@ -149,6 +149,14 @@ impl Loaded {
     #[must_use]
     pub fn with_egress(mut self, egress: Arc<dyn HttpOutbound>) -> Self {
         self.egress = egress;
+        self
+    }
+
+    /// Replaces the client that fetches modules, for tests that script its answers.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_module_egress(mut self, egress: Arc<dyn HttpOutbound>) -> Self {
+        self.module_egress = egress;
         self
     }
 
@@ -1327,9 +1335,11 @@ pub async fn serve(
     blobs_api.set(services.blobs.clone());
     crate::thumbnails::start(&thumbnails, &services, &sections).await;
     household_jobs.set(services.db.clone());
-    if let Some(beside) = beside {
-        module_packages.set(services.db.clone(), module_egress, beside);
-    }
+    let installer = beside.map(|beside| crate::module_packages::Installer {
+        outbound: module_egress,
+        beside,
+    });
+    module_packages.set(services.db.clone(), installer);
     household_jobs.show_kinds(services.kind_registry.household_visible());
     household_jobs.set_update_record(core.server.update_record_file());
     set_household_modules_api(&household_modules, &services);

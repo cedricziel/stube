@@ -1113,18 +1113,7 @@ async fn admin_cancel_route(
 
 /// The household-admin job endpoints of `/api/v1`.
 pub fn routes(handle: &InstanceApiHandle) -> Vec<RouteSpec> {
-    let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
-    id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
-    id.description = Some("The job's UUID".to_owned());
-    id.schema = Some(
-        Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(Type::String)
-                .format(Some(SchemaFormat::Custom("uuid".to_owned())))
-                .build(),
-        )
-        .into(),
-    );
+    let id = id_parameter("The job's UUID");
     let components = components();
     let list_op = ["state", "queue", "kind", "cursor", "limit"]
         .into_iter()
@@ -1214,18 +1203,7 @@ pub fn routes(handle: &InstanceApiHandle) -> Vec<RouteSpec> {
 }
 
 fn admin_routes(handle: &InstanceApiHandle) -> Vec<RouteSpec> {
-    let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
-    id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
-    id.description = Some("The job's UUID".to_owned());
-    id.schema = Some(
-        Schema::Object(
-            ObjectBuilder::new()
-                .schema_type(Type::String)
-                .format(Some(SchemaFormat::Custom("uuid".to_owned())))
-                .build(),
-        )
-        .into(),
-    );
+    let id = id_parameter("The job's UUID");
     let components = admin_components();
     let list_op = ["household", "state", "queue", "kind", "cursor", "limit"]
         .into_iter()
@@ -1304,6 +1282,23 @@ fn admin_components() -> Components {
         .schemas
         .insert("AdminJobPage".to_owned(), AdminJobPage::schema());
     components
+}
+
+/// The `id` in a route's path.
+pub(crate) fn id_parameter(description: &str) -> stube_sdk::openapi::openapi::path::Parameter {
+    let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
+    id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
+    id.description = Some(description.to_owned());
+    id.schema = Some(
+        Schema::Object(
+            ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(SchemaFormat::Custom("uuid".to_owned())))
+                .build(),
+        )
+        .into(),
+    );
+    id
 }
 
 pub(crate) fn query_parameter(name: &str) -> stube_sdk::openapi::openapi::path::Parameter {
