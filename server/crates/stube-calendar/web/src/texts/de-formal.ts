@@ -117,7 +117,7 @@ export const deFormal: Texts = {
       } teilen, umbenennen und löschen. Sonst ändert sich für niemanden der Zugriff.`,
     subscription:
       "Die Person, der dieser Kalender gehörte, ist nicht mehr da. Er gehört dann Ihnen. Sie können ihn teilen, umbenennen und das Abo beenden. Seine Termine bleiben schreibgeschützt. Er wird erst wieder aktualisiert, wenn Sie eine neue Adresse eingeben. Sonst ändert sich für niemanden der Zugriff.",
-    full: "Sie haben 20 Kalender. Mehr kann eine Person nicht haben. Ein gelöschter zählt mit, bis er endgültig weg ist.",
+    full: "Sie haben 20 Kalender hinzugefügt. Mehr kann eine Person nicht hinzufügen. Ein gelöschter zählt mit, bis er endgültig weg ist.",
   },
   deleted: {
     ...de.deleted,
@@ -167,6 +167,25 @@ export const deFormal: Texts = {
         "Geben Sie die HTTPS-Adresse eines öffentlichen Kalenders ein. Sie darf keinen Benutzernamen und kein Passwort brauchen und nicht im Heimnetz liegen.",
       signedOut:
         "Sie sind abgemeldet. Deshalb lässt sich die Adresse hier nicht speichern. Laden Sie die Seite neu und melden Sie sich wieder an.",
+    },
+    subscribe: {
+      ...de.subscription.subscribe,
+      about:
+        "Nur Sie sehen diesen Kalender in Stube, und Sie können ihn danach teilen.",
+      nameInvalid:
+        "Geben Sie dem Kalender einen Namen aus 1 bis 60 Zeichen, ohne unsichtbare Zeichen, und nicht „Private“ oder „Household“.",
+      check: "Prüfen Sie die Eingaben und versuchen Sie es noch einmal.",
+      full: "Sie haben 20 Kalender hinzugefügt. Mehr kann eine Person nicht hinzufügen. Ein gelöschter zählt mit, bis er endgültig weg ist.",
+      signedOut:
+        "Sie sind abgemeldet. Deshalb lässt sich der Kalender hier nicht abonnieren. Laden Sie die Seite neu und melden Sie sich wieder an.",
+      tooOld:
+        "Dieser Versuch ist zu lange her, um ihn zu wiederholen, und hat vielleicht geklappt. Sehen Sie in Ihren Kalendern nach, bevor Sie es noch einmal versuchen.",
+      unknown:
+        "Es ist nicht klar, ob abonniert wurde. Vielleicht gibt es den Kalender schon. Versuchen Sie es noch einmal: Hinzugefügt wird er nur einmal.",
+      refusedLeft:
+        "Der Kalender wurde nicht hinzugefügt. Abonnieren Sie ihn noch einmal und prüfen Sie dabei Adresse und Namen.",
+      unknownLeft:
+        "Es ist nicht klar, ob das Abonnieren geklappt hat. Der Kalender ist vielleicht schon da. Sehen Sie in Ihren Kalendern nach, bevor Sie noch einmal abonnieren.",
     },
     rateLimited: (seconds) =>
       `Sie haben Stube zu oft Kalender lesen lassen. Sie können es in ${duration(seconds)} erneut versuchen.`,

@@ -25,7 +25,8 @@ standards:
     test: server/crates/stube/tests/task_phone.rs
   - name: iCalendar subscriptions
     scope: Refresh a remote ICS feed
-    status: Planned
+    status: Implemented
+    test: server/crates/stube/tests/calendar_feed.rs#synthetic_feed_from_end_to_end
   - name: WebDAV Sync (RFC 6578)
     scope: Fetch only changed entries
     status: Planned

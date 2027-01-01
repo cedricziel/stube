@@ -70,7 +70,8 @@ impl Module for Calendar {
                         .named("de", "Kalender"),
                 )
                 .route("/calendar/agenda")
-                .route("/calendar/event/{id}"),
+                .route("/calendar/event/{id}")
+                .route("/calendar/subscribe"),
         );
         c.add(stube_sdk::WellKnownClaim::new("caldav", "/dav/calendar/"));
         for route in dav::routes() {

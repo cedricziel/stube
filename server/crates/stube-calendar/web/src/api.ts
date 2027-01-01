@@ -8,6 +8,8 @@ import { texts } from "./texts/index.ts";
 const EVENT = "stube:calendar:event:";
 /** The route while the form or an import is open, so that Back has a step to close it. */
 export const FORM = "/form";
+/** The fixed route of the form that subscribes to a published calendar. */
+export const SUBSCRIBE = "/subscribe";
 
 /** An event that a link names, and the day it names. */
 export interface Link {

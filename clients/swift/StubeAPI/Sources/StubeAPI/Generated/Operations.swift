@@ -89,7 +89,7 @@ extension StubeClient {
             query: [("disposition", disposition)])
     }
 
-    /// A small picture of what a file shows: of a picture, a PDF or a video. A share link gets only the large picture of a HEIC or HEIF photo, decided by the file's content.
+    /// A small picture of what a file shows: of a picture, a PDF or a video. A share link gets only the small picture of a photo and the large one of a HEIC or HEIF photo, decided by the file's content.
     public func fileThumbnailRequest(id: String, size: String? = nil) throws -> URLRequest {
         try request(
             ["api", "files", "v1", "files", id, "thumbnail"],

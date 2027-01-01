@@ -3,9 +3,6 @@
   import {
     Button,
     Dialog,
-    RadioGroup,
-    swatches,
-    TextField,
     tooOldToRepeat,
     unanswered,
     type Swatch,
@@ -13,6 +10,8 @@
   import { tick, untrack } from "svelte";
   import { signedOut, type Calendar } from "./api.ts";
   import { clientOf, local, newKey } from "./client.ts";
+  import NameColour from "./NameColour.svelte";
+  import { colourChoices, freeColour } from "./naming.ts";
   import { texts } from "./texts/index.ts";
 
   const t = texts();
@@ -34,8 +33,6 @@
     done: (saved?: Calendar, problem?: ProblemError) => void;
   } = $props();
 
-  const free = () =>
-    swatches.find((name) => places.every(({ colour }) => colour !== name));
   let name = $state(untrack(() => calendar?.name ?? ""));
   /** The colour that the calendar has for everyone who chose none. */
   const theirs = untrack(() => calendar?.calendar_colour ?? calendar?.colour);
@@ -46,21 +43,10 @@
         ? calendar?.calendar_colour
           ? calendar.colour
           : "calendar"
-        : (theirs ?? free() ?? "teal"),
+        : (theirs ?? freeColour(places) ?? "teal"),
     ),
   );
-  const options = [
-    ...(untrack(() => own) && theirs
-      ? [
-          {
-            value: "calendar" as const,
-            label: t.naming.own(t.naming.colours[theirs]),
-            swatch: theirs,
-          },
-        ]
-      : []),
-    ...swatches.map((value) => ({ value, label: t.naming.colours[value], swatch: value })),
-  ];
+  const options = $derived(colourChoices(t, calendar, own));
   let busy = $state(false);
   let refused = $state.raw<ProblemError>();
   let failed = $state<string>();
@@ -163,20 +149,14 @@
     }}
   >
     <fieldset disabled={locked}>
-      {#if !own}<TextField
-        label={t.naming.name}
-        bind:value={name}
-        maxlength={60}
-        autocomplete="off"
-        error={missing}
-        pointer="/name"
-        problem={refused}
-      />{/if}
-      <RadioGroup
-        legend={t.naming.colour}
-        variant="chips"
+      <NameColour
+        bind:name
+        bind:colour
         {options}
-        bind:value={colour}
+        disabled={locked}
+        showName={!own}
+        nameError={missing}
+        {refused}
       />
     </fieldset>
     {#if failed}<p role="alert">{failed}</p>{/if}

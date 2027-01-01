@@ -142,8 +142,8 @@ to three, and the list is below the month.
 ### In every view
 
 You have two calendars. **Household** is the one that everyone except guests has, and
-**Private** is only yours. A lock marks private events. You can [add more](#add-a-calendar)
-and [share them](#share-a-calendar). A calendar that someone shares with you says whose it
+**Private** is only yours. A lock marks private events. You can [add more](#add-a-calendar),
+[subscribe to a calendar](#subscribe-to-a-calendar) and [share them](#share-a-calendar). A calendar that someone shares with you says whose it
 is, such as **from Anna**. The edge of an
 event has the colour of its calendar, and the list of the day names the calendar.
 
@@ -211,6 +211,14 @@ then this from the repository root, and copy `week-wide-light.png` to
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
 ```
 
+The picture of the subscribe form is from Hub's module view with synthetic data. To render it
+again, run `make web`, then this from the repository root, and copy `subscribe-light.png` to
+`docs/calendar/subscribe.png`:
+
+```sh
+CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-subscribe.test.ts
+```
+
 <!-- /contributors -->
 
 ### Find an event
@@ -264,6 +272,64 @@ To change the name or the colour, or to save the calendar as a file, use the but
 three dots beside it. Its events stay as they are. **Private** and **Household** keep
 their names, because they say who sees them.
 
+### Subscribe to a calendar
+
+Follow a calendar that a school, club or another service publishes, such as its term dates.
+Choose **Subscribe to a calendar** in the list of calendars. In a narrow window or on a phone,
+open **Calendars** first.
+
+![The form Subscribe to a calendar in Hub with the address https://school.example/calendar.ics, the name School, Pink chosen, the notes that only you see the calendar in Stube and can share it afterwards, that the address can hold a secret and is not shown again, and that the server can pass Stube on to another public server, and Subscribe and Cancel](subscribe.png)
+
+1. Copy the calendar's address from the publisher's website. It often ends in `.ics`. A `webcal:` address works too.
+2. Paste it under **Address**, and give the calendar a name and a colour.
+3. Select **Subscribe**. Stube reads it in the background and shows its events when they arrive.
+
+The address is like a password. It can contain a secret, and Stube does not show it again.
+Whoever runs the server can reach the stored data. Only you see the calendar until you share
+it; even household owners and admins do not. People you share it with see all its events,
+including ones the feed adds later, but cannot change them. They do not see the address,
+server names, why a read failed, or how many events are private or unreadable. Only a person
+enters an address: an assistant cannot subscribe or enter a new one. Ask an assistant and it
+gives you `https://<your server>/app/calendar/subscribe` to open in your browser.
+
+Stube reads the calendar about once an hour and with **Refresh now** in its menu. Opening the
+calendar or a phone does not read it. **Last refreshed** is the time of the last good read. If
+a read fails, the events stay; the entry says **Could not refresh** with that time and, only
+for you, why. Before any good read it says **Waiting for the first read** or, if the first
+read fails, **Could not refresh** with no time. When a calendar that has events becomes empty
+or damaged, Stube keeps them and says why. If its owner leaves or becomes a guest, it says
+**No longer refreshed**. After a takeover, its new owner enters an address.
+
+To change the address, choose **New address** in the calendar's menu. Name, colour and shares
+stay. A refused address changes nothing. An accepted address replaces the old one, even if
+its first read fails; the old events stay until a good read, then the new ones replace them.
+Stube never stores events marked private or confidential, also when you have not shared the
+calendar. At the next good read, an event that becomes private is removed and search forgets
+it.
+
+To stop, choose **Unsubscribe** and confirm. Nobody sees its events any more, and Stube keeps
+them and the address for 30 days so that you can restore it under **Deleted calendars**. The
+publisher's calendar stays as it is.
+
+**Good to know**
+
+- **Other servers:** Stube can pass the request to another public server, up to three times.
+  Each server on the way learns your home's internet address and that Stube reads the
+  calendar. Stube sends neither the earlier address nor your sign-in to the next server.
+  The list names the calendar's server to you alone, and names the other server too when that
+  one answered last.
+- **Ten requests an hour:** subscribing, a new address, restoring a subscription with an
+  address and **Refresh now** share 10 reads in 60 minutes for each person in a household.
+  The page or assistant says when to ask again. A refused request changes nothing and counts
+  nothing; unsubscribing is never limited and does not give a request back.
+- **Phone alerts:** Stube takes alarms out of feed events, so Stube and the feed do not make a
+  phone ring. A connected phone can still add its own default alert in the phone's calendar
+  app. A feed calendar is read-only on the phone.
+- **Old copies:** Stube cannot call back copies outside Stube, such as an archive, a backup
+  made earlier or a phone that has not been online since.
+- **An event without an ID:** Stube changes nothing and tries again every hour. Ask the
+  publisher to give every event an ID, or enter a new address.
+
 ### Share a calendar
 
 Share a calendar that you added with people you choose, or with everyone in the household.
@@ -311,7 +377,7 @@ and its events are gone everywhere in Stube, also for the people that you share 
 
 You can bring it back for 30 days: choose **More actions**, then **Deleted calendars**, and
 **Restore** beside its name. All its events are there as before, and only you see it. After
-30 days it is deleted for good. Until then it counts as one of your 20 calendars.
+30 days it is deleted for good. Until then it counts as one of the 20 calendars you can add.
 
 **Private** and **Household** cannot be deleted. An assistant asks you each time before it
 deletes a calendar, also when you allowed it to change things unattended.

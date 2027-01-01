@@ -87,7 +87,7 @@ and an assistant that chooses one could make Stube send data out. Nothing is reg
 [design decision 3](design.md#3-the-address-and-who-may-enter-it).
 
 Web and Hub use the same bundle, at `/calendar/agenda`, and the form is at
-`/calendar/subscribe`. Unfinished paths and device evidence
+`/app/calendar/subscribe`. Unfinished paths and device evidence
 stay in #1829 and #2635.
 
 Standards: RFC 5545 (iCalendar: `UID`, `RECURRENCE-ID`, `STATUS`), RFC 4791 and RFC 3744

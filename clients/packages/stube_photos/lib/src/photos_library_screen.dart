@@ -2133,7 +2133,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onMonthsInView: _monthsInView,
       onHandleMoving: _holdReads,
       selectedIds: selection?.photos.keys.toSet(),
-      onSelect: !canOpen || selection != null ? null : _startSelection,
+      onSelect: !canOpen || widget.onPick != null ? null : _startSelection,
       onLongPress: !canOpen || selection != null ? null : _selectFrom,
       onOpen: selection != null
           ? _toggleSelected

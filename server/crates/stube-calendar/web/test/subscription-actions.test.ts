@@ -608,7 +608,7 @@ test("says that a feed can lead to another server", async () => {
   expect(field.getAttribute("autocapitalize")).toBe("off");
   expect(field.getAttribute("spellcheck")).toBe("false");
   const note = within(dialog).getByText(
-    "The server can pass Stube on to another public server. Each of them learns your home's internet address.",
+    "The server can pass Stube on to another public server. Each of them learns your home’s internet address.",
   );
   const described = field.getAttribute("aria-describedby") ?? "";
   expect(described.split(/\s+/)).toContain(note.id);
@@ -693,6 +693,93 @@ test("keeps the address when the limit is reached", async () => {
   );
   expect((field as HTMLInputElement).value).toBe(sent);
   expect(view.queryByRole("dialog")).toBeTruthy();
+});
+
+test("keeps the same request after a lost answer and a limit", async () => {
+  const fake = household(
+    school({
+      subscription: sub({ state: "stopped", refreshed_at: yesterday() }),
+    }),
+  );
+  const sent = "https://school.example/calendar.ics";
+  let attempt = 0;
+  fake.event = (path, init) => {
+    if (
+      path !== `/api/calendar/v1/calendars/${club.slice(-36)}/address` ||
+      init?.method !== "PUT"
+    )
+      return undefined;
+    attempt++;
+    if (attempt === 1) throw new TypeError("Failed to fetch");
+    if (attempt === 2)
+      return Response.json(
+        {
+          type: "urn:stube:problem:rate-limited",
+          title: "Too many requests",
+          status: 429,
+        },
+        {
+          status: 429,
+          headers: {
+            "Content-Type": "application/problem+json",
+            "Retry-After": "90",
+          },
+        },
+      );
+    fake.calendars = fake.calendars.map((one) =>
+      one.id === club
+        ? school({
+            subscription: sub({
+              state: "waiting",
+              refreshed_at: yesterday(),
+              server: "school.example",
+            }),
+          })
+        : one,
+    );
+    return Response.json(school(), { status: 200 });
+  };
+  const view = fake.open();
+  const panel = await list(view);
+  await fireEvent.click(panel.getByRole("button", { name: "More for School" }));
+  await fireEvent.click(view.getByRole("menuitem", { name: "New address" }));
+  const dialog = await view.findByRole("dialog");
+  const field = within(dialog).getByLabelText("Address");
+  await fireEvent.input(field, { target: { value: sent } });
+  await fireEvent.click(
+    within(dialog).getByRole("button", { name: "Change address" }),
+  );
+  await within(dialog).findByText(/it is changed only once/);
+  await fireEvent.click(
+    within(dialog).getByRole("button", { name: "Try again" }),
+  );
+  await waitFor(() => {
+    expect(within(dialog).getByRole("alert").textContent).toBe(
+      "You asked Stube to read calendars too often. You can ask again in 2 minutes.",
+    );
+  });
+  expect((field as HTMLInputElement).value).toBe(sent);
+  expect(
+    within(dialog).getByRole("button", { name: "Try again" }),
+  ).toBeTruthy();
+  await fireEvent.click(
+    within(dialog).getByRole("button", { name: "Try again" }),
+  );
+  await waitFor(() => {
+    expect(attempt).toBe(3);
+  });
+  const puts = fake.sent.filter(({ init }) => init.method === "PUT");
+  expect(puts).toHaveLength(3);
+  expect(fake.bodies).toEqual([
+    { address: sent },
+    { address: sent },
+    { address: sent },
+  ]);
+  const keys = puts.map(({ init }) =>
+    new Headers(init.headers).get("Idempotency-Key"),
+  );
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).toBe(keys[0]);
 });
 
 test("repeats the same request after a lost connection", async () => {

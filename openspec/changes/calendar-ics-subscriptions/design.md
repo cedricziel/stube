@@ -269,9 +269,9 @@ nothing about an ID, and nothing is stored, counted or queued. It is one functio
 routes name it.
 
 **What an assistant does instead.** The descriptions of `calendar_create_calendar` and
-`calendar_list_calendars` say: to subscribe, send the person to `/calendar/subscribe`, and for
-a new address to the calendar's menu in Calendar. They also say to add no name, address or
-query and not to ask for the address. The route is fixed. The form ignores a query, a fragment and anything a
+`calendar_list_calendars` say: to subscribe, send the person to `/app/calendar/subscribe` on
+their own Stube server, and for a new address to the calendar's menu in Calendar. They also say
+to add no name, address or query and not to ask for the address. The route is fixed. The form ignores a query, a fragment and anything a
 window was opened with, and replaces the address bar with the bare route. A link that filled it
 in would let an assistant choose the address and leave only a press to the person. All other
 tools work on a subscription as on any calendar, and `calendar_refresh_calendar` reads only an
@@ -498,7 +498,7 @@ and goes with them. A route of its own would do the same with other words. The q
 ### 9. Screens
 
 **New calendar** gets a second choice beside it, **Subscribe to a calendar**, with address,
-name and colour, at `/calendar/subscribe`. Under the address it says: "The server can pass
+name and colour, at `/app/calendar/subscribe`. Under the address it says: "The server can pass
 Stube on to another public server. Each of them learns your home's internet address." The form
 for a new address says the same. The list says "Subscribed" under the name, and the state in
 words when it is not current: "Last refreshed yesterday at 14:07". The owner also reads "3 private events are not

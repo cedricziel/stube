@@ -213,15 +213,28 @@ fn look(head: &[u8]) -> (Option<(u32, u32)>, Option<Drawing>) {
     (size, drawing)
 }
 
-/// Whether a visitor without an account gets a picture of the file that begins with `head`:
-/// only of a HEIC or HEIF photo, whatever type is stored for the file. One that could also be
-/// taken for a PDF or a video is no photo here.
-pub(crate) fn is_for_guests(head: &[u8]) -> bool {
+/// Whether a visitor without an account gets a picture of `size` of the file that begins with
+/// `head`, whatever type is stored for the file: the large one of a HEIC or HEIF photo, which few
+/// browsers draw, and the small one of any picture. What could also be taken for a PDF or a video
+/// is no picture here.
+pub(crate) fn is_for_guests(head: &[u8], size: ThumbnailSize) -> bool {
     let head = &head[..head.len().min(GUEST_HEADER)];
-    look(head).0.is_some()
-        && !is_pdf(head)
-        && video_container(head).is_none()
-        && stube_image_size::heif::is_only_photo(head)
+    if is_pdf(head) || video_container(head).is_some() {
+        return false;
+    }
+    stube_image_size::heif::is_only_photo(head) && look(head).0.is_some()
+        || size == ThumbnailSize::Small && is_picture(head)
+}
+
+/// Whether `head` begins like a picture a browser draws. A JPEG may say its size only after
+/// [`GUEST_HEADER`], so the job looks for that.
+fn is_picture(head: &[u8]) -> bool {
+    head.starts_with(b"\xff\xd8\xff")
+        || head.starts_with(b"\x89PNG\r\n\x1a\n")
+        || head.starts_with(b"GIF87a")
+        || head.starts_with(b"GIF89a")
+        || head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP")
+        || head.get(4..12) == Some(b"ftypavif") && look(head).0.is_some()
 }
 
 /// A step that failed, by the code the job records.
@@ -390,7 +403,7 @@ impl Renderer {
         }
         // The page of a PDF is drawn at a fixed size, whatever size it claims.
         let (size, drawing) = look(&head);
-        if guest && (drawing.is_some() || !is_for_guests(&head)) {
+        if guest && (drawing.is_some() || !is_for_guests(&head, asked)) {
             return Err(NOT_FOR_GUESTS);
         }
         let fits = size.is_some_and(|(width, height)| {
