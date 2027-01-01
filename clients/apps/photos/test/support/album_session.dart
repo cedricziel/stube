@@ -58,8 +58,8 @@ Future<AccountSession> albumSession(
 }
 
 /// [inner] on a server where the account is no household owner, has made no link and where
-/// nobody was recognised: the three reads that only decide a row of My albums are answered without reaching [inner],
-/// so a test counts its own requests.
+/// nobody was recognised: the reads that only decide a row of My albums are answered without
+/// reaching [inner], so a test counts its own requests.
 final class NoHouseholdOwner extends http.BaseClient {
   NoHouseholdOwner(this.inner);
 
@@ -81,6 +81,9 @@ final class NoHouseholdOwner extends http.BaseClient {
         '{"items":[],"next_cursor":null}',
         'application/json',
       );
+    }
+    if (url.path == '/api/photos/v1/status') {
+      return _answer(200, '{}', 'application/json');
     }
     if (url.path == '/api/v1/share-links' &&
         !url.queryParameters.containsKey('object')) {

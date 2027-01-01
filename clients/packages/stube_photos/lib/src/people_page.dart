@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'person_face.dart';
 import 'person_page.dart';
+import 'person_question_dialog.dart';
 import 'photos_kept_notice.dart';
 import 'photos_send_copy.dart';
 import 'texts/album_words.dart';
@@ -75,6 +76,19 @@ class _PeoplePageState extends State<PeoplePage> {
   Object? _failure;
   Route<void>? _personRoute;
 
+  /// The question about face recognition.
+  Route<Object?>? _question;
+
+  /// How face recognition is, once that is known.
+  PhotosIntelligence? _recognition;
+
+  /// Counts the reads, so that a list from before a switch is not shown after it.
+  int _reads = 0;
+
+  /// Whether the account manages the household, as only then the server says what is stored.
+  bool get _manages =>
+      widget.choice == null && _recognition?.faces?.data != null;
+
   bool get _current => mounted && widget.isCurrent();
 
   late final _client = PhotosPeopleClient(
@@ -95,12 +109,13 @@ class _PeoplePageState extends State<PeoplePage> {
   void initState() {
     super.initState();
     unawaited(_load());
+    if (widget.choice == null) unawaited(_ask());
   }
 
   @override
   void dispose() {
     _faces.dispose();
-    if (_personRoute case final route?) {
+    for (final route in [?_question, ?_personRoute]) {
       // The tree is being torn down, so the route leaves after this frame.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (route.isActive) route.navigator?.removeRoute(route);
@@ -109,16 +124,60 @@ class _PeoplePageState extends State<PeoplePage> {
     super.dispose();
   }
 
+  /// Asks how face recognition is. Nobody asked for it, so a failure is not shown.
+  Future<void> _ask() async {
+    try {
+      final now = await _client.recognition();
+      if (_current) setState(() => _recognition = now);
+    } on Object {
+      // The page then offers no switch.
+    }
+  }
+
+  /// Switches face recognition on or off after a question.
+  Future<void> _switch({required bool on}) async {
+    if (!_current || _question != null) return;
+    var sent = false;
+    await showStubeDialog<bool>(
+      context: context,
+      builder: (dialog) {
+        _question = ModalRoute.of(dialog);
+        return PersonQuestionDialog(
+          title: (says) => on ? says.facesOnQuestion : says.facesOffQuestion,
+          about: (says) => on ? says.facesOnDetail : says.facesOffDetail,
+          confirm: (says) => on ? says.facesOn : says.facesOffConfirm,
+          gone: (says) => says.failedAgain,
+          isCurrent: () => _current,
+          send: () {
+            sent = true;
+            return _client.recognise(on: on);
+          },
+        );
+      },
+    );
+    _question = null;
+    if (!sent || !_current) return;
+    // Also without an answer: it may have been done.
+    setState(() {
+      _reads++;
+      _people.clear();
+      _next = null;
+      _read = _loading = false;
+    });
+    await Future.wait([_ask(), _load()]);
+  }
+
   /// Reads the first page, or the one after the last that was read.
   Future<void> _load() async {
     if (_loading || (_read && _next == null)) return;
+    final reads = _reads;
     setState(() {
       _loading = true;
       _failure = null;
     });
     try {
       final page = await _client.list(cursor: _next);
-      if (!_current) return;
+      if (!_current || reads != _reads) return;
       final known = {
         for (final person in _people) person.id,
         ?widget.choice?.except,
@@ -134,7 +193,7 @@ class _PeoplePageState extends State<PeoplePage> {
       // A page that held nobody to show has no end to scroll to.
       if (_people.isEmpty && _next != null) unawaited(_load());
     } on Object catch (error) {
-      if (!_current) return;
+      if (!_current || reads != _reads) return;
       setState(() {
         _failure = error;
         _loading = false;
@@ -207,6 +266,15 @@ class _PeoplePageState extends State<PeoplePage> {
             : says.backToPhotos,
         autofocusBack: true,
         onBack: () => Navigator.pop(context),
+        actions: [
+          if (_manages && _recognition!.faces!.enabled)
+            StubeBarAction(
+              label: says.facesOff,
+              icon: const Icon(Icons.person_off_outlined),
+              onPressed: () => unawaited(_switch(on: false)),
+              menuOnly: true,
+            ),
+        ],
       ),
       body: SafeArea(child: _content(context, says)),
     );
@@ -245,12 +313,42 @@ class _PeoplePageState extends State<PeoplePage> {
         icon: 'user',
         title: says.sameNobody,
       ),
+      null when _manages => _managed(says),
       null => StubeEmptyState(
         icon: 'user',
         title: says.none,
         description: says.noneMeaning,
       ),
     };
+  }
+
+  /// Nobody to show, for somebody who can change that.
+  Widget _managed(PeopleWords says) {
+    final PhotosIntelligence(:faces, :worker) = _recognition!;
+    if (faces!.enabled) {
+      return StubeEmptyState(
+        icon: 'user',
+        title: says.none,
+        description: switch (worker?.state) {
+          PhotosWorkerState.notConfigured => says.facesNoWorker,
+          PhotosWorkerState.unreachable => says.facesWorkerGone,
+          _ => says.noneMeaning,
+        },
+      );
+    }
+    return StubeEmptyState(
+      icon: 'user',
+      title: says.facesTitle,
+      description: [
+        says.facesAbout,
+        if (faces.data == PhotosFaceData.stored) says.facesKept,
+        if (faces.data == PhotosFaceData.deleting) says.facesDeleting,
+      ].join('\n\n'),
+      action: FilledButton(
+        onPressed: () => unawaited(_switch(on: true)),
+        child: Text(says.facesOn),
+      ),
+    );
   }
 
   Widget _grid(BuildContext context, PeopleWords says) {

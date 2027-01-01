@@ -1361,7 +1361,7 @@ While the person has a live link to a photo, the foot of My albums SHALL show "S
 
 ### Requirement: People in Albums
 
-While Stube found somebody in photos the account may see, My albums SHALL show a row "People" in the Photos app and Hub. It opens the people as round pictures with their name or "Who is this?", those in the most photos first, and each opens their photos by month. There a member SHALL add, change or take away the name. A guest, a household with faces switched off and an older server get no row and no message.
+While Stube found somebody in photos the account may see, My albums SHALL show a row "People" in the Photos app and Hub. It opens the people as round pictures with their name or "Who is this?", those in the most photos first, and each opens their photos by month. There a member SHALL add, change or take away the name. A guest, a member of a household with faces switched off and an older server get no row and no message.
 
 #### Scenario: A member names somebody
 
@@ -1387,6 +1387,30 @@ While Stube found somebody in photos the account may see, My albums SHALL show a
 
 - **WHEN** a guest opens My albums
 - **THEN** there is no row "People" and nothing says that people exist
+
+### Requirement: Switching face recognition in the app
+
+Somebody who manages the household SHALL find the row "People" also while nobody was found, if the server has a photo worker. With face recognition off, the page SHALL say what it does and offer "Switch on"; with it on, "Stop finding people" SHALL be behind More actions. Both SHALL ask first. After switching off, the page SHALL say that what was found is still stored and where to delete it. Nobody else SHALL be offered either.
+
+#### Scenario: An admin switches it on
+
+- **WHEN** an admin opens People in the Photos app or Hub, chooses "Switch on" and confirms
+- **THEN** Stube starts to look for faces in the photos of the household, and the page shows the people once they are found
+
+#### Scenario: An admin switches it off
+
+- **WHEN** the admin chooses "Stop finding people" and confirms
+- **THEN** nobody in the household sees people any more, and the page says that what was found is still stored
+
+#### Scenario: A member without that right
+
+- **WHEN** a member who does not manage the household opens My albums or People
+- **THEN** nothing there switches face recognition on or off
+
+#### Scenario: The answer is lost
+
+- **WHEN** no answer to the switch comes
+- **THEN** the question says so, and after closing it the page shows how the household is set now
 
 ### Requirement: Correcting people in the app
 

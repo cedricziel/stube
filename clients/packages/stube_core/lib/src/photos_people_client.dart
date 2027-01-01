@@ -86,6 +86,16 @@ final class PhotosPeopleClient {
   Future<PhotosPersonPage> list({String? cursor, int? limit}) =>
       PhotosApi(_client).listPersons(cursor: cursor, limit: limit);
 
+  /// How face recognition is. Only somebody who manages the household gets [PhotosFaces.data];
+  /// an older server says nothing about faces.
+  Future<PhotosIntelligence?> recognition() async =>
+      (await PhotosApi(_client).getPhotosStatus()).intelligence;
+
+  /// Starts or stops looking for faces in the photos of everybody in the household. Sending it
+  /// again changes nothing more. Status 403 means that the account does not manage it.
+  Future<void> recognise({required bool on}) => CoreApi(_client)
+      .patchHouseholdSettings(module: 'photos', body: {'face_recognition': on});
+
   /// The person with the global or local [id] as they are now.
   Future<PhotosPerson> read(String id) =>
       PhotosApi(_client).getPerson(id: _localId(id));

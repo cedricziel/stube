@@ -204,7 +204,7 @@ When you delete a photo for good, its numbers are deleted with it.
 
 Stube can also find the people in your photos. This is off until somebody who manages the household switches it on, for the photos of everybody in it. Ask the people in your photos first.
 
-1. Open **System → Search**, switch on **Recognise people in photos** and confirm.
+1. Open **System → Search**, switch on **Recognise people in photos** and confirm. In the Photos app and in Hub, open **Albums → My albums → People** and choose **Switch on**.
 2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
 3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums.
 
@@ -218,7 +218,7 @@ Every change is for the whole household.
 
 Stube stores the place of each face in the photo, a list of numbers that describes how it looks, and the names you give. All of this stays in Stube's database. Members see a person only in photos that they may see anyway. Guests and people with a link see nobody.
 
-When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. To delete that too, choose **Delete all face data** at the same place. This removes all faces, people and names of the household and cannot be undone.
+When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. In the apps, this is **More actions → Stop finding people** in **People**. To delete that too, choose **Delete all face data** under **System → Search** on the web. This removes all faces, people and names of the household and cannot be undone.
 
 ## Switch it off for a household
 

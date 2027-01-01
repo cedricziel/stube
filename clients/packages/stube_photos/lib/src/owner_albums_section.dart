@@ -202,7 +202,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   bool _linksOpen = false;
   final _linksEntry = FocusNode();
 
-  /// Whether Stube found somebody in photos the account sees; the row to them shows then.
+  /// Whether the row to the people shows: Stube found somebody in photos the account sees, or
+  /// the account can let it look for them.
   bool _hasPeople = false;
   int _peopleRead = 0;
   Route<void>? _peopleRoute;
@@ -643,13 +644,17 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         identical(session, widget.session) &&
         widget.isSessionActive(session);
     try {
-      final page = await PhotosPeopleClient(
+      final client = PhotosPeopleClient(
         session: session,
         httpClient: widget.httpClient,
         isCurrent: current,
         onAuthenticationFailure: (_) async {},
-      ).list(limit: 1);
-      if (current()) setState(() => _hasPeople = page.items.isNotEmpty);
+      );
+      final page = await client.list(limit: 1);
+      if (!current()) return;
+      final somebody =
+          page.items.isNotEmpty || _mayLook(await client.recognition());
+      if (current()) setState(() => _hasPeople = somebody);
     } on StubeProblem catch (problem) {
       if (current() && (problem.status == 403 || problem.status == 404)) {
         setState(() => _hasPeople = false);
@@ -657,6 +662,14 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     } on Object {
       // The row stays as it was.
     }
+  }
+
+  /// Whether the account manages the household and the server can find people, or already tries.
+  static bool _mayLook(PhotosIntelligence? found) {
+    final faces = found?.faces;
+    return faces?.data != null &&
+        (faces!.enabled ||
+            found?.worker?.state != PhotosWorkerState.notConfigured);
   }
 
   Future<void> _openPeople() async {
@@ -678,6 +691,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     );
     await Navigator.of(context).push(route);
     if (identical(_peopleRoute, route)) _peopleRoute = null;
+    // Recognition can have been switched there.
+    if (mounted) unawaited(_loadPeople());
   }
 
   void _leavePeople() {

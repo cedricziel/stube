@@ -47,6 +47,13 @@ class _Server {
     2: [9, 10],
   };
   int perPage = 50;
+
+  /// What the server says about faces; null for an older one.
+  Map<String, Object?>? faces;
+  String worker = 'ready';
+
+  /// The answers to the next switches, as for [naming].
+  final switching = <int>[];
   late List<Map<String, Object?>> people = [
     _person(1, null),
     _person(2, 'Ben'),
@@ -115,6 +122,28 @@ class _Server {
       final now = _json(people[at]);
       if (request.method == 'GET') await reading?.future;
       return now;
+    }
+    if (path == '/api/photos/v1/status') {
+      return _json({
+        'intelligence': {
+          'semantic': {'enabled': false, 'reading': false},
+          'worker': {'state': worker},
+          'faces': ?faces,
+        },
+      });
+    }
+    if (path == '/api/v1/settings/photos/household') {
+      final status = switching.isEmpty ? 200 : switching.removeAt(0);
+      if (status == 0) throw http.ClientException('offline');
+      if (status > 1 && status != 200) return _problem(status);
+      final body = jsonDecode(request.body) as Map<String, Object?>;
+      faces = {...faces!, 'enabled': body['face_recognition']};
+      if (body['face_recognition'] == false) {
+        faces!['data'] = 'stored';
+        people = [];
+      }
+      if (status == 1) throw http.ClientException('offline');
+      return _json({'household': body, 'account': <String, Object?>{}});
     }
     if (path == '/api/photos/v1/timeline/buckets') {
       if (offline) throw http.ClientException('offline');
@@ -372,6 +401,89 @@ void main() {
       await tap(tester, find.text('Refresh albums'));
       expect(row, findsNothing);
     }
+  });
+
+  testWidgets('an_admin_switches_recognition_on_and_off', (tester) async {
+    server
+      ..people = []
+      ..faces = {'enabled': false, 'data': 'none'};
+    await start(tester);
+    await tap(tester, row);
+    expect(find.textContaining('still stored'), findsNothing);
+    await tap(tester, find.text('Switch on'));
+    expect(
+      find.textContaining('Ask the people in your photos first'),
+      findsOneWidget,
+    );
+    expect(server.where('PATCH', '/settings/'), isEmpty);
+
+    server.people = [_Server._person(2, 'Ben')];
+    await tap(tester, find.widgetWithText(FilledButton, 'Switch on').last);
+    final on = server.where('PATCH', '/settings/photos/household').single;
+    expect(jsonDecode(on.body), {'face_recognition': true});
+    expect(find.text('Ben'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('More actions'));
+    await tap(tester, find.text('Stop finding people'));
+    await tap(tester, find.text('Switch off'));
+    expect(jsonDecode(server.where('PATCH', '/settings/').last.body), {
+      'face_recognition': false,
+    });
+    expect(find.text('Ben'), findsNothing);
+    expect(find.textContaining('still stored'), findsOneWidget);
+    expect(find.text('Switch on'), findsOneWidget);
+  });
+
+  testWidgets('a_switch_without_an_answer_shows_how_it_is', (tester) async {
+    server
+      ..people = []
+      ..faces = {'enabled': false, 'data': 'none'}
+      ..switching.addAll([1, 1, 1, 1]);
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Switch on'));
+    await tap(tester, find.widgetWithText(FilledButton, 'Switch on').last);
+    expect(find.text('That did not work. Try again.'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(find.text('No people yet'), findsOneWidget);
+    expect(find.text('Switch on'), findsNothing);
+  });
+
+  testWidgets('only_an_admin_with_a_worker_is_offered_recognition', (
+    tester,
+  ) async {
+    server
+      ..people = []
+      ..faces = {'enabled': false};
+    await start(tester);
+    expect(row, findsNothing);
+    server
+      ..faces = {'enabled': false, 'data': 'none'}
+      ..worker = 'not-configured';
+    await tap(tester, find.byTooltip('Album list options'));
+    await tap(tester, find.text('Refresh albums'));
+    expect(row, findsNothing);
+  });
+
+  testWidgets('a_member_is_not_offered_to_stop_it', (tester) async {
+    server.faces = {'enabled': true};
+    await start(tester);
+    await tap(tester, row);
+    expect(find.text('Ben'), findsOneWidget);
+    expect(find.byTooltip('More actions'), findsNothing);
+  });
+
+  testWidgets('the_switch_leaves_with_the_session', (tester) async {
+    server
+      ..people = []
+      ..faces = {'enabled': false, 'data': 'none'};
+    await start(tester, albumsOnly: true);
+    await tap(tester, row);
+    await tap(tester, find.text('Switch on'));
+    await show(tester, const SizedBox());
+    await settle(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(PeoplePage), findsNothing);
   });
 
   testWidgets('more_people_come_while_scrolling_and_a_failure_can_be_retried', (
@@ -859,6 +971,34 @@ void main() {
       );
       expectReadable(tester);
       await tap(tester, find.text('Maximiliane von Hohenstein'));
+      expectReadable(tester);
+    });
+
+    testWidgets('the_switch_fits_large_text, ${language.name}', (tester) async {
+      useLargeTextPhone(tester);
+      server
+        ..people = []
+        ..faces = {'enabled': false, 'data': 'stored'};
+      await start(tester, language: language, albumsOnly: true);
+      final german = language != StubeLanguage.english;
+      await tap(
+        tester,
+        find.widgetWithText(ListTile, german ? 'Personen' : 'People'),
+      );
+      expectReadable(tester);
+      await tap(tester, find.text(german ? 'Einschalten' : 'Switch on'));
+      expectReadable(tester);
+      await tap(tester, find.text(german ? 'Einschalten' : 'Switch on').last);
+      await tap(
+        tester,
+        find.byTooltip(german ? 'Weitere Aktionen' : 'More actions'),
+      );
+      await tap(
+        tester,
+        find.text(
+          german ? 'Personen nicht mehr erkennen' : 'Stop finding people',
+        ),
+      );
       expectReadable(tester);
     });
   }

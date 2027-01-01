@@ -120,6 +120,45 @@ abstract class PeopleWords {
 
   /// A correction did not work.
   String get failedAgain;
+
+  /// Whether Stube looks for people, while it does not.
+  String get facesTitle;
+
+  /// What looking for people does.
+  String get facesAbout;
+
+  /// Starts looking for people.
+  String get facesOn;
+
+  /// Asks before that.
+  String get facesOnQuestion;
+
+  /// What happens then, and to whom.
+  String get facesOnDetail;
+
+  /// Something is stored from before.
+  String get facesKept;
+
+  /// All that is stored is being deleted.
+  String get facesDeleting;
+
+  /// The server has nothing that finds people.
+  String get facesNoWorker;
+
+  /// What finds people has not answered for a while.
+  String get facesWorkerGone;
+
+  /// Stops looking for people.
+  String get facesOff;
+
+  /// Asks before that.
+  String get facesOffQuestion;
+
+  /// What stays and what goes.
+  String get facesOffDetail;
+
+  /// Does it.
+  String get facesOffConfirm;
 }
 
 /// English.
@@ -223,4 +262,47 @@ class EnglishPeopleWords extends PeopleWords {
   String get sameGone => "One of them isn't here any more.";
   @override
   String get failedAgain => 'That did not work. Try again.';
+
+  @override
+  String get facesTitle => 'Recognise people in photos';
+  @override
+  String get facesAbout =>
+      "Stube finds the faces in your household's photos. Members can then name "
+      'people here and open their photos.';
+  @override
+  String get facesOn => 'Switch on';
+  @override
+  String get facesOnQuestion => 'Recognise people in photos?';
+  @override
+  String get facesOnDetail =>
+      'Stube looks for faces in all photos of this household, also in those of '
+      'other members, and stores how each face looks. Ask the people in your '
+      'photos first. Everything stays on your Stube server. Members see only '
+      'people in photos they can see, and guests see nobody. You can switch it '
+      'off here at any time, and delete all of it on the web.';
+  @override
+  String get facesKept =>
+      'The faces and names found so far are still stored. You can delete them '
+      'on the web under System → Search.';
+  @override
+  String get facesDeleting => 'All face data is being deleted…';
+  @override
+  String get facesNoWorker =>
+      'People cannot be found in photos yet, because the photo worker is not '
+      'set up on this server.';
+  @override
+  String get facesWorkerGone =>
+      'The photo worker has not answered for a while. Until it does, no new '
+      'people are found in photos.';
+  @override
+  String get facesOff => 'Stop finding people';
+  @override
+  String get facesOffQuestion => 'Stop finding people?';
+  @override
+  String get facesOffDetail =>
+      'Stube stops looking for faces and no longer shows the people to anyone '
+      'in the household. It keeps the faces and names until you delete them on '
+      'the web. Your photos stay as they are.';
+  @override
+  String get facesOffConfirm => 'Switch off';
 }
