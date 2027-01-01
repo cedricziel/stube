@@ -43,7 +43,7 @@ The worker used 966 MB of memory after the start and 1,033 MB at most. It keeps 
 
 ## Where the models come from
 
-The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube uses those two only for households that have switched face recognition on. So far it only saves the faces it finds: nothing shows them yet.
+The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube uses those two only for households that have switched face recognition on. The people it finds appear in Photos on the web under **People**, where members of the household can name them and open their photos. Everybody sees only people in photos that they may see anyway, and guests see nobody.
 
 The size and checksum of every file are built into the worker. It checks them after the download and at every start, and does not use a file that differs. The licences are saved beside the models.
 
@@ -200,9 +200,21 @@ For each photo, Stube stores a list of numbers that describes what the photo sho
 
 When you delete a photo for good, its numbers are deleted with it.
 
+## Recognise people
+
+Stube can also find the people in your photos. This is off until somebody who manages the household switches it on, for the photos of everybody in it. Ask the people in your photos first.
+
+1. Open **System → Search**, switch on **Recognise people in photos** and confirm.
+2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
+3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**.
+
+Stube stores the place of each face in the photo, a list of numbers that describes how it looks, and the names you give. All of this stays in Stube's database. Members see a person only in photos that they may see anyway. Guests and people with a link see nobody.
+
+When you switch it off, Stube stops looking for faces and hides the people, but keeps what it found. To delete that too, choose **Delete all face data** at the same place. This removes all faces, people and names of the household and cannot be undone.
+
 ## Switch it off for a household
 
-Open **System → Search** and switch off **Find photos by what they show**. You need to manage the household. Stube asks first, and then deletes what it read in the photos within a few minutes. The photos stay, and you still find them by their words. When you switch it on again, Stube reads all photos again.
+To stop finding photos by what they show, open **System → Search** and switch off **Find photos by what they show**. You need to manage the household. Stube asks first, and then deletes what it read in the photos within a few minutes. The photos stay, and you still find them by their words. When you switch it on again, Stube reads all photos again.
 
 ## Stop the worker
 

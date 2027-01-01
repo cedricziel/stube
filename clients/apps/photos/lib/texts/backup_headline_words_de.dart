@@ -1,3 +1,4 @@
+import '../counts.dart';
 import 'backup_headline_words.dart';
 
 /// German, with "du" or, when [formal], with "Sie". The phone's backup is "Sicherung".
@@ -13,7 +14,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   // Android calls the device's kind "phone" or "tablet"; in German it is a "Gerät".
   String _noun(String device) => device.startsWith('i') ? device : 'Gerät';
 
-  String _items(int n) => n == 1 ? '1 Objekt' : '$n Objekte';
+  String _items(int n) => n == 1 ? '1 Objekt' : '${n.german} Objekte';
 
   String _were(int n) => n == 1 ? 'ist' : 'sind';
 
@@ -89,7 +90,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
       null =>
         'Die Fotos${videos ? ' und Videos' : ''}, die $chosen, sind$since '
             'gesichert',
-      final n => 'Die $n Objekte, die $chosen, sind$since gesichert',
+      final n => 'Die ${n.german} Objekte, die $chosen, sind$since gesichert',
     };
   }
 
@@ -97,7 +98,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String backedUpExcept(int n) => '$backedUp, außer ${_items(n)}';
 
   @override
-  String backedUpLeftOut(int n) => '$backedUp, ${_items(n)} weggelassen';
+  String backedUpLeftOut(int n) => '$backedUp, ${_items(n)} ausgelassen';
 
   @override
   String get sentWaiting => 'Gesendet, wartet auf Bestätigung';
@@ -108,7 +109,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String failedToBackUp(int n) =>
-      'Die Sicherung von ${n == 1 ? '1 Objekt' : '$n Objekten'} ist '
+      'Die Sicherung von ${n == 1 ? '1 Objekt' : '${n.german} Objekten'} ist '
       'fehlgeschlagen';
 
   @override
@@ -119,14 +120,14 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
     if (total != null) {
       return total == 1
           ? '1 Objekt wird gesichert'
-          : '$total Objekte werden gesichert';
+          : '${total.german} Objekte werden gesichert';
     }
     return done == 0
         ? _say(
             'Deine Fotos werden durchgesehen',
             'Ihre Fotos werden durchgesehen',
           )
-        : 'Sicherung läuft, bisher $done fertig';
+        : 'Sicherung läuft, bisher ${done.german} fertig';
   }
 
   @override
@@ -175,7 +176,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
     final noun = _noun(device);
     return n == 1
         ? '$keep dieses Objekt auf diesem $noun, bis Stube es bestätigt hat.'
-        : '$keep diese $n Objekte auf diesem $noun, bis Stube sie bestätigt '
+        : '$keep diese ${n.german} Objekte auf diesem $noun, bis Stube sie bestätigt '
               'hat.';
   }
 
@@ -183,17 +184,17 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String sentConfirming(int n) => 'Gesendet, wird bestätigt: ${_items(n)}';
 
   @override
-  String sent(int n) => '$n gesendet';
+  String sent(int n) => '${n.german} gesendet';
 
   @override
-  String waiting(int n) => '$n warten';
+  String waiting(int n) => '${n.german} warten';
 
   @override
   String get backingUpNow => 'Sicherung läuft';
 
   @override
   String inThisBackup(int done, int total) =>
-      '$done von $total in dieser Sicherung';
+      '${done.german} von ${total.german} in dieser Sicherung';
 
   @override
   String startedAt(String time) => 'seit $time';
@@ -202,7 +203,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String get upNext => 'Als Nächstes';
 
   @override
-  String toGo(int n) => 'noch $n';
+  String toGo(int n) => 'noch ${n.german}';
 
   @override
   String get justSaved => 'Gerade gesichert';
@@ -245,14 +246,14 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String savedOnStube(int saved, int total, int waiting, String device) =>
-      '$saved von ${total == 1 ? '1 Objekt' : '$total Objekten'} '
+      '${saved.german} von ${total == 1 ? '1 Objekt' : '${total.german} Objekten'} '
       '${saved == 1 ? 'ist' : 'sind'} bei Stube gesichert. '
-      '$waiting ${waiting == 1 ? 'liegt' : 'liegen'} vorerst nur auf diesem '
+      '${waiting.german} ${waiting == 1 ? 'liegt' : 'liegen'} vorerst nur auf diesem '
       '${_noun(device)}. ${_say('Behalte', 'Behalten Sie')} '
       '${waiting == 1 ? 'es' : 'sie'}, bis die Sicherung fertig ist.';
 
   @override
-  String saved(int n) => '$n gesichert';
+  String saved(int n) => '${n.german} gesichert';
 
   @override
   String get useMobileData => 'Mobile Daten nutzen …';
@@ -269,7 +270,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
       '${switch (photos) {
         null => '${_items(items)} ${items == 1 ? 'wartet' : 'warten'}.',
         1 => '1 Foto wartet.',
-        _ => '$photos Fotos warten.',
+        _ => '${photos.german} Fotos warten.',
       }} '
       'Fotos über mobile Daten senden? Das verbraucht '
       '${_say('dein', 'Ihr')} Datenvolumen. Videos warten weiter auf WLAN. '

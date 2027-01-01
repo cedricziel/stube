@@ -178,6 +178,10 @@ A person who can change a calendar puts events there under the audience it has t
 owner can widen it later. The form tells everyone but the owner: "Anna can share this
 calendar with more people."
 
+For a calendar that follows a feed (`calendar-ics-subscriptions`), `can_change` is false for
+its owner too. The owner only renames, recolours, shares, hides and ends it, and nobody can
+change its events.
+
 `GET /calendars` says `seen_by`: `you`, `household` or `people`. Someone who can change
 it also gets the accounts, since they publish to them. Someone who can only see it gets
 the owner and `people` without a list, as in albums.
@@ -290,6 +294,9 @@ because someone who only sees a calendar cannot know whether anybody can change 
 tool asks each time. Without this
 such a calendar could never be renamed, shared or deleted. Household owners get no right
 of their own here, because it would show them the names of calendars they cannot see.
+Taking over a subscribed calendar deletes its feed address and the name of the server that
+answered last, and ends any read under way; the events stay and the calendar is stopped
+until its new owner enters an address.
 
 When 30 days have passed, the job takes the owner relation that the core keeps for a
 return away before it clears `account_id`, so a later return never makes two owners. If

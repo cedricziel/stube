@@ -47,6 +47,25 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('progress_row_keeps_a_long_label_off_the_share', (tester) async {
+    await tester.pumpWidget(
+      app(
+        const SizedBox(
+          width: 220,
+          child: StubeProgressRow(
+            label: 'Uploading goes on where it stopped before',
+            done: 2,
+            total: 10,
+          ),
+        ),
+      ),
+    );
+
+    final label = tester.getRect(find.textContaining('Uploading goes on'));
+    final share = tester.getRect(find.text('20%'));
+    expect(share.left - label.right, greaterThanOrEqualTo(8));
+  });
+
   testWidgets('progress_row_shows_the_share_and_clamps_it', (tester) async {
     await tester.pumpWidget(
       app(const StubeProgressRow(label: 'Uploading', done: 12, total: 10)),

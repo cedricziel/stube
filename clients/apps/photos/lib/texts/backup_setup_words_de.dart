@@ -2,6 +2,7 @@ import '../backup/backup_access.dart';
 import '../backup/device_folder_name.dart' show DeviceFolderNameFault;
 import '../backup/existing_device_folders.dart' show DeviceFoldersProblem;
 import '../backup/library_source.dart' show LibraryAccess;
+import '../counts.dart';
 import 'backup_setup_words.dart';
 
 /// German, with "du" or, when [formal], with "Sie". The phone's backup is "Sicherung".
@@ -43,7 +44,7 @@ class GermanBackupSetupWords extends BackupSetupWords {
         final items = switch (access.selectedCount) {
           null => 'nur die ausgewählten Fotos und Videos',
           1 => 'nur 1 ausgewähltes Foto oder Video',
-          final n => 'nur $n ausgewählte Fotos und Videos',
+          final n => 'nur ${n.german} ausgewählte Fotos und Videos',
         };
         final scope = access.selectedOnly
             ? 'Stube Photos darf $items lesen. '
@@ -264,8 +265,8 @@ class GermanBackupSetupWords extends BackupSetupWords {
     (0, final day) => 'Ab dem $day noch nichts zu sichern.',
     (1, null) => '1 Foto oder Video insgesamt',
     (1, final day) => '1 Foto oder Video ab dem $day',
-    (_, null) => '$n Fotos und Videos insgesamt',
-    (_, final day) => '$n Fotos und Videos ab dem $day',
+    (_, null) => '${n.german} Fotos und Videos insgesamt',
+    (_, final day) => '${n.german} Fotos und Videos ab dem $day',
   };
 
   @override
@@ -340,7 +341,7 @@ class GermanBackupSetupWords extends BackupSetupWords {
     return n == 1
         ? '1 anderer Ordner$where kann nicht fortgesetzt werden: Er ist '
               'geteilt oder konnte nicht geprüft werden.'
-        : '$n andere Ordner$where können nicht fortgesetzt werden: Sie sind '
+        : '${n.german} andere Ordner$where können nicht fortgesetzt werden: Sie sind '
               'geteilt oder konnten nicht geprüft werden.';
   }
 

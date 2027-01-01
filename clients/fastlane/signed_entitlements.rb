@@ -59,6 +59,30 @@ module SignedEntitlements
     problems
   end
 
+  # The extension shares one Keychain group with Hub, for its own sign-in only. Hub's tokens go
+  # to Hub's first group, so that one must be Hub's own and out of the extension's reach.
+  def self.files_problems(info, signed, phone:, phone_signed:, team_id:, bundle_id:)
+    problems = identity_problems(signed, team_id: team_id, bundle_id: bundle_id)
+    problems << "Files extension bundle ID mismatch" unless info["CFBundleIdentifier"] == bundle_id
+    %w[CFBundleVersion CFBundleShortVersionString].each do |key|
+      problems << "#{bundle_id} #{key} must match Hub" if info[key].to_s.empty? || info[key] != phone[key]
+    end
+    extension = info["NSExtension"]
+    unless extension.is_a?(Hash) && extension["NSExtensionPointIdentifier"] == "com.apple.fileprovider-nonui"
+      problems << "Expected a File Provider extension"
+    end
+
+    shared = phone["StubeKeychainGroup"].to_s
+    problems << "Hub must name the Keychain group of the Files sign-in" unless shared.start_with?("#{team_id}.")
+    unless info["StubeKeychainGroup"] == shared && signed.is_a?(Hash) && signed["keychain-access-groups"] == [shared]
+      problems << "#{bundle_id} must have the Keychain group of the Files sign-in and no other"
+    end
+    unless phone_signed["keychain-access-groups"] == ["#{team_id}.#{phone["CFBundleIdentifier"]}", shared]
+      problems << "Hub must have its own Keychain group first, then that of the Files sign-in"
+    end
+    problems
+  end
+
   def self.problems(entitlements, team_id:, bundle_id:, domain:)
     problems = identity_problems(entitlements, team_id: team_id, bundle_id: bundle_id)
     return problems unless entitlements.is_a?(Hash)

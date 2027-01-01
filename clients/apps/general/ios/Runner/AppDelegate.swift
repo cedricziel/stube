@@ -5,6 +5,7 @@ import WatchConnectivity
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var watch: WatchHandler?
+  private var filesPlace: FilesPlaceHandler?
 
   override func application(
     _ application: UIApplication,
@@ -20,6 +21,7 @@ import WatchConnectivity
       messenger: engineBridge.applicationRegistrar.messenger()
     )
     PrivateLinkInbox.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
+    filesPlace = FilesPlaceHandler(messenger: engineBridge.applicationRegistrar.messenger())
     PageHandoff.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
     if WCSession.isSupported() {
       watch = WatchHandler()

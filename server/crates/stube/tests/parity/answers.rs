@@ -18,6 +18,7 @@ pub fn modules() -> Vec<Box<dyn Module>> {
         Box::new(stube_music::Music::default()),
         Box::new(stube_photos::Photos::default()),
         Box::new(stube_tasks::Tasks::default()),
+        Box::new(stube_workflows::Workflows::default()),
     ]
 }
 

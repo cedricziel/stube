@@ -24,6 +24,7 @@ class NativeModulePage extends StatefulWidget {
     required this.serverOrigin,
     required this.openInBrowser,
     required this.onSignInAgain,
+    this.refused = false,
     super.key,
   });
 
@@ -44,6 +45,9 @@ class NativeModulePage extends StatefulWidget {
 
   /// Starts sign-in again.
   final VoidCallback onSignInAgain;
+
+  /// The server refused the sign-in although it has not ended: the shell offers to sign in again.
+  final bool refused;
 
   @override
   State<NativeModulePage> createState() => _NativeModulePageState();
@@ -154,7 +158,13 @@ class _NativeModulePageState extends State<NativeModulePage> {
               if (!dynamicTarget) _browser(mount.pendingPath),
             ]);
           case NativeMountPhase.signInAgain:
-            return _signInPage(_says.appSignInEnded(_name));
+            return widget.refused
+                ? _page(
+                    _says.appCannotOpen(_name),
+                    refusedSignInDetail(context),
+                    [ModuleTryAgain(onPressed: again)],
+                  )
+                : _signInPage(_says.appSignInEnded(_name));
           case NativeMountPhase.mismatch:
             return _page(_says.appNotOpened(_name), _says.answerDiffers, [
               ModuleTryAgain(onPressed: again),

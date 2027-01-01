@@ -37,6 +37,8 @@ public struct PlaceOwner: Sendable, Equatable {
 public enum PlaceState: Sendable, Equatable {
     case off
     case on(PlaceOwner)
+    /// The place is turned off in the Mac's System Settings.
+    case disabled(PlaceOwner)
     /// The place is still there, but nobody is signed in to it.
     case ended(PlaceOwner)
 }
@@ -49,23 +51,29 @@ public protocol SystemPlaces: Sendable {
     func remove(_ identifier: String) async throws
     /// Whether an edit waits there that the server does not have.
     func hasDrafts(_ identifier: String) async throws -> Bool
+    /// Whether the system shows it: a person can turn it off in the Mac's System Settings.
+    func isAllowed(_ identifier: String) async throws -> Bool
 }
 
 /// Adds Stube to the system's files and takes it out again.
+@available(macOS 14, *)
 public actor PlaceKeeper {
     private let places: any SystemPlaces
     /// Each place has a sign-in of its own, so that one never shows the files of another.
     private let signIn: @Sendable (String) -> SignIn
     private let pause: Duration
+    private let watch: Duration
 
     /// `pause` is how long a place stays after its sign-in ended, so that the system gets its
-    /// answer first.
+    /// answer first. `watch` is how long nothing may wait there before it goes: the system takes
+    /// about three seconds to notice an edit.
     public init(
-        places: any SystemPlaces, pause: Duration = .seconds(2),
+        places: any SystemPlaces, pause: Duration = .seconds(2), watch: Duration = .seconds(8),
         signIn: @escaping @Sendable (_ identifier: String) -> SignIn
     ) {
         self.places = places
         self.pause = pause
+        self.watch = watch
         self.signIn = signIn
     }
 
@@ -91,7 +99,9 @@ public actor PlaceKeeper {
         var state = PlaceState.off
         for identifier in try await places.identifiers() {
             guard let owner = PlaceOwner(identifier: identifier) else { continue }
-            if try await signIn(identifier).isSignedIn() { return .on(owner) }
+            if try await signIn(identifier).isSignedIn() {
+                return try await places.isAllowed(identifier) ? .on(owner) : .disabled(owner)
+            }
             state = .ended(owner)
         }
         return state
@@ -122,9 +132,18 @@ public actor PlaceKeeper {
         where try await !signIn(identifier).isSignedIn() { try await end(identifier) }
     }
 
+    private func findsDrafts(_ identifier: String) async throws -> Bool {
+        let end = ContinuousClock.now + watch
+        while true {
+            if try await places.hasDrafts(identifier) { return true }
+            guard ContinuousClock.now < end else { return false }
+            try await Task.sleep(for: min(.milliseconds(500), watch / 4))
+        }
+    }
+
     private func end(_ identifier: String) async throws {
         try await signIn(identifier).end()
-        guard try await !places.hasDrafts(identifier) else { return }
+        guard try await !findsDrafts(identifier) else { return }
         // Hub may have signed in again while the system looked for drafts.
         guard try await !signIn(identifier).isSignedIn() else { return }
         do {

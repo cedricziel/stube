@@ -11,8 +11,6 @@
 
         public func add(_ identifier: String, name: String) async throws {
             let domain = Self.domain(identifier, name: name)
-            // Files has a trash of its own, which comes with saving.
-            if #available(iOS 18, macOS 13, *) { domain.supportsSyncingTrash = false }
             try await NSFileProviderManager.add(domain)
             guard let manager = NSFileProviderManager(for: domain) else { return }
             try? await manager.signalErrorResolved(NSFileProviderError(.notAuthenticated))
@@ -31,6 +29,17 @@
                 let first = NSFileProviderPage(NSFileProviderPage.initialPageSortedByName as Data)
                 waiting.enumerateItems(for: AnyItem(continuation), startingAt: first)
             }
+        }
+
+        public func isAllowed(_ identifier: String) async throws -> Bool {
+            #if os(macOS)
+                // Only what the system hands out knows this.
+                try await NSFileProviderManager.domains()
+                    .first { $0.identifier.rawValue == identifier }?.userEnabled ?? true
+            #else
+                // The Files app asks for itself when the place is opened.
+                true
+            #endif
         }
 
         private static func domain(_ identifier: String, name: String = "") -> NSFileProviderDomain {

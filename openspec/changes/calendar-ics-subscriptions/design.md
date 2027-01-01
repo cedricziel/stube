@@ -141,6 +141,7 @@ CREATE TABLE subscriptions (
     household_id uuid NOT NULL,
     calendar_id uuid NOT NULL,
     address bytea,            -- sealed. null: nobody's address is there
+    asked_at timestamptz NOT NULL DEFAULT now(), -- since when this address is to be read
     attempt uuid,             -- the read that may store its result
     attempted_at timestamptz,
     refreshed_at timestamptz, -- the last success
@@ -182,9 +183,20 @@ Clients know its `kind`. A new kind would break lists of kinds that they hold on
 | `refreshed_at` | All who see it | The last success, or null |
 | `server` | Owner | The host name of the address, in ASCII form |
 | `answered_by` | Owner | The host name of the last answer, only when it is another one than `server` |
-| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `damaged`, `no_uid`, `private`, `empty` or `sealed` |
+| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `damaged`, `no_uid`, `private`, `empty`, `delayed` or `sealed` |
 | `skipped` | Owner | How many events could not be read |
 | `private` | Owner | How many events the feed marks as private. They are not stored |
+
+`asked_at` is since when this address is to be read: subscribing sets it, restoring and
+entering a new address set it again, and **Refresh now** does not. When an address is stored,
+no problem is stored, and `greatest(refreshed_at, asked_at)` is more than three hours old, the
+state is `failing` for everyone and the owner sees `delayed`, meaning "Stube could not read this
+calendar for some time. It tries again every hour." A stored problem comes first, and a good
+read ends it. It is derived while reading, never stored, so a full disk that turns a read into
+a dead job cannot hide behind `current` or `waiting`. The same holds for a first read that never
+ended. While the owner may not read, because they are a guest, have left or have no owner, the
+state is `stopped` and the owner sees no stored reason and no `delayed`, even when either would
+otherwise apply; becoming a member again brings the usual state back.
 
 **Read-only.** `Place` gets `subscribed`. `edits()` and `editable()` are then false for
 everyone, and every write asks one of them. A caller who may write and not read finds no
@@ -199,7 +211,9 @@ household and calendar as context. A copy of the row in another calendar does no
 opened in the job, and for the server name in the owner's list.
 
 Only the owner sees the servers, and nobody sees more. The address is never returned, also not
-to its owner. A person who has lost it finds it at the school.
+to its owner. A person who has lost it finds it at the school. An unreadable or unknown body
+field gets one fixed validation answer and never the sent text. The lists carry `server` and
+`answered_by`; every answer to a change leaves both out over REST and MCP.
 A screen or a screenshot could otherwise carry it on. The path and the
 query never appear in a route of ours, so no access log has them. The job's payload is the
 calendar ID. The replay of REST keeps a plain SHA-256 of the request until it expires, which does not reveal a secret
@@ -247,9 +261,11 @@ name `stube-web` cannot be borrowed. It is a confidential client without a secre
 only a `User` token of `stube-app`. `stube-app` itself is refused, because no native screen
 needs the routes. A header such as `Origin` or `Sec-Fetch-Site` is no proof and is not asked.
 
-The check is an extractor before the body and before the calendar is looked up. So a refused
-caller learns nothing about an ID, and nothing is stored, counted or queued. It is
-one function, and both routes name it.
+The check runs at the start of the handler, before the body is parsed and before the calendar
+is looked up. The gateway reads and fingerprints a body only when the request carries an
+`Idempotency-Key`; a refusal is marked not replayable, so no row stays. A refused caller learns
+nothing about an ID, and nothing is stored, counted or queued. It is one function, and both
+routes name it.
 
 **What an assistant does instead.** The descriptions of `calendar_create_calendar` and
 `calendar_list_calendars` say: to subscribe, send the person to `/calendar/subscribe`, and for
@@ -270,7 +286,8 @@ to what is sent there.
 calendar's ID. So no publisher gets every Stube at the same second. Subscribing, a new
 address, a restore and **Refresh now** add the same job without delay. The two have different
 dedup keys: with one key, a button press would find the job that waits for its minute and do
-nothing. The jobs have a queue of their own, so a slow school delays no other work.
+nothing. The jobs have a queue of their own, so a slow school delays no other work. At most
+four requests run at once by default, each holding at most 5 MiB.
 
 A read has three steps, and no transaction is open while it waits for the network:
 
@@ -294,9 +311,16 @@ An owner who becomes a guest changes no row of Calendar. Step 3 asks for their a
 they are a member again by then, the address and the events are still theirs, and the result is
 right. The lock order of `several-calendars` decision 5 holds: the job never takes the household lock.
 
-The hourly job also deletes the address of a calendar without an owner, and taking one over
-deletes it at once. A failed read is not repeated before the next hour. Only a failure of our
-own database is.
+When a calendar loses its owner, the same statement that clears `account_id` fires a trigger on
+`calendars` that deletes the address, the server that answered, the problem, the attempt and both
+counts of its subscription, also while Calendar is switched off. Taking a calendar over calls the
+same reset again. A failed read is not repeated before the next hour. Only a failure of our
+own database is. If that failure repeats until the job is dead, nothing is written: the reason
+`delayed` is derived when the list is read from `greatest(refreshed_at, asked_at)` older than
+three hours, for a first read that never ended too. While the owner may not read, the state is
+`stopped` and neither a stored reason nor `delayed` is shown. For `delayed` the owner sees "Stube
+could not read this calendar for some time. It tries again every hour."; the next good read ends
+it.
 
 **Ten requests in an hour.** Subscribing, a new address, a restore and **Refresh now** each make
 the server send a request to a place that a person chose. One rule covers the four, in one
@@ -312,9 +336,13 @@ anything:
 
 A refused or failed request rolls back and counts nothing. A repeated one gets the kept answer
 before this rule is asked. The 429 itself is not kept, so the same key works later. **Refresh
-now** within a minute of the last attempt, or while an immediate read is waiting, asks for no
-read, so it answers as usual and counts nothing. The hourly job never counts and is never
-stopped by the limit. It also deletes old rows of people who did not come back.
+now** within a minute of the last attempt asks for no read, so it answers as usual and counts
+nothing. Later it counts, also when the read before it still waits in a busy queue. A restore of
+a calendar without an address, such as one that somebody took over, asks for no read and counts
+nothing. The hourly job never counts and is never
+stopped by the limit. It also deletes old rows of people who did not come back. After a night
+without power, or when a guest becomes a member again, a calendar can show `failing` for up to
+two hours until its next read; that is true and accepted.
 
 The rows belong to the person and not to a calendar, so deleting and subscribing again resets
 nothing. The limit holds for a person in one household, because each transaction acts in one.
@@ -389,8 +417,8 @@ events again or the owner unsubscribes. No time limit decides that for them.
 
 Everything is stored in one transaction with statements of 500 rows, as for an import. The
 rule of 500 rows for each transaction would show half a feed. The limits of 5 MiB and 5,000
-events keep it short. One feed is read at a time in each process, beside the two places for
-imports, so an import never waits for a school.
+events keep it short. One feed is parsed and stored at a time in each process, beside the two
+places for imports, so an import never waits for a school.
 
 **Repetition** is not unrolled when it is stored. The limits of `stube-ical` for one event and
 the budget of each answer hold, as for an imported event.
@@ -477,7 +505,9 @@ shown" and, apart from it, "1 event could not be read". When another server answ
 owner reads "example.org, answered by files.example.net". After 429 the page says when they can
 ask again and keeps what was typed. The owner's menu has **Refresh now**, **New
 address**, rename, colour, share and **Unsubscribe**. After a subscription or a press the page
-asks `GET /calendars` again for up to 30 seconds, which reads what the job stored. The share
+asks `GET /calendars` again for up to 30 seconds, which reads what the job stored. A client
+cannot always tell that a requested read is done; when the 30 seconds are over the page shows
+what it has. The share
 panel offers only "can see". The form clears the address when it closes. Existing components
 of `@stube/ui` and the calendar's `Naming` form are enough. German and formal German follow.
 
@@ -519,7 +549,7 @@ tag of the collection.
 
 ## Migration Plan
 
-`0011_subscriptions.sql` adds two tables and touches no row. The number 0011 is reserved for this
+`0011_subscriptions.sql` adds two tables, a function and a trigger, and touches no row. The number 0011 is reserved for this
 change. **Rollback:** end the subscriptions or export them, restore the backup from before
 the upgrade and start the previous binary, which refuses a newer schema. A binary that ignored
 the table would let people edit subscribed events.

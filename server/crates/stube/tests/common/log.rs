@@ -1,21 +1,36 @@
 //! Everything the server logs while a test runs.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Log(Arc<Mutex<Vec<u8>>>);
 
 impl Log {
     /// Listens to every thread of the process, once in a test file. Its other tests may write
     /// here too, so the values to look for must be of one test only.
     pub(crate) fn start() -> Self {
-        let log = Self::default();
-        let writer = log.clone();
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(move || writer.clone())
-            .init();
-        log
+        static BUFFER: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+        let buffer = BUFFER.get_or_init(|| {
+            let buffer = Arc::new(Mutex::new(Vec::new()));
+            let writer = Arc::clone(&buffer);
+            // The same target caps as the server, so the finest level is read without
+            // transport and MCP message records that repeat whole bodies.
+            let quiet: Vec<_> = stube::telemetry::QUIET_TARGETS
+                .iter()
+                .map(|target| format!("{target}=warn"))
+                .collect();
+            let filter = tracing_subscriber::EnvFilter::new(format!("trace,{}", quiet.join(",")));
+            let _ = tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_span_events(
+                    tracing_subscriber::fmt::format::FmtSpan::NEW
+                        | tracing_subscriber::fmt::format::FmtSpan::CLOSE,
+                )
+                .with_writer(move || Log(Arc::clone(&writer)))
+                .try_init();
+            buffer
+        });
+        Self(Arc::clone(buffer))
     }
 
     /// `values` in lower case.

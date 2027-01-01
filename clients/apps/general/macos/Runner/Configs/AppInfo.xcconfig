@@ -15,3 +15,8 @@ PRODUCT_COPYRIGHT = Copyright © 2026 dev.stube. All rights reserved.
 
 // The domain of the claimed https sign-in callback, the same as on iOS.
 APP_LINK_DOMAIN = stube.58lab.org
+
+// Leaves the Finder extension out unless the switch is on.
+#include "../../FilesExtension/Switch.xcconfig"
+FILES_EXTENSION_LEFT_OUT_NO = FilesExtension.appex
+EXCLUDED_SOURCE_FILE_NAMES = $(FILES_EXTENSION_LEFT_OUT_$(STUBE_FILES_EXTENSION))

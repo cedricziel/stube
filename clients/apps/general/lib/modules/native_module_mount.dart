@@ -290,6 +290,10 @@ final class NativeModuleMount extends ChangeNotifier {
       }
     } on UiManifestException catch (e) {
       if (!_open(run)) return;
+      // The manifest client reports nothing itself; the shell has to know of a refusal.
+      if (e.failure == UiManifestFailure.signInAgain) {
+        unawaited(onAuthenticationFailure(session));
+      }
       _set(switch (e.failure) {
         UiManifestFailure.signInAgain => NativeMountPhase.signInAgain,
         UiManifestFailure.forbidden => NativeMountPhase.denied,

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use sqlx::Row;
 use sqlx::postgres::PgRow;
-use stube_sdk::HouseholdId;
+use stube_sdk::{AccountId, BoxFuture, HouseholdId, Language, Languages, Problem};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -100,6 +100,17 @@ pub async fn account_language(db: &Db, account: Uuid) -> Result<Option<String>, 
         .await?;
     tx.commit().await?;
     Ok(chosen.flatten())
+}
+
+impl Languages for Db {
+    fn chosen(&self, account: AccountId) -> BoxFuture<'_, Result<Option<Language>, Problem>> {
+        Box::pin(async move {
+            let chosen = account_language(self, account.uuid()).await;
+            let chosen = chosen.map_err(|error| Problem::internal(&error))?;
+            // A tag this server does not know follows the device.
+            Ok(chosen.as_deref().and_then(Language::from_tag))
+        })
+    }
 }
 
 /// `name` trimmed, when 1 to 200 characters without control characters remain.

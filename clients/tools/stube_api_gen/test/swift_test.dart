@@ -429,6 +429,32 @@ void main() {
     expect(models, contains('struct PatchFileBodyCheck: Encodable, Sendable'));
   });
 
+  test('joins a schema made of several', () {
+    final document = _document();
+    final schemas =
+        (document['components']! as Map<String, Object?>)['schemas']!
+            as Map<String, Object?>;
+    schemas['Base'] = schemas['Album'];
+    schemas['Album'] = {
+      'allOf': [
+        {r'$ref': '#/components/schemas/Base'},
+        {
+          'type': 'object',
+          'required': ['trashed_at'],
+          'properties': {
+            'trashed_at': {'type': 'string'},
+          },
+        },
+      ],
+    };
+    final models = emitSwift(document, operations: wanted)['Models.swift']!;
+    expect(models, contains('public struct Album: Decodable, Sendable {'));
+    expect(models, contains('    public let id: String\n'));
+    expect(models, contains('    public let cover: String?\n'));
+    expect(models, contains('    public let trashedAt: String\n'));
+    expect(models, isNot(contains('struct Base')));
+  });
+
   test('refuses what it cannot express', () {
     for (final document in [
       _document(method: 'post'),

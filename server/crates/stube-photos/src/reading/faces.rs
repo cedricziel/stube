@@ -49,13 +49,14 @@ pub(super) async fn store(
     if turn > 0 {
         for place in removed {
             sqlx::query(
-                "UPDATE m_photos.ml_face_suppressions SET box = $4 \
+                "UPDATE m_photos.ml_face_suppressions SET box = $4, asset_revision = $5 \
                  WHERE household_id = $1 AND asset_id = $2 AND id = $3",
             )
             .bind(tx.household())
             .bind(asset)
             .bind(place.id)
             .bind(&place.at)
+            .bind(revision)
             .execute(tx.conn())
             .await?;
         }

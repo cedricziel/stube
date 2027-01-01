@@ -1,6 +1,7 @@
 import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import '../account_selection.dart' show SignOutRecoveryStatus;
+import '../counts.dart';
 import 'backup_words.dart';
 import 'backup_words_de.dart';
 import 'photos_texts.dart';
@@ -217,14 +218,14 @@ class GermanPhotosTexts extends PhotosTexts {
   String backingUp(int count) => switch (count) {
     0 => 'Wird gesichert',
     1 => '1 wird gesichert',
-    _ => '$count werden gesichert',
+    _ => '${count.german} werden gesichert',
   };
 
   @override
   String get backupNeedsYou => 'Sicherung braucht dich';
 
   @override
-  String backupFailed(int count) => '$count fehlgeschlagen';
+  String backupFailed(int count) => '${count.german} fehlgeschlagen';
 
   @override
   String get checkBackup => 'Sicherung prüfen';
@@ -233,7 +234,7 @@ class GermanPhotosTexts extends PhotosTexts {
   String get backupOverdue => 'Sicherung überfällig';
 
   @override
-  String toBackUp(int count) => '$count noch zu sichern';
+  String toBackUp(int count) => '${count.german} noch zu sichern';
 
   @override
   String backedUp(String when) => 'Gesichert $when';
@@ -344,7 +345,7 @@ class GermanPhotosTexts extends PhotosTexts {
   @override
   String signOutWaiting(int count) => count == 1
       ? '1 Objekt ist noch nicht gesichert. Beim Abmelden wird es nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.'
-      : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
+      : '${count.german} Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
 
   @override
   String signOutAtLeast(int count) => 'Mindestens ${signOutWaiting(count)}';
@@ -560,5 +561,5 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
   @override
   String signOutWaiting(int count) => count == 1
       ? '1 Objekt ist noch nicht gesichert. Beim Abmelden wird es nicht gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.'
-      : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.';
+      : '${count.german} Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.';
 }

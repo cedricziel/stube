@@ -57,17 +57,22 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 
 ### Requirement: The share page speaks the language of what it shows
 
-The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for a shared photo, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.
+The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for shared files, folders and photos, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.
 
 #### Scenario: German visitor of a shared photo
 
 - **WHEN** a browser set to German opens a photo link
 - **THEN** the whole page is in German and its `lang` is `de`
 
+#### Scenario: German visitor of a shared folder
+
+- **WHEN** a browser set to German opens a link to a Files folder or file
+- **THEN** the whole page is in German and its `lang` is `de`
+
 #### Scenario: German visitor of English content
 
-- **WHEN** a browser set to German opens a link to a Files folder
-- **THEN** the page asks for the password or says that the link does not work in German, and shows the open folder with English words and `lang` `en`
+- **WHEN** a browser set to German opens a link to an object whose module has no German
+- **THEN** the page asks for the password or says that the link does not work in German, and shows the open object with English words and `lang` `en`
 
 ### Requirement: Link credentials stay in memory
 

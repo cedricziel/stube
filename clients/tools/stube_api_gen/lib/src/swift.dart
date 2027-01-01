@@ -35,6 +35,9 @@ const swiftOperations = {
   'replaceFileContent',
   'updateNode',
   'trashNode',
+  'listTrash',
+  'restoreNode',
+  'deleteTrashNode',
 };
 
 /// Each asks a question that is too long for an address, so it needs no key.
@@ -247,9 +250,10 @@ class _Swift {
 
   String _model(
     String name,
-    Map<String, Object?> schema, {
+    Map<String, Object?> whole, {
     required Set<String> into,
   }) {
+    final schema = _joined(whole);
     final sent = identical(into, _sent);
     final pointer = '#/components/schemas/$name';
     final properties = objectAt(schema, 'properties');
@@ -301,6 +305,24 @@ class _Swift {
       ..writeln('    }')
       ..writeln('}');
     return out.toString();
+  }
+
+  /// [schema] with the properties of its `allOf` parts as its own.
+  Map<String, Object?> _joined(Map<String, Object?> schema) {
+    final parts = [
+      for (final part in listAt(schema, 'allOf').cast<Map<String, Object?>>())
+        if (part[r'$ref'] case final String ref)
+          _joined(document.resolve(ref))
+        else
+          _joined(part),
+    ];
+    if (parts.isEmpty) return schema;
+    return {
+      ...schema,
+      'type': 'object',
+      'properties': {for (final part in parts) ...objectAt(part, 'properties')},
+      'required': [for (final part in parts) ...listAt(part, 'required')],
+    };
   }
 
   /// The Swift type of [schema]. Times and enums stay the text the server sent,

@@ -1,5 +1,6 @@
 import '../backup/automatic_backup.dart' show ScheduleFailure;
 import '../backup/backup_policy.dart' show CellularUse;
+import '../counts.dart';
 import 'backup_rules_words.dart';
 
 /// English.
@@ -157,7 +158,7 @@ class EnglishBackupRulesWords extends BackupRulesWords {
   String albumsSelected(int n) => switch (n) {
     0 => 'No albums selected',
     1 => '1 album selected',
-    _ => '$n albums selected',
+    _ => '${n.english} albums selected',
   };
 
   @override
@@ -174,7 +175,7 @@ class EnglishBackupRulesWords extends BackupRulesWords {
       count == 1 ? '1 item' : '$figure items';
 
   @override
-  String unreadFromCloud(int n) => '$n couldn’t be read from iCloud';
+  String unreadFromCloud(int n) => '${n.english} couldn’t be read from iCloud';
 
   @override
   String get sharedUnseen => 'A shared album Stube can’t see now';
@@ -204,7 +205,7 @@ class EnglishBackupRulesWords extends BackupRulesWords {
   @override
   String stillStopping(int n) => n == 1
       ? 'Still stopping: one item is still being sent.'
-      : 'Still stopping: $n items are still being sent.';
+      : 'Still stopping: ${n.english} items are still being sent.';
 
   @override
   String scheduleFailed(
@@ -240,7 +241,7 @@ class EnglishBackupRulesWords extends BackupRulesWords {
   @override
   String goneSinceRestore(int n) => n == 1
       ? '1 item is gone from Stube since it was restored.'
-      : '$n items are gone from Stube since it was restored.';
+      : '${n.english} items are gone from Stube since it was restored.';
 
   @override
   String albumHoldsUp({required bool saidRestore}) =>

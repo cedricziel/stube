@@ -39,7 +39,7 @@ fn status(f: &Fixture, account: AccountId) -> Value {
 }
 
 fn semantic(enabled: bool, reading: bool) -> Value {
-    json!({"semantic": {"enabled": enabled, "reading": reading}})
+    json!({"semantic": {"enabled": enabled, "reading": reading}, "faces": {"enabled": false}})
 }
 
 fn switch_off(f: &Fixture) {
@@ -90,6 +90,7 @@ async fn admin_learns_that_no_worker_is_configured() {
     f.own_home().await;
     let mut expected = semantic(true, false);
     expected["worker"] = json!({"state": "not-configured"});
+    expected["faces"]["data"] = json!("none");
     assert_eq!(status(&f, f.account), expected);
     f.stop().await;
 }

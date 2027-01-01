@@ -68,12 +68,6 @@ final class AudienceWarning {
   // Of an album shared with the person: the audience is not theirs to keep.
   static const _more = ' Its owner can share it with more people later.';
 
-  /// The words when the album is known to be shared with [names]; [theirs]
-  /// when it is someone else's.
-  static String sharedWith(String names, {bool theirs = false}) =>
-      'This album is shared with $names. Photos you add join it, with their '
-      'location, for everyone who can see it.${theirs ? _more : ''}';
-
   /// The warning for [album]: the stronger one whenever the list says anything
   /// but "owner, not shared", never the softer one for an album that may be
   /// shared.
@@ -187,22 +181,10 @@ final class DestinationOffer {
 
   final AlbumAudiences? _audiences;
 
-  /// The names of who sees [chosen], or null when the plain [AudienceWarning] has to do.
+  /// Who sees [chosen], or null when the plain [AudienceWarning] has to do.
   /// Only an album the list reports as shared is asked about.
-  Future<String?> sharedNames(AlbumDestination chosen) async =>
+  Future<AlbumViewers?> viewers(AlbumDestination chosen) async =>
       chosen.shared ? await _audiences?.audience(chosen.albumId) : null;
-
-  /// The English warning of [chosen] with the names of who sees it, or null as for
-  /// [sharedNames].
-  Future<String?> namedWarning(AlbumDestination chosen) async {
-    final names = await sharedNames(chosen);
-    return names == null
-        ? null
-        : AudienceWarning.sharedWith(
-            names,
-            theirs: chosen.albumRole == 'contributor',
-          );
-  }
 
   /// The default: private.
   Destination get initial => const PrivateDestination();

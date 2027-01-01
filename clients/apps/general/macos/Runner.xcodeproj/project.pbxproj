@@ -35,6 +35,12 @@
 		A762FD6737C7A110B10F4332 /* OfflineSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A762FD6737C7A110B10F4331 /* OfflineSnapshot.swift */; };
 		C2589BE9A336DD15E2EC6B12 /* PhotosExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2589BE9A336DD15E2EC6B11 /* PhotosExport.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		F11E50000000000000000011 /* FilesExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11E50000000000000000001 /* FilesExtension.swift */; };
+		F11E50000000000000000012 /* FilesExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F11E50000000000000000005 /* FilesExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		F11E50000000000000000013 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = F11E50000000000000000006 /* Localizable.strings */; };
+		F11E50000000000000000014 /* FilesPlaceHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11E50000000000000000008 /* FilesPlaceHandler.swift */; };
+		F11E50000000000000000015 /* StubeFiles in Frameworks */ = {isa = PBXBuildFile; productRef = F11E5000000000000000002B /* StubeFiles */; };
+		F11E50000000000000000016 /* StubeFiles in Frameworks */ = {isa = PBXBuildFile; productRef = F11E5000000000000000002C /* StubeFiles */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -52,6 +58,13 @@
 			remoteGlobalIDString = 33CC111A2044C6BA0003C045;
 			remoteInfo = FLX;
 		};
+		F11E50000000000000000029 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 33CC10E52044A3C60003C045 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F11E50000000000000000021;
+			remoteInfo = FilesExtension;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -63,6 +76,17 @@
 			files = (
 			);
 			name = "Bundle Framework";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F11E50000000000000000025 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F11E50000000000000000012 /* FilesExtension.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -94,6 +118,14 @@
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		F11E50000000000000000001 /* FilesExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FilesExtension.swift; path = ../../ios/FilesExtension/FilesExtension.swift; sourceTree = "<group>"; };
+		F11E50000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = ../../ios/FilesExtension/Info.plist; sourceTree = "<group>"; };
+		F11E50000000000000000003 /* FilesExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FilesExtension.entitlements; sourceTree = "<group>"; };
+		F11E50000000000000000004 /* FilesExtension.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = FilesExtension.xcconfig; sourceTree = "<group>"; };
+		F11E50000000000000000005 /* FilesExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FilesExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F11E50000000000000000007 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = ../../ios/FilesExtension/de.lproj/Localizable.strings; sourceTree = "<group>"; };
+		F11E50000000000000000008 /* FilesPlaceHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FilesPlaceHandler.swift; path = ../../ios/Runner/FilesPlaceHandler.swift; sourceTree = "<group>"; };
+		F11E50000000000000000009 /* Switch.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Switch.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -109,6 +141,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
+				F11E50000000000000000015 /* StubeFiles in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F11E50000000000000000023 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F11E50000000000000000016 /* StubeFiles in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -139,6 +180,7 @@
 			isa = PBXGroup;
 			children = (
 				33FAB671232836740065AC1E /* Runner */,
+				F11E50000000000000000026 /* FilesExtension */,
 				33CEB47122A05771004F2AC0 /* Flutter */,
 				331C80D6294CF71000263BE5 /* RunnerTests */,
 				33CC10EE2044A3C60003C045 /* Products */,
@@ -151,6 +193,7 @@
 			children = (
 				33CC10ED2044A3C60003C045 /* general.app */,
 				331C80D5294CF71000263BE5 /* RunnerTests.xctest */,
+				F11E50000000000000000005 /* FilesExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -187,6 +230,7 @@
 				D31A5C7E40F2B8160C9E7711 /* FileChooser.swift */,
 				27A100042F00000100000001 /* PrivateLinkInbox.swift */,
 				27A100082F00000100000001 /* PageHandoff.swift */,
+				F11E50000000000000000008 /* FilesPlaceHandler.swift */,
 				A762FD6737C7A110B10F4331 /* OfflineSnapshot.swift */,
 				C2589BE9A336DD15E2EC6B11 /* PhotosExport.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -202,6 +246,19 @@
 			children = (
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		F11E50000000000000000026 /* FilesExtension */ = {
+			isa = PBXGroup;
+			children = (
+				F11E50000000000000000001 /* FilesExtension.swift */,
+				F11E50000000000000000002 /* Info.plist */,
+				F11E50000000000000000003 /* FilesExtension.entitlements */,
+				F11E50000000000000000004 /* FilesExtension.xcconfig */,
+				F11E50000000000000000009 /* Switch.xcconfig */,
+				F11E50000000000000000006 /* Localizable.strings */,
+			);
+			path = FilesExtension;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -233,20 +290,43 @@
 				33CC10EA2044A3C60003C045 /* Frameworks */,
 				33CC10EB2044A3C60003C045 /* Resources */,
 				33CC110E2044A8840003C045 /* Bundle Framework */,
+				F11E50000000000000000025 /* Embed App Extensions */,
 				3399D490228B24CF009A79C7 /* ShellScript */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				33CC11202044C79F0003C045 /* PBXTargetDependency */,
+				F11E50000000000000000028 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
 				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
+				F11E5000000000000000002B /* StubeFiles */,
 			);
 			productName = Runner;
 			productReference = 33CC10ED2044A3C60003C045 /* general.app */;
 			productType = "com.apple.product-type.application";
+		};
+		F11E50000000000000000021 /* FilesExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F11E50000000000000000027 /* Build configuration list for FilesExtension */;
+			buildPhases = (
+				F11E50000000000000000022 /* Sources */,
+				F11E50000000000000000023 /* Frameworks */,
+				F11E50000000000000000024 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FilesExtension;
+			packageProductDependencies = (
+				F11E5000000000000000002C /* StubeFiles */,
+			);
+			productName = FilesExtension;
+			productReference = F11E50000000000000000005 /* FilesExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -286,10 +366,12 @@
 			knownRegions = (
 				en,
 				Base,
+				de,
 			);
 			mainGroup = 33CC10E42044A3C60003C045;
 			packageReferences = (
 				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */,
+				F11E5000000000000000002A /* XCLocalSwiftPackageReference "../../../swift/StubeFiles" */,
 			);
 			productRefGroup = 33CC10EE2044A3C60003C045 /* Products */;
 			projectDirPath = "";
@@ -297,6 +379,7 @@
 			targets = (
 				33CC10EC2044A3C60003C045 /* Runner */,
 				331C80D4294CF70F00263BE5 /* RunnerTests */,
+				F11E50000000000000000021 /* FilesExtension */,
 				33CC111A2044C6BA0003C045 /* Flutter Assemble */,
 			);
 		};
@@ -316,6 +399,14 @@
 			files = (
 				33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */,
 				33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F11E50000000000000000024 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F11E50000000000000000013 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -381,10 +472,19 @@
 				D31A5C7E40F2B8160C9E7712 /* FileChooser.swift in Sources */,
 				27A100032F00000100000001 /* PrivateLinkInbox.swift in Sources */,
 				27A100072F00000100000001 /* PageHandoff.swift in Sources */,
+				F11E50000000000000000014 /* FilesPlaceHandler.swift in Sources */,
 				A762FD6737C7A110B10F4332 /* OfflineSnapshot.swift in Sources */,
 				C2589BE9A336DD15E2EC6B12 /* PhotosExport.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F11E50000000000000000022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F11E50000000000000000011 /* FilesExtension.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -401,6 +501,11 @@
 			target = 33CC111A2044C6BA0003C045 /* Flutter Assemble */;
 			targetProxy = 33CC111F2044C79F0003C045 /* PBXContainerItemProxy */;
 		};
+		F11E50000000000000000028 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F11E50000000000000000021 /* FilesExtension */;
+			targetProxy = F11E50000000000000000029 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
@@ -411,6 +516,14 @@
 			);
 			name = MainMenu.xib;
 			path = Runner;
+			sourceTree = "<group>";
+		};
+		F11E50000000000000000006 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				F11E50000000000000000007 /* de */,
+			);
+			name = Localizable.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
@@ -694,6 +807,27 @@
 			};
 			name = Release;
 		};
+		F11E5000000000000000002D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F11E50000000000000000004 /* FilesExtension.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		F11E5000000000000000002E /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F11E50000000000000000004 /* FilesExtension.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		F11E5000000000000000002F /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = F11E50000000000000000004 /* FilesExtension.xcconfig */;
+			buildSettings = {
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -737,6 +871,16 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		F11E50000000000000000027 /* Build configuration list for FilesExtension */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F11E5000000000000000002D /* Debug */,
+				F11E5000000000000000002E /* Release */,
+				F11E5000000000000000002F /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -744,12 +888,26 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage;
 		};
+		F11E5000000000000000002A /* XCLocalSwiftPackageReference "../../../swift/StubeFiles" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../../../swift/StubeFiles;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FlutterGeneratedPluginSwiftPackage;
+		};
+		F11E5000000000000000002B /* StubeFiles */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F11E5000000000000000002A /* XCLocalSwiftPackageReference "../../../swift/StubeFiles" */;
+			productName = StubeFiles;
+		};
+		F11E5000000000000000002C /* StubeFiles */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F11E5000000000000000002A /* XCLocalSwiftPackageReference "../../../swift/StubeFiles" */;
+			productName = StubeFiles;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -3,7 +3,6 @@
 
 use base64::Engine as _;
 use serde::Serialize;
-use stube_sdk::ModuleCtx;
 use stube_sdk::authz::{Authz, ObjectRef, SubjectRef};
 use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::PartialSchema as _;
@@ -11,6 +10,7 @@ use stube_sdk::openapi::openapi::Components;
 use stube_sdk::principal::{Principal, PrincipalKind};
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::scope::{HouseholdTx, TxScope};
+use stube_sdk::{Language, ModuleCtx};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
@@ -116,11 +116,12 @@ pub(crate) struct PhotosAssetLocation {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct PhotosAssetPlace {
+    /// In the language of the reader, as the region and the country's name; a tool gets English.
     city: Option<String>,
     region: Option<String>,
     /// The ISO 3166-1 alpha-2 code.
     country: Option<String>,
-    /// The English name of the country, for people to read; absent when the data has none.
+    /// The name of the country, for people to read; absent when the data has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     country_name: Option<String>,
 }
@@ -234,6 +235,8 @@ pub(crate) async fn call_tool(
         tool.principal(),
         id.uuid(),
         include_hidden,
+        // A tool gets English, as it does in notices.
+        Language::English,
     )
     .await?;
     serde_json::to_value(asset).map_err(|error| Problem::internal(&error))
@@ -397,6 +400,7 @@ pub(crate) async fn get_asset(
     principal: &Principal,
     id: Uuid,
     include_hidden: bool,
+    language: Language,
 ) -> Result<PhotosAsset, Problem> {
     // A link has its own answer, [`link::get_link_asset`].
     if principal.kind() == PrincipalKind::Link {
@@ -419,7 +423,7 @@ pub(crate) async fn get_asset(
         None
     };
     tx.commit().await?;
-    let mut asset = view(id, row, library, has_motion)?;
+    let mut asset = view(id, row, library, has_motion, language)?;
     asset.seen_by_others = seen_by_others;
     Ok(asset)
 }
@@ -536,7 +540,13 @@ pub(crate) fn plain_extension(file_name: &str) -> Option<&str> {
     .then_some(extension)
 }
 
-fn view(id: Uuid, row: AssetRow, library: bool, has_motion: bool) -> Result<PhotosAsset, Problem> {
+fn view(
+    id: Uuid,
+    row: AssetRow,
+    library: bool,
+    has_motion: bool,
+    language: Language,
+) -> Result<PhotosAsset, Problem> {
     let global = |module, kind, id| {
         stube_sdk::GlobalId::from_parts(module, kind, id)
             .map(|global| global.to_string())
@@ -552,14 +562,20 @@ fn view(id: Uuid, row: AssetRow, library: bool, has_motion: bool) -> Result<Phot
     };
     let place =
         (row.place_city.is_some() || row.place_region.is_some() || row.place_country.is_some())
-            .then_some(PhotosAssetPlace {
-                country_name: row
-                    .place_country
-                    .as_ref()
-                    .and_then(|_| crate::place::country_name(row.place_geoname)),
-                city: row.place_city,
-                region: row.place_region,
-                country: row.place_country,
+            .then(|| {
+                let stored = crate::place::Stored {
+                    city: row.place_city,
+                    region: row.place_region,
+                    country: row.place_country.clone(),
+                    geoname: row.place_geoname,
+                };
+                let (city, region, country_name) = crate::place::said_in(stored, language);
+                PhotosAssetPlace {
+                    city,
+                    region,
+                    country: row.place_country,
+                    country_name,
+                }
             });
     let file_path = library.then(|| {
         if row.folder_path.is_empty() {
@@ -778,6 +794,24 @@ mod tests {
         let (_, _, body) = read(&app, id, "").await;
         assert_eq!(body["place"]["country"], "DE");
         assert_eq!(body["place"]["country_name"], "Germany");
+
+        // The reader's language names it, the code stays, and a cache keeps the two apart.
+        let request = http::Request::get(format!("/api/photos/v1/assets/{id}"))
+            .header("authorization", "Bearer timeline-test")
+            .header("accept-language", "de-AT,en;q=0.5")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(app.clone(), request)
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["vary"], "accept-language");
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["place"]["country"], "DE");
+        assert_eq!(body["place"]["country_name"], "Deutschland");
+        assert_eq!(body["place"]["city"], "München");
 
         // A photo beside a border has a city and no country, so no country name either.
         let mut tx = begin(db.db(), home).await;

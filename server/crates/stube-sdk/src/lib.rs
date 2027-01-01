@@ -26,6 +26,7 @@ pub mod icons;
 pub mod idempotency;
 pub mod ids;
 pub mod jobs;
+pub mod language;
 pub mod mcp;
 mod migration;
 mod module;
@@ -118,6 +119,7 @@ pub use jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobError, JobHandler, JobId, JobKind, JobOutcome,
     JobPayload, Jobs, RecurringJob, ScheduleId, ScheduleRequest, typed_handler,
 };
+pub use language::{Language, Languages};
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
 pub use objects::{LinePlace, ObjectResolver, ObjectSummary, SummaryLine};

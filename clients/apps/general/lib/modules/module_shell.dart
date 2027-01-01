@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
-import 'package:flutter/services.dart' show MethodCall, MethodChannel;
+import 'package:flutter/semantics.dart' show SemanticsBinding;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, MethodCall, MethodChannel;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart' show DesktopFolder;
@@ -69,6 +73,7 @@ import 'native_module_mount.dart';
 import 'native_module_page.dart';
 import 'native_modules.dart';
 import 'read_count.dart';
+import 'refusal_watch.dart';
 import 'web_module_mount.dart';
 
 /// What General shows for a signed-in account: the household's modules as destinations, sorted
@@ -322,7 +327,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     reader = _shopping ??= WatchShopping(
       sessionApiClient(
         session,
-        httpClient: widget.httpClient,
+        httpClient: _http,
         isCurrent: () =>
             identical(_shopping, reader) &&
             identical(session, widget.session) &&
@@ -341,11 +346,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   FilesPlace? _place;
 
-  /// Reads whether the Files app shows this household. A place of another one goes.
+  /// Reads whether the Files app or Finder shows this household. A place of another one goes.
   void _readPlace() {
     final session = widget.session;
     final home = session.tokens.household;
-    if (!_ios || home == null) return;
+    if (!(_ios || _mac) || home == null) return;
     final account = session.record.accountKey;
     var place = _place;
     if (place == null || place.household != home || place.account != account) {
@@ -360,7 +365,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         server: session.server.origin,
         api: () => sessionApiClient(
           session,
-          httpClient: widget.httpClient,
+          httpClient: _http,
           isCurrent: current,
           onAuthenticationFailure: _endSession,
         ),
@@ -370,7 +375,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     unawaited(place.read());
   }
 
-  /// The setting, where the Files app can show this household.
+  /// The setting, where the Files app or Finder can show this household.
   Widget _placeTile(List<ModuleItem> items) {
     final place = _place;
     if (place == null) return const SizedBox.shrink();
@@ -383,7 +388,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         FilesPlaceStatus.off when !offered => const SizedBox.shrink(),
         final status => StubeValueTile(
           icon: 'folder',
-          title: says.filesPlace,
+          title: says.filesPlace(finder: place.inFinder),
           value: says.filesPlaceState(status),
           onTap: () => _openAccountPage(place: place),
         ),
@@ -436,7 +441,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       session: session,
       household: home,
       storage: widget.sessions.durableFor(session),
-      httpClient: widget.httpClient,
+      httpClient: _http,
       isCurrent: () =>
           _isCurrentHousehold(home) && identical(widget.session, session),
       onAuthenticationFailure: _endSession,
@@ -465,6 +470,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _copyLifetime?.stop();
       _stopChecks();
       _ended = false;
+      _refused = false;
+      _offerClosed = false;
+      _http.forget();
       WidgetsBinding.instance.addPostFrameCallback((_) => _dropSignInOffer());
       _paired = null;
       _modulesFresh = false;
@@ -477,6 +485,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_personActed);
+    HardwareKeyboard.instance.addHandler(_keyPressed);
+    SemanticsBinding.instance.addSemanticsActionListener(_assistiveActed);
     if (_ios) watchChannel.setMethodCallHandler(_watchRequest);
     _readPlace();
     if (_mac) {
@@ -614,7 +625,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     try {
       found = await sessionObjectResolver(
         widget.session,
-        httpClient: widget.httpClient,
+        httpClient: _http,
         isCurrent: current,
         onAuthenticationFailure: _endSession,
       )([subject.id]);
@@ -678,6 +689,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     if (_mac) _network.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_personActed);
+    HardwareKeyboard.instance.removeHandler(_keyPressed);
+    SemanticsBinding.instance.removeSemanticsActionListener(_assistiveActed);
     widget.incomingLinks?.removeListener(_linksChanged);
     _modules.removeListener(_linksChanged);
     widget.sharedLinks?.removeListener(_takeShared);
@@ -740,7 +754,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return _mounts[id] = WebModuleMount(
       moduleId: id,
       session: widget.session,
-      httpClient: widget.httpClient,
+      httpClient: _http,
       webSession: widget.webSession,
       loadHostPage: widget.loadHostPage!,
       openLink: widget.openInBrowser,
@@ -760,7 +774,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return _nativeMounts[id] = NativeModuleMount(
       moduleId: id,
       session: widget.session,
-      httpClient: widget.httpClient,
+      httpClient: _http,
       factories: [widget.nativeModules[id]!],
       openSourceFile: widget.loadHostPage == null
           ? null
@@ -813,7 +827,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         // One read of its own, which only says it succeeded by notifying.
         final albums = PhotosNewAlbums(
           session: session,
-          httpClient: widget.httpClient,
+          httpClient: _http,
           isCurrent: () =>
               mounted &&
               identical(session, widget.session) &&
@@ -1068,7 +1082,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           apps = await readDynamicApps(
             moduleId: provider.id,
             session: session,
-            httpClient: widget.httpClient,
+            httpClient: _http,
             isCurrent: current,
             onAuthenticationFailure: _endSession,
           );
@@ -1157,7 +1171,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     try {
       found = await recentFiles(
         session: widget.session,
-        httpClient: widget.httpClient,
+        httpClient: _http,
         isCurrent: current,
         onAuthenticationFailure: _endSession,
       );
@@ -1191,7 +1205,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     try {
       news = await readNewPhotos(
         session: widget.session,
-        httpClient: widget.httpClient,
+        httpClient: _http,
         isCurrent: current,
         onAuthenticationFailure: _endSession,
         albumId: album.id,
@@ -1313,7 +1327,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 lifetime: lifetime,
                 source: DesktopFolder.forSession(
                   session,
-                  httpClient: widget.httpClient,
+                  httpClient: _http,
                   isCurrent: copying,
                   onAuthenticationFailure: _endSession,
                 ),
@@ -1326,7 +1340,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 storage: widget.sessions.durableFor(session),
                 session: session,
                 household: home,
-                httpClient: widget.httpClient,
+                httpClient: _http,
                 isCurrent: () =>
                     current() &&
                     (widget.session.tokens.household ?? paired) == home,
@@ -1345,7 +1359,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                   session: session,
                   household: home!,
                   app: phone.id,
-                  httpClient: widget.httpClient,
+                  httpClient: _http,
                   isCurrent: () => current() && _isCurrentHousehold(home),
                   onAuthenticationFailure: _endSession,
                 ),
@@ -1356,7 +1370,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               child: SessionsPage(
                 client: MySessionsClient(
                   session: session,
-                  httpClient: widget.httpClient,
+                  httpClient: _http,
                   isCurrent: current,
                   onAuthenticationFailure: _endSession,
                 ),
@@ -1369,7 +1383,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 onLeft: () => _leftHousehold(session, household.name),
                 client: HouseholdMembersClient(
                   session: session,
-                  httpClient: widget.httpClient,
+                  httpClient: _http,
                   isCurrent: current,
                   onAuthenticationFailure: _endSession,
                 ),
@@ -1578,7 +1592,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         },
         search: (query, cursor, fresh) => searchHousehold(
           session: widget.session,
-          httpClient: widget.httpClient,
+          httpClient: _http,
           isCurrent: () => current() && fresh(),
           onAuthenticationFailure: _endSession,
           query: query,
@@ -1724,7 +1738,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     required Future<bool> Function(String path) showRoute,
   }) => FilesLinkOpener(
     session: widget.session,
-    httpClient: widget.httpClient,
+    httpClient: _http,
     isCurrent: isCurrent,
     onAuthenticationFailure: _endSession,
     showRoute: showRoute,
@@ -2144,7 +2158,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       householdId: household,
       readManifest: () => UiManifestClient.forSession(
         widget.session,
-        httpClient: widget.httpClient,
+        httpClient: _http,
         isCurrent: current,
       ).read(),
       host: host,
@@ -2238,6 +2252,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _offerClosed = false;
       // The system may have stopped offering the page while Hub was away.
       if (_offered case final page?) unawaited(widget.offerPage(page));
       // The greeting and the ages on Home follow the clock, whatever the reads below say.
@@ -2264,6 +2279,58 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   String? _leftNotice;
   VoidCallback? _withdrawSignInOffer;
 
+  /// The server refused this sign-in although it has not ended. Pages then leave signing in to
+  /// the banner.
+  var _refused = false;
+
+  late final _http = RefusalWatch(
+    () => widget.httpClient,
+    onAllAccepted: _acceptedAgain,
+  );
+
+  /// Everything refused has loaded again, so nobody has to sign in.
+  void _acceptedAgain() {
+    if (!mounted || !_refused) return;
+    _dropSignInOffer();
+    setState(() {
+      _refused = false;
+      _offerClosed = false;
+    });
+  }
+
+  /// "Close" keeps the banner away until the person does something again, so that no read of
+  /// Hub's own brings it back.
+  var _offerClosed = false;
+
+  void _personActed(PointerEvent event) {
+    if (event is PointerDownEvent) _offerClosed = false;
+  }
+
+  /// A screen reader also reports where its focus goes, which is not the person doing anything.
+  void _assistiveActed(SemanticsActionEvent event) {
+    if (_assistiveActions.contains(event.type)) _offerClosed = false;
+  }
+
+  static const _assistiveActions = {
+    SemanticsAction.tap,
+    SemanticsAction.longPress,
+    SemanticsAction.increase,
+    SemanticsAction.decrease,
+    SemanticsAction.scrollUp,
+    SemanticsAction.scrollDown,
+    SemanticsAction.scrollLeft,
+    SemanticsAction.scrollRight,
+    SemanticsAction.scrollToOffset,
+    SemanticsAction.customAction,
+    SemanticsAction.setText,
+  };
+
+  bool _keyPressed(KeyEvent event) {
+    // Not the release of the key that pressed "Close".
+    if (event is KeyDownEvent) _offerClosed = false;
+    return false;
+  }
+
   Future<void> _leftHousehold(AccountSession session, String household) {
     _leftNotice = HubTexts.signedOutOf(context).leftHousehold(household);
     return _endSession(session);
@@ -2273,10 +2340,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// not ended it: Hub offers to sign in again and the person stays. Leaving a household ([_leftNotice])
   /// ends it too, before any request has learned of it.
   Future<void> _endSession(AccountSession session) async {
+    final recoveries = _http.recoveries;
     if (_leftNotice == null &&
         !session.tokens.serverConfirmedRevocation &&
         await session.tokens.presence() != TokenPresence.absent) {
-      return _offerSignIn(session);
+      // Looking for the token takes a moment, in which the server may have accepted it again.
+      if (recoveries == _http.recoveries) _offerSignIn(session);
+      return;
     }
     if (!mounted) return;
     _ended = true;
@@ -2298,6 +2368,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// One banner over whichever page is showing, so none needs its own way to sign in again.
   void _offerSignIn(AccountSession session) {
     if (!mounted || !identical(session, widget.session)) return;
+    if (!_refused) setState(() => _refused = true);
+    // Without an app list the page itself offers it.
+    if (_modules.value == null || _offerClosed) return;
     if (_withdrawSignInOffer != null) return;
     final says = HubTexts.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -2313,7 +2386,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             child: Text(says.signInOnceMore),
           ),
           TextButton(
-            onPressed: messenger.hideCurrentMaterialBanner,
+            onPressed: () {
+              _offerClosed = true;
+              messenger.hideCurrentMaterialBanner();
+            },
             child: Text(says.transfers.close),
           ),
         ],
@@ -2339,7 +2415,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   Future<void> _turnOn(ModuleItem module, String household) async {
     final on = await HouseholdModulesClient(
       session: widget.session,
-      httpClient: widget.httpClient,
+      httpClient: _http,
       isCurrent: () => _isCurrentHousehold(household),
       onAuthenticationFailure: _endSession,
     ).turnOn(module.id);
@@ -2367,7 +2443,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         generation == _generation;
     final client = HouseholdModulesClient(
       session: session,
-      httpClient: widget.httpClient,
+      httpClient: _http,
       isCurrent: current,
       onAuthenticationFailure: _endSession,
     );
@@ -2512,13 +2588,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void _failed(StubeProblem problem) {
     _modulesFresh = false;
     _dropDynamicApps();
-    final keep = _modules.value != null && !_mustSignInAgain(problem);
-    if (keep) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(HubTexts.of(context).appsNotRefreshed)),
-      );
+    // A sign-in that ended never gets here: it signs out first. So a 401 is a refusal, which the
+    // banner says, and takes nothing away.
+    final refused = problem.status == 401;
+    if (_modules.value != null && (refused || !_mustSignInAgain(problem))) {
+      if (!refused) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(HubTexts.of(context).appsNotRefreshed)),
+        );
+      }
       return;
     }
+    _dropSignInOffer();
     // Only the paired folder opens over this screen, and it needs no server.
     if (_problem == null || _mustSignInAgain(problem)) _closeModules();
     _retireMounts(notify: false);
@@ -2709,10 +2790,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       household: HouseholdSwitcher(
         key: ValueKey(widget.session.record.accountKey),
         session: widget.session,
-        httpClient: widget.httpClient,
+        httpClient: _http,
         switchTo: _switchHousehold,
         openMembers: (household) => _openAccountPage(household: household),
         onSignInAgain: widget.onSignInAgain,
+        refused: _refused,
         onAuthenticationFailure: _endSession,
       ),
       extra: Column(
@@ -2770,7 +2852,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           BackupHealth(
             key: ValueKey(widget.session),
             session: widget.session,
-            httpClient: widget.httpClient,
+            httpClient: _http,
             onAuthenticationFailure: _endSession,
           ),
           const StubeLanguageTile(icon: 'language'),
@@ -2806,10 +2888,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         key: ValueKey((account.accountKey, widget.session.tokens.household)),
         compact: true,
         session: widget.session,
-        httpClient: widget.httpClient,
+        httpClient: _http,
         switchTo: _switchHousehold,
         openMembers: (household) => _openAccountPage(household: household),
         onSignInAgain: widget.onSignInAgain,
+        refused: _refused,
         onAuthenticationFailure: _endSession,
       ),
       actions: [
@@ -2894,6 +2977,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                           serverOrigin: widget.session.server.origin,
                           openInBrowser: _openModuleInBrowser,
                           onSignInAgain: widget.onSignInAgain,
+                          refused: _refused,
                         ),
                       )
               : hosted(module)
@@ -2909,6 +2993,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                         holdsReadScope: () =>
                             widget.session.tokens.hasScope('${module.id}:read'),
                         onSignInAgain: widget.onSignInAgain,
+                        refused: _refused,
                       )
               : ModuleBrowserLanding(
                   key: ValueKey<String>(module.id),

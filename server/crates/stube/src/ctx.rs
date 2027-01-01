@@ -72,7 +72,7 @@ pub(crate) struct SharedServices {
     /// The inbox behind `ctx.notify()`.
     pub(crate) notify: Arc<stube_notify::NotifyService>,
     /// The shared guarded outbound HTTP client.
-    pub(crate) egress: Arc<stube_egress::Egress>,
+    pub(crate) egress: Arc<dyn HttpOutbound>,
     /// Every job kind, for modules declaring `jobs` and the export jobs.
     pub(crate) kind_registry: Arc<KindRegistry>,
     /// The export service behind `/exports` and its jobs, once the core built it.
@@ -128,7 +128,7 @@ pub(crate) fn shared_services(
     schemas: CompiledSchemas,
     search_config: &stube_search::SearchConfig,
     server_folders: crate::server_folders::ServerFolders,
-    egress: Arc<stube_egress::Egress>,
+    egress: Arc<dyn HttpOutbound>,
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
     let Engines {
@@ -298,8 +298,7 @@ pub(crate) fn module_ctx(
     let activity: Arc<dyn Activity> = concrete;
     let concrete: Arc<stube_notify::NotifyService> = Arc::clone(&services.notify);
     let notify: Arc<dyn stube_sdk::notify::Notify> = concrete;
-    let concrete: Arc<stube_egress::Egress> = Arc::clone(&services.egress);
-    let egress: Arc<dyn HttpOutbound> = concrete;
+    let egress: Arc<dyn HttpOutbound> = Arc::clone(&services.egress);
     let builder = ModuleCtxBuilder::new(
         manifest,
         section,
@@ -319,6 +318,7 @@ pub(crate) fn module_ctx(
             Arc::clone(&services.instance_settings),
         ),
     ))
+    .languages(Arc::new(services.db.clone()))
     .server_folders(Arc::clone(&services.server_folders))
     .cursors(Arc::clone(&services.cursors))
     // Kept only when the manifest declares `search`.

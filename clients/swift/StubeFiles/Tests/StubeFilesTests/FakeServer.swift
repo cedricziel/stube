@@ -66,6 +66,9 @@ final class FakeServer: @unchecked Sendable {
     var nodes: [Node] = []
     var uploads: [Upload] = []
     var expired: Set<String> = []
+    /// The newest first.
+    var trash: [Node] = []
+    var trashed: [String] { trash.map(\.id) }
     /// What each `Idempotency-Key` was answered with.
     var replies: [String: (request: Data, reply: Reply)] = [:]
     private var faults: [Fault] = []
@@ -163,21 +166,16 @@ final class FakeServer: @unchecked Sendable {
                         "new_state": sealed(changes.newState), "has_more": changes.hasMore,
                     ]
                 )
+            case ("spaces", "trash"):
+                guard spaces.contains(where: { $0.id == path[1] }) else { return problem(404, "not-found") }
+                return (200, page(of: trash.filter { $0.space == path[1] }, from: query["cursor"], json: trashJson))
             case ("folders", "children"):
                 let id = folder(path[1])
                 guard nodes.contains(where: { $0.parent == id }) || spaces.contains(where: { $0.root == id }) else {
                     return problem(404, "not-found")
                 }
                 let children = nodes.filter { $0.parent == id }
-                let start = Int(query["cursor"] ?? "0")!
-                let end = min(start + 2, children.count)
-                return (
-                    200,
-                    [
-                        "items": children[start..<end].map(json), "state": "s1",
-                        "next_cursor": end < children.count ? "\(end)" : NSNull(),
-                    ]
-                )
+                return (200, page(of: children, from: query["cursor"], json: json).merging(["state": "s1"]) { $1 })
             case ("files", "content"):
                 guard let node = nodes.first(where: { $0.id == file(path[1]) }) else {
                     return problem(404, "not-found")
@@ -214,6 +212,19 @@ final class FakeServer: @unchecked Sendable {
             default: return problem(404, "not-found")
             }
         }
+    }
+
+    private func page(of nodes: [Node], from cursor: String?, json: (Node) -> [String: Any]) -> [String: Any] {
+        let start = Int(cursor ?? "0")!
+        let end = min(start + 2, nodes.count)
+        return ["items": nodes[start..<end].map(json), "next_cursor": end < nodes.count ? "\(end)" : NSNull()]
+    }
+
+    private func trashJson(_ node: Node) -> [String: Any] {
+        json(node).merging([
+            "original_path": "", "original_ancestor_ids": [String](), "trashed_at": "2026-01-02T03:04:05Z",
+            "trashed_by": NSNull(), "purge_at": "2026-02-02T03:04:05Z",
+        ]) { $1 }
     }
 
     /// Reads differently every time, as the state of a real server does.

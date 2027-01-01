@@ -363,6 +363,7 @@ pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
     tools.extend(crate::deleted::tools()?);
     tools.push(crate::take_over::tool()?);
     tools.push(crate::display::tool()?);
+    tools.push(crate::refresh::tool()?);
     Ok(tools)
 }
 
@@ -400,6 +401,7 @@ impl Calendar {
                 "restore_calendar" => crate::deleted::call_restore(ctx, call, &args).await,
                 "take_over_calendar" => crate::take_over::call(ctx, call, &args).await,
                 "set_display" => crate::display::call(ctx, call, args).await,
+                "refresh_calendar" => crate::refresh::call(ctx, call, args).await,
                 "create_event" => crate::edit::call_create(ctx, call, args).await,
                 "update_event" => crate::edit::call_update(ctx, call, args).await,
                 "move_event" => crate::transfer::call(ctx, call, &args).await,

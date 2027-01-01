@@ -7,22 +7,28 @@ mod deleted;
 mod display;
 mod edit;
 mod export;
+mod feed;
 mod fields;
 mod import;
 mod index;
 mod manage;
 mod occurrences;
+mod refresh;
 mod reminders;
 mod save;
 mod search;
+mod subscriptions;
 mod take_over;
 mod target;
 mod transfer;
 use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::HashSet,
+    sync::{Arc, OnceLock},
+};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
-    Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
+    Capability, CoreProblem, Hosts, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
     PrincipalKind, Problem, TxScope,
     collections::{added::Row, hold_access},
     db::sqlx,
@@ -51,6 +57,7 @@ impl Module for Calendar {
                 Capability::Events,
                 Capability::Search,
                 Capability::Dates,
+                Capability::HttpOutbound(Hosts::Any),
             ])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
@@ -72,6 +79,10 @@ impl Module for Calendar {
         for r in api::routes() {
             c.add(r);
         }
+        for route in subscriptions::routes() {
+            c.add(route);
+        }
+        c.add(refresh::route());
         c.add(import::route(&self.1));
         c.add(save::route());
         for resolver in save::Resolver::ALL {
@@ -82,6 +93,7 @@ impl Module for Calendar {
         COLLECTIONS.contribute(c, self.0.clone());
         ADDED.contribute(c, self.0.clone());
         display::contribute(c, self.0.clone());
+        feed::contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         search::contribute(c, &self.0);
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
@@ -195,6 +207,11 @@ impl Module for Calendar {
                 name: "birthdays",
                 sql: include_str!("../migrations/0010_birthdays.sql"),
             },
+            Migration {
+                version: 11,
+                name: "subscriptions",
+                sql: include_str!("../migrations/0011_subscriptions.sql"),
+            },
         ]
     }
 }
@@ -213,6 +230,8 @@ pub struct Store {
     own: Option<Uuid>,
     /// Those that a person added, the oldest first.
     added: Vec<Row>,
+    /// The added calendars that follow an address and cannot be written to.
+    subscribed: HashSet<Uuid>,
     caller: Uuid,
     read: bool,
     write: bool,
@@ -229,6 +248,17 @@ struct Event {
 // A database diagnostic can contain the submitted event.
 fn database_error(_: sqlx::Error) -> Problem {
     Problem::core(CoreProblem::Internal)
+}
+
+/// Serializes writers that add or replace events in one calendar.
+pub(crate) async fn lock_events(tx: &mut HouseholdTx, place: Place) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("calendar:events:{household}:{}", place.id()))
+        .execute(tx.conn())
+        .await
+        .map_err(database_error)?;
+    Ok(())
 }
 
 /// The range columns, as seconds for `to_timestamp`. An event without a first start is
@@ -296,7 +326,18 @@ impl Store {
         // Who sees these two can change them too.
         let edits = p.scopes().has("calendar:write");
         let place = |kind| move |id| Place::new(id, kind, edits);
-        let added = ADDED.open(ctx, &mut tx, p, (read, edits)).await?;
+        let mut added = ADDED.open(ctx, &mut tx, p, (read, edits)).await?;
+        let subscribed: HashSet<Uuid> =
+            sqlx::query_scalar("SELECT calendar_id FROM subscriptions WHERE household_id=$1")
+                .bind(tx.household().uuid())
+                .fetch_all(tx.conn())
+                .await
+                .map_err(database_error)?
+                .into_iter()
+                .collect();
+        if !read {
+            added.retain(|row| row.edits && !subscribed.contains(&row.id));
+        }
         Ok(Self {
             ctx: ctx.clone(),
             tx,
@@ -304,6 +345,7 @@ impl Store {
             own: opened.private,
             private: opened.private.map(place(CalendarKind::Private)),
             added,
+            subscribed,
             caller,
             read,
             write,
@@ -469,13 +511,7 @@ impl Store {
     /// Lets one request at a time add events to a calendar, so that it stays within what a
     /// newly connected phone can list.
     async fn lock(&mut self, place: Place) -> Result<(), Problem> {
-        let household = self.tx.household().uuid();
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("calendar:events:{household}:{}", place.id()))
-            .execute(self.tx.conn())
-            .await
-            .map_err(database_error)?;
-        Ok(())
+        lock_events(&mut self.tx, place).await
     }
 
     /// Why a write found no room. An ID that somebody else's calendar has taken gets the

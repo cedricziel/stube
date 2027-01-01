@@ -260,34 +260,48 @@ class GermanDevicesTexts extends DevicesTexts {
   String goOn({required bool replaces}) =>
       replaces ? 'Ersetzen und weiter' : 'Weiter';
   @override
-  String get filesPlace => 'In „Dateien“ anzeigen';
+  String filesPlace({required bool finder}) =>
+      finder ? 'Im Finder anzeigen' : 'In „Dateien“ anzeigen';
   @override
   String filesPlaceState(FilesPlaceStatus status) => switch (status) {
     FilesPlaceStatus.on => 'Ein',
+    FilesPlaceStatus.disabled => 'Vom Mac ausgeschaltet',
     FilesPlaceStatus.ended => 'Abgemeldet',
     FilesPlaceStatus.busy => connecting,
     FilesPlaceStatus.off || FilesPlaceStatus.unknown => 'Aus',
   };
   @override
-  String filesPlaceMeaning(FilesPlaceStatus status) => switch (status) {
+  String filesPlaceMeaning(
+    FilesPlaceStatus status, {
+    required bool finder,
+  }) => switch (status) {
     FilesPlaceStatus.on =>
-      'Stube ist in der App „Dateien“. Auch andere Apps finden ${_say('deine', 'Ihre')} Dateien dort, zum Beispiel als Anhang einer E-Mail.',
+      'Stube ist ${_in(finder)}. Auch andere Apps finden ${_say('deine', 'Ihre')} Dateien dort, zum Beispiel als Anhang einer E-Mail.',
+    FilesPlaceStatus.disabled =>
+      'Stube ist in den Einstellungen ${_say('deines', 'Ihres')} Mac ausgeschaltet. ${_say('Öffne', 'Öffnen Sie')} die Systemeinstellungen, ${_say('suche', 'suchen Sie')} nach „Erweiterungen“ und ${_say('schalte', 'schalten Sie')} Stube Hub dort ein.',
     FilesPlaceStatus.ended =>
-      'Die Anmeldung für die App „Dateien“ ist beendet. Sie zeigt ${_say('deine', 'Ihre')} Dateien nicht mehr.',
+      'Die Anmeldung für ${finder ? 'den Finder' : 'die App „Dateien“'} ist beendet. ${_say('Deine', 'Ihre')} Dateien sind dort nicht mehr zu sehen.',
+    _ when finder =>
+      '${_say('Sieh deine', 'Sehen Sie Ihre')} Dateien und geteilten Ordner im Finder. Andere Apps können sie öffnen und anhängen, ohne Hub zu öffnen.',
     _ =>
       '${_say('Sieh deine', 'Sehen Sie Ihre')} Dateien und geteilten Ordner in der App „Dateien“ auf diesem Gerät und ${_say('hänge', 'hängen Sie')} sie an eine E-Mail oder Nachricht an, ohne Hub zu öffnen.',
   };
+  static String _in(bool finder) =>
+      finder ? 'im Finder' : 'in der App „Dateien“';
   @override
   String get filesPlaceEnds =>
       'Eine Abmeldung von Hub oder ein Wechsel des Haushalts schaltet das aus.';
   @override
-  String filesPlaceFailed(FilesPlaceFailure failure) => switch (failure) {
+  String filesPlaceFailed(
+    FilesPlaceFailure failure, {
+    required bool finder,
+  }) => switch (failure) {
     FilesPlaceFailure.outdated =>
       '${_say('Dein', 'Ihr')} Server braucht dafür zuerst eine Aktualisierung.',
     FilesPlaceFailure.server =>
       'Der Server hat es nicht erlaubt oder nicht geantwortet. $_again',
     FilesPlaceFailure.device =>
-      'Das ließ sich in der App „Dateien“ nicht ändern. $_again',
+      'Das ließ sich ${_in(finder)} nicht ändern. $_again',
   };
   @override
   String get turnOn => 'Einschalten';

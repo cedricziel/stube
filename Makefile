@@ -170,6 +170,9 @@ tv-check:
 	cp -R clients/apps/tv/project.yml clients/apps/tv/Sources clients/apps/tv/TopShelf "$$work/clients/apps/tv/"; \
 	cp -R clients/swift/StubeAPI/Package.swift clients/swift/StubeAPI/Sources clients/swift/StubeAPI/Tests "$$work/clients/swift/StubeAPI/"; \
 	(cd "$$work/clients/apps/tv" && xcodegen generate); \
+	if [ "$$(plutil -extract UIRequiredDeviceCapabilities.0 raw "$$work/clients/apps/tv/TopShelf.plist" 2>/dev/null)" != arm64 ]; then \
+		echo "tv-check: App Store Connect refuses a Top Shelf extension that does not require arm64" >&2; exit 1; \
+	fi; \
 	arch=$$(uname -m); \
 	xcodebuild -project "$$work/clients/apps/tv/StubeTV.xcodeproj" -scheme StubeTV -configuration Debug \
 		-destination "generic/platform=tvOS Simulator" \

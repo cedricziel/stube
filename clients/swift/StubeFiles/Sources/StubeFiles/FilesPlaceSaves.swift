@@ -15,29 +15,28 @@ public struct SavedFile: Sendable, Equatable {
 
 /// Saving. Each function may be repeated after any error, also in a new process, and then changes
 /// nothing twice. A draft reaches the server or the function throws: the caller keeps it then.
+@available(macOS 14, *)
 extension FilesPlace {
-    /// Adds `draft` to a folder. A file of that name with the same bytes is the answer as it is,
-    /// one with others throws `PlaceError.nameTaken`. `id` names the draft while its name changes.
+    /// Adds `draft` to a folder. A file of that name with the same bytes is the answer as it is.
+    /// Beside one with others, the answer has a number in its name. `id` names the draft.
     public func add(
         _ draft: URL, named name: String, to folder: String, draft id: String,
         sent: @escaping @Sendable (Int64) -> Void = { _ in }
     ) async throws -> PlaceItem {
         try await saving {
-            let node = try await attach(draft, key: Self.key("add", id), sent: sent) { blob in
-                // A repeat finds the file by its bytes, so it needs no key of its own.
-                try await self.ask {
-                    try await $0.createFile(
-                        body: FilesNewFile(blob: blob, name: name, onConflict: "fail", parent: folder, skipSame: true),
-                        key: UUID().uuidString)
-                }
+            let known = Self.key("add", id)
+            let node = try await attach(draft, key: known, sent: sent) { blob in
+                try await self.addFile(
+                    blob, named: name, in: folder, key: Self.key(known, blob, folder, name), onConflict: "rename")
             }
             return try await shown(node)
         }
     }
 
     /// Replaces the content of the file `id` that had the content version `base` when the draft
-    /// was started. `name` and `folder` say where the draft goes when the file is gone: then it
-    /// lies there, and `PlaceError.gone` is thrown.
+    /// was started. When the file is gone, `name` and `folder` say where a new one with the draft
+    /// goes, and then `PlaceError.gone` is thrown. The system may send the draft again as a new
+    /// file, which `add` finds there.
     public func replace(
         _ id: String, with draft: URL, base: Int64, named name: String, in folder: String,
         sent: @escaping @Sendable (Int64) -> Void = { _ in }
@@ -47,8 +46,8 @@ extension FilesPlace {
             return try await attach(draft, key: known, sent: sent) { blob in
                 let key = Self.key(known, blob)
                 do {
-                    let node = try await self.ask {
-                        try await $0.replaceFileContent(
+                    let node = try await self.ask(under: key) { client, key in
+                        try await client.replaceFileContent(
                             id: Self.local(id), body: ReplaceFileContentBody(blob: blob), key: key,
                             ifMatch: "\"\(base)\"")
                     }
@@ -61,8 +60,12 @@ extension FilesPlace {
                     return SavedFile(item: current, isStale: true)
                 }
             } whenGone: { blob in
+                let key = Self.key(known, blob)
                 do {
-                    try await self.keepBeside(blob, named: name, in: folder, key: Self.key(known, blob))
+                    _ = try await self.addFile(
+                        blob, named: name, in: folder, key: Self.key("new", key, folder, name), onConflict: "fail")
+                } catch let error as StubeResponseError where error.status == 409 {
+                    try await self.keepBeside(blob, named: name, in: folder, key: key)
                 } catch PlaceError.gone {
                     throw PlaceError.refused(status: 404)
                 }
@@ -93,11 +96,35 @@ extension FilesPlace {
     /// Adds the draft beside the file it was started from, under a name of its own.
     private func keepBeside(_ blob: String, named name: String, in folder: String, key: String) async throws {
         let copy = Self.name(name, labelled: draftLabel)
-        _ = try await ask {
-            try await $0.createFile(
-                body: FilesNewFile(blob: blob, name: copy, onConflict: "rename", parent: folder, skipSame: true),
-                key: Self.key("copy", key, folder, copy))
+        _ = try await addFile(
+            blob, named: copy, in: folder, key: Self.key("copy", key, folder, copy), onConflict: "rename")
+    }
+
+    private func addFile(
+        _ blob: String, named name: String, in folder: String, key: String, onConflict: String
+    ) async throws -> FilesNode {
+        try await ask(under: key) { client, key in
+            try await client.createFile(
+                body: FilesNewFile(blob: blob, name: name, onConflict: onConflict, parent: folder, skipSame: true),
+                key: key)
         }
+    }
+
+    /// Asks for a change under a `key` that a repeat has too. The server keeps a refusal under the
+    /// key as well, though it may be over by now. It changed nothing, so another key is safe.
+    func ask<Answer: Sendable>(
+        under key: String, _ change: @Sendable (StubeClient, String) async throws -> Answer
+    ) async throws -> Answer {
+        do {
+            return try await ask { try await change($0, key) }
+        } catch let error where Self.mayBeOver(error) {
+            return try await ask { try await change($0, UUID().uuidString) }
+        }
+    }
+
+    private static func mayBeOver(_ error: any Error) -> Bool {
+        if case PlaceError.gone = error { return true }
+        return [403, 422].contains((error as? StubeResponseError)?.status)
     }
 
     /// Uploads `draft` and hands its hash to `use`. `whenGone` is asked when what `use` needs does
@@ -178,13 +205,13 @@ extension FilesPlace {
         }
     }
 
-    private func shown(_ node: FilesNode) async throws -> PlaceItem {
+    func shown(_ node: FilesNode) async throws -> PlaceItem {
         guard let item = try await items([node]).first else { throw PlaceError.gone }
         return item
     }
 
     /// Tells what the server refuses for good from what is worth another try.
-    private func saving<Answer: Sendable>(_ work: () async throws -> Answer) async throws -> Answer {
+    func saving<Answer: Sendable>(_ work: () async throws -> Answer) async throws -> Answer {
         do {
             return try await work()
         } catch let error as StubeResponseError {
@@ -192,13 +219,16 @@ extension FilesPlace {
                 throw PlaceError.nameTaken(try await item(other))
             }
             if error.status == 507 { throw PlaceError.full }
+            if error.problem?.type == "urn:stube:problem:files:cross-space-move" {
+                throw PlaceError.refused(status: error.status)
+            }
             guard (400..<500).contains(error.status), ![408, 409, 425, 429].contains(error.status) else { throw error }
             throw PlaceError.refused(status: error.status)
         }
     }
 
     /// A key made of `parts`, the same in every process (FNV-1a, once in each direction).
-    private static func key(_ parts: String...) -> String {
+    static func key(_ parts: String...) -> String {
         let bytes = Array(parts.joined(separator: "\n").utf8)
         func hash(_ bytes: some Sequence<UInt8>) -> String {
             String(bytes.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 16)

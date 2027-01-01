@@ -6,6 +6,7 @@ import { phonesDeFormal } from "./phones-de.ts";
 import { uploadDeFormal } from "./upload-de.ts";
 import { importDeFormal } from "./import-de.ts";
 import { albumPageDeFormal } from "./album-de.ts";
+import { peopleDeFormal } from "./people-de.ts";
 import { albumsDeFormal } from "./albums-de.ts";
 import { de } from "./de.ts";
 import type { PhotosTexts } from "./index.ts";
@@ -14,6 +15,7 @@ import type { PhotosTexts } from "./index.ts";
 export const deFormal: PhotosTexts = {
   ...de,
   albums: albumsDeFormal,
+  people: peopleDeFormal,
   albumPhotos: albumPhotosDeFormal,
   phones: phonesDeFormal,
   imports: importDeFormal,
@@ -38,6 +40,7 @@ export const deFormal: PhotosTexts = {
   viewer: { ...de.viewer, originalFailed: "Das Original lässt sich nicht anzeigen; Sie sehen die Vorschau" },
   empty: {
     ...de.empty,
+    person: { ...de.empty.person, description: "Zurzeit sehen Sie kein Foto von ihr." },
     favourites: (kind) => ({
       ...de.empty.favourites(kind),
       description: `Markieren Sie ein ${kind === "video" ? "Video" : "Foto"} als Favorit, dann erscheint es hier.`,

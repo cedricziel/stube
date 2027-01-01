@@ -34,9 +34,10 @@
   import AlbumMenu from "./AlbumMenu.svelte";
   import type { AlbumStep, AskAlbum } from "./album-actions.ts";
   import PhotosSidebar from "./PhotosSidebar.svelte";
-  import { parseAssetRoute } from "./routes.ts";
+  import { parseAssetRoute, type Section } from "./routes.ts";
   import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
+  import { facesAreOn, parsePersonRoute, PEOPLE_PATH, personPath } from "./people.ts";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
   import { photosTexts, translated } from "./texts/index.ts";
@@ -58,6 +59,7 @@
     fetchBuckets,
     monthLabel,
     tileId,
+    type Shown,
     type TimelineAsset,
     type TimelineBucket,
   } from "./timeline.ts";
@@ -92,12 +94,12 @@
   });
   const texts = photosTexts();
   /**
-   * The route of the timeline: the last one that was not the Albums screen or a single asset. The
+   * The route of the timeline: the last one that was not the Albums or People screen or a single asset. The
    * timeline keeps working from it while either is on top, so it is neither reset nor reloaded.
    */
   let route: Route = $state(
     untrack(() =>
-      parseAlbumRoute(ctx.route.path) || parseAssetRoute(ctx.route.path)
+      parseAlbumRoute(ctx.route.path) || parseAssetRoute(ctx.route.path) || ctx.route.path === PEOPLE_PATH
         ? { path: "/", query: new URLSearchParams() }
         : ctx.route,
     ),
@@ -151,7 +153,7 @@
   function dropFiles(event: DragEvent): void {
     if (!carriesFiles(event)) return;
     event.preventDefault();
-    if (canUpload && !onAlbums && assetRoute === null)
+    if (canUpload && !away && assetRoute === null)
       uploads.add([...(event.dataTransfer?.files ?? [])]);
   }
   /** The route on screen. */
@@ -171,6 +173,36 @@
   /** What the route asks of the Albums section, `null` outside it and for a session without albums. */
   const albumRoute = $derived(albumsAllowed ? parseAlbumRoute(current.path) : null);
   const onAlbums = $derived(albumRoute !== null);
+  const onPeople = $derived(albumsAllowed && current.path === PEOPLE_PATH);
+  /** Whether another screen lies over the timeline. */
+  const away = $derived(onAlbums || onPeople);
+  /** Whose photos the timeline shows: `null` for all photos, `undefined` for an address of nobody. */
+  const person = $derived(albumsAllowed ? parsePersonRoute(route.path) : null);
+  /** The person whose page was open last, who takes the focus back on the People screen. */
+  let lastPerson: string | null = $state(null);
+  $effect(() => {
+    if (person) lastPerson = person;
+  });
+  // The People screen and the title of a person's page come when they are first wanted.
+  const loadPeople = (): Promise<typeof import("./People.svelte")> => import("./People.svelte");
+  const loadPersonHead = (): Promise<typeof import("./PersonHead.svelte")> => import("./PersonHead.svelte");
+  /** Whether the household lets Stube recognise faces; `null` until that is known. */
+  let faces: boolean | null = $state(null);
+  /** Whether that was answered, or could not be. */
+  let facesAsked = $state(false);
+  let faceReads = 0;
+  async function checkFaces(): Promise<void> {
+    if (!albumsAllowed) return;
+    const mine = ++faceReads;
+    try {
+      const on = await facesAreOn(ctx.api, ctx.signal);
+      if (mine !== faceReads) return;
+      faces = on;
+    } catch {
+      // Asked again when the window gets the focus.
+    }
+    facesAsked = true;
+  }
   /** What the route asks of the single-asset viewer, `null` outside `/asset`. */
   const assetRoute = $derived(parseAssetRoute(current.path));
   /** Whether the single asset is up; the timeline stays hidden until then. */
@@ -204,19 +236,20 @@
   /** Kept here, as the tabs move from one title line to the other. */
   let albumNews = $state(0);
   /** The tab whose focus waits for a title line that is not there yet. */
-  let heldFocus: "albums" | null = null;
-  function selectSection(section: "timeline" | "albums"): void {
+  let heldFocus: Section | null = null;
+  function selectSection(section: Section): void {
     heldFocus = null;
     // The tabs of the other title line take over, and the chosen one keeps the focus.
     if (focusedElement()?.closest("nav[data-photos-sections]")) {
-      // The albums line comes with its screen, which may still be on its way.
-      if (section === "albums") heldFocus = section;
+      // The line of another screen comes with it, and it may still be on its way.
+      if (section !== "timeline") heldFocus = section;
       void tick().then(() => {
         focusSection(section);
       });
     }
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
-    else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
+    else if (section === "people") ctx.navigate(PEOPLE_PATH);
+    else ctx.navigate(timelineQuery ? `${timelinePath}?${timelineQuery}` : timelinePath);
   }
 
   const focusSection = (section: string): void => {
@@ -233,6 +266,7 @@
 
   /** The timeline's own query, which the Timeline tab goes back to. */
   const timelineQuery = $derived(route.query.toString());
+  const timelinePath = $derived(parsePersonRoute(route.path) === null ? route.path : "/");
   /** Whether the timeline has been read; a visit that starts on Albums leaves it for later. */
   let timelineStarted = false;
   let buckets: readonly TimelineBucket[] = $state([]);
@@ -392,7 +426,7 @@
   $effect(() => {
     if (!adding) return;
     const same =
-      !onAlbums &&
+      !away &&
       (addingOne ||
         (selecting &&
           selection.ids.size === addIds.length &&
@@ -415,7 +449,7 @@
     if (ctx.signal.aborted) return;
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    if (onAlbums) page?.querySelector<HTMLElement>("[data-albums-heading]")?.focus();
+    if (away) page?.querySelector<HTMLElement>("[data-albums-heading], [data-people-heading]")?.focus();
     else viewport?.focus();
   }
   /** Why an action on the choice did not work, shown while the choice is still the one it left. */
@@ -673,7 +707,9 @@
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
 
-  const view = $derived(route.query.get("view") ?? "timeline");
+  const view = $derived(person === null ? (route.query.get("view") ?? "timeline") : "person");
+  /** What the requests ask for. */
+  const shown: Shown = $derived(person ? { person } : view);
   /** The selected assets as the grid shows them. */
   const chosen = $derived(loadedItems.filter((item) => selection.ids.has(item.id)));
   const favourites = $derived(view === "favourites");
@@ -704,7 +740,7 @@
     if (next === "photo" || next === "video") query.set("kind", next);
     else query.delete("kind");
     const text = query.toString();
-    ctx.navigate(text ? `${route.path}?${text}` : route.path);
+    ctx.navigate(text ? `${timelinePath}?${text}` : timelinePath);
   }
 
   function showView(next: string): void {
@@ -712,7 +748,7 @@
     if (next === "favourites" || next === "archive") query.set("view", next);
     else query.delete("view");
     const text = query.toString();
-    ctx.navigate(text ? `${route.path}?${text}` : route.path);
+    ctx.navigate(text ? `${timelinePath}?${text}` : timelinePath);
   }
 
   /** One row of pills stands for the view and the media type where there is no sidebar. */
@@ -723,7 +759,7 @@
     if (next === "favourites" || next === "archive") query.set("view", next);
     else if (next !== "all") query.set("kind", next);
     const text = query.toString();
-    ctx.navigate(text ? `${route.path}?${text}` : route.path);
+    ctx.navigate(text ? `${timelinePath}?${text}` : timelinePath);
   }
 
   const placeTitle = $derived(
@@ -885,7 +921,7 @@
   const pending: {
     bucket: TimelineBucket;
     previous: MonthState | undefined;
-    view: string;
+    shown: Shown;
     generation: number;
     signal: AbortSignal;
     request?: Promise<void>;
@@ -952,7 +988,7 @@
       void fetchBucketContents(
         ctx.api,
         job.bucket,
-        job.view,
+        job.shown,
         kind,
         job.previous?.etag ?? null,
         job.signal,
@@ -1050,7 +1086,7 @@
     pending.push({
       bucket,
       previous: current,
-      view,
+      shown,
       generation,
       signal: loadSignal,
       request,
@@ -1076,11 +1112,15 @@
 
   /** Reads the month list; false when the view changed meanwhile, so the answer was dropped. */
   async function refreshList(): Promise<boolean> {
+    if (person === undefined) {
+      loading = false;
+      return false;
+    }
     const started = generation;
     try {
       const response = await fetchBuckets(
         ctx.api,
-        view,
+        shown,
         kind,
         listEtag,
         loadSignal,
@@ -1098,6 +1138,16 @@
       listFailed = true;
       // As for a month: what may pass takes nothing off the screen, nor a dialog open over it.
       if (buckets.length > 0 && keepsItems(error)) return true;
+      if (person && error instanceof ProblemError && error.status === 404) {
+        // Gone meanwhile, and their photos with them: the empty page says so.
+        viewerOpen = false;
+        leaveSelecting();
+        buckets = [];
+        contents = {};
+        listEtag = null;
+        problem = null;
+        return true;
+      }
       // Also one the server does not explain offers another try.
       problem = readProblem(error, texts.timeline.loadFailed);
       return true;
@@ -1407,7 +1457,7 @@
   // Esc is its own.
   let page: HTMLElement | undefined = $state();
   function onPageKeydown(event: KeyboardEvent): void {
-    if (onAlbums) return;
+    if (away) return;
     if (event.key !== "Escape" || event.defaultPrevented || !selecting || viewerOpen) return;
     const target = event.target as Element;
     if (target.closest("dialog") || !page?.contains(target)) return;
@@ -1465,9 +1515,10 @@
     }
   }
 
-  /** A link or a guest that opens the Albums screen directly is sent to the timeline, once. */
+  /** A link or a guest that opens the Albums or People screen directly is sent to the timeline, once. */
   function leaveAlbumsWithoutAccess(at: Route): boolean {
-    if (albumsAllowed || parseAlbumRoute(at.path) === null) return false;
+    if (albumsAllowed) return false;
+    if (parseAlbumRoute(at.path) === null && at.path !== PEOPLE_PATH && parsePersonRoute(at.path) === null) return false;
     redirected = { path: "/", query: new URLSearchParams() };
     current = redirected;
     ctx.navigate("/", { replace: true });
@@ -1479,7 +1530,7 @@
   async function checkTimeline(returned: boolean): Promise<boolean> {
     if (!timelineStarted) return true;
     // A timed run waits while the member is at work; coming back reads whatever is going on.
-    if (!returned && (onAlbums || loading || bulkBusy || ranging || scrubbing)) return true;
+    if (!returned && (away || loading || bulkBusy || ranging || scrubbing)) return true;
     listFailed = false;
     await keepingPlace(() => revalidate(!returned));
     return !failedMonths() && !listFailed;
@@ -1515,9 +1566,14 @@
     });
     const focus = () => {
       void checkHome();
+      void checkFaces();
     };
     window.addEventListener("focus", focus);
     const stopFresh = keepFresh(checkTimeline, LIST_MS);
+    const stopFaces = keepFresh(async () => {
+      if (onPeople) await checkFaces();
+      return true;
+    }, LIST_MS);
     const stopEvents = ctx.events.subscribe(["photos/asset"], () => {
       if (timelineStarted) void revalidate();
     });
@@ -1528,7 +1584,7 @@
         redirected = null;
         if (next.path === mine.path && next.query.toString() === "") return;
       }
-      const cameFromAlbums = onAlbums || assetRoute !== null;
+      const cameFromAlbums = away || assetRoute !== null;
       current = next;
       if (openAlbum !== albumStep?.id) albumStep = null;
       if (leaveAlbumsWithoutAccess(next)) return;
@@ -1538,14 +1594,16 @@
         endScrub();
         return;
       }
-      if (albumsAllowed && parseAlbumRoute(next.path) !== null) {
+      if (albumsAllowed && (parseAlbumRoute(next.path) !== null || next.path === PEOPLE_PATH)) {
         // The timeline stays as it is, but nothing of it may stay open or running under Albums: an
         // open viewer is a modal dialog, which would leave the visible page inert.
         viewerOpen = false;
         endScrub();
+        if (next.path === PEOPLE_PATH) void checkFaces();
         return;
       }
-      const queryChanged = next.query.toString() !== route.query.toString();
+      const queryChanged =
+        next.query.toString() !== route.query.toString() || (albumsAllowed ? parsePersonRoute(next.path) : null) !== person;
       if (queryChanged) {
         // A write for the view left behind is not this one's to answer.
         bulkRun += 1;
@@ -1573,16 +1631,18 @@
       getComputedStyle(document.documentElement).getPropertyValue("--space-16"),
     );
     if (Number.isFinite(unit) && unit > 0) spaceUnit = unit;
-    if (!onAlbums) {
+    if (!away) {
       timelineStarted = true;
       void initialize();
     }
     leaveAlbumsWithoutAccess(current);
     // After the timeline's own reads: the button may come a moment later.
     void checkHome();
+    void checkFaces();
     return () => {
       window.removeEventListener("focus", focus);
       stopFresh();
+      stopFaces();
       stopEvents();
       stopRoute();
       stopUploads();
@@ -1650,12 +1710,16 @@
   />
 {/snippet}
 
-{#snippet sections(current: "timeline" | "albums")}
-  <PhotosNav api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} onshown={tabsShown} />
+{#snippet sections(current: Section)}
+  <PhotosNav people={faces === true} api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} onshown={tabsShown} />
 {/snippet}
 
 {#snippet timelineTabs()}
   {@render sections("timeline")}
+{/snippet}
+
+{#snippet peopleTabs()}
+  {@render sections("people")}
 {/snippet}
 
 {#snippet albumTabs()}
@@ -1706,7 +1770,7 @@
   ondrop={dropFiles}
 >
   <!-- First in the tab order, seen only with the keyboard: past the sidebar and the header. -->
-  {#if !onAlbums && buckets.length > 0 && !selecting}
+  {#if !away && buckets.length > 0 && !selecting}
     <button
       type="button"
       class="skip"
@@ -1724,14 +1788,20 @@
         ? albumRoute.kind === "detail"
           ? albumRoute.id
           : "albums"
-        : favourites
+        : onPeople || person !== null
+          ? "people"
+          : favourites
           ? "favourites"
           : archive
             ? "archive"
             : "timeline"}
       albums={albumsAllowed}
+      people={faces === true}
       {changes}
       onview={showView}
+      onpeople={() => {
+        ctx.navigate(PEOPLE_PATH);
+      }}
       onallalbums={() => {
         ctx.navigate(ALBUMS_PATH);
       }}
@@ -1778,6 +1848,22 @@
     </Lazy>
     {/key}
   {/if}
+  {#if onPeople}
+    <Lazy load={loadPeople}>
+      {#snippet children({ default: People })}
+        <People
+          api={ctx.api}
+          signal={ctx.signal}
+          off={faces === null && !facesAsked ? null : faces === false}
+          from={lastPerson}
+          onopen={(id: string) => {
+            ctx.navigate(personPath(id));
+          }}
+          tabs={compact ? peopleTabs : undefined}
+        />
+      {/snippet}
+    </Lazy>
+  {/if}
   {#if assetRoute}
     <AssetLink
       id={assetRoute.kind === "detail" ? assetRoute.id : null}
@@ -1793,18 +1879,37 @@
       }}
     />
   {/if}
-  <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
+  <div class="pane" hidden={away || (assetRoute !== null && assetStatus !== "ready")}>
   <header class="topbar" class:narrow={compact} class:slim class:tight={pageWidth > 0 && pageWidth < 340} class:crowded={pageWidth > 0 && pageWidth < 370}>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
-    {#if compact && albumsAllowed && !onAlbums}
+    {#if person !== null && away}
+      <!-- Read again, and given the focus, when the same person is opened again. -->
+    {:else if person !== null}
+      {#key person}
+        <Lazy load={loadPersonHead}>
+          {#snippet children({ default: PersonHead })}
+            <PersonHead
+              api={ctx.api}
+              signal={ctx.signal}
+              id={person ?? null}
+              gone={!loading && !problem && buckets.length === 0}
+              {compact}
+              onback={() => {
+                ctx.navigate(PEOPLE_PATH);
+              }}
+            />
+          {/snippet}
+        </Lazy>
+      {/key}
+    {:else if compact && albumsAllowed && !away}
       {@render timelineTabs()}
       <!-- The tabs stand where the title was; a screen reader still hears which view this is. -->
       <h1 class="unseen">{placeTitle}</h1>
     {:else}
       <h1>{placeTitle}</h1>
     {/if}
-    {#if members && !compact}
+    {#if members && !compact && person === null}
       <div class="pills" bind:this={views}>
         <RadioGroup
           variant="chips"
@@ -1816,7 +1921,7 @@
         />
       </div>
     {/if}
-    <span class="spacer"></span>
+    {#if person === null}<span class="spacer"></span>{/if}
     {#if buckets.length > 0 && !compact}
       <!-- While selecting, the selection bar draws the month jump; this one holds its place. -->
       {@render monthJump(selecting)}
@@ -1833,7 +1938,7 @@
         >{texts.timeline.select}</Button>
       </span>
     {/if}
-    {#if canUpload}
+    {#if canUpload && person === null}
       <Button variant="primary" class={slim ? "slim-upload" : ""} title={texts.timeline.upload} onclick={() => picker?.click()}>
         {#if slim}<Icon name="upload" />{/if}
         <span class:unseen={slim}>{texts.timeline.upload}</span>
@@ -1851,7 +1956,7 @@
       />
     {/if}
     </div>
-    {#if members && compact}
+    {#if members && compact && person === null}
       <div class="pills filters" bind:this={views}>
         <RadioGroup
           variant="chips"
@@ -2034,8 +2139,8 @@
       }}
       signal={ctx.signal}
       onclose={() => {
-        // A viewer left behind by a move to Albums puts focus there, not on a tile that is hidden.
-        if (onAlbums) page?.querySelector<HTMLElement>("[data-albums-heading]")?.focus();
+        // A viewer left behind by a move to Albums or People puts focus there, not on a tile that is hidden.
+        if (away) page?.querySelector<HTMLElement>("[data-albums-heading], [data-people-heading]")?.focus();
         else revealActive();
       }}
     />

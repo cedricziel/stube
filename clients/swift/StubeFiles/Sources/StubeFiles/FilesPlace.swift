@@ -11,12 +11,14 @@ import StubeAPI
 
 /// Why the place cannot answer, beside an error of the connection or the server.
 public enum PlaceError: Error, Equatable {
-    /// Another file or folder has the name.
+    /// Another file or folder has the name. Never told to the system, which would rename that one.
     case nameTaken(PlaceItem)
     /// The server will not take the draft, however often it is asked.
     case refused(status: Int)
     /// No room is left for the member.
     case full
+    /// The folder holds something, which the caller did not expect.
+    case notEmpty
     /// It does not exist, or the member may not view it. The server does not say which.
     case gone
     /// The anchor is too old, or what the member may view changed: the system has to list again.
@@ -43,6 +45,7 @@ typealias Digest = @Sendable (URL) throws -> Data
 
 /// Answers what the Files app and Finder ask about a household's files. Keeps no index: the
 /// system stores the items, and the server is asked each time.
+@available(macOS 14, *)
 public actor FilesPlace {
     /// The most IDs the server takes at once.
     private static let batch = 100
@@ -140,24 +143,29 @@ public actor FilesPlace {
         var next = PlaceAnchor(current)
         let lost = anchor.spaces.filter { next.spaces[$0.key] == nil }.map(\.value.root)
         var changed: Set<String> = []
+        var destroyed: [(FilesSpace, Set<String>)] = []
         var more = false
         // Each is asked: the server writes a state differently every time, so two that differ
         // do not mean that something changed.
-        for (id, known) in anchor.spaces.sorted(by: { $0.key < $1.key }) where next.spaces[id] != nil {
-            let page = try await changes(of: id, since: known.state)
+        for space in current {
+            guard let known = anchor.spaces[space.id] else { continue }
+            let page = try await changes(of: space.id, since: known.state)
             let ids = page.created + page.updated + page.destroyed
             // The old state stays when nothing happened, so that the anchor stays the same too.
-            next.spaces[id]?.state = ids.isEmpty && !page.hasMore ? known.state : page.newState
+            next.spaces[space.id]?.state = ids.isEmpty && !page.hasMore ? known.state : page.newState
             changed.formUnion(ids)
+            destroyed.append((space, Set(page.destroyed)))
             more = more || page.hasMore
         }
         // A file that moved to another space counts as destroyed in its old one.
         let ids = changed.subtracting(current.map(\.root)).sorted()
-        let found = try await find(ids)
+        var found = try await find(ids)
+        let missing = Set(ids).subtracting(found.map(\.id))
+        for (space, ids) in destroyed { found += try await latest(ids.intersection(missing), inTrashOf: space) }
         // Always all spaces, because no change state tells of a new name.
         return PlaceChanges(
             updated: current.map { PlaceItem($0, homeName: homeName) } + found,
-            deleted: lost + Set(ids).subtracting(found.map(\.id)).sorted(), anchor: next, more: more)
+            deleted: lost + missing.subtracting(found.map(\.id)).sorted(), anchor: next, more: more)
     }
 
     private func changes(of space: String, since state: String) async throws -> FilesChanges {
@@ -193,7 +201,7 @@ public actor FilesPlace {
         }
     }
 
-    private func readSpaces() async throws -> [FilesSpace] {
+    func readSpaces() async throws -> [FilesSpace] {
         spaces = try await ask { try await $0.listSpaces() }.items
         return spaces
     }

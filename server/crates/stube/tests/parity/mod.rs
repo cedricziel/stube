@@ -104,6 +104,16 @@ impl Fixture {
         modules: Vec<Box<dyn stube_sdk::Module>>,
         extra_env: &[(&str, &str)],
     ) -> Self {
+        Self::with_modules_env_and_egress(modules, extra_env, None).await
+    }
+
+    /// [`Self::with_modules_and_env`] with the guarded outbound client that the server hands
+    /// to its modules.
+    pub async fn with_modules_env_and_egress(
+        modules: Vec<Box<dyn stube_sdk::Module>>,
+        extra_env: &[(&str, &str)],
+        egress: Option<Arc<dyn stube_sdk::HttpOutbound>>,
+    ) -> Self {
         let db = TestDb::new().await.unwrap();
         let dir = TempDir::new().unwrap();
         let addr = format!("127.0.0.1:{}", net::closed_port());
@@ -116,6 +126,10 @@ impl Fixture {
                 .map(|(key, value)| (*key, (*value).to_owned())),
         );
         let loaded = server::load(&sources(&env, &dir), modules).unwrap();
+        let loaded = match egress {
+            Some(egress) => loaded.with_egress(egress),
+            None => loaded,
+        };
         let running = serve(loaded, Router::new());
         running.wait_ready(&addr).await;
 
@@ -757,6 +771,8 @@ impl Fixture {
             "music:read".to_owned(),
             "photos:read".to_owned(),
             "photos:write".to_owned(),
+            "workflows:read".to_owned(),
+            "workflows:write".to_owned(),
         ])
         .bind(
             tool_names()
@@ -770,6 +786,7 @@ impl Fixture {
                     "calendar_restore_calendar".to_owned(),
                     "calendar_take_over_calendar".to_owned(),
                     "calendar_set_display".to_owned(),
+                    "calendar_refresh_calendar".to_owned(),
                     "calendar_create_event".to_owned(),
                     "calendar_update_event".to_owned(),
                     "calendar_list_events".to_owned(),
@@ -884,10 +901,17 @@ impl Fixture {
                     "photos_list_person_faces".to_owned(),
                     "photos_list_asset_faces".to_owned(),
                     "photos_update_person".to_owned(),
+                    "photos_merge_persons".to_owned(),
+                    "photos_split_person".to_owned(),
+                    "photos_assign_face".to_owned(),
+                    "photos_delete_person".to_owned(),
                     "photos_suggest_album".to_owned(),
                     "photos_get_album_suggestion".to_owned(),
                     "photos_list_phone_backups".to_owned(),
                     "photos_set_state".to_owned(),
+                    "workflows_list".to_owned(),
+                    "workflows_create".to_owned(),
+                    "workflows_get".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
         )
@@ -970,6 +994,21 @@ impl Fixture {
             "exp": now + 600, "iat": now, "jti": Uuid::now_v7(), "client_id": "stube-web",
             "scope": scopes, "kind": "user", "sid": Uuid::now_v7(), "auth_time": now,
             "hh": self.home.to_string(),
+        });
+        jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
+    }
+
+    /// A web session of `account` in `household`, at this server.
+    pub fn web_token_in(&self, household: HouseholdId, account: AccountId, scopes: &str) -> String {
+        use stube_identity::tokens::jwt;
+
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let claims = serde_json::json!({
+            "iss": format!("http://{}", self.addr), "sub": account.to_string(),
+            "aud": format!("http://{}/api", self.addr), "exp": now + 600, "iat": now,
+            "jti": Uuid::now_v7(), "client_id": "stube-web", "scope": scopes,
+            "kind": "user", "sid": Uuid::now_v7(), "auth_time": now,
+            "hh": household.to_string(),
         });
         jwt::sign(&self.key, jwt::ACCESS_TYP, &claims).unwrap()
     }

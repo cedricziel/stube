@@ -5,7 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:stube_core/stube_core.dart' show CoreApi, StubeProblem;
 import 'package:stube_module/stube_module.dart' show StubeClient;
 
-/// Hub's native side, which adds Stube to the Files app. Older installations lack it.
+/// Whether the system's place for files is Finder, and not the Files app.
+bool get _mac => defaultTargetPlatform == TargetPlatform.macOS;
+
+/// Hub's native side, which adds Stube to the Files app or Finder. Older installations lack it.
 const filesPlaceChannel = OptionalMethodChannel(
   'dev.stube.general/files_place',
 );
@@ -20,9 +23,9 @@ Future<Object?> _change(String method, [Map<String, Object?>? arguments]) =>
           onTimeout: () => throw PlatformException(code: 'timeout'),
         );
 
-/// Takes Stube out of the Files app because nobody is signed in to Hub.
+/// Takes Stube out of the Files app or Finder because nobody is signed in to Hub.
 Future<void> endFilesPlace() async {
-  if (defaultTargetPlatform != TargetPlatform.iOS) return;
+  if (defaultTargetPlatform != TargetPlatform.iOS && !_mac) return;
   try {
     await filesPlaceChannel.invokeMethod<void>('turnOff');
   } on PlatformException {
@@ -30,7 +33,7 @@ Future<void> endFilesPlace() async {
   }
 }
 
-/// How Stube stands in the Files app.
+/// How Stube stands in the Files app or Finder.
 enum FilesPlaceStatus {
   /// This installation cannot say, so nothing is offered.
   unknown,
@@ -43,6 +46,9 @@ enum FilesPlaceStatus {
 
   /// It is there.
   on,
+
+  /// It is there, but turned off in the Mac's System Settings.
+  disabled,
 
   /// Its sign-in ended.
   ended,
@@ -60,7 +66,7 @@ enum FilesPlaceFailure {
   device,
 }
 
-/// Shows Stube in the Files app for one account in one household of Hub.
+/// Shows Stube in the Files app or Finder for one account in one household of Hub.
 ///
 /// It hands the native side a code that works once, never a token of Hub.
 final class FilesPlace extends ChangeNotifier {
@@ -87,6 +93,9 @@ final class FilesPlace extends ChangeNotifier {
 
   /// Whether Hub still shows this account and household.
   final bool Function() isCurrent;
+
+  /// Whether it is in Finder, and not in the Files app.
+  bool get inFinder => _mac;
 
   /// How it stands.
   FilesPlaceStatus get status => _status;
@@ -128,12 +137,13 @@ final class FilesPlace extends ChangeNotifier {
       if (overtaken()) return;
       var status = switch (found?['status']) {
         'on' => FilesPlaceStatus.on,
+        'disabled' => FilesPlaceStatus.disabled,
         'ended' => FilesPlaceStatus.ended,
         'off' => FilesPlaceStatus.off,
         _ => FilesPlaceStatus.unknown,
       };
       final there =
-          status == FilesPlaceStatus.on || status == FilesPlaceStatus.ended;
+          status != FilesPlaceStatus.off && status != FilesPlaceStatus.unknown;
       if (there &&
           (found?['household'] != household || found?['account'] != account)) {
         await filesPlaceChannel.invokeMethod<void>('turnOff');
@@ -157,7 +167,7 @@ final class FilesPlace extends ChangeNotifier {
       final name = (await core.getHousehold()).name;
       final code = (await core.createFilesProviderSignIn()).code;
       if (!isCurrent()) return;
-      await _change('turnOn', {
+      final answer = await _change('turnOn', {
         'code': code,
         'server': '$server',
         'name': name,
@@ -166,7 +176,11 @@ final class FilesPlace extends ChangeNotifier {
       });
       // Hub changed the account while the device was adding it.
       if (!isCurrent()) return await endFilesPlace();
-      _show(FilesPlaceStatus.on);
+      _show(
+        answer is Map && answer['status'] == 'disabled'
+            ? FilesPlaceStatus.disabled
+            : FilesPlaceStatus.on,
+      );
     } on StubeProblem catch (problem) {
       _show(
         before,

@@ -1,5 +1,6 @@
 import '../backup/automatic_backup.dart' show ScheduleFailure;
 import '../backup/backup_policy.dart' show CellularUse;
+import '../counts.dart';
 import 'backup_rules_words.dart';
 
 /// German, with "du" or, when [formal], with "Sie". The phone's backup is "Sicherung".
@@ -181,7 +182,7 @@ class GermanBackupRulesWords extends BackupRulesWords {
   String albumsSelected(int n) => switch (n) {
     0 => 'Keine Alben ausgewählt',
     1 => '1 Album ausgewählt',
-    _ => '$n Alben ausgewählt',
+    _ => '${n.german} Alben ausgewählt',
   };
 
   @override
@@ -198,7 +199,7 @@ class GermanBackupRulesWords extends BackupRulesWords {
       count == 1 ? '1 Objekt' : '$figure Objekte';
 
   @override
-  String unreadFromCloud(int n) => '$n nicht aus iCloud lesbar';
+  String unreadFromCloud(int n) => '${n.german} nicht aus iCloud lesbar';
 
   @override
   String get sharedUnseen =>
@@ -230,7 +231,7 @@ class GermanBackupRulesWords extends BackupRulesWords {
   @override
   String stillStopping(int n) => n == 1
       ? 'Wird noch angehalten: 1 Objekt wird noch gesendet.'
-      : 'Wird noch angehalten: $n Objekte werden noch gesendet.';
+      : 'Wird noch angehalten: ${n.german} Objekte werden noch gesendet.';
 
   @override
   String scheduleFailed(ScheduleFailure failure, String device) {
@@ -268,7 +269,7 @@ class GermanBackupRulesWords extends BackupRulesWords {
   @override
   String goneSinceRestore(int n) => n == 1
       ? '1 Objekt ist seit der Wiederherstellung nicht mehr bei Stube.'
-      : '$n Objekte sind seit der Wiederherstellung nicht mehr bei Stube.';
+      : '${n.german} Objekte sind seit der Wiederherstellung nicht mehr bei Stube.';
 
   @override
   String albumHoldsUp({required bool saidRestore}) =>

@@ -31,6 +31,20 @@ class NoticeWordsTest {
     }
 
     @Test
+    fun `large numbers are written as in the app`() {
+        val english = NoticeWords(NoticeLanguage.ENGLISH)
+        assertEquals("1,327 left", english.left(1327))
+        assertEquals("12,345 done", english.done(12_345))
+        assertEquals("999 of 1,000", english.doneOf(999, 1000))
+        for (language in listOf(NoticeLanguage.GERMAN, NoticeLanguage.GERMAN_FORMAL)) {
+            val german = NoticeWords(language)
+            assertEquals("Noch 1.327", german.left(1327))
+            assertEquals("12.345 fertig", german.done(12_345))
+            assertEquals("999 von 1.000", german.doneOf(999, 1000))
+        }
+    }
+
+    @Test
     fun `a share that waits speaks to the person as they chose`() {
         assertEquals("Eine Übertragung braucht dich", NoticeWords(NoticeLanguage.GERMAN).needsYou)
         assertEquals("Eine Übertragung braucht Sie", NoticeWords(NoticeLanguage.GERMAN_FORMAL).needsYou)

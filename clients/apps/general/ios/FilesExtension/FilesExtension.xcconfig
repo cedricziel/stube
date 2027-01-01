@@ -1,0 +1,13 @@
+#include "../Flutter/Generated.xcconfig"
+SWIFT_VERSION = 5.0
+SKIP_INSTALL = YES
+PRODUCT_BUNDLE_IDENTIFIER = dev.stube.general.files
+PRODUCT_NAME = FilesExtension
+APPLICATION_EXTENSION_API_ONLY = YES
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = FilesExtension/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = Stube
+CURRENT_PROJECT_VERSION = $(FLUTTER_BUILD_NUMBER)
+MARKETING_VERSION = $(FLUTTER_BUILD_NAME)
+CODE_SIGN_ENTITLEMENTS = FilesExtension/FilesExtension.entitlements
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks

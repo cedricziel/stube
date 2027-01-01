@@ -26,6 +26,7 @@ class HouseholdSwitcher extends StatefulWidget {
     required this.switchTo,
     required this.openMembers,
     required this.onSignInAgain,
+    this.refused = false,
     required this.onAuthenticationFailure,
     this.compact = false,
     super.key,
@@ -45,6 +46,9 @@ class HouseholdSwitcher extends StatefulWidget {
 
   /// Starts sign-in again, when the token may not read the households.
   final VoidCallback onSignInAgain;
+
+  /// The server refused the sign-in although it has not ended: the shell offers to sign in again.
+  final bool refused;
 
   /// Ends the session once the server confirms its sign-in was revoked.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
@@ -140,7 +144,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
   bool get _mustSignInAgain {
     final problem = _problem;
     return problem != null &&
-        (problem.status == 401 ||
+        (problem.status == 401 && !widget.refused ||
             problem.type == 'urn:stube:problem:forbidden');
   }
 

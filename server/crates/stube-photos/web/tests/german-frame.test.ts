@@ -40,8 +40,10 @@ describe("The Photos frame in German", () => {
         signal,
         current: "timeline",
         albums: true,
+        people: true,
         changes: 0,
         onview: nothing,
+        onpeople: nothing,
         onallalbums: nothing,
         onalbum: nothing,
         onnew: nothing,
@@ -51,21 +53,22 @@ describe("The Photos frame in German", () => {
     });
 
     const sidebar = within(screen.getByRole("navigation", { name: "Bereiche in Fotos" }));
-    for (const name of ["Mediathek", "Favoriten", "Archiv", "Alle Alben", "Neues Album"])
+    for (const name of ["Mediathek", "Favoriten", "Archiv", "Personen", "Alle Alben", "Neues Album"])
       expect(sidebar.getByRole("button", { name })).toBeTruthy();
     expect(sidebar.getByRole("heading", { name: "Alben" })).toBeTruthy();
     expect(await sidebar.findByRole("heading", { name: "Mit mir geteilt" })).toBeTruthy();
     expect(sidebar.getByRole("button", { name: /Album 2/ }).textContent).toContain("3 neu");
   });
 
-  it("names_the_two_tabs_and_counts_what_is_new", async () => {
+  it("names_the_tabs_and_counts_what_is_new", async () => {
     render(PhotosNav, {
-      props: { api: api(), signal, changes: 0, current: "timeline", onselect: nothing },
+      props: { api: api(), signal, changes: 0, people: true, current: "timeline", onselect: nothing },
       context: speaking(de),
     });
 
     const tabs = within(screen.getByRole("navigation", { name: "Bereiche in Fotos" }));
     expect(tabs.getByRole("button", { name: "Mediathek" })).toBeTruthy();
+    expect(tabs.getByRole("button", { name: "Personen" })).toBeTruthy();
     expect(await tabs.findByRole("button", { name: /^Alben\s*1\s*neu$/ })).toBeTruthy();
   });
 

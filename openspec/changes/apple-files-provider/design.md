@@ -38,6 +38,12 @@ The extension implements the replicated File Provider protocol: the system owns 
 
 `clients/swift/StubeFiles` holds the translation between Files and the File Provider types, the change states, the saves and the sign-in. It depends on `StubeAPI` only. The iOS and macOS extension targets hold the principal class and their entitlements. Tests call the package against a fake HTTP server, without a device.
 
+Hub runs on macOS 12 and later, and the package compiles for it, but the place exists only from macOS 14. On older versions Hub registers no channel for it, so it is not offered.
+
+The Mac extension shares the principal class, the `Info.plist` and the German strings with iOS by reference. Its own entitlements add the app sandbox, which macOS requires of an extension, and the network client. It has no app group: that is for a shared document folder, and the system keeps the copies here. Whether Finder accepts the extension without one is checked with the first signed build.
+
+macOS kills a program that names a Keychain group without a provisioning profile. So the build setting `STUBE_FILES_EXTENSION` is off by default: every build compiles the extension, and only a signed build that turns the setting on contains it. Hub's Keychain groups join `AppStore.entitlements` in the same change as the Mac profile and the signing lane, so that no release changes its signing before the extension ships. Hub's first group then has the name of its application identifier, the group its tokens are already in, so an installed Hub stays signed in; the first signed build checks that.
+
 ### Item identity
 
 An item's identifier is its global ID, so a rename or move keeps it. The root lists the spaces: a space's folder has the identifier of its root folder, and its name is the space's name, or **Home**. Nothing can be created, renamed or trashed at the top level, because a space is made in Hub.
@@ -56,13 +62,14 @@ The system asks for changes when somebody looks at a folder. Hub signals it too,
 
 A save uploads the bytes in resumable parts and then attaches them with `createFile` or `replaceFileContent`. The `Idempotency-Key` is derived from the item, its base version and the BLAKE3 hash of the new bytes, so a repeat after a lost reply or a restarted extension changes nothing twice.
 
-- **New item:** `on_conflict: fail`. A taken name is reported as a collision, and the system renames the local file. When the bytes are the same, the existing file is adopted.
+- **New item:** `on_conflict: rename`, so a taken name gets a number, and the system takes that name over. When the bytes are the same, the existing file is adopted. A collision is never reported: in the simulator the system then renamed the file that had the name, which may be somebody else's.
+- **File gone:** the draft is added again under its old name, then the system is told that the item does not exist. The system sent the same draft again as a new file, which is adopted by its bytes. Without that repeat the draft is still on the server.
 - **Changed content:** `If-Match` with the base version. After 412 the local draft is saved beside the original as "Name (edited on Anna's Mac).ext", with the device's name as Hub knows it, and the answer for the original carries the server's version and asks the system to fetch it. Nothing is merged and nothing dropped.
 - **Rename and move:** `If-Match` with the row version. After 412 the server's name and place win, because no content is at stake.
-- **Trash:** always the trash of the space, never a permanent deletion. Only an item already in the trash can be deleted for good.
+- **Trash:** always the trash of the space, never a permanent deletion. The place shows the trash of all spaces as one. Only an item that the device already knew to be in the trash is deleted for good: the system repeats a deletion whose answer was lost, and by then the first one may have moved the item there. The metadata version says so. Moving an item out of the trash restores it, and a taken name gets a number. The Files app offers Recover only for what was trashed in the Files app itself; what was trashed elsewhere is listed there and restored in Hub or on the web. If the answer to a deletion is lost and the change feed reports the item first, the item is in Stube's trash but missing from Recently Deleted.
 - **Refused by the server:** a refused draft is never thrown away. It stays on the device, marked as not sent. Answering with the server's version would undo the edit without a trace, so that is only done when no content is at stake.
 
-A space with `can_edit: false` offers no writing, so apps show its files as read-only from the start. That only guides the apps: the system still passes on direct changes, and the server refuses them. In the simulator, items that allowed nothing but reading did not appear at all. Group 5 checks this on a real device before choosing what a read-only item allows.
+A space with `can_edit: false` offers no writing, so apps show its files as read-only from the start. That only guides the apps: the system still passes on direct changes, and the server refuses them. The server keeps a refusal under its key as well, so a refused change is asked once more under a new key. That way a draft arrives after the member got access back. In the simulator, items that allowed nothing but reading did not appear at all. Group 5 checks this on a real device before choosing what a read-only item allows.
 
 Files that only matter to the local machine (`.DS_Store`, lock and temporary files) are excluded from sync, by a fixed list.
 
@@ -79,6 +86,10 @@ Turning the place on again ends the previous one, so a member sees one entry per
 The scope opens uploading and attaching a blob. `core:write` includes it, so no existing client changes. The alternatives were giving the extension `core:write`, which would let a stolen sign-in invite people and create tokens, or saving through WebDAV, which needs no core scope but cannot resume.
 
 ### When access ends
+
+Opening a file changes when it was last used, and the system hands that over as a change. It is answered on the device, from the version, because a change that waits counts as a draft.
+
+The system needs about three seconds to notice an edit, so a place goes only after nothing waited there for eight. In the iOS 27.2 simulator it took 1.4 to 2.3 seconds, also while the Mac was building.
 
 After `invalid_grant` or a 401 that a renewal does not fix, the extension reports that it is not signed in and stops asking. What follows depends on unsent drafts:
 
@@ -100,11 +111,11 @@ The column that links a code to Hub's family comes with the Watch's migration, s
 
 ## Risks / Trade-offs
 
-- [The Mac shows the place only after the member allows it in System Settings] → Hub detects that and shows the way there.
+- [A member can turn the place off in the Mac's System Settings, and then it is missing from Finder] → Hub detects that and shows the way there. Apple documents the place as allowed from the start on the Mac; the first signed build checks that.
 - [A renewal's reply gets lost and ends the sign-in] → A retry within 60 seconds. After that one tap in Hub. Drafts that were not sent survive.
 - [A household of 100 000 files makes the first listing slow] → Folders are listed when opened. The working set reports changes only.
 - [An app saves very often] → Each save is a version, as everywhere in Files.
-- [Case or Unicode differences between names] → The server's rule decides, and a collision is reported as such.
+- [Case or Unicode differences between names] → The server's rule decides, and a taken name gets a number.
 - [Items could behave differently on iOS 17 and 18, which no simulator here can run] → The guide names the versions that were checked.
 - [New Apple identifiers and profiles are needed before a TestFlight build] → Simulator builds work without them, signed ad hoc so that the Keychain group exists. The Mac extension needs real signing. Creating them is the owner's step.
 

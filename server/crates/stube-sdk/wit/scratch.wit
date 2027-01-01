@@ -1,4 +1,4 @@
-package stube:core@1.64.0;
+package stube:core@1.65.0;
 
 // Per-module scratch space (music design D16): temporary files a module derives from
 // other data, discarded on restart. The calling module is implicit in the host call

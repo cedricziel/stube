@@ -11,10 +11,14 @@ publish.workspace = true
 kind = "module"
 
 [dependencies]
+axum = { workspace = true, default-features = false, features = ["query"] }
+http.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sqlx = { workspace = true, features = ["derive", "postgres", "time", "uuid"] }
 stube-sdk.workspace = true
 tracing.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["v7", "serde"] }
 
 [dev-dependencies]
 stube-sdk = { workspace = true, features = ["core-mint"] }

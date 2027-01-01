@@ -427,6 +427,17 @@ class AddedShoppingItems {
   };
 }
 
+/// A new address for a subscription. Only its owner sees it, and nobody sees it again.
+class AddressDraft {
+  const AddressDraft({required this.address});
+
+  factory AddressDraft.fromJson(Map<String, dynamic> json) =>
+      AddressDraft(address: json['address'] as String);
+
+  final String address;
+  Map<String, dynamic> toJson() => {'address': address};
+}
+
 class AdminAccount {
   const AdminAccount({
     required this.displayName,
@@ -2096,6 +2107,7 @@ class CalendarInfo {
     this.people,
     this.restorableUntil,
     required this.seenBy,
+    this.subscription,
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
@@ -2123,6 +2135,11 @@ class CalendarInfo {
         ? null
         : json['restorable_until'] as String,
     seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
+    subscription: json['subscription'] == null
+        ? null
+        : SubscriptionInfo.fromJson(
+            json['subscription'] as Map<String, dynamic>,
+          ),
   );
 
   final bool? birthdays;
@@ -2139,6 +2156,7 @@ class CalendarInfo {
   final List<String>? people;
   final String? restorableUntil;
   final CalendarSeenBy seenBy;
+  final SubscriptionInfo? subscription;
   Map<String, dynamic> toJson() => {
     if (birthdays != null) 'birthdays': birthdays!,
     if (calendarColour != null) 'calendar_colour': calendarColour!.toJson(),
@@ -2154,6 +2172,7 @@ class CalendarInfo {
     if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
     'seen_by': seenBy.toJson(),
+    if (subscription != null) 'subscription': subscription!.toJson(),
   };
 }
 
@@ -8810,6 +8829,27 @@ class PhotosFaceBox {
   };
 }
 
+/// What is stored about faces, also while it is switched off.
+enum PhotosFaceData {
+  none('none'),
+  stored('stored'),
+  deleting('deleting');
+
+  const PhotosFaceData(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static PhotosFaceData fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown PhotosFaceData: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// A face and where it is.
 class PhotosFaceInPhoto {
   const PhotosFaceInPhoto({
@@ -8850,12 +8890,45 @@ class PhotosFaceOwner {
   Map<String, dynamic> toJson() => {'id': id, if (name != null) 'name': name!};
 }
 
+/// Finding the people in photos.
+class PhotosFaces {
+  const PhotosFaces({this.data, required this.enabled});
+
+  factory PhotosFaces.fromJson(Map<String, dynamic> json) => PhotosFaces(
+    data: json['data'] == null
+        ? null
+        : PhotosFaceData.fromJson(json['data'] as String),
+    enabled: json['enabled'] as bool,
+  );
+
+  final PhotosFaceData? data;
+  final bool enabled;
+  Map<String, dynamic> toJson() => {
+    if (data != null) 'data': data!.toJson(),
+    'enabled': enabled,
+  };
+}
+
+/// The deletion that was asked for.
+class PhotosFacesDeletion {
+  const PhotosFacesDeletion({required this.job});
+
+  factory PhotosFacesDeletion.fromJson(Map<String, dynamic> json) =>
+      PhotosFacesDeletion(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
 /// What reads the photos, so that they are found by what they show.
 class PhotosIntelligence {
-  const PhotosIntelligence({required this.semantic, this.worker});
+  const PhotosIntelligence({this.faces, required this.semantic, this.worker});
 
   factory PhotosIntelligence.fromJson(Map<String, dynamic> json) =>
       PhotosIntelligence(
+        faces: json['faces'] == null
+            ? null
+            : PhotosFaces.fromJson(json['faces'] as Map<String, dynamic>),
         semantic: PhotosSemantic.fromJson(
           json['semantic'] as Map<String, dynamic>,
         ),
@@ -8864,9 +8937,11 @@ class PhotosIntelligence {
             : PhotosWorker.fromJson(json['worker'] as Map<String, dynamic>),
       );
 
+  final PhotosFaces? faces;
   final PhotosSemantic semantic;
   final PhotosWorker? worker;
   Map<String, dynamic> toJson() => {
+    if (faces != null) 'faces': faces!.toJson(),
     'semantic': semantic.toJson(),
     if (worker != null) 'worker': worker!.toJson(),
   };
@@ -10832,6 +10907,129 @@ class StorageUsage {
     'account': account.toJson(),
     if (household != null) 'household': household!.toJson(),
   };
+}
+
+/// A calendar to subscribe to. Only its owner sees it.
+class SubscriptionDraft {
+  const SubscriptionDraft({
+    required this.address,
+    this.colour,
+    required this.name,
+  });
+
+  factory SubscriptionDraft.fromJson(Map<String, dynamic> json) =>
+      SubscriptionDraft(
+        address: json['address'] as String,
+        colour: json['colour'] == null ? null : json['colour'] as String,
+        name: json['name'] as String,
+      );
+
+  final String address;
+  final String? colour;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'address': address,
+    if (colour != null) 'colour': colour!,
+    'name': name,
+  };
+}
+
+/// What the calendar lists say about a subscription.
+class SubscriptionInfo {
+  const SubscriptionInfo({
+    this.answeredBy,
+    this.private,
+    this.problem,
+    required this.refreshedAt,
+    this.server,
+    this.skipped,
+    required this.state,
+  });
+
+  factory SubscriptionInfo.fromJson(Map<String, dynamic> json) =>
+      SubscriptionInfo(
+        answeredBy: json['answered_by'] == null
+            ? null
+            : json['answered_by'] as String,
+        private: json['private'] == null ? null : json['private'] as int,
+        problem: json['problem'] == null
+            ? null
+            : SubscriptionProblem.fromJson(json['problem'] as String),
+        refreshedAt: json['refreshed_at'] == null
+            ? null
+            : json['refreshed_at'] as String,
+        server: json['server'] == null ? null : json['server'] as String,
+        skipped: json['skipped'] == null ? null : json['skipped'] as int,
+        state: SubscriptionState.fromJson(json['state'] as String),
+      );
+
+  final String? answeredBy;
+  final int? private;
+  final SubscriptionProblem? problem;
+  final String? refreshedAt;
+  final String? server;
+  final int? skipped;
+  final SubscriptionState state;
+  Map<String, dynamic> toJson() => {
+    if (answeredBy != null) 'answered_by': answeredBy!,
+    if (private != null) 'private': private!,
+    if (problem != null) 'problem': problem!.toJson(),
+    'refreshed_at': refreshedAt,
+    if (server != null) 'server': server!,
+    if (skipped != null) 'skipped': skipped!,
+    'state': state.toJson(),
+  };
+}
+
+/// Why the last read failed, for the owner only.
+enum SubscriptionProblem {
+  address('address'),
+  unreachable('unreachable'),
+  answer('answer'),
+  notCalendar('not_calendar'),
+  tooLarge('too_large'),
+  noUid('no_uid'),
+  private('private'),
+  empty('empty'),
+  damaged('damaged'),
+  delayed('delayed'),
+  sealed_('sealed');
+
+  const SubscriptionProblem(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static SubscriptionProblem fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown SubscriptionProblem: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// How a subscription is doing.
+enum SubscriptionState {
+  waiting('waiting'),
+  current('current'),
+  failing('failing'),
+  stopped('stopped');
+
+  const SubscriptionState(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static SubscriptionState fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown SubscriptionState: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// One resolved object.

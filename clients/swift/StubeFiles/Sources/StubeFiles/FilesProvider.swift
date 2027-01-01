@@ -3,6 +3,7 @@
 
     /// Stube's place in the Files app and Finder. Each extension subclasses it and says where
     /// Hub leaves the sign-in.
+    @available(macOS 14, *)
     open class FilesProvider: NSObject, NSFileProviderReplicatedExtension {
         private let domain: NSFileProviderDomain
         let place: FilesPlace
@@ -27,6 +28,12 @@
             self.domain = domain
             self.place = place
             shelf = AnchorShelf(directory: anchors.appending(path: domain.identifier.rawValue))
+            super.init()
+            // What the server refused, or had no room for, may pass by now. The system does not ask
+            // again by itself.
+            for code in [NSFileProviderError.Code.cannotSynchronize, .insufficientQuota] {
+                NSFileProviderManager(for: domain)?.signalErrorResolved(NSFileProviderError(code)) { _ in }
+            }
         }
 
         /// The Mac's name. iOS keeps the device's own name from apps.
@@ -54,7 +61,7 @@
             let done = Unchecked(value: completionHandler)
             return run { [place] _ in
                 do {
-                    done.value(ProviderItem(try await place.item(identifier.rawValue)), nil)
+                    done.value(ProviderItem(try await place.itemOrTrashed(identifier.rawValue)), nil)
                 } catch {
                     done.value(nil, providerError(error))
                 }
@@ -84,8 +91,7 @@
         ) throws -> any NSFileProviderEnumerator {
             switch containerItemIdentifier {
             case .workingSet: ChangesEnumerator(place: place, shelf: shelf)
-            // Also what iOS 17 gets, where the trash cannot be switched off.
-            case .trashContainer: throw CocoaError(.featureUnsupported)
+            case .trashContainer: TrashEnumerator(place: place)
             default: FolderEnumerator(place: place, folder: containerItemIdentifier)
             }
         }
@@ -96,12 +102,35 @@
             completionHandler:
                 @escaping ((any NSFileProviderItem)?, NSFileProviderItemFields, Bool, (any Error)?) -> Void
         ) -> Progress {
-            completionHandler(nil, [], false, CocoaError(.fileWriteNoPermission))
-            return Progress()
+            let done = Unchecked(value: completionHandler)
+            let (draft, name) = (itemTemplate.itemIdentifier.rawValue, itemTemplate.filename)
+            let folder = itemTemplate.parentItemIdentifier.rawValue
+            let isFolder = itemTemplate.contentType?.conforms(to: .directory) ?? false
+            // The system lists again what it had before, and has no bytes of what was not downloaded.
+            let isKnown = options.contains(.mayAlreadyExist)
+            return run { [place] progress in
+                do {
+                    let item: PlaceItem
+                    if FilesPlace.staysLocal(name) {
+                        throw NSFileProviderError(.excludedFromSync)
+                    } else if isFolder {
+                        item = try await place.addFolder(named: name, to: folder, draft: draft, adopting: isKnown)
+                    } else if let url {
+                        item = try await place.add(
+                            url, named: name, to: folder, draft: draft, sent: Self.report(url, to: progress))
+                    } else if isKnown {
+                        return done.value(nil, [], false, nil)
+                    } else {
+                        // Such as a symbolic link, which Stube has no place for.
+                        throw CocoaError(.featureUnsupported)
+                    }
+                    done.value(ProviderItem(item), [], false, nil)
+                } catch {
+                    done.value(nil, [], false, providerError(error))
+                }
+            }
         }
 
-        /// Refuses instead of answering with the server's item, which would undo an edit without
-        /// a word.
         open func modifyItem(
             _ item: any NSFileProviderItem, baseVersion version: NSFileProviderItemVersion,
             changedFields: NSFileProviderItemFields, contents newContents: URL?,
@@ -109,8 +138,60 @@
             completionHandler:
                 @escaping ((any NSFileProviderItem)?, NSFileProviderItemFields, Bool, (any Error)?) -> Void
         ) -> Progress {
-            completionHandler(nil, [], false, CocoaError(.fileWriteNoPermission))
-            return Progress()
+            // Opening a file changes when it was last used. Such a change must not wait for the
+            // server: a waiting change counts as a draft, which keeps the place after its sign-in ended.
+            if changedFields.isDisjoint(with: [.contents, .filename, .parentItemIdentifier]),
+                let known = LocalItem(item, version: version)
+            {
+                completionHandler(known, [], false, nil)
+                return Progress()
+            }
+            let done = Unchecked(value: completionHandler)
+            let (id, name) = (item.itemIdentifier.rawValue, item.filename)
+            let folder = item.parentItemIdentifier.rawValue
+            let newName = changedFields.contains(.filename) ? name : nil
+            let toTrash = changedFields.contains(.parentItemIdentifier) && item.parentItemIdentifier == .trashContainer
+            let newFolder = changedFields.contains(.parentItemIdentifier) && !toTrash ? folder : nil
+            let contents = changedFields.contains(.contents) ? newContents : nil
+            let base = Int64(String(decoding: version.contentVersion, as: UTF8.self))
+            let row = PlaceItem.version(from: String(decoding: version.metadataVersion, as: UTF8.self))
+            return run { [place, domain = Unchecked(value: domain)] progress in
+                do {
+                    var current: PlaceItem?
+                    if let contents {
+                        do {
+                            // An unknown version counts as an old one: then the draft is kept beside.
+                            let saved = try await place.replace(
+                                id, with: contents, base: base ?? 0, named: name, in: folder,
+                                sent: Self.report(contents, to: progress))
+                            if saved.isStale {
+                                Self.showChanges(in: domain.value)
+                                return done.value(ProviderItem(saved.item), [], true, nil)
+                            }
+                            current = saved.item
+                        } catch PlaceError.gone {
+                            Self.showChanges(in: domain.value)
+                            throw PlaceError.gone
+                        }
+                    }
+                    if toTrash {
+                        do {
+                            try await place.trash(id, withContents: true)
+                        } catch PlaceError.refused {
+                            // Back where the server has it.
+                            return done.value(ProviderItem(try await place.item(id)), [], false, nil)
+                        }
+                        current = try await place.itemOrTrashed(id)
+                    } else if newName != nil || newFolder != nil {
+                        current = try await place.change(
+                            id, base: current?.version ?? row ?? 0, name: newName, folder: newFolder)
+                    }
+                    let answer = if let current { current } else { try await place.itemOrTrashed(id) }
+                    done.value(ProviderItem(answer), [], false, nil)
+                } catch {
+                    done.value(nil, [], false, providerError(error))
+                }
+            }
         }
 
         open func deleteItem(
@@ -118,8 +199,31 @@
             options: NSFileProviderDeleteItemOptions, request: NSFileProviderRequest,
             completionHandler: @escaping ((any Error)?) -> Void
         ) -> Progress {
-            completionHandler(NSFileProviderError(.deletionRejected))
-            return Progress()
+            let done = Unchecked(value: completionHandler)
+            let withContents = options.contains(.recursive)
+            let known = String(decoding: version.metadataVersion, as: UTF8.self)
+            return run { [place] _ in
+                do {
+                    try await place.delete(identifier.rawValue, known: known, withContents: withContents)
+                    done.value(nil)
+                } catch PlaceError.refused {
+                    // The system shows the item again.
+                    done.value(NSFileProviderError(.deletionRejected))
+                } catch {
+                    done.value(providerError(error))
+                }
+            }
+        }
+
+        /// Moves `progress` along with the bytes of `file` that arrived.
+        private static func report(_ file: URL, to progress: Progress) -> @Sendable (Int64) -> Void {
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            return { sent in progress.completedUnitCount = size > 0 ? sent * 99 / Int64(size) : 0 }
+        }
+
+        /// Asks the system to look for the draft that was saved beside its file.
+        private static func showChanges(in domain: NSFileProviderDomain) {
+            NSFileProviderManager(for: domain)?.signalEnumerator(for: .workingSet) { _ in }
         }
 
         /// Does `work`, which ends early when the system cancels the progress.

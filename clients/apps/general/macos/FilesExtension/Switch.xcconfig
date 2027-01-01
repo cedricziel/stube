@@ -1,0 +1,4 @@
+// Whether Hub contains the Finder extension. macOS kills a program that names a Keychain group
+// without a provisioning profile, so only a build signed for the team can carry it:
+// pass STUBE_FILES_EXTENSION=YES there. Every other build compiles it and leaves it out.
+STUBE_FILES_EXTENSION = NO

@@ -36,6 +36,7 @@ extension FakeServer {
     private func write(_ request: URLRequest, _ parts: [String], _ fields: [String: Any]) -> Reply {
         if parts == ["files"] { return create(file(UUID().uuidString), fields) }
         if parts == ["folders"] { return create(folder(UUID().uuidString), fields) }
+        if parts[0] == "trash" { return empty(parts, fields) }
         guard let index = nodes.firstIndex(where: { $0.id.hasSuffix(":\(parts[1])") }) else {
             return refusal(404, "not-found")
         }
@@ -47,10 +48,52 @@ extension FakeServer {
             guard let blob = fields["blob"] as? String, has(blob) else { return refusal(404, "not-found") }
             nodes[index].blob = blob
             nodes[index].content += 1
+        case ("PATCH", _):
+            guard wanted == "\"\(nodes[index].version)\"" else { return refusal(412, "precondition-failed") }
+            let name = fields["name"] as? String ?? nodes[index].name
+            let parent = fields["parent"] as? String ?? nodes[index].parent
+            if let other = nodes.first(where: { $0.parent == parent && $0.name == name && $0.id != nodes[index].id }) {
+                guard fields["on_conflict"] as? String == "rename" else { return taken(by: other) }
+                nodes[index].name = numbered(name, in: parent!)
+                nodes[index].parent = parent
+                break
+            }
+            nodes[index].name = name
+            nodes[index].parent = parent
+        case ("DELETE", _):
+            nodes[index].version += 1
+            trash.insert(nodes.remove(at: index), at: 0)
+            return Reply(status: 204)
         default: return refusal(404, "not-found")
         }
         nodes[index].version += 1
         return Reply(status: 200, body: json(nodes[index]))
+    }
+
+    /// Restores something, or deletes it for good.
+    private func empty(_ parts: [String], _ fields: [String: Any]) -> Reply {
+        guard let index = trash.firstIndex(where: { $0.id.hasSuffix(":\(parts[1])") }) else {
+            return refusal(404, "not-found")
+        }
+        guard mayEdit(trash[index].space) else { return refusal(403, "forbidden") }
+        guard parts.last == "restore" else {
+            let isFolder = trash.remove(at: index).id.contains(":folder:")
+            return isFolder ? Reply(status: 202, body: ["job": "j"]) : Reply(status: 204)
+        }
+        let parent = fields["parent"] as? String ?? trash[index].parent!
+        let space = spaces.first { $0.root == parent }?.id ?? nodes.first { $0.id == parent }?.space
+        guard let space else { return refusal(404, "not-found") }
+        guard space == trash[index].space || trash[index].id.contains(":file:") else {
+            return refusal(409, "files:cross-space-move")
+        }
+        var node = trash.remove(at: index)
+        (node.parent, node.space) = (parent, space)
+        if nodes.contains(where: { $0.parent == parent && $0.name == node.name }) {
+            node.name = numbered(node.name, in: parent)
+        }
+        node.version += 1
+        nodes.append(node)
+        return Reply(status: 200, body: json(node))
     }
 
     private func create(_ id: String, _ fields: [String: Any]) -> Reply {
@@ -64,19 +107,27 @@ extension FakeServer {
         if let other = nodes.first(where: { $0.parent == parent && $0.name == name }) {
             if fields["skip_same"] as? Bool == true, other.blob == blob { return Reply(status: 200, body: json(other)) }
             guard fields["on_conflict"] as? String == "rename" else {
-                return Reply(
-                    status: 409,
-                    body: [
-                        "type": "urn:stube:problem:files:name-conflict", "title": "Taken", "status": 409,
-                        "existing": other.id,
-                    ])
+                return taken(by: other)
             }
-            name += " (2)"
+            name = numbered(name, in: parent)
         }
         if let blob, !has(blob) { return refusal(404, "not-found") }
         let node = Node(id: id, name: name, parent: parent, space: space, content: 1, blob: blob)
         nodes.append(node)
         return Reply(status: 201, body: json(node))
+    }
+
+    private func numbered(_ name: String, in parent: String) -> String {
+        let (stem, ending) = ((name as NSString).deletingPathExtension, (name as NSString).pathExtension)
+        let names = nodes.filter { $0.parent == parent }.map(\.name)
+        return (1...).lazy.map { "\(stem) (\($0))" + (ending.isEmpty ? "" : ".\(ending)") }
+            .first { !names.contains($0) }!
+    }
+
+    private func taken(by other: Node) -> Reply {
+        var reply = refusal(409, "files:name-conflict")
+        reply.body = (reply.body as! [String: Any]).merging(["existing": other.id]) { $1 }
+        return reply
     }
 
     private func upload(_ request: URLRequest, id: String?, _ sent: Data) -> Reply {

@@ -165,6 +165,39 @@ no declared sentence as it was stored.
 - **WHEN** a member lists notifications
 - **THEN** they see only their own, in any language
 
+### Requirement: Words that a module writes into an answer follow the reader
+
+A module SHALL be able to ask for the reader's language with the public SDK: the choice of the
+account, else the most wanted language of the request, else English. Not knowing the choice
+SHALL NOT fail a request. A tool gets the stored English.
+
+#### Scenario: A contact that cannot be read
+
+- **WHEN** a member who chose German opens a list with a contact that Stube cannot read, on a
+  device that asks for English
+- **THEN** the contact is called "Nicht lesbarer Kontakt"
+
+#### Scenario: Somebody with that name
+
+- **WHEN** the same list holds a person whose name is "Unreadable contact"
+- **THEN** that name stays as it is
+
+#### Scenario: A contact of somebody else
+
+- **WHEN** another member lists the contacts of a book that they may not see
+- **THEN** they get no contact, in any language
+
+#### Scenario: The place of a photo
+
+- **WHEN** a member reads Stube in German and opens the details of a photo taken in Munich
+- **THEN** the place is "München, Bayern, Deutschland", and a part that the shipped place data
+  does not know keeps its stored name
+
+#### Scenario: The place of somebody else's photo
+
+- **WHEN** a member asks for the details of a photo that they may not view
+- **THEN** they get no place, in any language
+
 ### Requirement: Name MCP tools in the person's language on the consent page
 
 The consent page SHALL show the title of an MCP tool, and when Stube always asks before it,

@@ -5,7 +5,7 @@ use stube_ml_proto::testing::with_faces;
 use super::*;
 
 const FACES: &str = "/v1/faces";
-const ANNA: (&str, [f32; 4]) = ("Anna", [0.1, 0.2, 0.2, 0.3]);
+pub(super) const ANNA: (&str, [f32; 4]) = ("Anna", [0.1, 0.2, 0.2, 0.3]);
 const BEN: (&str, [f32; 4]) = ("Ben", [0.6, 0.2, 0.2, 0.3]);
 
 /// A household that lets faces be recognised, and nothing else.
@@ -22,7 +22,7 @@ fn face(name: &str) -> Vec<f32> {
 }
 
 impl World {
-    fn set(&self, search: bool, faces: bool) {
+    pub(super) fn set(&self, search: bool, faces: bool) {
         *self.settings.0.lock().unwrap() = settings(search, faces);
     }
 
@@ -31,7 +31,7 @@ impl World {
     }
 
     /// Runs `photos.ml-kick` and says whether it asked for faces to be found.
-    async fn kick_for_faces(&self) -> bool {
+    pub(super) async fn kick_for_faces(&self) -> bool {
         self.kick().await;
         self.queued_job(DETECT, "process").is_some()
     }
@@ -43,7 +43,7 @@ impl World {
     }
 
     /// Runs `photos.faces-detect` and `meanwhile` while the worker computes.
-    async fn detect_during<F: Future<Output = ()>>(&self, meanwhile: F) -> JobOutcome {
+    pub(super) async fn detect_during<F: Future<Output = ()>>(&self, meanwhile: F) -> JobOutcome {
         let gate = self.worker.hold().await;
         let meanwhile = async {
             while self.worker.requests(FACES) == 0 {
@@ -212,8 +212,9 @@ async fn faces_are_written_while_the_search_is_off() {
 async fn suppressed_box_is_discarded() {
     let world = faces_only().await;
     let photo = world.photo_with(&[ANNA, BEN]).await;
-    let removed = "INSERT INTO m_photos.ml_face_suppressions (household_id, asset_id, id, box) \
-                   VALUES (core.current_household(), $1, $1, '{0.12,0.22,0.2,0.3}')";
+    let removed = "INSERT INTO m_photos.ml_face_suppressions \
+                     (household_id, asset_id, id, box, asset_revision) \
+                   VALUES (core.current_household(), $1, $1, '{0.12,0.22,0.2,0.3}', 1)";
     world.run(removed, photo).await;
     world.kick().await;
 
@@ -442,8 +443,9 @@ fn pending() -> (Option<String>, String) {
 const REMOVE_ANNA: &str = "WITH gone AS (DELETE FROM m_photos.ml_faces \
        WHERE asset_id = $1 AND person_id = \
          (SELECT id FROM m_photos.ml_persons WHERE name = 'Anna') RETURNING *) \
-     INSERT INTO m_photos.ml_face_suppressions (household_id, asset_id, id, box) \
-     SELECT household_id, asset_id, id, box FROM gone";
+     INSERT INTO m_photos.ml_face_suppressions \
+       (household_id, asset_id, id, box, asset_revision) \
+     SELECT household_id, asset_id, id, box, asset_revision FROM gone";
 
 #[tokio::test]
 async fn rotation_keeps_person() {
@@ -511,6 +513,16 @@ async fn a_deleted_person_stays_away_after_a_turn() {
         world.change(photo, &[turned]).await;
 
         assert_eq!(world.people(photo, ["Anna"]).await, [None]);
+        let mut tx = begin(world.test_db.db(), world.home).await;
+        let is_of_this_picture: bool = sqlx::query_scalar(
+            "SELECT s.asset_revision = a.revision FROM m_photos.ml_face_suppressions s \
+             JOIN m_photos.assets a ON a.id = s.asset_id WHERE a.id = $1",
+        )
+        .bind(photo)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(is_of_this_picture);
     }
 }
 

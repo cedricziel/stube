@@ -5,6 +5,7 @@
     struct Unchecked<Value>: @unchecked Sendable { let value: Value }
 
     /// Lists one folder, or the spaces.
+    @available(macOS 14, *)
     final class FolderEnumerator: NSObject, NSFileProviderEnumerator {
         private let place: FilesPlace
         private let folder: NSFileProviderItemIdentifier
@@ -40,7 +41,35 @@
         }
     }
 
+    /// Lists the trash of all spaces.
+    @available(macOS 14, *)
+    final class TrashEnumerator: NSObject, NSFileProviderEnumerator {
+        private let place: FilesPlace
+
+        init(place: FilesPlace) { self.place = place }
+
+        func invalidate() {}
+
+        func enumerateItems(for observer: any NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
+            let observer = Unchecked(value: observer)
+            Task { [place] in
+                do {
+                    var cursor: TrashCursor?
+                    repeat {
+                        let page = try await place.trashed(after: cursor)
+                        observer.value.didEnumerate(page.items.map(ProviderItem.init))
+                        cursor = page.next
+                    } while cursor != nil
+                    observer.value.finishEnumerating(upTo: nil)
+                } catch {
+                    observer.value.finishEnumeratingWithError(providerError(error))
+                }
+            }
+        }
+    }
+
     /// Tells the system what changed. Changes of all folders arrive here.
+    @available(macOS 14, *)
     final class ChangesEnumerator: NSObject, NSFileProviderEnumerator {
         private let place: FilesPlace
         private let shelf: AnchorShelf
@@ -90,6 +119,10 @@
         switch error {
         case PlaceError.gone: code = .noSuchItem
         case PlaceError.expired: code = .syncAnchorExpired
+        // It keeps the draft, marked as not sent, until the file changes again.
+        case PlaceError.refused: code = .cannotSynchronize
+        case PlaceError.full: code = .insufficientQuota
+        case PlaceError.notEmpty: code = .directoryNotEmpty
         case SignInError.ended: code = .notAuthenticated
         case is CancellationError: return CocoaError(.userCancelled) as NSError
         case let error as URLError where error.code == .cancelled: return CocoaError(.userCancelled) as NSError

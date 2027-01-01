@@ -808,6 +808,60 @@ async fn runs_the_core_starts_are_not_announced() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_contact_is_named_in_the_language_of_the_reader() {
+    const GERMAN: &str = "Nicht lesbarer Kontakt";
+    const ENGLISH: &str = "Unreadable contact";
+    const FOUND: &str = "SELECT count(*) FROM core.search_documents WHERE kind='contacts/card'";
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let [_, private] = anna.books(&f);
+    anna.create(&f, &private, SECRET);
+    reaches(&f, FOUND, 1).await;
+    f.admin_sql(&["UPDATE m_contacts.cards SET payload='no card', summary=NULL"])
+        .await;
+    let path = format!("{CARDS}?book={private}");
+    let listed = |asked: Option<&str>| {
+        let headers: Vec<_> = asked
+            .map(|asked| ("Accept-Language", asked.to_owned()))
+            .into_iter()
+            .collect();
+        let answer = f.rest_with_headers(&anna.callers.0, "GET", &path, &headers, None);
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        let vary = answer.headers.get("vary").unwrap().to_ascii_lowercase();
+        assert!(vary.contains("accept-language"), "{vary}");
+        answer.body["items"][0]["name"].as_str().unwrap().to_owned()
+    };
+    // The account follows the device.
+    assert_eq!(listed(None), ENGLISH);
+    assert_eq!(listed(Some("de-AT,en;q=0.5")), GERMAN);
+    // The search still knows the contact by its name from before. It has no headers.
+    let scopes = "core:read contacts:read";
+    let token = f.token_for(anna.account, "user", scopes, "/api");
+    let searched = || {
+        let path = "/api/v1/search?mode=lexical&query=clinic";
+        let answer = f.rest(&token, "GET", path, None);
+        answer.body["items"][0]["title"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(searched(), ENGLISH);
+
+    // A choice counts at once, whatever the device asks for.
+    f.admin_sql(&["UPDATE core.accounts SET language='de-x-formal'"])
+        .await;
+    assert_eq!(listed(Some("en")), GERMAN);
+    assert_eq!(searched(), GERMAN);
+    // An assistant gets the stored English, as it does in notices.
+    let tool = anna.tool(&f, "list_cards", &json!({"book": private}));
+    assert_eq!(tool.structured()["items"][0]["name"], ENGLISH);
+    f.admin_sql(&["UPDATE core.accounts SET language='en'"])
+        .await;
+    assert_eq!(listed(Some("de")), ENGLISH);
+    f.stop().await;
+}
+
 const HOME: &str = "/dav/contacts/";
 const PRIVATE: &str = "/dav/contacts/private/";
 const VCARD: (&str, &str) = ("Content-Type", "text/vcard");

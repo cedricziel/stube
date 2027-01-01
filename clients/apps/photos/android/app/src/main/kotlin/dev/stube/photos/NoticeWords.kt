@@ -1,6 +1,7 @@
 package dev.stube.photos
 
 import android.content.Context
+import java.util.Locale
 
 // The language of the notifications and of their channels in the phone's settings. Dart tells the
 // one chosen for the account and it is kept, because a scheduled run words its notification before
@@ -64,11 +65,20 @@ class NoticeWords(private val language: NoticeLanguage) {
             "Ein Teil ist nicht fertig geworden. Versuchen Sie es unter „Geteilte Fotos“ noch einmal oder verwerfen Sie ihn.",
         )
 
-    fun left(count: Int) = say("$count left", "Noch $count")
+    // 1,327 in English and 1.327 in German, as the app writes counts.
+    private fun number(count: Int) =
+        String.format(
+            if (language == NoticeLanguage.ENGLISH) Locale.ENGLISH else Locale.GERMAN,
+            "%,d",
+            count,
+        )
 
-    fun done(count: Int) = say("$count done", "$count fertig")
+    fun left(count: Int) = say("${number(count)} left", "Noch ${number(count)}")
 
-    fun doneOf(done: Int, total: Int) = say("$done of $total", "$done von $total")
+    fun done(count: Int) = say("${number(count)} done", "${number(count)} fertig")
+
+    fun doneOf(done: Int, total: Int) =
+        say("${number(done)} of ${number(total)}", "${number(done)} von ${number(total)}")
 
     fun each(backup: String, share: String) =
         say("Backup: $backup · Shared: $share", "Sicherung: $backup · Geteilt: $share")

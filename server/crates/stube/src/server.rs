@@ -13,8 +13,8 @@ use stube_jobs::events::ModuleEvents;
 use stube_sdk::contributions::{self, AllContributions, Validators};
 use stube_sdk::{
     Capability, CompiledInstanceSettings, CompiledSettings, Contribution, ContributionError,
-    InstanceSettingsSchema, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig, Registry,
-    SettingsSchema, SharedMetrics,
+    HttpOutbound, InstanceSettingsSchema, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig,
+    Registry, SettingsSchema, SharedMetrics,
 };
 
 use crate::config::{Config, ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
@@ -108,7 +108,7 @@ pub struct Loaded {
     /// The notification inbox's handle, filled once the core started.
     notify: stube_notify::http::ApiHandle,
     /// The shared guarded outbound HTTP client.
-    egress: Arc<stube_egress::Egress>,
+    egress: Arc<dyn HttpOutbound>,
     /// Every contributed MCP tool, by its full name.
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
@@ -130,6 +130,14 @@ impl fmt::Debug for Loaded {
 /// What a process needs from a resolved configuration when it starts no modules of its
 /// own, such as `stube worker` (D11).
 impl Loaded {
+    /// Replaces the guarded outbound client, for tests that script its answers.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_egress(mut self, egress: Arc<dyn HttpOutbound>) -> Self {
+        self.egress = egress;
+        self
+    }
+
     /// The `[jobs]` section.
     #[must_use]
     pub fn jobs(&self) -> &stube_jobs::config::JobsConfig {
@@ -484,7 +492,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         config.section(stube_egress::HttpOutboundConfig::SECTION)?;
     let mut deny = http_outbound.deny;
     deny.extend(identity.egress_deny.iter().copied());
-    let egress = Arc::new(stube_egress::Egress::new(deny)?);
+    let egress: Arc<dyn HttpOutbound> = Arc::new(stube_egress::Egress::new(deny)?);
     let cors_policy: stube_gateway::CorsConfig =
         config.section(stube_gateway::CorsConfig::SECTION)?;
     let limits = rate_limits(
@@ -2277,7 +2285,6 @@ async fn stop_modules(started: &[(&'static str, &dyn Module)]) {
 mod tests {
     use std::collections::BTreeMap;
 
-    use stube_sdk::HttpOutbound as _;
     use tempfile::TempDir;
 
     use super::*;

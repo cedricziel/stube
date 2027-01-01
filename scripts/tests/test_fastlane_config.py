@@ -528,6 +528,74 @@ class FastlaneConfigTest(unittest.TestCase):
                     changed = {**data, section: {**data[section], key: "wrong"}}
                     self.assertTrue(run_helper(script, json.dumps(changed)))
 
+    def test_files_extension_distribution_identity(self):
+        script = """
+          data = JSON.parse(STDIN.read)
+          puts JSON.generate(SignedEntitlements.files_problems(
+            data["info"], data["signed"], phone: data["phone"], phone_signed: data["phone_signed"],
+            team_id: "TEAM", bundle_id: "hub.files"
+          ))
+        """
+        group = "TEAM.hub.files-sign-in"
+        phone = {"CFBundleIdentifier": "hub", "CFBundleVersion": "23",
+                 "CFBundleShortVersionString": "1.2.3", "StubeKeychainGroup": group}
+        info = {**phone, "CFBundleIdentifier": "hub.files",
+                "NSExtension": {"NSExtensionPointIdentifier": "com.apple.fileprovider-nonui"}}
+        signed = {"application-identifier": "TEAM.hub.files",
+                  "com.apple.developer.team-identifier": "TEAM", "keychain-access-groups": [group]}
+        data = {"info": info, "signed": signed, "phone": phone,
+                "phone_signed": {"keychain-access-groups": ["TEAM.hub", group]}}
+        self.assertEqual([], run_helper(script, json.dumps(data)))
+        for section in ("info", "signed"):
+            for key in data[section]:
+                with self.subTest(section=section, key=key):
+                    changed = {**data, section: {**data[section], key: "wrong"}}
+                    self.assertTrue(run_helper(script, json.dumps(changed)))
+        # Hub stores its own tokens in its first group, which the extension must not share.
+        for groups in ([group, "TEAM.hub"], [group], ["TEAM.hub"], None):
+            with self.subTest(groups=groups):
+                changed = {**data, "phone_signed": {"keychain-access-groups": groups}}
+                self.assertTrue(run_helper(script, json.dumps(changed)))
+        # An extension that could read Hub's own group.
+        changed = {**data, "signed": {**signed, "keychain-access-groups": [group, "TEAM.hub"]}}
+        self.assertTrue(run_helper(script, json.dumps(changed)))
+
+    def test_files_extension_is_signed_and_checked(self):
+        fastfile = FASTFILE.read_text()
+        self.assertIn('files_id: "dev.stube.general.files"', fastfile)
+        self.assertEqual(3, fastfile.count(":files_id"))
+        self.assertIn("SignedEntitlements.files_problems", fastfile)
+        ios = ROOT / "clients/apps/general/ios"
+        self.assertIn("dev.stube.general.files\n", (ios / "FilesExtension/FilesExtension.xcconfig").read_text())
+        self.assertIn(
+            '"match AppStore dev.stube.general.files"',
+            (ios / "Runner.xcodeproj/project.pbxproj").read_text(),
+        )
+        hub = plistlib.loads((ios / "Runner/Runner.entitlements").read_bytes())["keychain-access-groups"]
+        files = plistlib.loads(
+            (ios / "FilesExtension/FilesExtension.entitlements").read_bytes()
+        )["keychain-access-groups"]
+        self.assertEqual("$(AppIdentifierPrefix)dev.stube.general", hub[0])
+        self.assertEqual(hub[1:], files)
+
+    def test_mac_files_extension_stays_out_of_hubs_own_sign_in(self):
+        mac = ROOT / "clients/apps/general/macos"
+
+        def read(path):
+            return plistlib.loads((mac / path).read_bytes())
+
+        files = read("FilesExtension/FilesExtension.entitlements")
+        self.assertEqual([read("Runner/Info.plist")["StubeKeychainGroup"]], files["keychain-access-groups"])
+        self.assertNotEqual("$(AppIdentifierPrefix)dev.stube.general", files["keychain-access-groups"][0])
+        self.assertTrue(files["com.apple.security.app-sandbox"])
+        self.assertTrue(files["com.apple.security.network.client"])
+        self.assertIn("dev.stube.general.files\n", (mac / "FilesExtension/FilesExtension.xcconfig").read_text())
+        # macOS refuses to start a program with Keychain groups and no profile, so builds
+        # without a team leave them and the extension out.
+        for name in ("DebugProfile", "Release"):
+            self.assertNotIn("keychain-access-groups", read(f"Runner/{name}.entitlements"))
+        self.assertIn("STUBE_FILES_EXTENSION = NO\n", (mac / "FilesExtension/Switch.xcconfig").read_text())
+
     def test_match_targets_the_existing_team_and_apps(self):
         matchfile = MATCHFILE.read_text()
 
