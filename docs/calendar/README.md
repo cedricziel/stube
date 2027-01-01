@@ -547,6 +547,11 @@ A deleted event can come back for 30 days. After that it is removed for good.
 Thunderbird, replaced it. Stube asks before it restores one. If the event is still there,
 its current version is then kept in the same list.
 
+> **Thunderbird on a computer:** if somebody changed or deleted the event in the meantime,
+> Thunderbird asks when you save. **Submit my changes anyway** stores your version, and the
+> other one stays under **Recently deleted** for 30 days. **Discard my changes and reload**
+> keeps what is in Stube.
+
 Everyone who can change a calendar finds there what was deleted while they could see it. Who
 can only see the calendar does not find the list. Subscription calendars and the birthday
 calendar have no list.
