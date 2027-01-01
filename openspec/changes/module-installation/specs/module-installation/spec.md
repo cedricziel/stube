@@ -42,6 +42,10 @@ An administrator SHALL name a public GitHub repository and one exact version. Th
 - **WHEN** the repository is a URL of another host, or the version is a range or `latest`
 - **THEN** the response is 400 `urn:stube:problem:validation` naming the field, and nothing is contacted
 
+#### Scenario: Too many at once
+- **WHEN** five versions wait that were not approved, and another is requested
+- **THEN** the response is 409 `urn:stube:problem:conflict`, and discarding one makes room
+
 #### Scenario: GitHub cannot be reached
 - **WHEN** GitHub does not answer, or refuses because of too many requests
 - **THEN** the server tries again later a limited number of times, then the state is `failed` with that reason, and running modules are not affected
@@ -58,9 +62,17 @@ A version SHALL become `ready` only if it passes every check. Otherwise its stat
 - **WHEN** a downloaded file is larger than allowed or its SHA-256 differs from the one GitHub reports
 - **THEN** the version fails and nothing of it is kept
 
-#### Scenario: Version or name does not match
+#### Scenario: Version does not match
 - **WHEN** `module.toml` names another version than the release
 - **THEN** the version fails
+
+#### Scenario: Hostile ID
+- **WHEN** `module.toml` has an ID that is not a valid module ID, such as a path
+- **THEN** the version fails, and nothing was written outside the server's own storage for it
+
+#### Scenario: Server ends during the check
+- **WHEN** the server ends while it checks a version and starts again
+- **THEN** the version is `failed`, is not checked again by itself, and can be discarded
 
 #### Scenario: Component cannot run here
 - **WHEN** the component needs another contract version, or imports network, files or environment
@@ -88,15 +100,19 @@ The administrator SHALL see what a version can do before approving it, and SHALL
 
 #### Scenario: Data exists already
 - **WHEN** a household has already made a choice for a module with this ID, and no version was ever approved here
-- **THEN** the page says that the module will be able to use the records kept under that ID
+- **THEN** the page says that the module will be able to use the records kept under that ID, and approving turns the module off in every such household
 
 #### Scenario: Approve
 - **WHEN** the administrator approves with the SHA-256 that was shown
 - **THEN** the version is `approved`, the page says that it starts with the next restart, and the audit log names the account, repository, version and SHA-256
 
 #### Scenario: Something else was reviewed
-- **WHEN** the approval carries another SHA-256, or the version is not ready
+- **WHEN** the approval carries another SHA-256, or the version is neither ready nor kept from an earlier approval
 - **THEN** the response is 409 `urn:stube:problem:conflict` and nothing changes
+
+#### Scenario: Two publishers wait for one ID
+- **WHEN** versions with the same ID from two repositories are ready, one is approved, and then the other
+- **THEN** the second approval is refused with 409 `urn:stube:problem:conflict` and the first stays approved
 
 #### Scenario: Approval is repeated
 - **WHEN** the approval is sent again with the same `Idempotency-Key`
@@ -109,6 +125,10 @@ The administrator SHALL see what a version can do before approving it, and SHALL
 ### Requirement: Run approved versions without GitHub
 
 The server SHALL load the approved versions at startup from its own copy. A new module SHALL stay off in every household until a manager turns it on.
+
+#### Scenario: Restart right after a change
+- **WHEN** the administrator approves or stops a version and the server restarts at once
+- **THEN** it answers requests only with what is approved
 
 #### Scenario: Restart without internet
 - **WHEN** the server restarts and cannot reach GitHub
@@ -128,7 +148,11 @@ The server SHALL load the approved versions at startup from its own copy. A new 
 
 #### Scenario: Restore
 - **WHEN** the operator restores a backup on a new machine without reaching GitHub
-- **THEN** the approved modules run after at most one more restart, and the page says when that is needed
+- **THEN** the approved modules run after the first start, and no version runs that the restored database does not approve, even if newer files were left in the data folder
+
+#### Scenario: Settings for a module that does not run
+- **WHEN** the configuration has a section for an installed module that is stopped, switched off or not restored yet
+- **THEN** the server starts
 
 ### Requirement: Go back or stop
 

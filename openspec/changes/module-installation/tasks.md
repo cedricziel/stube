@@ -8,16 +8,16 @@ Unblocks the administrator, who today needs the server's files to get a module o
 
 - [ ] 1.1 Fail `core_client_reaches_only_its_hosts_also_after_a_redirect` and `core_client_allows_a_full_component` before adding the second constructor to `stube-egress`.
 - [ ] 1.2 Fail `module_packages_are_instance_scoped` before adding the migration. State the rollback in the file.
-- [ ] 1.3 Fail `exact_version_becomes_ready`, `changeable_release_is_refused`, `wrong_digest_keeps_nothing`, `other_version_in_the_manifest_is_refused`, `unfit_component_names_what_does_not_fit`, `taken_id_is_refused` and `unreachable_github_fails_after_its_retries` before adding the job. Use a fake GitHub behind `HttpOutbound`.
-- [ ] 1.4 Fail `household_admin_cannot_manage_packages`, `old_sign_in_is_asked_again`, `repeated_request_fetches_once`, `range_or_other_host_is_refused` and `no_tool_manages_packages` before adding the list, request and discard routes. Regenerate the API clients.
+- [ ] 1.3 Fail `exact_version_becomes_ready`, `changeable_release_is_refused`, `wrong_digest_keeps_nothing`, `other_version_in_the_manifest_is_refused`, `path_as_an_id_writes_nothing`, `unfit_component_names_what_does_not_fit`, `taken_id_is_refused`, `unreachable_github_fails_after_its_retries` and `check_that_ended_the_server_is_not_repeated` before adding the job. Use a fake GitHub behind `HttpOutbound`.
+- [ ] 1.4 Fail `household_admin_cannot_manage_packages`, `old_sign_in_is_asked_again`, `repeated_request_fetches_once`, `range_or_other_host_is_refused`, `sixth_waiting_version_is_refused`, `waiting_version_can_be_discarded_in_any_state` and `no_tool_manages_packages` before adding the list, request and discard routes. State the missing MCP tools in the module's documentation, as `instance_audit.rs` does. Regenerate the API clients.
 
 ## 2. Approve it and run it
 
 Ends with a household using a module that came from a release.
 
-- [ ] 2.1 Fail `approval_of_another_digest_is_refused`, `repeated_approval_is_recorded_once`, `two_approvals_leave_one_version` and `another_repository_cannot_take_over_an_id` before adding approval and the audit entries.
-- [ ] 2.2 Fail `approved_version_runs_after_a_restart_without_github`, `changed_copy_is_left_out`, `folder_wins_over_an_approved_version`, `install_off_loads_none` and `restore_runs_after_one_more_start` before writing and reading the folder of D1.
-- [ ] 2.3 Fail `previous_version_runs_again`, `stopped_module_keeps_its_records` and `only_the_last_retired_version_keeps_its_files` before adding stop and the way back.
+- [ ] 2.1 Fail `approval_of_another_digest_is_refused`, `repeated_approval_is_recorded_once`, `two_approvals_leave_one_version`, `another_repository_cannot_take_over_an_id` (also with both versions ready) and `first_approval_turns_old_choices_off` before adding approval and the audit entries. Regenerate the API clients.
+- [ ] 2.2 Fail `approved_version_runs_after_a_restart_without_github`, `changed_copy_is_left_out`, `folder_wins_over_an_approved_version`, `install_off_loads_none`, `restore_over_newer_files_runs_what_the_database_approves` and `section_of_a_stopped_module_does_not_stop_the_server` before adding the copy and the two steps of D1. Update the `stube-core-extension` and `verify` skills.
+- [ ] 2.3 Fail `previous_version_runs_again`, `stopped_module_keeps_its_records` and `only_one_retired_version_stays` before adding stop and the way back. Regenerate the API clients.
 
 ## 3. Do it in the browser
 

@@ -10,7 +10,7 @@ Authors have the same gap from the other side. They can build a module, but have
 
 - An instance administrator names a repository and an exact version in **Admin → Modules**. Stube downloads that release in the background.
 - Stube checks the package and shows what it would be able to do: every action, and whether it reads, changes or deletes. Nothing of it runs for a member yet.
-- The administrator approves it after confirming their sign-in. It runs from the next restart on, and every household decides for itself whether to turn it on.
+- The administrator approves it after confirming their sign-in. It runs from the next restart on. It is off in every household until a manager turns it on.
 - Every later version needs its own approval. The review marks actions that are new or may do more than before. Nothing updates by itself.
 - Stube keeps the previous version. The administrator can go back to it, or stop the module, without GitHub.
 - The inventory example gets a release workflow that an author can copy.
