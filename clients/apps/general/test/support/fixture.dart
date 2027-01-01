@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,9 +28,13 @@ class FakeSecrets implements SecretStore {
   /// How many times a secret was read; a refused start must leave it at zero.
   int reads = 0;
 
+  /// Reads wait for this, as a slow keychain makes them.
+  Completer<void>? holdReads;
+
   @override
   Future<String?> read(String key) async {
     reads++;
+    await holdReads?.future;
     if (failReads) throw StateError('keystore unavailable');
     return values[key];
   }

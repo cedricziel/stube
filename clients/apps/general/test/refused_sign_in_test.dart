@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -316,17 +317,19 @@ void main() {
     matching: find.bySubtype<ButtonStyleButton>(),
   );
 
+  Future<void> bannerShows(WidgetTester tester) => settleOrFail(
+    tester,
+    done: () => find.byType(MaterialBanner).evaluate().isNotEmpty,
+    what: 'the banner',
+  );
+
   Future<void> refuse(
     WidgetTester tester,
     bool Function(String) refuses,
   ) async {
     server.refuses = refuses;
     await backgroundAndBack(tester);
-    await settleOrFail(
-      tester,
-      done: () => find.byType(MaterialBanner).evaluate().isNotEmpty,
-      what: 'the banner',
-    );
+    await bannerShows(tester);
     await quiet(tester);
   }
 
@@ -362,6 +365,7 @@ void main() {
     await start(tester);
     server.refuses = (path) => path == '/api/v1/ui/manifest';
     await destination(tester, 'Tables');
+    await bannerShows(tester);
     await quiet(tester);
 
     expect(find.byType(MaterialBanner), findsOneWidget);
@@ -375,36 +379,150 @@ void main() {
     expect(signedOut, 0);
   });
 
+  final close = find.widgetWithText(TextButton, 'Close');
+
+  /// A read nobody asked for, as the watch makes it, is refused without bringing the banner back.
+  Future<void> refusedInTheBackground(WidgetTester tester) async {
+    await quiet(tester);
+    expect(find.byType(MaterialBanner), findsNothing);
+    final before = server.asked.length;
+    unawaited(
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'dev.stube.general/watch',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('shopping', {'list': 'today'}),
+        ),
+        (_) {},
+      ),
+    );
+    await quiet(tester);
+    expect(server.asked.length, greaterThan(before));
+    expect(find.byType(MaterialBanner), findsNothing);
+  }
+
+  final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+
   testWidgets(
     'after Close the banner returns only once the person does something',
     (tester) async {
       await start(tester);
       await refuse(tester, (path) => path.startsWith('/api/'));
-      await tester.tap(find.widgetWithText(TextButton, 'Close'));
-      await quiet(tester);
-      expect(find.byType(MaterialBanner), findsNothing);
-
-      // A read nobody asked for, as the watch makes it.
-      final before = server.asked.length;
-      unawaited(
-        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-          'dev.stube.general/watch',
-          const StandardMethodCodec().encodeMethodCall(
-            const MethodCall('shopping', {'list': 'today'}),
-          ),
-          (_) {},
-        ),
-      );
-      await quiet(tester);
-      expect(server.asked.length, greaterThan(before));
-      expect(find.byType(MaterialBanner), findsNothing);
+      await tester.tap(close);
+      await refusedInTheBackground(tester);
 
       await destination(tester, 'Tables');
       await quiet(tester);
       expect(find.byType(MaterialBanner), findsOneWidget);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: ios,
   );
+
+  testWidgets('Close with the keyboard keeps the banner away', (tester) async {
+    await start(tester);
+    await refuse(tester, (path) => path.startsWith('/api/'));
+    Focus.of(tester.element(find.text('Close'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await refusedInTheBackground(tester);
+  }, variant: ios);
+
+  testWidgets('Close with a screen reader keeps the banner away', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await start(tester);
+    await refuse(tester, (path) => path.startsWith('/api/'));
+    final node = tester.getSemantics(close).id;
+    final elsewhere = tester.getSemantics(find.byType(NavigationBar)).id;
+    for (final (type, id) in [
+      (SemanticsAction.tap, node),
+      (SemanticsAction.didLoseAccessibilityFocus, node),
+      (SemanticsAction.didGainAccessibilityFocus, elsewhere),
+    ]) {
+      tester.binding.platformDispatcher.onSemanticsActionEvent!(
+        SemanticsActionEvent(
+          type: type,
+          viewId: tester.view.viewId,
+          nodeId: id,
+        ),
+      );
+      await tester.pump();
+    }
+    await refusedInTheBackground(tester);
+    semantics.dispose();
+  }, variant: ios);
+
+  testWidgets('an app list that loads again takes the banner with it', (
+    tester,
+  ) async {
+    await start(tester);
+    await destination(tester, 'Tables');
+    await refuse(tester, (path) => path == '/api/v1/household/modules');
+
+    server.refuses = (_) => false;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.byType(MaterialBanner).evaluate().isEmpty,
+      what: 'the banner to go',
+    );
+    expect(find.byType(NavigationBar), findsOneWidget);
+
+    await refuse(tester, (path) => path == '/api/v1/household/modules');
+    expect(find.byType(MaterialBanner), findsOneWidget);
+  });
+
+  testWidgets('a refusal the server has since answered shows no banner', (
+    tester,
+  ) async {
+    await start(tester);
+    var refusals = 0;
+    server
+      ..refuses = ((path) => path == '/api/v1/household/modules')
+      // The refusal after the refresh: Hub then looks for the token before it says anything.
+      ..onRefused = () {
+        if (++refusals == 2) phone.secrets.holdReads = Completer();
+      };
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => phone.secrets.holdReads != null,
+      what: 'the refusal after the refresh',
+    );
+    final held = phone.secrets.holdReads!;
+    phone.secrets.holdReads = null;
+
+    server.refuses = (_) => false;
+    await backgroundAndBack(tester);
+    await quiet(tester);
+    held.complete();
+    await quiet(tester);
+
+    expect(find.byType(MaterialBanner), findsNothing);
+  });
+
+  testWidgets('the banner stays while a page is still refused', (tester) async {
+    await start(tester);
+    server.refuses = (path) => path.startsWith('/api/tables/');
+    await destination(tester, 'Tables');
+    await bannerShows(tester);
+    await quiet(tester);
+    expect(find.byType(MaterialBanner), findsOneWidget);
+
+    // The app list loads, which says nothing about Tables.
+    await backgroundAndBack(tester);
+    await quiet(tester);
+    expect(find.byType(MaterialBanner), findsOneWidget);
+
+    server.refuses = (_) => false;
+    await tester.tap(find.text('Retry'));
+    await settleOrFail(
+      tester,
+      done: () => find.byType(MaterialBanner).evaluate().isEmpty,
+      what: 'the banner to go',
+    );
+    expect(signedOut, 0);
+  });
 
   testWidgets('a forbidden app list still takes the pages away', (
     tester,
