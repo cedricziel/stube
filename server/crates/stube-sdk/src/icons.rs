@@ -36,6 +36,7 @@ pub const NAMES: &[&str] = &[
     "link",
     "list",
     "lock",
+    "map",
     "maximize",
     "menu",
     "minimize",

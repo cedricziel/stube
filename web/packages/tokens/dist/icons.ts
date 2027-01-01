@@ -33,6 +33,7 @@ export const ICON_NAMES = [
   "link",
   "list",
   "lock",
+  "map",
   "maximize",
   "menu",
   "minimize",
