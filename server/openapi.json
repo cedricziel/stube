@@ -9651,6 +9651,13 @@
               "null"
             ]
           },
+          "no_capture_date": {
+            "description": "True when no capture date is known: `taken_local` is then a time of the file in UTC, and\nonly its day is shown. Else absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "taken_local": {
             "type": "string"
           },

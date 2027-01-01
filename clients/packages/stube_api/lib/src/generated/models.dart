@@ -9694,6 +9694,7 @@ class PhotosTimelineBucketItem {
     required this.id,
     required this.kind,
     this.new_,
+    this.noCaptureDate,
     required this.takenLocal,
     required this.thumbV,
     this.thumbhash,
@@ -9712,6 +9713,9 @@ class PhotosTimelineBucketItem {
     id: json['id'] as String,
     kind: json['kind'] as String,
     new_: json['new'] == null ? null : json['new'] as bool,
+    noCaptureDate: json['no_capture_date'] == null
+        ? null
+        : json['no_capture_date'] as bool,
     takenLocal: json['taken_local'] as String,
     thumbV: json['thumb_v'] as String,
     thumbhash: json['thumbhash'] == null ? null : json['thumbhash'] as String,
@@ -9727,6 +9731,7 @@ class PhotosTimelineBucketItem {
   final String id;
   final String kind;
   final bool? new_;
+  final bool? noCaptureDate;
   final String takenLocal;
   final String thumbV;
   final String? thumbhash;
@@ -9741,6 +9746,7 @@ class PhotosTimelineBucketItem {
     'id': id,
     'kind': kind,
     if (new_ != null) 'new': new_!,
+    if (noCaptureDate != null) 'no_capture_date': noCaptureDate!,
     'taken_local': takenLocal,
     'thumb_v': thumbV,
     if (thumbhash != null) 'thumbhash': thumbhash!,

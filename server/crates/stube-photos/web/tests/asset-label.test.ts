@@ -21,9 +21,16 @@ describe("What a photo without a name is called", () => {
   });
 
   it("does_not_pass_the_date_of_a_file_off_as_the_day_of_the_photo", () => {
-    const undated = { ...taken("2026-12-29 07:52:02.162782"), file_date: "2026-12-29T07:52:02.162782Z" };
-    expect(assetLabel(undated, "en-GB")).toMatch(/^Photo, file from 29 December 2026(,| at) \d\d:52$/);
-    expect(assetLabel({ ...undated, kind: "video" }, "en-GB")).toMatch(/^Video, file from 29 December 2026/);
+    const undated = { ...taken("2026-12-29 07:52:02.162782"), no_capture_date: true };
+    expect(assetLabel(undated, "en-GB")).toBe("Photo, file from 29 December 2026");
+    expect(assetLabel({ ...undated, kind: "video" }, "en-GB")).toBe("Video, file from 29 December 2026");
+  });
+
+  it("names_the_day_the_timeline_shows_it_under_in_every_time_zone", () => {
+    for (const time of ["00:05:00", "23:55:00"])
+      expect(assetLabel({ ...taken(`2026-12-29 ${time}`), no_capture_date: true }, "de")).toMatch(
+        / 29\. Dezember 2026$/,
+      );
   });
 
   it("says_what_a_video_is", () => {
