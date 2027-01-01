@@ -17,6 +17,7 @@ export const en = {
     },
     intros: {
       apps: "Choose which apps this household uses.",
+      modules: "Apps that others built, from their releases on GitHub.",
       search: "Set how search reads text, or rebuild its index.",
       signIn: "How people sign in and join this household.",
       backups: "Copies of this server, to get everything back after a failure.",
@@ -30,6 +31,7 @@ export const en = {
       members: "Members",
       invitations: "Invitations",
       apps: "Apps",
+      modules: "Modules",
       storage: "Storage",
       search: "Search",
       signIn: "Sign-in",
@@ -288,6 +290,113 @@ export const en = {
     removeEffect:
       "Nobody can sign in with it any more, and join rules that use it are removed too.",
     removed: (provider: string) => `${provider} was removed.`,
+  },
+  modules: {
+    show: "Show modules",
+    none: "No module was installed here yet.",
+    list: "Versions of modules",
+    restart: "Restart Stube to finish. Until then, everything stays as it was.",
+    states: {
+      fetching: "Fetching it from GitHub…",
+      checking: "Checking it…",
+      ready: "Ready for your review. It does not run yet.",
+      failed: "This version cannot be installed.",
+      running: "Running",
+      notRunning: "Approved, but not running",
+      stops: "Runs until the next restart",
+      kept: "Not running. Kept, so that you can go back to it.",
+    },
+    /** By the server's code for an approved version that does not run. */
+    notRunning: {
+      "restart-needed": "Starts with the next restart",
+      "installing-off":
+        "Does not run, because the server's settings file switches off installed modules.",
+      disabled:
+        "Does not run, because the server's settings file switches it off.",
+      damaged:
+        "Does not run, because its stored files are damaged. Add the same version again, or approve another one.",
+      "replaced-by-folder":
+        "Does not run, because the server's modules folder has a module with the same ID.",
+      "folder-unreadable":
+        "Does not run, because Stube could not read the server's modules folder. Check the folder, then restart.",
+      "cannot-run":
+        "Does not run, because it does not fit this version of Stube. Look for a newer version.",
+    } as Readonly<Record<string, string>>,
+    /** By the server's code for a version that failed. */
+    failures: {
+      "github-unreachable":
+        "GitHub did not answer. Check the server's internet connection, then discard this entry and try again.",
+      "github-busy":
+        "GitHub wants fewer requests for now. Discard this entry and try again in an hour.",
+      "repository-not-found": "GitHub has no public repository with this name.",
+      "release-not-found": "The repository has no release of this version.",
+      "release-changeable":
+        "The author could still change this release. Ask them to turn on immutable releases in the repository and to publish the version again.",
+      "file-missing":
+        "The release does not have both files, module.toml and module.wasm.",
+      "file-too-large": "A file of this release is too large.",
+      "digest-mismatch": "A file is not the one that GitHub describes.",
+      "version-mismatch": "The module itself names another version.",
+      "id-invalid": "The module's ID is not valid.",
+      "other-publisher":
+        "Another repository already provides a module with this ID.",
+      "id-taken": "Another module on this server has this ID.",
+      "check-interrupted":
+        "Stube stopped while it checked this version. Discard this entry before you try again.",
+      "installing-off": "The server's settings file switches off installing.",
+      "cannot-run": "This version cannot run here. For its author:",
+    } as Readonly<Record<string, string>>,
+    nowReady: (module: string) => `${module} is ready for your review.`,
+    nowFailed: (module: string) => `${module} cannot be installed.`,
+    add: "Add a module…",
+    addTitle: "Add a module",
+    addAdvice:
+      "Stube fetches the version and checks it. It runs only after you approve it.",
+    repository: "Repository on GitHub",
+    repositoryAdvice: "Its address, or owner/name.",
+    version: "Version",
+    versionAdvice: "The exact number, such as 1.2.0.",
+    fetch: "Fetch",
+    review: "Review",
+    reviewOne: (module: string) => `Review ${module}`,
+    discard: "Discard",
+    discardOne: (module: string) => `Discard ${module}`,
+    question: (module: string, version: string) =>
+      `Let ${module} ${version} run?`,
+    trust:
+      "Install a module only if you trust its author. Stube limits what it can reach, but it can use every record kept under its ID.",
+    from: "Repository",
+    fingerprint: "SHA-256 of its files",
+    usedBefore: (module: string) =>
+      `A module with this ID was used on this server before. ${module} will be able to use the records kept from it. Approving turns the module off in every household that had it on, until someone there turns it on again.`,
+    lost: (running: string, approved: string) =>
+      `Version ${running} still runs, and ${approved} has not started yet. If you approve this version now, only ${approved} is kept to go back to. To see first whether ${approved} works, cancel and restart Stube.`,
+    lostAfterStop: (running: string, stopped: string) =>
+      `Version ${running} still runs, but approving this version deletes it. Only ${stopped}, which was stopped, is kept to go back to. To keep ${running}, cancel and go back to it first.`,
+    can: "What it can do",
+    reads: "Reads records.",
+    changes: "Creates and changes records.",
+    deletes: "Can delete records.",
+    asks: "An assistant asks every time.",
+    isNew: "New",
+    doesMore: "Can do more than before",
+    gone: "No longer there",
+    approve: "Approve",
+    approved: (module: string) => `${module} starts with the next restart.`,
+    keepsRunning: (module: string) => `${module} keeps running.`,
+    goBackMenu: "Go back…",
+    goBackTo: (module: string) => `Go back to ${module}`,
+    goBack: "Go back to this version",
+    startAgainMenu: "Start again…",
+    startAgainOne: (module: string) => `Start ${module} again`,
+    startAgain: "Start again",
+    stop: "Stop",
+    stopOne: (module: string) => `Stop ${module}`,
+    stopQuestion: (module: string) => `Stop ${module}?`,
+    stopEffect:
+      "It ends with the next restart. Its records stay, but nobody can read or export them until the module runs again. You can start it again here without a download.",
+    willNotStart: (module: string) => `${module} will not start.`,
+    stopped: (module: string) => `${module} ends with the next restart.`,
   },
   serverFolders: {
     title: "Folders on the server's disks",
