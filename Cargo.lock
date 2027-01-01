@@ -5747,6 +5747,7 @@ dependencies = [
  "stube-sdk",
  "stube-search",
  "stube-tables",
+ "stube-tags",
  "stube-tasks",
  "stube-testkit",
  "stube-thumbnails",
@@ -6425,6 +6426,23 @@ dependencies = [
  "stube-sdk",
  "stube-web-embed",
  "stube-zip-stream",
+ "uuid",
+]
+
+[[package]]
+name = "stube-tags"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "caseless",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "stube-db",
+ "stube-sdk",
+ "tracing",
+ "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 

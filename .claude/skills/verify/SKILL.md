@@ -180,6 +180,7 @@ assert doc["openapi"].startswith("3.1."), doc
 assert doc["info"]["version"], doc
 assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
+assert doc["paths"]["/api/v1/tags"]["post"]["operationId"] == "createTag", doc
 assert doc["paths"]["/api/tables/v1/tables"]["post"]["operationId"] == "createTable"
 assert doc["paths"]["/api/tables/v1/tables/{id}/fields"]["post"]["operationId"] == "addTableField"
 assert doc["paths"]["/api/tables/v1/apps"]["get"]["operationId"] == "listTableApps", doc
@@ -349,7 +350,7 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/ui/l
 grep -qi '^x-content-type-options: nosniff' "$work/h"
 # The web desktop's API, and the token lists, need a signed-in person: a problem,
 # never a page.
-for path in ui/manifest ui/desktop me/tokens me/app-passwords me/recovery-codes household/former-members notifications notifications/preferences; do
+for path in ui/manifest ui/desktop me/tokens me/app-passwords me/recovery-codes household/former-members notifications notifications/preferences tags; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
@@ -361,6 +362,13 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' \
   "http://127.0.0.1:$port/api/v1/household/members/0190aa00-0000-7000-8000-000000000001/sign-out" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# So do making, changing and deleting a tag.
+tag="http://127.0.0.1:$port/api/v1/tags/stube:core:tag:0190aa00-0000-7000-8000-000000000001"
+curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"name":"Flat"}' \
+  "http://127.0.0.1:$port/api/v1/tags" | grep -q '^401$'
+curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/json' -d '{"name":"Flat"}' \
+  "$tag" | grep -q '^401$'
+curl -s -o /dev/null -w '%{http_code}' -X DELETE "$tag" | grep -q '^401$'
 # Music artist, album, track and cover reads require a signed-in household reader.
 for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
   tracks/0190aa00-0000-7000-8000-000000000001/lyrics \

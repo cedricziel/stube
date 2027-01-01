@@ -7902,6 +7902,28 @@ class NewTableRow {
   };
 }
 
+/// A tag to make.
+class NewTag {
+  const NewTag({this.colour, this.household, required this.name});
+
+  factory NewTag.fromJson(Map<String, dynamic> json) => NewTag(
+    colour: json['colour'] == null
+        ? null
+        : TagColour.fromJson(json['colour'] as String),
+    household: json['household'] == null ? null : json['household'] as bool,
+    name: json['name'] as String,
+  );
+
+  final TagColour? colour;
+  final bool? household;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    if (colour != null) 'colour': colour!.toJson(),
+    if (household != null) 'household': household!,
+    'name': name,
+  };
+}
+
 /// added: only the caller sees the list, until they share it. shared, also when left out: everyone in the household except guests reads and changes it.
 enum NewTaskListKind {
   shared('shared'),
@@ -12079,6 +12101,106 @@ class TableTitle {
 
   final String title;
   Map<String, dynamic> toJson() => {'title': title};
+}
+
+/// A tag as the caller sees it.
+class Tag {
+  const Tag({
+    required this.canChange,
+    required this.colour,
+    required this.household,
+    required this.id,
+    required this.name,
+  });
+
+  factory Tag.fromJson(Map<String, dynamic> json) => Tag(
+    canChange: json['can_change'] as bool,
+    colour: json['colour'] == null
+        ? null
+        : TagColour.fromJson(json['colour'] as String),
+    household: json['household'] as bool,
+    id: json['id'] as String,
+    name: json['name'] as String,
+  );
+
+  final bool canChange;
+  final TagColour? colour;
+  final bool household;
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'can_change': canChange,
+    'colour': colour?.toJson(),
+    'household': household,
+    'id': id,
+    'name': name,
+  };
+}
+
+/// What changes about a tag. What is left out stays as it is.
+class TagChange {
+  const TagChange({this.colour, this.name});
+
+  factory TagChange.fromJson(Map<String, dynamic> json) => TagChange(
+    colour: json.containsKey('colour')
+        ? (json['colour'] == null
+              ? const Patch.clear()
+              : Patch.set(TagColour.fromJson(json['colour'] as String)))
+        : null,
+    name: json['name'] == null ? null : json['name'] as String,
+  );
+
+  final Patch<TagColour>? colour;
+  final String? name;
+  Map<String, dynamic> toJson() => {
+    if (colour != null)
+      'colour': switch (colour!) {
+        PatchSet<TagColour>(:final value) => value.toJson(),
+        PatchClear<TagColour>() => null,
+      },
+    if (name != null) 'name': name!,
+  };
+}
+
+/// The colour of a tag, by name.
+enum TagColour {
+  red('red'),
+  orange('orange'),
+  green('green'),
+  teal('teal'),
+  blue('blue'),
+  purple('purple'),
+  grey('grey');
+
+  const TagColour(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static TagColour fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown TagColour: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// The caller's private tags and those of the household, by name.
+class TagList {
+  const TagList({required this.items});
+
+  factory TagList.fromJson(Map<String, dynamic> json) => TagList(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => Tag.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<Tag> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
 }
 
 class TaskDeletion {

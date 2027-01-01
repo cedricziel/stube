@@ -55,6 +55,7 @@ stube-tasks = { workspace = true, optional = true }
 stube-workflows = { workspace = true, optional = true }
 stube-photos = { workspace = true, optional = true }
 stube-search.workspace = true
+stube-tags.workspace = true
 stube-thumbnails.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-wasm.workspace = true

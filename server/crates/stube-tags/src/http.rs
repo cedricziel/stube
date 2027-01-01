@@ -1,0 +1,170 @@
+//! `GET` and `POST /api/v1/tags`, `PATCH` and `DELETE /api/v1/tags/{id}`.
+
+use axum::Extension;
+use axum::extract::{Path, State};
+use axum::http::{Method, StatusCode};
+use axum::routing::{MethodRouter, delete, get, patch, post};
+use stube_sdk::http::{HouseholdPrincipal, Json};
+use stube_sdk::openapi::PartialSchema;
+use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::request_body::RequestBody;
+use stube_sdk::openapi::openapi::response::Response;
+use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
+use stube_sdk::{IdempotencyCompletion, ModuleCtx, Problem, RouteMeta, RouteSpec};
+
+use crate::service::{Colour, NewTag, Replay, Tag, TagChange, TagList, Tags};
+
+const PATH: &str = "/tags";
+const ONE: &str = "/tags/{id}";
+
+type Completion = Option<Extension<IdempotencyCompletion>>;
+
+fn replay(completion: &Completion) -> Replay<'_> {
+    Replay::Route(completion.as_ref().map(|Extension(completion)| completion))
+}
+
+async fn list(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+) -> Result<Json<TagList>, Problem> {
+    Ok(Json(Tags::open(&ctx, &principal).await?.list().await?))
+}
+
+async fn create(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    completion: Completion,
+    Json(new): Json<NewTag>,
+) -> Result<(StatusCode, Json<Tag>), Problem> {
+    let tags = Tags::open(&ctx, &principal).await?;
+    let tag = tags.create(new, replay(&completion)).await?;
+    Ok((StatusCode::CREATED, Json(tag)))
+}
+
+async fn update(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<String>,
+    completion: Completion,
+    Json(change): Json<TagChange>,
+) -> Result<Json<Tag>, Problem> {
+    let tags = Tags::open(&ctx, &principal).await?;
+    Ok(Json(tags.update(&id, change, replay(&completion)).await?))
+}
+
+async fn remove(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<String>,
+    completion: Completion,
+) -> Result<StatusCode, Problem> {
+    let tags = Tags::open(&ctx, &principal).await?;
+    tags.delete(&id, replay(&completion)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn content(schema: &str) -> Content {
+    Content::new(Some(RefOr::Ref(Ref::from_schema_name(schema))))
+}
+
+fn response(description: &str, media: &str, schema: &str) -> Response {
+    let mut response = Response::new(description);
+    let content = content(schema).into();
+    response.content.insert(media.to_owned(), content);
+    response
+}
+
+fn answer(description: &str, schema: &str) -> Response {
+    response(description, "application/json", schema)
+}
+
+fn problem(description: &str) -> Response {
+    response(description, "application/problem+json", "Problem")
+}
+
+fn body(schema: &str) -> RequestBody {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content
+        .insert("application/json".to_owned(), content(schema).into());
+    body
+}
+
+fn id() -> Parameter {
+    let mut id = Parameter::new("id");
+    id.parameter_in = ParameterIn::Path;
+    id.required = Required::True;
+    id.description =
+        Some("The tag's full ID, `stube:core:tag:<uuid>`; the UUID alone is not found".to_owned());
+    let text = ObjectBuilder::new().schema_type(Type::String).build();
+    id.schema = Some(Schema::Object(text).into());
+    id
+}
+
+pub(crate) fn routes() -> [RouteSpec; 4] {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("TagColour", Colour::schema()),
+        ("Tag", Tag::schema()),
+        ("TagList", TagList::schema()),
+        ("NewTag", NewTag::schema()),
+        ("TagChange", TagChange::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    let operation = |name: &str| OperationBuilder::new().operation_id(Some(name)).tag("tags");
+    let changes = |name: &str| {
+        operation(name)
+            .parameter(id())
+            .response("403", problem("The caller may not change this tag"))
+            .response("404", problem("No tag with this ID exists for the caller"))
+    };
+    let invalid = || problem("The name or the colour is not valid");
+    let taken = || problem("The caller or the household has a tag with this name");
+    let route = |method: Method,
+                 path: &'static str,
+                 handler: MethodRouter<ModuleCtx>,
+                 operation: OperationBuilder| {
+        let meta = RouteMeta::rest(&method);
+        RouteSpec::new(1, method, path, handler, operation.build())
+            .with_meta(meta)
+            .with_components(components.clone())
+    };
+    [
+        route(
+            Method::GET,
+            PATH,
+            get(list),
+            operation("listTags").response("200", answer("The tags", "TagList")),
+        ),
+        route(
+            Method::POST,
+            PATH,
+            post(create),
+            operation("createTag")
+                .request_body(Some(body("NewTag")))
+                .response("201", answer("The new tag", "Tag"))
+                .response("400", invalid())
+                .response("403", problem("A guest makes private tags only"))
+                .response("409", taken())
+                .response("507", problem("There are 200 tags of this kind")),
+        ),
+        route(
+            Method::PATCH,
+            ONE,
+            patch(update),
+            changes("updateTag")
+                .request_body(Some(body("TagChange")))
+                .response("200", answer("The changed tag", "Tag"))
+                .response("400", invalid())
+                .response("409", taken()),
+        ),
+        route(
+            Method::DELETE,
+            ONE,
+            delete(remove),
+            changes("deleteTag").response("204", Response::new("The tag is gone")),
+        ),
+    ]
+}

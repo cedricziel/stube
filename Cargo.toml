@@ -110,6 +110,7 @@ stube-photos = { path = "server/crates/stube-photos" }
 stube-sandbox = { path = "server/crates/stube-sandbox" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 stube-search = { path = "server/crates/stube-search" }
+stube-tags = { path = "server/crates/stube-tags" }
 stube-testkit = { path = "server/crates/stube-testkit" }
 stube-thumbnails = { path = "server/crates/stube-thumbnails" }
 stube-vcard = { path = "server/crates/stube-vcard" }
