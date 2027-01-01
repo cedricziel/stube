@@ -335,7 +335,6 @@ void main() {
       factories: [hubNativeModules['tables']!],
       onToast: (_, _) {},
       onAuthenticationFailure: (_) async {},
-      onSignInAgain: () {},
     );
     addTearDown(mount.dispose);
     mount.openRoute(path);

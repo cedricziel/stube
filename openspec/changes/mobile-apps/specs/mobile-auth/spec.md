@@ -262,7 +262,12 @@ While a sign-in is refused but not ended, Hub SHALL keep its tabs, open page and
 
 ### Requirement: Photos keeps what a refused load was to replace
 
-While the sign-in has not ended, Photos' Library, albums, and an open photo or video SHALL keep what they show when a read is refused with 401 or fails, say why and offer "Try again", and after a 401 also "Sign in again". A 403 or 404 for the content and an ended sign-in SHALL remove it. A first read with nothing to show SHALL say so in its place. One account SHALL NOT see what another one's screen kept. Hub is unchanged.
+While the sign-in has not ended, Photos' Library, albums, and an open photo or video SHALL keep what they show when a read is refused with 401 or fails, say why and offer "Try again". After a 401 the Photos app also offers "Sign in again"; in Hub only the banner does. A 403 or 404 for the content and an ended sign-in SHALL remove it. A first read with nothing to show SHALL say so in its place. One account SHALL NOT see what another one's screen kept.
+
+#### Scenario: Photos in Hub is refused
+
+- **WHEN** only Photos' reads are refused in Hub although the sign-in has not ended
+- **THEN** the photos stay with "Try again", Hub's banner offers "Sign in again", and no sign-in page opens by itself
 
 #### Scenario: A refresh is refused
 

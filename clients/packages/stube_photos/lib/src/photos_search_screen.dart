@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_kept_notice.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_albums_controller.dart';
@@ -986,10 +987,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           icon: 'lock',
           title: _says.signInAgain,
           description: _says.staysSignedIn,
-          action: FilledButton.tonal(
-            onPressed: widget.onReauthenticate,
-            child: Text(LibraryWords.of(context).signInAgain),
-          ),
+          action: PhotosSignInElsewhere.of(context)
+              ? null
+              : FilledButton.tonal(
+                  onPressed: widget.onReauthenticate,
+                  child: Text(LibraryWords.of(context).signInAgain),
+                ),
         ),
       ),
       PhotosSearchPhase.failed => StubeScrollWhenTall(

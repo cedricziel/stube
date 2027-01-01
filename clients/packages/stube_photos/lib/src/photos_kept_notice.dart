@@ -11,6 +11,21 @@ bool photosSignInEnded(AccountSession session) =>
     session.tokens.serverConfirmedRevocation ||
     session.tokens.lastRefreshFailure == RefreshFailure.noToken;
 
+/// Set over an app that offers to sign in again itself, in one place over every page: notices
+/// below it say what happened and offer no sign-in of their own.
+class PhotosSignInElsewhere extends InheritedWidget {
+  /// Creates it over [child].
+  const PhotosSignInElsewhere({required super.child, super.key});
+
+  /// Whether the app offers sign-in elsewhere.
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PhotosSignInElsewhere>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(PhotosSignInElsewhere oldWidget) => false;
+}
+
 /// A button of a [PhotosKeptNotice]; a null [onPressed] disables it.
 typedef PhotosNoticeAction = ({String label, VoidCallback? onPressed});
 
@@ -41,6 +56,7 @@ class PhotosKeptNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final signIn = PhotosSignInElsewhere.of(context) ? null : this.signIn;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,

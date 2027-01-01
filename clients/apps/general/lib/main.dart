@@ -6,6 +6,7 @@ import 'package:stube_core/flutter.dart';
 import 'package:stube_module/module_web_view.dart';
 import 'package:stube_module/platform_save_dialog.dart';
 import 'package:stube_module/stube_module.dart' show SaveDialog;
+import 'package:stube_photos/stube_photos.dart' show PhotosSignInElsewhere;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'app_root.dart';
@@ -139,8 +140,10 @@ class _StubeAppState extends State<StubeApp> with WidgetsBindingObserver {
       theme: StubeTheme.light(),
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
-      builder: (_, child) =>
-          StubeLanguageHost(child: child ?? const SizedBox.shrink()),
+      // Hub's banner is the one way to sign in again, so Photos offers none of its own.
+      builder: (_, child) => StubeLanguageHost(
+        child: PhotosSignInElsewhere(child: child ?? const SizedBox.shrink()),
+      ),
       // Whatever route the platform starts with, the app starts on its own page and has no other
       // named route.
       onGenerateInitialRoutes: (_) => [_rootRoute()],

@@ -21,6 +21,7 @@ class PhotosLinkedPhoto extends StatefulWidget {
     required this.isSessionActive,
     required this.createClient,
     required this.onReauthenticationRequired,
+    this.onSignInAgain,
     this.openSourceFile,
     this.sendCopy,
     super.key,
@@ -40,6 +41,9 @@ class PhotosLinkedPhoto extends StatefulWidget {
 
   /// Starts sign-in again.
   final VoidCallback onReauthenticationRequired;
+
+  /// See [PhotosLibraryStillPreview.onSignInAgain].
+  final VoidCallback? onSignInAgain;
 
   /// Opens a source file, when hosted in Hub.
   final SourceFileOpener? openSourceFile;
@@ -107,6 +111,7 @@ class _PhotosLinkedPhotoState extends State<PhotosLinkedPhoto> {
           );
         }),
         onReauthenticationRequired: widget.onReauthenticationRequired,
+        onSignInAgain: widget.onSignInAgain,
         retryDeadline: () => _retryAfter,
         onRetryAfter: (deadline) => _retryAfter = deadline,
         openSourceFile: widget.openSourceFile,
@@ -120,6 +125,7 @@ class _PhotosLinkedPhotoState extends State<PhotosLinkedPhoto> {
         isCurrent: () => _current,
         createClient: widget.createClient,
         onReauthenticationRequired: widget.onReauthenticationRequired,
+        onSignInAgain: widget.onSignInAgain,
       );
     }
     final problem = _problem;
