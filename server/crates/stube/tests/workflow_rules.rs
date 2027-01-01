@@ -1,0 +1,91 @@
+//! Create and read owner-only pantry rules that stay off (household-workflows 13c-create).
+#![cfg(all(feature = "tables", feature = "tasks", feature = "workflows"))]
+#![expect(clippy::unwrap_used, reason = "fixture failures abort the test")]
+
+#[path = "workflow_rules/definition.rs"]
+mod definition;
+#[path = "workflow_rules/export.rs"]
+mod export;
+#[path = "common/fixture.rs"]
+mod fixture;
+#[path = "workflow_rules/hiding.rs"]
+mod hiding;
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "workflow_rules/listing.rs"]
+mod listing;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+#[path = "workflow_rules/replay.rs"]
+mod replay;
+#[path = "workflow_rules/rollback.rs"]
+mod rollback;
+#[path = "workflow_rules/setup.rs"]
+mod setup;
+
+use parity::Reply;
+use serde_json::{Value, json};
+use stube_sdk::db::sqlx;
+use stube_sdk::records::{Records as _, SchemaChange};
+use uuid::Uuid;
+
+use fixture::{PantryStock, principal as raw_principal};
+use setup::{
+    ROOT, SCOPES, World, create_list, enable_other, expected_global, gid, local_id,
+    make_table_with_text_field, member_principal, new_rule_input, toggle_as,
+};
+
+fn is_success(reply: &Reply) -> bool {
+    reply.body["result"]["isError"] != true && reply.body.get("result").is_some()
+}
+
+fn assert_status(reply: &Reply, status: u16) {
+    assert_eq!(reply.status, status, "{}", reply.text);
+}
+
+fn assert_problem(reply: &Reply, status: u16, problem: &str) {
+    assert_eq!(
+        (reply.status, reply.problem()),
+        (status, problem),
+        "{}",
+        reply.text
+    );
+}
+
+fn assert_tool_problem(reply: &Reply, status: u16, problem: &str) {
+    assert_eq!(
+        reply.tool_problem()["status"].as_u64(),
+        Some(u64::from(status)),
+        "{}",
+        reply.text
+    );
+    assert_eq!(
+        reply.tool_problem()["type"].as_str(),
+        Some(problem),
+        "{}",
+        reply.text
+    );
+}
+
+fn without_id(mut value: Value) -> Value {
+    value.as_object_mut().unwrap().remove("id");
+    value
+}
+
+fn resolve_title(w: &World, user: &str, agent: &str, id: &Value) -> String {
+    let args = json!({"ids": [id]});
+    let rest =
+        w.f.rest(user, "POST", "/api/v1/objects/resolve", Some(args.clone()));
+    assert_status(&rest, 200);
+    let items = rest.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", rest.text);
+    let title = items[0]["title"].as_str().unwrap().to_owned();
+    let mcp = w.f.mcp_call(agent, "core_resolve", &args);
+    assert!(is_success(&mcp), "{}", mcp.text);
+    let items = mcp.structured()["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", mcp.text);
+    assert_eq!(items[0]["title"], title, "{}", mcp.text);
+    title
+}

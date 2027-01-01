@@ -22,6 +22,41 @@ use std::collections::BTreeSet;
 
 use parity::{Fixture, answers};
 use serde_json::Value;
+use stube_sdk::db::sqlx;
+
+async fn enable_workflows(f: &Fixture, household: stube_sdk::HouseholdId) {
+    use stube_sdk::{TxScope, TxSource};
+    let mut tx = stube_db::ModuleTxSource::new(f.db().clone(), "workflows")
+        .unwrap()
+        .begin(&TxScope::for_job(household, "module.test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.household_modules(household_id,module_id,enabled,updated_by) \
+         VALUES($1,'workflows',true,$2) \
+         ON CONFLICT (household_id,module_id) DO UPDATE SET enabled=true",
+    )
+    .bind(household)
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let token = f.token("user", "core:read", "/api", household);
+    let mut tries = 0;
+    loop {
+        let modules = f.rest(&token, "GET", "/api/v1/household/modules", None);
+        assert_eq!(modules.status, 200, "{}", modules.text);
+        let items = modules.body["items"].as_array().unwrap();
+        let on = |item: &Value| item["id"] == "workflows" && item["enabled"] == true;
+        if items.iter().any(on) {
+            return;
+        }
+        tries += 1;
+        assert!(tries < 120, "the server never saw that Workflows is on");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
 
 /// Where `schema` forbids fields it does not name.
 fn closed(at: &str, schema: &Value, found: &mut Vec<String>) {
@@ -82,9 +117,10 @@ async fn clients_get_open_answers_and_closed_arguments() {
     let env: Vec<_> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let f = Fixture::with_modules_and_env(answers::modules(), &env).await;
     household::enable(&f, f.home).await;
+    enable_workflows(&f, f.home).await;
     let scopes = "core:read core:write core:admin calendar:read calendar:write \
                   contacts:read contacts:write files:read files:write music:read music:write \
-                  photos:read photos:write tasks:read tasks:write";
+                  photos:read photos:write tasks:read tasks:write workflows:read workflows:write";
     let token = f.token_for(f.account, "agent", scopes, "/mcp");
     let reply = f.mcp_list(&token);
     let tools = reply.body["result"]["tools"].as_array().unwrap();

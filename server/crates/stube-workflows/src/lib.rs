@@ -1,5 +1,7 @@
 //! Owner-only personal workflow rules for household actions.
 
+mod rules;
+
 use std::sync::{Arc, OnceLock};
 
 use stube_sdk::{
@@ -8,10 +10,10 @@ use stube_sdk::{
     GlobalId, HouseholdId, JobCtx, JobError, JobHandler, JobKind, JobOutcome, Manifest, Migration,
     Module, ModuleCtx, ModuleError, ObjectResolver, ObjectSummary, Problem, TxScope,
     actions::ActionError,
-    authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectType as S},
-    db::sqlx,
+    authz::{AuthzTypeDef, ObjectRef, SubjectType as S},
+    db::sqlx::{self, AssertSqlSafe},
+    mcp::ToolCallCtx,
     settings::SettingsSchema,
-    time::OffsetDateTime,
 };
 use uuid::Uuid;
 
@@ -45,13 +47,14 @@ fn rule_type() -> AuthzTypeDef {
 impl Module for Workflows {
     fn manifest(&self) -> Manifest {
         Manifest::new(MODULE, env!("CARGO_PKG_VERSION"))
-            .contract("^1.57")
+            .contract("^1.64")
             .default_enabled(false)
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
                 Capability::Events,
                 Capability::Jobs,
+                Capability::Mcp,
                 Capability::RecordComparisons,
             ])
     }
@@ -86,7 +89,27 @@ impl Module for Workflows {
                 name: "run_uncertain",
                 sql: include_str!("../migrations/0003_run_uncertain.sql"),
             },
+            Migration {
+                version: 4,
+                name: "rule_sources",
+                sql: include_str!("../migrations/0004_rule_sources.sql"),
+            },
         ]
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        call: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        Box::pin(async move {
+            let ctx = self
+                .0
+                .get()
+                .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal))?;
+            rules::call(ctx, call, action, args).await
+        })
     }
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
@@ -107,6 +130,7 @@ impl Module for Workflows {
             "additionalProperties": false,
         });
         out.add(SettingsSchema::new(empty.clone(), empty));
+        rules::contribute(out)?;
         Ok(())
     }
 }
@@ -446,41 +470,59 @@ impl ObjectResolver for RuleResolver {
             if wanted.is_empty() {
                 return Ok(Vec::new());
             }
+            let enabled = ctx
+                .household_modules()
+                .enabled_set(scope.household())
+                .await?;
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(
-                "SELECT id, label, updated_at FROM rules \
+            let query = format!(
+                "SELECT {} FROM rules \
                  WHERE id = ANY($1) AND owner_account_id = $2 ORDER BY id",
-            )
-            .bind(&wanted)
-            .bind(account.uuid())
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
+                rules::RULE_COLUMNS
+            );
+            let rows: Vec<rules::RuleRow> = sqlx::query_as(AssertSqlSafe(query))
+                .bind(&wanted)
+                .bind(account.uuid())
+                .fetch_all(tx.conn())
+                .await
+                .map_err(|error| Problem::internal(&error))?;
             if rows.is_empty() {
                 tx.commit().await?;
                 return Ok(Vec::new());
             }
             let objects: Vec<ObjectRef> = rows
                 .iter()
-                .map(|(id, _, _)| ObjectRef::new("workflows/rule", *id))
+                .map(|row| ObjectRef::new("workflows/rule", row.id))
                 .collect();
             let owned = ctx
                 .authz()?
                 .check_batch(&mut tx, caller, "manage", &objects)
                 .await?;
-            tx.commit().await?;
-            rows.into_iter()
+            let kept: Vec<rules::RuleRow> = rows
+                .into_iter()
                 .zip(owned)
-                .filter(|(_, owned)| *owned)
-                .map(|((id, label, updated_at), _)| {
-                    let global = GlobalId::from_parts(MODULE, "rule", id)
+                .filter_map(|(row, owned)| owned.then_some(row))
+                .collect();
+            let available =
+                rules::availability(ctx, &mut tx, rules::Viewer::Actor(caller), &enabled, &kept)
+                    .await?;
+            tx.commit().await?;
+            kept.into_iter()
+                .zip(available)
+                .map(|(row, available)| {
+                    let global = GlobalId::from_parts(MODULE, "rule", row.id)
                         .map_err(|error| Problem::internal(&error))?;
+                    let title = if available {
+                        row.label
+                    } else {
+                        "Workflow rule".to_owned()
+                    };
                     Ok(ObjectSummary::new(
                         global,
                         "workflows/rule",
-                        label,
+                        title,
                         "list",
-                        updated_at,
+                        row.updated_at,
                         "/workflows",
                     ))
                 })
@@ -509,54 +551,7 @@ impl Exporter for Workflows {
                         .write_all(NOTE.as_bytes())?;
                 }
                 ExportTarget::Account(account) => {
-                    let limit =
-                        i64::try_from(MAX_BATCH).map_err(|error| Problem::internal(&error))?;
-                    let mut after: Option<Uuid> = None;
-                    loop {
-                        let mut tx = ctx.begin(scope).await?;
-                        let rows: Vec<(Uuid, String, String, bool, i64)> = sqlx::query_as(
-                            "SELECT id, label, list_id, enabled, revision FROM rules \
-                             WHERE owner_account_id = $1 \
-                             AND ($2::uuid IS NULL OR id > $2) \
-                             ORDER BY id LIMIT $3",
-                        )
-                        .bind(account.uuid())
-                        .bind(after)
-                        .bind(limit)
-                        .fetch_all(tx.conn())
-                        .await
-                        .map_err(|error| Problem::internal(&error))?;
-                        let Some(last_id) = rows.last().map(|(id, ..)| *id) else {
-                            tx.commit().await?;
-                            break;
-                        };
-                        let objects: Vec<ObjectRef> = rows
-                            .iter()
-                            .map(|(id, ..)| ObjectRef::new("workflows/rule", *id))
-                            .collect();
-                        let owned = ctx
-                            .authz()?
-                            .check_batch_as(&mut tx, account, "manage", &objects)
-                            .await?;
-                        tx.commit().await?;
-                        after = Some(last_id);
-                        for ((id, label, list_id, enabled, revision), _) in
-                            rows.into_iter().zip(owned).filter(|(_, owned)| *owned)
-                        {
-                            let rule = serde_json::json!({
-                                "id": id.to_string(),
-                                "label": label,
-                                "list_id": list_id,
-                                "enabled": enabled,
-                                "revision": revision,
-                            });
-                            let bytes = serde_json::to_vec_pretty(&rule)
-                                .map_err(|error| Problem::internal(&error))?;
-                            out.file(&format!("workflows/rules/{id}.json"))
-                                .await?
-                                .write_all(&bytes)?;
-                        }
-                    }
+                    rules::export_account(ctx, scope, account, out).await?;
                 }
                 _ => {}
             }
@@ -591,6 +586,7 @@ mod tests {
         .service::<()>(Capability::Authz, Arc::new(()))
         .service::<()>(Capability::Events, Arc::new(()))
         .service::<()>(Capability::Jobs, Arc::new(()))
+        .service::<()>(Capability::Mcp, Arc::new(()))
         .service::<()>(Capability::RecordComparisons, Arc::new(()))
         .sealer(Arc::new(NoSealer))
         .household_modules(Arc::new(AllModulesOn))
