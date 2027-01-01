@@ -102,6 +102,11 @@
   .button[aria-busy="true"] {
     cursor: progress;
   }
+  @media (pointer: coarse) {
+    .button {
+      min-height: var(--touch-target);
+    }
+  }
   .busy {
     width: var(--icon-sm);
     height: var(--icon-sm);

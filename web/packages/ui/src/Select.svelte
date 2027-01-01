@@ -285,4 +285,14 @@
     color: var(--ink-disabled);
     cursor: not-allowed;
   }
+  @media (pointer: coarse) {
+    .combobox {
+      min-height: var(--touch-target);
+    }
+    [role="option"] {
+      display: flex;
+      align-items: center;
+      min-height: var(--touch-target);
+    }
+  }
 </style>
