@@ -150,7 +150,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 14a. Show what a rule did
 
-- [ ] 14a.1 After 13d, fail `history_parity_redacts_after_revocation`, `history_shows_each_outcome` and `history_pages_only_own_runs` before exposing paged history and detail through REST and MCP. Show an uncertain run as one whose item may already be on the list. Record each run's source and list, and fail `history_follows_the_run_source` before hiding runs by access to those (D5). Show a running run as uncertain. Export the owner's runs under the same hiding rule.
+- [x] 14a.1 After 13d, fail `history_parity_redacts_after_revocation`, `history_shows_each_outcome` and `history_pages_only_own_runs` before exposing paged history and detail through REST and MCP. Show an uncertain run as one whose item may already be on the list. Record each run's source and list, and fail `history_follows_the_run_source` before hiding runs by access to those (D5). Show a running run as uncertain. Export the owner's runs under the same hiding rule.
 
 ## 14b. Let the host repeat an approved execution
 

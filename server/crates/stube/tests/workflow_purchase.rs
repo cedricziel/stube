@@ -25,10 +25,32 @@ use setup::{
 use stube_identity::accounts::Accounts;
 use stube_sdk::db::sqlx::{self, PgPool};
 use stube_sdk::events::EventId;
-use stube_sdk::{GlobalId, HouseholdId, Module, TxScope};
+use stube_sdk::mcp::ToolCallCtx;
+use stube_sdk::{GlobalId, HouseholdId, Module, Principal, TxScope};
 use stube_workflows::Workflows;
 use tokio::sync::oneshot;
 use uuid::Uuid;
+
+struct Call {
+    principal: Principal,
+    scope: TxScope,
+}
+
+impl ToolCallCtx for Call {
+    fn principal(&self) -> &Principal {
+        &self.principal
+    }
+
+    fn scope(&self) -> &TxScope {
+        &self.scope
+    }
+
+    fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
 
 async fn one_receipt(world: &World) -> Receipt {
     let receipts = world.pantry.receipts().await;
@@ -164,6 +186,43 @@ async fn lost_ack_after_purchase_never_readds() {
     assert_eq!(world.action_receipts(world.home).await.len(), 1);
     let state = world.run_state(world.home, run).await.unwrap();
     assert_eq!(state.status, "running");
+
+    // The service says the item may already be on the list while the run is running,
+    // before the next attempt reads the receipt.
+    let member = world.pantry.member.clone();
+    sqlx::query(
+        "INSERT INTO core.authz_tuples \
+         (id, household_id, object_type, object_id, relation, subject_type, subject_id, created_at) \
+         VALUES ($1, $2, 'workflows/rule', $3, 'owner', 'core/account', $4, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(world.home)
+    .bind(world.pantry.rule_id)
+    .bind(member.account_id().unwrap())
+    .execute(&world.admin)
+    .await
+    .unwrap();
+    let call = Call {
+        scope: TxScope::from_principal(&member).unwrap(),
+        principal: member,
+    };
+    let view = world
+        .workflows
+        .call_tool(&call, "get_run", json!({"id": run.to_string()}))
+        .await
+        .unwrap();
+    assert_eq!(view["status"], "running", "{view}");
+    assert_eq!(view["uncertain"], true, "{view}");
+    let page = world
+        .workflows
+        .call_tool(
+            &call,
+            "list_runs",
+            json!({"rule_id": world.pantry.rule_id.to_string()}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page["items"], json!([view]), "{page}");
 
     world.requeue_job(job).await;
     let finished = world.wait_job_terminal(job).await;

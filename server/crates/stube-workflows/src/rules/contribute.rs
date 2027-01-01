@@ -331,7 +331,8 @@ fn add_read_routes(out: &mut Contributions, rule: &Value, page: &Value) -> Resul
             {"in": "query", "required": false, "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 100}}
         ],
         "responses": {
-            "200": {"description": "Your own workflow rules", "content": {"application/json": {"schema": page.clone()}}}
+            "200": {"description": "Your own workflow rules", "content": {"application/json": {"schema": page.clone()}}},
+            "400": problem("Invalid cursor or limit")
         }
     }))?;
     let get_op = operation(json!({
