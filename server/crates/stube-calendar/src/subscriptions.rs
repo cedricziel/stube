@@ -191,17 +191,37 @@ pub(crate) async fn end_read(
     Ok(())
 }
 
-/// Clears the read under way and marks the address asked again for a restore. Returns
-/// whether the calendar is a subscription.
+/// Says whether a calendar follows an address now. One that somebody took over has none
+/// until they enter one.
+///
+/// # Errors
+/// Propagates database failures.
+pub(crate) async fn has_address(
+    tx: &mut stube_sdk::HouseholdTx,
+    calendar: Uuid,
+) -> Result<bool, Problem> {
+    let household = tx.household().uuid();
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM subscriptions
+         WHERE household_id=$1 AND calendar_id=$2 AND address IS NOT NULL)",
+    )
+    .bind(household)
+    .bind(calendar)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(database_error)
+}
+
+/// Clears the read under way and marks the address asked again for a restore.
 ///
 /// # Errors
 /// Propagates database failures.
 pub(crate) async fn restore_read(
     tx: &mut stube_sdk::HouseholdTx,
     calendar: Uuid,
-) -> Result<bool, Problem> {
+) -> Result<(), Problem> {
     let household = tx.household().uuid();
-    let done = sqlx::query(
+    sqlx::query(
         "UPDATE subscriptions SET attempt=NULL,asked_at=now()
          WHERE household_id=$1 AND calendar_id=$2",
     )
@@ -210,7 +230,7 @@ pub(crate) async fn restore_read(
     .execute(tx.conn())
     .await
     .map_err(database_error)?;
-    Ok(done.rows_affected() > 0)
+    Ok(())
 }
 
 fn host_of(address: &str) -> Option<String> {
