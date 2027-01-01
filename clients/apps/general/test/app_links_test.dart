@@ -85,7 +85,7 @@ void main() {
       contains('APP_LINK_DOMAIN = $_domain'),
     );
 
-    // The two files differ in the claimed domain only.
+    // Only a build with a provisioning profile may have these two.
     final keys = RegExp('<key>(.*)</key>');
     Set<String> keysOf(String text) => {
       for (final match in keys.allMatches(text)) match[1]!,
@@ -93,6 +93,7 @@ void main() {
     expect(keysOf(signed), {
       ...keysOf(File('macos/Runner/Release.entitlements').readAsStringSync()),
       'com.apple.developer.associated-domains',
+      'keychain-access-groups',
     });
   });
 }
