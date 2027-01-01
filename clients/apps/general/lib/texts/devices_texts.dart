@@ -459,7 +459,7 @@ class EnglishDevicesTexts extends DevicesTexts {
   @override
   String filesPlaceState(FilesPlaceStatus status) => switch (status) {
     FilesPlaceStatus.on => 'On',
-    FilesPlaceStatus.disabled => 'Not allowed yet',
+    FilesPlaceStatus.disabled => 'Turned off by your Mac',
     FilesPlaceStatus.ended => 'Signed out',
     FilesPlaceStatus.busy => connecting,
     FilesPlaceStatus.off || FilesPlaceStatus.unknown => 'Off',
@@ -471,7 +471,7 @@ class EnglishDevicesTexts extends DevicesTexts {
   }) => switch (status) {
     FilesPlaceStatus.on =>
       'Stube is in ${_place(finder)}. Other apps find your files there too, for example to attach one to a mail.',
-    FilesPlaceStatus.disabled => 'Your Mac has to allow this first. Open System Settings, search for “Extensions” and turn on Stube Hub for Finder.',
+    FilesPlaceStatus.disabled => 'Stube is turned off in the settings of your Mac. Open System Settings, search for “Extensions” and turn on Stube Hub there.',
     FilesPlaceStatus.ended =>
       'The sign-in for ${_place(finder)} ended, so it no longer shows your files.',
     _ when finder => 'See your files and shared folders in Finder, and open or attach them in other apps without opening Hub.',

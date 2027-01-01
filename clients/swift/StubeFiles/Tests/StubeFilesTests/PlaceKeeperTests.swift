@@ -87,7 +87,7 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     #expect(rig.token(flat) == "r1")
 }
 
-@Test func aPlaceCanWaitForApproval() async throws {
+@Test func aPlaceCanBeTurnedOffInTheSettings() async throws {
     let rig = Rig()
     await rig.system.allow(false)
     try await turnOn(rig)
@@ -96,7 +96,7 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     #expect(try await rig.keeper.state() == .on(flat))
 }
 
-@Test func anEndedSignInMattersMoreThanTheApproval() async throws {
+@Test func anEndedSignInMattersMoreThanTheSettings() async throws {
     let rig = Rig()
     try await turnOn(rig)
     await rig.system.allow(false)

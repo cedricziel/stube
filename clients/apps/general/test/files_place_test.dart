@@ -33,7 +33,7 @@ class _Phone {
   bool refuses = false;
   bool ended = false;
 
-  /// Whether the person allowed it in the Mac's System Settings.
+  /// Whether it is turned on in the Mac's System Settings.
   bool allowed = true;
 
   Future<Object?> answer(MethodCall call) async {
@@ -426,7 +426,7 @@ void main() {
     expect(find.textContaining('Stube is in Finder'), findsOneWidget);
   }, variant: _mac);
 
-  testWidgets('a_place_that_waits_for_approval_goes_with_its_account', (
+  testWidgets('a_place_turned_off_by_the_mac_goes_with_its_account', (
     tester,
   ) async {
     native
@@ -454,7 +454,7 @@ void main() {
       (tester) async {
         useLargeTextPhone(tester);
         final mac = defaultTargetPlatform == TargetPlatform.macOS;
-        // A narrow window; only the Mac asks for approval, and its word for the settings is long.
+        // A narrow window; only a Mac can turn it off, and its word for the settings is long.
         if (mac) tester.view.physicalSize = const Size(480, 640);
         native.place = placeOf(homeId);
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

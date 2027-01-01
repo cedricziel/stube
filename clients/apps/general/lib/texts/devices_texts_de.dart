@@ -265,7 +265,7 @@ class GermanDevicesTexts extends DevicesTexts {
   @override
   String filesPlaceState(FilesPlaceStatus status) => switch (status) {
     FilesPlaceStatus.on => 'Ein',
-    FilesPlaceStatus.disabled => 'Noch nicht erlaubt',
+    FilesPlaceStatus.disabled => 'Vom Mac ausgeschaltet',
     FilesPlaceStatus.ended => 'Abgemeldet',
     FilesPlaceStatus.busy => connecting,
     FilesPlaceStatus.off || FilesPlaceStatus.unknown => 'Aus',
@@ -278,7 +278,7 @@ class GermanDevicesTexts extends DevicesTexts {
     FilesPlaceStatus.on =>
       'Stube ist ${_in(finder)}. Auch andere Apps finden ${_say('deine', 'Ihre')} Dateien dort, zum Beispiel als Anhang einer E-Mail.',
     FilesPlaceStatus.disabled =>
-      '${_say('Dein', 'Ihr')} Mac muss das zuerst erlauben. ${_say('Öffne', 'Öffnen Sie')} die Systemeinstellungen, ${_say('suche', 'suchen Sie')} nach „Erweiterungen“ und ${_say('schalte', 'schalten Sie')} Stube Hub für den Finder ein.',
+      'Stube ist in den Einstellungen ${_say('deines', 'Ihres')} Mac ausgeschaltet. ${_say('Öffne', 'Öffnen Sie')} die Systemeinstellungen, ${_say('suche', 'suchen Sie')} nach „Erweiterungen“ und ${_say('schalte', 'schalten Sie')} Stube Hub dort ein.',
     FilesPlaceStatus.ended =>
       'Die Anmeldung für ${finder ? 'den Finder' : 'die App „Dateien“'} ist beendet. ${_say('Deine', 'Ihre')} Dateien sind dort nicht mehr zu sehen.',
     _ when finder =>

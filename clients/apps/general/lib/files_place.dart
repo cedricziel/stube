@@ -47,7 +47,7 @@ enum FilesPlaceStatus {
   /// It is there.
   on,
 
-  /// It is there, but the Mac shows it only once the person allows it in System Settings.
+  /// It is there, but turned off in the Mac's System Settings.
   disabled,
 
   /// Its sign-in ended.

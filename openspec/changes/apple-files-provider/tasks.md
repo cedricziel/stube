@@ -51,7 +51,7 @@ A member attaches a Stube document to a mail without opening Hub.
 Requires group 5.
 
 - [x] 6.1 Add the macOS extension target with the same package. Prove by building it and running the package's tests for macOS.
-- [x] 6.2 Add **Show in Finder** to Hub, with the state for the approval in System Settings. Prove with failing widget tests `showsTheWayToSystemSettings` and `turnsOffWithoutAServer`.
+- [x] 6.2 Add **Show in Finder** to Hub, with the state for a place that is turned off in System Settings. Prove with failing widget tests `showsTheWayToSystemSettings` and `turnsOffWithoutAServer`.
 - [ ] 6.3 Keep unsent drafts when the place is removed, and name their folder. Prove with the failing test `namesTheFolderOfUnsentDrafts`.
 - [ ] 6.3a Put the extension into the signed Mac build, with Hub's own Keychain group first. Prove with failing tests for `verify_mac.py` and `test_fastlane_config.py`, then update an installed Hub and see that it stays signed in. The owner creates the Mac profile.
 - [ ] 6.4 Open a document from Finder on a real Mac and record it. Extend the guide.

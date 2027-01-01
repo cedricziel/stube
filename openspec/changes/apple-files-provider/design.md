@@ -111,7 +111,7 @@ The column that links a code to Hub's family comes with the Watch's migration, s
 
 ## Risks / Trade-offs
 
-- [The Mac shows the place only after the member allows it in System Settings] → Hub detects that and shows the way there.
+- [A member can turn the place off in the Mac's System Settings, and then it is missing from Finder] → Hub detects that and shows the way there. Apple documents the place as allowed from the start on the Mac; the first signed build checks that.
 - [A renewal's reply gets lost and ends the sign-in] → A retry within 60 seconds. After that one tap in Hub. Drafts that were not sent survive.
 - [A household of 100 000 files makes the first listing slow] → Folders are listed when opened. The working set reports changes only.
 - [An app saves very often] → Each save is a version, as everywhere in Files.

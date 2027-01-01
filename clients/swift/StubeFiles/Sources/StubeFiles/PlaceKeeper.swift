@@ -37,7 +37,7 @@ public struct PlaceOwner: Sendable, Equatable {
 public enum PlaceState: Sendable, Equatable {
     case off
     case on(PlaceOwner)
-    /// The Mac shows the place only once the person allows it in System Settings.
+    /// The place is turned off in the Mac's System Settings.
     case disabled(PlaceOwner)
     /// The place is still there, but nobody is signed in to it.
     case ended(PlaceOwner)
@@ -51,7 +51,7 @@ public protocol SystemPlaces: Sendable {
     func remove(_ identifier: String) async throws
     /// Whether an edit waits there that the server does not have.
     func hasDrafts(_ identifier: String) async throws -> Bool
-    /// Whether the person let the system show it.
+    /// Whether the system shows it: a person can turn it off in the Mac's System Settings.
     func isAllowed(_ identifier: String) async throws -> Bool
 }
 
