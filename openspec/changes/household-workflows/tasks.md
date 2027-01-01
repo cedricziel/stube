@@ -162,7 +162,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 15a. See and switch rules on web
 
-- [ ] 15a.1 Fail `web_launcher_lists_and_switches_rules` and `web_revoked_rule_clears` before adding the launcher entry and the list of the member's rules. A rule is turned on only after a review of its condition, item and audience from freshly read data, and turned off directly. Update the UI skills and verify keyboard navigation.
+- [x] 15a.1 Fail `web_launcher_lists_and_switches_rules` and `web_revoked_rule_clears` before adding the launcher entry and the list of the member's rules. A rule is turned on only after a review of its condition, item and audience from freshly read data, and turned off directly. Update the UI skills and verify keyboard navigation.
 
 ## 15b. Create a rule on web
 

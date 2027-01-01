@@ -22,6 +22,7 @@ const TRANSLATED = [
   "server/crates/stube-music/web/src",
   "server/crates/stube-tables/web/src",
   "server/crates/stube-tasks/web/src",
+  "server/crates/stube-workflows/web/src",
 ].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
 /** The files of a module UI that is being translated; it moves to the list above once all are. */
 const TRANSLATED_FILES = [

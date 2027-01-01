@@ -6593,6 +6593,7 @@ dependencies = [
  "sqlx",
  "stube-sdk",
  "stube-testkit",
+ "stube-web-embed",
  "tokio",
  "tracing",
  "uuid",

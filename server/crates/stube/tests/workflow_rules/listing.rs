@@ -3,6 +3,52 @@
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn manifest_offers_workflows_with_bundle_only_when_on() {
+    let w = World::new().await;
+    let manifest = w.f.rest(&w.user, "GET", "/api/v1/ui/manifest", None);
+    assert_status(&manifest, 200);
+    let modules = manifest.body["modules"].as_array().unwrap();
+    let offered = modules
+        .iter()
+        .find(|module| module["id"] == "workflows")
+        .expect("Workflows is offered while on");
+    assert_eq!(
+        offered["surface"]["nav"]["name"], "Workflows",
+        "{}",
+        manifest.text
+    );
+    assert_eq!(offered["surface"]["nav"]["icon"], "play");
+    assert_eq!(offered["surface"]["nav"]["names"]["de"], "Abläufe");
+    assert_eq!(offered["surface"]["routes"], json!(["/workflows"]));
+    if offered["bundle"].is_null() {
+        assert_eq!(offered["reason"], "not-built");
+    } else {
+        assert!(
+            offered["bundle"]["entry"]
+                .as_str()
+                .is_some_and(|entry| entry.starts_with("/ui/modules/workflows/")),
+            "{}",
+            offered["bundle"]
+        );
+    }
+
+    let admin =
+        w.f.token("user", "core:read core:write core:admin", "/api", w.f.home);
+    toggle_as(&w.f, &admin, "workflows", false).await;
+    let off = w.f.rest(&w.user, "GET", "/api/v1/ui/manifest", None);
+    assert_status(&off, 200);
+    assert!(
+        !off.body["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|module| module["id"] == "workflows"),
+        "{}",
+        off.text
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[expect(
     clippy::too_many_lines,
     reason = "REST and MCP page the same list and check cursor ownership"
