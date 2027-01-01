@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use http::HeaderMap;
 use prometheus_client::metrics::MetricType;
 use prometheus_client::registry::{Metric, Registry};
 use serde::de::DeserializeOwned;
@@ -23,6 +24,7 @@ use crate::events::Events;
 use crate::household_modules::HouseholdModules;
 use crate::http_outbound::HttpOutbound;
 use crate::jobs::Jobs;
+use crate::language::{self, Language, Languages};
 use crate::module::Capability;
 #[cfg(any(test, feature = "core-mint"))]
 use crate::notify::ModuleNotify;
@@ -243,6 +245,8 @@ struct Inner {
     settings: Option<Arc<dyn Settings>>,
     /// Set by the host for modules that keep instance settings.
     instance_settings: Option<Arc<dyn InstanceSettings>>,
+    /// Set by the host; without it nobody has chosen a language.
+    languages: Option<Arc<dyn Languages>>,
     /// Set by the host for modules that offer folders of the server's disks.
     server_folders: Option<Arc<dyn ServerFolders>>,
     /// Set by the host for modules that declare `blobs`.
@@ -287,6 +291,23 @@ impl ModuleCtx {
         match &self.0.household_modules {
             Some(modules) => modules.as_ref(),
             None => unreachable!("ModuleCtxBuilder::build requires household modules"),
+        }
+    }
+
+    /// The language of the reader `principal`, for words that this module writes into an
+    /// answer: the choice of the account, else the one that the request's headers `asked`
+    /// want most, else English. It never fails.
+    ///
+    /// It can read the database, so ask once for each request, and answer with
+    /// [`VARY_BY_LANGUAGE`](crate::language::VARY_BY_LANGUAGE).
+    pub async fn reader_language(
+        &self,
+        principal: &crate::Principal,
+        asked: &HeaderMap,
+    ) -> Language {
+        match &self.0.languages {
+            Some(languages) => language::of_reader(languages.as_ref(), principal, asked).await,
+            None => Language::asked_for(asked),
         }
     }
 
@@ -729,6 +750,7 @@ impl ModuleCtxBuilder {
                 cursors: None,
                 settings: None,
                 instance_settings: None,
+                languages: None,
                 server_folders: None,
                 content: None,
                 changes: None,
@@ -784,6 +806,14 @@ impl ModuleCtxBuilder {
     #[must_use]
     pub fn instance_settings(mut self, settings: Arc<dyn InstanceSettings>) -> Self {
         self.inner.instance_settings = Some(settings);
+        self
+    }
+
+    /// Registers the languages that people chose; the host gives every module them.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn languages(mut self, languages: Arc<dyn Languages>) -> Self {
+        self.inner.languages = Some(languages);
         self
     }
 

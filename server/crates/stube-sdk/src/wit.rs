@@ -12,6 +12,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("dates", include_str!("../wit/dates.wit")),
     ("events", include_str!("../wit/events.wit")),
     ("http-outbound", include_str!("../wit/http-outbound.wit")),
+    ("language", include_str!("../wit/language.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
     ("module", include_str!("../wit/module.wit")),
@@ -86,6 +87,7 @@ mod tests {
             "records",
             "content",
             "server-folders",
+            "reader-language",
         ] {
             assert!(
                 declared.iter().any(|name| name == interface),

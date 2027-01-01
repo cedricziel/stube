@@ -10,8 +10,8 @@ use stube_db::{
     testing::TestDb,
 };
 use stube_sdk::{
-    AccountId, Capability, HouseholdId, Module, ModuleCtx, Principal, PrincipalKind, SharedMetrics,
-    TxScope,
+    AccountId, Capability, HouseholdId, Language, Module, ModuleCtx, Principal, PrincipalKind,
+    SharedMetrics, TxScope,
     authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite},
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     principal::{Jti, Role, Scopes},
@@ -802,7 +802,8 @@ async fn sql(db: &TestDb, ctx: &ModuleCtx, h: HouseholdId, statement: &'static s
 }
 
 async fn names(ctx: &ModuleCtx, h: HouseholdId, q: &str) -> Vec<String> {
-    let found = super::summaries::find(ctx, &user(h, Role::Member), None, q).await;
+    let found =
+        super::summaries::find(ctx, &user(h, Role::Member), None, q, Language::English).await;
     let found = found.unwrap();
     found.into_iter().map(|row| row.summary.name).collect()
 }
@@ -843,7 +844,8 @@ async fn a_slow_book_shows_what_is_read_so_far() {
     let member = joined(&db, h).await;
     for shown in [15, 20] {
         let none = std::time::Duration::ZERO;
-        let found = super::summaries::find_within(&ctx, &member, None, "", none).await;
+        let found =
+            super::summaries::find_within(&ctx, &member, None, "", Language::English, none).await;
         assert_eq!(found.unwrap().len(), shown);
     }
 }
@@ -868,6 +870,56 @@ async fn an_unreadable_card_never_stops_the_list() {
     )
     .await;
     assert_eq!(names(&ctx, h, "").await, ["Café", "Unreadable contact"]);
+}
+
+#[tokio::test]
+async fn only_the_stand_in_for_an_unreadable_card_is_translated() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let h = homes.create("Home").await.unwrap().id;
+    // Somebody really has this name.
+    let named = CARD.replace("Café", "Unreadable contact");
+    put(&db, &ctx, h, "named.vcf", &named).await;
+    put(&db, &ctx, h, "shop.vcf", &CARD.replace("shop", "odd")).await;
+    // As the version before stored both: without a word on which one is the stand-in.
+    sql(
+        &db,
+        &ctx,
+        h,
+        "UPDATE cards SET payload='no card',
+                summary=summary||'{\"name\":\"Unreadable contact\",\"phones\":[]}'
+         WHERE href='shop.vcf'",
+    )
+    .await;
+    sql(
+        &db,
+        &ctx,
+        h,
+        "UPDATE cards SET summary=summary-'unreadable'",
+    )
+    .await;
+
+    let member = user(h, Role::Member);
+    for (language, stand_in) in [
+        (Language::German, "Nicht lesbarer Kontakt"),
+        (Language::GermanFormal, "Nicht lesbarer Kontakt"),
+        (Language::English, "Unreadable contact"),
+    ] {
+        let found = async |q: &str| {
+            let rows = super::summaries::find(&ctx, &member, None, q, language).await;
+            let named = rows.unwrap().into_iter();
+            named
+                .map(|row| (row.href, row.summary.name))
+                .collect::<Vec<_>>()
+        };
+        let mut all = found("").await;
+        all.sort();
+        let stand_in = ("shop.vcf".to_owned(), stand_in.to_owned());
+        let person = ("named.vcf".to_owned(), "Unreadable contact".to_owned());
+        assert_eq!(all, [person, stand_in.clone()], "{language:?}");
+        // It is found by the words that are shown.
+        assert!(found(&stand_in.1).await.contains(&stand_in), "{language:?}");
+    }
 }
 
 #[tokio::test]
@@ -1052,7 +1104,7 @@ async fn default_books_ignore_added_ones() {
     assert_eq!(books.places().count(), 2);
     assert!(books.named(&club.global()).is_err());
     drop(books);
-    let all = super::summaries::find(&ctx, &bert, Some("all"), "").await;
+    let all = super::summaries::find(&ctx, &bert, Some("all"), "", Language::English).await;
     let books: Vec<_> = all.unwrap().into_iter().map(|row| row.place).collect();
     assert_eq!(books.len(), 3);
     assert!(!books.contains(&club) && !books.contains(&orphan));

@@ -1,0 +1,9 @@
+package stube:core@1.65.0;
+
+// The language that the reader of an answer wants, for the few words a server writes itself.
+interface reader-language {          // host import
+  enum language { english, german, german-formal }
+  // The choice of the caller's account, else what the values of `Accept-Language` want most,
+  // else English. It never fails.
+  of-reader: func(accept-language: list<string>) -> language;
+}

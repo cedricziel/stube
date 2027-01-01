@@ -3,7 +3,7 @@
 
 use axum::response::{IntoResponse, Response};
 use http::header::{
-    ACCEPT_LANGUAGE, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, VARY,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY, VARY,
     X_CONTENT_TYPE_OPTIONS,
 };
 use http::{HeaderMap, StatusCode};
@@ -47,7 +47,7 @@ pub(super) async fn page(refused: Response, asked: &HeaderMap) -> Response {
         _ if status.is_client_error() || status.is_server_error() => (status, Reason::Other),
         _ => (StatusCode::BAD_REQUEST, Reason::Other),
     };
-    let german = prefers_german(asked);
+    let german = stube_sdk::Language::asked_for(asked).is_german();
     let lang = if german { "de" } else { "en" };
     let (title, detail) = words(reason, german);
     let html = format!(
@@ -92,19 +92,6 @@ async fn storage_is_away(refused: Response) -> bool {
         return false;
     };
     serde_json::from_slice::<Named>(&body).is_ok_and(|named| named.r#type == STORAGE_UNAVAILABLE)
-}
-
-/// Whether German comes before English in `asked`. Browsers send the languages in the
-/// order their owner wants them, so the weights are not read.
-fn prefers_german(asked: &HeaderMap) -> bool {
-    asked
-        .get_all(ACCEPT_LANGUAGE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .filter_map(|range| range.trim().split(['-', ';']).next())
-        .find(|tag| tag.eq_ignore_ascii_case("de") || tag.eq_ignore_ascii_case("en"))
-        .is_some_and(|tag| tag.eq_ignore_ascii_case("de"))
 }
 
 /// The title and the explanation. The link's page forgets its link when it is left, so each

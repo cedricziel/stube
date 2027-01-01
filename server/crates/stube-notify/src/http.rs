@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use axum::Extension;
 use axum::extract::{RawQuery, State};
-use axum::http::{HeaderMap, HeaderName, Method, header};
+use axum::http::{HeaderMap, Method};
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,6 +17,7 @@ use stube_jobs::KindRegistry;
 use stube_mcp::catalog::satisfies;
 use stube_sdk::exports::Exporter;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::language::{VARY_BY_LANGUAGE, VaryByLanguage};
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
@@ -33,11 +34,6 @@ use uuid::Uuid;
 
 use crate::Catalog;
 use crate::export::PreferencesExport;
-use crate::language;
-
-/// Titles differ by the language a request asks for.
-pub(crate) type VaryByLanguage = [(HeaderName, &'static str); 1];
-pub(crate) const VARY_BY_LANGUAGE: VaryByLanguage = [(header::VARY, "accept-language")];
 
 /// The list, under `/api/v1`.
 const PATH: &str = "/notifications";
@@ -566,14 +562,14 @@ pub async fn list(
         .map_err(|error| Problem::internal(&error))?;
     // Without a request's headers the reader is a tool, which gets the stored English.
     let language = match asked {
-        Some(asked) => Some(language::of(&api.db, principal, asked).await?),
+        Some(asked) => Some(ctx.reader_language(principal, asked).await),
         None => None,
     };
     let items = rows
         .into_iter()
         .map(|mut row| {
-            if let Some((kind, language)) = api.catalog.get(&row.kind).zip(language.as_deref()) {
-                row.title = kind.title_in(row.title, language);
+            if let Some((kind, language)) = api.catalog.get(&row.kind).zip(language) {
+                row.title = kind.title_in(row.title, language.tag());
             }
             item(row, &seen, &names)
         })
