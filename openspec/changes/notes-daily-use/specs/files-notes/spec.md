@@ -4,7 +4,7 @@
 
 ### Requirement: Read a note formatted
 
-Files SHALL show a signed-in member a Markdown note of up to 1 MiB formatted, on the web and in Hub, with headings, lists, checkboxes, tables, quotes, code and links, and SHALL offer its source text. Nothing in a note SHALL run, change the page around it or load from another server.
+Files SHALL show a Markdown note of up to 1 MiB formatted, on the web, in Hub and to a guest of a view link, with headings, lists, checkboxes, tables, quotes, code and links, and SHALL offer its source text. Nothing in a note SHALL run, change the page around it or load from another server.
 
 #### Scenario: Read a recipe
 
@@ -34,7 +34,14 @@ Files SHALL show a signed-in member a Markdown note of up to 1 MiB formatted, on
 #### Scenario: A guest
 
 - **WHEN** a guest opens a note through a view link
-- **THEN** the share page shows its source text as before
+- **THEN** the share page shows it formatted, with **Source** for the text as typed, and offers nothing in it to tick or change
+- **AND** no picture and nothing else the note names is loaded; a picture is its words, or a link to its address when it is on the internet
+
+#### Scenario: A guest follows a link to another note
+
+- **WHEN** a note in a shared folder links to a file beside it, to one in another folder of the shared folder, to one outside the shared folder and to one that does not exist
+- **THEN** the first two open on the share page, with the way back to their folder, and the other two are plain text that does not say which of them exists
+- **AND** in a note shared on its own every link to another file is plain text
 
 ### Requirement: Edit and share from the note
 

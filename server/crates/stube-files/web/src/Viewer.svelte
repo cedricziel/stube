@@ -22,6 +22,7 @@
   import { type Leaving, type MayLeave, inTime } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
   import type { PathLink } from "./address.ts";
+  import type { Ways } from "./note-guest.ts";
   import type { NoteLink } from "./note-marks.ts";
   import type { Read, Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
@@ -272,8 +273,9 @@
         const csv = !signed && isCsv(node) ? await import("./document-text.ts") : null;
         const bytes = await response.arrayBuffer();
         const text = csv ? csv.decoded(bytes) : new TextDecoder().decode(bytes);
-        // A guest reads a note as typed.
-        if (!signed && isNote(node)) {
+        if (signed && isNote(node))
+          return { kind: "file", node, preview, body: text, note: await readNote(text, signal) } as const;
+        if (isNote(node)) {
           const { exact } = await import("./note-save.ts");
           const typed = exact(bytes);
           const etag = response.headers.get("etag");
@@ -336,12 +338,40 @@
    * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
    * file, reusing the bytes a preview already holds.
    */
+  /** What a guest can open from the links of this note; until it is known, and without it, nothing. */
+  let guest = $state.raw<{ readonly keyOf: (link: NoteLink | PathLink) => string; readonly ways: Ways }>();
+  $effect(() => {
+    guest = undefined;
+    if (!signed || shown.kind !== "file" || !shown.note) return;
+    const { node, note } = shown;
+    const leave = new AbortController();
+    const signal = AbortSignal.any([ctx.signal, leave.signal]);
+    void (async () => {
+      const { keyOf, waysFrom } = await import("./note-guest.ts");
+      const ways = await waysFrom(ctx.api, node, note, signal);
+      if (!signal.aborted) guest = { keyOf, ways };
+    })().catch((error: unknown) => {
+      // The note can still be read.
+      if (!signal.aborted) console.error(error);
+    });
+    return () => {
+      leave.abort();
+    };
+  });
+  const wayOf = (link: NoteLink | PathLink): string | undefined => guest?.ways.get(guest.keyOf(link));
+  const inNote = (link: NoteLink | PathLink): boolean => !("path" in link) && !link.name;
+
   /** Opens the note that a link in this one names. */
   async function follow(from: FileNode, link: NoteLink | PathLink): Promise<void> {
     try {
-      if (!("path" in link) && !link.name) {
+      if (inNote(link) && !("path" in link)) {
         const { goToHeading } = await import("./note-heading.ts");
         if (id === from.id) goToHeading(article, link.heading);
+        return;
+      }
+      if (signed) {
+        const way = wayOf(link);
+        if (way !== undefined) ctx.navigate(way);
         return;
       }
       const [{ target }, texts] = await Promise.all([
@@ -441,7 +471,7 @@
     {@const { node, preview, body, offer, note, letter, paper } = shown}
     {@const saying = writing && pane?.saying()}
     {@const url = preview === "text" ? null : body}
-    <header class="bar" class:many={!signed && preview === "text" && (letter ?? isNote(node))}>
+    <header class="bar" class:many={preview === "text" && (letter ?? isNote(node))}>
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
@@ -528,6 +558,7 @@
           <NoteView
             tree={note}
             onfollow={(link: NoteLink | PathLink) => void follow(node, link)}
+            opens={signed ? (link: NoteLink | PathLink) => inNote(link) || wayOf(link) !== undefined : undefined}
             ticks={mayEdit ? ticks : undefined}
           />
         {:catch}

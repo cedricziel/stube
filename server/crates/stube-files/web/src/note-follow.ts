@@ -19,7 +19,7 @@ async function notebooks(api: ApiAccess, signal: AbortSignal): Promise<ReadonlyS
 }
 
 /** The notes of a folder that `[[name]]` can mean; without a notebook nothing is known of others. */
-async function named(
+export async function named(
   api: ApiAccess,
   folder: string,
   name: string,

@@ -57,7 +57,7 @@ All of it belongs to the Files module and Hub. The core does not change.
 - Moving parts of a note by dragging.
 - Reading an unopened note without a connection.
 - Reminders. Tags and links in double square brackets belong to `notes-app`.
-- Formatted notes for guests. The share page keeps showing the source text.
+- Writing in a note as a guest, and ticking its checkboxes. The share page only shows it.
 - Reading another service's own format. Only its Markdown export is supported.
 
 ## Capabilities

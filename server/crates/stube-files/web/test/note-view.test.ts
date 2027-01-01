@@ -11,8 +11,10 @@ import {
   SPACES,
   fileId,
   filesContext,
+  folderId,
   node,
   nodePath,
+  pathPath,
   problem,
 } from "./fixtures.ts";
 
@@ -331,12 +333,89 @@ describe("A note's page", () => {
     expect(el.querySelector("article, pre")).toBeNull();
   });
 
-  it("a_guest_sees_the_source", async () => {
+  it("a_guest_reads_a_note_formatted_and_changes_nothing_in_it", async () => {
     const { el } = open(served, true);
+    await waitFor(() => {
+      expect(all(el, "h2")).toEqual(["Pancakes"]);
+    });
+    // A box only shows what is done.
+    expect(el.querySelector("article [role=img]")?.getAttribute("aria-label")).toBe("Not done");
+    expect(el.querySelector("input, textarea, [contenteditable], [role=checkbox], [role=textbox]")).toBeNull();
+    const buttons = [...el.querySelectorAll("button")].map((b) => b.textContent.trim());
+    expect(buttons).toEqual(["Source", "Download"]);
+    expect(await axeViolations(el)).toEqual([]);
+    fireEvent.click(await button(el, "Source"));
     await waitFor(() => {
       expect(el.querySelector("pre")?.textContent).toBe(SOURCE);
     });
-    expect(el.querySelector("h2")).toBeNull();
-    expect(el.textContent).not.toContain("Formatted");
+  });
+
+  const ROOT = node(folderId(85), "Trips", { parent: null });
+  const FRANCE = node(folderId(86), "France", { parent: ROOT.id });
+  const PLAN = node(NOTE.id, "Plan.md", { media_type: "text/markdown", parent: FRANCE.id });
+  const beside = node(fileId(87), "Tent.md", { media_type: "text/markdown", parent: FRANCE.id });
+  const above = node(fileId(88), "Packing list.md", { media_type: "text/markdown", parent: ROOT.id });
+  const LINKS = "# Plan\n\n[[Tent]] [list](../Packing%20list.md) [[Secret]] [out](../../Secret.md) [gone](Gone.md) [top](#Plan)";
+  const nothing = { items: [], next_cursor: null, state: "s1" };
+  const byName = (folder: string, name: string) =>
+    `GET /api/files/v1/folders/${pathId(folder)}/children?sort=name&order=asc&name=${name}&limit=200`;
+  const links = (el: HTMLElement) => all(el, "article [role=link], article a");
+
+  it("a_guest_follows_links_inside_the_shared_folder_only", async () => {
+    const asked: string[] = [];
+    const answer = (key: string, items: unknown[] = []) => ({
+      [key]: () => {
+        asked.push(key);
+        return Response.json({ ...nothing, items });
+      },
+    });
+    const { el, ctx } = open(
+      {
+        [nodePath(NOTE.id)]: PLAN,
+        [pathPath(NOTE.id)]: { items: [ROOT, FRANCE] },
+        [content]: () => new Response(LINKS),
+        ...answer(byName(FRANCE.id, "Tent.md"), [beside]),
+        ...answer(byName(FRANCE.id, "Tent.markdown")),
+        ...answer(byName(ROOT.id, "Packing+list.md"), [above]),
+        ...answer(byName(FRANCE.id, "Secret.md")),
+        ...answer(byName(FRANCE.id, "Secret.markdown")),
+        ...answer(byName(FRANCE.id, "Gone.md")),
+      },
+      true,
+    );
+    await waitFor(() => {
+      expect(links(el)).toEqual(["Tent", "list", "top"]);
+    });
+    // The words of the others stand as they are, and a link out of the folder asks the server nothing.
+    expect(all(el, "article p")).toEqual(["Tent list Secret out gone top"]);
+    expect(asked).toHaveLength(6);
+    fireEvent.click([...el.querySelectorAll("article [role=link]")][1] as HTMLElement);
+    await waitFor(() => {
+      expect(ctx.calls.navigate).toContainEqual({
+        path: `/file/${above.id}?from=${encodeURIComponent(ROOT.id)}`,
+        replace: false,
+      });
+    });
+  });
+
+  it("a_note_shared_alone_leads_to_no_other_file", async () => {
+    const { el } = open({ [content]: () => new Response(LINKS) }, true);
+    await waitFor(() => {
+      expect(all(el, "article p")).toEqual(["Tent list Secret out gone top"]);
+    });
+    expect(links(el)).toEqual(["top"]);
+  });
+
+  it("a_guest_loads_no_picture_of_a_note", async () => {
+    const { el } = open(
+      { [content]: () => new Response("# Trip\n\n![Map](https://x.example/a.png) ![Tent](tent.png) ![[boat.png]]") },
+      true,
+    );
+    await waitFor(() => {
+      expect(all(el, "h2")).toEqual(["Trip"]);
+    });
+    expect(el.querySelector("img, picture, iframe, [src], [style*=url]")).toBeNull();
+    expect(all(el, "article p")).toEqual(["Map (x.example) Tent boat.png"]);
+    expect(el.querySelector("article a")?.getAttribute("rel")).toBe("noopener noreferrer");
   });
 });
