@@ -1095,3 +1095,11 @@ Hub SHALL keep the last member, invitation and session lists while reading them 
 - **WHEN** the server answers 403 or 404, or the sign-in has ended
 - **THEN** the list is no longer shown
 
+### Requirement: Table rows survive a failed read
+
+When reading a table's rows again fails other than by a refusal, Hub SHALL keep the rows it read with the same filter and sort, marked as possibly out of date with a retry. Rows read with another filter or sort MUST NOT stand in. A refused read removes the table as before.
+
+#### Scenario: A reload of the rows fails
+- **WHEN** a member refreshes an open table and reading the rows fails
+- **THEN** the rows stay with a notice and "Retry"
+

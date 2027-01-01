@@ -1514,6 +1514,65 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  const old = 'Couldn’t refresh. This may be out of date.';
+
+  testWidgets('hub_rows_stay_when_reading_them_again_fails', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+
+    server.rowListStatus = 500;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () => find.text(old).evaluate().isNotEmpty,
+      what: 'the stale notice',
+    );
+    expect(find.text('Drill'), findsOneWidget);
+
+    server.rowListStatus = null;
+    await tapText(tester, 'Retry');
+    await settleOrFail(
+      tester,
+      done: () => find.text(old).evaluate().isEmpty,
+      what: 'the rows read again',
+    );
+    expect(find.text('Drill'), findsOneWidget);
+  });
+
+  testWidgets('hub_rows_of_another_sort_do_not_stand_in', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+
+    server.rowListStatus = 500;
+    await tapText(tester, 'Sort');
+    await tapText(tester, 'Price');
+    await tapText(tester, 'Apply');
+    await settle(tester);
+
+    expect(find.text('Drill'), findsNothing);
+    expect(find.text(old), findsNothing);
+    expect(find.byType(StubeProblemView), findsOneWidget);
+  });
+
+  for (final status in [403, 404]) {
+    testWidgets('hub_rows_go_when_reading_them_answers_$status', (
+      tester,
+    ) async {
+      final seed = await _seedInventory(server);
+      await openHub(tester);
+      await openGrid(tester, seed);
+
+      server.rowListStatus = status;
+      await tapText(tester, 'Refresh');
+      await settle(tester);
+
+      expect(find.text('Drill'), findsNothing);
+      expect(find.text(old), findsNothing);
+    });
+  }
+
   testWidgets('hub_mount_end_cancels_held_export_and_cleans_scratch', (
     tester,
   ) async {

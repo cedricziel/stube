@@ -777,3 +777,4 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 80. Hub: a failed reload keeps what is shown (scopes `ui`, `app-files`)
 
 - [x] 80.1 Members, invitations and sessions stay when reading them again fails, marked as possibly out of date, with changes off; 403 and 404 remove them. Failing tests `a_reload_answered_500 keeps_the_list_and_holds_changes`, `invitations_answered_500` in `clients/apps/general/test/household_member_actions_test.dart` and `a_reload_answered_500 keeps_the_list_and_ends_nothing` in `sessions_page_test.dart`.
+- [x] 80.2 A table's rows stay when reading them again fails, for the same filter and sort. Failing test `hub_rows_stay_when_reading_them_again_fails` in `clients/apps/general/test/tables_hub_test.dart`.

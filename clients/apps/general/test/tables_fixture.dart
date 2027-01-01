@@ -72,6 +72,9 @@ class TablesServer extends NativeServer {
   /// Holds the next row-list response after its snapshot was taken.
   Completer<void>? holdRowList;
 
+  /// Fails row-list GETs with this HTTP status until cleared.
+  int? rowListStatus;
+
   /// Holds the next table-detail response after its snapshot was taken.
   Completer<void>? holdTableRead;
 
@@ -148,6 +151,7 @@ class TablesServer extends NativeServer {
     exportListened = false;
     exportCancelled = false;
     holdRowList = null;
+    rowListStatus = null;
     holdRowPatch = null;
     holdTablePatch = null;
     holdTableRead = null;
@@ -464,6 +468,9 @@ class TablesServer extends NativeServer {
           ],
           'next_cursor': null,
         };
+        if (rowListStatus case final status?) {
+          return _problem(status, 'unavailable');
+        }
         final responseHold = holdRowList;
         if (responseHold != null) {
           holdRowList = null;

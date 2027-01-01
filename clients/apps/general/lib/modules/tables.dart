@@ -346,6 +346,10 @@ class _TablesState extends State<_Tables> {
   bool _loadingMore = false;
   bool _moreFailed = false;
   StubeProblem? _rowsProblem;
+  // The table, filter and sort the shown rows were read with.
+  Object? _rowsQuery;
+  // Whether they stay under a failure: only for the same query.
+  bool _rowsKept = false;
   _TablesText? _rowsProblemKind;
   String? _openingRowId;
 
@@ -921,6 +925,7 @@ class _TablesState extends State<_Tables> {
     if (!_alive() || table == null) return;
     final run = reset ? ++_rowsRun : _rowsRun;
     if (!reset && (_nextCursor == null || _loadingMore)) return;
+    final cursor = _nextCursor;
     if (reset) {
       setState(() {
         _rowsLoading = true;
@@ -944,6 +949,25 @@ class _TablesState extends State<_Tables> {
     final sortField = _sort == null
         ? null
         : table.fields.where((f) => f.id == _sort!.fieldId).firstOrNull;
+    final query = (
+      table.id,
+      filterField?.id,
+      filterField == null ? null : _appliedFilter!.value,
+      sortField?.id,
+      sortField == null ? null : _sort!.descending,
+    );
+    void failed(StubeProblem? problem, _TablesText? kind) => setState(() {
+      if (!reset) {
+        _loadingMore = false;
+        _moreFailed = true;
+        return;
+      }
+      _rowsLoading = false;
+      _rowsProblem = problem;
+      _rowsProblemKind = kind;
+      _rowsKept = _rows != null && _rowsQuery == query;
+      if (_rowsKept) _nextCursor = cursor;
+    });
     try {
       final page = await _api.listTableRows(
         id: _localId(table.id),
@@ -961,6 +985,7 @@ class _TablesState extends State<_Tables> {
       setState(() {
         if (reset) {
           _rows = page.items;
+          _rowsQuery = query;
           _rowsLoading = false;
         } else {
           final seen = {for (final row in _rows ?? const <TableRow>[]) row.id};
@@ -978,28 +1003,10 @@ class _TablesState extends State<_Tables> {
         _lose(e);
         return;
       }
-      setState(() {
-        if (reset) {
-          _rowsLoading = false;
-          _rowsProblem = e;
-          _rowsProblemKind = null;
-        } else {
-          _loadingMore = false;
-          _moreFailed = true;
-        }
-      });
+      failed(e, null);
     } on Object {
       if (!_alive() || run != _rowsRun || _table?.id != table.id) return;
-      setState(() {
-        if (reset) {
-          _rowsLoading = false;
-          _rowsProblem = null;
-          _rowsProblemKind = _TablesText.couldNotLoadRows;
-        } else {
-          _loadingMore = false;
-          _moreFailed = true;
-        }
-      });
+      failed(null, _TablesText.couldNotLoadRows);
     }
   }
 
@@ -1675,7 +1682,12 @@ class _TablesState extends State<_Tables> {
               if (_sortOpen) _buildSortPanel(context, copy, table),
             ],
             if (owner) _buildColumns(context, copy, table),
-            if (_rowsProblem != null || _rowsProblemKind != null)
+            if ((_rowsProblem != null || _rowsProblemKind != null) && _rowsKept)
+              StubeStaleNotice(
+                onRetry: () => unawaited(_loadRows(reset: true)),
+              ),
+            if ((_rowsProblem != null || _rowsProblemKind != null) &&
+                !_rowsKept)
               StubeProblemView(
                 problem:
                     _rowsProblem ??
