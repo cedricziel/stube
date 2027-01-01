@@ -1,6 +1,7 @@
 <script lang="ts">
   import { keepFresh, LIST_MS } from "./fresh.ts";
-  import { onMount, tick, untrack } from "svelte";
+  import { FACES, facesAreOn, type FacesHere } from "./faces.ts";
+  import { onMount, setContext, tick, untrack } from "svelte";
   import {
     SvelteMap,
     SvelteSet,
@@ -76,16 +77,13 @@
     MAP_PATH,
     parseAreaRoute,
     parseAssetRoute,
+    parsePersonRoute,
+    PEOPLE_PATH,
+    personPath,
     type Section,
   } from "./routes.ts";
   import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
-  import {
-    facesAreOn,
-    parsePersonRoute,
-    PEOPLE_PATH,
-    personPath,
-  } from "./people.ts";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
   import { photosTexts, translated } from "./texts/index.ts";
@@ -281,6 +279,25 @@
     }
     facesAsked = true;
   }
+  /** Counts the corrections made in a viewer, after which the page of a person reads them again. */
+  let corrected = $state(0);
+  /** Whether the photo of a link closes because the page of a person takes its place. */
+  let toPerson = false;
+  setContext(FACES, {
+    get on() {
+      return albumsAllowed && faces === true;
+    },
+    show: (id: string) => {
+      // The viewer of this page closes by itself only when the page changes.
+      viewerOpen = false;
+      toPerson = assetRoute !== null;
+      ctx.navigate(personPath(id));
+    },
+    changed: () => {
+      corrected += 1;
+      void revalidate();
+    },
+  } satisfies FacesHere);
   /** What the route asks of the single-asset viewer, `null` outside `/asset`. */
   const assetRoute = $derived(parseAssetRoute(current.path));
   /** Whether the single asset is up; the timeline stays hidden until then. */
@@ -2282,7 +2299,8 @@
         canDownload={ctx.session.kind !== "link"}
         canAddToAlbum={albumsAllowed}
         onclose={() => {
-          ctx.navigate("/", { replace: true });
+          if (toPerson) toPerson = false;
+          else ctx.navigate("/", { replace: true });
         }}
       />
     {/if}
@@ -2311,7 +2329,7 @@
           {#if narrowed && away}
             <!-- Read again, and given the focus, when the same page is opened again. -->
           {:else if person !== null}
-            {#key person}
+            {#key `${String(person)} ${String(corrected)}`}
               <Lazy load={loadPersonHead}>
                 {#snippet children({ default: PersonHead })}
                   <PersonHead

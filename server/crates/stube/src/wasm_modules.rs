@@ -448,7 +448,7 @@ mod tests {
         });
         let url = format!("postgres://stube@{address}/stube?sslmode=disable");
         let database = serde_json::from_value(serde_json::json!({ "url": url })).unwrap();
-        let reading = installed(&database, true, Duration::from_secs(1));
+        let reading = installed(&database, true, Duration::from_secs(3));
         let read = tokio::time::timeout(Duration::from_secs(20), reading).await;
         assert!(read.expect("the limit ends it").is_err());
         let (asked, _stream) = silent.await.unwrap();

@@ -22,7 +22,7 @@
   } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { clientOf } from "./client.ts";
-  import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
+  import { fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
     motionUrl,
@@ -31,6 +31,7 @@
     thumbHashDataUrl,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { facesHere, readFaces, type Face } from "./faces.ts";
   import { linkSharing } from "./link-share.ts";
   import PhotoLink from "./PhotoLink.svelte";
   import { swipeStep, type Point } from "./swipe.ts";
@@ -150,10 +151,79 @@
   const panelId = $props.id();
   let infoOpen = $state(false);
   /** The read for one asset; the panel shows it only while `id` is the asset on screen. */
-  let details = $state<{ id: string; value: AssetDetails } | null>(null);
+  let details = $state.raw<{
+    id: string;
+    value: AssetDetails;
+    words: typeof import("./asset-rows.ts");
+  } | null>(null);
   let problem = $state<{ id: string; error: unknown } | null>(null);
   const index = $derived(items.findIndex((item) => item.id === assetId));
   const asset = $derived(items[index]);
+
+  const people = facesHere();
+  /** The faces of one photo; shown only while `id` is the photo on screen. */
+  let found = $state.raw<{ id: string; faces: readonly Face[] } | null>(null);
+  /** The photo whose faces could not be read. */
+  let unread = $state<string | null>(null);
+  /** Counts what the member corrected here, to read the faces again and tell the window at the end. */
+  let corrections = $state(0);
+  let told = 0;
+  /** The frames, the list and the dialog, fetched with the first face. */
+  let parts = $state.raw<typeof import("./faces-in-photo.ts") | null>(null);
+  /** Every frame is shown, for as long as the viewer is open. */
+  let framesOn = $state(false);
+  /** The face whose line in the list is pointed at. */
+  let marked = $state<string | null>(null);
+  let asking = $state(false);
+  let asked = $state.raw<Face | null>(null);
+  const withFaces = $derived(
+    open && people?.on === true && asset?.kind === "photo" ? asset.id : null,
+  );
+  const faces = $derived(parts && found?.id === withFaces ? found.faces : []);
+  /** What to read; a correction makes it a new read of the same photo. */
+  const facesWanted = $derived(
+    withFaces === null ? null : { id: withFaces, corrections },
+  );
+  $effect(() => {
+    if (!facesWanted) return;
+    const { id } = facesWanted;
+    const gone = new AbortController();
+    const stop = AbortSignal.any([signal, gone.signal]);
+    void (async () => {
+      try {
+        const now = await readFaces(api, id, stop);
+        if (now.length > 0) parts ??= await import("./faces-in-photo.ts");
+        if (stop.aborted) return;
+        found = { id, faces: now };
+        unread = null;
+      } catch {
+        if (!stop.aborted) unread = id;
+      }
+    })();
+    return () => {
+      gone.abort();
+    };
+  });
+  // The dialog answers for a face of the photo it was opened on.
+  $effect(() => {
+    if (asking && !faces.some(({ id }) => id === asked?.id)) asking = false;
+  });
+  $effect(() => {
+    if (open) return;
+    untrack(() => {
+      framesOn = false;
+      marked = null;
+      if (corrections !== told) {
+        told = corrections;
+        people?.changed();
+      }
+    });
+  });
+  function pick(face: Face): void {
+    asked = face;
+    asking = true;
+  }
+
   const playing = $derived(asset?.kind === "video" && unplayable !== asset.id);
 
   const previewSrc = $derived(asset ? previewUrl(api, asset) : undefined);
@@ -334,6 +404,8 @@
       String(sourceFile !== undefined),
       String(canChangeState),
       String(archivedNow),
+      String(narrow),
+      String(faces.length > 0),
     ].join("|");
     if (!open || !root) {
       lastShape = undefined;
@@ -346,7 +418,7 @@
     lastShape = shape;
     if (first || !changed) return;
     void tick().then(() => {
-      if (!open || adding || linking) return;
+      if (!open || adding || linking || asking) return;
       const active = focusedElement();
       const stranded =
         !active ||
@@ -372,7 +444,7 @@
 
   // A swipe of one finger across the stage goes to the next or previous asset, as the arrow keys do.
   // It is left to the browser at actual size, where the photo pans, and to a player with controls,
-  // wherever on it the swipe starts; a second finger cancels it. The stage holds no other control.
+  // wherever on it the swipe starts; a second finger cancels it.
   let swipe: { id: number; at: Point; time: number } | null = null;
   const touching = new SvelteSet<number>();
   // A finger that never lifted inside the stage must not cancel the swipes that follow.
@@ -400,6 +472,8 @@
       at: { x: event.clientX, y: event.clientY },
       time: event.timeStamp,
     };
+    // A face keeps its finger by itself; taken from it, a tap would never reach it.
+    if (target?.closest("[data-face]")) return;
     // The release then comes to the stage even when it happens outside it or the pressed element is gone.
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -468,10 +542,13 @@
     }
     if (!id) return;
     const controller = new AbortController();
-    fetchAsset(api, { id }, controller.signal, texts.details.failed).then(
-      (value) => {
+    Promise.all([
+      fetchAsset(api, { id }, controller.signal, texts.details.failed),
+      import("./asset-rows.ts"),
+    ]).then(
+      ([value, words]) => {
         if (controller.signal.aborted) return;
-        details = { id, value };
+        details = { id, value, words };
         problem = null;
       },
       (error: unknown) => {
@@ -738,7 +815,96 @@
     onsetcover(asset.id);
   }
 
-  /** The album's actions: labelled buttons, or behind "More" on a narrow viewer so the tools keep to two rows. */
+  /** How wide the row of actions is; 0 until it is drawn. */
+  let rowWidth = $state(0);
+  /** A control and the space after it, in pixels: `--control-md` and `--space-2`. */
+  const STEP = 36 + 8;
+  /** Whether the actions do not fit in one row as icons, so that the lesser ones go behind "More". */
+  const narrow = $derived.by(() => {
+    const icons = [
+      true,
+      faces.length > 0,
+      liveShown,
+      canZoom,
+      canChangeState && asset,
+      canChangeState && asset && archivedNow !== undefined,
+      canAddToAlbum && asset,
+      shareable === asset?.id,
+      albumItems.length > 0,
+      canDownload && asset,
+    ].filter(Boolean).length;
+    return rowWidth > 0 && (icons + 2) * STEP - 8 > rowWidth;
+  });
+  const downloadLabel = $derived(
+    asset?.kind === "photo" && asset.has_motion === true
+      ? texts.viewer.downloadBoth
+      : texts.viewer.download,
+  );
+  const archiveLabel = $derived(
+    archivedNow ? texts.viewer.unarchive : texts.viewer.archive,
+  );
+  /** On a narrow viewer the faces or the play button take the place of Info, and the play button goes first. */
+  const infoBehind = $derived(narrow && (liveShown || faces.length > 0));
+  const facesBehind = $derived(narrow && liveShown);
+  const toggleFaces = (): void => void (framesOn = !framesOn);
+  const toggleInfo = (): void => void (infoOpen = !infoOpen);
+  const toggleZoom = (): void => {
+    zoomTo(!zoomed);
+  };
+  const toggleArchived = (): void => void change("archived", !archivedNow);
+
+  /** What is behind "More": the album's actions, and on a narrow viewer the lesser tools before them. */
+  const moreItems = $derived.by((): MenuItem[] => {
+    if (!narrow || !asset) return albumItems;
+    const list: MenuItem[] = [];
+    if (canDownload)
+      list.push({
+        id: "download",
+        label: downloadLabel,
+        icon: "download",
+        disabled: downloadBusy,
+        onselect: () => void download(),
+      });
+    if (facesBehind && faces.length > 0)
+      list.push({
+        id: "faces",
+        label: framesOn ? texts.viewer.hideFaces : texts.viewer.faces,
+        icon: "people",
+        onselect: toggleFaces,
+      });
+    if (infoBehind)
+      list.push({
+        id: "info",
+        label: texts.viewer.info,
+        icon: "info",
+        onselect: toggleInfo,
+      });
+    if (canAddToAlbum)
+      list.push({
+        id: "add",
+        label: texts.viewer.addToAlbum,
+        icon: "photos",
+        onselect: openAdd,
+      });
+    if (canZoom)
+      list.push({
+        id: "zoom",
+        label: zoomed ? texts.viewer.zoomOut : texts.viewer.zoom,
+        icon: zoomed ? "zoom-out" : "zoom-in",
+        onselect: toggleZoom,
+      });
+    if (canChangeState && archivedNow !== undefined)
+      list.push({
+        id: "archive",
+        label: archiveLabel,
+        icon: "archive",
+        disabled: writeBusy,
+        onselect: toggleArchived,
+      });
+    return [...list, ...albumItems];
+  });
+
+  /** The album's actions: labelled buttons, or behind "More" on a narrow viewer. */
   const albumItems = $derived.by((): MenuItem[] => {
     const list: MenuItem[] = [];
     if (canSetCover && onsetcover && asset)
@@ -837,6 +1003,7 @@
       !open ||
       adding ||
       linking ||
+      asking ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey
@@ -942,22 +1109,34 @@
                     onerror={() => failed.add(src)}
                   />
                 {/if}
-                {#if zoomed && originalStatus !== "failed"}
-                  {#key originalKey}
-                    {const key = $derived(originalKey)}
-                    <img
-                      class="original"
-                      hidden={originalStatus !== "ready"}
-                      src={originalUrl(api, asset)}
-                      alt={assetLabel(asset, locale, texts)}
-                      onload={(event) =>
-                        void settled(event.currentTarget, key, true)}
-                      onerror={(event) =>
-                        void settled(event.currentTarget, key, false)}
-                      {@attach track}
+                <div class="sheet">
+                  {#if zoomed && originalStatus !== "failed"}
+                    {#key originalKey}
+                      {const key = $derived(originalKey)}
+                      <img
+                        class="original"
+                        hidden={originalStatus !== "ready"}
+                        src={originalUrl(api, asset)}
+                        alt={assetLabel(asset, locale, texts)}
+                        onload={(event) =>
+                          void settled(event.currentTarget, key, true)}
+                        onerror={(event) =>
+                          void settled(event.currentTarget, key, false)}
+                        {@attach track}
+                      />
+                    {/key}
+                  {/if}
+                  {#if parts && faces.length > 0 && !motionPlaying && asset.w && asset.h}
+                    <parts.FaceFrames
+                      {faces}
+                      width={asset.w}
+                      height={asset.h}
+                      shown={framesOn}
+                      {marked}
+                      onpick={pick}
                     />
-                  {/key}
-                {/if}
+                  {/if}
+                </div>
               {/if}
             </div>
             {#if motionPlaying}
@@ -1003,13 +1182,24 @@
           hidden={!infoOpen}
           tabindex="0"
         >
+          {#if infoOpen && parts && faces.length > 0}
+            <parts.FaceList
+              {api}
+              {faces}
+              onmark={(face: string | null) => (marked = face)}
+              onpick={pick}
+            />
+          {/if}
+          {#if unread !== null && unread === withFaces}
+            <p class="problem">{texts.viewer.facesFailed}</p>
+          {/if}
           {#if loading}
             <Spinner label={texts.details.loading} />
           {:else if shownProblem}
             <p class="problem">{unavailable}</p>
-          {:else if shownDetails}
+          {:else if details && shownDetails}
             <dl>
-              {#each detailRows(shownDetails, locale, texts) as [term, value] (term)}
+              {#each details.words.detailRows(shownDetails, locale, texts) as [term, value] (term)}
                 <dt>{term}</dt>
                 <dd>{value}</dd>
               {/each}
@@ -1041,15 +1231,25 @@
     <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap on
          their own and keep their size; Previous and Next stay together. The DOM order is the tab
          order. A wrapping variant of the shared `actions` row is for the second consumer. -->
-    <div class="viewer-actions">
+    <div class={["viewer-actions", { narrow }]} bind:clientWidth={rowWidth}>
       <div class="tools">
-        <IconButton
-          label={texts.viewer.info}
-          icon="info"
-          aria-expanded={infoOpen}
-          aria-controls={panelId}
-          onclick={() => (infoOpen = !infoOpen)}
-        />
+        {#if !infoBehind}
+          <IconButton
+            label={texts.viewer.info}
+            icon="info"
+            aria-expanded={infoOpen}
+            aria-controls={panelId}
+            onclick={toggleInfo}
+          />
+        {/if}
+        {#if faces.length > 0 && !facesBehind}
+          <IconButton
+            label={texts.viewer.faces}
+            icon="people"
+            aria-pressed={framesOn}
+            onclick={toggleFaces}
+          />
+        {/if}
         {#if liveShown}
           <IconButton
             label={texts.viewer.play}
@@ -1060,14 +1260,12 @@
             }}
           />
         {/if}
-        {#if canZoom}
+        {#if canZoom && !narrow}
           <IconButton
             label={texts.viewer.zoom}
-            icon={zoomed ? "minimize" : "maximize"}
+            icon={zoomed ? "zoom-out" : "zoom-in"}
             aria-pressed={zoomed}
-            onclick={() => {
-              zoomTo(!zoomed);
-            }}
+            onclick={toggleZoom}
           />
         {/if}
         {#if canChangeState && asset}
@@ -1081,16 +1279,16 @@
             onclick={() => void change("favourite", !pressed)}
           />
         {/if}
-        {#if canChangeState && asset && archivedNow !== undefined}
+        {#if canChangeState && asset && archivedNow !== undefined && !narrow}
           <IconButton
-            label={archivedNow ? texts.viewer.unarchive : texts.viewer.archive}
+            label={archiveLabel}
             icon="archive"
             aria-busy={writeBusy || undefined}
             aria-disabled={writeBusy || undefined}
-            onclick={() => void change("archived", !archivedNow)}
+            onclick={toggleArchived}
           />
         {/if}
-        {#if canAddToAlbum && asset}
+        {#if canAddToAlbum && asset && !narrow}
           <IconButton
             label={texts.viewer.addToAlbum}
             icon="photos"
@@ -1104,12 +1302,12 @@
             onclick={openLink}
           />
         {/if}
-        {#if albumItems.length > 0}
+        {#if moreItems.length > 0}
           <span class="behind-more">
             <MenuButton
               label={texts.selection.more}
               icon="more"
-              items={albumItems}
+              items={moreItems}
             />
           </span>
         {/if}
@@ -1123,12 +1321,10 @@
             {item.label}
           </Button>
         {/each}
-        {#if canDownload && asset}
+        {#if canDownload && asset && !narrow}
           <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
           <IconButton
-            label={asset.kind === "photo" && asset.has_motion === true
-              ? texts.viewer.downloadBoth
-              : texts.viewer.download}
+            label={downloadLabel}
             icon="download"
             aria-busy={downloadBusy || undefined}
             onclick={() => void download()}
@@ -1165,6 +1361,23 @@
     ctx={shareCtx}
     id={linkId}
     motion={asset?.has_motion === true}
+  />
+{/if}
+
+{#if parts && asked}
+  <parts.WhoIsThis
+    bind:open={asking}
+    {api}
+    {signal}
+    face={asked}
+    onphotos={(person: string) => people?.show(person)}
+    onsaved={(message: string) => {
+      note = message;
+      corrections += 1;
+    }}
+    onchanged={() => {
+      corrections += 1;
+    }}
   />
 {/if}
 
@@ -1260,13 +1473,19 @@
     /* The photo pans every way here. */
     touch-action: auto;
   }
-  .canvas.actual img {
-    position: static;
+  /* The photo and the frames on it, which scroll together at actual size. */
+  .sheet {
+    display: contents;
+  }
+  .canvas.actual .sheet {
+    display: block;
+    position: relative;
     flex: none;
     margin: auto;
     width: calc(var(--zoom-w) * 1px);
     height: calc(var(--zoom-h) * 1px);
-    max-width: none;
+  }
+  .canvas.actual img {
     object-fit: fill;
   }
   .canvas.actual .placeholder {
@@ -1299,6 +1518,12 @@
     .tools :global(.beside) {
       display: none;
     }
+  }
+  .narrow .behind-more {
+    display: contents;
+  }
+  .narrow .tools :global(.beside) {
+    display: none;
   }
   .viewer-actions {
     container-type: inline-size;

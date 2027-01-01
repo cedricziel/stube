@@ -473,3 +473,14 @@ fn a_typed_code_is_read_loosely() {
     let code = UserCode::parse("WDJB-MJHT").unwrap();
     assert!(!format!("{code:?}").contains("WDJB"));
 }
+
+#[tokio::test]
+async fn a_device_sign_in_needs_one_database_connection() {
+    let mut tv = Tv::new().await;
+    let codes = tv.start().await;
+    tv.approve(&codes).await;
+    tv.fx.narrow();
+    let router = tv.fx.token_endpoint().await;
+    let answer = poll(&router, TV, &codes.device).await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}

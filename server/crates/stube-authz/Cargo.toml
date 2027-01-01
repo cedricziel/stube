@@ -31,6 +31,7 @@ utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
+futures-util = { workspace = true }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity.workspace = true

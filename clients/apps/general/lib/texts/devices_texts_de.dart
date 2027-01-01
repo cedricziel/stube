@@ -322,9 +322,9 @@ class GermanDevicesTexts extends DevicesTexts {
   @override
   String watchDirectMeaning(WatchDirectStatus status) => switch (status) {
     WatchDirectStatus.on || WatchDirectStatus.ending =>
-      '${_say('Deine', 'Ihre')} Watch ist mit ${_say('deinem', 'Ihrem')} Server verbunden. Sie zeigt geteilte Listen auch bei ausgeschaltetem iPhone. Für Änderungen, fällige Aufgaben und „Heute“ muss das iPhone in der Nähe sein.',
+      '${_say('Deine', 'Ihre')} Watch ist mit ${_say('deinem', 'Ihrem')} Server verbunden. Geteilte Listen, fällige Aufgaben und „Heute“ gehen dort auch bei ausgeschaltetem iPhone.',
     _ =>
-      '${_say('Sieh', 'Sehen Sie')} geteilte Listen auf der Apple Watch, während das iPhone zu Hause liegt oder ausgeschaltet ist. Zum Einschalten ${_say('öffne', 'öffnen Sie')} Hub auf der Watch und ${_say('halte', 'halten Sie')} sie in die Nähe des iPhone.',
+      '${_say('Nutze', 'Nutzen Sie')} geteilte Listen, fällige Aufgaben und „Heute“ auf der Apple Watch, während das iPhone zu Hause liegt oder ausgeschaltet ist. Zum Einschalten ${_say('öffne', 'öffnen Sie')} Hub auf der Watch und ${_say('halte', 'halten Sie')} sie in die Nähe des iPhone.',
   };
   @override
   String get watchDirectEnds =>

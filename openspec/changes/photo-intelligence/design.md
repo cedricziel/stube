@@ -463,7 +463,7 @@ A search hit for a person has the title = name, icon `user` and deep link `/phot
 | `POST /api/photos/v1/persons/{id}/assets/remove` | write, `ReplayAuthorized` | person `edit` + visible; photos that the caller does not see are left out, as those that do not exist | `photos_take_off_person` (idempotent) |
 | `GET /api/photos/v1/persons/{id}/faces` (`cursor`, `limit` ≤ 200) | read | person visible; faces on viewable assets only | `photos_list_person_faces` (read-only) |
 | `GET /api/photos/v1/assets/{id}/faces` | read | `view` on the asset and on `photos/person` (guests 403, link principals 404); persons shown only when face recognition is on | `photos_list_asset_faces` (read-only) |
-| `PUT /api/photos/v1/faces/{id}/person` | write, `ReplayAuthorized` | `view` on the asset; `edit` and the visible-face rule on the old and the new person, else 404 | `photos_assign_face` (idempotent) |
+| `PUT /api/photos/v1/faces/{id}/person` | write, `ReplayAuthorized` | `view` on the asset; `edit` and the visible-face rule on the old and the new person, else 404; `{"person": null, "name"}` makes somebody new of the face | `photos_assign_face` (idempotent) |
 | `GET /api/photos/v1/faces/{id}/thumbnail` (`size` 160 \| 320) | read | `view` on the asset and on `photos/person` (guests 403, link principals 404) | none (binary; clients load it by URL) |
 
 Scopes: reads need `photos:read`, writes `photos:write` (gateway `RequireScope`). Every tool sets `rest_counterpart` and has a `ParityCase`. Tool outputs carrying names are `OutputTrust::UserControlled`. Cursors are the gateway's sealed cursors (keyset `(visible photos, id)` for persons, `(quality, id)` for faces).

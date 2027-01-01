@@ -397,6 +397,25 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 - **WHEN** the video cannot be played, such as an unsupported codec or an `/original` response that is not a success
 - **THEN** the viewer shows the poster, the "Video" label with its duration and the message "This video can't be played here" as a status, and no link of its own to the video (the viewer's "Download original" action stays); if the player had focus, focus moves to the dialog and not to the page, and the next and previous controls still work
 
+### Requirement: The viewer's controls stay in one row
+
+The viewer SHALL show its controls in one row. Where the viewer is too narrow for all of them as icons, it SHALL keep Info, "Favourite", "Share link", "More", Previous and Next, and "More" SHALL hold the others in this order: download, "Add to album", "Zoom", "Archive", then the album's own actions. A Live Photo SHALL keep its play button in place of Info, which goes behind "More". No control SHALL be missing at any width, and the keyboard SHALL work as on a wide viewer.
+
+#### Scenario: A photo on a phone
+
+- **WHEN** the owner opens a photo in a window 320 pixels wide
+- **THEN** the controls take one row, and "More" opens the rest at least 8 pixels from the window's edge
+
+#### Scenario: A photo with faces on a phone
+
+- **WHEN** a member opens a photo with faces in a window 320 pixels wide
+- **THEN** "Show faces" takes the place of Info, which goes behind "More", and on a Live Photo "Show faces" is behind "More" too
+
+#### Scenario: Back from the album picker
+
+- **WHEN** a member opens "Add to album" from "More" and closes it
+- **THEN** the focus is on "More"
+
 ### Requirement: Photo zoom in the viewer
 
 The viewer SHALL offer a "Zoom" toggle, and `+`, `=` and `-`, for a photo whose preview shows. Zooming SHALL request `GET /api/photos/v1/assets/{id}/original?v=<thumb_v>` once per content version, keep the fitted preview until it loads, then show it at actual size in a scrolling stage that Tab reaches and the arrow keys pan. Only the current request's result SHALL count, a real failure SHALL be remembered per content, and a revalidation SHALL leave the original alone unless the content changed.
@@ -690,6 +709,64 @@ On a person's page a member SHALL take chosen photos off it with "Not this perso
 
 - **WHEN** a member opens "Who is this?", chooses "Same person as…", then Anna, and confirms
 - **THEN** the page shows the photos of both as Anna, and People shows her once
+
+### Requirement: Who is in a photo
+
+While the household recognises faces, the viewer SHALL show a member who is in the photo: in the info panel as a list from left to right, with the number of faces without a name, and on the photo as a named frame around the face that the mouse points at. "Show faces" SHALL show and hide all frames for touch and the keyboard. Guests, link visitors and households without face recognition SHALL see no faces, and none are requested.
+
+#### Scenario: Touch
+
+- **WHEN** a member taps a face before "Show faces"
+- **THEN** nothing happens to it, and after "Show faces" a tap opens the face while a swipe still moves to the next photo
+
+#### Scenario: The photo changes its size
+
+- **WHEN** the photo is zoomed, moved or the window changes
+- **THEN** each frame stays on its face
+
+#### Scenario: A guest opens a photo
+
+- **WHEN** a guest, or the visitor of a link, opens a photo with faces
+- **THEN** there is no frame, no list and no "Show faces", and no faces were requested
+
+### Requirement: Naming people from a photo
+
+From a face a member SHALL open the person's photos, name them, or say that it is somebody else. A name for somebody whom Stube found but nobody named SHALL go to that person with all their photos; any other answer SHALL change this face alone. Before a second person with a name that exists is added, the viewer SHALL say so and offer whoever has it.
+
+#### Scenario: Name somebody from a photo
+
+- **WHEN** a member points at a face, chooses "Who is this?" and saves "Lena"
+- **THEN** the frame and the list say "Lena", and the viewer stays on the photo
+
+#### Scenario: The name exists
+
+- **WHEN** a member types "ben" for a face while there is a person "Ben" and saves
+- **THEN** nothing is sent, the dialog says that there is somebody with this name and offers them, and saving again adds another person
+
+#### Scenario: Somebody who is known already
+
+- **WHEN** a member chooses Anna for somebody whom Stube found but nobody named, and saves
+- **THEN** the dialog asks first and says that it cannot be undone, and both become one person only after that
+
+#### Scenario: Named in the meantime
+
+- **WHEN** somebody else named the person after the photo was read, and the member then saves a name or chooses Anna
+- **THEN** nothing is sent, the dialog says that this has changed, and the photo shows the name given meanwhile
+
+#### Scenario: Somebody else
+
+- **WHEN** a member opens the face "Anna", chooses "Somebody else" and then Ben
+- **THEN** this face belongs to Ben, and Anna's other photos stay hers
+
+#### Scenario: Somebody else, but who
+
+- **WHEN** a member chooses "Not Anna, I don't know who"
+- **THEN** the face has no name, and Stube does not give it back to Anna
+
+#### Scenario: No right to change people
+
+- **WHEN** the server refuses the change with 403
+- **THEN** nothing is changed, the dialog says so and keeps only "Show photos"
 
 ### Requirement: Hiding people on the web
 

@@ -658,3 +658,290 @@ test.skipIf(!built)(
     }
   },
 );
+
+test.skipIf(!built)(
+  "shows and retries run history at compact and wide widths",
+  async () => {
+    const bundle = JSON.parse(readFileSync(manifest, "utf8")) as {
+      entry: string;
+      css: string[];
+      contract: string;
+      files: string[];
+    };
+    const at = (name: string) => "/ui/modules/workflows/" + name;
+    const importMap = (
+      JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as {
+        imports: Record<string, string>;
+      }
+    ).imports;
+    const hostPage = (scheme: "light" | "dark") =>
+      renderHostPage({
+        bridge: hostScript(),
+        importMap,
+        config: {
+          contractVersion: "1.5.0",
+          module: { id: "workflows", version: "0.1.0" },
+          bundle: {
+            entry: at(bundle.entry),
+            css: bundle.css.map(at),
+            contract: bundle.contract,
+          },
+          route: "/",
+          theme: { scheme, contrast: "normal", reducedMotion: true },
+        },
+      }).html;
+    const emptyRule = {
+      ...offRule,
+      id: `stube:workflows:rule:${uuid(52)}`,
+      label: "Bread",
+    };
+    const failedRun = {
+      id: `stube:workflows:run:${uuid(60)}`,
+      rule_id: offRule.id,
+      available: true,
+      status: "failed",
+      reason: "temporary_failure",
+      uncertain: true,
+      can_retry: true,
+      created_at: "2027-01-01T10:00:00Z",
+      updated_at: "2027-01-01T10:00:05Z",
+    };
+    const succeededRun = {
+      id: `stube:workflows:run:${uuid(61)}`,
+      rule_id: offRule.id,
+      available: true,
+      status: "succeeded",
+      reason: null,
+      uncertain: false,
+      can_retry: false,
+      created_at: "2027-01-01T09:00:00Z",
+      updated_at: "2027-01-01T09:00:05Z",
+    };
+    const cancelledRun = {
+      id: `stube:workflows:run:${uuid(62)}`,
+      rule_id: offRule.id,
+      available: true,
+      status: "cancelled",
+      reason: "rule_changed",
+      uncertain: false,
+      can_retry: false,
+      created_at: "2027-01-01T08:00:00Z",
+      updated_at: "2027-01-01T08:00:05Z",
+    };
+    const hiddenRun = {
+      id: `stube:workflows:run:${uuid(63)}`,
+      rule_id: offRule.id,
+      available: false,
+      status: "stopped",
+    };
+    const browser = await chromium.launch();
+    try {
+      for (const scheme of shots
+        ? (["light", "dark"] as const)
+        : (["light"] as const)) {
+        const time = scheme === "light" ? "day" : "evening";
+        const pageHtml = hostPage(scheme);
+        for (const [size, viewport] of [
+          ["compact", COMPACT],
+          ["wide", WIDE],
+        ] as const) {
+          const rules: Record<string, unknown>[] = [
+            { ...offRule, enabled: true },
+            { ...emptyRule },
+          ];
+          const runs: Record<string, unknown>[] = [
+            failedRun,
+            succeededRun,
+            cancelledRun,
+            hiddenRun,
+          ];
+          const backend = await startBackend({
+            hostPage: pageHtml,
+            api: ({ method, path, headers }) => {
+              for (const file of bundle.files)
+                if (path === at(file))
+                  return {
+                    body: readFileSync(join(dist, file)),
+                    type: file.endsWith(".js") ? "text/javascript" : "text/css",
+                  };
+              const { pathname } = new URL(path, "http://stube.test");
+              if (method === "GET" && pathname === "/api/tables/v1/tables")
+                return { body: { items: [table] } };
+              if (method === "GET" && pathname === "/api/tasks/v1/lists")
+                return { body: { items: [list], next_cursor: null } };
+              if (method === "GET" && pathname === "/api/workflows/v1/rules")
+                return { body: { items: rules, next_cursor: null } };
+              const ruleRuns =
+                /^\/api\/workflows\/v1\/rules\/([^/]+)\/runs$/.exec(
+                  pathname,
+                );
+              if (method === "GET" && ruleRuns) {
+                const own =
+                  ruleRuns[1] === offRule.id.slice(-36) ? runs : [];
+                return { body: { items: own, next_cursor: null } };
+              }
+              const retryAt =
+                /^\/api\/workflows\/v1\/runs\/([^/]+)\/retry$/.exec(pathname);
+              if (method === "POST" && retryAt) {
+                if (headers["idempotency-key"] === undefined)
+                  return {
+                    status: 400,
+                    body: {
+                      type: "urn:stube:problem:validation",
+                      title: "Missing key",
+                      status: 400,
+                    },
+                    type: "application/problem+json",
+                  };
+                const index = runs.findIndex(
+                  (one) => String(one["id"]).endsWith(retryAt[1] ?? ""),
+                );
+                const found = runs[index];
+                if (!found || found["can_retry"] !== true)
+                  return {
+                    status: 409,
+                    body: {
+                      type: "urn:stube:problem:conflict",
+                      title: "Conflict",
+                      status: 409,
+                    },
+                    type: "application/problem+json",
+                  };
+                const next = {
+                  ...found,
+                  status: "pending",
+                  reason: null,
+                  can_retry: false,
+                };
+                runs.splice(index, 1, next);
+                return { body: next };
+              }
+              const runAt = /^\/api\/workflows\/v1\/runs\/([^/]+)$/.exec(
+                pathname,
+              );
+              if (method === "GET" && runAt) {
+                const found = runs.find((one) =>
+                  String(one["id"]).endsWith(runAt[1] ?? ""),
+                );
+                return found ? { body: found } : undefined;
+              }
+              const ruleAt = /^\/api\/workflows\/v1\/rules\/([^/]+)$/.exec(
+                pathname,
+              );
+              if (method === "GET" && ruleAt) {
+                const found = rules.find((one) =>
+                  String(one["id"]).endsWith(ruleAt[1] ?? ""),
+                );
+                return found ? { body: found } : undefined;
+              }
+              return undefined;
+            },
+          });
+          try {
+            const { page, errors } = await openFilesHost(
+              browser,
+              backend,
+              viewport,
+            );
+            await page.getByRole("heading", { name: "Workflows" }).waitFor();
+            const milk = page
+              .getByRole("listitem")
+              .filter({ hasText: "Milk" });
+            await milk
+              .getByRole("button", { name: "More actions for Milk" })
+              .click();
+            await page.getByRole("menuitem", { name: "History" }).click();
+            await page.getByRole("heading", { name: "History" }).waitFor();
+            await page.getByText("Pantry → Shopping").waitFor();
+            await page
+              .getByText("Did not work because of a temporary problem.")
+              .waitFor();
+            await page
+              .getByText("The item may already be on the list.")
+              .waitFor();
+            await page.getByText("Added to the list.").waitFor();
+            await page
+              .getByText(
+                "Stopped because access ended or the rule was turned off.",
+              )
+              .waitFor();
+            await page
+              .getByText(
+                "An item that is already on the list is not added twice.",
+              )
+              .waitFor();
+            await expectFits(page, viewport.width);
+            if (shots)
+              await page.screenshot({
+                path: join(shots, `workflows-history-${size}-${time}.png`),
+                animations: "disabled",
+              });
+            await page.getByRole("button", { name: "Try again" }).click();
+            await page.getByText("Trying again.").waitFor();
+            await page.getByText("Waiting.").waitFor();
+            await expectFits(page, viewport.width);
+            if (shots)
+              await page.screenshot({
+                path: join(
+                  shots,
+                  `workflows-history-retrying-${size}-${time}.png`,
+                ),
+                animations: "disabled",
+              });
+            const retries = backend.requests.filter(
+              (request) =>
+                request.method === "POST" &&
+                request.path ===
+                  `/api/workflows/v1/runs/${uuid(60)}/retry`,
+            );
+            expect(retries).toHaveLength(1);
+            expect(retries[0]?.headers["idempotency-key"]).toBeTruthy();
+            expect(retries[0]?.body).toBe("");
+            runs[0] = {
+              ...runs[0],
+              status: "succeeded",
+              reason: null,
+              uncertain: false,
+              can_retry: false,
+            };
+            await page.evaluate(() =>
+              document.dispatchEvent(new Event("visibilitychange")),
+            );
+            await page.getByText("Added to the list.").first().waitFor();
+            await expectFits(page, viewport.width);
+
+            await page.getByRole("button", { name: "Back" }).click();
+            await page.getByRole("heading", { name: "Workflows" }).waitFor();
+            const bread = page
+              .getByRole("listitem")
+              .filter({ hasText: "Bread" });
+            await bread
+              .getByRole("button", { name: "More actions for Bread" })
+              .click();
+            await page.getByRole("menuitem", { name: "History" }).click();
+            await page.getByRole("heading", { name: "History" }).waitFor();
+            await page.getByRole("heading", { name: "Nothing yet." }).waitFor();
+            await page
+              .getByText("Each time this rule adds an item, it shows here.")
+              .waitFor();
+            await expectFits(page, viewport.width);
+            if (shots)
+              await page.screenshot({
+                path: join(
+                  shots,
+                  `workflows-history-empty-${size}-${time}.png`,
+                ),
+                animations: "disabled",
+              });
+            expect(errors).toEqual([]);
+            await page.close();
+          } finally {
+            await backend.close();
+          }
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+);

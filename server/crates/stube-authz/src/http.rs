@@ -523,6 +523,8 @@ pub async fn audit(
     let filter = query.object.as_deref().map(parse_object).transpose()?;
     let fingerprint = query_fingerprint(&query.object)?;
     let scope = TxScope::from_principal(principal)?;
+    // Asked first: a miss of its cache takes a connection of its own.
+    let modules = ctx.household_modules().enabled_set(household).await?;
     let mut tx = ctx.begin(&scope).await?;
     let household_object = ObjectRef::new("core/household", household.uuid());
     let allowed = api
@@ -533,12 +535,7 @@ pub async fn audit(
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     // A disabled module's entries are omitted, as they are from every listing (D14).
-    let mut enabled: Vec<String> = ctx
-        .household_modules()
-        .enabled_set(household)
-        .await?
-        .into_iter()
-        .collect();
+    let mut enabled: Vec<String> = modules.into_iter().collect();
     enabled.push(stube_sdk::CORE_ID.to_owned());
     let after = query
         .page
@@ -913,6 +910,7 @@ mod tests {
     use super::{Api, ApiHandle, AuditQuery, CheckRequest, audit, check};
     use crate::engine::Engine;
     use crate::test_support::{Fixture, context, link_principal, test_schema};
+    use crate::test_support::{ReadingModules, context_over};
 
     #[test]
     fn share_events_are_not_client_visible() {
@@ -1214,6 +1212,24 @@ mod tests {
 
         assert_eq!(page.items.len(), 1, "{page:?}");
         assert_eq!(page.items[0].object, visible.to_string());
+    }
+
+    #[tokio::test]
+    async fn the_audit_list_takes_one_connection_at_a_time() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let admin = fx.member(h, "admin").await;
+        let db = fx.db().clone();
+        let ctx = context_over(&fx, Arc::new(ReadingModules(db.clone())));
+        // One of the pool's five connections is left.
+        let mut busy = Vec::new();
+        for _ in 0..4 {
+            busy.push(db.instance_tx().await.unwrap());
+        }
+
+        audit(&ctx, &handle(), &admin, &AuditQuery::default())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

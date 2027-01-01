@@ -61,6 +61,8 @@ pub const NAMES: &[&str] = &[
     "volume",
     "volume-off",
     "warning",
+    "zoom-in",
+    "zoom-out",
 ];
 
 /// Whether `name` is in [`NAMES`].

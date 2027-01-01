@@ -174,7 +174,7 @@ pub(crate) mod tests {
     const CREATED: &str = "dev.stube.core.activity.created";
 
     pub(crate) struct Fixture {
-        _test_db: TestDb,
+        db: TestDb,
         tx_source: ModuleTxSource,
         household: stube_sdk::HouseholdId,
         pub(crate) service: SearchService,
@@ -256,11 +256,15 @@ pub(crate) mod tests {
             .with_query_services(Arc::new(contributions), Arc::new(NoCursors::default()));
             Self {
                 tx_source: ModuleTxSource::core(test_db.db().clone()),
-                _test_db: test_db,
+                db: test_db,
                 household,
                 service,
                 authz,
             }
+        }
+
+        pub(crate) fn db(&self) -> &stube_db::Db {
+            self.db.db()
         }
 
         async fn begin(&self) -> stube_sdk::HouseholdTx {

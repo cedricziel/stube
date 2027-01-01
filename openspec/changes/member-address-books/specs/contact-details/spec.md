@@ -110,7 +110,7 @@ the bytes of every property it does not change.
 
 - **WHEN** a caller with `contacts:write` and without `contacts:read` changes a contact, also through CardDAV or by repeating an earlier change
 - **THEN** the answer is 403 `urn:stube:problem:forbidden`, whether the contact exists or not
-- **AND** a deletion that does not name the current revision answers 412 `urn:stube:problem:precondition-failed` in both cases
+- **AND** a conditional deletion with an old `If-Match` answers 412 `urn:stube:problem:precondition-failed` in both cases, while a deletion without a condition answers 403 `urn:stube:problem:forbidden` in both cases
 
 #### Scenario: Photo
 

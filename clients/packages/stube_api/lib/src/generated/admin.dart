@@ -135,6 +135,10 @@ class AdminApi {
         decode: (json) => AdminJobItem.fromJson(json as Map<String, dynamic>),
       );
 
+  /// coreAdminStopModulePackage
+  Future<void> coreAdminStopModulePackage({required String id}) =>
+      _client.delete<void>('/api/v1/admin/module-packages/${id}/approval');
+
   /// createIdentityProvider
   Future<IdentityProvider> createIdentityProvider({
     required IdentityProviderRequest body,

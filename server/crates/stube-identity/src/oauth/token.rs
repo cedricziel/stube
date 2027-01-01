@@ -727,7 +727,7 @@ impl TokenEndpoint {
         };
         let issued = grant.begin(&mut tx, client, family, standing, now).await?;
         let granted = self
-            .sign_tokens(client, issued, caller == Caller::Http)
+            .sign_tokens(&mut tx, client, issued, caller == Caller::Http)
             .await?;
         tx.commit().await?;
         Ok(granted)
@@ -837,6 +837,7 @@ impl TokenEndpoint {
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
+                &mut tx,
                 client,
                 Issued {
                     account: family.account_id,
@@ -867,6 +868,7 @@ impl TokenEndpoint {
     /// workers.
     async fn sign_tokens(
         &self,
+        tx: &mut InstanceTx,
         client: &Client,
         issued: Issued,
         with_id_token: bool,
@@ -885,7 +887,7 @@ impl TokenEndpoint {
             auth_time: Some(issued.auth_time),
             device: issued.amr.iter().any(|a| a == AMR_DEVICE),
         };
-        let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
+        let access_key = self.0.keys.active_in(tx, KeyAlg::EdDSA).await?;
         let mut claims = access.claims(now);
         claims.exp = (issued.answered_at + TOKEN_LIFETIME).unix_timestamp();
         let expires_in = claims.exp - now.unix_timestamp();
@@ -908,7 +910,7 @@ impl TokenEndpoint {
                 id["nonce"] = nonce.as_str().into();
             }
             add_profile(&mut id, &issued.scopes, &issued.standing);
-            let key = self.0.keys.active(client.id_token_alg).await?;
+            let key = self.0.keys.active_in(tx, client.id_token_alg).await?;
             id_token = Some(
                 tokio::task::spawn_blocking(move || sign(&key, ID_TYP, &id))
                     .await

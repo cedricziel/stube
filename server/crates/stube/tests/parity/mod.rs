@@ -856,6 +856,8 @@ impl Fixture {
                     "contacts_delete_card".to_owned(),
                     "contacts_move_card".to_owned(),
                     "contacts_import_cards".to_owned(),
+                    "contacts_list_deletions".to_owned(),
+                    "contacts_restore_card".to_owned(),
                     "tasks_list_chores".to_owned(),
                     "tasks_add_chore".to_owned(),
                     "tasks_complete_chore".to_owned(),

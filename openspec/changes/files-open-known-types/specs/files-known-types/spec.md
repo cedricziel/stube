@@ -208,6 +208,20 @@ A view link SHALL hand out the small preview of a JPEG, PNG, WebP, GIF, AVIF, HE
 - **WHEN** guests have 30 small previews waiting
 - **THEN** a further small one queues nothing and is asked to come back, and the large picture of an opened iPhone photo is still queued
 
+### Requirement: The share page's list shows small pictures
+
+The list of a shared folder SHALL show the small preview of a photo in view in place of its icon, and SHALL ask for none of a row out of view. It SHALL ask for none of a PDF, a video, a mounted file or any other type, which keep their icons. A photo without a preview SHALL keep its icon and still open.
+
+#### Scenario: A guest looks for a photo
+
+- **WHEN** a guest opens a shared folder with photos, a PDF and a video
+- **THEN** each photo in view shows its small picture, and the PDF and the video keep their icons
+
+#### Scenario: A long folder
+
+- **WHEN** a guest scrolls fast through a folder with 1,000 photos
+- **THEN** a row that only passes by is not asked for, and a picture made before is not made again
+
 ### Requirement: Guests see iPhone photos
 
 A view link SHALL show a HEIC or HEIF photo below its root as the large picture, and SHALL keep every other rule of the share page. The picture SHALL hold no place or other metadata of the original. The content of the file SHALL decide whether it is such a photo, not its name or stored type, and SHALL be checked before a picture is served, queued or made. A PDF and active content SHALL stay downloads for guests.

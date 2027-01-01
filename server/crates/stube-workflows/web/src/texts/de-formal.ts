@@ -13,6 +13,11 @@ const replacements: [string, string][] = [
   ["Versuche es gleich noch einmal", "Versuchen Sie es gleich noch einmal"],
   ["versuche es gleich noch einmal", "versuchen Sie es gleich noch einmal"],
   ["Sieh in der Liste nach", "Sehen Sie in der Liste nach"],
+  ["Sieh im Verlauf nach", "Sehen Sie im Verlauf nach"],
+  [
+    "Schalte die Regel aus und wieder ein, dann klappt es",
+    "Schalten Sie die Regel aus und wieder ein, dann klappt es",
+  ],
   ["Erhöhe ihn zuerst", "Erhöhen Sie ihn zuerst"],
   ["Trage zuerst", "Tragen Sie zuerst"],
   ["prüfe deinen Zugriff", "prüfen Sie Ihren Zugriff"],

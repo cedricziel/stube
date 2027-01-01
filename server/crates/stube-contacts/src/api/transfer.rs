@@ -60,7 +60,9 @@ async fn transfer(books: &mut Books, from: &Target, to: &str) -> Result<Value, P
     let card = Card::parse(&source).ok_or_else(missing)?;
     let href = format!("{}.vcf", Uuid::now_v7());
     let revision = books.create(place, &href, &card).await?;
-    books.delete(from.place, &from.href, from.revision).await?;
+    books
+        .delete_moved(from.place, &from.href, from.revision)
+        .await?;
     Ok(json!(ContactMoved {
         href,
         revision: revision.to_string(),
@@ -70,13 +72,13 @@ async fn transfer(books: &mut Books, from: &Target, to: &str) -> Result<Value, P
 
 /// Whether an earlier answer may be given again. Who has lost that book since gets the 404 of
 /// an unknown one.
-fn still_theirs(books: &Books, answer: &Value) -> Result<(), Problem> {
+pub(crate) fn still_theirs(books: &Books, answer: &Value) -> Result<(), Problem> {
     let book = answer["book"].as_str().ok_or_else(missing)?;
     books.named(book).map(|_| ())
 }
 
 /// A conflict says what the other book holds, so only a reader moves contacts.
-async fn open(ctx: &ModuleCtx, p: &Principal) -> Result<Books, Problem> {
+pub(crate) async fn open(ctx: &ModuleCtx, p: &Principal) -> Result<Books, Problem> {
     let books = Books::open(ctx, p, true).await?;
     books.readable()?;
     Ok(books)

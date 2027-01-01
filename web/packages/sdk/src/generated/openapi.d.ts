@@ -296,6 +296,39 @@ export interface paths {
         patch: operations["renameContactBook"];
         trace?: never;
     };
+    "/api/contacts/v1/books/{id}/deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listContactDeletions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/contacts/v1/books/{id}/deletions/{deletion}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Bring back a contact or an earlier version deleted from this address book in the last 30 days. When a contact with the same UID is there, its current version is kept as a replaced version first. The answer is the contact, as after a change */
+        post: operations["restoreContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/contacts/v1/books/{id}/export": {
         parameters: {
             query?: never;
@@ -391,6 +424,7 @@ export interface paths {
         get: operations["getContact"];
         put?: never;
         post?: never;
+        /** @description Delete a contact for everyone who sees its address book, and on their phones. It can be restored for 30 days */
         delete: operations["deleteContact"];
         options?: never;
         head?: never;
@@ -1678,7 +1712,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Says whose face it is, for the whole household. With `null` it is not the person it was given to, and Stube never gives it to them again. A person without a name who has no face left is gone. */
+        /** @description Says whose face it is, for the whole household. With `null` alone it is not the person it was given to, and Stube never gives it to them again. With `null` and a `name` it is somebody new, called so. A person without a name who has no face left is gone. */
         put: operations["assignFace"];
         post?: never;
         delete?: never;
@@ -2653,7 +2687,7 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["coreAdminApproveModulePackage"];
-        delete?: never;
+        delete: operations["coreAdminStopModulePackage"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5243,6 +5277,29 @@ export interface components {
             /** @description Such as `Jr.`. */
             suffix?: string | null;
         };
+        ContactDeletion: {
+            /**
+             * Format: uuid
+             * @description The deletion ID that brings it back.
+             */
+            id: string;
+            /** Format: date-time */
+            kept_at: string;
+            /** @description The name that the list shows. */
+            name: string;
+            reason: components["schemas"]["ContactDeletionReason"];
+            /** Format: date-time */
+            restorable_until: string;
+        };
+        ContactDeletionPage: {
+            items: components["schemas"]["ContactDeletion"][];
+            next_cursor: string | null;
+        };
+        /**
+         * @description deleted when the contact was removed, replaced for an earlier version.
+         * @enum {string}
+         */
+        ContactDeletionReason: "deleted" | "replaced";
         /** @description A phone number or an email address. */
         ContactEntry: {
             /**
@@ -6410,6 +6467,11 @@ export interface components {
             failure_detail?: string | null;
             /** @description The version's UUID on this server. */
             id: string;
+            /**
+             * @description Whether it is the version of its module that was approved last, also if it was stopped
+             *     since. Only this one is kept when another version is approved.
+             */
+            last_approved: boolean;
             /** @description The module's ID, once it was checked. */
             module_id?: string | null;
             /** @description The module's name, once it was checked. */
@@ -6432,6 +6494,12 @@ export interface components {
             sha256?: string | null;
             /** @description `fetching`, `checking`, `failed`, `ready`, `approved` or `retired`. */
             state: string;
+            /**
+             * @description Whether a household chose to use a module with this ID or not, before any version of it
+             *     was approved here. The first approval turns the module off there, and the module can
+             *     then use the records that are kept under its ID.
+             */
+            used_before: boolean;
             /** @description The version. */
             version: string;
         };
@@ -7232,6 +7300,8 @@ export interface components {
         };
         /** @description Whose face it is. */
         PhotosAssignFace: {
+            /** @description With `person` as `null`: it is somebody new, called so. 1 to 100 characters, trimmed. */
+            name?: string | null;
             /**
              * @description The global id, `stube:photos:person:<uuid>`; `null` when it is not the person it was
              *     given to, nor anybody the caller could name.
@@ -10107,6 +10177,149 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    listContactDeletions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The address book's module-local UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was deleted or replaced in the address book in the last 30 days, the newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactDeletionPage"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller cannot change what is in the address book */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown, deleted or hidden address book */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The deletion's UUID from the list of deletions */
+                deletion: string;
+                /** @description The address book's module-local UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restored contact. The quoted ETag is its new revision */
+            200: {
+                headers: {
+                    /** @description The new revision */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactCard"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller cannot change what is in the address book */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown or hidden address book or deletion, or the 30 days are over */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `urn:stube:problem:contacts:unreadable`: the kept contact cannot be read and so cannot be restored. `urn:stube:problem:conflict`: the first request with this `Idempotency-Key` still runs */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The address book is full */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -23474,6 +23687,81 @@ export interface operations {
                 };
             };
             /** @description Not the version that was shown, or its ID belongs to another module */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminStopModulePackage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The version's UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version does not run after a restart; records stay */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version is not approved */
             409: {
                 headers: {
                     [name: string]: unknown;

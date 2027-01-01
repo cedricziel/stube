@@ -30,13 +30,13 @@ The companion SHALL use the current Hub session and show the selected household.
 
 ### Requirement: A sign-in of its own
 
-Only after a member turns on **Use the Watch without iPhone** SHALL the Watch hold a limited sign-in of its own and read and change shared lists on the server first, as `hub-watch-direct-connection` specifies. The scenarios of other requirements about an unreachable phone describe a Watch without one.
+Only after a member turns on **Use the Watch without iPhone** SHALL the Watch hold a limited sign-in of its own and read and change shared lists, chores and Today on the server first, as `hub-watch-direct-connection` specifies. The scenarios of other requirements about an unreachable phone describe a Watch without one.
 
 #### Scenario: Only the phone is out of reach
 
 - **WHEN** a Watch with its own sign-in reaches the server and the phone stays unreachable for a second
-- **THEN** shared lists with their weekly tasks stay and refresh, and one-time items can be added, checked off and undone. Completing weekly tasks, **My due tasks** and Today are disabled, and the Watch says that they need the iPhone nearby
-- **AND** they become available again when the phone is back.
+- **THEN** shared lists, **My due tasks** and Today stay and refresh, and every action works.
+- **AND** only a change that the phone may already have sent waits until the phone is back, and the Watch says so.
 
 ### Requirement: Shared shopping
 
@@ -74,7 +74,7 @@ Shopping SHALL offer household lists by stable ID, show the selected list's curr
 
 ### Requirement: Assigned chores and Today
 
-Tasks SHALL show weekly chores assigned to the member in shared lists due today or overdue. Today SHALL summarize those chores and show the next visible timed occurrence starting today in the phone's local time zone. Both views SHALL distinguish empty, loading and unavailable states.
+Tasks SHALL show weekly chores assigned to the member in shared lists due today or overdue. Today SHALL summarize those chores and show the next visible timed occurrence starting today in the phone's local time zone, or in the Watch's own when the Watch asks the server itself. Both views SHALL distinguish empty, loading and unavailable states.
 
 #### Scenario: Review the day and finish a chore
 

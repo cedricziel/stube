@@ -35,6 +35,15 @@ class EdgeWorkflowTest(unittest.TestCase):
         for export in exports:
             self.assertIn("ignore-error=true", export)
 
+    def test_only_main_writes_the_image_cache(self):
+        # Only the pull request that wrote a cache can read it, and it pushes out the one of main.
+        text = (WORKFLOWS / "images.yml").read_text()
+        exports = [line for line in text.splitlines() if "cache-to:" in line]
+
+        self.assertTrue(exports)
+        for export in exports:
+            self.assertIn("${{ github.ref == 'refs/heads/main' && ", export)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -48,6 +48,9 @@ async fn main() -> ExitCode {
                 .collect();
             return stube_ops::run(&args, &stube::startup::known_migrations(sources)).await;
         }
+        Some("module") => {
+            return stube::module_packages::command::run(&args[1..], modules).await;
+        }
         Some("worker") => return stube::worker::main(args[1..].to_vec(), modules).await,
         _ => {}
     }

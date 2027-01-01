@@ -25,7 +25,8 @@ struct ChoreRows: View {
             }
           }
           .accessibilityHint(retry ? "Retry completion" : "Complete this occurrence")
-          .disabled(phone.shopping.writing || phone.shopping.phoneAway || phone.shopping.message != nil ||
+          .disabled(phone.shopping.writing || phone.shopping.settling ||
+            phone.shopping.changeNeedsPhone || phone.shopping.message != nil ||
             phone.shopping.draft != nil || phone.shopping.addition != nil ||
             phone.shopping.unconfirmed != nil || (phone.shopping.completion != nil && !retry))
         } else {

@@ -47,7 +47,7 @@ A `[modules.<id>]` section stops the server today if no module has that ID. The 
 | `approved` | `retired`, when another version is approved or the module is stopped |
 | `retired` | `approved`, to go back |
 
-Every version that was never approved can be discarded, in any state. At most five of them exist at once; a sixth request is refused. At most one version of a module is `approved`. The two that were approved last stay, also when the module is stopped; older ones are deleted with their files, and the audit log keeps the history. So every row that can be approved has its files, and each module that was ever approved keeps one row that names its repository.
+Every version that was never approved can be discarded, in any state. At most five of them exist at once; a sixth request is refused. At most one version of a module is `approved`. The two that were approved last stay, also when the module is stopped or the clock went back; older ones are deleted with their files, and the audit log keeps the history. So every row that can be approved has its files, and each module that was ever approved keeps one row that names its repository.
 
 A job that starts and finds `checking` marks the version `failed`: the server ended while it checked that version, and trying again could end it again. A row whose job is dead counts as `failed` too.
 
@@ -88,6 +88,16 @@ The ID may also have been used from the operator's folder, where no publisher is
 **Admin → Modules** is visible to instance administrators only. It follows `MountHouseholds.svelte`: reading needs the administrator's sign-in, so the list loads after a click. It uses existing components from `ui-components`.
 
 Texts stay factual: "This module can delete records" and not a risk score. The page repeats the guide's rule to install only from authors you trust.
+
+### D7. The actions for authors
+
+`actions/module` in this repository is a composite action. It installs the pinned tools, runs the author's build command, and then runs `stube module check` from the server image on the two files. That command is the check of D4 without a database, so an author learns before publishing what a server would answer. For a tag `v<version>` it also keeps both files for `actions/module-publish`, which publishes them as a release. That one deletes the release again if GitHub says that it is not locked. Without a clear answer it keeps the release, because a locked tag can never be used again.
+
+They are two, so that they run in two jobs. The author's build and its dependencies run with a token that only reads; only the second job can change the repository, and it runs nothing of the author's.
+
+Authors refer to them by `@main`. A fix then reaches everybody, and a change that would break their workflows needs a folder of its own. The price is trust: who can push to `main` can change what authors publish. An author who does not want that pins a commit. Servers do not trust the actions: they check every version themselves.
+
+The module's own code runs during the check, in a container without network, without capabilities and with nothing to write to.
 
 ## Data
 

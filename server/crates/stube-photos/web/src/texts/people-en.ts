@@ -86,6 +86,36 @@ export const peopleEn = {
     gone: "One of them isn't here any more.",
     failed: "That did not work. Try again.",
   },
+  /** Naming and correcting people from a photo. */
+  faces: {
+    heading: "In this photo",
+    /** For a screen reader, as several faces may have no name; counted from 1. */
+    place: (place: number): string =>
+      `Who is this? Face ${String(place)} from the left`,
+    without: (faces: number): string =>
+      faces === 1
+        ? "1 face has no name"
+        : `${String(faces)} faces have no name`,
+    photos: "Show photos",
+    somebodyElse: "Somebody else",
+    known: "People with a name",
+    everywhere:
+      "All photos that Stube found of this person get the name, for everyone in the household who sees them.",
+    onlyHere:
+      "Only this face changes. Everyone in the household who sees the photo sees the name too.",
+    joins: (name: string): string =>
+      `All photos of this person are then shown as ${name}, for everyone in the household. This cannot be undone.`,
+    exists: (name: string): string =>
+      `There is already somebody called ${name}. Choose them below, or save again to add somebody else with this name.`,
+    already: (name: string): string =>
+      `This face already belongs to ${name}. Save again to add somebody else with this name.`,
+    nobody: (name: string): string => `Not ${name}, I don't know who`,
+    saved: (name: string): string => `Saved as ${name}`,
+    taken: (name: string): string => `No longer shown as ${name}`,
+    gone: "This has changed in the meantime. Close this and look again.",
+    denied: "You can't change people in this household.",
+    failed: "That did not work. Try again.",
+  },
   name: {
     label: "Name",
     audience:

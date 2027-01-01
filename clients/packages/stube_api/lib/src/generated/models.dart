@@ -3254,6 +3254,82 @@ class ContactCreate {
   };
 }
 
+class ContactDeletion {
+  const ContactDeletion({
+    required this.id,
+    required this.keptAt,
+    required this.name,
+    required this.reason,
+    required this.restorableUntil,
+  });
+
+  factory ContactDeletion.fromJson(Map<String, dynamic> json) =>
+      ContactDeletion(
+        id: json['id'] as String,
+        keptAt: DateTime.parse(json['kept_at'] as String),
+        name: json['name'] as String,
+        reason: ContactDeletionReason.fromJson(json['reason'] as String),
+        restorableUntil: DateTime.parse(json['restorable_until'] as String),
+      );
+
+  final String id;
+  final DateTime keptAt;
+  final String name;
+  final ContactDeletionReason reason;
+  final DateTime restorableUntil;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kept_at': keptAt.toUtc().toIso8601String(),
+    'name': name,
+    'reason': reason.toJson(),
+    'restorable_until': restorableUntil.toUtc().toIso8601String(),
+  };
+}
+
+class ContactDeletionPage {
+  const ContactDeletionPage({required this.items, required this.nextCursor});
+
+  factory ContactDeletionPage.fromJson(Map<String, dynamic> json) =>
+      ContactDeletionPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => ContactDeletion.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<ContactDeletion> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
+}
+
+/// deleted when the contact was removed, replaced for an earlier version.
+enum ContactDeletionReason {
+  deleted('deleted'),
+  replaced('replaced');
+
+  const ContactDeletionReason(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ContactDeletionReason fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () =>
+        throw FormatException('Unknown ContactDeletionReason: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// A phone number or an email address.
 class ContactEntry {
   const ContactEntry({
@@ -6820,6 +6896,7 @@ class ModulePackage {
     this.failure,
     this.failureDetail,
     required this.id,
+    required this.lastApproved,
     this.moduleId,
     this.moduleName,
     this.notRunning,
@@ -6828,6 +6905,7 @@ class ModulePackage {
     required this.running,
     this.sha256,
     required this.state,
+    required this.usedBefore,
     required this.version,
   });
 
@@ -6842,6 +6920,7 @@ class ModulePackage {
         ? null
         : json['failure_detail'] as String,
     id: json['id'] as String,
+    lastApproved: json['last_approved'] as bool,
     moduleId: json['module_id'] == null ? null : json['module_id'] as String,
     moduleName: json['module_name'] == null
         ? null
@@ -6854,6 +6933,7 @@ class ModulePackage {
     running: json['running'] as bool,
     sha256: json['sha256'] == null ? null : json['sha256'] as String,
     state: json['state'] as String,
+    usedBefore: json['used_before'] as bool,
     version: json['version'] as String,
   );
 
@@ -6861,6 +6941,7 @@ class ModulePackage {
   final String? failure;
   final String? failureDetail;
   final String id;
+  final bool lastApproved;
   final String? moduleId;
   final String? moduleName;
   final String? notRunning;
@@ -6869,12 +6950,14 @@ class ModulePackage {
   final bool running;
   final String? sha256;
   final String state;
+  final bool usedBefore;
   final String version;
   Map<String, dynamic> toJson() => {
     'actions': actions.map((item) => item.toJson()).toList(),
     if (failure != null) 'failure': failure!,
     if (failureDetail != null) 'failure_detail': failureDetail!,
     'id': id,
+    'last_approved': lastApproved,
     if (moduleId != null) 'module_id': moduleId!,
     if (moduleName != null) 'module_name': moduleName!,
     if (notRunning != null) 'not_running': notRunning!,
@@ -6883,6 +6966,7 @@ class ModulePackage {
     'running': running,
     if (sha256 != null) 'sha256': sha256!,
     'state': state,
+    'used_before': usedBefore,
     'version': version,
   };
 }
@@ -8920,15 +9004,20 @@ class PhotosAssetSources {
 
 /// Whose face it is.
 class PhotosAssignFace {
-  const PhotosAssignFace({required this.person});
+  const PhotosAssignFace({this.name, required this.person});
 
   factory PhotosAssignFace.fromJson(Map<String, dynamic> json) =>
       PhotosAssignFace(
+        name: json['name'] == null ? null : json['name'] as String,
         person: json['person'] == null ? null : json['person'] as String,
       );
 
+  final String? name;
   final String? person;
-  Map<String, dynamic> toJson() => {'person': person};
+  Map<String, dynamic> toJson() => {
+    if (name != null) 'name': name!,
+    'person': person,
+  };
 }
 
 /// What is coming, and where to get it.

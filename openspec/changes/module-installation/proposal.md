@@ -13,7 +13,7 @@ Authors have the same gap from the other side. They can build a module, but have
 - The administrator approves it after confirming their sign-in. It runs from the next restart on. It is off in every household until a manager turns it on.
 - Every later version needs its own approval. The review marks actions that are new or may do more than before. Nothing updates by itself.
 - Stube keeps the previous version. The administrator can go back to it, or stop the module, without GitHub.
-- The inventory example gets a release workflow that an author can copy.
+- Stube hosts GitHub actions for authors. They build a module, run the check of the current server on it, and publish it for a version tag. The inventory example uses them.
 
 **Smallest usable outcome.** An author publishes two versions of the inventory module. An administrator installs the first from the browser, restarts, and a household uses it. The second version wants to delete things, so the administrator keeps the first. The household goes on using and exporting its data.
 
@@ -28,6 +28,7 @@ The owner left these to the implementer on 2027-01-01.
 1. **No author signatures yet.** [Stube Apps](../../../docs/apps.md) asks for a signed digest. This change uses GitHub's immutable releases instead: GitHub then refuses to change the files or the tag of a published version, and reports their SHA-256. Stube requires that, checks the hash, and ties the module to that one repository. It does not protect against someone who takes over the author's GitHub account and publishes a *new* version. The approval of every version is the protection there. A signature of the author's own would cover that case only if authors keep a separate key safe, and it needs rules for lost keys. It can be added later without breaking installed modules.
 2. **Available by default.** The administrator needs no settings file. An operator who does not want this sets `[wasm_modules] install = false`.
 3. **A restart finishes the installation.** Stube has no button for it. The page says what is waiting.
+4. **Stube hosts the actions.** The owner asked for this on 2027-01-01, so that Stube can improve the build of every author later. Authors use them from `main` and copy no build script of Stube's.
 
 ## Capabilities
 
@@ -47,8 +48,8 @@ This belongs in the core. It serves a cross-cutting concern: deciding which code
 | --- | --- | --- |
 | `/api/v1/admin/module-packages` | GET | Lists versions with their state and review |
 | `/api/v1/admin/module-packages` | POST | Asks for one version of one repository |
-| `/api/v1/admin/module-packages/{id}/approve` | POST | Lets it run from the next restart |
-| `/api/v1/admin/module-packages/{id}/stop` | POST | Ends it at the next restart, keeps its data |
+| `/api/v1/admin/module-packages/{id}/approval` | POST | Lets it run from the next restart |
+| `/api/v1/admin/module-packages/{id}/approval` | DELETE | Ends it at the next restart, keeps its data |
 | `/api/v1/admin/module-packages/{id}` | DELETE | Discards a version that was not approved |
 
 The entry point is the web page **Admin → Modules**. There is no MCP tool and no page in Hub. Neither may hold `instance:admin`: an assistant that could install code would get around every other limit. The other instance settings have the same exception.

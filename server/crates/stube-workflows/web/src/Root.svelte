@@ -27,15 +27,19 @@
     type TaskList,
   } from "./client.ts";
   import {
+    listNameOf,
     problemWords,
     routeOf,
     sameScreen,
+    tableNameOf,
     validRuleId,
     type Screen,
   } from "./model.ts";
   import ChangeRule from "./ChangeRule.svelte";
   import DeleteRule from "./DeleteRule.svelte";
   import Editor from "./Editor.svelte";
+  import History from "./History.svelte";
+  import Pager from "./Pager.svelte";
   import TurnOn from "./TurnOn.svelte";
   import { texts } from "./texts/index.ts";
 
@@ -87,6 +91,7 @@
   let offRun = 0;
   let editRun = 0;
   let pagesLoaded = 0;
+  let focusRuleId = "";
 
   const still = () => alive && !ctx.signal.aborted;
 
@@ -187,6 +192,21 @@
       deleting = undefined;
       notice = t.list.stopped;
     }
+    if (focusRuleId !== "") focusRuleMenu();
+  }
+
+  function focusRuleMenu() {
+    const id = focusRuleId;
+    if (!id || route.name !== "list" || rules === undefined) return;
+    focusRuleId = "";
+    void tick().then(() => {
+      if (!still() || route.name !== "list") return;
+      const menu = page?.querySelector<HTMLElement>(
+        `[data-rule-menu="${id}"] button`,
+      );
+      if (menu) menu.focus();
+      else heading?.focus();
+    });
   }
 
   async function moreRules() {
@@ -247,7 +267,8 @@
       void loadList(false);
       void tick().then(() => {
         if (!alive || route.name !== "list") return;
-        if (returning) {
+        if (focusRuleId !== "") focusRuleMenu();
+        else if (returning) {
           returning = false;
           newButton?.querySelector<HTMLElement>("button")?.focus();
         } else heading?.focus();
@@ -260,6 +281,12 @@
       editRule = undefined;
       editProblem = undefined;
     }
+  }
+
+  function backFromHistory() {
+    focusRuleId = route.name === "history" ? route.id : "";
+    returning = false;
+    ctx.navigate("/", { replace: true });
   }
 
   function closeEditor() {
@@ -279,7 +306,8 @@
     editRule = editProblem = undefined;
     notice = t.list.stopped;
     returning = false;
-    if (route.name === "edit") ctx.navigate("/", { replace: true });
+    if (route.name === "edit" || route.name === "history")
+      ctx.navigate("/", { replace: true });
     else {
       route = { name: "list" };
       void loadList(false);
@@ -336,15 +364,6 @@
     if (rules !== undefined)
       rules = rules.map((one) => (one.id === next.id ? next : one));
   }
-
-  const tableNameOf = (rule: Rule) => {
-    const id = rule.collection_id ? local(rule.collection_id) : "";
-    return tables.find((one) => one.id === id)?.title ?? t.list.unknownTable;
-  };
-  const listNameOf = (rule: Rule) => {
-    const id = rule.list_id ? local(rule.list_id) : "";
-    return lists.find((one) => one.id === id)?.name ?? t.list.unknownList;
-  };
 
   function finishTurnOn(result: {
     next?: Rule;
@@ -481,6 +500,13 @@
       },
     },
     {
+      id: "history",
+      label: t.list.history,
+      onselect: () => {
+        ctx.navigate(`/rule/${local(rule.id)}/history`);
+      },
+    },
+    {
       id: "delete",
       label: t.list.delete,
       danger: true,
@@ -567,6 +593,13 @@
   {:else}
     <div class="center"><Spinner label={t.editor.loading} /></div>
   {/if}
+{:else if route.name === "history"}
+  <History
+    {ctx}
+    ruleId={route.id}
+    onback={backFromHistory}
+    onstopped={stopEdit}
+  />
 {:else}
   <section class="page" aria-label={t.list.title} bind:this={page}>
     <header class="head">
@@ -603,7 +636,10 @@
               {#if rule.available}
                 <span class="label">{rule.label ?? t.list.unnamed}</span>
                 <span class="meta">
-                  {t.list.tableAndList(tableNameOf(rule), listNameOf(rule))}
+                  {t.list.tableAndList(
+                    tableNameOf(rule, tables, t),
+                    listNameOf(rule, lists, t),
+                  )}
                 </span>
               {:else}
                 <span class="meta">{t.list.stopped}</span>
@@ -648,18 +684,14 @@
           </li>
         {/each}
       </ul>
-      {#if moreFailed}<p role="alert">{moreFailed}</p>{/if}
-      {#if nextCursor !== null}
-        <div class="more">
-          <Button
-            loading={loadingMore}
-            disabled={loading || loadingMore}
-            onclick={() => void moreRules()}
-          >
-            {moreFailed ? t.buttons.tryAgain : t.list.more}
-          </Button>
-        </div>
-      {/if}
+      <Pager
+        {moreFailed}
+        moreLabel={t.list.more}
+        retryLabel={t.buttons.tryAgain}
+        {loadingMore}
+        hasMore={nextCursor !== null}
+        onmore={() => void moreRules()}
+      />
     {/if}
   </section>
 {/if}
@@ -694,7 +726,7 @@
   <DeleteRule
     {ctx}
     rule={deleting}
-    listName={listNameOf(deleting)}
+    listName={listNameOf(deleting, lists, t)}
     onclose={() => {
       if (!deleting) return;
       deleting = undefined;
@@ -801,11 +833,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-  }
-  .more {
-    display: flex;
-    justify-content: center;
-    padding: var(--space-3);
   }
   p[role="alert"] {
     flex-basis: 100%;

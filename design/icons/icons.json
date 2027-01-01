@@ -53,5 +53,7 @@
   "video": "film",
   "volume": "volume-2",
   "volume-off": "volume-x",
-  "warning": "triangle-alert"
+  "warning": "triangle-alert",
+  "zoom-in": "zoom-in",
+  "zoom-out": "zoom-out"
 }

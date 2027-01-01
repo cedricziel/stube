@@ -174,7 +174,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 16. Recover on web
 
-- [ ] 16.1 Fail `web_run_detail_retry_and_denial` before showing safe run reasons, progress and retry controls.
+- [x] 16.1 Fail `web_run_detail_retry_and_denial` before showing safe run reasons, progress and retry controls.
 
 ## 17. Configure in Hub
 

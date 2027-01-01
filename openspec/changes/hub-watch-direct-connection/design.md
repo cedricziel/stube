@@ -53,11 +53,19 @@ The Watch chooses the path when an action starts and keeps it for retries. The k
 
 A change counts as sent as soon as a byte of its body may have left the Watch. Until then the iPhone may still take it. A lost reply, 429 or 5xx leaves the result unknown, because a proxy can answer 502 or 504 after the server made the change. The Watch then keeps the key, reads the list again and offers a retry. So does a 409 for an added item: it has no revision that could be out of date, so the server means that the first copy of the request still runs. Asking for a new decision there would use a new key and could add the item twice.
 
+For a completion a 409 has two meanings: the first copy still runs, or the due date has moved on. On the first try only the second is possible, so the Watch reads the chores again and asks for a new decision. On a retry it cannot tell. It keeps the key and the date, and reads again: if the date has moved on, the completion is settled, and if not, the same request can be repeated. The server moves a chore only from the date that the request names, so no retry can complete a second week. A chore that is more than a week late stays in its row with the new date, so the Watch offers no retry while it reads again. Otherwise the date could change under the finger.
+
 ### The same rules, tested with the same examples
 
 The Watch gets Swift versions of the three Dart files. Shared JSON examples in `clients/fixtures/watch` hold server answers and the expected rows, and both test suites read them. Moving the rules to the server was considered. It would add an endpoint that knows about both Tasks and Calendar, which the module rules forbid.
 
 The Swift generator learns `POST` and `PUT` with a JSON body and `Idempotency-Key`, for the operations in the proposal only.
+
+### Today has two parts
+
+The Watch reads the tasks and the calendar at the same time. Each part fails alone, as in Hub. An answer 401 ends both, and so does 410. A lost connection in one part only makes that part unavailable, because the other one shows that the server can be reached. If both parts lose it, the iPhone is asked.
+
+The age of a page counts from the moment the Watch asks, not from the answer. So an answer that arrives after midnight is not taken for the new day, and the Watch asks again. Without the iPhone nobody reports a new time zone or a changed clock, so a Watch with its own sign-in listens for both itself.
 
 ### What stays on the Watch
 

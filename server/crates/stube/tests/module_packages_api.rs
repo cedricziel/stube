@@ -227,11 +227,17 @@ async fn sixth_waiting_version_is_refused() {
     for _ in 1..5 {
         asked(&f);
     }
-    let sixth = ask(&f, &admin(&f), "ada/shelf", "1.0.0");
-    assert_eq!(sixth.status, 409, "{}", sixth.text);
-    assert_eq!(sixth.problem(), "urn:stube:problem:conflict");
+    let sixth = || {
+        let body = json!({"repository": "ada/shelf", "version": "1.0.0"});
+        f.rest_with_idempotency(&admin(&f), "POST", PATH, Some(body), "sixth")
+    };
+    let refused = sixth();
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(refused.problem(), "urn:stube:problem:conflict");
     assert_eq!(discard(&f, &first["id"]).status, 204);
-    asked(&f);
+    // The page repeats the refused request with its key.
+    let repeated = sixth();
+    assert_eq!(repeated.status, 202, "{}", repeated.text);
     assert_eq!(items(&f).len(), 5);
     f.stop().await;
 }
@@ -408,6 +414,70 @@ async fn repeated_approval_is_recorded_once() {
     assert_eq!(details["repository"], "ada/shelf");
     assert_eq!(details["version"], "1.0.0");
     assert_eq!(details["sha256"], sha256);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn id_that_a_household_used_before_is_said_until_the_first_approval() {
+    let f = started(&silent()).await;
+    let used_before = || {
+        let items = items(&f);
+        let named = |item: &Value| (item["module_id"].clone(), item["used_before"].clone());
+        items.iter().map(named).collect::<Vec<_>>()
+    };
+    let (shelf, attic) = (json!("shelf"), json!("attic"));
+    ready(&f, "attic", 2).await;
+    let (id, sha256) = ready(&f, "shelf", 1).await;
+    assert_eq!(
+        used_before(),
+        [(shelf.clone(), json!(false)), (attic.clone(), json!(false))]
+    );
+    // A module from the folder was off in one household.
+    f.admin_sql(&[
+        "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+                   SELECT id, 'shelf', false FROM core.households LIMIT 1",
+    ])
+    .await;
+    assert_eq!(
+        used_before(),
+        [(shelf.clone(), json!(true)), (attic.clone(), json!(false))]
+    );
+    assert_eq!(approve(&f, &admin(&f), &id, &sha256).status, 200);
+    ready(&f, "shelf", 3).await;
+    assert_eq!(
+        used_before(),
+        [
+            (shelf.clone(), json!(false)),
+            (shelf, json!(false)),
+            (attic, json!(false))
+        ]
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_approved_last_is_named_also_after_it_was_stopped() {
+    let f = started(&silent()).await;
+    let last = || {
+        let named = |item: &Value| item["last_approved"] == true;
+        let found: Vec<_> = items(&f).into_iter().filter(named).collect();
+        found
+            .iter()
+            .map(|item| item["id"].clone())
+            .collect::<Vec<_>>()
+    };
+    let (first, files) = ready(&f, "shelf", 1).await;
+    let (second, other_files) = ready(&f, "shelf", 2).await;
+    let (attic, attic_files) = ready(&f, "attic", 3).await;
+    assert_eq!(last(), [""; 0]);
+    assert_eq!(approve(&f, &admin(&f), &attic, &attic_files).status, 200);
+    for (id, sha256) in [(&first, &files), (&second, &other_files), (&first, &files)] {
+        assert_eq!(approve(&f, &admin(&f), id, sha256).status, 200);
+        assert_eq!(last(), [attic.clone(), id.clone()]);
+    }
+    let stopped = f.rest(&admin(&f), "DELETE", &approval(&first), None);
+    assert_eq!(stopped.status, 204, "{}", stopped.text);
+    assert_eq!(last(), [attic, first]);
     f.stop().await;
 }
 

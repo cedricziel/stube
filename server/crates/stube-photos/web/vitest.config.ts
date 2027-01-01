@@ -8,6 +8,6 @@ export default defineProject({
     name: "photos",
     environment: "jsdom",
     include: ["tests/*.test.ts"],
-    setupFiles: ["tests/warm-parts.ts"],
+    setupFiles: ["tests/no-resize.ts", "tests/warm-parts.ts"],
   },
 });

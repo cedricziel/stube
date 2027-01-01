@@ -103,13 +103,27 @@ A first page can show private content in a list. It is visible only to people wh
 
 Guests can open the content of a shared file, so a picture of it tells them nothing new. The reason to offer HEIC to them is that a relative without an Apple device cannot see such a photo after downloading it either. Group 10 lets a view link ask for the large picture of a file below the link. Requests without an account share a limit of 50 waiting pictures across all households, so guests cannot fill the line. The request over the limit gets the same `202` as one that waits, which does not reveal that others are waiting.
 
-The large picture is served of a HEIC or HEIF photo only; other photos show in every browser as they are. The small one is served of every photo: JPEG, PNG, WebP, GIF, AVIF, HEIC and HEIF. PDFs, videos and any other type stay `404` for a link. Group 11 changed this on 1 January 2027: before, the small previews were `404` too. The list of the share page keeps its icons until the second part of that group.
+The large picture is served of a HEIC or HEIF photo only; other photos show in every browser as they are. The small one is served of every photo: JPEG, PNG, WebP, GIF, AVIF, HEIC and HEIF. PDFs, videos and any other type stay `404` for a link. Group 11 changed this on 1 January 2027: before, the small previews were `404` too. The list of the share page shows them to rows in view.
 
 For a small picture the first bytes must be those of one of these formats, and the checks below against a PDF or a video hold as well. A JPEG from a phone can say its size only after the 64 KiB, so the job looks for the size in the first 4 MiB, as it does for members, and decodes nothing without one or over the pixel limit.
 
 A file that does not exist is refused before its access is checked. Measured on 1 January 2027, the refusal of a file outside the link took 6.7 ms and that of no file 5.7 ms (median of 850 each), which tells them apart. This route therefore answers a refusal to a guest after 50 ms or a multiple of it.
 
 Small pictures may take 30 of the 50 waiting places for guests. A long list then never keeps another guest from a photo they opened.
+
+Measured on 1 January 2027 with a shared folder of 1,000 JPEGs of 12 megapixels, a phone window of 390 by 844 with 14 rows in view, and the server on a desktop computer that other work kept busy. Times are until every picture in view is there.
+
+| Step | Time (s) |
+| --- | --- |
+| Opening the folder | 7.8, 10.3 and 16.0 |
+| The end of the list, after 9 s of fast scrolling through all of it | 20.4 and 8.9 |
+| Back at the top | 0.1 and 0.3 |
+| A new place by a jump, the computer calmer | 6.4, 7.0 and 8.1 |
+| A new place after 11 fast steps, the computer calmer | 6.0, 6.1, 6.1 and 7.0 |
+
+Scrolling fast through all of it asked for about 980 pictures per guest, because every row was in view for a moment. Four guests on one link made up to 3,551 requests in 6 s. In one run the server answered 500 and nobody had a picture after a minute: each request for a small picture held one database connection while it waited for a second from the same pool of 10, so ten at once blocked each other until they timed out. The server needs a change of its own for that. In another run it took 29 s, some requests got a 429, and a member's ordinary request took up to 5.9 s. The list therefore asks for a picture only once its row has been in view for 150 ms. Four guests then made 173 requests while scrolling and had every picture in view after 7.3 to 10.5 s, and the member waited 0.4 s at most. With the computer busy it took them 21 to 24 s, and the member 1.2 s. Ten guests who opened the folder at once still ran into the server's timeouts, before they scrolled.
+
+Rows out of view are never asked for. A member's own picture took 0.9 to 1.6 s with no guest there and 0.6 to 1.7 s while the guest scrolled. Requests of rows that have left do not hold up the ones in view on a calm computer, so the order of the line stays. The 20.4 s came up once and is not explained. Most of the 6 s is the page's own waiting: it asks for 12 pictures at a time and again after 3 s, so 14 rows take two turns.
 
 The stored type can be a guess from the file's name, so the content decides. After the link's `view` check, and before a finished picture is given or a new one is queued, the core reads the first 64 KiB. It goes on only when every brand in them is one of a still HEIC or HEIF photo, the size of the picture is known, and the job would draw no page of a PDF and no frame of a video. A file that also names a brand of a video, or one the core does not know, counts as no photo. The job for a guest asks the same function again before it starts a program. A refusal looks like that of any other type, `404` `urn:stube:problem:not-found`, and leaves nothing on the row, which members share. A photo whose boxes do not fit into 64 KiB stays a download for guests; members still see it.
 

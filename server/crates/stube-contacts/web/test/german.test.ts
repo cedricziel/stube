@@ -246,6 +246,12 @@ const spoken = (texts: Texts) => [
   texts.audience.left(true),
   texts.takeOver.description(false),
   texts.audience.people([], 2),
+  texts.recent.description("x"),
+  texts.recent.full("x"),
+  texts.recent.signedOut,
+  texts.recent.unknown,
+  texts.recent.replaces,
+  texts.recent.question("x"),
 ];
 
 test("names the people of an address book, shares it and asks before it goes", async () => {
