@@ -242,6 +242,7 @@ class EnglishLibraryWords extends LibraryWords {
     PhotosSelectionKind.share => 'Share',
     PhotosSelectionKind.addToAlbum => 'Add to album',
     PhotosSelectionKind.removeFromAlbum => 'Remove from album',
+    PhotosSelectionKind.notThisPerson => 'Not this person',
     PhotosSelectionKind.saveZip => 'Save ZIP…',
     PhotosSelectionKind.saveZipToFiles => 'Save ZIP to Files',
   };
@@ -250,6 +251,7 @@ class EnglishLibraryWords extends LibraryWords {
     PhotosSelectionKind.share => 'Share',
     PhotosSelectionKind.addToAlbum => 'Add to album',
     PhotosSelectionKind.removeFromAlbum => 'Remove',
+    PhotosSelectionKind.notThisPerson => 'Not this person',
     PhotosSelectionKind.saveZip ||
     PhotosSelectionKind.saveZipToFiles => 'Save ZIP',
   };
@@ -258,6 +260,7 @@ class EnglishLibraryWords extends LibraryWords {
     PhotosSelectionKind.share => 'Share',
     PhotosSelectionKind.addToAlbum => 'Add',
     PhotosSelectionKind.removeFromAlbum => 'Remove',
+    PhotosSelectionKind.notThisPerson => 'Not them',
     PhotosSelectionKind.saveZip || PhotosSelectionKind.saveZipToFiles => 'ZIP',
   };
   @override

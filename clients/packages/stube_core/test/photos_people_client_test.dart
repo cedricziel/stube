@@ -7,6 +7,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
 
 const _anna = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+const _ben = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
 
 void main() {
   late Directory temp;
@@ -116,6 +117,51 @@ void main() {
     final read = await people.read(_anna);
     await people.rename(PersonNaming(read, null));
     expect(jsonDecode(sent.body), {'name': null});
+  });
+
+  test('a_correction_is_sent_again_as_it_was', () async {
+    final sent = <http.Request>[];
+    final people = client(
+      MockClient((request) async {
+        sent.add(request);
+        if (request.method == 'GET') return json(person);
+        if (sent.length < 4) throw http.ClientException('offline');
+        return request.url.path.endsWith('/merge')
+            ? json(person)
+            : json({
+                'assets': ['stube:photos:asset:$_anna'],
+              });
+      }),
+    );
+    final read = await people.read(_anna);
+    final takeOff = PersonTakeOff(read, ['stube:photos:asset:$_anna']);
+    await expectLater(people.takeOff(takeOff), throwsA(anything));
+    await people.takeOff(takeOff);
+    final ben = PhotosPerson(
+      cover: read.cover,
+      hidden: false,
+      id: 'stube:photos:person:$_ben',
+      name: 'Ben',
+      revision: 3,
+    );
+    await people.join(PersonJoin(read, ben));
+
+    final posts = sent.where((request) => request.method == 'POST').toList();
+    final merge = posts.removeLast();
+    for (final post in posts) {
+      expect(post.url.path, '/api/photos/v1/persons/$_anna/assets/remove');
+      expect(jsonDecode(post.body), {
+        'assets': ['stube:photos:asset:$_anna'],
+      });
+    }
+    expect({
+      for (final post in posts) post.headers['idempotency-key'],
+    }, hasLength(1));
+    expect(merge.url.path, '/api/photos/v1/persons/$_anna/merge');
+    expect(jsonDecode(merge.body), {
+      'sources': [ben.id],
+    });
+    expect(merge.headers['idempotency-key'], isNotNull);
   });
 
   test('only_an_undecided_request_may_be_done', () {

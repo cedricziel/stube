@@ -6,15 +6,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'person_face.dart';
 import 'person_page.dart';
-import 'photos_album_cover.dart';
-import 'photos_album_cover_slot.dart';
 import 'photos_kept_notice.dart';
-import 'photos_library_thumbnail_loader.dart';
 import 'photos_send_copy.dart';
 import 'texts/album_words.dart';
 import 'texts/people_words.dart';
 import 'texts/viewer_words.dart';
+
+/// Makes [PeoplePage] a chooser for who is the same as somebody.
+typedef PeopleChoice = ({
+  /// The id of the person who is not offered.
+  String except,
+
+  /// Called with who was chosen.
+  ValueChanged<PhotosPerson> onChosen,
+});
 
 /// The people that Stube recognised in photos the account sees, those in the most photos first.
 /// Each opens their photos.
@@ -28,6 +35,7 @@ class PeoplePage extends StatefulWidget {
     this.onSignInAgain,
     this.copies,
     this.now,
+    this.choice,
     super.key,
   });
 
@@ -52,6 +60,9 @@ class PeoplePage extends StatefulWidget {
   /// Where the page reads the time.
   final DateTime Function()? now;
 
+  /// Lets the person choose somebody instead of opening their photos.
+  final PeopleChoice? choice;
+
   @override
   State<PeoplePage> createState() => _PeoplePageState();
 }
@@ -73,29 +84,11 @@ class _PeoplePageState extends State<PeoplePage> {
     onAuthenticationFailure: widget.onAuthenticationFailure,
   );
 
-  late final _faces = PhotosLibraryThumbnailLoader(
-    accountKey: widget.session.record.accountId,
-    fetch:
-        ({
-          required assetId,
-          required thumbV,
-          required transfer,
-          required canSendRequest,
-        }) => _pictures.getFaceThumbnail(
-          faceId: assetId,
-          transfer: transfer,
-          canSendRequest: canSendRequest,
-          isFresh: () => _current,
-        ),
-    now: widget.now,
-  );
-
-  late final _pictures = OwnerAlbumContentsClient(
+  late final _faces = personFaceLoader(
     session: widget.session,
     httpClient: widget.httpClient,
     isCurrent: () => _current,
-    // Nobody asked for a picture, so it never ends the session.
-    onAuthenticationFailure: (_) async {},
+    now: widget.now,
   );
 
   @override
@@ -126,7 +119,10 @@ class _PeoplePageState extends State<PeoplePage> {
     try {
       final page = await _client.list(cursor: _next);
       if (!_current) return;
-      final known = {for (final person in _people) person.id};
+      final known = {
+        for (final person in _people) person.id,
+        ?widget.choice?.except,
+      };
       setState(() {
         _people.addAll(
           page.items.where((person) => !known.contains(person.id)),
@@ -135,6 +131,8 @@ class _PeoplePageState extends State<PeoplePage> {
         _read = true;
         _loading = false;
       });
+      // A page that held nobody to show has no end to scroll to.
+      if (_people.isEmpty && _next != null) unawaited(_load());
     } on Object catch (error) {
       if (!_current) return;
       setState(() {
@@ -146,6 +144,7 @@ class _PeoplePageState extends State<PeoplePage> {
 
   Future<void> _open(PhotosPerson person) async {
     if (_personRoute != null || !_current) return;
+    if (widget.choice case final choice?) return choice.onChosen(person);
     final route = _personRoute = MaterialPageRoute<void>(
       builder: (_) => PersonPage(
         person: person,
@@ -155,7 +154,7 @@ class _PeoplePageState extends State<PeoplePage> {
         onAuthenticationFailure: widget.onAuthenticationFailure,
         onSignInAgain: widget.onSignInAgain,
         onChanged: _changed,
-        onGone: () => _gone(person.id),
+        onGone: _gone,
         copies: widget.copies,
         now: widget.now,
       ),
@@ -203,7 +202,9 @@ class _PeoplePageState extends State<PeoplePage> {
     return Scaffold(
       appBar: StubePageBar(
         title: says.title,
-        backLabel: AlbumWords.of(context).backToAlbums,
+        backLabel: widget.choice == null
+            ? AlbumWords.of(context).backToAlbums
+            : says.backToPhotos,
         autofocusBack: true,
         onBack: () => Navigator.pop(context),
       ),
@@ -237,7 +238,13 @@ class _PeoplePageState extends State<PeoplePage> {
         title: says.failed,
         action: OutlinedButton(onPressed: _load, child: Text(says.tryAgain)),
       ),
-      null when !_read => Center(child: StubeLoading(label: says.loading)),
+      null when !_read || _next != null => Center(
+        child: StubeLoading(label: says.loading),
+      ),
+      null when widget.choice != null => StubeEmptyState(
+        icon: 'user',
+        title: says.sameNobody,
+      ),
       null => StubeEmptyState(
         icon: 'user',
         title: says.none,
@@ -265,6 +272,31 @@ class _PeoplePageState extends State<PeoplePage> {
         final picture = width > 2 * least ? 2 * least : width;
         return CustomScrollView(
           slivers: [
+            if (widget.choice != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: tokens.space5),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: tokens.space1,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          says.sameTitle,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ),
+                      Text(
+                        says.sameAbout,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             SliverPadding(
               padding: EdgeInsets.symmetric(
                 horizontal: tokens.space5,
@@ -288,7 +320,7 @@ class _PeoplePageState extends State<PeoplePage> {
                       if (_current) unawaited(_load());
                     });
                   }
-                  return _tile(_people[at], picture, style, tokens, says);
+                  return _tile(_people[at], picture, tokens);
                 },
               ),
             ),
@@ -316,50 +348,16 @@ class _PeoplePageState extends State<PeoplePage> {
     );
   }
 
-  Widget _tile(
-    PhotosPerson person,
-    double picture,
-    TextStyle style,
-    StubeTokens tokens,
-    PeopleWords says,
-  ) => MergeSemantics(
-    key: ValueKey(person.id),
-    child: Semantics(
-      button: true,
-      child: InkWell(
-        onTap: () => unawaited(_open(person)),
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
-        child: Column(
-          children: [
-            SizedBox.square(
-              dimension: picture,
-              child: PhotosAlbumCoverSlot(
-                loader: _faces,
-                item: PhotosTimelineBucketItem(
-                  archived: false,
-                  favourite: false,
-                  hasMotion: false,
-                  id: person.cover.face,
-                  kind: 'image',
-                  takenLocal: '',
-                  thumbV: '',
-                ),
-                waiting: false,
-                builder: (_, image) =>
-                    ClipOval(child: PhotosAlbumCover.fill(image: image)),
-              ),
-            ),
-            SizedBox(height: tokens.space2),
-            Text(
-              person.name ?? says.unnamed,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: style,
-            ),
-          ],
+  Widget _tile(PhotosPerson person, double picture, StubeTokens tokens) =>
+      MergeSemantics(
+        key: ValueKey(person.id),
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            onTap: () => unawaited(_open(person)),
+            borderRadius: BorderRadius.circular(tokens.radiusMd),
+            child: PersonFace(person: person, loader: _faces, size: picture),
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }
