@@ -25,7 +25,7 @@ Ends with a household using a module that came from a release.
 Ends with an administrator who installs, updates, goes back and stops without the server's files.
 
 - [x] 3.1 Fail the component tests for the review, the marks on a later version, the sign-in prompt, a failed version and the restart notice before adding **Admin → Modules**. Follow `stube-ui` and `ui-components`.
-- [ ] 3.2 Rewrite the installation part of `docs/build-a-module.md` for the page, keep the folder for offline servers, and add a picture of the review with its command.
+- [x] 3.2 Rewrite the installation part of `docs/build-a-module.md` for the page, keep the folder for offline servers, and add a picture of the review with its command.
 
 ## 4. Publish one yourself
 
