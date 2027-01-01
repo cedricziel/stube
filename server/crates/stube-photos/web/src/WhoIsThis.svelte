@@ -62,6 +62,9 @@
   const OFFERED = 8;
   const WAIT_MS = 200;
 
+  /** Somebody else named the person since the photo was read. */
+  class NamedMeanwhile extends Error {}
+
   const all = peopleTexts();
   const texts = all.faces;
   const formId = $props.id();
@@ -86,6 +89,8 @@
   let unanswered: { readonly request: string; readonly key: string } | null =
     null;
   let read: Person | null = null;
+  /** Whether the member is asked before two become one person, which cannot be undone. */
+  let joining = $state(false);
 
   $effect(() => {
     if (!open) return;
@@ -100,6 +105,7 @@
       warned = null;
       unanswered = null;
       read = null;
+      joining = false;
     });
   });
 
@@ -155,7 +161,13 @@
     event.preventDefault();
     if (saving) return;
     message = null;
-    if (chosen) return send({ is: "known", person: chosen });
+    if (chosen) {
+      if (group) {
+        joining = true;
+        return;
+      }
+      return send({ is: "known", person: chosen });
+    }
     const wanted = name.trim();
     if (wanted === "") return refuse(all.name.missing);
     if (Array.from(wanted).length > MAX_NAME)
@@ -199,13 +211,16 @@
         key,
         signal,
       );
+    // Read once: the same request again has to name the same revision.
+    if (!read) {
+      const now = await readPerson(api, group, signal);
+      // The answer was given about somebody without a name.
+      if (now.name) throw new NamedMeanwhile();
+      read = now;
+    }
     if (answer.is === "known")
       await mergePeople(api, answer.person, { id: group }, key, signal);
-    else {
-      // Read once: the same request again has to name the same revision.
-      read ??= await readPerson(api, group, signal);
-      await namePerson(api, read, answer.name, key, signal);
-    }
+    else await namePerson(api, read, answer.name, key, signal);
   }
 
   async function send(answer: Answer): Promise<void> {
@@ -229,6 +244,7 @@
       );
     } catch (error) {
       if (signal.aborted) return;
+      joining = false;
       if (!retriesWithSameKey(error)) unanswered = null;
       if (isProblem(error, 400)) await refuse(all.name.unusable);
       else explain(error);
@@ -242,9 +258,10 @@
       denied = true;
       message = texts.denied;
     } else if (
-      error instanceof ProblemError &&
-      [404, 409, 412].includes(error.status) &&
-      !retriesWithSameKey(error)
+      error instanceof NamedMeanwhile ||
+      (error instanceof ProblemError &&
+        [404, 409, 412].includes(error.status) &&
+        !retriesWithSameKey(error))
     ) {
       message = texts.gone;
       onchanged();
@@ -260,24 +277,26 @@
 
 <Dialog
   bind:open
-  title={asking ? all.unnamed : (named ?? all.unnamed)}
+  title={joining
+    ? all.same.question
+    : asking
+      ? all.unnamed
+      : (named ?? all.unnamed)}
   locked={saving}
 >
   <div class="body" bind:this={body}>
     <div class="picture">
       <Cover src={pictureOf(api, face.id)} icon="people" shape="round" />
     </div>
-    {#if asking && !denied}
+    {#if joining && chosen}
+      <p class="said" role="alert">{texts.joins(chosen.name)}</p>
+    {:else if asking && !denied}
       <form id={formId} class="form" novalidate onsubmit={submit}>
         <TextField
           label={all.name.label}
           bind:value={name}
           error={fault}
-          description={chosen && group
-            ? texts.joins(chosen.name)
-            : group
-              ? texts.everywhere
-              : texts.onlyHere}
+          description={group ? texts.everywhere : texts.onlyHere}
           autocomplete="off"
           disabled={saving}
           oninput={() => {
@@ -336,7 +355,19 @@
     />
   {/snippet}
   {#snippet actions()}
-    {#if asking && !denied}
+    {#if joining && chosen}
+      {const person = $derived(chosen)}
+      <Button disabled={saving} onclick={() => (joining = false)}>
+        {all.same.back}
+      </Button>
+      <Button
+        variant="primary"
+        loading={saving}
+        onclick={() => void send({ is: "known", person })}
+      >
+        {all.same.confirm}
+      </Button>
+    {:else if asking && !denied}
       {#if group}
         <Button disabled={saving} onclick={photos}>{texts.photos}</Button>
       {/if}

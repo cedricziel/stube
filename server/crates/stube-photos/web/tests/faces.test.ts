@@ -255,9 +255,16 @@ describe("Faces in the viewer", () => {
     await fireEvent.click(
       await within(dialog).findByRole("button", { name: "Anna" }),
     );
-    expect(app.sent).toEqual([]);
-    expect(within(dialog).getByText(/This cannot be undone/)).toBeTruthy();
     await save(dialog);
+    let question = await who("Are they the same person?");
+    expect(within(question).getByRole("alert").textContent).toMatch(
+      /Anna.*This cannot be undone/,
+    );
+    expect(app.sent).toEqual([]);
+    await save(question, "Back");
+    await save(await who("Who is this?"));
+    question = await who("Are they the same person?");
+    await save(question, "Make one person");
 
     await screen.findByText("Saved as Anna");
     expect(app.sent).toMatchObject([
@@ -267,6 +274,34 @@ describe("Faces in the viewer", () => {
       },
     ]);
   });
+
+  it.each(["Lena", "Anna"])(
+    "keeps_a_name_given_in_the_meantime_from_%s",
+    async (name) => {
+      const people = [...KNOWN];
+      const app = library({ people });
+      await fireEvent.click(
+        within(await openDetails()).getByRole("button", { name: /Face 2/ }),
+      );
+      const dialog = await who("Who is this?");
+      if (name === "Anna")
+        await fireEvent.click(
+          await within(dialog).findByRole("button", { name }),
+        );
+      else await typeName(dialog, name);
+      const before = read(app).length;
+      people[1] = person(2, "Clara");
+      await save(dialog);
+      if (name === "Anna")
+        await save(await who("Are they the same person?"), "Make one person");
+
+      await screen.findByText(/This has changed in the meantime/);
+      expect(app.sent).toEqual([]);
+      await waitFor(() => {
+        expect(read(app).length).toBeGreaterThan(before);
+      });
+    },
+  );
 
   it("says_that_it_is_somebody_else", async () => {
     const app = library();
