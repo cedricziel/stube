@@ -132,6 +132,10 @@ class PhotosApi {
         query: {'size': size?.toString()},
       );
 
+  /// getMapBasemap
+  Future<Stream<List<int>>> getMapBasemap() =>
+      _client.getStream('/api/photos/v1/map/basemap');
+
   /// getPerson
   Future<PhotosPerson> getPerson({required String id}) =>
       _client.get<PhotosPerson>(

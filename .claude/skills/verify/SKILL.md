@@ -197,6 +197,7 @@ assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "rename
 assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
 assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
 assert doc["paths"]["/api/photos/v1/map/clusters"]["get"]["operationId"] == "listMapClusters", doc
+assert doc["paths"]["/api/photos/v1/map/basemap"]["get"]["operationId"] == "getMapBasemap", doc
 # An answer says whether pictures were compared too; older servers did not, so it is optional.
 answer = doc["components"]["schemas"]["SearchResponse"]
 assert answer["properties"]["semantic"]["type"] == "boolean" and "semantic" not in answer["required"], answer

@@ -13,5 +13,8 @@ kind = "helper"
 [dependencies]
 flate2.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

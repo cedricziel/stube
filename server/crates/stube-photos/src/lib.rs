@@ -127,7 +127,9 @@ impl Module for Photos {
         contributions.add(assets::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(phone_backups::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(lookup::tool().map_err(|error| ModuleError(error.to_string()))?);
-        contributions.add(map::route());
+        for route in map::routes() {
+            contributions.add(route);
+        }
         contributions.add(map::tool().map_err(|error| ModuleError(error.to_string()))?);
         contributions.add(state::tool().map_err(|error| ModuleError(error.to_string()))?);
         pairing_job::contribute(contributions, self.0.clone());
