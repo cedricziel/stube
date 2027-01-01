@@ -292,11 +292,11 @@ export const en = {
   },
   deleteContact: {
     title: (name: string) => `Delete “${name}”?`,
-    you: "This deletes your contact in Stube and on your phones. Only you see it.",
+    you: "This deletes your contact in Stube and on your phones. Only you see it. It can be brought back for 30 days.",
     people:
-      "This deletes the contact for everyone who sees this address book and on their phones.",
+      "This deletes the contact for everyone who sees this address book and on their phones. It can be brought back for 30 days.",
     household:
-      "This deletes the contact for everyone in the household and on their phones.",
+      "This deletes the contact for everyone in the household and on their phones. It can be brought back for 30 days.",
     action: "Delete contact",
     lost: lost("deleted", "it was deleted", "it is deleted"),
   },
