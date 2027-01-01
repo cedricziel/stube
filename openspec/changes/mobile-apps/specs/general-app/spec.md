@@ -1126,3 +1126,12 @@ A 401 in Tables, while the sign-in has not ended, SHALL keep the page, table, ro
 #### Scenario: Further rows after failed reads
 - **WHEN** rows are kept after a failed read and more of them exist
 - **THEN** "Load more" reads the next of them
+
+### Requirement: Sharing keeps who has access
+
+When reading a table's sharing again fails, Hub SHALL keep the last list of people, say it may be out of date, and offer no share, removal or role change until a read works. A 403 or 404 SHALL remove it, and an ended sign-in closes it.
+
+#### Scenario: Reading sharing again fails
+- **WHEN** the list of people cannot be read again
+- **THEN** the people stay listed, marked as possibly out of date, and changes are off
+- **AND** after Retry reads it, changes work again

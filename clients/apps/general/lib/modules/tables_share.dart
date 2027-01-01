@@ -3,7 +3,6 @@ part of 'tables.dart';
 enum _ShareErrorKind {
   couldNotLoadSharing,
   couldNotLoadMembers,
-  sharingNotRefreshed,
   sharingChanged,
   sharingFailed,
   server,
@@ -21,7 +20,6 @@ String _shareErrorText(_TablesCopy copy, _ShareError error) =>
     switch (error.kind) {
       _ShareErrorKind.couldNotLoadSharing => copy.couldNotLoadSharing,
       _ShareErrorKind.couldNotLoadMembers => copy.couldNotLoadMembers,
-      _ShareErrorKind.sharingNotRefreshed => copy.sharingNotRefreshed,
       _ShareErrorKind.sharingChanged => copy.sharingChanged,
       _ShareErrorKind.sharingFailed => copy.sharingFailed,
       _ShareErrorKind.server => _problemText(copy, error.problem!),
@@ -214,26 +212,21 @@ class _SharePanelState extends State<_SharePanel> {
         widget.onLost(e);
         return false;
       }
-      setState(() {
-        _grants = null;
-        _grantsProblem = null;
-        _stale = true;
-        _grantsLoading = false;
-        _failed = _localShareError(_ShareErrorKind.sharingNotRefreshed);
-      });
+      _keepUnread();
       return false;
     } on Object {
       if (!_active(run)) return true;
-      setState(() {
-        _grants = null;
-        _grantsProblem = null;
-        _stale = true;
-        _grantsLoading = false;
-        _failed = _localShareError(_ShareErrorKind.sharingNotRefreshed);
-      });
+      _keepUnread();
       return false;
     }
   }
+
+  /// The list stays as last read, with changes off until a read works.
+  void _keepUnread() => setState(() {
+    _stale = true;
+    _grantsLoading = false;
+    _failed = null;
+  });
 
   Future<void> _reload() async {
     if (_busy || !_alive()) return;
@@ -333,25 +326,7 @@ class _SharePanelState extends State<_SharePanel> {
         children: [
           Text(copy.shareDescription, style: theme.textTheme.bodySmall),
           SizedBox(height: tokens.space3),
-          if (_stale) ...[
-            Semantics(
-              liveRegion: true,
-              child: StubeMessageBlock.error(
-                message: failed ?? copy.sharingNotRefreshed,
-              ),
-            ),
-            SizedBox(height: tokens.space2),
-            Wrap(
-              spacing: tokens.space2,
-              runSpacing: tokens.space2,
-              children: [
-                FilledButton(
-                  onPressed: _busy ? null : () => unawaited(_reload()),
-                  child: Text(copy.reload),
-                ),
-              ],
-            ),
-          ] else if (_grantsLoading && grants == null)
+          if (_grantsLoading && grants == null)
             Center(child: StubeLoading(label: copy.loadingSharing))
           else if (grantsProblem != null && grants == null) ...[
             Semantics(
@@ -370,15 +345,23 @@ class _SharePanelState extends State<_SharePanel> {
               ],
             ),
           ] else ...[
-            if ((grants ?? const <TableMember>[]).isEmpty)
-              Text(copy.onlyYouShare, style: theme.textTheme.bodyMedium)
-            else ...[
+            if (_stale) ...[
+              StubeStaleNotice(onRetry: () => unawaited(_reload())),
+              SizedBox(height: tokens.space2),
+            ],
+            if ((grants ?? const <TableMember>[]).isEmpty) ...[
+              // An old empty list does not say that nobody has access.
+              if (!_stale)
+                Text(copy.onlyYouShare, style: theme.textTheme.bodyMedium),
+            ] else ...[
               Text(copy.peopleWithAccess, style: theme.textTheme.labelLarge),
               SizedBox(height: tokens.space1),
               for (final grant in grants!) _grantRow(context, copy, grant),
             ],
             SizedBox(height: tokens.space3),
-            _rosterSection(context, copy, grants ?? const <TableMember>[]),
+            // Who can be added is only known from a list that was just read.
+            if (!_stale || _picked != null)
+              _rosterSection(context, copy, grants ?? const <TableMember>[]),
             if (failed != null) ...[
               SizedBox(height: tokens.space3),
               Semantics(
@@ -413,7 +396,7 @@ class _SharePanelState extends State<_SharePanel> {
                 ChoiceChip(
                   label: ChipLabel(copy.role(role.wire)),
                   selected: grant.role == role,
-                  onSelected: _busy
+                  onSelected: _busy || _stale
                       ? null
                       : (_) {
                           if (grant.role != role) {
@@ -424,7 +407,7 @@ class _SharePanelState extends State<_SharePanel> {
               IconButton(
                 tooltip: copy.removeAccess(name),
                 icon: const StubeIcon('close'),
-                onPressed: _busy
+                onPressed: _busy || _stale
                     ? null
                     : () => unawaited(_mutate(grant.accountId, null)),
               ),
@@ -494,7 +477,7 @@ class _SharePanelState extends State<_SharePanel> {
               ChoiceChip(
                 label: ChipLabel(_labelOf(member, roster)),
                 selected: _picked == member.id,
-                onSelected: _busy
+                onSelected: _busy || _stale
                     ? null
                     : (_) => setState(() {
                         _picked = _picked == member.id ? null : member.id;
@@ -511,7 +494,9 @@ class _SharePanelState extends State<_SharePanel> {
               ChoiceChip(
                 label: ChipLabel(copy.role(role.wire)),
                 selected: _role == role,
-                onSelected: _busy ? null : (_) => setState(() => _role = role),
+                onSelected: _busy || _stale
+                    ? null
+                    : (_) => setState(() => _role = role),
               ),
           ],
         ),
@@ -521,7 +506,7 @@ class _SharePanelState extends State<_SharePanel> {
           runSpacing: tokens.space2,
           children: [
             FilledButton(
-              onPressed: _busy || _picked == null
+              onPressed: _busy || _stale || _picked == null
                   ? null
                   : () => unawaited(_mutate(_picked!, _role)),
               child: Text(copy.share),

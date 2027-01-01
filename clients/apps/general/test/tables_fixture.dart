@@ -43,6 +43,9 @@ class TablesServer extends NativeServer {
   int failedMemberReads = 0;
   var _failNextMemberRead = false;
 
+  /// Answers every member read with this status.
+  int? memberReadStatus;
+
   /// The next export emits a prefix, then fails; the retry succeeds.
   bool failExportAfterBytes = false;
 
@@ -152,6 +155,7 @@ class TablesServer extends NativeServer {
     failedMemberReads = 0;
     failMemberReadAfterGrant = false;
     _failNextMemberRead = false;
+    memberReadStatus = null;
     holdExport = false;
     holdExportBeforeFirstChunk = false;
     exportListened = false;
@@ -260,7 +264,9 @@ class TablesServer extends NativeServer {
     final account = _accountOf(request);
     // A refused read refreshes the token first, which works until the sign-in has ended.
     if (path == '/oauth/token' &&
-        (tablesStatus == 401 || rowListStatus == 401) &&
+        (tablesStatus == 401 ||
+            rowListStatus == 401 ||
+            memberReadStatus == 401) &&
         !revoked &&
         request is http.Request &&
         request.bodyFields['grant_type'] == 'refresh_token') {
@@ -441,6 +447,12 @@ class TablesServer extends NativeServer {
     if (tail[1] == 'members') {
       if (role != 'owner') return _problem(403, 'forbidden');
       if (tail.length == 2 && request.method == 'GET') {
+        if (memberReadStatus case final status?) {
+          return _problem(
+            status,
+            status == 401 ? 'unauthenticated' : 'unavailable',
+          );
+        }
         if (_failNextMemberRead) {
           _failNextMemberRead = false;
           failedMemberReads++;
