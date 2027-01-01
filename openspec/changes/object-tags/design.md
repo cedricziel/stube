@@ -35,7 +35,7 @@ core.tags (household_id, id, owner_id NULL, name, name_key, colour NULL,
            created_by, created_at, owner_left_at NULL)
   -- owner_id NULL: a household tag
   -- UNIQUE NULLS NOT DISTINCT (household_id, owner_id, name_key)
-core.tag_items (household_id, tag_id, subject, shown_as, added_at)
+core.tag_items (household_id, tag_id, subject, shown_as, added_by, added_at)
   -- PRIMARY KEY (household_id, tag_id, subject), index (household_id, subject)
 ```
 
@@ -49,8 +49,10 @@ also for the owner and the administrators of the household.
 - **Creating** a household tag never says that a member has a private one of that name.
 - **Colours** are red, orange, green, teal, blue, purple and grey, from the swatches that
   calendars use. The name always stands beside the colour.
-- **Limits:** 200 private tags for each person, 200 for the household, 10,000 items for each
-  tag. Above that the answer is `insufficient-storage` (507).
+- **Limits:** 200 private tags for each person, 200 for the household, and 5,000 items that one
+  person has put under one tag. Above that the answer is `insufficient-storage` (507). The last
+  limit counts only the caller's own items, because a limit for the whole tag would tell how
+  many items the others have.
 
 ### D2. Who may do what
 
@@ -143,9 +145,13 @@ A contact that a phone deletes and creates again is a new item without tags.
 ### D7. Reading a tag
 
 `GET /tags/{id}/objects` walks the rows with the newest first, checks a batch of 100 at a
-time, and fills the page with what the caller can open. Cursors are sealed and bound to the
-tag, the caller and `type`. A walk stops after 1,000 rows. The page then has a cursor and can
-be short or empty.
+time, and goes on until the page is full or no row is left. A page is short only when it is the last
+one. A cursor names the last item that the page shows, and exists only when another item that
+the caller can open follows. So a tag with 3,000 hidden items answers like one without items.
+Cursors are sealed and bound to the tag, the caller and `type`.
+
+The walk is bounded by the limits of D1 and by 5 seconds. After that the whole request fails
+with `internal` and a log line without IDs. It never returns a part of a page.
 
 There is no number of items anywhere, neither in the list of tags nor in the question before
 deleting. An exact number would need a check of every item, and a raw one would tell of hidden
@@ -179,7 +185,7 @@ module's tables, and the same tag everywhere is the cross-cutting concern it ser
 ### D9. Search
 
 `tag=<id>`, up to 5 times, keeps only what has all of them. The service reads the IDs of the
-tag's items, at most 10,000 for each tag, adds the forms of D4, and search takes the list as
+tag's items, adds the forms of D4, and search takes the list as
 one more condition in every statement. `visible_to_caller!` stays in each of them, so the
 filter can only make an answer smaller. Cursors include the tags.
 
@@ -239,8 +245,9 @@ change.
 
 - [A household tag's name is seen by everyone] → The form says "Everyone in the household sees
   this name", and private is chosen at first.
-- [A walk over many hidden items is slow] → It stops after 1,000 rows and goes on with the
-  cursor. 200 tags and 10,000 items bound the rest.
+- [A walk over many hidden items is slow, and the time it takes hints at them] → Group 2
+  measures a list with 20,000 hidden items. If it takes noticeably longer than an empty tag,
+  lists get the minimum time for an answer that search has.
 - [A module forgets to call `moved`] → Its items lose their tags when they move. Each module
   that gets tags on its screens has a test that moves an item.
 - [The server groups show a person nothing] → Groups 1 to 4 and 6 ship in one release with the

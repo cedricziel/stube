@@ -103,6 +103,11 @@ tags on everything they can open, and a household member with household tags too
 - **WHEN** a guest puts a household tag on something that they can open
 - **THEN** the answer is 403 `urn:stube:problem:forbidden` and nothing changes, while a private tag works
 
+#### Scenario: Too many
+
+- **WHEN** a person puts a tag on more than 5,000 items
+- **THEN** the answer is 507 `urn:stube:problem:insufficient-storage` and nothing changes, and items that others put under the tag do not count
+
 #### Scenario: Repeated
 
 - **WHEN** a tag is put on an object that has it, or the request is repeated with the same `Idempotency-Key`
@@ -131,6 +136,11 @@ that the caller can open, the newest tagged first, and SHALL filter them by kind
 
 - **WHEN** A puts "Taxes" on a file in A's own space and B lists "Taxes"
 - **THEN** B's list does not hold the file, and no number, message or error tells of it
+
+#### Scenario: Many hidden items
+
+- **WHEN** a household tag is on 3,000 items that the caller cannot open, alone or between items that they can open
+- **THEN** the items, page lengths and `next_cursor` are the same as without those 3,000, and `next_cursor` is null after the last item that the caller can open
 
 #### Scenario: Access ends
 
