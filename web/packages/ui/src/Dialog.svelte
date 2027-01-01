@@ -81,6 +81,8 @@
       moveFocus(() => {
         (first ?? node).focus();
       });
+      // The focus scrolls a tall dialog to its buttons, past what they are about.
+      node.scrollTop = 0;
     } else if (!open && node.open) {
       shut();
     }
@@ -96,6 +98,8 @@
    * so that its content gives up room as well.
    */
   const LOW = 260;
+  /** What a phone opens its keyboard for. */
+  const WRITTEN = "input, textarea, [contenteditable='true']";
   let low = $state(false);
 
   /**
@@ -106,21 +110,25 @@
     const seen = window.visualViewport;
     if (!open || !dialog || !seen) return;
     const { style } = dialog;
+    let covered = 0;
     const fit = (): void => {
       if (zoomedIn(seen)) return;
       const all = document.documentElement.clientHeight;
-      const covered = Math.max(0, Math.round(all - seen.height));
+      covered = Math.max(0, Math.round(all - seen.height));
       const above = Math.min(covered, Math.max(0, Math.round(seen.offsetTop)));
       style.setProperty("--above", `${String(above)}px`);
       style.setProperty("--below", `${String(covered - above)}px`);
       low = covered > 0 && seen.height < LOW;
     };
-    // Little is seen of the dialog, and it has to be the field that somebody is about to fill in.
+    // Less is seen of the dialog, and it has to be the field that somebody is about to fill in.
     const resized = (): void => {
+      const before = covered;
       fit();
+      const opened = covered > before;
       void tick().then(() => {
-        if (low)
-          dialog?.querySelector(":focus")?.scrollIntoView({ block: "nearest" });
+        const focused = dialog?.querySelector(":focus");
+        if (low || (opened && focused?.matches(WRITTEN)))
+          focused?.scrollIntoView({ block: "nearest" });
       });
     };
     const over = new AbortController();
@@ -221,6 +229,8 @@
     --seen: calc(100% - var(--above, 0px) - var(--below, 0px));
     inset-block: var(--above, 0px) var(--below, 0px);
     width: min(32rem, calc(100vw - var(--space-8)));
+    /* A browser's own limit grows with the text and takes the room from it. */
+    max-width: calc(100% - var(--space-8) - var(--space-1));
     max-height: calc(var(--seen) - var(--space-8));
     padding: var(--space-6);
     border: 1px solid var(--edge);
@@ -314,6 +324,18 @@
   .description {
     margin: 0 0 var(--space-4);
     color: var(--ink-muted);
+  }
+  .description,
+  .body {
+    overflow-wrap: break-word;
+  }
+  /* With large text a very long word is wider than a phone. It breaks between syllables. */
+  @supports (hyphenate-limit-chars: 16) {
+    .description,
+    .body > :global(p) {
+      hyphens: auto;
+      hyphenate-limit-chars: 16 4 4;
+    }
   }
   .actions {
     display: flex;

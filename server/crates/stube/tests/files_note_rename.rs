@@ -516,7 +516,9 @@ async fn a_note_saved_before_the_write_stays() {
     n.f.stop().await;
 }
 
-/// The request takes longer than it may: 20 notes at 2 seconds each, with 30 seconds to spend.
+/// The request takes longer than it may: 20 notes at 2 seconds each, with 6 of its 30 seconds
+/// left. It waits for the others before it writes. An open write holds back the events of every
+/// database on the server (#1355), and with them the other tests.
 /// The app makes the notes, as an assistant may only call 30 tools in a row.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rename_that_is_cut_off_changes_nothing() {
@@ -549,6 +551,13 @@ async fn a_rename_that_is_cut_off_changes_nothing() {
     };
     let before = state();
 
+    let pool = n.f.admin_pool().await;
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE m_files.nodes IN EXCLUSIVE MODE")
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+
     let path = format!("/api/files/v1/files/{}/note-rename", local(&json!(list)));
     let body = json!({"name": "Shoes"}).to_string();
     let mut cut = std::net::TcpStream::connect(&n.f.addr).unwrap();
@@ -563,6 +572,8 @@ async fn a_rename_that_is_cut_off_changes_nothing() {
         body.len(),
     )
     .unwrap();
+    tokio::time::sleep(Duration::from_secs(24)).await;
+    hold.commit().await.unwrap();
     let mut answer = String::new();
     cut.read_to_string(&mut answer).unwrap();
     assert!(answer.starts_with("HTTP/1.1 500"), "{answer}");

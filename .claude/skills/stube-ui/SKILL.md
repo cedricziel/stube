@@ -126,7 +126,7 @@ Svelte deprecates `{@const}`, `class:` and `use:`, and ESLint rejects them. Writ
 | `textGrowth()` | How much larger than usual the text is. Multiply a width where a script changes the layout by it, such as one column instead of two. |
 | `ListView`    | A virtualised list with single or multiple selection; one tab stop; can be a drag source.                          |
 | `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
-| `CoverGrid`   | Albums as tiles with a cover, a title and one line; each tile is a button, `onmenu` offers its actions. `shape="round"` for people. |
+| `CoverGrid`   | Albums as tiles with a cover, a title and one line; each tile is a button, `onmenu` offers its actions. `shape="round"` for people. With larger text the tiles widen and names wrap in full. |
 | `Cover`       | One square cover or its placeholder, as wide as the element around it.                                             |
 | `Breadcrumbs` | The path to the current location; the last item has `aria-current="page"`.                                         |
 | `ProgressBar` | Determinate or indeterminate progress with a label.                                                                |
@@ -241,7 +241,7 @@ Run the focused local checks for what changed. Dart analysis is strict and `--fa
 
 Music uses one bundle for the desktop and Hub. A track route is `/track/<global ID>` inside the window. Keep the ID intact for Music’s `IdPath` reads. Fetch details again on opening and focus, clear metadata on denial and test the phone layout with `pnpm exec vitest run --project music`.
 
-`Player.svelte` holds the window's one audio element until background surfaces exist. Set `src` and call `play()` inside the click handler, or the browser may refuse to start. Tests that check layout import `tokens.css`. Prettier skips module web folders (`.prettierignore`); format them with `--ignore-path /dev/null`.
+With large text (`@container (max-width: 14em)`: few words fit on a line) rows drop their small picture and the player puts its buttons first and scrolls; check with `test/large-text.test.ts`, which also raises the root font size. `Player.svelte` holds the window's one audio element until background surfaces exist. Set `src` and call `play()` inside the click handler, or the browser may refuse to start. Tests that check layout import `tokens.css`. Prettier skips module web folders (`.prettierignore`); format them with `--ignore-path /dev/null`.
 
 ## Paper letters in Files
 
