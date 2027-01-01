@@ -13,13 +13,15 @@ use crate::intelligence::{PersonPhotos, PhotosStore};
 
 pub(super) const CREATED: &str = "dev.stube.photos.person.created";
 pub(super) const UPDATED: &str = "dev.stube.photos.person.updated";
+/// Instead of `deleted`, for somebody whose faces another person got.
+pub(super) const MERGED: &str = "dev.stube.photos.person.merged";
 pub(super) const DELETED: &str = "dev.stube.photos.person.deleted";
 
 /// Declares people and the events about them. Clients do not get them: they could learn of people in
 /// photos that they may not see.
 pub(super) fn contribute(contributions: &mut Contributions) {
     contributions.add(crate::authz::person());
-    for event in [CREATED, UPDATED, DELETED] {
+    for event in [CREATED, UPDATED, MERGED, DELETED] {
         contributions.add(EventType::new(event));
     }
 }
@@ -95,6 +97,52 @@ pub(super) async fn publish(
 /// What `created` and `updated` say.
 pub(super) fn state(revision: i64, hidden: bool) -> serde_json::Value {
     serde_json::json!({"revision": revision, "hidden": hidden})
+}
+
+/// Finds that the caller, who sees the photos `seen`, does not see one of `people`.
+pub(super) async fn all_seen(
+    tx: &mut HouseholdTx,
+    seen: &[Uuid],
+    people: &[Uuid],
+) -> Result<(), Problem> {
+    let visible: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT person_id) FROM m_photos.ml_faces \
+         WHERE household_id = $1 AND person_id = ANY($2) AND asset_id = ANY($3)",
+    )
+    .persistent(false)
+    .bind(tx.household())
+    .bind(people)
+    .bind(seen)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if usize::try_from(visible) == Ok(people.len()) {
+        Ok(())
+    } else {
+        Err(Problem::core(CoreProblem::NotFound))
+    }
+}
+
+/// Says that `person`, who is locked, lost faces, or that they are gone with the last one.
+pub(super) async fn lost_faces(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    person: Uuid,
+    (revision, hidden): (i64, bool),
+) -> Result<(), Problem> {
+    delete_emptied(ctx, tx, &[person]).await?;
+    let is_there: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM m_photos.ml_persons WHERE household_id = $1 AND id = $2)",
+    )
+    .bind(tx.household())
+    .bind(person)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if is_there {
+        publish(ctx, tx, UPDATED, person, &state(revision, hidden)).await?;
+    }
+    Ok(())
 }
 
 /// Deletes those of `people` who have no name and no face any more. A name is something that

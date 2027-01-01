@@ -1,0 +1,49 @@
+package stube:core@1.63.0;
+
+// The host binds actor, module, household and replay ticket at dispatch.
+interface records {
+  enum role { owner, editor, reader }
+  enum field-kind { text, decimal, boolean, date }
+  variant cell-value { text(string), decimal(string), boolean(bool), date(string) }
+  record field { id: string, name: string, kind: field-kind }
+  variant schema-change {
+    rename(string),
+    add(tuple<string, field-kind>),
+    rename-field(tuple<string, string>),
+    change-type(tuple<string, field-kind>),
+  }
+  record metadata { id: string, title: string, revision: s64, access: role, fields: list<field> }
+  record problem { status: u16, type-uri: string }
+  record grant { account-id: string, access: role }
+  record row { id: string, revision: s64, cells: list<tuple<string, cell-value>> }
+  record deleted { id: string, revision: s64 }
+  record query-options {
+    filter: option<tuple<string, cell-value>>,
+    sort-field: option<string>,
+    descending: bool,
+    limit: option<u16>,
+    cursor: option<string>,
+  }
+  record page { items: list<row>, next-cursor: option<string> }
+  // Four global IDs owned by the bound provider: collection, live row, stock and minimum decimal fields.
+  record comparison-source { collection: string, row: string, stock: string, minimum: string }
+  resource snapshot {
+    schema: func() -> list<u8>;
+    next: func() -> result<option<list<u8>>, problem>;
+  }
+  resource collection {
+    %export: func() -> result<snapshot, problem>;
+    query: func(options: query-options) -> result<page, problem>;
+    insert: func(cells: list<tuple<string, cell-value>>) -> result<row, problem>;
+    get: func(id: string) -> result<row, problem>;
+    patch: func(id: string, revision: s64, cells: list<tuple<string, option<cell-value>>>) -> result<row, problem>;
+    delete: func(id: string, revision: s64) -> result<deleted, problem>;
+    alter: func(revision: s64, change: schema-change) -> result<metadata, problem>;
+    grants: func() -> result<list<grant>, problem>;
+    set-grant: func(revision: s64, account-id: string, access: option<role>) -> result<metadata, problem>;
+    describe: func() -> result<metadata, problem>;
+  }
+  create: func(title: string) -> result<collection, problem>;
+  open: func(id: string) -> result<collection, problem>;
+  discover: func() -> result<list<metadata>, problem>;
+}

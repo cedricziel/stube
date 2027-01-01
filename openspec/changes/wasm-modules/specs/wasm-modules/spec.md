@@ -15,7 +15,7 @@ Stube SHALL publish WIT files that resolve as one package and define a `wasm-mod
 - **THEN** the result is a component that the server accepts
 
 #### Scenario: Older component on a newer server
-- **WHEN** a component built for an earlier minor version of the same major contract is loaded
+- **WHEN** a component built for an earlier minor version from 1.63 on of the same major contract is loaded
 - **THEN** it runs without being rebuilt
 
 ### Requirement: Load from the operator's folder
@@ -93,6 +93,11 @@ The host SHALL enforce what an action declares about itself.
 #### Scenario: Undeclared deletion
 - **WHEN** an action that is not declared destructive tries to delete a record or remove a grant
 - **THEN** the host refuses the change and nothing is removed
+
+#### Scenario: Refusal after a change
+
+- **WHEN** an action changes a record and then answers with a problem
+- **THEN** the caller gets a server error, and an assistant cannot use the member's confirmation again
 
 #### Scenario: Invalid input
 - **WHEN** the input does not match the schema that the action declares

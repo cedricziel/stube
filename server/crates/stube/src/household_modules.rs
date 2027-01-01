@@ -65,6 +65,8 @@ pub fn availability(
 pub struct ModuleEntry {
     /// The module id.
     pub id: &'static str,
+    /// Its name for people when no navigation entry has one ([`Manifest::name`]).
+    pub name: Option<&'static str>,
     /// The module version, reported verbatim.
     pub version: &'static str,
     /// The client protocols it serves ([`Manifest::protocols`]).
@@ -89,6 +91,7 @@ impl ModuleEntry {
     ) -> Self {
         Self {
             id: manifest.id,
+            name: manifest.name,
             version: manifest.version,
             protocols: manifest.protocols,
             content_reads: manifest.content_reads,
@@ -105,7 +108,7 @@ impl ModuleEntry {
             .and_then(|surface| surface.nav.as_ref());
         ModuleItem {
             id: self.id,
-            name: nav.map(|nav| nav.name),
+            name: nav.map(|nav| nav.name).or(self.name),
             names: nav.map_or_default(|nav| nav.names.clone()),
             version: self.version,
             enabled,
@@ -121,8 +124,8 @@ impl ModuleEntry {
 pub struct ModuleItem {
     /// The module id.
     pub id: &'static str,
-    /// The module's name for people, its navigation entry's label. Present while the module
-    /// is off too; absent for a module without a navigation entry.
+    /// The module's name for people, usually its navigation entry's label. Present while the
+    /// module is off too; absent for a module that has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<&'static str>,
     /// The name in other languages, by BCP 47 tag such as `de`; absent when it has none.

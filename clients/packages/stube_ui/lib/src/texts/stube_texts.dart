@@ -33,6 +33,9 @@ abstract class StubeTexts {
     StubeLanguage.germanFormal => const FormalGermanTexts(),
   };
 
+  // What a screen reader says for the parts that close a sheet.
+  String get close;
+
   // The welcome.
   String get connectToYours;
   String get haveInvitation;

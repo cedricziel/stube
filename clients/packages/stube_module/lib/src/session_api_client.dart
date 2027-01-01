@@ -24,7 +24,11 @@ StubeClient sessionApiClient(
     httpClient: httpClient,
     auth: AccountSessionAuthHandler(
       session,
-      isCurrent: () => isCurrent() && session.tokens.household == household,
+      // An ended sign-in names no household any more, and still has to be reported.
+      isCurrent: () =>
+          isCurrent() &&
+          (session.tokens.household == household ||
+              session.tokens.serverConfirmedRevocation),
       onAuthenticationFailure: onAuthenticationFailure,
     ),
   );

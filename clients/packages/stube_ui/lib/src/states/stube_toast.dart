@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
-import '../texts/en.dart';
 import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
@@ -39,7 +38,7 @@ void showStubeToast(
   String message, {
   StubeToastKind kind = StubeToastKind.info,
   ({String label, VoidCallback onPressed})? action,
-  StubeTexts says = const EnglishTexts(),
+  required StubeTexts says,
 }) {
   messenger
     ..removeCurrentSnackBar()

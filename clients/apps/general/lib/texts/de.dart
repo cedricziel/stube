@@ -426,6 +426,8 @@ class GermanHubTexts extends HubTexts {
   @override
   String get notificationSettings => 'Einstellungen für Mitteilungen';
   @override
+  String get chooseNotifications => 'Mitteilungen wählen';
+  @override
   String get loadingNotifications => 'Mitteilungen werden geladen';
   @override
   String get notificationsNotLoaded =>
@@ -456,7 +458,7 @@ class GermanHubTexts extends HubTexts {
   @override
   String get notDismissed => 'Die Mitteilung konnte nicht entfernt werden.';
   @override
-  String get noLongerAvailable => 'Das ist nicht mehr verfügbar';
+  String get noLongerAvailable => 'Das ist nicht mehr verfügbar.';
   @override
   String get notOpened =>
       'Das konnte nicht geöffnet werden. Versuche es noch einmal.';
@@ -590,7 +592,7 @@ class GermanHubTexts extends HubTexts {
     FilesLinkRefusal.denied =>
       'Du hast ${_inHousehold(household)} keinen Zugriff auf Dateien. Bitte einen Admin des Haushalts darum.',
     FilesLinkRefusal.notFound =>
-      'Dieser Ordner oder diese Datei ist ${_inHousehold(household)} nicht verfügbar. Vielleicht wurde etwas gelöscht, nicht mit dir geteilt oder gehört zu einem anderen Haushalt.',
+      'Dieser Ordner oder diese Datei ist ${_inHousehold(household)} nicht verfügbar. Vielleicht wurde der Inhalt gelöscht oder nicht mit dir geteilt, oder er gehört zu einem anderen Haushalt.',
     FilesLinkRefusal.unavailable => 'Der Link konnte nicht geprüft werden. Prüfe deine Verbindung und versuche es noch einmal.',
     FilesLinkRefusal.signInAgain =>
       'Deine Anmeldung ist abgelaufen. Melde dich noch einmal an.',
@@ -793,7 +795,7 @@ class FormalGermanHubTexts extends GermanHubTexts {
     FilesLinkRefusal.denied =>
       'Sie haben ${_inHousehold(household)} keinen Zugriff auf Dateien. Bitten Sie einen Admin des Haushalts darum.',
     FilesLinkRefusal.notFound =>
-      'Dieser Ordner oder diese Datei ist ${_inHousehold(household)} nicht verfügbar. Vielleicht wurde etwas gelöscht, nicht mit Ihnen geteilt oder gehört zu einem anderen Haushalt.',
+      'Dieser Ordner oder diese Datei ist ${_inHousehold(household)} nicht verfügbar. Vielleicht wurde der Inhalt gelöscht oder nicht mit Ihnen geteilt, oder er gehört zu einem anderen Haushalt.',
     FilesLinkRefusal.unavailable => 'Der Link konnte nicht geprüft werden. Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.',
     FilesLinkRefusal.signInAgain =>
       'Ihre Anmeldung ist abgelaufen. Melden Sie sich noch einmal an.',

@@ -65,7 +65,7 @@ pub struct Worker {
 /// `stube worker --queues <q,…> [--concurrency N] [--config <path>]`: parses the
 /// arguments after the subcommand, loads the configuration, and runs until SIGINT or
 /// SIGTERM.
-pub async fn main(args: Vec<OsString>, modules: Vec<Box<dyn Module>>) -> ExitCode {
+pub async fn main(args: Vec<OsString>, modules: fn() -> Vec<Box<dyn Module>>) -> ExitCode {
     let (sources, worker) = match parse(args.into_iter().map(utf8)) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -73,7 +73,14 @@ pub async fn main(args: Vec<OsString>, modules: Vec<Box<dyn Module>>) -> ExitCod
             return ExitCode::from(EXIT_CONFIG);
         }
     };
-    let (loaded, telemetry) = match server::prepare(&sources, modules) {
+    let outside = match crate::wasm_modules::find(&sources, modules).await {
+        Ok(found) => found,
+        Err(error) => {
+            report(&error);
+            return ExitCode::from(EXIT_CONFIG);
+        }
+    };
+    let (loaded, telemetry) = match server::prepare(&sources, outside.beside(modules())) {
         Ok(prepared) => prepared,
         Err(error) => {
             report(&error);
@@ -86,6 +93,7 @@ pub async fn main(args: Vec<OsString>, modules: Vec<Box<dyn Module>>) -> ExitCod
         }
     };
     crate::install_panic_hook();
+    outside.report();
     if let Some(error) = telemetry.export_error() {
         tracing::warn!(%error, "OTLP exporter unavailable; traces are not exported");
     }

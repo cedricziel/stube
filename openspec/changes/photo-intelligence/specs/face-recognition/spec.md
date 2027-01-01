@@ -292,7 +292,7 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 ### Requirement: Naming and hiding persons
 
-`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, require `If-Match` with the person's revision (428 without it), support `Idempotency-Key`, and publish `dev.stube.photos.person.updated`.
+`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, require `If-Match` with the person's revision (428 without it), and publish `dev.stube.photos.person.updated`.
 
 #### Scenario: Name a person
 
@@ -328,6 +328,11 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 - **WHEN** Alice repeats the patch with the same `Idempotency-Key` and body
 - **THEN** the first response is replayed with `Idempotency-Replayed: true` and only one `updated` event exists
+
+#### Scenario: Retried tool call
+
+- **WHEN** an assistant repeats `photos_update_person` with the same `revision` after the first call worked
+- **THEN** the tool answers `precondition-failed` and nothing changes: tools that take a revision keep no `Idempotency-Key`, as `photos_update_album`, while `PATCH` supports it
 
 #### Scenario: Retried after access ended
 
@@ -387,6 +392,16 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 - **WHEN** the merge is repeated with the same `Idempotency-Key`
 - **THEN** the first response is replayed and the faces are moved once
 
+#### Scenario: Faces the caller does not see
+
+- **WHEN** Bob merges two persons whom he sees, and one of them is also in a photo he may not view
+- **THEN** that face is moved too, and the response says nothing about it
+
+#### Scenario: Earlier corrections
+
+- **WHEN** B is merged into "Anna", somebody had said that a stranger's face is not B, and that a face of B is not "Anna"
+- **THEN** the stranger's face is not put into "Anna" later, and the face of B is Anna's
+
 #### Scenario: MCP confirmation and parity
 
 - **WHEN** an agent calls `photos_merge_persons` with the same arguments Alice used over REST, and the user confirms
@@ -394,12 +409,17 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 
 ### Requirement: Splitting a person and reassigning faces
 
-`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL move those faces into a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach and reject it. Both SHALL require `edit` on, and the visible-face rule for, every person involved (else 404), `view` on the assets, and `Idempotency-Key`.
+`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL make them a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach and reject it. Both support `Idempotency-Key` and SHALL require `edit` on, and the visible-face rule for, everybody involved (else 404) and `view` on the assets.
 
 #### Scenario: Split
 
 - **WHEN** Alice splits 3 faces off "Anna" with `name: "Lena"`
 - **THEN** the response is 201 with a new person "Lena" holding those 3 faces as `manual`, and `created` and `updated` events were published
+
+#### Scenario: All faces split off
+
+- **WHEN** Alice splits every face off a person without a name
+- **THEN** that person is gone and `deleted` was published; a person with a name stays
 
 #### Scenario: Face not in person
 

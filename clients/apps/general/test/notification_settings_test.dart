@@ -175,12 +175,14 @@ void main() {
       await tester.tap(find.byTooltip('Einstellungen für Mitteilungen'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('Einstellungen für Mitteilungen'), findsOneWidget);
+      expect(find.text('Mitteilungen wählen'), findsOneWidget);
       expect(find.text(asked), findsOneWidget);
       await tester.tap(find.text('Photo albums'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Die Einstellung konnte nicht geändert werden.'),
+        find.bySemanticsLabel(
+          'Fehler: Die Einstellung konnte nicht geändert werden.',
+        ),
         findsOneWidget,
       );
     });

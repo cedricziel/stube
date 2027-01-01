@@ -18,7 +18,7 @@ mod photo_worker;
 
 use parity::{Fixture, Reply};
 use photo_worker::{fake_worker, photo_of, server, upload_as, wait_for};
-use serde_json::json;
+use serde_json::{Value, json};
 use stube_ml_proto::testing::{TOKEN, with_faces};
 use stube_sdk::AccountId;
 use stube_sdk::db::sqlx;
@@ -59,6 +59,92 @@ fn people(f: &Fixture, account: AccountId) -> Vec<String> {
         .collect()
 }
 
+/// Uploads three photos of one person as the owner; the person whom the server makes of them.
+async fn anna_in_three_photos(f: &Fixture) -> String {
+    for number in 1..=3_u8 {
+        // Each a photo of its own, or it would be a copy.
+        let photo = photo_of(&format!("photo {number}"));
+        let photo = with_faces(&photo, &[("Anna", [0.2, 0.2, 0.4, 0.4])]);
+        upload_as(f, &format!("{number}.jpg"), photo).await;
+    }
+    let found = "SELECT 'stube:photos:person:' || person_id FROM m_photos.ml_faces \
+                 WHERE person_id IS NOT NULL GROUP BY person_id HAVING count(*) = 3";
+    wait_for(&f.admin_pool().await, found).await
+}
+
+/// Takes the face in `photo` out of `anna` and back again. Each request is sent twice, as after
+/// an answer that got lost, and happens once.
+fn corrections_happen_once(f: &Fixture, anna: &str, photo: &str) {
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let local = |id: &str| id.rsplit(':').next().unwrap().to_owned();
+    let twice = |method: &str, path: &str, body: &Value| {
+        let path = format!("/api/photos/v1/{path}");
+        let key = [("Idempotency-Key", format!("\"{method} {path}\""))];
+        let body = body.to_string();
+        let first = f.rest_with_headers(&owner, method, &path, &key, Some(&body));
+        assert!(first.status < 300, "{}", first.text);
+        let again = f.rest_with_headers(&owner, method, &path, &key, Some(&body));
+        assert_eq!((again.status, &again.body), (first.status, &first.body));
+        assert_eq!(again.headers["idempotency-replayed"], "true");
+        assert_eq!(again.headers.get("location"), first.headers.get("location"));
+        first.body
+    };
+    let path = format!("/api/photos/v1/assets/{}/faces", local(photo));
+    let faces = f.rest(&owner, "GET", &path, None);
+    let face = faces.body["items"][0]["id"].as_str().unwrap();
+
+    let split = format!("persons/{}/split", local(anna));
+    let ben = twice("POST", &split, &json!({"faces": [face], "name": "Ben"}));
+    assert_eq!(ben["name"], "Ben");
+    assert_eq!(people(f, f.account).len(), 2);
+    let merge = format!("persons/{}/merge", local(anna));
+    twice("POST", &merge, &json!({"sources": [ben["id"]]}));
+    assert_eq!(people(f, f.account), [anna]);
+
+    let assign = format!("faces/{}/person", local(face));
+    let nobody = twice("PUT", &assign, &json!({"person": null}));
+    assert_eq!(nobody["person"], json!(null));
+    let path = format!("/api/photos/v1/{assign}");
+    let back = f.rest(&owner, "PUT", &path, Some(json!({"person": anna})));
+    assert_eq!(back.body["person"]["id"], anna, "{}", back.text);
+}
+
+/// Bob says that the one face he sees is `anna`, and then that it is somebody new. While he does
+/// not see her he does not get the first answer again. Gives both requests, to repeat them later.
+fn bob_corrects(f: &Fixture, as_bob: &str, anna: &str, face: &str) -> [Correction; 2] {
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let id = anna.rsplit(':').next().unwrap();
+    let path = format!("/api/photos/v1/faces/{face}/person");
+    let given = |person: Option<&str>| {
+        let reply = f.rest(&owner, "PUT", &path, Some(json!({"person": person})));
+        assert_eq!(reply.status, 200, "{}", reply.text);
+    };
+    let assign = ("PUT", path.clone(), json!({"person": anna}).to_string());
+    for _ in 0..2 {
+        assert_eq!(repeat(f, as_bob, &assign).status, 200);
+    }
+    given(None);
+    let refused = repeat(f, as_bob, &assign);
+    assert_eq!(refused.status, 404, "he sees the face, but her no more");
+    given(Some(anna));
+
+    let faces = json!({"faces": [format!("stube:photos:face:{face}")], "name": "Lena"});
+    let split = format!("/api/photos/v1/persons/{id}/split");
+    let split = ("POST", split, faces.to_string());
+    for _ in 0..2 {
+        assert_eq!(repeat(f, as_bob, &split).status, 201);
+    }
+    given(Some(anna));
+    [assign, split]
+}
+
+type Correction = (&'static str, String, String);
+
+fn repeat(f: &Fixture, token: &str, (method, path, body): &Correction) -> Reply {
+    let key = [("Idempotency-Key", format!("\"bob {method}\""))];
+    f.rest_with_headers(token, method, path, &key, Some(body))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() {
     let fake = fake_worker().await;
@@ -75,15 +161,7 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
         assert_eq!(reply.status, 200, "{}", reply.text);
     };
     switch(true);
-    for number in 1..=3_u8 {
-        // Each a photo of its own, or it would be a copy.
-        let photo = photo_of(&format!("photo {number}"));
-        let photo = with_faces(&photo, &[("Anna", [0.2, 0.2, 0.4, 0.4])]);
-        upload_as(&f, &format!("{number}.jpg"), photo).await;
-    }
-    let found = "SELECT 'stube:photos:person:' || person_id FROM m_photos.ml_faces \
-                 WHERE person_id IS NOT NULL GROUP BY person_id HAVING count(*) = 3";
-    let anna = wait_for(&admin, found).await;
+    let anna = anna_in_three_photos(&f).await;
     assert_eq!(people(&f, f.account), std::slice::from_ref(&anna));
     assert_eq!(people(&f, bob), Vec::<String>::new());
 
@@ -148,6 +226,10 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     .unwrap();
     assert_eq!(updated, 1);
 
+    corrections_happen_once(&f, &anna, &all[2]);
+    let corrections = bob_corrects(&f, &as_bob, &anna, found);
+    assert_eq!(photos(&f, f.account, &anna), all);
+
     // Whoever does not see her any more does not get the earlier answer either.
     let share = shared.body["id"].as_str().unwrap();
     let ended = f.rest(&owner, "DELETE", &format!("/api/v1/shares/{share}"), None);
@@ -156,10 +238,163 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     wait_for(&admin, gone).await;
     let again = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
     assert_eq!((again.status, again.problem()), (404, not_found));
+    for request in &corrections {
+        let again = repeat(&f, &as_bob, request);
+        assert_eq!((again.status, again.problem()), (404, not_found));
+    }
 
     switch(false);
     assert_eq!(f.rest(&owner, "GET", &path, None).status, 404);
     assert_eq!(people(&f, f.account), Vec::<String>::new());
     assert_eq!(months(&f, f.account, &anna).status, 404);
+    f.stop().await;
+}
+
+/// Asks for the same over REST and with a tool as `account`, and gives the one answer, or the
+/// type of the one problem, that both must have.
+fn both(f: &Fixture, account: AccountId, path: &str, tool: &str, args: &Value) -> Value {
+    let app = f.token_for(account, "user", SCOPES, "/api");
+    let assistant = f.token_for(account, "agent", SCOPES, "/mcp");
+    let path = format!("/api/photos/v1/{path}");
+    let rest = f.rest(&app, "GET", &path, None);
+    let called = f.mcp_call(&assistant, tool, args);
+    if rest.status == 200 {
+        let [mut called, mut rest] = [called.structured().clone(), rest.body];
+        // Each seals its own cursor.
+        for page in [&mut called, &mut rest] {
+            if page["next_cursor"].is_string() {
+                page["next_cursor"] = json!("sealed");
+            }
+        }
+        assert_eq!(called, rest, "{tool}");
+        return rest;
+    }
+    let problem = json!(rest.problem());
+    assert_eq!(called.tool_problem()["type"], problem, "{}", called.text);
+    problem
+}
+
+/// Leaves `anna` hidden, without a name, at revision 3.
+fn the_owner_names_and_hides_with_the_tool(f: &Fixture, anna: &str) {
+    let id = anna.rsplit(':').next().unwrap();
+    let app = f.token("user", SCOPES, "/api", f.home);
+    let assistant = f.token("agent", SCOPES, "/mcp", f.home);
+    let name = json!({"person": anna, "revision": 1, "name": "Anna"});
+    let named = f.mcp_call(&assistant, "photos_update_person", &name);
+    assert_eq!(named.structured()["name"], "Anna", "{}", named.text);
+    let path = format!("/api/photos/v1/persons/{id}");
+    assert_eq!(&f.rest(&app, "GET", &path, None).body, named.structured());
+    let list = |path: &str, args| {
+        let listed = both(f, f.account, path, "photos_list_persons", &args);
+        listed["items"].as_array().unwrap().len()
+    };
+    assert_eq!(list("persons?q=an", json!({"q": "an"})), 1);
+    assert_eq!(list("persons?q=b", json!({"q": "b"})), 0);
+    let hide = json!({"person": anna, "revision": 2, "name": null, "hidden": true});
+    let hidden = f.mcp_call(&assistant, "photos_update_person", &hide);
+    let hidden = hidden.structured();
+    assert_eq!(
+        (&hidden["name"], &hidden["hidden"]),
+        (&json!(null), &json!(true))
+    );
+    assert_eq!(list("persons", json!({})), 0);
+    let all = json!({"include_hidden": true});
+    assert_eq!(list("persons?include_hidden=true", all), 1);
+    let long = json!({"person": anna, "revision": 3, "name": "a".repeat(101)});
+    let refused = f.mcp_call(&assistant, "photos_update_person", &long);
+    assert_eq!(
+        refused.tool_problem()["type"],
+        "urn:stube:problem:validation"
+    );
+    let reader = f.token("agent", "core:read photos:read", "/mcp", f.home);
+    let show = json!({"person": anna, "revision": 3, "hidden": false});
+    let refused = f.mcp_call(&reader, "photos_update_person", &show);
+    assert!(!refused.text.contains(id), "{}", refused.text);
+    assert_eq!(f.rest(&app, "GET", &path, None).body["hidden"], true);
+    let stale = f.mcp_call(&assistant, "photos_update_person", &name);
+    assert_eq!(
+        stale.tool_problem()["type"],
+        "urn:stube:problem:precondition-failed"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn assistants_read_and_name_people_as_their_member_may() {
+    let fake = fake_worker().await;
+    let f = server(fake.url(), TOKEN).await;
+    f.own_home().await;
+    let (bob, guest) = (f.new_member().await, f.new_member().await);
+    sqlx::query("UPDATE core.memberships SET role = 'guest' WHERE account_id = $1")
+        .bind(guest.uuid())
+        .execute(&f.admin_pool().await)
+        .await
+        .unwrap();
+    f.approve_account(bob).await;
+    f.approve_account(guest).await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let settings = "/api/v1/settings/photos/household";
+    let faces = json!({"face_recognition": true});
+    assert_eq!(f.rest(&owner, "PATCH", settings, Some(faces)).status, 200);
+    let anna = anna_in_three_photos(&f).await;
+    let photo = photos(&f, f.account, &anna).remove(0);
+    let (id, photo_id) = (
+        anna.rsplit(':').next().unwrap(),
+        photo.rsplit(':').next().unwrap(),
+    );
+    let one = format!("persons/{id}");
+    let faces = format!("persons/{id}/faces?limit=2");
+    let in_photo = format!("assets/{photo_id}/faces");
+    let person = json!({"person": anna});
+    let (first, asset) = (json!({"person": anna, "limit": 2}), json!({"asset": photo}));
+    let reads = [
+        ("persons", "photos_list_persons", &json!({})),
+        (one.as_str(), "photos_get_person", &person),
+        (faces.as_str(), "photos_list_person_faces", &first),
+        (in_photo.as_str(), "photos_list_asset_faces", &asset),
+    ];
+    let ask = |account| reads.map(|(path, tool, args)| both(&f, account, path, tool, args));
+    let (forbidden, not_found) = (
+        json!("urn:stube:problem:forbidden"),
+        json!("urn:stube:problem:not-found"),
+    );
+
+    let assistant = f.token("agent", SCOPES, "/mcp", f.home);
+    let [listed, one, faces, in_photo] = ask(f.account);
+    assert_eq!((&listed["items"][0], &one["id"]), (&one, &json!(anna)));
+    assert_eq!(faces["next_cursor"], "sealed");
+    assert_eq!(in_photo["items"][0]["person"]["id"], anna);
+    let page = f.mcp_call(&assistant, "photos_list_person_faces", &first);
+    let cursor = &page.structured()["next_cursor"];
+    let rest = json!({"person": anna, "limit": 2, "cursor": cursor});
+    let rest = f.mcp_call(&assistant, "photos_list_person_faces", &rest);
+    assert_eq!(rest.structured()["items"].as_array().unwrap().len(), 1);
+
+    let [listed, one, faces, in_photo] = ask(bob);
+    assert_eq!(listed["items"], json!([]));
+    assert_eq!(
+        [one, faces, in_photo],
+        [&not_found, &not_found, &not_found].map(Clone::clone)
+    );
+    let [listed, ..] = ask(guest);
+    assert_eq!(listed, forbidden);
+
+    let name = json!({"person": anna, "revision": 1, "name": "Anna"});
+    for (account, problem) in [(bob, &not_found), (guest, &forbidden)] {
+        let assistant = f.token_for(account, "agent", SCOPES, "/mcp");
+        let refused = f.mcp_call(&assistant, "photos_update_person", &name);
+        assert_eq!(&refused.tool_problem()["type"], problem, "{}", refused.text);
+    }
+    the_owner_names_and_hides_with_the_tool(&f, &anna);
+
+    let off = json!({"face_recognition": false});
+    assert_eq!(f.rest(&owner, "PATCH", settings, Some(off)).status, 200);
+    let name = json!({"person": anna, "revision": 3, "name": "Hanna"});
+    let refused = f.mcp_call(&assistant, "photos_update_person", &name);
+    assert_eq!(
+        refused.tool_problem()["type"],
+        "urn:stube:problem:photos:faces-disabled"
+    );
+    let [listed, one, ..] = ask(f.account);
+    assert_eq!((&listed["items"], &one), (&json!([]), &not_found));
     f.stop().await;
 }

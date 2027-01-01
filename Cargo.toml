@@ -68,7 +68,7 @@ prometheus-client = "0.26.0"
 qrcode = "0.15.0"
 quick-xml = "0.43.0"
 quote = "1.0.47"
-reqwest = "0.13.5"
+reqwest = "0.13.6"
 rmcp = "~3.17"
 rqrr = "0.11.0"
 rsa = "0.10.0"
@@ -113,6 +113,7 @@ stube-search = { path = "server/crates/stube-search" }
 stube-testkit = { path = "server/crates/stube-testkit" }
 stube-thumbnails = { path = "server/crates/stube-thumbnails" }
 stube-vcard = { path = "server/crates/stube-vcard" }
+stube-wasm = { path = "server/crates/stube-wasm" }
 stube-web = { path = "server/crates/stube-web" }
 stube-web-embed = { path = "server/crates/stube-web-embed" }
 stube-web-embed-macros = { path = "server/crates/stube-web-embed-macros" }
@@ -143,6 +144,8 @@ unicode-normalization = "0.1.26"
 url = "2.5.9"
 utoipa = "6.0.0"
 uuid = { version = "1.29.3", features = ["std"] }
+wasmtime = "52.0.1"
+wat = "1"
 webauthn-rs = "0.6.2"
 wit-parser = "0.264.0"
 zeroize = "1.9.2"

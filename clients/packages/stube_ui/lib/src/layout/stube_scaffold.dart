@@ -7,6 +7,7 @@ import '../theme/tokens.dart';
 import 'stube_count_badge.dart';
 import 'stube_page_bar.dart';
 import 'stube_selection.dart';
+import 'stube_sheet_route.dart';
 
 /// One place the app goes: its label, its icon from the shared set and the page it shows.
 @immutable
@@ -556,21 +557,13 @@ class _StubeScaffoldState extends State<StubeScaffold> {
 
   Future<void> _showMore() async {
     final navigator = Navigator.of(context);
-    final strings = MaterialLocalizations.of(context);
     final says = StubeTexts.ofScreen(context);
     final current = widget.current;
     final destinations = widget.destinations;
-    final route = ModalBottomSheetRoute<int>(
-      capturedThemes: InheritedTheme.capture(
-        from: context,
-        to: navigator.context,
-      ),
-      barrierLabel: strings.scrimLabel,
-      barrierOnTapHint: strings.scrimOnTapHint(strings.bottomSheetLabel),
+    final route = StubeSheetRoute<int>(
+      context: context,
+      handle: true,
       modalBarrierColor: Theme.of(context).colorScheme.scrim,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
       builder: (context) => SingleChildScrollView(
         child: StubeSheet(
           title: says.allApps,
@@ -615,7 +608,7 @@ class _Slot extends StatelessWidget {
 
 /// The sheet a phone uses instead of a dialog or a menu: a title and a column of content.
 class StubeSheet extends StatelessWidget {
-  /// Creates the sheet inside a [showModalBottomSheet] builder.
+  /// Creates the sheet inside a [StubeSheetRoute].
   const StubeSheet({required this.title, required this.children, super.key});
 
   /// What the sheet is for.

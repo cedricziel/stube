@@ -24,6 +24,7 @@ void main() {
       messenger,
       'report.pdf could not be opened.',
       kind: StubeToastKind.error,
+      says: const EnglishTexts(),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -41,9 +42,30 @@ void main() {
     semantics.dispose();
   });
 
+  for (final language in [StubeLanguage.german, StubeLanguage.germanFormal]) {
+    testWidgets('toast_announces_the_kind_in_${language.name}', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final messenger = await pumpApp(tester);
+
+      showStubeToast(
+        messenger,
+        'Das hat nicht geklappt.',
+        kind: StubeToastKind.error,
+        says: StubeTexts.inLanguage(language),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.bySemanticsLabel('Fehler: Das hat nicht geklappt.'),
+        findsOneWidget,
+      );
+      semantics.dispose();
+    });
+  }
+
   testWidgets('toast_can_be_dismissed', (tester) async {
     final messenger = await pumpApp(tester);
-    showStubeToast(messenger, 'Link copied.');
+    showStubeToast(messenger, 'Link copied.', says: const EnglishTexts());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
@@ -56,9 +78,14 @@ void main() {
   testWidgets('a_newer_toast_replaces_the_one_shown', (tester) async {
     final messenger = await pumpApp(tester);
 
-    showStubeToast(messenger, 'first');
+    showStubeToast(messenger, 'first', says: const EnglishTexts());
     await tester.pump();
-    showStubeToast(messenger, 'second', kind: StubeToastKind.success);
+    showStubeToast(
+      messenger,
+      'second',
+      kind: StubeToastKind.success,
+      says: const EnglishTexts(),
+    );
     await tester.pumpAndSettle(const Duration(milliseconds: 100));
 
     expect(find.text('first'), findsNothing);
@@ -69,14 +96,24 @@ void main() {
     final messenger = await pumpApp(tester);
 
     // The timer starts once the toast has slid in.
-    showStubeToast(messenger, 'Done', kind: StubeToastKind.success);
+    showStubeToast(
+      messenger,
+      'Done',
+      kind: StubeToastKind.success,
+      says: const EnglishTexts(),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     expect(find.text('Done'), findsNothing);
 
-    showStubeToast(messenger, 'Failed', kind: StubeToastKind.error);
+    showStubeToast(
+      messenger,
+      'Failed',
+      kind: StubeToastKind.error,
+      says: const EnglishTexts(),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(seconds: 5));
@@ -95,6 +132,7 @@ void main() {
       messenger,
       'Cover changed',
       action: (label: 'Undo', onPressed: () => undone++),
+      says: const EnglishTexts(),
     );
 
     show();

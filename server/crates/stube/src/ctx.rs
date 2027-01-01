@@ -81,6 +81,10 @@ pub(crate) struct SharedServices {
     pub(crate) export_contexts: crate::exports::Contexts,
     /// The per-module scratch directories, for modules declaring `scratch`.
     pub(crate) scratch: Arc<crate::scratch::ScratchRoot>,
+    /// Every module's contributions, for the comparison service.
+    pub(crate) contributions: Arc<AllContributions>,
+    /// Comparison-capable Records stores of started modules, by module id.
+    pub(crate) comparison_stores: crate::comparisons::ComparisonStores,
 }
 
 /// The schemas every module contributed, compiled once at startup.
@@ -258,6 +262,8 @@ pub(crate) fn shared_services(
         exports: Some(exports),
         export_contexts,
         scratch,
+        contributions,
+        comparison_stores: Arc::new(std::sync::RwLock::new(BTreeMap::new())),
     }
 }
 
@@ -425,16 +431,30 @@ fn records_services(
         records
     };
     let records = Arc::new(records);
-    let records_service: Arc<dyn stube_sdk::records::Records> = records.clone();
+    if both {
+        services
+            .comparison_stores
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(manifest.id, Arc::clone(&records));
+    }
+    let records_service: Arc<dyn stube_sdk::records::Records> = records;
     let builder =
         builder.service::<dyn stube_sdk::records::Records>(Capability::Records, records_service);
-    if both {
-        // Record comparisons are host-owned; `record-comparisons` names no ctx accessor.
-        Ok(builder
-            .service::<stube_db::records::RecordStore>(Capability::RecordComparisons, records))
-    } else {
-        Ok(builder.service::<()>(Capability::RecordComparisons, Arc::new(())))
-    }
+    let comparisons = crate::comparisons::Service::new(
+        manifest.id,
+        Arc::clone(&services.comparison_stores),
+        Arc::clone(&services.contributions),
+        Arc::clone(&services.household_modules),
+        Arc::clone(&services.authz),
+        services.objects.clone(),
+    );
+    Ok(
+        builder.service::<dyn stube_sdk::records::ComparisonApprovals>(
+            Capability::RecordComparisons,
+            Arc::new(comparisons),
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -599,7 +619,7 @@ pub(crate) mod tests {
             Arc::clone(&household_modules),
         );
         let content = stube_blobs::ContentService::new(
-            contributions,
+            Arc::clone(&contributions),
             &registry.manifests(),
             Arc::clone(&household_modules),
             Arc::clone(&authz),
@@ -609,6 +629,8 @@ pub(crate) mod tests {
         let services = super::SharedServices {
             household_modules: Arc::clone(&household_modules),
             household_modules_store: store,
+            contributions,
+            comparison_stores: Arc::new(std::sync::RwLock::new(std::collections::BTreeMap::new())),
             settings: Arc::new(SettingsStore::new(std::iter::empty())),
             instance_settings: Arc::new(InstanceSettingsStore::new(std::iter::empty())),
             server_folders: Arc::new(
@@ -654,23 +676,31 @@ pub(crate) mod tests {
         const RECORDS: &[Capability] = &[Capability::Records];
         const COMPARISONS: &[Capability] = &[Capability::RecordComparisons];
         const BOTH: &[Capability] = &[Capability::Records, Capability::RecordComparisons];
-        let (_db, _household, services) = notes_services().await;
 
-        for (capabilities, keeps_comparison_store, exposes_records) in [
-            (BOTH, true, true),
-            (RECORDS, false, true),
-            (COMPARISONS, false, false),
+        for (capabilities, keeps_comparison_store, has_comparisons, exposes_records) in [
+            (BOTH, true, true, true),
+            (RECORDS, false, false, true),
+            (COMPARISONS, false, true, false),
         ] {
+            let (_db, _household, services) = notes_services().await;
             let manifest = Manifest::new("notes", "0.1.0")
                 .contract("^1")
                 .capabilities(capabilities);
             let ctx = super::module_ctx(&manifest, serde_json::Value::Null, &services).unwrap();
 
             assert_eq!(
-                ctx.service::<stube_db::records::RecordStore>(Capability::RecordComparisons)
-                    .is_ok(),
+                services
+                    .comparison_stores
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains_key("notes"),
                 keeps_comparison_store,
-                "record-comparisons service for {capabilities:?}"
+                "comparison store for {capabilities:?}"
+            );
+            assert_eq!(
+                ctx.comparison_approvals().is_ok(),
+                has_comparisons,
+                "comparison service for {capabilities:?}"
             );
             assert_eq!(
                 ctx.records().is_ok(),
@@ -969,7 +999,7 @@ pub(crate) mod tests {
             Arc::clone(&household_modules),
         );
         let content = stube_blobs::ContentService::new(
-            contributions,
+            Arc::clone(&contributions),
             &registry.manifests(),
             Arc::clone(&household_modules),
             Arc::clone(&authz),
@@ -979,6 +1009,8 @@ pub(crate) mod tests {
         let services = super::SharedServices {
             household_modules: Arc::clone(&household_modules),
             household_modules_store: store,
+            contributions,
+            comparison_stores: Arc::new(std::sync::RwLock::new(std::collections::BTreeMap::new())),
             settings: Arc::new(SettingsStore::new(std::iter::empty())),
             instance_settings: Arc::new(InstanceSettingsStore::new(std::iter::empty())),
             server_folders: Arc::new(

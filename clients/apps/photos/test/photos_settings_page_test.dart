@@ -189,6 +189,25 @@ void main() {
     expect(page, findsOne);
   });
 
+  for (final (language, signOut, behind) in [
+    (StubeLanguage.german, 'Abmelden', 'Schließen'),
+    (StubeLanguage.germanFormal, 'Abmelden', 'Schließen'),
+    (StubeLanguage.english, 'Sign out', 'Dismiss'),
+  ]) {
+    testWidgets('the_sign_out_question_speaks_${language.name}', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await open(tester, session(), language: ValueNotifier(language));
+      await tester.ensureVisible(row(signOut));
+      await tester.tap(row(signOut));
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel(behind), findsOneWidget);
+      semantics.dispose();
+    });
+  }
+
   testWidgets('cancelling_sign_out_stays_on_settings', (tester) async {
     await open(tester, session());
 

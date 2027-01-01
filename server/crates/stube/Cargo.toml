@@ -56,6 +56,7 @@ stube-photos = { workspace = true, optional = true }
 stube-search.workspace = true
 stube-thumbnails.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
+stube-wasm.workspace = true
 stube-web.workspace = true
 thiserror = { workspace = true }
 time = { workspace = true, features = ["macros"] }

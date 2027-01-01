@@ -17,6 +17,7 @@ cargo build -q -p stube
 bin="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
 cargo build -q -p stube-ml
 ml_bin="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube-ml"
+components="$PWD/server/crates/stube-wasm/tests/components"
 work=$(mktemp -d)
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 port=$(free_port)
@@ -78,7 +79,12 @@ STUBE_ML_MODEL_DIR="$work/ml-models" \
 STUBE_ML_MODELS=faces-yunet-sface@1 \
 RUST_LOG=warn "$ml_bin" serve >"$work/ml.log" 2>&1 &
 ml_pid=$!
+# One module from the operator's folder that works and one that does not.
+mkdir -p "$work/modules/shelf" "$work/modules/broken"
+cp "$components/contract-1.63.wasm" "$work/modules/shelf/module.wasm"
+printf 'id = "shelf"\nname = "Shelf"\nversion = "1.0.0"\ncontract = "^1.63"\n' >"$work/modules/shelf/module.toml"
 env -u STUBE_CONFIG \
+STUBE_WASM_MODULES__FOLDER="$work/modules" \
 STUBE_SERVER__LISTEN=127.0.0.1:$port \
 STUBE_OBSERVABILITY__ADMIN_LISTEN=127.0.0.1:$admin_port \
 STUBE_SERVER__DATA_DIR="$work/data" \
@@ -459,6 +465,14 @@ done
 # So is naming one of them.
 curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/json' -H 'If-Match: "1"' -d '{"name":"Oma"}' \
   "http://127.0.0.1:$port/api/photos/v1/persons/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
+# So does making one person of two.
+curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"sources":[]}' \
+  "http://127.0.0.1:$port/api/photos/v1/persons/0190aa00-0000-7000-8000-000000000001/merge" | grep -q '^401$'
+# So do making somebody new of some faces and saying whose face one is.
+for call in 'POST persons/0190aa00-0000-7000-8000-000000000001/split' 'PUT faces/0190aa00-0000-7000-8000-000000000001/person'; do
+  curl -s -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' -d '{}' \
+    "http://127.0.0.1:$port/api/photos/v1/${call#* }" | grep -q '^401$'
+done
 # Backup status requires a signed-in web or Hub session.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/system/backup" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
@@ -604,6 +618,17 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 # So do supplier, date and amount of a file.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/files/v1/nodes/0190aa00-0000-7000-8000-000000000001/paperwork" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# A module from the folder is served behind the same sign-in, and a faulty one is only logged.
+python3 -c '
+import json, sys
+paths = json.load(open(sys.argv[1]))["paths"]
+assert "/api/shelf/v1/actions/new_list" in paths
+assert not any(path.startswith("/api/broken/") for path in paths)
+' "$work/openapi.json"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"title":"Pantry"}' \
+  "http://127.0.0.1:$port/api/shelf/v1/actions/new_list" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+grep 'left a module out' "$work/server.log" | grep -q 'modules/broken'
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```

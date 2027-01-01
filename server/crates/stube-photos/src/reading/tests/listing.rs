@@ -23,7 +23,7 @@ impl World {
         body
     }
 
-    async fn refused(&self, principal: &Principal, path: &str) -> (u16, String) {
+    pub(super) async fn refused(&self, principal: &Principal, path: &str) -> (u16, String) {
         let (status, _, body) = self.answer(principal, path).await;
         (status.as_u16(), body["type"].as_str().unwrap().to_owned())
     }

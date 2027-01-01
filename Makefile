@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check machete swift-check tv-check dart-check dart-check-packages dart-check-general dart-check-photos check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check
+.PHONY: check fmt lint test rust-check machete swift-check tv-check dart-check dart-check-packages dart-check-general dart-check-photos check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check example-module
 
 check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
@@ -27,6 +27,12 @@ rust-test-server:
 	  | LC_ALL=C sort | awk 'NR % $(PARTS) == $(PART) % $(PARTS) { print "--test " $$1 }') \
 	  && test -n "$$tests" && $(RUST_TEST) -p stube $(if $(filter 1,$(PART)),--lib --bins) $$tests
 	$(if $(filter 1,$(PART)),$(RUST_TEST) -p stube --doc)
+
+# The module in examples/modules, built as its author would and run on this server. Needs
+# `wasm-tools` and the Rust target `wasm32-unknown-unknown`.
+example-module:
+	examples/modules/inventory/build.sh
+	$(RUST_TEST) -p stube --test example_module -- --ignored
 
 rust-test-media:
 	$(RUST_TEST) $(addprefix -p ,$(RUST_MEDIA))
@@ -161,7 +167,7 @@ tv-check:
 	work=$$(mktemp -d); \
 	trap 'rm -rf "$$work"' EXIT HUP INT TERM; \
 	mkdir -p "$$work/clients/apps/tv" "$$work/clients/swift/StubeAPI"; \
-	cp -R clients/apps/tv/project.yml clients/apps/tv/Sources "$$work/clients/apps/tv/"; \
+	cp -R clients/apps/tv/project.yml clients/apps/tv/Sources clients/apps/tv/TopShelf "$$work/clients/apps/tv/"; \
 	cp -R clients/swift/StubeAPI/Package.swift clients/swift/StubeAPI/Sources clients/swift/StubeAPI/Tests "$$work/clients/swift/StubeAPI/"; \
 	(cd "$$work/clients/apps/tv" && xcodegen generate); \
 	arch=$$(uname -m); \

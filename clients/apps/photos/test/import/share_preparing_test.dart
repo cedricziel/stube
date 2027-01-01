@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/import/share_confirmation_route.dart';
 import 'package:photos/import/share_preparing.dart';
-import 'package:photos/import/share_sheet.dart' show shareSheetTitle;
 import 'package:stube_ui/stube_ui.dart';
 
 void main() {
@@ -98,7 +97,10 @@ void main() {
     late int dismissed;
     late List<String> announced;
 
-    Future<void> pushed(WidgetTester tester) async {
+    Future<void> pushed(
+      WidgetTester tester, {
+      StubeLanguage language = StubeLanguage.english,
+    }) async {
       dismissed = 0;
       announced = [];
       tester.view.physicalSize = const Size(800, 1600);
@@ -124,6 +126,8 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: StubeTheme.light(),
+          builder: (_, child) =>
+              StubeLanguageScope(language: language, child: child!),
           home: Builder(
             builder: (c) {
               context = c;
@@ -168,31 +172,39 @@ void main() {
       },
     );
 
-    testWidgets(
-      'the_sheet_that_replaces_the_view_is_announced_and_takes_the_focus',
-      (tester) async {
-        final handle = tester.ensureSemantics();
-        await pushed(tester);
-        final focusBefore = FocusManager.instance.primaryFocus;
+    for (final (language, title, close) in [
+      (StubeLanguage.english, 'Add to Stube Photos', 'Close'),
+      (StubeLanguage.german, 'Zu Stube Photos hinzufügen', 'Schließen'),
+      (StubeLanguage.germanFormal, 'Zu Stube Photos hinzufügen', 'Schließen'),
+    ]) {
+      testWidgets(
+        'the_sheet_that_replaces_the_view_is_announced_in_${language.name}'
+        '_and_takes_the_focus',
+        (tester) async {
+          final handle = tester.ensureSemantics();
+          await pushed(tester, language: language);
+          final focusBefore = FocusManager.instance.primaryFocus;
 
-        unawaited(
-          preparation.present(
-            (_) => const TextButton(onPressed: null, child: Text('SHEET')),
-            () {},
-          ),
-        );
-        await tester.pumpAndSettle();
+          unawaited(
+            preparation.present(
+              (_) => const TextButton(onPressed: null, child: Text('SHEET')),
+              () {},
+            ),
+          );
+          await tester.pumpAndSettle();
 
-        expect(announced, [shareSheetTitle]);
-        expect(
-          FocusManager.instance.primaryFocus?.debugLabel,
-          'share-confirmation',
-        );
-        expect(focusBefore?.debugLabel, isNot('share-confirmation'));
-        expect(find.bySemanticsLabel(shareSheetTitle), findsOneWidget);
-        handle.dispose();
-      },
-    );
+          expect(announced, [title]);
+          expect(
+            FocusManager.instance.primaryFocus?.debugLabel,
+            'share-confirmation',
+          );
+          expect(focusBefore?.debugLabel, isNot('share-confirmation'));
+          expect(find.bySemanticsLabel(title), findsOneWidget);
+          expect(find.bySemanticsLabel(close), findsOneWidget);
+          handle.dispose();
+        },
+      );
+    }
 
     testWidgets(
       'a_route_that_covers_the_sheet_keeps_the_focus_and_the_announcement',

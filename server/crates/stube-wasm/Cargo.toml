@@ -1,0 +1,42 @@
+[package]
+name = "stube-wasm"
+description = "Runs modules that were built outside Stube as WebAssembly components."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+axum = { workspace = true, default-features = false, features = ["json"] }
+jsonschema = { workspace = true, default-features = false }
+nix = { workspace = true, features = ["fs"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+# `core-mint`: without it, parts of the SDK that only a host uses are dead code.
+stube-sdk = { workspace = true, features = ["core-mint"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+toml = { workspace = true, default-features = false, features = ["parse", "serde"] }
+tracing.workspace = true
+uuid.workspace = true
+wasmtime = { workspace = true, default-features = false, features = ["async", "component-model", "cranelift", "pooling-allocator", "runtime", "std"] }
+
+[dev-dependencies]
+sqlx = { workspace = true, features = ["postgres", "uuid"] }
+stube-authz.workspace = true
+stube-db = { workspace = true, features = ["testing"] }
+stube-gateway.workspace = true
+stube-identity.workspace = true
+stube-jobs.workspace = true
+stube-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+uuid = { workspace = true, features = ["v7"] }
+wat.workspace = true
+
+[lints]
+workspace = true

@@ -86,11 +86,13 @@ pub(super) async fn store(
     Ok(lost.into_iter().flatten().collect())
 }
 
-/// The people whose faces are in `asset`.
+/// The people whose faces are in `asset`, which are locked: a merge that gives one of them to
+/// somebody else is waited for, or waits.
 pub(super) async fn people_in(tx: &mut HouseholdTx, asset: Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT DISTINCT person_id FROM m_photos.ml_faces \
-         WHERE household_id = $1 AND asset_id = $2 AND person_id IS NOT NULL",
+        "SELECT DISTINCT person_id FROM (SELECT person_id FROM m_photos.ml_faces \
+             WHERE household_id = $1 AND asset_id = $2 ORDER BY id FOR UPDATE) AS f \
+         WHERE person_id IS NOT NULL",
     )
     .bind(tx.household())
     .bind(asset)

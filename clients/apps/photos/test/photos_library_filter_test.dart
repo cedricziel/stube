@@ -35,9 +35,11 @@ void main() {
     await real(tester, phone.seed);
     await fixture.prepare(tester);
     await tester.pumpWidget(fixture.app(phone));
-    await settle(
+    await settleOrFail(
       tester,
       done: () => find.byType(StubeMediaTile).evaluate().isNotEmpty,
+      what: 'the photos',
+      timeout: const Duration(seconds: 30),
     );
     return fixture;
   }

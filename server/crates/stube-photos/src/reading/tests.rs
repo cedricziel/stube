@@ -1,6 +1,8 @@
+mod correcting;
 mod faces;
 mod grouping;
 mod listing;
+mod merging;
 mod naming;
 mod seeing;
 

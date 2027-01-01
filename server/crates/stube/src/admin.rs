@@ -22,12 +22,18 @@ const USAGE: &str = "usage: stube admin recovery-link <username> [--config <path
     clippy::print_stderr,
     reason = "a command answers on the terminal it was typed in"
 )]
-pub async fn run(args: Vec<OsString>, modules: Vec<Box<dyn Module>>) -> ExitCode {
+pub async fn run(args: Vec<OsString>, modules: fn() -> Vec<Box<dyn Module>>) -> ExitCode {
     let Some((username, config)) = parse(args) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let loaded = match server::load(&Sources::with_config(config), modules) {
+    let sources = Sources::with_config(config);
+    // Without the outside modules, their configuration sections would be unknown.
+    let loaded = match crate::wasm_modules::find(&sources, modules).await {
+        Ok(found) => server::load(&sources, found.beside(modules())),
+        Err(error) => Err(error.into()),
+    };
+    let loaded = match loaded {
         Ok(loaded) => loaded,
         Err(error) => {
             eprintln!("stube: {error}");

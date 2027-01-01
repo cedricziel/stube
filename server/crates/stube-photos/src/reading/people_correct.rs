@@ -1,0 +1,482 @@
+//! Corrects whose face one is: some faces of a person are somebody new, or one face is
+//! somebody else's or nobody's (photo-intelligence design D11 and D12).
+
+use std::collections::{BTreeSet, HashMap};
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{Method, StatusCode, header};
+use axum::response::IntoResponse as _;
+use axum::routing::{post, put};
+use axum::{Extension, Json};
+use serde::Deserialize;
+use stube_sdk::db::sqlx;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::Components;
+use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
+use stube_sdk::route::{IdempotencyMode, RouteMeta, RouteSpec, ScopeLevel};
+use stube_sdk::scope::{HouseholdTx, TxScope};
+use stube_sdk::{
+    CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, StoredResponse,
+};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::people::{self, CREATED, UPDATED};
+use super::people_api::{
+    PhotosAssetFace, PhotosPerson, TOO_LARGE, distinct, face, faces_are_on, gate, id_parameter,
+    row_of, uuid_of,
+};
+use super::people_edit::{
+    NAME_FAULT, again, faces_disabled, json_body, still_theirs, stored, tag, trimmed,
+};
+use crate::albums_rest::with_etag;
+use crate::http::{json_response, problem_response};
+use crate::intelligence::PhotosStore;
+
+const MAX_FACES: usize = 500;
+
+/// Which faces of a person are somebody else.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PhotosSplitPerson {
+    /// The global ids, `stube:photos:face:<uuid>`, of 1 to 500 faces of the person.
+    #[schema(min_items = 1, max_items = 500)]
+    faces: Vec<String>,
+    /// The name of the new person: 1 to 100 characters, trimmed.
+    name: Option<String>,
+}
+
+impl PhotosSplitPerson {
+    /// The faces as they are named, also twice, so that a fault can point at each.
+    fn parse(body: &[u8]) -> Result<(Vec<Uuid>, Option<String>), Problem> {
+        let body: Self = serde_json::from_slice(body)
+            .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
+        distinct(&body.faces, "faces", "face", MAX_FACES)?;
+        let faces = body.faces.iter().filter_map(|id| uuid_of(id, "face"));
+        let faces = faces.collect();
+        let name = body.name.as_deref().map(|name| {
+            trimmed(name).ok_or_else(|| Problem::validation([FieldError::new("/name", NAME_FAULT)]))
+        });
+        Ok((faces, name.transpose()?))
+    }
+}
+
+/// Whose face it is.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PhotosAssignFace {
+    /// The global id, `stube:photos:person:<uuid>`; `null` when it is not the person it was
+    /// given to, nor anybody the caller could name.
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schema(required = true)]
+    person: Option<String>,
+}
+
+impl PhotosAssignFace {
+    fn parse(body: &[u8]) -> Result<Option<Uuid>, Problem> {
+        let fault = |pointer, what: String| Problem::validation([FieldError::new(pointer, what)]);
+        let body: Self =
+            serde_json::from_slice(body).map_err(|error| fault("", error.to_string()))?;
+        let Some(person) = body.person else {
+            return Ok(None);
+        };
+        let what = "a person is `stube:photos:person:<uuid>`";
+        let person = uuid_of(&person, "person").ok_or_else(|| fault("/person", what.to_owned()))?;
+        Ok(Some(person))
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Held {
+    id: Uuid,
+    asset_id: Uuid,
+    #[sqlx(rename = "box")]
+    place: Vec<f32>,
+    person_id: Option<Uuid>,
+    assignment: String,
+}
+
+async fn hold(tx: &mut HouseholdTx, faces: &[Uuid]) -> Result<Vec<Held>, Problem> {
+    sqlx::query_as(
+        "SELECT id, asset_id, box, person_id, assignment FROM m_photos.ml_faces \
+         WHERE household_id = $1 AND id = ANY($2) ORDER BY asset_id, id FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(faces)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// Finds that one of the `count` faces is not there, or not in the photos `seen`.
+fn all_in(seen: &[Uuid], held: &[Held], count: usize) -> Result<(), Problem> {
+    let seen: BTreeSet<&Uuid> = seen.iter().collect();
+    if held.len() == count && held.iter().all(|face| seen.contains(&face.asset_id)) {
+        Ok(())
+    } else {
+        Err(Problem::core(CoreProblem::NotFound))
+    }
+}
+
+/// Locks `people` after the faces (D11); the names of those who are there.
+async fn hold_people(
+    tx: &mut HouseholdTx,
+    people: &[Uuid],
+) -> Result<HashMap<Uuid, (Option<String>, i64, bool)>, Problem> {
+    let people: Vec<(Uuid, Option<String>, i64, bool)> = sqlx::query_as(
+        "SELECT id, name, revision, hidden FROM m_photos.ml_persons \
+         WHERE household_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(people)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(people
+        .into_iter()
+        .map(|(id, name, revision, hidden)| (id, (name, revision, hidden)))
+        .collect())
+}
+
+/// Makes somebody new, called `name`, of the faces `named`, which are `person`'s so far.
+async fn split(
+    store: &PhotosStore,
+    scope: &TxScope,
+    principal: &Principal,
+    person: Uuid,
+    (named, name): (&[Uuid], Option<&str>),
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<PhotosPerson, Problem> {
+    let ctx = store.ctx()?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
+    gate(ctx, &mut tx, principal, "edit").await?;
+    if !is_on {
+        return Err(faces_disabled());
+    }
+    let faces: BTreeSet<Uuid> = named.iter().copied().collect();
+    let faces = Vec::from_iter(faces);
+    let held = hold(&mut tx, &faces).await?;
+    let before = hold_people(&mut tx, &[person]).await?;
+    // Read last: what the caller sees may have changed while this waited.
+    let (_, seen) = store.seen(&mut tx, principal).await?;
+    let photos = seen.seen().0;
+    all_in(&photos, &held, faces.len())?;
+    let Some((_, revision, hidden)) = before.get(&person) else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    people::all_seen(&mut tx, &photos, &[person]).await?;
+    let theirs: BTreeSet<Uuid> = held
+        .iter()
+        .filter(|face| face.person_id == Some(person))
+        .map(|face| face.id)
+        .collect();
+    let faults: Vec<FieldError> = named
+        .iter()
+        .enumerate()
+        .filter(|(_, face)| !theirs.contains(face))
+        .map(|(index, _)| FieldError::new(format!("/faces/{index}"), "not a face of this person"))
+        .collect();
+    if !faults.is_empty() {
+        return Err(Problem::validation(faults));
+    }
+
+    let new = Uuid::now_v7();
+    sqlx::query("INSERT INTO m_photos.ml_persons (household_id, id, name) VALUES ($1, $2, $3)")
+        .bind(tx.household())
+        .bind(new)
+        .bind(name)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    give(&mut tx, &faces, new).await?;
+    let row = row_of(&mut tx, &seen, new).await?;
+    let created = people::state(row.revision, row.hidden);
+    people::publish(ctx, &mut tx, CREATED, new, &created).await?;
+    people::lost_faces(ctx, &mut tx, person, (*revision, *hidden)).await?;
+    let new = row.into_person()?;
+    if let Some(completion) = completion {
+        completion
+            .complete(tx.conn(), &created_answer(&new)?)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(new)
+}
+
+fn location(person: &PhotosPerson) -> String {
+    let id = person.id.rsplit(':').next().unwrap_or_default();
+    format!("/api/photos/v1/persons/{id}")
+}
+
+fn created_answer(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
+    let mut answer = stored(person)?;
+    answer.status = StatusCode::CREATED.as_u16();
+    answer
+        .headers
+        .push(("location".to_owned(), location(person)));
+    Ok(answer)
+}
+
+/// Gives `faces` to `person` by hand. What was said before, that one is not them, is over.
+async fn give(tx: &mut HouseholdTx, faces: &[Uuid], person: Uuid) -> Result<(), Problem> {
+    for statement in [
+        "DELETE FROM m_photos.ml_face_rejections \
+         WHERE household_id = $1 AND face_id = ANY($2) AND person_id = $3",
+        "UPDATE m_photos.ml_faces SET person_id = $3, assignment = 'manual', settled = false, \
+           updated_at = now() WHERE household_id = $1 AND id = ANY($2)",
+    ] {
+        sqlx::query(statement)
+            .bind(tx.household())
+            .bind(faces)
+            .bind(person)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    Ok(())
+}
+
+/// Takes `face` from `person`, whom it is not. It is compared with everybody else again.
+async fn take(tx: &mut HouseholdTx, face: Uuid, person: Uuid) -> Result<(), Problem> {
+    for statement in [
+        "INSERT INTO m_photos.ml_face_rejections (household_id, face_id, person_id) \
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        "UPDATE m_photos.ml_faces SET person_id = NULL, assignment = 'pending', settled = false, \
+           seed_tried = false, updated_at = now() \
+         WHERE household_id = $1 AND id = $2 AND person_id = $3",
+    ] {
+        sqlx::query(statement)
+            .bind(tx.household())
+            .bind(face)
+            .bind(person)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    Ok(())
+}
+
+/// Says that `id` is `person`'s face, or with `None` that it is not whose it was.
+async fn assign(
+    store: &PhotosStore,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    person: Option<Uuid>,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<PhotosAssetFace, Problem> {
+    let ctx = store.ctx()?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
+    gate(ctx, &mut tx, principal, "edit").await?;
+    if !is_on {
+        return Err(faces_disabled());
+    }
+    let faces = hold(&mut tx, &[id]).await?;
+    let before = faces.first().and_then(|face| face.person_id);
+    let involved: Vec<Uuid> = before.into_iter().chain(person).collect();
+    let people = hold_people(&mut tx, &involved).await?;
+    let photos = store.seen(&mut tx, principal).await?.1.seen().0;
+    all_in(&photos, &faces, 1)?;
+    let held = faces
+        .first()
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    if let Some(person) = person {
+        people::all_seen(&mut tx, &photos, &[person]).await?;
+    }
+
+    match (before, person) {
+        (_, Some(person)) if before != Some(person) || held.assignment != "manual" => {
+            give(&mut tx, &[id], person).await?;
+            if let Some((_, revision, hidden)) = people.get(&person) {
+                let data = people::state(*revision, *hidden);
+                people::publish(ctx, &mut tx, UPDATED, person, &data).await?;
+            }
+        }
+        (Some(before), None) => take(&mut tx, id, before).await?,
+        _ => {}
+    }
+    if let Some(before) = before.filter(|before| Some(*before) != person)
+        && let Some((_, revision, hidden)) = people.get(&before)
+    {
+        people::lost_faces(ctx, &mut tx, before, (*revision, *hidden)).await?;
+    }
+    let owner = person.map(|person| {
+        let name = people.get(&person).and_then(|(name, ..)| name.clone());
+        (person, name)
+    });
+    let answer = face(id, &held.place, owner)?;
+    if let Some(completion) = completion {
+        let body = serde_json::to_vec(&answer).map_err(|error| Problem::internal(&error))?;
+        let stored = StoredResponse {
+            status: StatusCode::OK.as_u16(),
+            headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+            body: body.into(),
+        };
+        completion.complete(tx.conn(), &stored).await?;
+    }
+    tx.commit().await?;
+    Ok(answer)
+}
+
+/// The global id at `pointer` of an answer that was stored.
+fn named_in(stored: &StoredResponse, pointer: &str) -> Option<Uuid> {
+    let body: serde_json::Value = serde_json::from_slice(&stored.body).ok()?;
+    uuid_of(body.pointer(pointer)?.as_str()?, "person")
+}
+
+/// Refuses a caller who may not change the face any more, or does not see the person whom the
+/// earlier answer names.
+async fn still_assigned(
+    store: &PhotosStore,
+    scope: &TxScope,
+    principal: &Principal,
+    face: Uuid,
+    stored: &StoredResponse,
+) -> Result<(), Problem> {
+    let ctx = store.ctx()?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
+    gate(ctx, &mut tx, principal, "edit").await?;
+    if !is_on {
+        return Err(faces_disabled());
+    }
+    let faces = hold(&mut tx, &[face]).await?;
+    let photos = store.seen(&mut tx, principal).await?.1.seen().0;
+    all_in(&photos, &faces, 1)?;
+    if let Some(person) = named_in(stored, "/person/id") {
+        people::all_seen(&mut tx, &photos, &[person]).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
+    let meta = |method: &Method| {
+        RouteMeta::rest(method)
+            .with_scope(ScopeLevel::Write)
+            .with_idempotency(IdempotencyMode::ReplayAuthorized)
+    };
+    let with_store = store.clone();
+    let split = move |State(_): State<ModuleCtx>,
+                      principal: HouseholdPrincipal,
+                      completion: Option<Extension<IdempotencyCompletion>>,
+                      replay: Option<Extension<StoredResponse>>,
+                      Path(id): Path<Uuid>,
+                      body: Bytes| {
+        let store = with_store.clone();
+        async move {
+            let scope = TxScope::from_principal(&principal)?;
+            if let Some(Extension(stored)) = replay {
+                let person = named_in(&stored, "/id").unwrap_or(id);
+                let now = still_theirs(&store, &scope, &principal, person).await?;
+                return again(stored, Some(&now));
+            }
+            let (faces, name) = PhotosSplitPerson::parse(&body)?;
+            let completion = completion.map(|Extension(completion)| completion);
+            let what = (faces.as_slice(), name.as_deref());
+            let new = split(&store, &scope, &principal, id, what, completion.as_ref()).await?;
+            let headers = [(header::LOCATION, location(&new))];
+            let answer = (StatusCode::CREATED, tag(new.revision)?, headers, Json(new));
+            Ok::<_, Problem>(answer.into_response())
+        }
+    };
+    let store = store.clone();
+    let assign = move |State(_): State<ModuleCtx>,
+                       principal: HouseholdPrincipal,
+                       completion: Option<Extension<IdempotencyCompletion>>,
+                       replay: Option<Extension<StoredResponse>>,
+                       Path(id): Path<Uuid>,
+                       body: Bytes| {
+        let store = store.clone();
+        async move {
+            let scope = TxScope::from_principal(&principal)?;
+            if let Some(Extension(stored)) = replay {
+                still_assigned(&store, &scope, &principal, id, &stored).await?;
+                return again(stored, None);
+            }
+            let person = PhotosAssignFace::parse(&body)?;
+            let completion = completion.map(|Extension(completion)| completion);
+            let completion = completion.as_ref();
+            let face = assign(&store, &scope, &principal, id, person, completion).await?;
+            Ok::<_, Problem>(Json(face).into_response())
+        }
+    };
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("PhotosSplitPerson", PhotosSplitPerson::schema()),
+        ("PhotosAssignFace", PhotosAssignFace::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    let path = "/persons/{id}/split";
+    vec![
+        RouteSpec::new(1, Method::POST, path, post(split), split_operation())
+            .with_components(components)
+            .with_meta(meta(&Method::POST)),
+        RouteSpec::new(
+            1,
+            Method::PUT,
+            "/faces/{id}/person",
+            put(assign),
+            assign_operation(),
+        )
+        .with_meta(meta(&Method::PUT)),
+    ]
+}
+
+fn refusals(operation: OperationBuilder, not_found: &str) -> Operation {
+    operation
+        .tag("photos")
+        .response(
+            "400",
+            problem_response("`validation`: the pointer names the field"),
+        )
+        .response("403", problem_response("`forbidden`: guests change nobody"))
+        .response("404", problem_response(not_found))
+        .response(
+            "409",
+            problem_response("`faces-disabled`: faces are not recognised in this household"),
+        )
+        .response("503", problem_response(TOO_LARGE))
+        .build()
+}
+
+fn split_operation() -> Operation {
+    let operation = OperationBuilder::new()
+        .operation_id(Some("splitPerson"))
+        .description(Some(
+            "Makes a new person of some faces of a person, for the whole household, and answers \
+             them. A person without a name who has no face left is gone.",
+        ))
+        .parameter(id_parameter("The local UUID of the person"))
+        .request_body(Some(json_body("PhotosSplitPerson")))
+        .response(
+            "201",
+            with_etag(json_response("The new person", "PhotosPerson")),
+        );
+    refusals(
+        operation,
+        "`not-found`: the caller does not see the person or one of the faces",
+    )
+}
+
+fn assign_operation() -> Operation {
+    let operation = OperationBuilder::new()
+        .operation_id(Some("assignFace"))
+        .description(Some(
+            "Says whose face it is, for the whole household. With `null` it is not the person \
+             it was given to, and Stube never gives it to them again. A person without a name \
+             who has no face left is gone.",
+        ))
+        .parameter(id_parameter("The local UUID of the face"))
+        .request_body(Some(json_body("PhotosAssignFace")))
+        .response("200", json_response("The face", "PhotosAssetFace"));
+    refusals(
+        operation,
+        "`not-found`: the caller does not see the face or the person",
+    )
+}

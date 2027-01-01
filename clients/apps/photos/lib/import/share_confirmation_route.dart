@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart' show SemanticsService;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/share_words.dart';
 import 'album_guard.dart' show AlbumList;
 import 'share_decision.dart';
 import 'share_eligibility.dart';
@@ -222,6 +224,10 @@ class _Replaced extends StatefulWidget {
 class _ReplacedState extends State<_Replaced> {
   final _focus = FocusNode(debugLabel: 'share-confirmation');
 
+  // Outside the translated sheet, so the language comes from the app.
+  String get _title =>
+      ShareWords.inLanguage(StubeLanguageScope.of(context)).title;
+
   @override
   void initState() {
     super.initState();
@@ -232,7 +238,7 @@ class _ReplacedState extends State<_Replaced> {
       unawaited(
         SemanticsService.sendAnnouncement(
           View.of(context),
-          shareSheetTitle,
+          _title,
           Directionality.of(context),
         ),
       );
@@ -249,7 +255,7 @@ class _ReplacedState extends State<_Replaced> {
   Widget build(BuildContext context) => Semantics(
     scopesRoute: true,
     namesRoute: true,
-    label: shareSheetTitle,
+    label: _title,
     explicitChildNodes: true,
     child: Focus(focusNode: _focus, child: widget.child),
   );
@@ -259,20 +265,9 @@ ModalBottomSheetRoute<ShareRouteResult> _sheetRoute(
   BuildContext context,
   WidgetBuilder builder,
 ) {
-  final navigator = Navigator.of(context);
-  final localizations = MaterialLocalizations.of(context);
-  return ModalBottomSheetRoute<ShareRouteResult>(
+  return StubeSheetRoute<ShareRouteResult>(
+    context: context,
     builder: builder,
-    capturedThemes: InheritedTheme.capture(
-      from: context,
-      to: navigator.context,
-    ),
-    barrierLabel: localizations.scrimLabel,
-    barrierOnTapHint: localizations.scrimOnTapHint(
-      localizations.bottomSheetLabel,
-    ),
-    isScrollControlled: true,
-    useSafeArea: true,
     settings: const RouteSettings(name: 'photos.share-confirmation'),
   );
 }

@@ -5,6 +5,7 @@ pub mod activity;
 pub mod admin;
 pub mod authz_purge;
 pub mod blob_purge;
+mod comparisons;
 pub mod config;
 pub mod core_module;
 mod ctx;
@@ -30,6 +31,7 @@ pub mod telemetry;
 mod thumbnails;
 mod update_record;
 mod verifiers;
+pub mod wasm_modules;
 pub mod worker;
 
 use std::any::Any;

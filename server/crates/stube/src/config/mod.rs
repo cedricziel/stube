@@ -246,6 +246,10 @@ pub fn register_sections(sections: &mut ConfigSections) {
         stube_authz::AuthzConfig::SECRET_KEYS,
     );
     sections.register::<crate::scratch::ScratchConfig>(crate::scratch::ScratchConfig::SECTION, &[]);
+    sections.register::<crate::wasm_modules::WasmModulesConfig>(
+        crate::wasm_modules::WasmModulesConfig::SECTION,
+        &[],
+    );
     sections.register::<stube_web::WebConfig>(
         stube_web::WebConfig::SECTION,
         stube_web::WebConfig::SECRET_KEYS,
@@ -430,6 +434,22 @@ impl Config {
         }
         values.retain(|v| v.chars().count() >= 8);
         values
+    }
+
+    /// The IDs that have a `[modules.<id>]` section.
+    pub(crate) fn named_modules(&self) -> Vec<String> {
+        match self.figment.find_value(MODULES) {
+            Ok(figment::value::Value::Dict(_, modules)) => modules.into_keys().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Accepts any `[modules.<id>]`, for a module that is installed but was left out.
+    pub(crate) fn tolerate_module(&mut self, id: &str) {
+        let path = format!("{MODULES}.{id}");
+        if self.sections.find(&path).is_none() {
+            self.sections.insert(&path, &[], None);
+        }
     }
 
     /// Reports the first key no registered section accepts. Call it after

@@ -157,6 +157,8 @@ def jobs_for(path: str) -> set[str]:
         "tsconfig.json",
     }:
         return WEB
+    if path.startswith("examples/modules/"):
+        return set() if path.endswith(".md") else {"rust"}
     if path == "server/openapi.json":
         return {"api"}
     if path in {"clippy.toml", "rustfmt.toml"}:

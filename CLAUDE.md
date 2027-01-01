@@ -37,9 +37,10 @@ These rules exist so a third-party module can do anything a first-party one can,
 - `server/crates/stube-sdk`: public module SDK: module contract (`Module`, `Manifest`) and `Registry`.
 - `server/crates/stube`: server binary and HTTP routes (`/healthz`, `/.well-known/stube`).
 - `server/crates/stube-gateway`: the API gateway: route table, authentication, scopes, rate limits, idempotency, changes and the OpenAPI document.
-- Core crates: `stube-identity`, `stube-authz`, `stube-db`, `stube-blobs`, `stube-jobs`, `stube-search`, `stube-mcp`, `stube-web` (embeds the built web shell); `stube-testkit` holds test fakes. `stube-ml` is a separate binary, the worker that runs photo and face models beside the server.
+- Core crates: `stube-identity`, `stube-authz`, `stube-db`, `stube-blobs`, `stube-jobs`, `stube-search`, `stube-mcp`, `stube-wasm` (runs modules built outside Stube), `stube-web` (embeds the built web shell); `stube-testkit` holds test fakes. `stube-ml` is a separate binary, the worker that runs photo and face models beside the server.
 - `server/crates/stube-<module>`: one crate per module (Files, Photos, Music). A module's web UI lives in its crate's `web/` folder, joins the pnpm workspace, and is embedded by the crate.
 - `clients/`: Dart pub workspace. `packages/stube_*` are shared, including the generated `stube_api` client; `tools/stube_api_gen` generates it and the Swift client `swift/StubeAPI` from `server/openapi.json`; `apps/` holds the Flutter apps (Photos and General today).
+- `examples/modules/inventory`: a module built outside the server, with its own Cargo workspace and a copy of four WIT files. `make example-module` builds it and runs it on the server; it needs `wasm-tools`.
 - `website/`: the public site (getstube.dev). `npm ci && npm run build` there renders the homepage and the user guides listed in `guides.mjs` from `docs/`; give a new user guide a `description` and `slug` in its front matter, add it to that list, and put contributor-only text between `<!-- contributors -->` and `<!-- /contributors -->`.
 - `web/`: pnpm workspace for the web client. `packages/` holds `@stube/*` packages, `tools/` the build and lint tools (`tools/lint` is the `@stube/eslint-plugin`).
 

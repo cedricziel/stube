@@ -4,6 +4,7 @@ import '../texts/stube_language.dart';
 import '../theme/tokens.dart';
 import 'stube_filter_field.dart';
 import 'stube_scaffold.dart';
+import 'stube_sheet_route.dart';
 
 /// Shows loaded choices above the keyboard. Three or more get a local filter,
 /// unless there is no [filterLabel].
@@ -17,23 +18,24 @@ Future<R?> showStubeChoiceSheet<T, R>({
   String clearTooltip = '',
   String emptyMessage = '',
   required Widget Function(BuildContext, T) row,
-}) => showModalBottomSheet<R>(
-  context: context,
-  showDragHandle: true,
-  isScrollControlled: true,
-  useSafeArea: true,
-  barrierLabel: StubeTranslated.materialOf(context).scrimLabel,
-  builder: (context) => StubeTranslated(
-    child: Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: _Choices<T>(
-        title: title,
-        choices: choices,
-        labelOf: labelOf,
-        filterLabel: filterLabel,
-        clearTooltip: clearTooltip,
-        emptyMessage: emptyMessage,
-        row: row,
+}) => Navigator.of(context).push(
+  StubeSheetRoute<R>(
+    context: context,
+    handle: true,
+    builder: (context) => StubeTranslated(
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: _Choices<T>(
+          title: title,
+          choices: choices,
+          labelOf: labelOf,
+          filterLabel: filterLabel,
+          clearTooltip: clearTooltip,
+          emptyMessage: emptyMessage,
+          row: row,
+        ),
       ),
     ),
   ),

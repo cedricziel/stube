@@ -1,6 +1,8 @@
 //! The routes that read people and faces (photo-intelligence design D12). Whoever asks learns
 //! only of people in photos they see, and nothing here says how many others there are.
 
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::Method;
@@ -37,14 +39,14 @@ const FACES: &str = "photos.persons.faces";
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct PhotosPerson {
     /// The global id, `stube:photos:person:<uuid>`.
-    id: String,
+    pub(super) id: String,
     /// `null` until somebody names them.
     name: Option<String>,
     /// Left out of the list unless it is asked for.
     hidden: bool,
     /// The clearest of their faces that the caller sees.
     pub(super) cover: PhotosFaceInPhoto,
-    /// Rises when the name or `hidden` changes.
+    /// Rises when the name or `hidden` changes, and when others are merged into them.
     pub(super) revision: i64,
 }
 
@@ -129,6 +131,24 @@ pub(super) struct PhotosFaceOwner {
     name: Option<String>,
 }
 
+impl From<Page<PhotosPerson>> for PhotosPersonPage {
+    fn from(page: Page<PhotosPerson>) -> Self {
+        Self {
+            items: page.items,
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+impl From<Page<PhotosPersonFace>> for PhotosPersonFacePage {
+    fn from(page: Page<PhotosPersonFace>) -> Self {
+        Self {
+            items: page.items,
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
 /// Which people to list.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct PeopleQuery {
@@ -189,7 +209,67 @@ struct OwnedFaceRow {
     name: Option<String>,
 }
 
-fn global(kind: &str, id: Uuid) -> Result<String, Problem> {
+/// The local id of the `kind` that the global id `id` names.
+pub(super) fn uuid_of(id: &str, kind: &str) -> Option<Uuid> {
+    let id = id.parse::<GlobalId>().ok()?;
+    (id.module() == crate::MODULE_ID && id.type_name() == kind).then(|| id.uuid())
+}
+
+/// The ids of `kind` in `field` of a body, 1 to `most`, each once, in the order they are named.
+pub(super) fn distinct(
+    ids: &[String],
+    field: &str,
+    kind: &str,
+    most: usize,
+) -> Result<Vec<Uuid>, Problem> {
+    if ids.is_empty() || ids.len() > most {
+        let what = format!("name 1 to {most} of them");
+        return Err(Problem::validation([FieldError::new(
+            format!("/{field}"),
+            what,
+        )]));
+    }
+    let mut known = BTreeSet::new();
+    let mut found = Vec::new();
+    let mut faults = Vec::new();
+    for (index, id) in ids.iter().enumerate() {
+        match uuid_of(id, kind) {
+            Some(id) if known.insert(id) => found.push(id),
+            Some(_) => {}
+            None => faults.push(FieldError::new(
+                format!("/{field}/{index}"),
+                format!("not `stube:photos:{kind}:<uuid>`"),
+            )),
+        }
+    }
+    if faults.is_empty() {
+        Ok(found)
+    } else {
+        Err(Problem::validation(faults))
+    }
+}
+
+/// A face with whose it is.
+pub(super) fn face(
+    id: Uuid,
+    at: &[f32],
+    owner: Option<(Uuid, Option<String>)>,
+) -> Result<PhotosAssetFace, Problem> {
+    let person = match owner {
+        Some((person, name)) => Some(PhotosFaceOwner {
+            id: global("person", person)?,
+            name,
+        }),
+        None => None,
+    };
+    Ok(PhotosAssetFace {
+        id: global("face", id)?,
+        place: place(at)?,
+        person,
+    })
+}
+
+pub(super) fn global(kind: &str, id: Uuid) -> Result<String, Problem> {
     let id = GlobalId::from_parts(crate::MODULE_ID, kind, id);
     Ok(id.map_err(|error| Problem::internal(&error))?.to_string())
 }
@@ -336,15 +416,15 @@ pub(super) async fn gate(
     }
 }
 
-async fn list(
+pub(super) async fn list(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     query: &PeopleQuery,
 ) -> Result<Page<PhotosPerson>, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     gate(ctx, &mut tx, principal, "view").await?;
     if !is_on {
         return Ok(Page {
@@ -393,45 +473,53 @@ pub(super) async fn find(
     is_on: bool,
     person: Uuid,
 ) -> Result<(PersonRow, std::sync::Arc<Listed>), Problem> {
-    let not_found = || Problem::core(CoreProblem::NotFound);
     if !is_on || !may(store.ctx()?, tx, principal, "view").await? {
-        return Err(not_found());
+        return Err(Problem::core(CoreProblem::NotFound));
     }
     let (_, seen) = store.seen(tx, principal).await?;
+    Ok((row_of(tx, &seen, person).await?, seen))
+}
+
+/// `person` as somebody sees them who sees the photos of `seen`.
+pub(super) async fn row_of(
+    tx: &mut HouseholdTx,
+    seen: &Listed,
+    person: Uuid,
+) -> Result<PersonRow, Problem> {
     let wanted = Wanted {
         only: Some(person),
         include_hidden: true,
         limit: 1,
         ..Wanted::default()
     };
-    let row = rows(tx, &seen, &wanted).await?.into_iter().next();
-    Ok((row.ok_or_else(not_found)?, seen))
+    let row = rows(tx, seen, &wanted).await?.into_iter().next();
+    row.ok_or_else(|| Problem::core(CoreProblem::NotFound))
 }
 
-async fn read(
+pub(super) async fn read(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     person: Uuid,
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     let (row, _) = find(store, &mut tx, principal, is_on, person).await?;
     tx.commit().await?;
     row.into_person()
 }
 
-async fn list_faces(
+pub(super) async fn list_faces(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     person: Uuid,
     page: &PageRequest,
 ) -> Result<Page<PhotosPersonFace>, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     let (_, seen) = find(store, &mut tx, principal, is_on, person).await?;
     let filter = query_fingerprint(&serde_json::json!({"person": person}))?;
     let after: Option<AfterFace> = after(ctx, principal, FACES, filter, page)?;
@@ -472,8 +560,9 @@ async fn list_faces(
 }
 
 /// The faces in a photo that the caller sees, so they may see whose these are too.
-async fn faces_in(
+pub(super) async fn faces_in(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     asset: Uuid,
     include_hidden: bool,
@@ -482,9 +571,8 @@ async fn faces_in(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = crate::assets::open_visible(ctx, &scope, principal, asset, include_hidden).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = crate::assets::open_visible(ctx, scope, principal, asset, include_hidden).await?;
     gate(ctx, &mut tx, principal, "view").await?;
     if !is_on {
         return Ok(PhotosAssetFaces { items: Vec::new() });
@@ -502,18 +590,11 @@ async fn faces_in(
     .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
     let items = rows.into_iter().map(|row| {
-        let person = match row.person {
-            Some(person) => Some(PhotosFaceOwner {
-                id: global("person", person)?,
-                name: row.name,
-            }),
-            None => None,
-        };
-        Ok(PhotosAssetFace {
-            id: global("face", row.id)?,
-            place: place(&row.place)?,
-            person,
-        })
+        face(
+            row.id,
+            &row.place,
+            row.person.map(|person| (person, row.name)),
+        )
     });
     Ok(PhotosAssetFaces {
         items: items.collect::<Result<_, Problem>>()?,
@@ -532,11 +613,9 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                         Query(query): Query<PeopleQuery>| {
         let store = people.clone();
         async move {
-            let page = list(&store, &principal, &query).await?;
-            Ok::<_, Problem>(Json(PhotosPersonPage {
-                items: page.items,
-                next_cursor: page.next_cursor,
-            }))
+            let scope = TxScope::from_principal(&principal)?;
+            let page = list(&store, &scope, &principal, &query).await?;
+            Ok::<_, Problem>(Json(PhotosPersonPage::from(page)))
         }
     };
     let mut routes = vec![route("/persons", get(handler), list_operation())];
@@ -545,7 +624,8 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
         move |State(_): State<ModuleCtx>, principal: HouseholdPrincipal, Path(id): Path<Uuid>| {
             let store = people.clone();
             async move {
-                let person = read(&store, &principal, id).await?;
+                let scope = TxScope::from_principal(&principal)?;
+                let person = read(&store, &scope, &principal, id).await?;
                 Ok::<_, Problem>((people_edit::tag(person.revision)?, Json(person)))
             }
         };
@@ -557,11 +637,9 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                         Query(page): Query<PageRequest>| {
         let store = people.clone();
         async move {
-            let page = list_faces(&store, &principal, id, &page).await?;
-            Ok::<_, Problem>(Json(PhotosPersonFacePage {
-                items: page.items,
-                next_cursor: page.next_cursor,
-            }))
+            let scope = TxScope::from_principal(&principal)?;
+            let page = list_faces(&store, &scope, &principal, id, &page).await?;
+            Ok::<_, Problem>(Json(PhotosPersonFacePage::from(page)))
         }
     };
     let operation = list_faces_operation();
@@ -573,7 +651,8 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                         Query(query): Query<HiddenQuery>| {
         let store = people.clone();
         async move {
-            faces_in(&store, &principal, id, query.include_hidden)
+            let scope = TxScope::from_principal(&principal)?;
+            faces_in(&store, &scope, &principal, id, query.include_hidden)
                 .await
                 .map(Json)
         }
@@ -582,10 +661,12 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     routes.push(route("/assets/{id}/faces", get(handler), operation));
     routes.push(super::crop::route(store));
     routes.extend(people_edit::routes(store));
+    routes.push(super::people_merge::route(store));
+    routes.extend(super::people_correct::routes(store));
     routes
 }
 
-fn components() -> Components {
+pub(super) fn components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("PhotosPerson", PhotosPerson::schema()),

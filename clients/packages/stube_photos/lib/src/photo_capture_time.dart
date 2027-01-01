@@ -32,6 +32,19 @@ class PhotoTakenTitle extends StatelessWidget {
   }
 }
 
+/// The day and the clock where a photo was taken, in the language of the screen; null without one.
+String? photoTakenWords(BuildContext context, String takenLocal) {
+  final clock = photoCaptureTime(takenLocal);
+  final at = clock == null ? null : DateTime.tryParse(clock);
+  if (at == null) return null;
+  final words = MaterialLocalizations.of(context);
+  final time = words.formatTimeOfDay(
+    TimeOfDay.fromDateTime(at),
+    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+  );
+  return '${words.formatFullDate(at)} · $time';
+}
+
 /// Keeps the capture clock even when the viewer is in a different time zone.
 String? photoCaptureTime(String takenLocal) {
   final clock = RegExp(r'^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})')

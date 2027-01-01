@@ -32,6 +32,7 @@ use crate::http::{json_response, problem_response, string_schema};
 use crate::intelligence::PhotosStore;
 
 const MAX_NAME: usize = 100;
+pub(super) const NAME_FAULT: &str = "a name is 1 to 100 characters in one line";
 
 /// What to change about a person (RFC 7396); what is left out stays as it is.
 #[derive(Debug, Default, PartialEq, Eq, ToSchema)]
@@ -52,7 +53,7 @@ enum NewName {
 }
 
 impl PhotosUpdatePerson {
-    fn parse(body: &[u8]) -> Result<Self, Problem> {
+    pub(super) fn parse(body: &[u8]) -> Result<Self, Problem> {
         let fields: BTreeMap<String, serde_json::Value> = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
         let mut update = Self::default();
@@ -60,15 +61,10 @@ impl PhotosUpdatePerson {
         for (field, value) in fields {
             match (field.as_str(), value) {
                 ("name", serde_json::Value::Null) => update.name = Some(NewName::Clear),
-                ("name", serde_json::Value::String(name)) => {
-                    let name = name.trim();
-                    let is_long = name.chars().count() > MAX_NAME;
-                    if !name.chars().any(is_visible) || is_long || name.chars().any(breaks_line) {
-                        let what = format!("a name is 1 to {MAX_NAME} characters in one line");
-                        faults.push(FieldError::new("/name", what));
-                    }
-                    update.name = Some(NewName::Set(name.to_owned()));
-                }
+                ("name", serde_json::Value::String(name)) => match trimmed(&name) {
+                    Some(name) => update.name = Some(NewName::Set(name)),
+                    None => faults.push(FieldError::new("/name", NAME_FAULT)),
+                },
                 ("name", _) => faults.push(FieldError::new("/name", "must be a string or null")),
                 ("hidden", serde_json::Value::Bool(hidden)) => update.hidden = Some(hidden),
                 ("hidden", _) => faults.push(FieldError::new("/hidden", "must be true or false")),
@@ -92,6 +88,15 @@ impl PhotosUpdatePerson {
     }
 }
 
+/// `name` as it is stored, or `None` when it cannot be one.
+pub(super) fn trimmed(name: &str) -> Option<String> {
+    let name = name.trim();
+    let fits = name.chars().any(is_visible)
+        && name.chars().count() <= MAX_NAME
+        && !name.chars().any(breaks_line);
+    fits.then(|| name.to_owned())
+}
+
 /// Whether `c` ends the line, or turns the text around it.
 fn breaks_line(c: char) -> bool {
     c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -110,7 +115,7 @@ fn is_visible(c: char) -> bool {
         )
 }
 
-fn faces_disabled() -> Problem {
+pub(super) fn faces_disabled() -> Problem {
     Problem::module(
         crate::MODULE_ID,
         "faces-disabled",
@@ -122,8 +127,9 @@ fn faces_disabled() -> Problem {
 
 /// Changes a person whom the caller sees. `precondition` judges the revision that the change
 /// replaces, after it is known that the caller may change it.
-async fn update(
+pub(super) async fn update(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     person: Uuid,
     precondition: impl FnOnce(i64) -> Result<(), Problem>,
@@ -131,9 +137,8 @@ async fn update(
     completion: Option<&IdempotencyCompletion>,
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     gate(ctx, &mut tx, principal, "edit").await?;
     if !is_on {
         return Err(faces_disabled());
@@ -181,15 +186,15 @@ async fn update(
 
 /// `person` as the caller sees them now, or the refusal of one who may not change them any more,
 /// before an earlier answer is given again.
-async fn still_theirs(
+pub(super) async fn still_theirs(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     person: Uuid,
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     gate(ctx, &mut tx, principal, "edit").await?;
     if !is_on {
         return Err(faces_disabled());
@@ -199,7 +204,7 @@ async fn still_theirs(
     row.into_person()
 }
 
-fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
+pub(super) fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
     let body = serde_json::to_vec(person).map_err(|error| Problem::internal(&error))?;
     Ok(StoredResponse {
         status: StatusCode::OK.as_u16(),
@@ -212,17 +217,22 @@ fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
 }
 
 /// `answer` as the routes write it: `to_value` would widen a box's 0.4 to 0.4000000059604645.
-fn as_json<T: Serialize>(answer: &T) -> Result<serde_json::Value, Problem> {
+pub(super) fn as_json<T: Serialize>(answer: &T) -> Result<serde_json::Value, Problem> {
     serde_json::to_vec(answer)
         .and_then(|json| serde_json::from_slice(&json))
         .map_err(|error| Problem::internal(&error))
 }
 
-/// The stored answer, marked so that the gateway says it is an earlier one. Its cover is that of
-/// `now`: the caller may not see the photo of the earlier one any more.
-fn again(stored: StoredResponse, now: &PhotosPerson) -> Result<Response, Problem> {
+/// The stored answer, marked so that the gateway says it is an earlier one. When it is a person,
+/// the cover is that of `now`: the caller may not see the photo of the earlier one any more.
+pub(super) fn again(
+    stored: StoredResponse,
+    now: Option<&PhotosPerson>,
+) -> Result<Response, Problem> {
     let mut body = stored.body.to_vec();
-    if stored.status == StatusCode::OK.as_u16() {
+    if let Some(now) = now
+        && stored.status < 300
+    {
         let mut person: serde_json::Value =
             serde_json::from_slice(&body).map_err(|error| Problem::internal(&error))?;
         person["cover"] = as_json(&now.cover)?;
@@ -251,9 +261,10 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                         body: Bytes| {
         let store = store.clone();
         async move {
+            let scope = TxScope::from_principal(&principal)?;
             if let Some(Extension(stored)) = replay {
-                let now = still_theirs(&store, &principal, id).await?;
-                return again(stored, &now);
+                let now = still_theirs(&store, &scope, &principal, id).await?;
+                return again(stored, Some(&now));
             }
             let change = PhotosUpdatePerson::parse(&body)?;
             let completion = completion.map(|Extension(completion)| completion);
@@ -264,7 +275,16 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                 if_match.check(&tag(revision)?)
             };
             let completion = completion.as_ref();
-            let person = update(&store, &principal, id, precondition, change, completion).await?;
+            let person = update(
+                &store,
+                &scope,
+                &principal,
+                id,
+                precondition,
+                change,
+                completion,
+            )
+            .await?;
             Ok::<_, Problem>((tag(person.revision)?, Json(person)).into_response())
         }
     };
@@ -296,21 +316,21 @@ pub(super) fn tag(revision: i64) -> Result<ETag, Problem> {
     Ok(ETag::strong(revision))
 }
 
+pub(super) fn json_body(schema: &str) -> RequestBody {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    let content = Content::new(Some(RefOr::Ref(Ref::from_schema_name(schema))));
+    body.content
+        .insert("application/json".to_owned(), content.into());
+    body
+}
+
 fn update_operation() -> Operation {
     let mut if_match = Parameter::new("If-Match");
     if_match.parameter_in = ParameterIn::Header;
     if_match.required = Required::True;
     if_match.description = Some("The `ETag` of the person as last read; `*` takes any".to_owned());
     if_match.schema = Some(string_schema());
-    let mut body = RequestBody::new();
-    body.required = Some(Required::True);
-    body.content.insert(
-        "application/json".to_owned(),
-        Content::new(Some(RefOr::Ref(Ref::from_schema_name(
-            "PhotosUpdatePerson",
-        ))))
-        .into(),
-    );
     OperationBuilder::new()
         .operation_id(Some("updatePerson"))
         .tag("photos")
@@ -320,7 +340,7 @@ fn update_operation() -> Operation {
         ))
         .parameter(id_parameter("The local UUID of the person"))
         .parameter(if_match)
-        .request_body(Some(body))
+        .request_body(Some(json_body("PhotosUpdatePerson")))
         .response(
             "200",
             with_etag(json_response("The person", "PhotosPerson")),

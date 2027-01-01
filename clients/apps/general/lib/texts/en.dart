@@ -405,6 +405,8 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get notificationSettings => 'Notification settings';
   @override
+  String get chooseNotifications => 'Notification settings';
+  @override
   String get loadingNotifications => 'Loading notifications';
   @override
   String get notificationsNotLoaded => "Couldn't load notifications";
@@ -432,7 +434,7 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get notDismissed => "Couldn't dismiss the notification.";
   @override
-  String get noLongerAvailable => 'This is no longer available';
+  String get noLongerAvailable => 'This is no longer available.';
   @override
   String get notOpened => "Couldn't open that. Try again.";
   @override

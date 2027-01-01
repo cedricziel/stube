@@ -123,9 +123,13 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 13a.1 After 12c3, fail `comparison_management_defaults_closed` and `comparison_management_round_trips_wit` before adding check, bind and disable to `ComparisonApprovals` and WIT at the next coordinated contract minor. Each takes the member and the caller's household transaction. The check covers the source, the action, its target and its input. Existing implementations compile unchanged, because the new methods refuse by default. Update module and SDK guidance.
 
+## 13b-store. Change a comparison inside the caller's transaction
+
+- [x] 13b-store.1 After 13a, fail `bind_and_disable_roll_back_with_the_caller` and `creator_disables_without_the_source_store` before giving the Records store check, bind and disable in a supplied household transaction. The existing calls open a transaction and use the same code. Refuse a transaction of another household. Lock the collection before membership and the comparison. Disable finds the source module from the stored binding, so it needs neither source access nor a running source module.
+
 ## 13b. Serve comparison management from the host
 
-- [ ] 13b.1 After 13a, fail `rule_and_binding_roll_back_together`, `module_cannot_name_another_consumer` and `hidden_source_or_list_matches_missing` before giving a module with the capability a host service for check, bind, disable and confirm. Route a source to the Records store of the module that owns its collection, and require that module's opt-in. Accept only a comparison subscriber the calling module registered. Resolve the target as the signed-in member and validate the input with the registered action. Take scopes for the approval from the host. Keep the collection lock first. Test another household, another member's binding and a source in a module without opt-in.
+- [x] 13b.1 After 13b-store, fail `rule_and_binding_roll_back_together`, `module_cannot_name_another_consumer`, `input_cannot_name_another_target` and `hidden_source_or_list_matches_missing` before giving a module with the capability a host service for check, bind, disable and confirm. Route a source to the Records store of the module that owns its collection, and require that module's opt-in. Accept only a comparison subscriber and a rule of the calling module. In check, resolve the target as the signed-in member before taking a lock. In confirm, check the view permission in the supplied transaction. Validate the input with the registered action. The target must belong to the action's module and be the only object the input names. Require read scope on the source module and write scope on the action's module, and take the scopes for the approval from the host. Test another household, another member's binding, a source in a module without opt-in and turning off while the source module is off.
 
 ## 13c. Manage rules that stay off
 
