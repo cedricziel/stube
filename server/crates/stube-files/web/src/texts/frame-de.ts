@@ -155,6 +155,7 @@ export const frame: FrameTexts = {
     busy: "Das waren zu viele Anfragen auf einmal. Versuche es gleich noch einmal.",
     other: (why) => `Der Server meldet: „${why}“`,
     started: "Dein Browser lädt diese Datei herunter.",
+    startedFolder: "Dein Browser lädt den Ordner als ZIP herunter.",
     saved: "ZIP gespeichert.",
     notFromLink: "Lässt sich über diesen Link nicht herunterladen",
   },

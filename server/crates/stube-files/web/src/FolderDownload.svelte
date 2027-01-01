@@ -62,7 +62,7 @@
           ctx.toast(
             // A link's host only starts the download.
             ctx.session.kind === "link"
-              ? t.started
+              ? t.startedFolder
               : t.saved,
             { kind: "success" },
           );

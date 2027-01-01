@@ -97,14 +97,15 @@ it("a shared photo's frame promises no download it cannot keep", async () => {
   });
 });
 
-it.each([FOLDER, FILE])(
+it.each([
+  [FOLDER, "Du kannst es ansehen und herunterladen."],
+  // A PDF or a letter is not shown to a guest, so a file promises its download only.
+  [FILE, "Du kannst es herunterladen."],
+])(
   "the frame around %s is German for a German browser",
-  async (object) => {
+  async (object, offer) => {
     await page("de-DE", linkTo(object), async (says, target) => {
-      await says(
-        "Jemand hat das mit dir geteilt. Du kannst es ansehen und herunterladen.",
-        "de",
-      );
+      await says(`Jemand hat das mit dir geteilt. ${offer}`, "de");
       await says("mounted", "de");
       expect(words(target)).not.toMatch(/shared|Opening|You can/i);
     });

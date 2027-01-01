@@ -99,7 +99,7 @@ describe("Link mode", () => {
     await waitFor(() => {
       expect(ctx.calls.toast).toEqual([
         {
-          message: "Your browser is downloading this file.",
+          message: "Your browser is downloading the folder as a ZIP.",
           opts: { kind: "success" },
         },
       ]);
@@ -115,6 +115,9 @@ describe("Link mode", () => {
       expect(crumbs(el)).toEqual(["Trip", "Day 1"]);
     });
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${DAY.id}`);
+    // An empty folder has nothing to download.
+    expect(el.textContent).toContain("This folder is empty");
+    expect(el.textContent).not.toContain("Download folder");
   });
 
   it("link_trail_never_climbs_above_its_root", async () => {

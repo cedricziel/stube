@@ -18,12 +18,7 @@
   import { createLinkContext } from "./context.ts";
   import { startMedia } from "./media.ts";
   import { type Grant, LinkSession, redeem } from "./redeem.ts";
-  import {
-    browserLanguage,
-    promisesDownload,
-    translated,
-    words,
-  } from "./words.ts";
+  import { browserLanguage, promise, translated, words } from "./words.ts";
 
   let {
     secret,
@@ -163,7 +158,7 @@
       {#if phase === "open"}
         <p>
           {w.sharedBy}
-          {#if promisesDownload(grant.object)}{w.lookAndDownload}{/if}
+          {promise(grant.object, w)}
         </p>
       {/if}
     </div>
