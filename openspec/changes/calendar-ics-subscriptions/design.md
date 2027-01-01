@@ -498,7 +498,7 @@ and goes with them. A route of its own would do the same with other words. The q
 ### 9. Screens
 
 **New calendar** gets a second choice beside it, **Subscribe to a calendar**, with address,
-name and colour, at `/calendar/subscribe`. Under the address it says: "The server can pass
+name and colour, at `/app/calendar/subscribe`. Under the address it says: "The server can pass
 Stube on to another public server. Each of them learns your home's internet address." The form
 for a new address says the same. The list says "Subscribed" under the name, and the state in
 words when it is not current: "Last refreshed yesterday at 14:07". The owner also reads "3 private events are not

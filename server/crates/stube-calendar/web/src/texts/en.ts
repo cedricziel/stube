@@ -238,6 +238,7 @@ export const en = {
     ownerLeft: "its owner has left",
     more: (name: string) => `More for ${name}`,
     add: "New calendar",
+    subscribe: "Subscribe to a calendar",
   },
   /** What was done. */
   done: {
@@ -390,7 +391,7 @@ export const en = {
     subscription:
       "Its owner has left. You become its owner, so you can share, rename and unsubscribe it. Its events stay read-only. It refreshes again only after you enter a new address. Nobody else gets or loses access.",
     conflict: "This calendar has an owner now.",
-    full: "You have 20 calendars, which is the most that one person can have. A deleted one counts until it is gone for good.",
+    full: "You have added 20 calendars, which is the most that one person can add. A deleted one counts until it is gone for good.",
   },
   /** The calendars that can be restored. */
   deleted: {
@@ -508,7 +509,7 @@ export const en = {
     },
     address: "Address",
     addressNote:
-      "The server can pass Stube on to another public server. Each of them learns your home's internet address.",
+      "The server can pass Stube on to another public server. Each of them learns your home’s internet address.",
     newAddress: {
       title: (name: string) => `New address for “${name}”`,
       description:
@@ -522,6 +523,30 @@ export const en = {
         "This attempt is too old to repeat, and may have worked. Check whether the new address is in use before you try again.",
       unknown:
         "Could not confirm the change. The address may already be saved. Try again: it is changed only once.",
+    },
+    subscribe: {
+      title: "Subscribe to a calendar",
+      about:
+        "Only you see this calendar in Stube, and you can share it afterwards.",
+      secret: "The address can hold a secret. Stube does not show it again.",
+      notAdded: "Nothing was added.",
+      save: "Subscribe",
+      guest: "Only members of the household can subscribe to a calendar.",
+      back: "Back to calendar",
+      nameInvalid:
+        "Give the calendar a name of 1 to 60 characters, without invisible characters, and not Private or Household.",
+      check: "Check the fields and try again.",
+      full: "You have added 20 calendars, which is the most that one person can add. A deleted one counts until it is gone for good.",
+      signedOut:
+        "You are signed out, so the calendar cannot be subscribed here. Reload the page and sign in again.",
+      tooOld:
+        "This attempt is too old to repeat, and may have worked. Look at your calendars before you try again.",
+      unknown:
+        "Could not confirm the subscription. The calendar may already be there. Try again: it is added only once.",
+      refusedLeft:
+        "The calendar was not added. Subscribe again, and check the address and the name.",
+      unknownLeft:
+        "It is not clear whether the subscription worked. The calendar may already be there. Look at your calendars before you subscribe again.",
     },
     refreshing: "Refreshing…",
     rateLimited: (seconds: number) =>

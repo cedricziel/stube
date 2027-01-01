@@ -11,6 +11,7 @@
     hide,
     steps,
     add,
+    subscribe,
     locale,
     watching,
   }: {
@@ -21,6 +22,8 @@
     steps: CalendarSteps;
     /** Asks for a new calendar. None for a guest, who adds none. */
     add: (() => void) | undefined;
+    /** Opens the form to subscribe. None for a guest. */
+    subscribe: (() => void) | undefined;
     locale: string;
     /** The calendars whose requested reads are followed. */
     watching: readonly string[];
@@ -136,10 +139,17 @@
       {/each}
     </div>
   {/each}
-  {#if add}
-    <span>
-      <Button size="sm" variant="quiet" onclick={add}>{t.list.add}</Button>
-    </span>
+  {#if add !== undefined || subscribe !== undefined}
+    <div class="adding">
+      {#if add}
+        <Button size="sm" variant="quiet" onclick={add}>{t.list.add}</Button>
+      {/if}
+      {#if subscribe}
+        <Button size="sm" variant="quiet" data-subscribe onclick={subscribe}>
+          {t.list.subscribe}
+        </Button>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -148,6 +158,11 @@
   .group {
     display: grid;
     gap: var(--space-4);
+  }
+  .adding {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
   .group {
     gap: var(--space-1);

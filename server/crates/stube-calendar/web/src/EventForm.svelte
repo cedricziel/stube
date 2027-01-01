@@ -57,6 +57,7 @@
     places,
     opened: first,
     lost,
+    stayed,
     done,
   }: {
     ctx: ModuleContext;
@@ -72,6 +73,8 @@
     opened?: Opened | undefined;
     /** The page behind the form found out that the sign-in ended. */
     lost: boolean;
+    /** The person kept editing after a link asked to leave the form. */
+    stayed?: () => void;
     /** `saved` names the day to show, `denied` the problem that ended the access. */
     /** `calendar` is the ID of the one that the event is in now, and `id` its own there. */
     done: (
@@ -233,6 +236,7 @@
         } else
           void mayLeave().then((discard) => {
             if (discard) done("closed");
+            else stayed?.();
           });
       }),
     ];

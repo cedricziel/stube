@@ -22,6 +22,7 @@
     calendars,
     canChange,
     FORM,
+    SUBSCRIBE,
     linked,
     lost,
     read,
@@ -75,9 +76,15 @@
   import NewAddress from "./NewAddress.svelte";
   import { save } from "./save.ts";
   import ShareCalendar from "./ShareCalendar.svelte";
+  import Subscribe from "./Subscribe.svelte";
+  import type { SubscribeOutcome } from "./subscribe.ts";
   import TakeOver from "./TakeOver.svelte";
   import { texts } from "./texts/index.ts";
   import { lastView, keepView, views, type View } from "./view.ts";
+
+  type Held =
+    | { message: string; refresh?: true }
+    | { problem: ProblemError };
 
   let {
     ctx,
@@ -185,8 +192,20 @@
       (place) => !canChange(place) && place.id === form?.opened?.calendar,
     ),
   );
+  /** A route with its query, without a trailing question mark. */
+  const routeOf = (path: string, query: URLSearchParams) =>
+    path + (query.size ? "?" + query.toString() : "");
+  /** The real page behind a form or the subscribe form. Never one of those. */
+  function rememberHome(
+    path = ctx.route.path,
+    query = ctx.route.query,
+  ) {
+    if (path === FORM || path === SUBSCRIBE) return;
+    home = routeOf(path, query);
+  }
   /** Asked again after a wait, in which it may have opened. */
-  const isOpen = () => form !== undefined;
+  const isOpen = () =>
+    form !== undefined || (subscribing && listed !== undefined);
   /** A repeating event that was chosen: one day of it, or all? */
   let choosing = $state.raw<Occurrence>();
   /** The day whose events are listed, when not all fit on its hours. */
@@ -210,6 +229,17 @@
   let out = $state(false);
   /** The route behind the form. */
   let home = "/";
+  /** The form to subscribe to a published calendar is open at its own route. */
+  let subscribing = $state(false);
+  /** Which open subscribe form this is, so an old answer cannot close a newer one. */
+  let subscribeToken = $state(0);
+  /** A subscribe link arrived while a form or dialog was in the way. */
+  let pendingSubscribe = $state(false);
+  /** Messages from a subscribe form that already closed, until the page can show them. */
+  let held = $state.raw<Held[]>([]);
+  let holding = $state(false);
+  /** Counts local changes of the calendar list, so that an older read cannot undo one. */
+  let listVersion = 0;
   let root = $state<HTMLElement>();
   let notice = $state<string>();
   /** The calendar whose requested read is followed. */
@@ -246,19 +276,73 @@
     Boolean(
       naming ?? addressing ?? deleting ?? sharing ?? quitting ?? taking ?? restoring,
     );
+  /** Nothing typed or open hides the calendar page and its one alert. */
+  const calendarPage = () =>
+    !form &&
+    !subscribing &&
+    !dialogOpen() &&
+    !listing &&
+    !choosing;
+
+  /** Holds a message until no form or dialog is in front of the calendar page. */
+  function tell(message: string, refresh = false) {
+    const item: Held = refresh ? { message, refresh: true } : { message };
+    if (calendarPage() && !held.length && !holding && !refresh) {
+      notice = message;
+      return;
+    }
+    held = [...held, item];
+  }
+
+  // A held message waits until the calendar page is visible again.
+  $effect(() => {
+    if (!calendarPage() || problem || !held.length || holding) return;
+    const next = held[0];
+    if (!next) return;
+    if ("problem" in next) {
+      held = held.slice(1);
+      untrack(() => {
+        clear();
+        refuse(next.problem);
+      });
+      return;
+    }
+    if (next.refresh) {
+      holding = true;
+      held = held.slice(1);
+      untrack(() => {
+        void refresh().then(() => {
+          holding = false;
+          if (calendarPage() && !problem) notice = next.message;
+          else held = [next, ...held];
+        });
+      });
+      return;
+    }
+    held = held.slice(1);
+    notice = next.message;
+  });
+
+  // A subscribe link waits while a dialog or a typed form is in the way.
+  $effect(() => {
+    if (!pendingSubscribe || !calendarPage()) return;
+    untrack(openSubscribe);
+  });
 
   // The dialog is closed: the page asks again, and says what it finds.
   $effect(() => {
-    if (!stale || form || dialogOpen()) return;
+    if (!stale || form || subscribing || dialogOpen()) return;
     stale = false;
     untrack(() => void refresh());
   });
 
-  /** A background 401 leaves typed words and open dialogs alone. */
+  /** A background refusal leaves typed words and open dialogs alone. */
   function signedOutWhileBusy(denied?: ProblemError) {
     stopWatching();
-    if (form) {
-      out = true;
+    const signed = !denied || signedOut(denied);
+    if (form || subscribing) {
+      if (signed) out = true;
+      else stale = true;
       return;
     }
     if (dialogOpen()) {
@@ -297,6 +381,7 @@
     notice = undefined;
     link = undefined;
     chosen = undefined;
+    pendingSubscribe = false;
   }
 
   /** Without what they hide, so that it does not use up the answer. A link looks at `all`. */
@@ -472,6 +557,7 @@
     today = todayIn(zone);
     const current = ++generation;
     reads++;
+    const listAt = listVersion;
     problem = undefined;
     notice = undefined;
     const followed = link;
@@ -491,10 +577,12 @@
         load(from, addDays(days.at(-1) ?? from, 1)),
       ]);
       if (current !== generation) return;
-      listed = mine;
-      hiding.settle(mine, known);
-      void learnNames();
-      void learnShares();
+      if (listAt === listVersion) {
+        listed = mine;
+        hiding.settle(mine, known);
+        void learnNames();
+        void learnShares();
+      }
       found = answer.found;
       loaded = wanted;
       incomplete = answer.missing;
@@ -635,7 +723,7 @@
   function followFeed(
     place: Calendar,
     sent: Calendar,
-    kind: "refresh" | "address",
+    kind: "refresh" | "address" | "subscribe",
   ) {
     stopFollowing(place.id);
     const before: Snapshot = snapshotOf(sent.subscription) ??
@@ -655,8 +743,10 @@
       before,
       read: async () => {
         const asked = generation;
+        const listAt = listVersion;
         const items = await calendars(ctx);
         // The person may have changed the list since.
+        if (listAt !== listVersion) return listed ?? items;
         return asked === generation ? items : (listed ?? items);
       },
       update: (items) => {
@@ -759,6 +849,118 @@
     }
     if (!saved || !calendar) return;
     followFeed(calendar, saved, "address");
+  }
+
+  /** Closes the subscribe form from every way out: Back, Cancel, success and denials. */
+  async function closeSubscribe(
+    navigate = false,
+    denied?: ProblemError,
+    refreshPage = true,
+  ) {
+    if (!subscribing) return;
+    if (refreshPage) holding = true;
+    subscribing = false;
+    try {
+      if (
+        navigate &&
+        (ctx.route.path === SUBSCRIBE || ctx.route.path === FORM)
+      )
+        ctx.navigate(home, { replace: true });
+      await tick();
+      if (denied) {
+        clear();
+        refuse(denied);
+        return;
+      }
+      focusSubscribe();
+      if (!refreshPage) return;
+      await refresh();
+      await tick();
+      // The button may be another one now. A person who moved on is left alone.
+      const place = root?.getRootNode() as Document | ShadowRoot | undefined;
+      if (
+        !problem &&
+        calendarPage() &&
+        !root?.contains(place?.activeElement ?? null)
+      )
+        focusSubscribe();
+    } finally {
+      if (refreshPage) holding = false;
+    }
+  }
+
+  function subscribeMessage(outcome: SubscribeOutcome): string | undefined {
+    const all = texts().subscription;
+    const s = all.subscribe;
+    switch (outcome.kind) {
+      case "invalid":
+        if (outcome.pointer === "/name")
+          return `${s.notAdded} ${s.nameInvalid}`;
+        if (outcome.pointer === "/address")
+          return `${s.notAdded} ${all.newAddress.invalid}`;
+        return s.refusedLeft;
+      case "limited": {
+        const reason =
+          outcome.wait !== undefined
+            ? all.rateLimited(outcome.wait)
+            : (outcome.problem.detail ?? outcome.problem.title);
+        return `${outcome.uncertain ? s.unknownLeft : s.notAdded} ${reason}`;
+      }
+      case "full":
+        return `${s.notAdded} ${s.full}`;
+      case "refused":
+        return s.refusedLeft;
+      case "signedOut":
+        return s.signedOut;
+      case "lost":
+        return s.unknownLeft;
+      case "tooOld":
+        return s.tooOld;
+      default:
+        return undefined;
+    }
+  }
+
+  async function subscribeOutcome(
+    outcome: SubscribeOutcome,
+    token: number,
+  ) {
+    const active = subscribing && token === subscribeToken;
+    if (outcome.kind === "closed") {
+      if (active) await closeSubscribe(true);
+      return;
+    }
+    if (outcome.kind === "saved") {
+      const saved = outcome.calendar;
+      if (listed && !listed.some(({ id }) => id === saved.id)) {
+        listed = [...listed, saved];
+        listVersion++;
+      }
+      // The days are missing when their load failed behind the form.
+      if (active) await closeSubscribe(true, undefined, !found);
+      followFeed(saved, saved, "subscribe");
+      return;
+    }
+    if (outcome.kind === "denied") {
+      if (active) await closeSubscribe(true, outcome.problem);
+      else held = [...held, { problem: outcome.problem }];
+      return;
+    }
+    const message = subscribeMessage(outcome);
+    if (active || !message) return;
+    tell(
+      message,
+      outcome.kind === "lost" ||
+        (outcome.kind === "limited" && outcome.uncertain),
+    );
+  }
+
+  /** Where focus goes when the form closes: Subscribe beside a wide calendar, else Calendars. */
+  function focusSubscribe() {
+    const target =
+      root?.querySelector<HTMLElement>("[data-subscribe]") ??
+      root?.querySelector<HTMLElement>("[data-calendars]");
+    target?.focus();
   }
 
   async function hide(place: Calendar, away: boolean) {
@@ -906,7 +1108,8 @@
     choosing = undefined;
     listing = undefined;
     const opened = await look(row, days);
-    if (opened) openForm({ opened });
+    if (opened && !subscribing && ctx.route.path !== SUBSCRIBE)
+      openForm({ opened });
   }
 
   /** Reads an event. None when it cannot be opened, which the page then says. */
@@ -923,8 +1126,7 @@
       listing = undefined;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem && [401, 403].includes(problem.status)) {
-        clear();
-        refuse(problem);
+        signedOutWhileBusy(problem);
       } else if (problem?.status === 404) {
         await refresh();
         notice = gone(asked(row, days));
@@ -993,9 +1195,17 @@
     if (!root?.contains(place?.activeElement ?? null)) focusOn(opened);
   }
 
+  function openSubscribe() {
+    rememberHome();
+    pendingSubscribe = false;
+    subscribeToken += 1;
+    subscribing = true;
+    if (ctx.route.path !== SUBSCRIBE || ctx.route.query.size > 0)
+      ctx.navigate(SUBSCRIBE, { replace: ctx.route.path === FORM });
+  }
+
   function openForm(what: NonNullable<typeof form>) {
-    const { path, query } = ctx.route;
-    home = path + (query.size ? "?" + query.toString() : "");
+    rememberHome();
     out = false;
     form = what;
     ctx.navigate(FORM);
@@ -1008,15 +1218,16 @@
   async function leaveForm() {
     form = undefined;
     await tick();
-    if (ctx.signal.aborted || isOpen() || ctx.route.path !== FORM) return;
+    if (ctx.signal.aborted || isOpen()) return;
+    if (pendingSubscribe) return;
+    if (ctx.route.path !== FORM) return;
     ctx.navigate(home, { replace: true });
   }
 
   /** The calendars in a narrow window. Back closes them first, as it does a form. */
   let panel = $state(false);
   function openPanel() {
-    const { path, query } = ctx.route;
-    home = path + (query.size ? "?" + query.toString() : "");
+    rememberHome();
     panel = true;
     ctx.navigate(FORM);
   }
@@ -1076,7 +1287,9 @@
     if (about) selected = about;
     // What a person just put somewhere is never hidden from them.
     void hiding.reveal(places?.find(({ id }) => id === calendar));
+    if (result !== "closed") pendingSubscribe = false;
     await leaveForm();
+    if (subscribing || pendingSubscribe) return;
     const loading = refresh();
     await tick();
     focusOn(opened, importing);
@@ -1096,6 +1309,15 @@
   }
 
   onMount(() => {
+    const startSubscribe = ctx.route.path === SUBSCRIBE;
+    if (startSubscribe) {
+      subscribeToken += 1;
+      subscribing = true;
+      // A link opens the fixed route bare: no query, name, colour or fragment.
+      ctx.navigate(SUBSCRIBE, { replace: true });
+    } else if (ctx.route.path !== FORM) {
+      rememberHome(ctx.route.path, ctx.route.query);
+    }
     let focused = ctx.window.focused;
     const stop = ctx.window.onStateChange((win) => {
       if (win.focused && !focused) void refresh();
@@ -1109,15 +1331,46 @@
     // The first time. A narrow window starts with the day, which shows its hours.
     if (!lastView(ctx.session) && (root?.offsetWidth ?? 0) < 560) view = "day";
     // A form that was open before a reload is empty now.
-    if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
+    if (!startSubscribe && ctx.route.path === FORM)
+      ctx.navigate("/", { replace: true });
     link = linked(ctx.route);
-    let address = ctx.route.path + "?" + ctx.route.query.toString();
+    let address = startSubscribe
+      ? "/?"
+      : ctx.route.path + "?" + ctx.route.query.toString();
     const offRoute = ctx.onRouteChange((route) => {
       const { path, query } = route;
       // Forward leads to a form that is closed.
       if (path !== FORM) panel = false;
-      if (path === FORM && !form && !panel) void leaveForm();
-      const next = path === FORM ? address : path + "?" + query.toString();
+      if (path !== FORM && path !== SUBSCRIBE) {
+        rememberHome(path, query);
+        pendingSubscribe = false;
+      }
+      if (path === FORM && subscribing) {
+        // Back from the form route during subscribe: close and go home.
+        void closeSubscribe(true);
+      } else if (path === FORM && !form && !panel) {
+        void leaveForm();
+      }
+      if (path === SUBSCRIBE) {
+        if (form || dialogOpen() || listing || choosing) {
+          pendingSubscribe = true;
+        } else {
+          const entering = !subscribing;
+          if (entering) {
+            subscribeToken += 1;
+            subscribing = true;
+          }
+          pendingSubscribe = false;
+          const bare = !entering && !query.size;
+          if (!bare) ctx.navigate(SUBSCRIBE, { replace: true });
+        }
+      } else if (path !== FORM && path !== SUBSCRIBE) {
+        if (subscribing) void closeSubscribe(false);
+      }
+      const next =
+        path === FORM || path === SUBSCRIBE
+          ? address
+          : path + "?" + query.toString();
       // Back from the form of an event leads to the link, which was followed already.
       if (next === address) return;
       address = next;
@@ -1126,7 +1379,7 @@
       if (!link) return;
       listing = undefined;
       // The form asks before it lets go of what was typed. Then this is behind it.
-      if (form) home = next;
+      if (form) rememberHome(path, query);
       void refresh();
     });
     void refresh();
@@ -1173,7 +1426,7 @@
 
 {#snippet list()}
   {#if !beside && places && places.length > 1}
-    <Button size="sm" onclick={openPanel}>
+    <Button size="sm" data-calendars onclick={openPanel}>
       {t.page.chooseCalendars(hidden.length)}
     </Button>
   {/if}
@@ -1226,8 +1479,36 @@
   </span>
 {/snippet}
 
-<section bind:this={root} bind:offsetWidth={width} aria-label={t.calendar} class:beside={beside && !form}>
-  {#if form?.importing}
+<section
+  bind:this={root}
+  bind:offsetWidth={width}
+  aria-label={t.calendar}
+  class:beside={beside && !form && !subscribing}
+>
+  {#if subscribing}
+    {#if problem}
+      <div class="main">
+        <div class="actions">
+          <Button variant="quiet" onclick={() => void refresh()}>
+            {t.refresh}
+          </Button>
+        </div>
+        <ProblemView {problem} />
+      </div>
+    {:else if !listed}
+      <div class="main"><Spinner label={t.page.loading} /></div>
+    {:else}
+      <Subscribe
+        {ctx}
+        places={places ?? []}
+        member={member === true}
+        token={subscribeToken}
+        outcome={(result: SubscribeOutcome, token: number) => {
+          void subscribeOutcome(result, token);
+        }}
+      />
+    {/if}
+  {:else if form?.importing}
     <Import
       {ctx}
       places={(places ?? []).filter(canChange)}
@@ -1251,6 +1532,9 @@
       places={places ?? []}
       opened={form.opened}
       lost={out}
+      stayed={() => {
+        pendingSubscribe = false;
+      }}
       done={(
         result: Result,
         about?: string | ProblemError,
@@ -1270,6 +1554,7 @@
           {locale}
           {watching}
           add={member ? () => (naming = {}) : undefined}
+          subscribe={member ? openSubscribe : undefined}
         />
       </aside>
     {/if}
@@ -1417,6 +1702,9 @@
             {watching}
             add={member
               ? () => void closePanel().then(() => (naming = {}))
+              : undefined}
+            subscribe={member
+              ? () => void closePanel().then(openSubscribe)
               : undefined}
           />
         </div>

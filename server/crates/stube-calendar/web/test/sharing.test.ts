@@ -416,7 +416,7 @@ test.each([
   [409, "This calendar has an owner now."],
   [403, "You cannot take over “Club” now."],
   [404, "“Club” is not there any more."],
-  [507, "You have 20 calendars, which is the most that one person can have."],
+  [507, "You have added 20 calendars, which is the most that one person can add."],
 ])("says why it was not taken over: %i", async (status, words) => {
   const fake = nobodys();
   fake.event = () => Fake.problem(status, "Refused");
