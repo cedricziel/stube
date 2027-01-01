@@ -17,6 +17,9 @@ class RefusingClient extends http.BaseClient {
   /// Paths the server no longer lets this person read.
   bool Function(String path) forbids = (_) => false;
 
+  /// [refuses], for reads only.
+  bool Function(String path) refusesReads = (_) => false;
+
   /// Runs before each refusal.
   void Function()? onRefused;
 
@@ -57,7 +60,7 @@ class RefusingClient extends http.BaseClient {
         'status': 404,
       }, 'application/problem+json');
     }
-    if (refuses(path)) {
+    if (refuses(path) || (request.method == 'GET' && refusesReads(path))) {
       onRefused?.call();
       return _json(401, {
         'type': 'urn:stube:problem:unauthenticated',

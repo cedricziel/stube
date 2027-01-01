@@ -348,7 +348,7 @@ void main() {
     expect(find.text(old), findsOneWidget);
   });
 
-  for (final status in [500, 403]) {
+  for (final status in [401, 500, 403, 404]) {
     testWidgets('invitations_answered_$status', (tester) async {
       server.pendingInvites['one'] = {
         'id': 'one',
@@ -363,15 +363,24 @@ void main() {
       final revoke = find.text('Revoke');
       expect(revoke, findsOneWidget);
       server.pendingStatus = status;
-      await tap(tester, find.text('Reload'));
+      // A refused read renews the token over real files: nothing settles at once.
+      await tester.tap(find.text('Reload'));
+      await tester.pump();
+      await settleOrFail(
+        tester,
+        done: () => find.byType(StubeLoading).evaluate().isEmpty,
+        what: 'the answer',
+      );
+      await tester.pumpAndSettle();
 
-      if (status == 500) {
+      if (status == 401 || status == 500) {
         expect(find.text(old), findsOneWidget);
         expect(button(tester, revoke).onPressed, isNull);
       } else {
         expect(revoke, findsNothing);
         expect(find.text(old), findsNothing);
       }
+      expect(sessionEnded, 0);
     });
   }
 }

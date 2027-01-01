@@ -504,7 +504,6 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       StubeSettingsGroup(
         title: _says.whoSees,
         children: [
-          // Guest links are not listed here, so this speaks for home alone.
           if (shares.isEmpty)
             ListTile(title: Text(AlbumPageWords.of(context).notShared)),
           for (final share in shares)

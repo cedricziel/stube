@@ -23,6 +23,7 @@ import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/page_bar.dart';
+import 'support/refusing_client.dart';
 import 'tables_fixture.dart';
 
 typedef _AppCall = ({
@@ -374,6 +375,8 @@ void main() {
   late HouseholdServer households;
   late _AppServer server;
   late AccountSessions sessions;
+  late RefusingClient refusing;
+  var signedOut = 0;
   late AccountSession session;
 
   setUp(() async {
@@ -411,9 +414,11 @@ void main() {
       'content_reads': <String>[],
     });
     server = _AppServer(households);
+    refusing = RefusingClient(server);
+    signedOut = 0;
     final signed = await signInTo(
       phone,
-      server,
+      refusing,
       moreScopes: const ['tables:read', 'tables:write'],
     );
     sessions = signed.sessions;
@@ -445,12 +450,12 @@ void main() {
       home: ModuleShell(
         session: asSession ?? session,
         sessions: usingSessions ?? sessions,
-        httpClient: server,
+        httpClient: refusing,
         webSession: WebSessionCleanup(FakeCookieStore()),
         nativeModules: hubModulesFor(registry),
         openInBrowser: (url) => fail('unexpected external browser fallback'),
         onSignInAgain: () {},
-        onSignedOut: (_, _) {},
+        onSignedOut: (_, _) => signedOut++,
         now: now ?? DateTime.now,
       ),
     );
@@ -613,6 +618,95 @@ void main() {
     expect(refreshHold.isCompleted, isFalse);
     return refreshHold;
   }
+
+  group('a refused app lookup', () {
+    final stale = find.text('Couldn’t refresh. This may be out of date.');
+    bool apps(String path) => path == '/api/tables/v1/apps';
+
+    VoidCallback? action(WidgetTester tester, String label) => tester
+        .widget<StubePageBar>(find.byType(StubePageBar))
+        .actions
+        .singleWhere((action) => action.label == label)
+        .onPressed;
+
+    /// Publishes the table, then has the next look for its app refused.
+    Future<void> refused(WidgetTester tester) async {
+      await _seedInventory(server);
+      await openHub(tester);
+      await tester.tap(destination('Tables'));
+      await settleOrFail(
+        tester,
+        done: () => find.text('Inventory').evaluate().isNotEmpty,
+        what: 'Tables list',
+      );
+      await tapText(tester, 'Inventory');
+      await settleOrFail(
+        tester,
+        done: () => barOffers('Publish as app'),
+        what: 'owner grid',
+      );
+      await tapText(tester, 'Publish as app');
+      await tapDialogButton(tester, 'Publish');
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.byType(Dialog).evaluate().isEmpty && barOffers('Remove app'),
+        what: 'published app',
+      );
+      refusing.refuses = apps;
+      await tapText(tester, 'Refresh');
+      await settleOrFail(
+        tester,
+        done: () => stale.evaluate().isNotEmpty,
+        what: 'the stale notice',
+      );
+    }
+
+    Future<void> retry(WidgetTester tester) async {
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+    }
+
+    testWidgets('keeps the app, and does not remove it', (tester) async {
+      await refused(tester);
+      expect(action(tester, 'Remove app'), isNull);
+
+      refusing.refuses = (_) => false;
+      await retry(tester);
+      await settleOrFail(
+        tester,
+        done: () => stale.evaluate().isEmpty,
+        what: 'the fresh read',
+      );
+      expect(action(tester, 'Remove app'), isNotNull);
+    });
+
+    for (final status in [403, 404]) {
+      testWidgets('forgets the app at once on $status', (tester) async {
+        await refused(tester);
+        refusing.refuses = (_) => false;
+        status == 403 ? refusing.forbids = apps : refusing.misses = apps;
+        await retry(tester);
+        await settleOrFail(
+          tester,
+          done: () => !barOffers('Remove app'),
+          what: 'the app to go',
+        );
+        expect(stale, findsNothing);
+      });
+    }
+
+    testWidgets('goes when the sign-in has ended', (tester) async {
+      await refused(tester);
+      refusing
+        ..ended = true
+        ..refuses = (path) => path.startsWith('/api/');
+      await retry(tester);
+      await settleOrFail(tester, done: () => signedOut > 0, what: 'sign-out');
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Drill'), findsNothing);
+    });
+  });
 
   testWidgets('hub_publish_open_remove_compact_and_wide', (tester) async {
     final seed = await _seedInventory(server);
