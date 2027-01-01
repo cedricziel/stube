@@ -1,3 +1,4 @@
+mod correcting;
 mod faces;
 mod grouping;
 mod listing;

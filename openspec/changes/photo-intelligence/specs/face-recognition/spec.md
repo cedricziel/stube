@@ -409,12 +409,17 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 
 ### Requirement: Splitting a person and reassigning faces
 
-`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL move those faces into a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach and reject it. Both SHALL require `edit` on, and the visible-face rule for, every person involved (else 404), `view` on the assets, and `Idempotency-Key`.
+`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL make them a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach and reject it. Both support `Idempotency-Key` and SHALL require `edit` on, and the visible-face rule for, everybody involved (else 404) and `view` on the assets.
 
 #### Scenario: Split
 
 - **WHEN** Alice splits 3 faces off "Anna" with `name: "Lena"`
 - **THEN** the response is 201 with a new person "Lena" holding those 3 faces as `manual`, and `created` and `updated` events were published
+
+#### Scenario: All faces split off
+
+- **WHEN** Alice splits every face off a person without a name
+- **THEN** that person is gone and `deleted` was published; a person with a name stays
 
 #### Scenario: Face not in person
 

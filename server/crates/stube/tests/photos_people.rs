@@ -72,32 +72,77 @@ async fn anna_in_three_photos(f: &Fixture) -> String {
     wait_for(&f.admin_pool().await, found).await
 }
 
-/// Makes somebody of their own of the face in `photo`, and merges them into `anna` twice.
-async fn merging_twice_moves_a_face_once(f: &Fixture, anna: &str, photo: &str) {
-    let ben = uuid::Uuid::now_v7();
-    let mut admin = f.admin_pool().await.acquire().await.unwrap();
-    for statement in [
-        "INSERT INTO m_photos.ml_persons (household_id, id) \
-         SELECT household_id, $1 FROM m_photos.assets WHERE id::text = $2",
-        "UPDATE m_photos.ml_faces SET person_id = $1 WHERE asset_id::text = $2",
-    ] {
-        sqlx::query(statement)
-            .bind(ben)
-            .bind(photo.rsplit(':').next().unwrap())
-            .execute(&mut *admin)
-            .await
-            .unwrap();
-    }
+/// Takes the face in `photo` out of `anna` and back again. Each request is sent twice, as after
+/// an answer that got lost, and happens once.
+fn corrections_happen_once(f: &Fixture, anna: &str, photo: &str) {
     let owner = f.token("user", SCOPES, "/api", f.home);
-    let anna = anna.rsplit(':').next().unwrap();
-    let path = format!("/api/photos/v1/persons/{anna}/merge");
-    let sources = json!({"sources": [format!("stube:photos:person:{ben}")]}).to_string();
-    let key = [("Idempotency-Key", "\"merge\"".to_owned())];
-    let merged = f.rest_with_headers(&owner, "POST", &path, &key, Some(&sources));
-    assert_eq!(merged.status, 200, "{}", merged.text);
-    let again = f.rest_with_headers(&owner, "POST", &path, &key, Some(&sources));
-    assert_eq!((again.status, &again.body), (200, &merged.body));
-    assert_eq!(again.headers["idempotency-replayed"], "true");
+    let local = |id: &str| id.rsplit(':').next().unwrap().to_owned();
+    let twice = |method: &str, path: &str, body: &Value| {
+        let path = format!("/api/photos/v1/{path}");
+        let key = [("Idempotency-Key", format!("\"{method} {path}\""))];
+        let body = body.to_string();
+        let first = f.rest_with_headers(&owner, method, &path, &key, Some(&body));
+        assert!(first.status < 300, "{}", first.text);
+        let again = f.rest_with_headers(&owner, method, &path, &key, Some(&body));
+        assert_eq!((again.status, &again.body), (first.status, &first.body));
+        assert_eq!(again.headers["idempotency-replayed"], "true");
+        assert_eq!(again.headers.get("location"), first.headers.get("location"));
+        first.body
+    };
+    let path = format!("/api/photos/v1/assets/{}/faces", local(photo));
+    let faces = f.rest(&owner, "GET", &path, None);
+    let face = faces.body["items"][0]["id"].as_str().unwrap();
+
+    let split = format!("persons/{}/split", local(anna));
+    let ben = twice("POST", &split, &json!({"faces": [face], "name": "Ben"}));
+    assert_eq!(ben["name"], "Ben");
+    assert_eq!(people(f, f.account).len(), 2);
+    let merge = format!("persons/{}/merge", local(anna));
+    twice("POST", &merge, &json!({"sources": [ben["id"]]}));
+    assert_eq!(people(f, f.account), [anna]);
+
+    let assign = format!("faces/{}/person", local(face));
+    let nobody = twice("PUT", &assign, &json!({"person": null}));
+    assert_eq!(nobody["person"], json!(null));
+    let path = format!("/api/photos/v1/{assign}");
+    let back = f.rest(&owner, "PUT", &path, Some(json!({"person": anna})));
+    assert_eq!(back.body["person"]["id"], anna, "{}", back.text);
+}
+
+/// Bob says that the one face he sees is `anna`, and then that it is somebody new. While he does
+/// not see her he does not get the first answer again. Gives both requests, to repeat them later.
+fn bob_corrects(f: &Fixture, as_bob: &str, anna: &str, face: &str) -> [Correction; 2] {
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let id = anna.rsplit(':').next().unwrap();
+    let path = format!("/api/photos/v1/faces/{face}/person");
+    let given = |person: Option<&str>| {
+        let reply = f.rest(&owner, "PUT", &path, Some(json!({"person": person})));
+        assert_eq!(reply.status, 200, "{}", reply.text);
+    };
+    let assign = ("PUT", path.clone(), json!({"person": anna}).to_string());
+    for _ in 0..2 {
+        assert_eq!(repeat(f, as_bob, &assign).status, 200);
+    }
+    given(None);
+    let refused = repeat(f, as_bob, &assign);
+    assert_eq!(refused.status, 404, "he sees the face, but her no more");
+    given(Some(anna));
+
+    let faces = json!({"faces": [format!("stube:photos:face:{face}")], "name": "Lena"});
+    let split = format!("/api/photos/v1/persons/{id}/split");
+    let split = ("POST", split, faces.to_string());
+    for _ in 0..2 {
+        assert_eq!(repeat(f, as_bob, &split).status, 201);
+    }
+    given(Some(anna));
+    [assign, split]
+}
+
+type Correction = (&'static str, String, String);
+
+fn repeat(f: &Fixture, token: &str, (method, path, body): &Correction) -> Reply {
+    let key = [("Idempotency-Key", format!("\"bob {method}\""))];
+    f.rest_with_headers(token, method, path, &key, Some(body))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -181,7 +226,8 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     .unwrap();
     assert_eq!(updated, 1);
 
-    merging_twice_moves_a_face_once(&f, &anna, &all[2]).await;
+    corrections_happen_once(&f, &anna, &all[2]);
+    let corrections = bob_corrects(&f, &as_bob, &anna, found);
     assert_eq!(photos(&f, f.account, &anna), all);
 
     // Whoever does not see her any more does not get the earlier answer either.
@@ -192,6 +238,10 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     wait_for(&admin, gone).await;
     let again = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
     assert_eq!((again.status, again.problem()), (404, not_found));
+    for request in &corrections {
+        let again = repeat(&f, &as_bob, request);
+        assert_eq!((again.status, again.problem()), (404, not_found));
+    }
 
     switch(false);
     assert_eq!(f.rest(&owner, "GET", &path, None).status, 404);

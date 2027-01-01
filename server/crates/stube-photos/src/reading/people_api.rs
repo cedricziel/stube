@@ -1,6 +1,8 @@
 //! The routes that read people and faces (photo-intelligence design D12). Whoever asks learns
 //! only of people in photos they see, and nothing here says how many others there are.
 
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::Method;
@@ -37,7 +39,7 @@ const FACES: &str = "photos.persons.faces";
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct PhotosPerson {
     /// The global id, `stube:photos:person:<uuid>`.
-    id: String,
+    pub(super) id: String,
     /// `null` until somebody names them.
     name: Option<String>,
     /// Left out of the list unless it is asked for.
@@ -205,6 +207,66 @@ struct OwnedFaceRow {
     place: Vec<f32>,
     person: Option<Uuid>,
     name: Option<String>,
+}
+
+/// The local id of the `kind` that the global id `id` names.
+pub(super) fn uuid_of(id: &str, kind: &str) -> Option<Uuid> {
+    let id = id.parse::<GlobalId>().ok()?;
+    (id.module() == crate::MODULE_ID && id.type_name() == kind).then(|| id.uuid())
+}
+
+/// The ids of `kind` in `field` of a body, 1 to `most`, each once, in the order they are named.
+pub(super) fn distinct(
+    ids: &[String],
+    field: &str,
+    kind: &str,
+    most: usize,
+) -> Result<Vec<Uuid>, Problem> {
+    if ids.is_empty() || ids.len() > most {
+        let what = format!("name 1 to {most} of them");
+        return Err(Problem::validation([FieldError::new(
+            format!("/{field}"),
+            what,
+        )]));
+    }
+    let mut known = BTreeSet::new();
+    let mut found = Vec::new();
+    let mut faults = Vec::new();
+    for (index, id) in ids.iter().enumerate() {
+        match uuid_of(id, kind) {
+            Some(id) if known.insert(id) => found.push(id),
+            Some(_) => {}
+            None => faults.push(FieldError::new(
+                format!("/{field}/{index}"),
+                format!("not `stube:photos:{kind}:<uuid>`"),
+            )),
+        }
+    }
+    if faults.is_empty() {
+        Ok(found)
+    } else {
+        Err(Problem::validation(faults))
+    }
+}
+
+/// A face with whose it is.
+pub(super) fn face(
+    id: Uuid,
+    at: &[f32],
+    owner: Option<(Uuid, Option<String>)>,
+) -> Result<PhotosAssetFace, Problem> {
+    let person = match owner {
+        Some((person, name)) => Some(PhotosFaceOwner {
+            id: global("person", person)?,
+            name,
+        }),
+        None => None,
+    };
+    Ok(PhotosAssetFace {
+        id: global("face", id)?,
+        place: place(at)?,
+        person,
+    })
 }
 
 pub(super) fn global(kind: &str, id: Uuid) -> Result<String, Problem> {
@@ -528,18 +590,11 @@ pub(super) async fn faces_in(
     .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
     let items = rows.into_iter().map(|row| {
-        let person = match row.person {
-            Some(person) => Some(PhotosFaceOwner {
-                id: global("person", person)?,
-                name: row.name,
-            }),
-            None => None,
-        };
-        Ok(PhotosAssetFace {
-            id: global("face", row.id)?,
-            place: place(&row.place)?,
-            person,
-        })
+        face(
+            row.id,
+            &row.place,
+            row.person.map(|person| (person, row.name)),
+        )
     });
     Ok(PhotosAssetFaces {
         items: items.collect::<Result<_, Problem>>()?,
@@ -607,6 +662,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     routes.push(super::crop::route(store));
     routes.extend(people_edit::routes(store));
     routes.push(super::people_merge::route(store));
+    routes.extend(super::people_correct::routes(store));
     routes
 }
 

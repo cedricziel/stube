@@ -5,7 +5,7 @@ use super::*;
 pub(super) const MODEL: &str = "faces-yunet-sface@1";
 
 /// A face that is `cosine` like the one of Anna. Those on the same `side` are like each other.
-fn like_anna(cosine: f32, side: usize) -> Vec<f32> {
+pub(super) fn like_anna(cosine: f32, side: usize) -> Vec<f32> {
     let mut vector = vec![0.0; 128];
     vector[0] = cosine;
     vector[side] = (1.0 - cosine * cosine).sqrt();
@@ -87,7 +87,7 @@ impl World {
         person.map(|person| (person, how))
     }
 
-    async fn reject(&self, face: Uuid, person: Uuid) {
+    pub(super) async fn reject(&self, face: Uuid, person: Uuid) {
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query(
             "INSERT INTO m_photos.ml_face_rejections (household_id, face_id, person_id) \
@@ -529,7 +529,7 @@ impl World {
             .collect()
     }
 
-    async fn photo_of_face(&self, face: Uuid) -> Uuid {
+    pub(super) async fn photo_of_face(&self, face: Uuid) -> Uuid {
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query_scalar("SELECT asset_id FROM m_photos.ml_faces WHERE id = $1")
             .bind(face)

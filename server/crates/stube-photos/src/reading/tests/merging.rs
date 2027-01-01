@@ -43,7 +43,7 @@ impl World {
         tx.commit().await.unwrap();
     }
 
-    async fn face_in(&self, photo: Uuid) -> Uuid {
+    pub(super) async fn face_in(&self, photo: Uuid) -> Uuid {
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query_scalar("SELECT id FROM m_photos.ml_faces WHERE asset_id = $1")
             .bind(photo)
@@ -52,7 +52,7 @@ impl World {
             .unwrap()
     }
 
-    async fn rejected_by(&self, face: Uuid) -> Vec<Uuid> {
+    pub(super) async fn rejected_by(&self, face: Uuid) -> Vec<Uuid> {
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query_scalar("SELECT person_id FROM m_photos.ml_face_rejections WHERE face_id = $1")
             .bind(face)

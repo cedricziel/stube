@@ -17,15 +17,14 @@ use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
 use stube_sdk::route::{IdempotencyMode, RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
-    CoreProblem, FieldError, GlobalId, IdempotencyCompletion, ModuleCtx, Principal, Problem,
-    StoredResponse,
+    CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, StoredResponse,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::people::{self, MERGED, UPDATED};
 use super::people_api::{
-    PhotosPerson, TOO_LARGE, faces_are_on, gate, global, id_parameter, row_of,
+    PhotosPerson, TOO_LARGE, distinct, faces_are_on, gate, global, id_parameter, row_of, uuid_of,
 };
 use super::people_edit::{again, faces_disabled, json_body, still_theirs, stored, tag};
 use crate::albums_rest::with_etag;
@@ -51,36 +50,19 @@ impl PhotosMergePersons {
     fn parse(body: &[u8], target: Uuid) -> Result<Vec<Uuid>, Problem> {
         let body: Self = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
-        if body.sources.is_empty() || body.sources.len() > MAX_SOURCES {
-            let what = format!("name 1 to {MAX_SOURCES} people");
-            return Err(Problem::validation([FieldError::new("/sources", what)]));
-        }
-        let mut sources = Vec::new();
-        let mut faults = Vec::new();
-        for (index, id) in body.sources.iter().enumerate() {
-            let what = match person_uuid(id) {
-                Some(id) if id == target => "a person cannot be merged into themselves",
-                Some(id) => {
-                    if !sources.contains(&id) {
-                        sources.push(id);
-                    }
-                    continue;
-                }
-                None => "a person is `stube:photos:person:<uuid>`",
-            };
-            faults.push(FieldError::new(format!("/sources/{index}"), what));
-        }
-        if faults.is_empty() {
-            Ok(sources)
-        } else {
-            Err(Problem::validation(faults))
+        let sources = distinct(&body.sources, "sources", "person", MAX_SOURCES)?;
+        let own = body
+            .sources
+            .iter()
+            .position(|id| uuid_of(id, "person") == Some(target));
+        match own {
+            None => Ok(sources),
+            Some(index) => Err(Problem::validation([FieldError::new(
+                format!("/sources/{index}"),
+                "a person cannot be merged into themselves",
+            )])),
         }
     }
-}
-
-fn person_uuid(id: &str) -> Option<Uuid> {
-    let id = id.parse::<GlobalId>().ok()?;
-    (id.module() == crate::MODULE_ID && id.type_name() == "person").then(|| id.uuid())
 }
 
 /// Gives `target` the faces of `sources`, also those in photos that the caller does not see,
@@ -115,20 +97,7 @@ async fn merge(
     };
     // Read last: what the caller sees may have changed while this waited.
     let (_, seen) = store.seen(&mut tx, principal).await?;
-    let visible: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT person_id) FROM m_photos.ml_faces \
-         WHERE household_id = $1 AND person_id = ANY($2) AND asset_id = ANY($3)",
-    )
-    .persistent(false)
-    .bind(tx.household())
-    .bind(&everybody)
-    .bind(seen.seen().0)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    if usize::try_from(visible) != Ok(everybody.len()) {
-        return Err(Problem::core(CoreProblem::NotFound));
-    }
+    people::all_seen(&mut tx, &seen.seen().0, &everybody).await?;
     let name_of = |person: &Uuid| {
         let (_, name) = names.iter().find(|(id, _)| id == person)?;
         name.as_deref()
@@ -252,7 +221,7 @@ pub(super) fn route(store: &PhotosStore) -> RouteSpec {
             let scope = TxScope::from_principal(&principal)?;
             if let Some(Extension(stored)) = replay {
                 let now = still_theirs(&store, &scope, &principal, id).await?;
-                return again(stored, &now);
+                return again(stored, Some(&now));
             }
             let sources = PhotosMergePersons::parse(&body, id)?;
             let completion = completion.map(|Extension(completion)| completion);

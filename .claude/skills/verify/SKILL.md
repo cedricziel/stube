@@ -468,6 +468,11 @@ curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/js
 # So does making one person of two.
 curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"sources":[]}' \
   "http://127.0.0.1:$port/api/photos/v1/persons/0190aa00-0000-7000-8000-000000000001/merge" | grep -q '^401$'
+# So do making somebody new of some faces and saying whose face one is.
+for call in 'POST persons/0190aa00-0000-7000-8000-000000000001/split' 'PUT faces/0190aa00-0000-7000-8000-000000000001/person'; do
+  curl -s -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' -d '{}' \
+    "http://127.0.0.1:$port/api/photos/v1/${call#* }" | grep -q '^401$'
+done
 # Backup status requires a signed-in web or Hub session.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/system/backup" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"

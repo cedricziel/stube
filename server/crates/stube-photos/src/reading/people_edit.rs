@@ -32,6 +32,7 @@ use crate::http::{json_response, problem_response, string_schema};
 use crate::intelligence::PhotosStore;
 
 const MAX_NAME: usize = 100;
+pub(super) const NAME_FAULT: &str = "a name is 1 to 100 characters in one line";
 
 /// What to change about a person (RFC 7396); what is left out stays as it is.
 #[derive(Debug, Default, PartialEq, Eq, ToSchema)]
@@ -60,15 +61,10 @@ impl PhotosUpdatePerson {
         for (field, value) in fields {
             match (field.as_str(), value) {
                 ("name", serde_json::Value::Null) => update.name = Some(NewName::Clear),
-                ("name", serde_json::Value::String(name)) => {
-                    let name = name.trim();
-                    let is_long = name.chars().count() > MAX_NAME;
-                    if !name.chars().any(is_visible) || is_long || name.chars().any(breaks_line) {
-                        let what = format!("a name is 1 to {MAX_NAME} characters in one line");
-                        faults.push(FieldError::new("/name", what));
-                    }
-                    update.name = Some(NewName::Set(name.to_owned()));
-                }
+                ("name", serde_json::Value::String(name)) => match trimmed(&name) {
+                    Some(name) => update.name = Some(NewName::Set(name)),
+                    None => faults.push(FieldError::new("/name", NAME_FAULT)),
+                },
                 ("name", _) => faults.push(FieldError::new("/name", "must be a string or null")),
                 ("hidden", serde_json::Value::Bool(hidden)) => update.hidden = Some(hidden),
                 ("hidden", _) => faults.push(FieldError::new("/hidden", "must be true or false")),
@@ -90,6 +86,15 @@ impl PhotosUpdatePerson {
             Err(Problem::validation(faults))
         }
     }
+}
+
+/// `name` as it is stored, or `None` when it cannot be one.
+pub(super) fn trimmed(name: &str) -> Option<String> {
+    let name = name.trim();
+    let fits = name.chars().any(is_visible)
+        && name.chars().count() <= MAX_NAME
+        && !name.chars().any(breaks_line);
+    fits.then(|| name.to_owned())
 }
 
 /// Whether `c` ends the line, or turns the text around it.
@@ -218,11 +223,16 @@ pub(super) fn as_json<T: Serialize>(answer: &T) -> Result<serde_json::Value, Pro
         .map_err(|error| Problem::internal(&error))
 }
 
-/// The stored answer, marked so that the gateway says it is an earlier one. Its cover is that of
-/// `now`: the caller may not see the photo of the earlier one any more.
-pub(super) fn again(stored: StoredResponse, now: &PhotosPerson) -> Result<Response, Problem> {
+/// The stored answer, marked so that the gateway says it is an earlier one. When it is a person,
+/// the cover is that of `now`: the caller may not see the photo of the earlier one any more.
+pub(super) fn again(
+    stored: StoredResponse,
+    now: Option<&PhotosPerson>,
+) -> Result<Response, Problem> {
     let mut body = stored.body.to_vec();
-    if stored.status == StatusCode::OK.as_u16() {
+    if let Some(now) = now
+        && stored.status < 300
+    {
         let mut person: serde_json::Value =
             serde_json::from_slice(&body).map_err(|error| Problem::internal(&error))?;
         person["cover"] = as_json(&now.cover)?;
@@ -254,7 +264,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
             let scope = TxScope::from_principal(&principal)?;
             if let Some(Extension(stored)) = replay {
                 let now = still_theirs(&store, &scope, &principal, id).await?;
-                return again(stored, &now);
+                return again(stored, Some(&now));
             }
             let change = PhotosUpdatePerson::parse(&body)?;
             let completion = completion.map(|Extension(completion)| completion);
