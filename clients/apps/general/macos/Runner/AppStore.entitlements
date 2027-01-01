@@ -15,5 +15,13 @@
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Hub's own group stays first, because its tokens are stored in the first one. It has the
+	     name of the group they were in before this list existed. The second is shared with the
+	     Finder extension, which must never see them. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)dev.stube.general</string>
+		<string>$(AppIdentifierPrefix)dev.stube.general.files-sign-in</string>
+	</array>
 </dict>
 </plist>

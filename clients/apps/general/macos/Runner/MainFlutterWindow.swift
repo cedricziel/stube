@@ -25,6 +25,7 @@ class MainFlutterWindow: NSWindow {
     registerStorage(messenger: flutterViewController.engine.binaryMessenger)
     PrivateLinkInbox.shared.register(messenger: flutterViewController.engine.binaryMessenger)
     PageHandoff.shared.register(messenger: flutterViewController.engine.binaryMessenger)
+    registerFilesPlace(messenger: flutterViewController.engine.binaryMessenger)
 
     let guest = FlutterMethodChannel(
       name: "dev.stube.general/guest",
@@ -56,6 +57,16 @@ class MainFlutterWindow: NSWindow {
     network.start(queue: .main)
 
     super.awakeFromNib()
+  }
+
+  /// Without the channel, Dart doesn't offer the place.
+  private func registerFilesPlace(messenger: FlutterBinaryMessenger) {
+    guard #available(macOS 14, *),
+      let plugIns = Bundle.main.builtInPlugInsURL,
+      FileManager.default.fileExists(
+        atPath: plugIns.appendingPathComponent("FilesExtension.appex").path)
+    else { return }
+    _ = FilesPlaceHandler(messenger: messenger)
   }
 
   private func registerStorage(messenger: FlutterBinaryMessenger) {

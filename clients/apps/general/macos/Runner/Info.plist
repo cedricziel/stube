@@ -36,5 +36,7 @@
 	<array>
 		<string>dev.stube.general.page</string>
 	</array>
+	<key>StubeKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)dev.stube.general.files-sign-in</string>
 </dict>
 </plist>
