@@ -14,6 +14,8 @@ export const viewer: ViewerTexts = {
   table: "Tabelle",
   stopped: {
     unplayable: `Dieser Browser kann die Datei nicht abspielen. ${OPEN}`,
+    soundOnly:
+      "Dieser Browser kann von diesem Video nur den Ton abspielen. Lade es herunter, um es anzusehen.",
     lost: "Die Vorschau konnte nicht geladen werden. Versuche es noch einmal, oder lade die Datei herunter.",
     again: "Noch einmal versuchen",
   },

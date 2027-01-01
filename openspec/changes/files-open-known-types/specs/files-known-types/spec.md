@@ -66,12 +66,17 @@ Files SHALL show a signed-in member code, JSON, YAML, log, settings, calendar an
 
 ### Requirement: Say when a recording cannot be played
 
-When the browser cannot decode a recording, Files SHALL say that this browser cannot play it and offer the download. A lost connection SHALL still offer a retry.
+When the browser cannot decode a recording, Files SHALL say that this browser cannot play it and offer the download. When it can play only the sound of a video, Files SHALL say that and offer the download, and keep the sound playable. A lost connection SHALL still offer a retry.
 
 #### Scenario: An old camera film
 
 - **WHEN** a member opens `birthday.avi` in a browser that cannot decode it
 - **THEN** the viewer says so, offers Download and does not suggest trying again
+
+#### Scenario: A phone film without its picture
+
+- **WHEN** a guest opens a film from a phone in a browser that decodes its sound and not its picture
+- **THEN** the viewer says that only the sound can be played, offers Download and keeps the player
 
 ### Requirement: Read a PDF in place
 

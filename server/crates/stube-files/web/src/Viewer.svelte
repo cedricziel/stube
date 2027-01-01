@@ -115,6 +115,8 @@
   let downloading = $state(false);
   /** Why a recording stopped: a lost connection may pass, an unknown format does not. */
   let mediaFailed = $state<"lost" | "unplayable" | null>(null);
+  /** The browser plays the sound of this video and cannot decode its picture, which is no error to it. */
+  let soundOnly = $state(false);
   let mediaRetry = $state(0);
   /** A note's text as typed instead of formatted. */
   let source = $state(false);
@@ -201,6 +203,7 @@
     shown = { kind: "loading" };
     writing = prepared = undefined;
     mediaFailed = null;
+    soundOnly = false;
     mediaRetry = 0;
     source = false;
     void (async () => {
@@ -332,6 +335,10 @@
       }
     if (shown === at) mediaFailed = lost ? "lost" : "unplayable";
   }
+
+  const sized = (event: Event & { currentTarget: EventTarget & HTMLVideoElement }): void => {
+    soundOnly = event.currentTarget.videoWidth === 0;
+  };
 
   /** What a guest can open from the links of this note; until it is known, and without it, nothing. */
   let guest = $state.raw<{ readonly keyOf: (link: NoteLink | PathLink) => string; readonly ways: Ways }>();
@@ -521,6 +528,7 @@
                 class="retry-preview"
                 onclick={() => {
                   mediaFailed = null;
+                  soundOnly = false;
                   mediaRetry += 1;
                 }}>{t.stopped.again}</Button
               >
@@ -603,9 +611,14 @@
             controls
             playsinline
             preload="metadata"
+            onloadedmetadata={sized}
+            onresize={sized}
             onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></video>
         {/key}
+        {#if soundOnly}
+          <p class="sound-only" role="status">{t.stopped.soundOnly}</p>
+        {/if}
       {:else if paper}
         {#await import("./PdfView.svelte")}
           <Spinner label={frame.loading} />
@@ -710,6 +723,16 @@
     /* The row takes the height there is, so a tall picture shrinks instead of scrolling. */
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
+  }
+  .body:has(> .sound-only) {
+    grid-template-rows: auto auto;
+    align-content: center;
+  }
+  .sound-only {
+    margin: 0;
+    padding: var(--space-4);
+    color: var(--ink-muted);
+    text-align: center;
   }
   .text,
   .pane {

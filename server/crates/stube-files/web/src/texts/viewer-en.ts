@@ -11,6 +11,8 @@ export const viewer = {
   table: "Table",
   stopped: {
     unplayable: "This browser can't play this file. Download it to open it.",
+    soundOnly:
+      "This browser can only play the sound of this video. Download it to watch it.",
     lost: "This preview could not be loaded. Try again or download the file.",
     again: "Retry preview",
   },
