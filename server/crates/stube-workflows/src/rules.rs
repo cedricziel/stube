@@ -1,6 +1,6 @@
 //! Create, read and list owner-only rules without activating them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -443,7 +443,7 @@ async fn update_rule(
     Ok(view)
 }
 
-async fn owned_rule(
+pub(super) async fn owned_rule(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     actor: &Principal,
@@ -852,19 +852,23 @@ async fn check_view(
     }
 }
 
-struct Targets {
+pub(super) struct Targets {
     collection: Option<GlobalId>,
     list: GlobalId,
 }
 
+pub(super) fn stored_targets(collection: Option<&str>, list: Option<&str>) -> Option<Targets> {
+    let list = list?.parse::<GlobalId>().ok()?;
+    let collection = match collection {
+        Some(text) => Some(text.parse::<GlobalId>().ok()?),
+        None => None,
+    };
+    Some(Targets { collection, list })
+}
+
 impl RuleRow {
     fn targets(&self) -> Option<Targets> {
-        let list = self.list_id.parse::<GlobalId>().ok()?;
-        let collection = match &self.collection_id {
-            Some(text) => Some(text.parse::<GlobalId>().ok()?),
-            None => None,
-        };
-        Some(Targets { collection, list })
+        stored_targets(self.collection_id.as_deref(), Some(self.list_id.as_str()))
     }
 }
 
@@ -875,10 +879,21 @@ pub(super) async fn availability(
     enabled: &BTreeSet<String>,
     rows: &[RuleRow],
 ) -> Result<Vec<bool>, Problem> {
-    let mut available = vec![false; rows.len()];
     let targets: Vec<Option<Targets>> = rows.iter().map(RuleRow::targets).collect();
-    let mut objects = Vec::new();
-    let mut spans = Vec::new();
+    targets_available(ctx, tx, viewer, enabled, &targets).await
+}
+
+pub(super) async fn targets_available(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    viewer: Viewer<'_>,
+    enabled: &BTreeSet<String>,
+    targets: &[Option<Targets>],
+) -> Result<Vec<bool>, Problem> {
+    let mut available = vec![false; targets.len()];
+    let mut unique: BTreeMap<ObjectRef, usize> = BTreeMap::new();
+    let mut objects: Vec<ObjectRef> = Vec::new();
+    let mut needed: Vec<Vec<usize>> = vec![Vec::new(); targets.len()];
     for (index, target) in targets.iter().enumerate() {
         let Some(target) = target else {
             continue;
@@ -891,19 +906,33 @@ pub(super) async fn availability(
         {
             continue;
         }
-        let start = objects.len();
+        let mut refs = Vec::new();
         if let Some(collection) = &target.collection {
-            objects.push(ObjectRef::from(collection));
+            refs.push(ObjectRef::from(collection));
         }
-        objects.push(ObjectRef::from(&target.list));
-        spans.push((index, start, objects.len() - start));
+        refs.push(ObjectRef::from(&target.list));
+        let mut slots = Vec::new();
+        for object in refs {
+            let slot = if let Some(&slot) = unique.get(&object) {
+                slot
+            } else {
+                let slot = objects.len();
+                objects.push(object.clone());
+                unique.insert(object, slot);
+                slot
+            };
+            slots.push(slot);
+        }
+        needed[index] = slots;
     }
     if objects.is_empty() {
         return Ok(available);
     }
     if let Some(flags) = check_view(ctx, tx, viewer, &objects).await? {
-        for (index, start, count) in spans {
-            available[index] = flags[start..start + count].iter().all(|allowed| *allowed);
+        for (index, slots) in needed.into_iter().enumerate() {
+            if !slots.is_empty() {
+                available[index] = slots.iter().all(|&slot| flags[slot]);
+            }
         }
     }
     Ok(available)
@@ -964,12 +993,14 @@ pub(super) async fn export_account(
         tx.commit().await?;
         after = Some(last_id);
         for (row, available) in owned_rows.into_iter().zip(available) {
+            let rule_id = row.id;
             let view = RuleView::from_row(row, available)?;
             let bytes =
                 serde_json::to_vec_pretty(&view).map_err(|error| Problem::internal(&error))?;
             out.file(&format!("workflows/rules/{}.json", view.id.uuid()))
                 .await?
                 .write_all(&bytes)?;
+            crate::runs::export_rule_runs(ctx, scope, out, &enabled, account, rule_id).await?;
         }
     }
     Ok(())

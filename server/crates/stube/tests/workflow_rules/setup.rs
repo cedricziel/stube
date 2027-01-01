@@ -316,7 +316,7 @@ impl ExportSink for Archive {
     }
 }
 
-pub(crate) async fn export_text(f: &Fixture, account: AccountId) -> String {
+pub(crate) async fn export_files(f: &Fixture, account: AccountId) -> BTreeMap<String, String> {
     let module = Workflows::default();
     let contributions = Arc::new(
         stube::server::contributions_for(vec![
@@ -365,8 +365,15 @@ pub(crate) async fn export_text(f: &Fixture, account: AccountId) -> String {
         .unwrap();
     archive
         .0
+        .into_iter()
+        .map(|(path, bytes)| (path, String::from_utf8(bytes).unwrap()))
+        .collect()
+}
+
+pub(crate) async fn export_text(f: &Fixture, account: AccountId) -> String {
+    export_files(f, account)
+        .await
         .into_values()
-        .map(|bytes| String::from_utf8(bytes).unwrap())
         .collect::<Vec<_>>()
         .join("\n")
 }

@@ -4,6 +4,7 @@
 
 use serde_json::json;
 use std::sync::Arc;
+use stube_sdk::authz::{AuthzTypeDef, SubjectType as S};
 use stube_sdk::db::sqlx::{self, PgPool};
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventId, EventSubscriber, RecordMatch};
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
@@ -47,8 +48,15 @@ impl Module for MigratingWorkflows {
     }
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
-        // The server only needs the kind so its registry can hand the crossing to Jobs;
-        // the worker runs the real handler with the production attempt limit.
+        // The server only needs the kind so its registry can hand the crossing to Jobs,
+        // and the rule type so the history service can check ownership.
+        out.add(
+            AuthzTypeDef::new("rule")
+                .relation("owner", [S::ACCOUNT])
+                .permission("view", ["owner"])
+                .permission("manage", ["owner"])
+                .visibility("view"),
+        );
         out.add(JobKind::new(PURCHASE, Arc::new(Placeholder)).max_attempts(5));
         Ok(())
     }
@@ -163,6 +171,7 @@ pub(crate) struct World {
     pub token: String,
     pub pantry: Pantry,
     pub(crate) db: stube_db::Db,
+    pub(crate) workflows: Workflows,
 }
 
 impl World {
@@ -259,6 +268,7 @@ impl World {
             token,
             pantry,
             db,
+            workflows,
         }
     }
 
@@ -371,13 +381,17 @@ async fn seed_pantry(
     initial_stock: &str,
     initial_minimum: &str,
 ) -> Pantry {
+    let stock = PantryStock::new(f, owner.clone()).await;
+    let row = stock.insert_row_with(initial_stock, initial_minimum).await;
+    let source = stock.source(row.id);
     let scope = TxScope::for_job(household, "workflows.test");
     let mut tx = fixture::begin_module(f.db(), "workflows", &scope).await;
     sqlx::query(
         "INSERT INTO m_workflows.rules \
-           (household_id, id, owner_account_id, binding_id, generation, label, list_id, \
+           (household_id, id, owner_account_id, binding_id, generation, label, \
+            collection_id, row_id, stock_field_id, minimum_field_id, list_id, \
             approved_scopes, enabled, revision) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, ARRAY[$8], true, 1)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, ARRAY[$12], true, 1)",
     )
     .bind(household)
     .bind(rule_id)
@@ -385,6 +399,10 @@ async fn seed_pantry(
     .bind(binding)
     .bind(generation)
     .bind(label)
+    .bind(source.collection.to_string())
+    .bind(source.row.to_string())
+    .bind(source.stock.to_string())
+    .bind(source.minimum.to_string())
     .bind(list_global.to_string())
     .bind("tasks:write")
     .execute(tx.conn())
@@ -392,8 +410,6 @@ async fn seed_pantry(
     .unwrap();
     tx.commit().await.unwrap();
 
-    let stock = PantryStock::new(f, owner.clone()).await;
-    let row = stock.insert_row_with(initial_stock, initial_minimum).await;
     let collection_revision = stock.collection_revision().await;
     let table_revision = stock.set_reader(member, collection_revision, true).await;
     stock
