@@ -172,7 +172,8 @@ impl Module for Workflows {
                 .nav_entry(NavEntry::new("Workflows", "play").named("de", "Abläufe"))
                 .route("/workflows")
                 .route("/workflows/new")
-                .route("/workflows/rule/{id}/edit"),
+                .route("/workflows/rule/{id}/edit")
+                .route("/workflows/rule/{id}/history"),
         );
         rules::contribute(out)?;
         runs::contribute(out)?;
