@@ -87,24 +87,23 @@ pub(crate) async fn keep(
 
 /// Drops the oldest rows above [`MOST_CARDS`] in one book.
 ///
-/// The purge, this limit and the deletion subscriber's `hide` can run at the same moment.
-/// `hide` updates kept rows in no fixed order, so the rows here are selected with
-/// `FOR UPDATE SKIP LOCKED`: neither waits for a row another transaction holds. A skipped row
-/// stays above the limit for the next deletion, and the deletion that reached the limit
-/// still succeeds.
+/// `Deletions::hide` updates kept rows in no fixed order, so waiting for two of them could
+/// deadlock. `SKIP LOCKED` leaves a row that someone else holds to the next deletion. The rows
+/// that stay are counted without a lock, because `FOR UPDATE` also locks what `OFFSET` skips.
 async fn limit(tx: &mut HouseholdTx, place: Place) -> Result<(), Problem> {
     let household = tx.household().uuid();
     sqlx::query(
         "DELETE FROM kept_cards
-         WHERE household_id=$1
-           AND book_id IS NOT DISTINCT FROM $2
-           AND id IN (
+         WHERE household_id=$1 AND id IN (
+           SELECT id FROM kept_cards
+           WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2 AND id <= (
              SELECT id FROM kept_cards
              WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2
              ORDER BY id DESC
-             OFFSET $3
-             FOR UPDATE SKIP LOCKED
-           )",
+             OFFSET $3 LIMIT 1
+           )
+           FOR UPDATE SKIP LOCKED
+         )",
     )
     .bind(household)
     .bind(place.column())

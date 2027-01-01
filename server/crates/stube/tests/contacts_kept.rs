@@ -589,7 +589,6 @@ async fn household_purge_removes_kept(f: &Fixture, shared: &str, pool: &sqlx::Pg
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-
 async fn every_way_to_delete_is_kept() {
     let f = enabled().await;
     let who = callers(&f);
@@ -730,7 +729,6 @@ async fn a_move_is_not_a_deletion() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-
 async fn who_saw_it_is_stored() {
     let f = enabled().await;
     let owner = f.new_member().await;
@@ -841,6 +839,13 @@ async fn limits_drop_the_oldest() {
 
     let made = create_rest(&f, &who.0, &json!({"book": shared, "first_name": "Newest"}));
     assert_eq!(made.status, 201, "{}", made.text);
+    // Somebody's access changes at this moment: a row that stays is locked, and still counts.
+    let holding = f.admin_pool().await;
+    let mut held = holding.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM m_contacts.kept_cards WHERE href='old-5000.vcf' FOR UPDATE")
+        .execute(&mut *held)
+        .await
+        .unwrap();
     let deleted = delete_rest(
         &f,
         &who.0,
@@ -849,6 +854,8 @@ async fn limits_drop_the_oldest() {
         made.body["revision"].as_str().unwrap(),
     );
     assert_eq!(deleted.status, 204, "{}", deleted.text);
+    held.rollback().await.unwrap();
+    holding.close().await;
 
     let shared_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM m_contacts.kept_cards
@@ -891,7 +898,6 @@ async fn limits_drop_the_oldest() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-
 async fn kept_contacts_are_nowhere_else() {
     const NAME: &str = "Zebralight";
     const EMAIL: &str = "zebralight@example.test";
@@ -952,6 +958,7 @@ async fn kept_contacts_are_nowhere_else() {
     f.stop().await;
     log.holds_none_of(&["zebralight", "quillfeather"]);
 }
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn kept_contacts_end_after_30_days() {
     let f = enabled().await;
@@ -1076,7 +1083,6 @@ async fn purge_passes_over_locked_rows() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-
 async fn kept_contacts_go_with_book_account_and_household() {
     let f = enabled().await;
     let anna_account = f.new_member().await;

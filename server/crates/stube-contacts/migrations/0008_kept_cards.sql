@@ -3,8 +3,7 @@
 -- rows out. The book goes with the foreign key, and seen_by names who saw an added book when
 -- the row was kept. No existing row changes.
 -- Rollback: restore the pre-upgrade backup and start the previous binary, which refuses a
--- schema that is newer than it. Kept contacts are lost after the rollback, so export what
--- is needed before.
+-- schema that is newer than it. Kept contacts are lost with the rollback.
 CREATE TABLE kept_cards (
     household_id uuid NOT NULL,
     id uuid NOT NULL, -- UUIDv7, the deletion
