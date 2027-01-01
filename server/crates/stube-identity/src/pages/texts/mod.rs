@@ -9,7 +9,7 @@ mod de;
 mod de_formal;
 mod en;
 
-use axum::http::{HeaderMap, header};
+use axum::http::HeaderMap;
 
 pub(super) use account::{Linking, Security, Setup};
 pub(super) use apps::{Consent, DeviceSetup};
@@ -237,38 +237,19 @@ pub(super) async fn answer_in<F: Future>(
     CURRENT.scope(texts, answer).await
 }
 
-/// RFC 4647 lookup in `Accept-Language`: the most wanted range whose language there is.
-/// Every language here is a bare subtag, so shortening a range ends at its first one.
+/// The texts for the language that `headers` want most.
 fn asked_for(headers: &HeaderMap) -> &'static Texts {
-    let mut ranges: Vec<(f32, &str)> = headers
-        .get_all(header::ACCEPT_LANGUAGE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .filter_map(|range| {
-            let (tag, weight) = match range.split_once(';') {
-                None => (range, 1.0),
-                Some((tag, weight)) => (tag, weight.trim().strip_prefix("q=")?.parse().ok()?),
-            };
-            (weight > 0.0).then_some((weight, tag.trim()))
-        })
-        .collect();
-    // Stable, so that equal weights keep the order of the header.
-    ranges.sort_by(|a, b| b.0.total_cmp(&a.0));
-    ranges
-        .iter()
-        .find_map(|(_, tag)| {
-            let language = tag.split('-').next()?;
-            [&EN, &de::DE]
-                .into_iter()
-                .find(|texts| texts.lang.eq_ignore_ascii_case(language))
-        })
-        .unwrap_or(&EN)
+    if stube_sdk::Language::asked_for(headers).is_german() {
+        &de::DE
+    } else {
+        &EN
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::header;
 
     /// The words of `texts`, without names of fields and marks.
     fn words(texts: &Texts) -> Vec<String> {

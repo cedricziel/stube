@@ -9,13 +9,14 @@ use axum::{
     extract::{Query, State, rejection::QueryRejection},
     routing::get,
 };
-use http::Method;
+use http::{HeaderMap, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::{
-    Contributions, CoreProblem, FieldError, ModuleCtx, ModuleError, Page, PageRequest, Principal,
-    Problem, RouteSpec,
+    Contributions, CoreProblem, FieldError, Language, ModuleCtx, ModuleError, Page, PageRequest,
+    Principal, Problem, RouteSpec,
     http::{HouseholdPrincipal, Json},
+    language::{VARY_BY_LANGUAGE, VaryByLanguage},
     mcp::{OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec},
     query_fingerprint,
 };
@@ -45,10 +46,15 @@ fn item(place: Place, href: &str, revision: Uuid, summary: &Summary) -> Value {
         "phones":summary.phones,"emails":summary.emails,"company":summary.company,"has_photo":summary.has_photo})
 }
 
-async fn directory(ctx: &ModuleCtx, p: &Principal, search: Search) -> Result<Page<Value>, Problem> {
+async fn directory(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    search: Search,
+    language: Language,
+) -> Result<Page<Value>, Problem> {
     const OP: &str = "contacts_list_cards";
     // Access comes before a problem with the question.
-    let mut rows = summaries::find(ctx, p, search.book.as_deref(), &search.q).await?;
+    let mut rows = summaries::find(ctx, p, search.book.as_deref(), &search.q, language).await?;
     if search.q.chars().count() > LONGEST_SEARCH {
         return Err(Problem::validation([FieldError::new(
             "/q",
@@ -84,11 +90,13 @@ fn invalid(error: &impl ToString) -> Problem {
 async fn list(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
+    asked: HeaderMap,
     query: Result<Query<Search>, QueryRejection>,
-) -> Result<Json<Page<Value>>, Problem> {
-    directory(&ctx, &p, query.map_err(|e| invalid(&e))?.0)
-        .await
-        .map(Json)
+) -> Result<(VaryByLanguage, Json<Page<Value>>), Problem> {
+    let search = query.map_err(|e| invalid(&e))?.0;
+    let language = ctx.reader_language(&p, &asked).await;
+    let page = directory(&ctx, &p, search, language).await?;
+    Ok((VARY_BY_LANGUAGE, Json(page)))
 }
 
 /// The book of the contact that a tool changes and who sees it, then its name. The name comes
@@ -134,7 +142,11 @@ pub(super) async fn call(
     match action {
         "list_cards" => {
             let search = serde_json::from_value(args).map_err(|e| invalid(&e))?;
-            Ok(json!(directory(ctx, call.principal(), search).await?))
+            // A tool gets the stored English, as it does in notices.
+            let english = Language::English;
+            Ok(json!(
+                directory(ctx, call.principal(), search, english).await?
+            ))
         }
         "list_books" => books::call(ctx, call.principal(), args).await,
         "get_card" => details::call(ctx, call.principal(), &args).await,

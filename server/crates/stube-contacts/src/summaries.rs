@@ -3,7 +3,7 @@ use crate::{Books, Card, Place, storage::database_error};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use stube_sdk::{
-    ModuleCtx, Principal, Problem,
+    Language, ModuleCtx, Principal, Problem,
     db::sqlx::{self, types::Json},
 };
 use unicode_normalization::{UnicodeNormalization as _, char::is_combining_mark};
@@ -25,7 +25,30 @@ pub(crate) struct Summary {
     pub(crate) company: Option<String>,
     pub(crate) has_photo: bool,
     is_group: bool,
+    /// The card could not be read, and `name` is a stand-in; [`Summary::said_in`] replaces it.
+    /// Summaries from before this field lack it.
+    #[serde(default)]
+    pub(crate) unreadable: bool,
 }
+
+impl Summary {
+    /// With the stand-in for an unreadable card in this language. The names of people stay.
+    pub(crate) fn said_in(mut self, language: Language) -> Self {
+        if self.unreadable {
+            let name = if language.is_german() {
+                "Nicht lesbarer Kontakt"
+            } else {
+                UNREADABLE
+            };
+            name.clone_into(&mut self.name);
+            name.clone_into(&mut self.sort_name);
+        }
+        self
+    }
+}
+
+/// The stand-in for the name in a card that cannot be read, as it is stored.
+const UNREADABLE: &str = "Unreadable contact";
 
 /// A contact in a list.
 #[derive(Debug)]
@@ -54,6 +77,7 @@ pub(crate) fn of(card: &Card<'_>) -> Json<Summary> {
         company: summary.company,
         has_photo: summary.has_photo,
         is_group: summary.is_group,
+        unreadable: false,
     })
 }
 
@@ -107,17 +131,19 @@ impl Wanted {
 /// A card that this version cannot read still counts as a contact, and never stops a list.
 pub(crate) fn unreadable() -> Json<Summary> {
     Json(Summary {
-        name: "Unreadable contact".into(),
-        sort_name: "Unreadable contact".into(),
+        name: UNREADABLE.into(),
+        sort_name: UNREADABLE.into(),
         phones: Vec::new(),
         emails: Vec::new(),
         company: None,
         has_photo: false,
         is_group: false,
+        unreadable: true,
     })
 }
 
-/// Reads the cards that were stored before the column existed, a few in each transaction.
+/// Reads the cards that were stored before the column existed, a few in each transaction. A
+/// summary with the stand-in for a name that does not say whether it is one is read again.
 /// What is left after `patience` waits for the next list.
 async fn fill(
     ctx: &ModuleCtx,
@@ -132,7 +158,8 @@ async fn fill(
         let household = books.tx.household().uuid();
         let rows: Vec<(Option<Uuid>, String, String)> = sqlx::query_as(
             "SELECT book_id,href,payload FROM cards
-             WHERE household_id=$1 AND summary IS NULL
+             WHERE household_id=$1
+               AND (summary IS NULL OR summary->>'name'=$5 AND NOT summary?'unreadable')
                AND (book_id=ANY($3) OR ($4 AND book_id IS NULL))
              ORDER BY href LIMIT $2 FOR UPDATE",
         )
@@ -140,6 +167,7 @@ async fn fill(
         .bind(BATCH)
         .bind(own)
         .bind(shared)
+        .bind(UNREADABLE)
         .fetch_all(books.tx.conn())
         .await
         .map_err(database_error)?;
@@ -182,8 +210,9 @@ pub(crate) async fn find(
     principal: &Principal,
     book: Option<&str>,
     q: &str,
+    language: Language,
 ) -> Result<Vec<Row>, Problem> {
-    find_within(ctx, principal, book, q, PATIENCE).await
+    find_within(ctx, principal, book, q, language, PATIENCE).await
 }
 
 pub(crate) async fn find_within(
@@ -191,6 +220,7 @@ pub(crate) async fn find_within(
     principal: &Principal,
     book: Option<&str>,
     q: &str,
+    language: Language,
     patience: Duration,
 ) -> Result<Vec<Row>, Problem> {
     fill(ctx, principal, book, patience).await?;
@@ -212,8 +242,11 @@ pub(crate) async fn find_within(
     let wanted = Wanted::new(q);
     let mut found: Vec<_> = rows
         .into_iter()
-        .filter(|(_, _, _, Json(summary))| !summary.is_group && wanted.finds(summary))
-        .filter_map(|(book, href, revision, Json(summary))| {
+        .map(|(book, href, revision, Json(summary))| {
+            (book, href, revision, summary.said_in(language))
+        })
+        .filter(|(_, _, _, summary)| !summary.is_group && wanted.finds(summary))
+        .filter_map(|(book, href, revision, summary)| {
             Some(Row {
                 place: *places.iter().find(|place| place.column() == book)?,
                 href,
@@ -241,6 +274,7 @@ mod tests {
             company: Some("Example Works".into()),
             has_photo: false,
             is_group: false,
+            unreadable: false,
         };
         for q in [
             "",

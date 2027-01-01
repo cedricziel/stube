@@ -319,6 +319,7 @@ pub(crate) fn module_ctx(
             Arc::clone(&services.instance_settings),
         ),
     ))
+    .languages(Arc::new(services.db.clone()))
     .server_folders(Arc::clone(&services.server_folders))
     .cursors(Arc::clone(&services.cursors))
     // Kept only when the manifest declares `search`.

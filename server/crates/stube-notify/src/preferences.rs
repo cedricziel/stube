@@ -10,6 +10,7 @@ use axum::routing::{get, patch};
 use serde::Serialize;
 use serde_json::Value;
 use stube_sdk::http::{HouseholdPrincipal, Json};
+use stube_sdk::language::{VARY_BY_LANGUAGE, VaryByLanguage};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
@@ -21,8 +22,7 @@ use stube_sdk::{
 };
 
 use crate::Catalog;
-use crate::http::{ApiHandle, Caller, VARY_BY_LANGUAGE, VaryByLanguage};
-use crate::language;
+use crate::http::{ApiHandle, Caller};
 use crate::prefs::Overrides;
 
 const PATH: &str = "/notifications/preferences";
@@ -166,11 +166,11 @@ pub async fn read(
     .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
     let overrides = overrides.unwrap_or_default().0;
-    let language = language::of(&api.db, principal, asked).await?;
+    let language = ctx.reader_language(principal, asked).await;
     Ok(resolved(
         &offered(&api.catalog, &caller),
         &overrides,
-        &language,
+        language.tag(),
     ))
 }
 
@@ -197,7 +197,7 @@ pub async fn update(
     let caller = Caller::of(ctx, principal).await?;
     let offered = offered(&api.catalog, &caller);
     let change = read_patch(patch, &offered)?;
-    let language = language::of(&api.db, principal, asked).await?;
+    let language = ctx.reader_language(principal, asked).await;
     let internal = |error: sqlx::Error| Problem::internal(&error);
     let mut tx = ctx.begin(&TxScope::from_principal(principal)?).await?;
     // The row exists before it is locked, so two first patches do not overwrite each other.
@@ -242,7 +242,7 @@ pub async fn update(
     .execute(tx.conn())
     .await
     .map_err(internal)?;
-    let preferences = resolved(&offered, &overrides, &language);
+    let preferences = resolved(&offered, &overrides, language.tag());
     if let Some(completion) = completion {
         let body = serde_json::to_vec(&preferences).map_err(|error| Problem::internal(&error))?;
         let answer = StoredResponse {

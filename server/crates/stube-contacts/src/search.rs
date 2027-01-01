@@ -6,6 +6,7 @@ use crate::{
     storage::database_error,
     summaries::{self, Summary},
 };
+use http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -13,8 +14,8 @@ use std::{
     time::Duration,
 };
 use stube_sdk::{
-    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, LinePlace, ModuleCtx,
-    ObjectSummary, Problem, SummaryLine, TxScope,
+    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, Language, LinePlace,
+    ModuleCtx, ObjectSummary, Problem, SummaryLine, TxScope,
     authz::ObjectRef,
     db::sqlx::{self, types::Json},
     jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload},
@@ -411,12 +412,19 @@ impl SearchSummaries for Found {
                 .check_batch_as(&mut tx, account, "view", &objects)
                 .await?;
             tx.commit().await?;
+            // Only a stand-in for a name depends on the language, so most answers need none.
+            let stand_in = |hit: &Hit| matches!(&hit.5, Some(Json(summary)) if summary.unreadable);
+            let language = if hits.iter().any(stand_in) {
+                ctx.reader_language(caller, &HeaderMap::new()).await
+            } else {
+                Language::default()
+            };
             let held: HashMap<_, _> = books.into_iter().map(|(id, _)| id).zip(held).collect();
             hits.into_iter()
                 .filter(|hit| held.get(&hit.2) == Some(&true))
                 .filter_map(|(id, etag, _, private, name, summary, source)| {
                     let summary = match summary {
-                        Some(Json(summary)) => summary,
+                        Some(Json(summary)) => summary.said_in(language),
                         None => summaries::of(&Card::parse(&source?)?).0,
                     };
                     let book = match name {

@@ -44,6 +44,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Links to your objects         | `ObjectResolver` (`with_by_others` when someone else added or changed it: the question before a deletion says so), `ClientSurface` | core-foundation              |
    | A further app with its own icon | `ClientSurface::app` with an `AppEntry` (contract 1.29): the same bundle and switch, `ctx.module.id` says which app to show | notes-app D1 |
    | Your name in another language | `ClientSurface::nav_entry` with `NavEntry::new(…).named("de", …)` (contract 1.35), also on an `AppEntry`; first-party modules give a German name | interface-language D6 |
+   | A few of your own words in an answer, in the reader's language | `ctx.reader_language(&principal, &headers)` (contract 1.65): `Language::English`, `German` ("du") or `GermanFormal` ("Sie"). Ask once per request, answer with `language::VARY_BY_LANGUAGE`, and mark the value you replace instead of comparing its text. A tool gets English | interface-language |
    | Household launcher entries filtered by current access | `ClientSurface::dynamic_apps()` (contract 1.37) on the provider. Keep names and links out of the manifest. | household-apps |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
