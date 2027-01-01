@@ -11,6 +11,7 @@
     loader,
     context,
     onclose,
+    onscrolled,
     unmountTimeoutMs = 5_000,
     mountTimeoutMs,
     words,
@@ -20,6 +21,8 @@
     /** The window's context for one mount; `signal` aborts when that mount ends. */
     context: (signal: AbortSignal) => ModuleContext;
     onclose: () => void;
+    /** Told of every scroll in the module, whose scroll events don't leave its shadow root. */
+    onscrolled?: (scroller: Element) => void;
     unmountTimeoutMs?: number;
     /** How long a mount may take before it counts as failed; without it, as long as it needs. */
     mountTimeoutMs?: number | undefined;
@@ -91,6 +94,15 @@
     if (current === mounting) {
       mounting.handle = handle;
       mounted = true;
+      if (onscrolled)
+        for (const root of [host, host.shadowRoot])
+          root?.addEventListener(
+            "scroll",
+            ({ target }) => {
+              if (target instanceof Element) onscrolled(target);
+            },
+            { capture: true, passive: true, signal: abort.signal },
+          );
     }
     // Closed or retried while mounting: end this mount now.
     else {
