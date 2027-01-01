@@ -1678,6 +1678,17 @@ void main() {
     expect(server.requests.where((r) => r.path.endsWith('/assets')), isEmpty);
   }
 
+  testWidgets('hub_opens_the_photos_of_a_person', (tester) async {
+    server.person = 'Anna';
+    await openAlbums(tester);
+    await tester.tap(find.text('People'));
+    await idle(tester);
+    await tester.tap(find.text('Anna'));
+    await idle(tester);
+    expect(find.byTooltip('Rename'), findsOneWidget);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+  });
+
   const handoff = '/api/photos/v1/album-handoff';
   const suggested = 'stube:photos:album:$albumUuid';
 

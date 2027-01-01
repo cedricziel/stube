@@ -1,0 +1,551 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/signed_in_screen.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import '../../../packages/stube_ui/test/support/large_text.dart';
+import 'support/album_session.dart';
+import 'support/app_fixture.dart';
+import 'support/bundled_font.dart';
+import 'support/jpeg_fixtures.dart';
+
+String _uuid(int n) =>
+    '00000000-0000-7000-8000-${n.toString().padLeft(12, '0')}';
+
+/// The routes that Albums and the pages of the people ask.
+class _Server {
+  /// The answer to the list of people, when it is not 200.
+  int peopleStatus = 200;
+  bool offline = false;
+
+  /// The answer to the photos of a person, when it is not 200.
+  int photosStatus = 200;
+
+  /// The answers to the next names, 0 for a lost one and 1 for one that was saved and lost;
+  /// then 200.
+  final naming = <int>[];
+  int perPage = 50;
+  late List<Map<String, Object?>> people = [
+    _person(1, null),
+    _person(2, 'Ben'),
+  ];
+  final requests = <http.Request>[];
+
+  static Map<String, Object?> _person(
+    int n,
+    String? name, {
+    int revision = 1,
+  }) => {
+    'id': 'stube:photos:person:${_uuid(n)}',
+    'name': name,
+    'hidden': false,
+    'revision': revision,
+    'cover': {
+      'face': 'stube:photos:face:${_uuid(n)}',
+      'asset': 'stube:photos:asset:${_uuid(n)}',
+      'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2},
+    },
+  };
+
+  Iterable<http.Request> where(String method, String part) => requests.where(
+    (request) => request.method == method && request.url.path.contains(part),
+  );
+
+  late final http.Client client = MockClient((request) async {
+    requests.add(request);
+    final url = request.url;
+    final path = url.path;
+    if (path.contains('/thumbnail')) {
+      return http.Response.bytes(jpegBaseline420, 200);
+    }
+    if (path == '/api/photos/v1/persons') {
+      if (offline) throw http.ClientException('offline');
+      if (peopleStatus != 200) return _problem(peopleStatus);
+      final limit = int.parse(url.queryParameters['limit'] ?? '$perPage');
+      final from = int.parse(url.queryParameters['cursor'] ?? '0');
+      final to = from + limit;
+      return _json({
+        'items': people.skip(from).take(limit).toList(),
+        'next_cursor': to < people.length ? '$to' : null,
+      });
+    }
+    if (path.startsWith('/api/photos/v1/persons/')) {
+      final at = people.indexWhere(
+        (person) => '${person['id']}'.endsWith(path.split('/').last),
+      );
+      if (request.method == 'PATCH') {
+        final status = naming.isEmpty ? 200 : naming.removeAt(0);
+        if (status == 0) throw http.ClientException('offline');
+        if (status == 409) return _problem(409, 'urn:stube:problem:conflict');
+        if (status > 1 && status != 200) return _problem(status);
+        final body = jsonDecode(request.body) as Map<String, Object?>;
+        people[at] = {
+          ...people[at],
+          'name': body['name'],
+          'revision': (people[at]['revision']! as int) + 1,
+        };
+        if (status == 1) throw http.ClientException('offline');
+      }
+      return _json(people[at]);
+    }
+    if (path == '/api/photos/v1/timeline/buckets') {
+      if (offline) throw http.ClientException('offline');
+      if (photosStatus == 404) {
+        return _problem(404, 'urn:stube:problem:not-found');
+      }
+      return _json({
+        'buckets': [
+          {'count': 1, 'etag': 'july', 'key': '2026-07'},
+        ],
+      });
+    }
+    if (path.startsWith('/api/photos/v1/timeline/buckets/')) {
+      return _json({
+        'key': '2026-07',
+        'items': [
+          {
+            'archived': false,
+            'favourite': false,
+            'has_motion': false,
+            'id': 'stube:photos:asset:${_uuid(9)}',
+            'kind': 'photo',
+            'taken_local': '2026-07-04T12:00:00',
+            'thumb_v': '1',
+          },
+        ],
+      });
+    }
+    return _json({
+      'items': [
+        if (path == '/api/photos/v1/albums')
+          {
+            'count': 1,
+            'description': '',
+            'id': 'album-garden',
+            'role': 'owner',
+            'shared': false,
+            'title': 'Garden',
+            'updated_at': '2026-01-01T00:00:00Z',
+          },
+      ],
+      'next_cursor': null,
+    });
+  });
+
+  static http.Response _json(Object body) => http.Response(
+    jsonEncode(body),
+    200,
+    headers: {'content-type': 'application/json'},
+  );
+
+  static http.Response _problem(
+    int status, [
+    String type = 'urn:stube:problem:test',
+  ]) => http.Response(
+    jsonEncode({'type': type, 'title': 'Not now', 'status': status}),
+    status,
+    headers: {'content-type': 'application/problem+json'},
+  );
+}
+
+void main() {
+  late Directory locks;
+  late _Server server;
+  late bool active;
+  late int signIns;
+
+  setUpAll(loadBundledFont);
+
+  setUp(() async {
+    locks = await Directory.systemTemp.createTemp('photos-people');
+    server = _Server();
+    active = true;
+    signIns = 0;
+  });
+
+  tearDown(() async {
+    server.client.close();
+    await locks.delete(recursive: true);
+  });
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.pump();
+    await tester.tap(finder);
+    await settle(tester);
+  }
+
+  /// Shows [home], keeping the pages above it when the app was there before.
+  Future<void> show(
+    WidgetTester tester,
+    Widget home, [
+    StubeLanguage language = StubeLanguage.english,
+  ]) async {
+    await tester.pumpWidget(
+      StubeLanguageScope(
+        language: language,
+        chosen: language,
+        child: MaterialApp(
+          theme: StubeTheme.light(),
+          locale: language.locale,
+          supportedLocales: const [Locale('en'), Locale('de')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: home,
+        ),
+      ),
+    );
+  }
+
+  Widget albums(AccountSession session) => StubeTranslated(
+    child: Scaffold(
+      body: OwnerAlbumsSection(
+        session: session,
+        httpClient: server.client,
+        isSessionActive: (_) => active,
+        onAuthenticationFailure: (_) async {},
+        onSignInAgain: (_) async => signIns++,
+        retryDeadline: (_) => null,
+        onRetryAfter: (_, _) {},
+        fillsPage: true,
+      ),
+    ),
+  );
+
+  Future<void> start(
+    WidgetTester tester, {
+    StubeLanguage language = StubeLanguage.english,
+    bool albumsOnly = false,
+  }) async {
+    final session = await albumSession(
+      tester,
+      accountId: subject,
+      locks: locks,
+    );
+    await show(
+      tester,
+      albumsOnly
+          ? albums(session)
+          : SignedInScreen(
+              session: session,
+              httpClient: server.client,
+              isSessionActive: (AccountSession _) => active,
+              onAuthenticationFailure: (_) async {},
+              onReauthenticate: (_) {},
+              libraryContentBuilder: (_) => const Text('The library'),
+            ),
+      language,
+    );
+    await settle(tester);
+    if (albumsOnly) return;
+    await tap(tester, find.bySemanticsLabel(RegExp('^Alb(ums|en)\nTab ')));
+  }
+
+  Future<void> enter(WidgetTester tester, String name) async {
+    await tester.enterText(find.byType(TextField), name);
+    await tap(tester, find.widgetWithText(FilledButton, 'Save'));
+  }
+
+  final row = find.widgetWithText(ListTile, 'People');
+
+  testWidgets('a_member_names_somebody_and_sees_their_photos', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    expect(find.text('Who is this?'), findsOneWidget);
+    expect(find.text('Ben'), findsOneWidget);
+    expect(server.where('GET', '/faces/${_uuid(1)}/thumbnail'), hasLength(1));
+
+    await tap(tester, find.text('Who is this?'));
+    final asked = server.where('GET', '/timeline/buckets');
+    expect(asked, hasLength(2));
+    for (final request in asked) {
+      expect(
+        request.url.queryParameters['person'],
+        'stube:photos:person:${_uuid(1)}',
+      );
+    }
+    expect(find.byTooltip('Rename'), findsNothing);
+
+    await tap(tester, find.text('Add name'));
+    expect(
+      find.textContaining('Everyone in the household who sees a photo'),
+      findsOneWidget,
+    );
+    await enter(tester, '  Anna ');
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Anna'), findsOneWidget);
+    expect(find.byTooltip('Rename'), findsOneWidget);
+    final sent = server.where('PATCH', '/persons/').single;
+    expect(jsonDecode(sent.body), {'name': 'Anna'});
+    expect(sent.headers['if-match'], '"1"');
+
+    await tap(tester, find.byTooltip('Back to People'));
+    expect(find.widgetWithText(InkWell, 'Anna'), findsOneWidget);
+    expect(find.text('Who is this?'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text('Garden'), findsOneWidget);
+  });
+
+  testWidgets('no_row_for_a_guest_an_older_server_or_nobody_found', (
+    tester,
+  ) async {
+    server.peopleStatus = 403;
+    await start(tester);
+    expect(find.text('Garden'), findsOneWidget);
+    expect(row, findsNothing);
+    for (final answer in [404, 200]) {
+      server.peopleStatus = answer;
+      server.people = [];
+      await tap(tester, find.byTooltip('Album list options'));
+      await tap(tester, find.text('Refresh albums'));
+      expect(row, findsNothing);
+    }
+  });
+
+  testWidgets('more_people_come_while_scrolling_and_a_failure_can_be_retried', (
+    tester,
+  ) async {
+    server.people = [for (var n = 1; n <= 150; n++) _Server._person(n, 'P$n')];
+
+    await start(tester);
+    await tap(tester, row);
+    expect(server.where('GET', 'v1/persons'), hasLength(2));
+    server.offline = true;
+    await tester.fling(
+      find.byType(CustomScrollView),
+      const Offset(0, -9000),
+      9000,
+    );
+    await settle(tester);
+    expect(find.text('More people could not be loaded.'), findsOneWidget);
+    server.offline = false;
+    await tap(tester, find.text('Try again'));
+    await tester.fling(
+      find.byType(CustomScrollView),
+      const Offset(0, -9000),
+      9000,
+    );
+    await settle(tester);
+    expect(find.text('P150'), findsOneWidget);
+  });
+
+  testWidgets('a_list_that_cannot_be_read_tries_again', (tester) async {
+    await start(tester);
+    server.offline = true;
+    await tap(tester, row);
+    expect(find.text('No people yet'), findsNothing);
+    server.offline = false;
+    await tap(tester, find.text('Try again'));
+    expect(find.text('Ben'), findsOneWidget);
+  });
+
+  testWidgets('a_lost_answer_is_asked_for_with_the_same_key', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await tap(tester, find.byTooltip('Rename'));
+    // The client sends it twice by itself.
+    server.naming.addAll([0, 0]);
+    await enter(tester, 'Benjamin');
+    expect(
+      find.text('The name could not be saved. Try again.'),
+      findsOneWidget,
+    );
+    await tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    expect(find.text('Benjamin'), findsOneWidget);
+    final sent = server.where('PATCH', '/persons/');
+    expect(sent, hasLength(3));
+    expect({
+      for (final request in sent) request.headers['idempotency-key'],
+    }, hasLength(1));
+  });
+
+  testWidgets('says_that_somebody_was_faster_and_saves_when_asked_again', (
+    tester,
+  ) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Who is this?'));
+    await tap(tester, find.text('Add name'));
+    server.people[0] = _Server._person(1, 'Hanna', revision: 2);
+    server.naming.add(412);
+    await enter(tester, 'Anna');
+    expect(find.textContaining('Somebody changed this person'), findsOneWidget);
+    await tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Anna'), findsOneWidget);
+    expect(server.where('PATCH', '/persons/').last.headers['if-match'], '"2"');
+  });
+
+  testWidgets('a_name_that_cannot_be_used_is_explained', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Who is this?'));
+    await tap(tester, find.text('Add name'));
+    await enter(tester, ' ');
+    expect(find.text('Enter a name'), findsOneWidget);
+    await enter(tester, 'a' * 101);
+    expect(find.text('Use at most 100 characters'), findsOneWidget);
+    expect(server.where('PATCH', '/persons/'), isEmpty);
+    server.naming.addAll([400, 404]);
+    await enter(tester, 'Anna');
+    expect(find.textContaining('This name cannot be used'), findsOneWidget);
+    await enter(tester, 'Anna B');
+    expect(find.text("This person isn't here any more."), findsNWidgets(2));
+  });
+
+  testWidgets('a_name_is_taken_away', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await tap(tester, find.byTooltip('Rename'));
+    await enter(tester, '');
+    expect(jsonDecode(server.where('PATCH', '/persons/').single.body), {
+      'name': null,
+    });
+    expect(find.text('Add name'), findsOneWidget);
+  });
+
+  testWidgets('the_pages_leave_with_the_session', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await tap(tester, find.byTooltip('Rename'));
+    active = false;
+    await show(tester, const Text('Signed out'));
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('Signed out'), findsOneWidget);
+    expect(find.text('Ben'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('the_pages_leave_with_another_household', (tester) async {
+    await start(tester, albumsOnly: true);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await tap(tester, find.byTooltip('Rename'));
+    server.people = [];
+    final other = await albumSession(
+      tester,
+      accountId: subject,
+      locks: locks,
+      household: 'another',
+    );
+    await show(tester, albums(other));
+    await settle(tester);
+    await settle(tester);
+    expect(find.byType(OwnerAlbumsSection), findsOneWidget);
+    expect(find.text('Ben'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('a_name_typed_back_after_a_lost_answer_is_sent', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await tap(tester, find.byTooltip('Rename'));
+    // The server saved it, and refuses the repeat of the client as still running.
+    server.naming.addAll([1, 409, 409]);
+    await enter(tester, 'Bob');
+    expect(
+      find.text('The name could not be saved. Try again.'),
+      findsOneWidget,
+    );
+    server.naming.add(412);
+    await enter(tester, 'Ben');
+    expect(find.textContaining('now called Bob'), findsOneWidget);
+    await tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(server.people[1]['name'], 'Ben');
+  });
+
+  testWidgets('a_name_that_is_still_being_saved_keeps_its_key', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    await tap(tester, find.byTooltip('Rename'));
+    server.naming.addAll([409, 409]);
+    await enter(tester, 'Bob');
+    await tap(tester, find.widgetWithText(FilledButton, 'Save'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect({
+      for (final request in server.where('PATCH', '/persons/'))
+        request.headers['idempotency-key'],
+    }, hasLength(1));
+  });
+
+  testWidgets('somebody_who_is_gone_is_said_to_be_gone', (tester) async {
+    await start(tester);
+    await tap(tester, row);
+    server.photosStatus = 404;
+    await tap(tester, find.text('Ben'));
+    expect(find.text("This person isn't here any more."), findsOneWidget);
+    expect(find.textContaining('turned off'), findsNothing);
+    expect(find.byTooltip('Rename'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('Who is this?'), findsOneWidget);
+    expect(find.text('Ben'), findsNothing);
+  });
+
+  testWidgets('the_photos_stay_when_they_cannot_be_read_again', (tester) async {
+    await start(tester, albumsOnly: true);
+    await tap(tester, row);
+    await tap(tester, find.text('Ben'));
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+    server.offline = true;
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    expect(find.byType(StubeMediaTile), findsOneWidget);
+  });
+
+  testWidgets('a_refused_sign_in_can_be_renewed_from_the_list', (tester) async {
+    await start(tester, albumsOnly: true);
+    server.peopleStatus = 401;
+    await tap(tester, row);
+    await tap(tester, find.text('Sign in again'));
+    expect(signIns, 1);
+    server.peopleStatus = 200;
+    await tap(tester, find.text('Try again'));
+    expect(find.text('Ben'), findsOneWidget);
+  });
+
+  testWidgets('the_pages_are_german_and_formal', (tester) async {
+    await start(tester, language: StubeLanguage.germanFormal);
+    await tap(tester, find.widgetWithText(ListTile, 'Personen'));
+    await tap(tester, find.text('Wer ist das?'));
+    await tap(tester, find.text('Namen hinzufügen'));
+    await tap(tester, find.text('Speichern'));
+    expect(find.text('Geben Sie einen Namen ein'), findsOneWidget);
+  });
+
+  for (final language in StubeLanguage.values) {
+    testWidgets('the_pages_fit_large_text, ${language.name}', (tester) async {
+      useLargeTextPhone(tester);
+      server.people[1] = _Server._person(2, 'Maximiliane von Hohenstein');
+      await start(tester, language: language, albumsOnly: true);
+      final german = language != StubeLanguage.english;
+      await tap(
+        tester,
+        find.widgetWithText(ListTile, german ? 'Personen' : 'People'),
+      );
+      expectReadable(tester);
+      await tap(tester, find.text(german ? 'Wer ist das?' : 'Who is this?'));
+      expectReadable(tester);
+      await tap(tester, find.text(german ? 'Namen hinzufügen' : 'Add name'));
+      await tap(tester, find.text(german ? 'Speichern' : 'Save'));
+      expectReadable(tester);
+    });
+  }
+}

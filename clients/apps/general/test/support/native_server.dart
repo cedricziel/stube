@@ -59,6 +59,9 @@ class NativeServer extends http.BaseClient {
   String albumRole = 'owner';
   bool secondAlbum = false;
 
+  /// The name of the one person found in the photos; empty finds nobody.
+  String person = '';
+
   /// Lists enough further albums for the list to have its filter.
   bool manyAlbums = false;
   String albumDescription = '';
@@ -300,6 +303,24 @@ class NativeServer extends http.BaseClient {
             'search': {
               'source_types': ['photos/asset'],
             },
+        }, request);
+      case '/api/photos/v1/persons':
+        return _json({
+          'items': [
+            if (person.isNotEmpty)
+              {
+                'id': 'stube:photos:person:$albumUuid',
+                'name': person,
+                'hidden': false,
+                'revision': 1,
+                'cover': {
+                  'face': 'stube:photos:face:$albumUuid',
+                  'asset': photosAsset,
+                  'box': {'x': 0.1, 'y': 0.1, 'width': 0.2, 'height': 0.2},
+                },
+              },
+          ],
+          'next_cursor': null,
         }, request);
       case '/api/photos/v1/album-handoff':
         await holdSuggestion?.future;

@@ -43,7 +43,7 @@ The worker used 966 MB of memory after the start and 1,033 MB at most. It keeps 
 
 ## Where the models come from
 
-The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube uses those two only for households that have switched face recognition on. The people it finds appear in Photos on the web under **People**, where members of the household can name them and open their photos. Everybody sees only people in photos that they may see anyway, and guests see nobody.
+The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube uses those two only for households that have switched face recognition on. The people it finds appear in Photos under **People**, where members of the household can name them and open their photos. Everybody sees only people in photos that they may see anyway, and guests see nobody.
 
 The size and checksum of every file are built into the worker. It checks them after the download and at every start, and does not use a file that differs. The licences are saved beside the models.
 
@@ -206,9 +206,9 @@ Stube can also find the people in your photos. This is off until somebody who ma
 
 1. Open **System → Search**, switch on **Recognise people in photos** and confirm.
 2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
-3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**.
+3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums.
 
-Stube is sometimes wrong. You can correct that on the page of the person:
+Stube is sometimes wrong. You can correct that on the web, on the page of the person:
 
 - **Somebody else is in a photo.** Choose **Select**, then the photos, then **Not this person**.
 - **Somebody is there twice.** Open **More actions → Same person as…**, choose the other one and confirm. This cannot be undone.
