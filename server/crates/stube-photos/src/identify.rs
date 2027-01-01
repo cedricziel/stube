@@ -20,7 +20,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::extract::{
-    HEADER_BYTES, HEADER_LIMIT, collect, parse_video, permanent, read_video_tail, retry,
+    HEADER_BYTES, HEADER_LIMIT, collect, parse_video, permanent, read_exif, read_video_tail, retry,
 };
 
 const IDENTIFY_KIND: &str = "photos.identify";
@@ -238,8 +238,8 @@ async fn identify(
         let tail = read_video_tail(content, &scope, &file, &etag, size).await?;
         parse_video(&head, &tail, size).and_then(|meta| meta.content_identifier)
     } else {
-        crate::meta::exif::parse(&head)
-            .ok()
+        read_exif(content, &scope, &file, &etag, size, &head)
+            .await?
             .and_then(|meta| meta.content_identifier)
     };
 

@@ -1,6 +1,8 @@
 //! EXIF metadata of an image (design D4), parsed by `nom-exif` from the first bytes of the
 //! original.
 
+use std::ops::Range;
+
 use bytes::Bytes;
 use nom_exif::{Exif, ExifTag, MediaParser, MediaSource};
 
@@ -66,14 +68,33 @@ pub fn parse(bytes: &[u8]) -> Result<ExifMeta, ParseError> {
     let head = &bytes[..bytes.len().min(crate::meta::HEADER_BYTES)];
     parse_as_is(head).or_else(|error| {
         // `nom-exif` finds a HEIF image's EXIF only behind an optional `Exif` marker.
-        let tiff = stube_image_size::heif::exif(head).ok_or_else(|| error.clone())?;
-        let meta = parse_as_is(tiff).map_err(|_| error)?;
-        Ok(ExifMeta {
-            // The container says the displayed size; these tags may be from before an edit.
-            width: None,
-            height: None,
-            ..meta
-        })
+        stube_image_size::heif::exif(head)
+            .and_then(parse_tiff)
+            .ok_or(error)
+    })
+}
+
+/// Where the EXIF of a HEIF image is when its first bytes, `head`, end before it does; none when
+/// it is larger than what is read of an image.
+pub(crate) fn beyond(head: &[u8]) -> Option<Range<u64>> {
+    let place = stube_image_size::heif::exif_place(head)?;
+    let length = usize::try_from(place.end - place.start).ok()?;
+    (place.end > head.len() as u64 && (1..=crate::meta::HEADER_BYTES).contains(&length))
+        .then_some(place)
+}
+
+/// Reads the bytes of a HEIF image's EXIF item.
+pub(crate) fn parse_item(item: &[u8]) -> Option<ExifMeta> {
+    stube_image_size::heif::exif_in(item).and_then(parse_tiff)
+}
+
+/// Reads the EXIF a HEIF container holds.
+fn parse_tiff(tiff: &[u8]) -> Option<ExifMeta> {
+    Some(ExifMeta {
+        // The container says the displayed size; these tags may be from before an edit.
+        width: None,
+        height: None,
+        ..parse_as_is(tiff).ok()?
     })
 }
 
