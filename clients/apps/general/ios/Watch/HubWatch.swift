@@ -171,7 +171,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     error: Error?
   ) {
     DispatchQueue.main.async {
-      if activationState == .activated { self.reconnect() }
+      if activationState == .activated && !self.shopping.loading { self.refresh() }
     }
   }
 
