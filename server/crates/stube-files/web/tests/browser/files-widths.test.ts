@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import type { FileNode } from "../../src/api.ts";
 import { mount } from "../../test/mount.ts";
 import {
   HOME,
@@ -33,10 +34,11 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
+  document.documentElement.removeAttribute("style");
 });
 
 /** A folder two levels down with a Markdown file selected, the most the toolbar ever holds. */
-async function open(width: number, height = 700) {
+async function open(width: number, height = 700, more: FileNode[] = []) {
   await page.viewport(width, height);
   const box = document.createElement("div");
   box.style.cssText =
@@ -49,7 +51,7 @@ async function open(width: number, height = 700) {
     route: `/folder/${HERE.id}`,
     api: {
       ...SPACES,
-      ...folder(HERE, [NOTE], [ROOT, PARENT]),
+      ...folder(HERE, [NOTE, ...more], [ROOT, PARENT]),
       "GET /api/v1/household/modules": {
         items: [{ ...NOTES_MODULE, enabled: true, protocols: [] }],
       },
@@ -191,6 +193,142 @@ describe("The toolbar between a phone and a desktop", () => {
         expect(
           el.querySelector('[role=menu][aria-label="More"]')?.textContent,
         ).toContain("Trash");
+    },
+  );
+});
+
+// A browser set to a larger font widens every `rem`; the texts follow where `--text-scale` is set.
+describe("A larger font in the browser", () => {
+  /** The name of a file has room for twelve letters, and nothing lies over the list. */
+  function namesShow(el: HTMLElement): void {
+    const name = el.querySelector<HTMLElement>("[data-node] .name");
+    const details = el.querySelector("aside[aria-label=Details]");
+    if (!name) throw new Error("no name");
+    const probe = document.createElement("span");
+    probe.textContent = "Invoice 2026";
+    probe.style.whiteSpace = "nowrap";
+    name.append(probe);
+    const wanted = probe.getBoundingClientRect().width;
+    probe.remove();
+    const right = name.closest(".title")?.getBoundingClientRect().right ?? 0;
+    expect(
+      right - name.getBoundingClientRect().left,
+      "the name",
+    ).toBeGreaterThanOrEqual(wanted);
+    expect(right).toBeLessThanOrEqual(
+      details?.getBoundingClientRect().left ?? window.innerWidth,
+    );
+  }
+
+  const sizes = [320, 768, 1056, 1280].flatMap((width) =>
+    [16, 24, 32].flatMap((font) =>
+      [1, font / 16].map((scale) => [width, font, scale] as const),
+    ),
+  );
+  it.each([...new Map(sizes.map((size) => [size.join(), size])).values()])(
+    "names_and_path_show_at_%i_px_with_a_font_of_%i_px_and_text_%f",
+    async (width, font, scale) => {
+      const root = document.documentElement.style;
+      root.fontSize = `${String(font)}px`;
+      root.setProperty("--text-scale", String(scale));
+      const el = await open(width);
+      await fits(el);
+      namesShow(el);
+      await openDetails(el);
+      // One pane: the details are a page of their own.
+      if (!el.querySelector(".main")?.checkVisibility()) return;
+      await fits(el);
+      namesShow(el);
+    },
+  );
+});
+
+describe("A long word in the path", () => {
+  // The fallback font differs between computers; wide letters stand in for a wide one.
+  it.each([0, 0.1, 0.25])(
+    "breaks_instead_of_widening_the_window_with_letters_%f_em_apart",
+    async (apart) => {
+      const root = document.documentElement.style;
+      root.fontSize = "32px";
+      root.setProperty("--text-scale", "2");
+      const sheet = document.createElement("style");
+      sheet.textContent = `.trail * { letter-spacing: ${String(apart)}em }`;
+      document.head.append(sheet);
+      cleanup.push(() => {
+        sheet.remove();
+      });
+      const el = await open(320);
+      await fits(el);
+      const names = [...el.querySelectorAll(".trail li > :last-child")];
+      expect(names.length).toBeGreaterThan(1);
+      for (const name of names)
+        expect(
+          name.getBoundingClientRect().right,
+          name.textContent,
+        ).toBeLessThanOrEqual(
+          el.querySelector(".trail")?.getBoundingClientRect().right ?? 0,
+        );
+    },
+  );
+});
+
+describe("Details as a page of their own", () => {
+  const MANY = Array.from({ length: 60 }, (_, i) =>
+    node(fileId(100 + i), `page ${String(i).padStart(2, "0")}.pdf`, {
+      media_type: "application/pdf",
+    }),
+  );
+
+  it.each([
+    [768, 32, "toolbar"],
+    [768, 32, "row"],
+    [390, 16, "toolbar"],
+    [390, 16, "row"],
+  ])(
+    "closing_returns_to_the_same_place_and_focus_at_%i_px_with_a_font_of_%i_px_from_the_%s",
+    async (width, font, from) => {
+      document.documentElement.style.fontSize = `${String(font)}px`;
+      const el = await open(width, 700, MANY);
+      const list = el.querySelector<HTMLElement>("[role=listbox]");
+      if (!list) throw new Error("no list");
+      list.scrollTop = 1200;
+      const row = await waitFor(() => {
+        const found = [
+          ...list.querySelectorAll<HTMLElement>("[data-node]"),
+        ].find((each) => {
+          const box = each.getBoundingClientRect();
+          return box.top > 300 && box.bottom < 600;
+        });
+        if (!found) throw new Error("no row in view");
+        return found;
+      });
+      await userEvent.click(row);
+      const place = list.scrollTop;
+      const top = row.getBoundingClientRect().top;
+      const active = list.getAttribute("aria-activedescendant");
+
+      if (from === "toolbar") await openDetails(el);
+      else {
+        await userEvent.click(row, { button: "right" });
+        await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
+      }
+      await waitFor(() => {
+        expect(el.querySelector(".main")?.checkVisibility()).toBe(false);
+      });
+      expect(region(), "opened").toBe("details");
+      await userEvent.click(
+        page.getByRole("button", { name: "Close details" }),
+      );
+
+      await waitFor(() => {
+        expect(list.checkVisibility()).toBe(true);
+        expect(list.scrollTop).toBe(place);
+        expect(row.isConnected && row.getBoundingClientRect().top).toBe(top);
+      });
+      expect(list.getAttribute("aria-activedescendant")).toBe(active);
+      expect(document.activeElement).toBe(
+        from === "row" ? list : button(el, "More"),
+      );
     },
   );
 });
