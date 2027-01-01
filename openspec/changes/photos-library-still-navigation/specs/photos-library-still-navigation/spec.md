@@ -336,12 +336,17 @@ The viewer SHALL keep the leading "Back to Library" control. Previous, Next and 
 
 ### Requirement: Refresh, session and access changes close the viewer immediately
 
-A change of the session generation (the active `AccountSession`), the refresh generation, the accepted month-response token (`PhotosLibraryAcceptedMonth`, no longer accepted by `isAcceptedMonth`) or Library access SHALL clear the viewer's bytes, decoded entry, paint and semantics on that frame and close it, with no rebind. A session change always clears and resets the Library; a refresh does not. A 401 shows the reauthentication state without signing out.
+A change of the session generation (the active `AccountSession`), the refresh generation, the accepted month token (`PhotosLibraryAcceptedMonth`) or Library access SHALL clear the viewer's bytes, decoded entry, paint and semantics on that frame and close it. The one exception: a read made beside kept photos moves the still to the new token that holds its photo. A session change always clears and resets the Library; a refresh does not. A 401 shows the reauthentication state without signing out.
 
 #### Scenario: Refresh generation changes while viewing
 
-- **WHEN** the refresh generation changes or the accepted month-response token is replaced while the viewer is open, with or without navigation
+- **WHEN** the refresh generation changes or the accepted month-response token is replaced while the viewer is open, other than by a read beside kept photos, with or without navigation
 - **THEN** on that frame the viewer clears and closes, including when B, reached by navigation, was dropped by the refresh
+
+#### Scenario: Back after a moment away
+
+- **WHEN** the Library keeps its photos, and the app returns to the foreground with a viewer open
+- **THEN** the viewer stays open while its photo is still there, also when the read is refused, and closes when the photo is gone, access was taken or the sign-in ended
 
 #### Scenario: Session change is distinct from refresh
 

@@ -25,6 +25,7 @@ bool _photos(String path) => path.startsWith('/api/photos/');
 void main() {
   late Phone phone;
   late RefusingClient server;
+  late NativeServer photos;
   late HouseholdServer households;
   late AccountSession session;
   late AccountSessions sessions;
@@ -39,8 +40,9 @@ void main() {
       navModule('files', 'Files', icon: 'folder'),
       navModule('photos', 'Photos', icon: 'photos'),
     ];
+    photos = NativeServer(households);
     server = RefusingClient(
-      NativeServer(households)
+      photos
         // One transparent pixel, so the viewer has a picture and offers its actions.
         ..preview = base64Decode(
           'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC'
@@ -297,6 +299,75 @@ void main() {
     await until(tester, find.byType(NavigationBar), 'the new shell');
     await leaveHome(tester);
     await library(tester);
+  });
+
+  /// Opens the first photo, leaves Hub after [change] and waits until Hub has read again.
+  Future<Finder> awayFromPhoto(
+    WidgetTester tester,
+    void Function() change,
+  ) async {
+    await open(tester);
+    await library(tester);
+    await tester.tapAt(tester.getTopLeft(tiles.first) + const Offset(4, 4));
+    await until(tester, find.byTooltip('Photo info'), "the viewer's actions");
+    change();
+    final asked = server.asked.length;
+    await comeBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => server.asked.length > asked,
+      what: 'Hub to read again',
+    );
+    await tester.pump(const Duration(seconds: 2));
+    await settle(tester);
+    return find.byType(PhotosLibraryStillPreview);
+  }
+
+  testWidgets('an open photo stays after a moment away', (tester) async {
+    final viewer = await awayFromPhoto(tester, () {});
+    expect(viewer, findsOneWidget);
+  });
+
+  testWidgets('an open photo stays when the read on return is refused', (
+    tester,
+  ) async {
+    final viewer = await awayFromPhoto(tester, () => server.refuses = _photos);
+    await until(tester, banner, 'the banner');
+    expect(viewer, findsOneWidget);
+  });
+
+  testWidgets('an open photo that is gone closes on return', (tester) async {
+    final viewer = await awayFromPhoto(tester, () {
+      photos
+        ..libraryIds = [
+          'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4e9',
+        ]
+        ..libraryVersion = 1;
+    });
+    await settleOrFail(
+      tester,
+      done: () => viewer.evaluate().isEmpty,
+      what: 'the viewer to close',
+    );
+  });
+
+  testWidgets('an open photo closes when access was taken', (tester) async {
+    final viewer = await awayFromPhoto(tester, () => server.forbids = _photos);
+    await settleOrFail(
+      tester,
+      done: () => viewer.evaluate().isEmpty && tiles.evaluate().isEmpty,
+      what: 'the photo to go',
+    );
+  });
+
+  testWidgets('an ended sign-in signs out with a photo open', (tester) async {
+    await awayFromPhoto(
+      tester,
+      () => server
+        ..refuses = _photos
+        ..ended = true,
+    );
+    await settleOrFail(tester, done: () => signedOut > 0, what: 'the sign-out');
   });
 
   testWidgets('albums stay while refused', (tester) async {

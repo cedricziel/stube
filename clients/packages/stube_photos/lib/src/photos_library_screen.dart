@@ -66,6 +66,19 @@ class _OpenStill {
 
   /// The month of the photo shown.
   PhotosLibraryAcceptedMonth accepted;
+
+  /// The body that replaced one, where it still holds the photo that was shown.
+  final successors = Expando<PhotosLibraryAcceptedMonth>();
+
+  /// [body], or what has replaced it since.
+  PhotosLibraryAcceptedMonth followed(PhotosLibraryAcceptedMonth body) {
+    var latest = body;
+    for (var next = successors[body]; next != null; next = successors[next]) {
+      latest = next;
+    }
+    return latest;
+  }
+
   final ValueNotifier<PhotosTimelineBucketItem> current;
 
   /// The neighboring month being read to move into.
@@ -1167,13 +1180,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _readAgain = false;
       widget.onRefreshStarted?.call();
       _requestRefreshGeneration = loader.refreshGeneration();
-      loader.adoptRefresh(carry: _thumbnailLoader.carry);
+      loader.adoptRefresh(carry: _carryShown);
       try {
         final look = await loader.stageLook();
         if (!current()) return;
         // Null means another read of the index took over.
         if (look == null) continue;
-        applied = loader.applyLook(look, carry: _thumbnailLoader.carry);
+        applied = loader.applyLook(look, carry: _carryShown);
         // The view moved on to a month that was not read.
         if (!applied) _readAgain = true;
       } on Object catch (error) {
@@ -1191,6 +1204,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     _thumbnailLoader.forgetRefusals();
     _showMonthsInView();
+  }
+
+  /// Moves what is shown to the month bodies that replace its own: the thumbnails, and the open
+  /// photo while its body still holds it. One that is gone stays with the old body and closes.
+  void _carryShown(
+    Map<PhotosLibraryAcceptedMonth, PhotosLibraryAcceptedMonth> replaced,
+  ) {
+    _thumbnailLoader.carry(replaced);
+    final still = _still;
+    if (still == null) return;
+    final next = replaced[still.accepted];
+    final item = still.current.value;
+    if (next != null && next.containsRendition(item.id, item.thumbV)) {
+      still.successors[still.accepted] = next;
+      still.accepted = next;
+    }
   }
 
   /// Keeps the photos on screen over [error], where that takes no one's decision away.
@@ -3145,7 +3174,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             identical(owner, _loader) &&
             identical(session, widget.session) &&
             generation == _loadGeneration &&
-            owner.containsAcceptedItem(accepted, item),
+            owner.containsAcceptedItem(still.followed(accepted), item),
         createClient: createClient,
         openSourceFile: widget.openSourceFile,
         sendCopy: widget.sendCopy,
@@ -3173,10 +3202,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               !identical(owner, _loader) ||
               !identical(session, widget.session) ||
               generation != _loadGeneration ||
-              !owner.containsAcceptedItem(accepted, item)) {
+              !owner.containsAcceptedItem(still.followed(accepted), item)) {
             return;
           }
-          if (owner.removeAcceptedItem(accepted, item)) {
+          if (owner.removeAcceptedItem(still.followed(accepted), item)) {
             _thumbnailLoader.evict(item.id);
           }
         },
