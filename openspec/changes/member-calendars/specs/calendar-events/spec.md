@@ -183,8 +183,9 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 
 #### Scenario: Deletion without access or revision
 
-- **WHEN** a guest, a caller without `calendar:write` or a member of another household deletes an event, or the request names no revision
-- **THEN** REST and MCP answer 403 `urn:stube:problem:forbidden`, 404 `urn:stube:problem:not-found` or 400 `urn:stube:problem:validation`, CalDAV answers 403, 404 or 428, and the event stays
+- **WHEN** a guest, a caller without `calendar:write` or a member of another household deletes an event, or a REST or MCP request names no revision
+- **THEN** REST and MCP answer 403 `urn:stube:problem:forbidden`, 404 `urn:stube:problem:not-found` or 400 `urn:stube:problem:validation`, CalDAV answers 403 or 404, and the event stays
+- **AND** a CalDAV `PUT` or `DELETE` without a condition changes or deletes what is there, or creates or answers 404 where nothing is, while a wildcard, repeated or unreadable condition answers 428, as defined in [`contacts-without-condition`](../../../dav-writes-without-condition/specs/contacts-without-condition/spec.md)
 
 #### Scenario: Deletion by a caller who may not read
 

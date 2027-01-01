@@ -45,5 +45,5 @@ About 400 lines. A person finds and restores what Thunderbird replaced. Groups 3
 Three pull requests, about 450 lines each.
 
 - [x] 5.1 Start with the tests of 2.2 to 2.4 for events, `a_series_comes_back_with_its_changed_days`, `some_days_of_a_series_are_an_edit`, `a_subscription_keeps_nothing` and `restored_event_rings_once`. Add the migration, keeping, routes and tools.
-- [ ] 5.2 Start with `submit_my_changes_anyway`, `same_event_twice_keeps_one`, `event_delete_without_a_condition`, `subscribed_event_stays_read_only` and `conditional_event_writes_answer_as_before`. Accept both, and amend `member-calendars` and `household-calendar`.
+- [x] 5.2 Start with `submit_my_changes_anyway`, `same_event_twice_keeps_one`, `event_delete_without_a_condition`, `subscribed_event_stays_read_only` and `conditional_event_writes_answer_as_before`. Accept both, and amend `member-calendars` and `household-calendar`.
 - [ ] 5.3 Start with the screen tests of 4.1 for events. Add **Recently deleted** to the menu of each calendar that can be changed, and update the calendar guide with pictures. Repeat the Thunderbird check for "Submit my changes anyway" and update the events row in #2635. Close #3681 when its list is done.
