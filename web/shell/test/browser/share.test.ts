@@ -1,5 +1,6 @@
 import { mount, unmount } from "svelte";
 import { expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import { axeViolations } from "../../../packages/ui/test/axe.ts";
 import GuestPage from "../../src/GuestPage.svelte";
 
@@ -25,7 +26,10 @@ export function mount(el, ctx) {
       ctx.window.setTitle("Speeches");
       el.append(" opened");
     };
-    el.append(open);
+    const save = document.createElement("button");
+    save.textContent = "Save";
+    save.onclick = () => ctx.toast("The browser takes care of it.");
+    el.append(open, save);
   };
   show();
   return { unmount() { el.textContent = ""; } };
@@ -92,6 +96,20 @@ const button = (target: HTMLElement, name: string) =>
     return found;
   });
 
+const fixture = (entry: string) =>
+  Response.json({
+    build: "1",
+    bundle: {
+      entry,
+      css: [],
+      contract: "^1",
+      runtime: "bundled",
+      windows: { multi: false },
+      backgrounds: [],
+      accepts: [],
+    },
+  });
+
 it("password_link_mounts_fixture_module_in_link_mode", async () => {
   const entry = URL.createObjectURL(
     new Blob([FIXTURE], { type: "text/javascript" }),
@@ -107,18 +125,7 @@ it("password_link_mounts_fixture_module_in_link_mode", async () => {
           : new Response(null, { status: 401 });
       }
       expect(path).toBe("/ui/link-entry/fixture");
-      return Response.json({
-        build: "1",
-        bundle: {
-          entry,
-          css: [],
-          contract: "^1",
-          runtime: "bundled",
-          windows: { multi: false },
-          backgrounds: [],
-          accepts: [],
-        },
-      });
+      return fixture(entry);
     },
     async (target, sent) => {
       await says(target, "This link has a password.");
@@ -142,6 +149,37 @@ it("password_link_mounts_fixture_module_in_link_mode", async () => {
     },
   );
   URL.revokeObjectURL(entry);
+});
+
+it("a_notice_covers_nothing_of_the_shared_view", async () => {
+  await page.viewport(320, 640);
+  const entry = URL.createObjectURL(
+    new Blob([FIXTURE], { type: "text/javascript" }),
+  );
+  await withPage(
+    ({ path }) =>
+      path.endsWith("/redeem") ? Response.json(granted) : fixture(entry),
+    async (target) => {
+      const view = () =>
+        target.querySelector("main")?.getBoundingClientRect().bottom ?? NaN;
+      const save = await button(target, "Save");
+      const before = view();
+      save.click();
+      save.click();
+      await says(target, "The browser takes care of it.");
+      const notices = target.querySelectorAll(".toast");
+      expect(notices).toHaveLength(1);
+      const notice = notices[0]?.getBoundingClientRect();
+      expect(notice?.top).toBeGreaterThanOrEqual(view());
+      expect(notice?.bottom).toBeLessThanOrEqual(640);
+      (await button(target, "")).click();
+      await vi.waitFor(() => {
+        expect(view()).toBe(before);
+      });
+    },
+  );
+  URL.revokeObjectURL(entry);
+  await page.viewport(1280, 720);
 });
 
 it("rate_limited_disables_form_until_retry_after", async () => {

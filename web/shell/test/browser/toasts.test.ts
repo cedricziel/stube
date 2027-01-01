@@ -35,4 +35,29 @@ describe("toast region", () => {
     expect(region?.textContent).not.toContain("Moved to Trash");
     await unmount(view);
   });
+
+  it("the_same_notice_again_takes_the_place_of_the_first", async () => {
+    const toasts = new Toasts();
+    const view = mount(ToastRegion, {
+      target: document.body,
+      props: { toasts },
+    });
+    const shown = () => {
+      flushSync();
+      return [...document.querySelectorAll(".message")].map(
+        (message) => message.textContent,
+      );
+    };
+    toasts.show("Saving");
+    toasts.show("Moved");
+    toasts.show("Saving");
+    expect(shown()).toEqual(["Moved", "Saving"]);
+
+    // Each of these undoes something else.
+    const action = { label: "Undo", run: () => undefined };
+    toasts.show("Deleted", { action });
+    toasts.show("Deleted", { action });
+    expect(shown()).toEqual(["Moved", "Saving", "Deleted", "Deleted"]);
+    await unmount(view);
+  });
 });
