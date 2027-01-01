@@ -27,6 +27,7 @@ stube-sdk.workspace = true
 stube-web-embed.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 sqlx = { workspace = true, features = ["json", "postgres", "uuid"] }
+tracing.workspace = true
 unicode-normalization.workspace = true
 utoipa.workspace = true
 uuid = { workspace = true, features = ["v7", "serde"] }
