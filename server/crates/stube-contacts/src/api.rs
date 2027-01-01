@@ -1,5 +1,5 @@
 mod contribute;
-mod transfer;
+pub(crate) mod transfer;
 pub(crate) mod write;
 use crate::{
     Place, books, details, import, manage, photo, save,
@@ -123,8 +123,10 @@ pub(super) async fn target(
     let href = args["card"].as_str().or_else(|| args["href"].as_str())?;
     let found = details::name_of(ctx, p, args["book"].as_str(), href).await;
     if action == "delete_card" {
-        let name = found.map_or_else(|| href.to_owned(), |(book, name)| format!("{book}: {name}"));
-        return Some(format!("{name} (restorable for 30 days)"));
+        return Some(found.map_or_else(
+            || format!("Restorable for 30 days: {href}"),
+            |(book, name)| format!("{book}, restorable for 30 days: {name}"),
+        ));
     }
     if action == "move_card" {
         let to = transfer::destination(ctx, p, args).await;

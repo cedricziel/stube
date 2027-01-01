@@ -10108,14 +10108,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller cannot change what is in the address book */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
+                content?: never;
             };
             /** @description Unknown, deleted or hidden address book */
             404: {
@@ -10172,16 +10170,14 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing scope or permission */
+            /** @description The caller cannot change what is in the address book */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
+                content?: never;
             };
-            /** @description Unknown, deleted or hidden deletion */
+            /** @description Unknown or hidden address book or deletion, or the 30 days are over */
             404: {
                 headers: {
                     [name: string]: unknown;

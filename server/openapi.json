@@ -15034,14 +15034,7 @@
             "description": "Missing or invalid credentials"
           },
           "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing scope or permission"
+            "description": "The caller cannot change what is in the address book"
           },
           "404": {
             "description": "Unknown, deleted or hidden address book"
@@ -15134,17 +15127,10 @@
             "description": "Missing or invalid credentials"
           },
           "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing scope or permission"
+            "description": "The caller cannot change what is in the address book"
           },
           "404": {
-            "description": "Unknown, deleted or hidden deletion"
+            "description": "Unknown or hidden address book or deletion, or the 30 days are over"
           },
           "422": {
             "content": {

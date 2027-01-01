@@ -4,7 +4,7 @@
 use crate::{
     Books, Card, Place,
     api::{
-        missing,
+        transfer,
         write::{Repeat, answer, body, field, input, respond, take},
     },
     birthdays, kept,
@@ -19,14 +19,15 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use http::Method;
+use http::{HeaderMap, Method};
 use serde::Serialize;
 use serde_json::{Value, json};
 use stube_sdk::{
-    CoreProblem, FieldError, ModuleCtx, ModuleError, Page, PageRequest, Principal, Problem,
-    RouteMeta, RouteSpec,
+    CoreProblem, FieldError, Language, ModuleCtx, ModuleError, Page, PageRequest, Principal,
+    Problem, RouteMeta, RouteSpec,
     db::sqlx::{self, types::Json as SqlJson},
-    http::HouseholdPrincipal,
+    http::{HouseholdPrincipal, Json},
+    language::{VARY_BY_LANGUAGE, VaryByLanguage},
     mcp::{OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec},
     openapi::openapi::Components,
     query_fingerprint,
@@ -56,7 +57,8 @@ struct ContactDeletion {
 struct StoredDeletion {
     id: Uuid,
     summary: Option<SqlJson<Summary>>,
-    payload: String,
+    /// Only without a summary, because a card can hold a photo of 1 MiB.
+    payload: Option<String>,
     reason: String,
     kept_at: OffsetDateTime,
     restorable_until: OffsetDateTime,
@@ -69,6 +71,7 @@ struct KeptCard {
     uid: String,
     payload: String,
     revision: i64,
+    reason: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -117,20 +120,19 @@ fn timestamp(time: OffsetDateTime) -> Result<String, Problem> {
 
 /// The name of a kept contact: from its summary, or read from the payload when the summary was
 /// never stored. A card that cannot be read gets the words that the list of contacts uses.
-fn kept_name(row: &StoredDeletion) -> String {
-    if let Some(SqlJson(summary)) = &row.summary
-        && !summary.name.is_empty()
-    {
-        return summary.name.clone();
-    }
-    if let Some(card) = Card::parse(&row.payload) {
-        let name = card.summary().name;
-        if !name.is_empty() {
-            return name;
-        }
-    }
-    let SqlJson(unreadable) = summaries::unreadable();
-    unreadable.name
+fn kept_name(
+    summary: Option<SqlJson<Summary>>,
+    payload: Option<&str>,
+    language: Language,
+) -> String {
+    let SqlJson(summary) = summary
+        .or_else(|| {
+            payload
+                .and_then(Card::parse)
+                .map(|card| summaries::of(&card))
+        })
+        .unwrap_or_else(summaries::unreadable);
+    summary.said_in(language).name
 }
 
 /// The books that the caller can see, for the live UIDs of a phone move.
@@ -146,6 +148,7 @@ async fn page(
     principal: &Principal,
     name: BookName<'_>,
     request: &PageRequest,
+    language: Language,
 ) -> Result<Page<ContactDeletion>, Problem> {
     let mut books = Books::open(ctx, principal, false).await?;
     let place = name.find(&books)?;
@@ -167,7 +170,8 @@ async fn page(
     let (own, shared) = visible_books(&books);
     let household = books.tx.household().uuid();
     let mut rows: Vec<StoredDeletion> = sqlx::query_as(
-        "SELECT id,summary,payload,reason,kept_at,kept_at + interval '30 days' AS restorable_until
+        "SELECT id,summary,CASE WHEN summary IS NULL THEN payload END AS payload,
+                reason,kept_at,kept_at + interval '30 days' AS restorable_until
          FROM kept_cards
          WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2
            AND kept_at > now() - interval '30 days'
@@ -203,12 +207,12 @@ async fn page(
         None
     };
     let items = rows
-        .iter()
+        .into_iter()
         .map(|row| {
             Ok(ContactDeletion {
                 id: row.id,
-                name: kept_name(row),
-                reason: row.reason.clone(),
+                name: kept_name(row.summary, row.payload.as_deref(), language),
+                reason: row.reason,
                 kept_at: timestamp(row.kept_at)?,
                 restorable_until: timestamp(row.restorable_until)?,
             })
@@ -221,30 +225,13 @@ async fn list(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
     Path(id): Path<String>,
+    asked: HeaderMap,
     query: Result<Query<PageRequest>, QueryRejection>,
-) -> Result<stube_sdk::http::Json<Page<ContactDeletion>>, Problem> {
+) -> Result<(VaryByLanguage, Json<Page<ContactDeletion>>), Problem> {
     let Query(request) = query.map_err(|e| invalid(&e))?;
-    let page = page(&ctx, &p, BookName::Path(&id), &request).await?;
-    Ok(stube_sdk::http::Json(page))
-}
-
-/// Opens the books for restoring: both the read and the write scope are needed, because the
-/// answer names the restored contact and a hidden row must look like an unknown one.
-async fn open_restore(ctx: &ModuleCtx, principal: &Principal) -> Result<Books, Problem> {
-    let books = Books::open(ctx, principal, true).await?;
-    books.readable()?;
-    Ok(books)
-}
-
-async fn next_version(
-    tx: &mut stube_sdk::scope::HouseholdTx,
-    revision: i64,
-) -> Result<i64, Problem> {
-    sqlx::query_scalar("SELECT core.next_version($1)")
-        .bind(revision)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(database_error)
+    let language = ctx.reader_language(&p, &asked).await;
+    let page = page(&ctx, &p, BookName::Path(&id), &request, language).await?;
+    Ok((VARY_BY_LANGUAGE, Json(page)))
 }
 
 async fn taken_id(
@@ -281,39 +268,46 @@ async fn taken_href(
     Ok(taken)
 }
 
-async fn remove_kept(
-    tx: &mut stube_sdk::scope::HouseholdTx,
-    household: Uuid,
-    deletion: Uuid,
-) -> Result<(), Problem> {
-    sqlx::query("DELETE FROM kept_cards WHERE household_id=$1 AND id=$2")
-        .bind(household)
-        .bind(deletion)
-        .execute(tx.conn())
-        .await
-        .map_err(database_error)?;
-    Ok(())
-}
-
-async fn lock_kept(books: &mut Books, place: Place, deletion: Uuid) -> Result<KeptCard, Problem> {
-    let household = books.tx.household().uuid();
-    let caller = books.caller;
+/// Takes the row out first, so that it does not count when a limit drops the oldest ones. A
+/// restore that fails rolls back and the row stays.
+async fn take_kept(books: &mut Books, place: Place, deletion: Uuid) -> Result<KeptCard, Problem> {
     sqlx::query_as(
-        "SELECT card_id,href,uid,payload,revision
-         FROM kept_cards
+        "DELETE FROM kept_cards
          WHERE household_id=$1 AND id=$2 AND book_id IS NOT DISTINCT FROM $3
            AND kept_at > now() - interval '30 days'
            AND (seen_by IS NULL OR $4 = ANY(seen_by))
-         FOR UPDATE",
+         RETURNING card_id,href,uid,payload,revision,reason",
     )
-    .bind(household)
+    .bind(books.tx.household().uuid())
     .bind(deletion)
     .bind(place.column())
-    .bind(caller)
+    .bind(books.caller)
     .fetch_optional(books.tx.conn())
     .await
     .map_err(database_error)?
     .ok_or_else(unavailable)
+}
+
+/// Turns what was deleted of a contact into earlier versions of it once the contact is back. A
+/// list leaves out a deletion whose contact is there, and a later version would be lost.
+/// `SKIP LOCKED` is for the same reason as in `kept`.
+async fn keep_as_replaced(books: &mut Books, place: Place, uid: &str) -> Result<(), Problem> {
+    sqlx::query(
+        "UPDATE kept_cards SET reason='replaced'
+         WHERE household_id=$1 AND id IN (
+           SELECT id FROM kept_cards
+           WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2
+             AND uid=$3 AND reason='deleted'
+           FOR UPDATE SKIP LOCKED
+         )",
+    )
+    .bind(books.tx.household().uuid())
+    .bind(place.column())
+    .bind(uid)
+    .execute(books.tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(())
 }
 
 async fn lock_current(
@@ -341,14 +335,11 @@ async fn lock_current(
 async fn restore_over_current(
     books: &mut Books,
     place: Place,
-    deletion: Uuid,
     kept: &KeptCard,
     current: CurrentCard,
 ) -> Result<Value, Problem> {
-    let household = books.tx.household().uuid();
     if same_lines(&current.payload, &kept.payload) {
         let card = Card::parse(&current.payload).ok_or_else(internal)?;
-        remove_kept(&mut books.tx, household, deletion).await?;
         return Ok(crate::details::shown(
             place,
             &current.href,
@@ -357,7 +348,6 @@ async fn restore_over_current(
         ));
     }
     let kept_card = Card::parse(&kept.payload).ok_or_else(internal)?;
-    let revision = next_version(&mut books.tx, current.revision).await?;
     kept::keep(
         &books.ctx,
         &mut books.tx,
@@ -369,14 +359,13 @@ async fn restore_over_current(
             uid: kept.uid.clone(),
             payload: current.payload,
             summary: current.summary,
-            revision,
+            revision: current.revision,
         },
     )
     .await?;
     let etag = books
         .replace(place, &current.href, current.etag, &kept_card)
         .await?;
-    remove_kept(&mut books.tx, household, deletion).await?;
     Ok(crate::details::shown(
         place,
         &current.href,
@@ -402,7 +391,6 @@ async fn free_href(books: &mut Books, place: Place, preferred: &str) -> Result<S
 async fn restore_into_book(
     books: &mut Books,
     place: Place,
-    deletion: Uuid,
     kept: &KeptCard,
 ) -> Result<Value, Problem> {
     let household = books.tx.household().uuid();
@@ -419,7 +407,12 @@ async fn restore_into_book(
         return Err(Problem::core(CoreProblem::InsufficientStorage));
     }
     let card = Card::parse(&kept.payload).ok_or_else(internal)?;
-    let id = match kept.card_id {
+    // Only a deletion knows the last revision of its ID. Search would ignore an earlier version
+    // that comes back with an ID whose later revisions it has seen.
+    let last_id = kept
+        .card_id
+        .filter(|_| kept.reason == Reason::Deleted.as_str());
+    let id = match last_id {
         Some(id) if !taken_id(&mut books.tx, household, id).await? => id,
         _ => Uuid::now_v7(),
     };
@@ -449,25 +442,18 @@ async fn restore_into_book(
     books
         .found(place, (id, revision, etag), Words::of(&card))
         .await?;
-    remove_kept(&mut books.tx, household, deletion).await?;
+    keep_as_replaced(books, place, &kept.uid).await?;
     Ok(crate::details::shown(place, &href, etag, &card))
 }
 
 async fn restore_card(books: &mut Books, place: Place, deletion: Uuid) -> Result<Value, Problem> {
     books.lock(place).await?;
-    let kept = lock_kept(books, place, deletion).await?;
+    let kept = take_kept(books, place, deletion).await?;
     let current = lock_current(books, place, &kept.uid).await?;
     match current {
-        Some(current) => restore_over_current(books, place, deletion, &kept, current).await,
-        None => restore_into_book(books, place, deletion, &kept).await,
+        Some(current) => restore_over_current(books, place, &kept, current).await,
+        None => restore_into_book(books, place, &kept).await,
     }
-}
-
-/// Whether an earlier answer may be given again. Who has lost the book since gets the 404 of an
-/// unknown one.
-fn still_theirs(books: &Books, value: &Value) -> Result<(), Problem> {
-    let book = value["book"].as_str().ok_or_else(missing)?;
-    books.named(book).map(|_| ())
 }
 
 async fn restore_route(
@@ -476,10 +462,10 @@ async fn restore_route(
     Path((id, deletion)): Path<(String, String)>,
     (completion, replay): Repeat,
 ) -> Result<Response, Problem> {
-    let mut books = open_restore(&ctx, &p).await?;
+    let mut books = transfer::open(&ctx, &p).await?;
     let place = books.numbered(&id)?;
     if let Some(Extension(stored)) = replay {
-        still_theirs(&books, &body(&stored.body)?)?;
+        transfer::still_theirs(&books, &body(&stored.body)?)?;
         return respond(books, stored).await;
     }
     let deletion = parse_deletion(&deletion)?;
@@ -493,9 +479,9 @@ async fn restore_tool(
     mut args: Value,
 ) -> Result<Value, Problem> {
     let p = call.principal();
-    let mut books = open_restore(ctx, p).await?;
+    let mut books = transfer::open(ctx, p).await?;
     let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
-        still_theirs(&books, value)?;
+        transfer::still_theirs(&books, value)?;
         value.clone()
     } else {
         let book =
@@ -530,7 +516,14 @@ async fn list_tool(
 ) -> Result<Value, Problem> {
     let book = take(&mut args, "book").ok_or_else(|| field("/book", "Name the address book."))?;
     let request: PageRequest = input(args)?;
-    let page = page(ctx, call.principal(), BookName::Tool(&book), &request).await?;
+    let page = page(
+        ctx,
+        call.principal(),
+        BookName::Tool(&book),
+        &request,
+        Language::English,
+    )
+    .await?;
     Ok(json!(page))
 }
 
@@ -548,63 +541,58 @@ pub(crate) async fn call(
     }
 }
 
-/// What an assistant asks before it restores a contact: the address book, the contact's name
-/// and, when a current version would be replaced, that it is kept. Only a caller with
-/// `contacts:read` sees names.
+/// What an assistant asks before it restores a contact: the address book, whether a current
+/// version is replaced, and the contact's name. The name comes last, so that it cannot stand in
+/// for the rest. Who may not read gets back only the ID that they sent.
 pub(crate) async fn question(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Option<String> {
-    let mut books = Books::open(ctx, p, true).await.ok()?;
-    let place = books.named(args["book"].as_str()?).ok()?;
-    let deletion = args["deletion"].as_str()?.parse::<Uuid>().ok()?;
-    let readable = books.readable().is_ok();
-    let words = if readable {
-        books.words(place).await.ok()?
-    } else {
-        "This address book".to_owned()
-    };
-    let household = books.tx.household().uuid();
-    let found: Option<(Option<String>, String, String)> = sqlx::query_as(
-        "SELECT summary->>'name',payload,uid FROM kept_cards
+    let sent = args["deletion"].as_str()?;
+    Some(
+        described(ctx, p, args["book"].as_str()?, sent)
+            .await
+            .unwrap_or_else(|| sent.to_owned()),
+    )
+}
+
+async fn described(ctx: &ModuleCtx, p: &Principal, book: &str, deletion: &str) -> Option<String> {
+    let mut books = transfer::open(ctx, p).await.ok()?;
+    let place = books.named(book).ok()?;
+    let (summary, payload, uid): (Option<SqlJson<Summary>>, String, String) = sqlx::query_as(
+        "SELECT summary,payload,uid FROM kept_cards
          WHERE household_id=$1 AND id=$2 AND book_id IS NOT DISTINCT FROM $3
            AND kept_at > now() - interval '30 days'
            AND (seen_by IS NULL OR $4 = ANY(seen_by))",
     )
-    .bind(household)
-    .bind(deletion)
+    .bind(books.tx.household().uuid())
+    .bind(deletion.parse::<Uuid>().ok()?)
     .bind(place.column())
     .bind(books.caller)
     .fetch_optional(books.tx.conn())
     .await
+    .ok()??;
+    let current: Option<String> = sqlx::query_scalar(
+        "SELECT payload FROM cards
+         WHERE household_id=$1 AND uid=$2 AND book_id IS NOT DISTINCT FROM $3",
+    )
+    .bind(books.tx.household().uuid())
+    .bind(&uid)
+    .bind(place.column())
+    .fetch_optional(books.tx.conn())
+    .await
     .ok()?;
-    let mut name = deletion.to_string();
-    let mut replaces = false;
-    if readable && let Some((summary, payload, uid)) = found {
-        if let Some(summary) = summary.filter(|name| !name.is_empty()) {
-            name = summary;
-        } else if let Some(card) = Card::parse(&payload) {
-            let parsed = card.summary().name;
-            if !parsed.is_empty() {
-                name = parsed;
-            }
-        }
-        let current: Option<String> = sqlx::query_scalar(
-            "SELECT payload FROM cards
-             WHERE household_id=$1 AND uid=$2 AND book_id IS NOT DISTINCT FROM $3",
-        )
-        .bind(household)
-        .bind(&uid)
-        .bind(place.column())
-        .fetch_optional(books.tx.conn())
-        .await
-        .ok()?;
-        replaces = current.is_some_and(|current| !same_lines(&current, &payload));
-    }
+    let words = books.words(place).await.ok()?;
     books.commit().await.ok()?;
-    let suffix = if replaces {
-        " (replaces the current version, which is kept)"
+    let replaces = if current.is_some_and(|current| !same_lines(&current, &payload)) {
+        ", replaces the current version, which is kept"
     } else {
         ""
     };
-    Some(format!("{words}: {name}{suffix}"))
+    let name = kept_name(summary, Some(&payload), Language::English);
+    let name = if name.contains(char::is_alphanumeric) {
+        &name
+    } else {
+        deletion
+    };
+    Some(format!("{words}{replaces}: {name}"))
 }
 
 fn reason_schema() -> Value {
@@ -654,6 +642,7 @@ pub(crate) fn contribute(out: &mut stube_sdk::Contributions) -> Result<(), Modul
                 "description":"What was deleted or replaced in the address book in the last 30 days, the newest first",
                 "content":{"application/json":{"schema":{"$ref":"#/components/schemas/ContactDeletionPage"}}}
             },
+            "403":{"description":"The caller cannot change what is in the address book"},
             "404":{"description":"Unknown, deleted or hidden address book"}
         }}))
     .map_err(|e| ModuleError(e.to_string()))?;
@@ -665,7 +654,7 @@ pub(crate) fn contribute(out: &mut stube_sdk::Contributions) -> Result<(), Modul
         ToolSpec::builder(
             "list_deletions",
             "Recently deleted contacts",
-            "List the contacts deleted or replaced in one address book in the last 30 days, the newest first. book is the ID from contacts_list_books. Each row is a deletion that contacts_restore_card brings back by its id. Pass next_cursor as cursor to continue.",
+            "List the contacts deleted or replaced in one address book in the last 30 days, the newest first. Only for someone who can change the address book. book is the ID from contacts_list_books. Each row is a deletion that contacts_restore_card brings back by its id. Pass next_cursor as cursor to continue.",
         )
         .title_in("de", "Kürzlich gelöschte Kontakte anzeigen")
         .input_schema(json!({"type":"object","additionalProperties":false,"required":["book"],
@@ -692,7 +681,8 @@ pub(crate) fn contribute(out: &mut stube_sdk::Contributions) -> Result<(), Modul
             "200":{"description":"The restored contact. The quoted ETag is its new revision",
                 "headers":{"ETag":{"schema":{"type":"string"},"description":"The new revision"}},
                 "content":named("ContactCard")},
-            "404":{"description":"Unknown, deleted or hidden deletion"},
+            "403":{"description":"The caller cannot change what is in the address book"},
+            "404":{"description":"Unknown or hidden address book or deletion, or the 30 days are over"},
             "507":{"description":"The address book is full"}
         }}))
     .map_err(|e| ModuleError(e.to_string()))?;
@@ -713,7 +703,7 @@ pub(crate) fn contribute(out: &mut stube_sdk::Contributions) -> Result<(), Modul
         ToolSpec::builder(
             "restore_card",
             "Restore a deleted contact",
-            "Bring back a contact or an earlier version from an address book in the last 30 days. book and deletion come from contacts_list_deletions. When a contact with the same UID is in the book, its current version is kept as a replaced version first. The person is asked each time.",
+            "Bring back a contact that was deleted from an address book in the last 30 days, or an earlier version of it. book and deletion come from contacts_list_deletions. When a contact with the same UID is in the book, its current version is kept as a replaced version first. The person is asked each time.",
         )
         .title_in("de", "Gelöschten Kontakt wiederherstellen")
         .input_schema(json!({"type":"object","additionalProperties":false,

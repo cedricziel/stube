@@ -261,22 +261,33 @@ async fn wait_for_search(f: &Fixture, token: &str, query: &str, present: bool) -
     }
 }
 
+fn delete_dav(phone: &Phone, name: &str, tag: &str) {
+    let matching = format!("\"{tag}\"");
+    let headers = [("If-Match", matching.as_str())];
+    let deleted = phone.send("DELETE", &format!("{BOOK}{name}"), &headers, "");
+    assert_eq!(deleted.status, 204, "{}", deleted.text);
+}
+
+/// The ID of the kept contact with this name.
+fn deletion_of(f: &Fixture, who: &Person, book: &str, name: &str) -> String {
+    let listed = list_rest(f, who, book, "");
+    let rows = listed.body["items"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["name"] == name);
+    assert!(row.is_some(), "{}", listed.text);
+    text(&row.unwrap()["id"]).to_owned()
+}
+
+fn newest_deletion(f: &Fixture, who: &Person, book: &str) -> String {
+    text(&list_rest(f, who, book, "").body["items"][0]["id"]).to_owned()
+}
+
 /// Creates one contact, deletes it through REST and returns its href and deletion id.
 fn deleted_contact(f: &Fixture, who: &Person, book: &str, name: &str) -> (String, String, String) {
     let (href, revision) = who.create(f, book, name);
     let deleted = delete_card(f, who, book, &href, &revision);
     assert_eq!(deleted.status, 204, "{}", deleted.text);
-    let listed = list_rest(f, who, book, "");
-    assert_eq!(listed.status, 200, "{}", listed.text);
-    let row = listed.body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == name)
-        .cloned();
-    assert!(row.is_some(), "{}", listed.text);
-    let row = row.unwrap();
-    (href, row["id"].as_str().unwrap().to_owned(), revision)
+    let deletion = deletion_of(f, who, book, name);
+    (href, deletion, revision)
 }
 
 fn give(book: &str, subject: &str, role: &str) -> Value {
@@ -303,13 +314,7 @@ fn card_with(uid: &str, name: &str) -> String {
 async fn deletions_parity() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     let (first, _, _) = deleted_contact(&f, &anna, &shared, "Parity One");
     let (_, _, _) = deleted_contact(&f, &anna, &shared, "Parity Two");
     // A row whose summary was never stored takes its name from the payload.
@@ -487,10 +492,7 @@ async fn deletions_are_denied() {
     let club = anna.add(&f, "Club");
     let (href, revision) = anna.create(&f, &club, "Clinic Example");
     assert_eq!(delete_card(&f, &anna, &club, &href, &revision).status, 204);
-    let deletion = list_rest(&f, &anna, &club, "").body["items"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let deletion = newest_deletion(&f, &anna, &club);
     let unknown_book = format!("stube:contacts:added:{}", key());
     let unknown_deletion = Uuid::now_v7().to_string();
 
@@ -513,10 +515,7 @@ async fn deletions_are_denied() {
         delete_card(&f, &anna, &anna_private, &mine, &mine_revision).status,
         204
     );
-    let private_deletion = list_rest(&f, &anna, &anna_private, "").body["items"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let private_deletion = newest_deletion(&f, &anna, &anna_private);
     unknown_book_answers_alike(
         &f,
         &ben,
@@ -616,24 +615,12 @@ async fn a_phone_that_moves_did_not_delete() {
     let uid = "moving-uid";
     let card = PHONE_B.replace("UID:phone-b", &format!("UID:{uid}"));
     let tag = save_dav(&phone, BOOK, "moving.vcf", &card);
-    let deleted = phone.send(
-        "DELETE",
-        &format!("{BOOK}moving.vcf"),
-        &[("If-Match", &format!("\"{tag}\""))],
-        "",
-    );
-    assert_eq!(deleted.status, 204, "{}", deleted.text);
+    delete_dav(&phone, "moving.vcf", &tag);
     let moved = card.replace("Bo Sample", "Bo Moved");
     save_dav(&phone, PRIVATE, "moved.vcf", &moved);
 
     // Anna sees it in her private book, so it is not shown as deleted.
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     assert_eq!(list_rest(&f, &anna, &shared, "").body["items"], json!([]));
     assert_eq!(
         list_tool(&f, &anna, &shared, None, None).structured()["items"],
@@ -760,10 +747,7 @@ async fn restored_contact_is_on_every_surface() {
     assert_eq!(deleted.status, 204, "{}", deleted.text);
     let ctag_after_delete = ctag(&phone, BOOK);
     assert_ne!(ctag_before, ctag_after_delete);
-    let deletion = list_rest(&f, &who, &shared, "").body["items"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let deletion = newest_deletion(&f, &who, &shared);
 
     let restored = restore_rest(&f, &who, &shared, &deletion);
     assert_eq!(restored.status, 200, "{}", restored.text);
@@ -800,28 +784,13 @@ async fn restoring_keeps_the_current_version() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
     let phone = Phone::new(&f, anna.account).await;
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     let uid = "two-versions";
     let first = card_with(uid, "Old Version");
     let tag = save_dav(&phone, BOOK, "old.vcf", &first);
     let old = card_row(&f, "old.vcf", None).await.unwrap();
-    let deleted = phone.send(
-        "DELETE",
-        &format!("{BOOK}old.vcf"),
-        &[("If-Match", &format!("\"{tag}\""))],
-        "",
-    );
-    assert_eq!(deleted.status, 204, "{}", deleted.text);
-    let deletion = list_rest(&f, &anna, &shared, "").body["items"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    delete_dav(&phone, "old.vcf", &tag);
+    let deletion = newest_deletion(&f, &anna, &shared);
     let second = card_with(uid, "New Version");
     save_dav(&phone, BOOK, "new.vcf", &second);
     let current = card_row(&f, "new.vcf", None).await.unwrap();
@@ -856,32 +825,12 @@ async fn restoring_the_same_writes_nothing() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
     let phone = Phone::new(&f, anna.account).await;
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     let uid = "same-again";
     let card = card_with(uid, "Same Person");
     let tag = save_dav(&phone, BOOK, "first.vcf", &card);
-    let first = card_row(&f, "first.vcf", None).await.unwrap();
-    assert_eq!(
-        phone
-            .send(
-                "DELETE",
-                &format!("{BOOK}first.vcf"),
-                &[("If-Match", &format!("\"{tag}\""))],
-                ""
-            )
-            .status,
-        204
-    );
-    let deletion = list_rest(&f, &anna, &shared, "").body["items"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    delete_dav(&phone, "first.vcf", &tag);
+    let deletion = newest_deletion(&f, &anna, &shared);
     // The same card comes back, folded and with other line ends.
     let again = card
         .replace("\r\n", "\n")
@@ -897,7 +846,6 @@ async fn restoring_the_same_writes_nothing() {
     assert_eq!(after.revision, current.revision);
     assert_eq!(after.payload, current.payload);
     assert_eq!(kept_count(&f).await, 0);
-    let _ = first;
     f.stop().await;
 }
 
@@ -905,15 +853,8 @@ async fn restoring_the_same_writes_nothing() {
 async fn restoring_into_a_full_book() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
-    let (_, deletion, tag) = deleted_contact(&f, &anna, &shared, "Will Return");
-    let _ = tag;
+    let shared = anna.book(&f, "shared");
+    let (_, deletion, _) = deleted_contact(&f, &anna, &shared, "Will Return");
     let pool = f.admin_pool().await;
     // Fill the book with one more contact than a restore has room for.
     sqlx::query(
@@ -952,32 +893,13 @@ async fn restoring_when_the_address_is_taken() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
     let phone = Phone::new(&f, anna.account).await;
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     let uid = "address-taken";
     let card = card_with(uid, "Old Address");
     let tag = save_dav(&phone, BOOK, "taken.vcf", &card);
     let old = card_row(&f, "taken.vcf", None).await.unwrap();
-    assert_eq!(
-        phone
-            .send(
-                "DELETE",
-                &format!("{BOOK}taken.vcf"),
-                &[("If-Match", &format!("\"{tag}\""))],
-                ""
-            )
-            .status,
-        204
-    );
-    let deletion = list_rest(&f, &anna, &shared, "").body["items"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    delete_dav(&phone, "taken.vcf", &tag);
+    let deletion = newest_deletion(&f, &anna, &shared);
     // Another card takes the old address and the old card ID.
     let other = card_with("other-uid", "Other Person");
     save_dav(&phone, BOOK, "taken.vcf", &other);
@@ -1030,10 +952,7 @@ async fn repeated_restore() {
     let club = anna.add(&f, "Club");
     let (href, revision) = anna.create(&f, &club, "Twice");
     assert_eq!(delete_card(&f, &anna, &club, &href, &revision).status, 204);
-    let deletion = list_rest(&f, &anna, &club, "").body["items"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let deletion = newest_deletion(&f, &anna, &club);
     let once = key();
     let first = restore_rest_key(&f, &anna, &club, &deletion, &once);
     assert_eq!(first.status, 200, "{}", first.text);
@@ -1049,14 +968,7 @@ async fn repeated_restore() {
     // Through the assistant as well.
     let (href, revision) = anna.create(&f, &club, "Twice Tool");
     assert_eq!(delete_card(&f, &anna, &club, &href, &revision).status, 204);
-    let listed = list_rest(&f, &anna, &club, "");
-    let row = listed.body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "Twice Tool")
-        .unwrap();
-    let deletion = row["id"].as_str().unwrap().to_owned();
+    let deletion = deletion_of(&f, &anna, &club, "Twice Tool");
     let once = key();
     let first = restore_tool_key(&f, &anna, &club, &deletion, &once);
     assert_eq!(
@@ -1080,15 +992,7 @@ async fn repeated_restore() {
     let share = let_in(&f, &anna, &club, &ben, "editor");
     let (href, revision) = anna.create(&f, &club, "Shared Once");
     assert_eq!(delete_card(&f, &anna, &club, &href, &revision).status, 204);
-    let deletion = list_rest(&f, &anna, &club, "").body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "Shared Once")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let deletion = deletion_of(&f, &anna, &club, "Shared Once");
     let once = key();
     let first = restore_rest_key(&f, &ben, &club, &deletion, &once);
     assert_eq!(first.status, 200, "{}", first.text);
@@ -1099,15 +1003,7 @@ async fn repeated_restore() {
     let share = let_in(&f, &anna, &club, &ben, "editor");
     let (href, revision) = anna.create(&f, &club, "Tool Lost");
     assert_eq!(delete_card(&f, &anna, &club, &href, &revision).status, 204);
-    let deletion = list_rest(&f, &anna, &club, "").body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "Tool Lost")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let deletion = deletion_of(&f, &anna, &club, "Tool Lost");
     let once = key();
     let first = restore_tool_key(&f, &ben, &club, &deletion, &once);
     assert_eq!(
@@ -1126,18 +1022,12 @@ async fn repeated_restore() {
 async fn two_restores_at_once_restore_once() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     let (_, deletion, _) = deleted_contact(&f, &anna, &shared, "Once");
-    let (first, second) = tokio::join!(
-        async { restore_rest(&f, &anna, &shared, &deletion) },
-        async { restore_rest(&f, &anna, &shared, &deletion) },
-    );
+    let [first, second] = std::thread::scope(|scope| {
+        let restore = || restore_rest(&f, &anna, &shared, &deletion);
+        [scope.spawn(restore), scope.spawn(restore)].map(|run| run.join().unwrap())
+    });
     let mut statuses = [first.status, second.status];
     statuses.sort_unstable();
     assert_eq!(statuses, [200, 404], "{} / {}", first.text, second.text);
@@ -1150,13 +1040,7 @@ async fn two_restores_at_once_restore_once() {
 async fn too_late_to_restore() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     let (_, deletion, _) = deleted_contact(&f, &anna, &shared, "Ancient");
     let pool = f.admin_pool().await;
     sqlx::query(
@@ -1187,13 +1071,7 @@ async fn too_late_to_restore() {
 async fn earlier_versions_of_one_contact_are_limited() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     let uid = "many-versions";
     let pool = f.admin_pool().await;
     // Twenty older replaced versions of one contact, one each of two others.
@@ -1201,12 +1079,13 @@ async fn earlier_versions_of_one_contact_are_limited() {
         "INSERT INTO m_contacts.kept_cards
            (household_id,id,book_id,card_id,href,uid,payload,summary,revision,reason,kept_at)
          SELECT $1,('00000000-0000-7000-8000-'||lpad(n::text,12,'0'))::uuid,
-                NULL,NULL,'old-'||n||'.vcf',$2,'BEGIN:VCARD',NULL,1,'replaced',
+                NULL,NULL,'old-'||n||'.vcf',$2,$3,NULL,1,'replaced',
                 now() - make_interval(secs => 100000 - n)
          FROM generate_series(1,20) AS n",
     )
     .bind(f.home)
     .bind(uid)
+    .bind(card_with(uid, "Early Version"))
     .execute(&pool)
     .await
     .unwrap();
@@ -1226,26 +1105,8 @@ async fn earlier_versions_of_one_contact_are_limited() {
 
     let phone = Phone::new(&f, anna.account).await;
     let tag = save_dav(&phone, BOOK, "current.vcf", &card_with(uid, "Current"));
-    assert_eq!(
-        phone
-            .send(
-                "DELETE",
-                &format!("{BOOK}current.vcf"),
-                &[("If-Match", &format!("\"{tag}\""))],
-                ""
-            )
-            .status,
-        204
-    );
-    let deletion = list_rest(&f, &anna, &shared, "").body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "Current")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    delete_dav(&phone, "current.vcf", &tag);
+    let deletion = deletion_of(&f, &anna, &shared, "Current");
     let version = card_with(uid, "Kept Version");
     save_dav(&phone, BOOK, "kept.vcf", &version);
     let restored = restore_rest(&f, &anna, &shared, &deletion);
@@ -1265,6 +1126,15 @@ async fn earlier_versions_of_one_contact_are_limited() {
         .filter(|row| row.uid == "other-uid" || row.uid == "else-uid")
         .collect();
     assert_eq!(others.len(), 2);
+
+    // The restored row makes room for the version that it replaces, so no other one goes.
+    let middle = "00000000-0000-7000-8000-000000000010";
+    let restored = restore_rest(&f, &anna, &shared, middle);
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    let left = kept_rows(&f).await;
+    let left: Vec<_> = left.iter().filter(|row| row.uid == uid).collect();
+    assert_eq!(left.len(), 20);
+    assert!(left.iter().any(|row| row.id == for_uid[0].id));
     f.stop().await;
 }
 
@@ -1278,13 +1148,7 @@ async fn restoring_always_asks() {
         agent: f.token_for(anna.account, "agent", "core:read contacts:write", "/mcp"),
         phone: Phone::new(&f, anna.account).await,
     };
-    let [shared, _] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
     let (_, deletion, _) = deleted_contact(&f, &anna, &shared, "Quiet Club");
     let args = deletion_args(&shared, &deletion);
     // The standing approval allows unattended writes, yet this tool still asks.
@@ -1299,9 +1163,8 @@ async fn restoring_always_asks() {
         .as_str()
         .unwrap_or(&asked.text)
         .to_owned();
-    assert!(message.contains("Quiet Club"), "{message}");
     assert!(
-        message.contains("Household, seen by all but guests"),
+        message.contains("\"Household, seen by all but guests: Quiet Club\""),
         "{message}"
     );
 
@@ -1333,26 +1196,8 @@ async fn restoring_always_asks() {
     let uid = "replaced-question";
     let first = card_with(uid, "Earlier Contact");
     let tag = save_dav(&phone, BOOK, "earlier.vcf", &first);
-    assert_eq!(
-        phone
-            .send(
-                "DELETE",
-                &format!("{BOOK}earlier.vcf"),
-                &[("If-Match", &format!("\"{tag}\""))],
-                ""
-            )
-            .status,
-        204
-    );
-    let earlier = list_rest(&f, &anna, &shared, "").body["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "Earlier Contact")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    delete_dav(&phone, "earlier.vcf", &tag);
+    let earlier = deletion_of(&f, &anna, &shared, "Earlier Contact");
     let second = card_with(uid, "Current Contact");
     save_dav(&phone, BOOK, "current.vcf", &second);
     let args = deletion_args(&shared, &earlier);
@@ -1361,12 +1206,9 @@ async fn restoring_always_asks() {
         .as_str()
         .unwrap_or(&asked.text)
         .to_owned();
-    assert!(message.contains("Earlier Contact"), "{message}");
-    assert!(
-        message.contains("Current Contact") || message.contains("current version"),
-        "{message}"
-    );
-    assert!(message.contains("kept"), "{message}");
+    // The name comes last, so that it cannot stand in for the rest.
+    let expected = "Household, seen by all but guests, replaces the current version, which is kept: Earlier Contact\"";
+    assert!(message.contains(expected), "{message}");
     let absent = f.mcp_call(&anna.agent, "contacts_restore_card", &args);
     assert!(absent.text.contains(required), "{}", absent.text);
     assert_eq!(cards_in(&f, None).await, 1);
@@ -1385,32 +1227,14 @@ async fn old_version_stays_apart_from_a_moved_contact() {
     let f = enabled().await;
     let [anna, ben] = two(&f).await;
     let phone = Phone::new(&f, anna.account).await;
-    let [shared, private] = {
-        let books = anna.books(&f, false);
-        [
-            text(&books[0]["id"]).to_owned(),
-            text(&books[1]["id"]).to_owned(),
-        ]
-    };
+    let shared = anna.book(&f, "shared");
+    let private = anna.book(&f, "private");
     let uid = "apart-uid";
     // Make a replaced row for the contact: restore an older deleted version over a newer one.
     let older = card_with(uid, "Older Version");
     let older_tag = save_dav(&phone, BOOK, "older.vcf", &older);
-    assert_eq!(
-        phone
-            .send(
-                "DELETE",
-                &format!("{BOOK}older.vcf"),
-                &[("If-Match", &format!("\"{older_tag}\""))],
-                ""
-            )
-            .status,
-        204
-    );
-    let deleted = list_rest(&f, &anna, &shared, "").body["items"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    delete_dav(&phone, "older.vcf", &older_tag);
+    let deleted = newest_deletion(&f, &anna, &shared);
     let newer = card_with(uid, "Newer Version");
     save_dav(&phone, BOOK, "newer.vcf", &newer);
     let restored = restore_rest(&f, &anna, &shared, &deleted);
@@ -1442,7 +1266,6 @@ async fn old_version_stays_apart_from_a_moved_contact() {
         &json!({"name": "Later Private", "notes": "PrivateSecret"}),
     );
     assert_eq!(changed.status, 200, "{}", changed.text);
-    let _ = &phone;
 
     // Ben sees only the replaced row from Household, nothing of the private contact.
     let listed = list_rest(&f, &ben, &shared, "");
@@ -1552,6 +1375,68 @@ async fn a_deleted_book_hides_its_kept_contacts() {
     assert_eq!(
         cards_in(&f, Some(Uuid::parse_str(last(&club)).unwrap())).await,
         1
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_version_can_be_found_and_the_last_one_stays() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let phone = Phone::new(&f, anna.account).await;
+    let shared = anna.book(&f, "shared");
+    let uid = "three-versions";
+    let tag = save_dav(&phone, BOOK, "a.vcf", &card_with(uid, "Firstling"));
+    delete_dav(&phone, "a.vcf", &tag);
+    // The list leaves the deletion out once the contact is there again.
+    let firstling = deletion_of(&f, &anna, &shared, "Firstling");
+    save_dav(&phone, BOOK, "b.vcf", &card_with(uid, "Secondary"));
+    let back = restore_rest(&f, &anna, &shared, &firstling);
+    assert_eq!(back.status, 200, "{}", back.text);
+
+    // The contact changes several times before it goes, so search remembers a later revision.
+    let mut revision = text(&back.body["revision"]).to_owned();
+    for name in ["Thirdly", "Fourthly", "Lastling"] {
+        let path = format!("{CARDS}/b.vcf?book={shared}");
+        let changed = anna.send(&f, "PATCH", &path, &revision, &json!({"name": name}));
+        assert_eq!(changed.status, 200, "{}", changed.text);
+        text(&changed.body["revision"]).clone_into(&mut revision);
+    }
+    let gone = delete_card(&f, &anna, &shared, "b.vcf", &revision);
+    assert_eq!(gone.status, 204, "{}", gone.text);
+    wait_for_search(&f, &anna.rest, "lastling", false).await;
+
+    let secondary = deletion_of(&f, &anna, &shared, "Secondary");
+    let back = restore_rest(&f, &anna, &shared, &secondary);
+    assert_eq!(back.status, 200, "{}", back.text);
+    wait_for_search(&f, &anna.rest, "secondary", true).await;
+    // What was deleted last is an earlier version of the contact now.
+    let listed = list_rest(&f, &anna, &shared, "");
+    assert_eq!(listed.body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(listed.body["items"][0]["name"], "Lastling");
+    assert_eq!(listed.body["items"][0]["reason"], "replaced");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreadable_contact_has_a_name_in_the_list() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let shared = anna.book(&f, "shared");
+    deleted_contact(&f, &anna, &shared, "Broken");
+    let pool = f.admin_pool().await;
+    sqlx::query("UPDATE m_contacts.kept_cards SET summary=NULL,payload='not a contact'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let german = [("Accept-Language", "de".to_owned())];
+    let listed = f.rest_with_headers(&anna.rest, "GET", &deletions_path(&shared), &german, None);
+    assert_eq!(listed.body["items"][0]["name"], "Nicht lesbarer Kontakt");
+    let listed = list_tool(&f, &anna, &shared, None, None);
+    assert_eq!(
+        listed.structured()["items"][0]["name"],
+        "Unreadable contact"
     );
     f.stop().await;
 }
