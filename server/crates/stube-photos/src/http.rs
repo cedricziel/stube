@@ -37,7 +37,9 @@ use crate::assets;
 use crate::config::PhotosConfig;
 use crate::copies::Listed;
 use crate::intelligence::{Hook, Person, PhotoIntelligence, Wants, with_wants};
+use crate::library::library_ids;
 use crate::lookup::{self, PhotosLookupRequest, PhotosLookupResult};
+use crate::map::Area;
 use crate::motion;
 use crate::pairing::{self, Candidate, Kind};
 use crate::state::{self, PhotosSetStateResult};
@@ -48,6 +50,7 @@ struct TimelineQuery {
     view: Option<String>,
     kind: Option<String>,
     person: Option<String>,
+    bbox: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1210,6 +1213,9 @@ fn media_type(format: &str) -> &'static str {
     }
 }
 
+const AREA: &str = "A box of the map in degrees, west,south,east,north: all photos of the caller's \
+                    library taken in it, the archive included, instead of a view or a person";
+
 fn list_operation() -> stube_sdk::openapi::openapi::path::Operation {
     OperationBuilder::new()
         .operation_id(Some("listTimelineBuckets"))
@@ -1224,6 +1230,7 @@ fn list_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "The global id of a person: all photos of them that the caller may view, those of \
              shared albums and the archive included, instead of a view",
         ))
+        .parameter(query_parameter("bbox", AREA))
         .response(
             "200",
             json_response("Month buckets", "PhotosTimelineBucketList"),
@@ -1231,7 +1238,7 @@ fn list_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response("304", ApiResponse::new("The bucket list has not changed"))
         .response(
             "400",
-            ApiResponse::new("The view, kind or person is invalid"),
+            ApiResponse::new("The view, kind, person or box is invalid"),
         )
         .response("401", ApiResponse::new("Recent authentication is required"))
         .response(
@@ -1269,6 +1276,7 @@ fn contents_operation() -> stube_sdk::openapi::openapi::path::Operation {
             "The global id of a person: all photos of them that the caller may view, those of \
              shared albums and the archive included, instead of a view",
         ))
+        .parameter(query_parameter("bbox", AREA))
         .response(
             "200",
             json_response(
@@ -1279,7 +1287,7 @@ fn contents_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response("304", ApiResponse::new("The month has not changed"))
         .response(
             "400",
-            ApiResponse::new("The month, view, kind or person is invalid"),
+            ApiResponse::new("The month, view, kind, person or box is invalid"),
         )
         .response("401", ApiResponse::new("Recent authentication is required"))
         .response(
@@ -1451,6 +1459,7 @@ struct Selected<'a> {
     view: TimelineView,
     kind: Option<AssetKind>,
     person: Option<(Uuid, &'a dyn PhotoIntelligence, Wants)>,
+    area: Option<Area>,
 }
 
 /// Reads a timeline request. A person is not found on a server that knows no people.
@@ -1462,6 +1471,10 @@ async fn select<'a>(
 ) -> Result<Selected<'a>, Problem> {
     let config = config(ctx)?;
     let (view, kind) = select_view(principal, query, &config)?;
+    let area = match query.bbox.as_deref() {
+        None => None,
+        Some(bbox) => Some(Area::parse(bbox).map_err(|detail| invalid_query("bbox", detail))?),
+    };
     let scope = TxScope::from_principal(principal)?;
     let person = match query.person.as_deref() {
         None => None,
@@ -1480,12 +1493,14 @@ async fn select<'a>(
         view,
         kind,
         person,
+        area,
     })
 }
 
 impl Selected<'_> {
     /// The buckets and the ids of the caller's library they are made from. For a person, the ids
-    /// of all photos the caller may view, and those of them that are listed.
+    /// of all photos the caller may view, and those of them that are listed. For an area, those
+    /// of the library that are listed.
     async fn buckets(
         &self,
         ctx: &ModuleCtx,
@@ -1493,6 +1508,13 @@ impl Selected<'_> {
         principal: &Principal,
     ) -> Result<(BucketList, Vec<Uuid>, Option<Listed>), Problem> {
         let (authz, max) = (ctx.authz()?, self.config.max_library_set);
+        if let Some(area) = self.area {
+            let ids = library_ids(tx, authz, principal, max).await?;
+            let listed = crate::copies::listed(tx, authz, principal, &ids).await?;
+            let listed = crate::map::listed_in(tx, &listed, area).await?;
+            let list = timeline::bucket_list_among(tx, principal, &ids, &listed, self.kind).await?;
+            return Ok((list, ids, Some(listed)));
+        }
         let Some((person, hook, wants)) = self.person else {
             let (list, ids) =
                 timeline::bucket_list_with_ids(tx, authz, principal, self.view, self.kind, max)
@@ -1524,8 +1546,14 @@ fn select_view(
     if query.view.is_some() && query.person.is_some() {
         return Err(invalid_query("view", "a person's photos have no views"));
     }
+    if query.bbox.is_some() && (query.view.is_some() || query.person.is_some()) {
+        return Err(invalid_query(
+            "bbox",
+            "the photos of an area have no views and no person",
+        ));
+    }
     let view = match query.view.as_deref().unwrap_or("timeline") {
-        _ if query.person.is_some() => TimelineView::Everything,
+        _ if query.person.is_some() || query.bbox.is_some() => TimelineView::Everything,
         "timeline" => TimelineView::Timeline,
         "favourites" => TimelineView::Favourites,
         "archive" => TimelineView::Archive,

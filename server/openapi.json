@@ -27314,6 +27314,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person",
+            "in": "query",
+            "name": "bbox",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -27331,7 +27340,7 @@
             "description": "The bucket list has not changed"
           },
           "400": {
-            "description": "The view, kind or person is invalid"
+            "description": "The view, kind, person or box is invalid"
           },
           "401": {
             "description": "Recent authentication is required"
@@ -27414,6 +27423,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person",
+            "in": "query",
+            "name": "bbox",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -27431,7 +27449,7 @@
             "description": "The month has not changed"
           },
           "400": {
-            "description": "The month, view, kind or person is invalid"
+            "description": "The month, view, kind, person or box is invalid"
           },
           "401": {
             "description": "Recent authentication is required"

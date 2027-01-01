@@ -18769,6 +18769,8 @@ export interface operations {
     listTimelineBuckets: {
         parameters: {
             query?: {
+                /** @description A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person */
+                bbox?: string;
                 /** @description photo or video */
                 kind?: string;
                 /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
@@ -18798,7 +18800,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The view, kind or person is invalid */
+            /** @description The view, kind, person or box is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -18849,6 +18851,8 @@ export interface operations {
     getTimelineBucket: {
         parameters: {
             query?: {
+                /** @description A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person */
+                bbox?: string;
                 /** @description photo or video */
                 kind?: string;
                 /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
@@ -18881,7 +18885,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The month, view, kind or person is invalid */
+            /** @description The month, view, kind, person or box is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;

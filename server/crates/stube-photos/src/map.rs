@@ -22,13 +22,13 @@ use stube_sdk::openapi::openapi::{Components, Required};
 use stube_sdk::principal::Principal;
 use stube_sdk::problem::{FieldError, Problem};
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
-use stube_sdk::scope::TxScope;
+use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{Language, ModuleCtx};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::assets::{PhotosAssetPlace, place_of, self_contained};
-use crate::copies;
+use crate::copies::{self, Listed};
 use crate::http::{config, global_asset_id, json_response, problem_response, query_parameter};
 use crate::library::library_ids;
 use crate::lookup::ensure_member;
@@ -307,6 +307,31 @@ struct ClusterRow {
     thumb_v: String,
 }
 
+/// SQL: whether `a` was taken in the box of these four parameters.
+macro_rules! in_area {
+    ($west:literal, $south:literal, $east:literal, $north:literal) => {
+        concat!(
+            "a.latitude BETWEEN ",
+            $south,
+            " AND ",
+            $north,
+            " AND CASE WHEN ",
+            $west,
+            " <= ",
+            $east,
+            " THEN a.longitude BETWEEN ",
+            $west,
+            " AND ",
+            $east,
+            " ELSE a.longitude >= ",
+            $west,
+            " OR a.longitude <= ",
+            $east,
+            " END"
+        )
+    };
+}
+
 /// SQL: the value of a column that all rows of the group have, or null.
 macro_rules! shared {
     ($column:literal) => {
@@ -322,6 +347,27 @@ macro_rules! shared {
             ") END"
         )
     };
+}
+
+/// Those of `listed` that were taken in `area`.
+pub(crate) async fn listed_in(
+    tx: &mut HouseholdTx,
+    listed: &Listed,
+    area: Area,
+) -> Result<Listed, Problem> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT a.id FROM m_photos.assets a WHERE a.id = ANY($1::uuid[]) AND ",
+        in_area!("$2", "$3", "$4", "$5")
+    ))
+    .bind(&listed.ids)
+    .bind(area.west)
+    .bind(area.south)
+    .bind(area.east)
+    .bind(area.north)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(listed.only(&ids))
 }
 
 async fn clusters(
@@ -353,11 +399,9 @@ async fn clusters(
                + radians(greatest(-$8, least($8, a.latitude))) / 2)) / (2 * pi())) * $7) AS y \
            FROM unnest($1::uuid[], $2::bool[]) AS visible(id, hidden) \
            JOIN m_photos.assets a ON a.id = visible.id \
-           WHERE NOT visible.hidden AND a.trashed_at IS NULL \
-             AND a.latitude BETWEEN $4 AND $6 \
-             AND CASE WHEN $3 <= $5 THEN a.longitude BETWEEN $3 AND $5 \
-                      ELSE a.longitude >= $3 OR a.longitude <= $5 END \
-         ), cells AS ( \
+           WHERE NOT visible.hidden AND a.trashed_at IS NULL AND ",
+        in_area!("$3", "$4", "$5", "$6"),
+        " ), cells AS ( \
            SELECT household_id, count(*) AS count, \
              avg(latitude) AS latitude, avg(longitude) AS longitude, \
              min(longitude) AS west, min(latitude) AS south, \
@@ -738,5 +782,73 @@ mod tests {
 
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(body["type"], "urn:stube:problem:unauthenticated");
+    }
+
+    /// The photos the timeline lists for `query`, over all its months.
+    async fn timeline(db: &Db, who: &Principal, query: &str) -> Vec<String> {
+        let app = gateway_app(db, who.clone());
+        let base = "/api/photos/v1/timeline/buckets";
+        let bearer = Some("timeline-test");
+        let (status, _, list) = get_with_auth(&app, &format!("{base}?{query}"), None, bearer).await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let mut found = Vec::new();
+        for bucket in list["buckets"].as_array().unwrap() {
+            let uri = format!("{base}/{}?{query}", bucket["key"].as_str().unwrap());
+            let (_, _, month) = get_with_auth(&app, &uri, None, bearer).await;
+            let items = month["items"].as_array().unwrap();
+            assert_eq!(bucket["count"], items.len());
+            found.extend(
+                items
+                    .iter()
+                    .map(|item| item["id"].as_str().unwrap().to_owned()),
+            );
+        }
+        found
+    }
+
+    #[tokio::test]
+    async fn a_cluster_area_lists_the_photos_taken_in_it() {
+        let db = migrated().await;
+        let home = household(db.db(), "Area").await;
+        let alice = member(db.db(), home, "owner").await;
+        let bob = member(db.db(), home, "member").await;
+        let first = taken(db.db(), home, &alice, 1, MUNICH).await;
+        let second = taken(db.db(), home, &alice, 2, (48.1390, 11.5802)).await;
+        taken(db.db(), home, &alice, 3, SYDNEY).await;
+        taken(db.db(), home, &bob, 4, (48.1380, 11.5780)).await;
+        let found = clusters(db.db(), &alice, WORLD, 2).await;
+        let area = found[0]["area"].as_str().unwrap();
+
+        let photos = timeline(db.db(), &alice, &format!("bbox={area}")).await;
+
+        assert_eq!(counts(&found), [2, 1]);
+        assert_eq!(
+            photos,
+            [second, first].map(|id| format!("stube:photos:asset:{id}"))
+        );
+        // Across the 180th meridian too, and nothing of hers for Bob.
+        let pacific = timeline(db.db(), &alice, "bbox=150,-40,-170,0").await;
+        assert_eq!(pacific.len(), 1);
+        assert_eq!(
+            timeline(db.db(), &bob, "bbox=150,-40,-170,0").await.len(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn an_area_takes_no_view_and_no_person() {
+        let db = migrated().await;
+        let home = household(db.db(), "Area and view").await;
+        let app = gateway_app(db.db(), member(db.db(), home, "owner").await);
+        for query in [
+            "bbox=0,0,1,1&view=archive",
+            "bbox=0,0,1,1&person=stube:photos:person:0190a0b0-0000-7000-8000-000000000000",
+            "bbox=0,0,1",
+        ] {
+            let uri = format!("/api/photos/v1/timeline/buckets?{query}");
+            let (status, _, body) = get_with_auth(&app, &uri, None, Some("timeline-test")).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+            assert_eq!(body["errors"][0]["pointer"], "/bbox", "{query}: {body}");
+        }
     }
 }
