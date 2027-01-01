@@ -147,6 +147,13 @@ class ModuleActionTest(unittest.TestCase):
             for script in scripts:
                 self.assertNotIn("${{", "".join(script))
 
+    def test_the_guide_shows_the_workflow_of_the_example(self):
+        shown = (ROOT / "docs" / "build-a-module.md").read_text()
+        shown = shown.split("```yaml\nname: Module\n")[1].split("```")[0]
+        real = (EXAMPLE / ".github" / "workflows" / "module.yml").read_text()
+        real = real.split("name: Module\n")[1]
+        self.assertEqual(shown, real)
+
     def test_actions_of_others_are_pinned(self):
         for path in (ACTION / "action.yml", PUBLISH / "action.yml", EXAMPLE / ".github" / "workflows" / "module.yml"):
             for used in re.findall(r"uses: (.*)", path.read_text()):

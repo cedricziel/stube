@@ -41,7 +41,7 @@ version = "0.1.0"
 contract = "^1.63"
 ```
 
-`name` is what people see, in at most 40 characters. `contract` says which versions of the module interface your component works with. The folder must have the same name as `id`. If you rename the module, change `build.sh` too.
+`name` is what people see, in at most 40 characters. `contract` says which versions of the module interface your component works with. The folder must have the same name as `id`. If you rename the module, change `build.sh` and `package` in `.github/workflows/module.yml` too.
 
 ## Write actions
 
@@ -75,6 +75,62 @@ To refuse a call, answer with one of Stube's own 4xx problem types, such as `urn
 If an action sets `may_always_confirm`, the server asks the member every time. It does not call `call_confirmation` yet.
 
 The server calls only `tools` and `call_tool`. Your component must still export the other functions of `mcp-handler`, as the example does.
+
+## Publish it
+
+Stube has two GitHub actions. The first builds your module and checks whether a server can run it. The second publishes both files as a release. It runs in a job of its own, because only that job may change your repository. The example uses both in `.github/workflows/module.yml`. Put that file into the same folder of your repository, which must be public:
+
+```yaml
+name: Module
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cedricziel/stube/actions/module@main
+        with:
+          package: package/inventory
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: cedricziel/stube/actions/module-publish@main
+```
+
+`package` is the folder that has `module.toml` and `module.wasm` after the build. If you do not build with `./build.sh`, name your command in `build`.
+
+The check runs for every change and shows what an administrator would see: the actions, what each can do, and the SHA-256 of the files. It asks the newest development build of Stube. If that would refuse the module, the run fails with the reason. An older server can still refuse a module that needs a newer `contract`.
+
+`@main` gives you every improvement of the actions. It also means that you trust Stube's repository with your releases. To decide about updates yourself, write a commit's full SHA instead of `main`.
+
+`actions/checkout` is not from Stube. The long number fixes it to one commit, so nobody can later change what it does to your build. Keep it that way when you update it.
+
+To publish a version:
+
+1. In the repository's settings on GitHub, turn on immutable releases. GitHub then refuses to change the files or the tag of a published version. Stube accepts no other releases.
+2. Set `version` in `module.toml` and commit.
+3. Tag that commit with a `v` and the same version, and push the tag. The second action then publishes it:
+
+   ```bash
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+If immutable releases are off, the second action deletes the release again and fails. Turn them on and run it again.
+
+Nobody can correct a published version. If it has a mistake, publish the next one. Keep the same repository for all versions, because a server that installed your module accepts updates only from there. Renaming the repository is fine.
+
+If a new version adds columns to a collection, the version before still works. If it deletes columns, going back does not bring their values back. So only add.
 
 ## Install it
 
@@ -143,7 +199,7 @@ services:
 
 Run `docker compose up -d`. If you start Compose with `-f` options, add this file to them. The server's user must be able to read the files.
 
-The server loads modules only at startup. For each one it logs `loaded a module from the folder` with its `module`, `version` and `sha256`. Compare the hash with the author's, or with the output of `sha256sum module.wasm`.
+The server loads modules only at startup. For each one it logs `loaded a module from the folder` with its `module`, `version` and `sha256`. Compare the hash with the output of `sha256sum module.wasm`. It differs from the hash that the action and **Admin → Modules** show, which covers both files.
 
 A package that cannot run is logged as `left a module out`, with the reason. The server still starts, with every other module.
 
