@@ -246,7 +246,11 @@ pub(crate) async fn extract(
         .await
         .map_err(|_| retry("source-unavailable"))?;
 
-    let parsed = crate::meta::exif::parse(&original).ok();
+    let parsed = if row.kind == "video" {
+        crate::meta::exif::parse(&original).ok()
+    } else {
+        read_exif(content, &scope, &file, &etag, source_size, &original).await?
+    };
     let video = if row.kind == "video" {
         let tail = read_video_tail(content, &scope, &file, &etag, source_size).await?;
         parse_video(&original, &tail, source_size)
@@ -524,6 +528,32 @@ pub(crate) async fn collect(
     Ok(bytes)
 }
 
+/// The EXIF of an image of `source_size` bytes that begins with `head`. A HEIF image may keep it
+/// after the picture: then exactly the bytes its container names are read too. `etag` is the head
+/// read's, and another version restarts the job.
+pub(crate) async fn read_exif(
+    content: &dyn stube_sdk::content::Content,
+    scope: &TxScope,
+    file: &stube_sdk::GlobalId,
+    etag: &str,
+    source_size: u64,
+    head: &[u8],
+) -> Result<Option<crate::meta::exif::ExifMeta>, JobOutcome> {
+    if let Ok(meta) = crate::meta::exif::parse(head) {
+        return Ok(Some(meta));
+    }
+    let Some(place) = crate::meta::exif::beyond(head).filter(|place| place.end <= source_size)
+    else {
+        return Ok(None);
+    };
+    let range = ByteRange::Bounded {
+        first: place.start,
+        last: place.end - 1,
+    };
+    let item = read_more(content, scope, file, etag, range).await?;
+    Ok(crate::meta::exif::parse_item(&item))
+}
+
 /// The last [`HEADER_BYTES`] of a video of `source_size` bytes, where an MP4 may keep its
 /// `moov`; empty when the head already covers the file. `etag` is the head read's, and a
 /// tail of another version restarts the job.
@@ -537,27 +567,32 @@ pub(crate) async fn read_video_tail(
     if source_size <= HEADER_BYTES {
         return Ok(Vec::new());
     }
-    let tail_read = content
-        .read(
-            scope,
-            file,
-            ByteRange::Bounded {
-                first: source_size.saturating_sub(HEADER_BYTES),
-                last: source_size.saturating_sub(1),
-            },
-        )
-        .await
-        .map_err(|problem| {
-            if problem.status().is_server_error() {
-                retry("source-unavailable")
-            } else {
-                retry("source-changed")
-            }
-        })?;
-    if tail_read.meta.etag != etag {
+    let range = ByteRange::Bounded {
+        first: source_size.saturating_sub(HEADER_BYTES),
+        last: source_size.saturating_sub(1),
+    };
+    read_more(content, scope, file, etag, range).await
+}
+
+/// At most [`HEADER_LIMIT`] bytes of `range`, of the version of `file` that `etag` names.
+async fn read_more(
+    content: &dyn stube_sdk::content::Content,
+    scope: &TxScope,
+    file: &stube_sdk::GlobalId,
+    etag: &str,
+    range: ByteRange,
+) -> Result<Vec<u8>, JobOutcome> {
+    let read = content.read(scope, file, range).await.map_err(|problem| {
+        if problem.status().is_server_error() {
+            retry("source-unavailable")
+        } else {
+            retry("source-changed")
+        }
+    })?;
+    if read.meta.etag != etag {
         return Err(retry("source-changed"));
     }
-    collect(tail_read.body, HEADER_LIMIT)
+    collect(read.body, HEADER_LIMIT)
         .await
         .map_err(|_| retry("source-unavailable"))
 }
@@ -3874,6 +3909,116 @@ pub(crate) mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(description, None, "cross-space sidecar must not be loaded");
+    }
+
+    /// What [`super::read_exif`] finds in a photo of `bytes`, and what it read after the head.
+    async fn exif_of(bytes: Vec<u8>) -> (Option<String>, Vec<ByteRange>) {
+        let head = bytes[..bytes.len().min(super::HEADER_LIMIT)].to_vec();
+        let size = bytes.len() as u64;
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let content = Recording {
+            inner: fixture(bytes, "image/heic"),
+            reads: reads.clone(),
+        };
+        let scope = TxScope::for_job(stube_sdk::HouseholdId::new(), "photos.test");
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let found = super::read_exif(&content, &scope, &file, "etag-v1", size, &head)
+            .await
+            .unwrap();
+        let taken = found.map(|meta| {
+            assert_eq!((meta.width, meta.height), (None, None));
+            meta.taken.unwrap().local.to_string()
+        });
+        let reads = reads.lock().unwrap().clone();
+        (taken, reads)
+    }
+
+    /// A HEIC whose camera data, from 2025, has this much picture before and after it.
+    fn heic_amid(before: usize, after: usize) -> Vec<u8> {
+        stube_testkit::media::heic_with_exif_item_amid(&exif_item(), before, after)
+    }
+
+    fn exif_item() -> Vec<u8> {
+        let sample = &include_bytes!("../testdata/exif-without-marker.heic")[..];
+        let tiff = stube_image_size::heif::exif(sample).unwrap();
+        [&[0; 4], tiff].concat()
+    }
+
+    #[tokio::test]
+    async fn camera_data_behind_the_picture_is_read_where_the_container_says() {
+        let length = exif_item().len() as u64;
+        // At the end, in the middle, and across the end of what is read first.
+        for (before, after) in [
+            (6 << 20, 0),
+            (5 << 20, 5 << 20),
+            (super::HEADER_LIMIT - 200, 1 << 20),
+        ] {
+            let file = heic_amid(before, after);
+            let first = (file.len() - after) as u64 - length;
+
+            let (taken, reads) = exif_of(file).await;
+
+            assert_eq!(taken.as_deref(), Some("2025-07-14 15:16:17.0"), "{before}");
+            let last = first + length - 1;
+            assert_eq!(reads, [ByteRange::Bounded { first, last }], "{before}");
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_more_is_read_of_a_photo_that_names_no_place_behind_the_picture() {
+        // Found at once; cut off in the middle of the camera data; larger than what is read of
+        // an image; no HEIF image; camera data that no reader understands.
+        let mut short = heic_amid(6 << 20, 0);
+        short.truncate(short.len() - 1);
+        let huge = stube_testkit::media::heic_with_exif_item_amid(
+            &vec![0; super::HEADER_LIMIT + 1],
+            5 << 20,
+            0,
+        );
+        for (file, found) in [
+            (heic_amid(0, 6 << 20), true),
+            (short, false),
+            (huge, false),
+            (vec![0xff; 6 << 20], false),
+            (
+                stube_testkit::media::heic_with_exif_item(b"\0\0\0\0no"),
+                false,
+            ),
+        ] {
+            let (taken, reads) = exif_of(file).await;
+
+            assert_eq!(taken.is_some(), found);
+            assert_eq!(reads, []);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_large_heic_with_its_camera_data_at_the_end_gets_its_date() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = heic_amid(6 << 20, 0);
+        let (asset, _) = insert_asset(db, home, None, "image/heic", "large.heic", file.len()).await;
+
+        let jobs = Arc::new(JobsRecorder::default());
+        let outcome = run_job(db, home, asset, fixture(file, "image/heic"), jobs).await;
+
+        assert!(matches!(
+            outcome,
+            JobOutcome::Done | JobOutcome::Permanent { .. }
+        ));
+        let mut tx = crate::test_support::begin(db, home).await;
+        let (source, model): (String, Option<String>) =
+            sqlx::query_as("SELECT taken_source, camera_model FROM m_photos.assets WHERE id = $1")
+                .bind(asset)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(
+            (source.as_str(), model.as_deref()),
+            ("exif", Some("Camera 7"))
+        );
     }
 
     /// Content that records every read, to prove what a job did not open.

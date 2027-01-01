@@ -7,6 +7,8 @@
 //! viewer shows. Only the `meta` box is read, from bytes the caller already holds, so nothing is
 //! decoded and a hostile file costs no more than its own length.
 
+use std::ops::Range;
+
 /// The brands a `ftyp` box may name for an image this parser reads.
 const BRANDS: [&[u8; 4]; 10] = [
     b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis",
@@ -70,11 +72,24 @@ pub fn display_size(bytes: &[u8]) -> Option<(u32, u32)> {
 /// inside the EXIF item; whether it is a TIFF is for its reader to say.
 #[must_use]
 pub fn exif(bytes: &[u8]) -> Option<&[u8]> {
+    let Range { start, end } = exif_place(bytes)?;
+    exif_in(bytes.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?)?)
+}
+
+/// Where in its file the EXIF item of a HEIF image is, from the file's first `bytes`, which may
+/// end before it. The file says so itself: nothing promises that it is that long.
+#[must_use]
+pub fn exif_place(bytes: &[u8]) -> Option<Range<u64>> {
     let children = || Some(Boxes::new(meta(bytes)?));
     let (_, items) = children()?.find(|(kind, _)| kind == b"iinf")?;
     let (_, places) = children()?.find(|(kind, _)| kind == b"iloc")?;
     let (start, length) = item_place(places, exif_item(items)?)?;
-    let item = bytes.get(start..start.checked_add(length)?)?;
+    Some(start..start.checked_add(length)?)
+}
+
+/// The EXIF in the bytes of an EXIF item, from its TIFF header on.
+#[must_use]
+pub fn exif_in(item: &[u8]) -> Option<&[u8]> {
     // ISO 23008-12 A.2.1: the distance from after these four bytes to the TIFF header.
     let (distance, data) = item.split_first_chunk::<4>()?;
     data.get(usize::try_from(u32::from_be_bytes(*distance)).ok()?..)
@@ -101,7 +116,7 @@ fn exif_item(body: &[u8]) -> Option<u32> {
 
 /// Where the `iloc` box says `item` starts in the file and how long it is. Only an item in one
 /// piece and placed by file offset, which is how EXIF is written.
-fn item_place(body: &[u8], item: u32) -> Option<(usize, usize)> {
+fn item_place(body: &[u8], item: u32) -> Option<(u64, u64)> {
     let version = *body.first()?;
     let wide = version >= 2;
     let mut rest = Fields(body.get(4..)?);
@@ -126,8 +141,7 @@ fn item_place(body: &[u8], item: u32) -> Option<(usize, usize)> {
             }
             rest.number(index_size)?;
             let start = base.checked_add(rest.number(offset_size)?)?;
-            let length = rest.number(length_size)?;
-            return Some((usize::try_from(start).ok()?, usize::try_from(length).ok()?));
+            return Some((start, rest.number(length_size)?));
         }
         // In one step: pieces may take no bytes, and a file can claim 65 535 of them per item.
         let pieces = usize::try_from(pieces).ok()?;

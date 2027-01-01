@@ -227,6 +227,12 @@ pub fn heic_with_exif(tiff: &[u8]) -> Vec<u8> {
 /// them the TIFF header is, then the data.
 #[must_use]
 pub fn heic_with_exif_item(payload: &[u8]) -> Vec<u8> {
+    heic_with_exif_item_amid(payload, 0, 0)
+}
+
+/// [`heic_with_exif_item`] with `before` and `after` bytes of picture around the Exif item.
+#[must_use]
+pub fn heic_with_exif_item_amid(payload: &[u8], before: usize, after: usize) -> Vec<u8> {
     let mut infe = Vec::from([2_u8, 0, 0, 0]);
     infe.extend_from_slice(&1_u16.to_be_bytes());
     infe.extend_from_slice(&0_u16.to_be_bytes());
@@ -248,7 +254,7 @@ pub fn heic_with_exif_item(payload: &[u8]) -> Vec<u8> {
     // the size of the boxes before `mdat`; build it once with a placeholder.
     let mut iloc = iloc_box(1, 0, 0);
     let meta_len = 8 + 4 + iinf.len() + iloc.len();
-    let payload_offset = ftyp.len() + meta_len + 8;
+    let payload_offset = ftyp.len() + meta_len + 8 + before;
     iloc = iloc_box(1, payload_offset, payload.len());
 
     let mut meta = Vec::from([0_u8, 0, 0, 0]);
@@ -257,7 +263,8 @@ pub fn heic_with_exif_item(payload: &[u8]) -> Vec<u8> {
 
     let mut file = ftyp;
     file.extend_from_slice(&bbox(*b"meta", &meta));
-    file.extend_from_slice(&bbox(*b"mdat", payload));
+    let picture = [&vec![0; before], payload, &vec![0; after]].concat();
+    file.extend_from_slice(&bbox(*b"mdat", &picture));
     file
 }
 

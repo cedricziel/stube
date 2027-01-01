@@ -406,6 +406,11 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 - **WHEN** a HEIC or AVIF image is indexed whose EXIF item has no `Exif` marker before the data, as some programs write it
 - **THEN** its capture time, place, camera and description are read all the same, its size still comes from the container, and EXIF that lies outside its item or the bytes read counts as none
 
+#### Scenario: A HEIF image that keeps its EXIF behind the picture
+
+- **WHEN** a HEIC or AVIF image larger than 4 MiB is indexed whose container places the EXIF behind the first 4 MiB, at the end or between other data
+- **THEN** exactly the bytes the container names are read too, once, and give the same metadata; a place past the end of the file, or one of more than 4 MiB, is not read and counts as no EXIF
+
 #### Scenario: Photos that failed for lack of a size are tried again
 
 - **WHEN** a photo failed with `unsupported-format` and has no stored size, and the server starts with a release that reads the size of HEIF containers
