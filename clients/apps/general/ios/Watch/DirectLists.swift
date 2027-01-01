@@ -171,7 +171,7 @@ struct DirectLists {
         if event.allDay { continue }
         guard !event.tooOften else { throw Refusal(status: "unavailable") }
         // Hub compares whole seconds.
-        guard event.start.hasPrefix(today + "T"),
+        guard event.start.hasPrefix("\(today)T"),
           try Date(event.start, strategy: .iso8601).timeIntervalSince(now) > -1
         else { continue }
         return .init(title: event.title, start: event.start)
