@@ -61,7 +61,7 @@ class PhotosSearchStillPreview extends StatelessWidget {
   );
 
   Widget _preview() => Scaffold(
-    appBar: AppBar(title: Text(title)),
+    appBar: StubeAppBar(title: title),
     body: ListenableBuilder(
       listenable: loader,
       builder: (context, _) {

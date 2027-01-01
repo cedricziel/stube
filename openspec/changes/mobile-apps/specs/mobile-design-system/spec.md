@@ -48,6 +48,13 @@ Gives both Flutter apps and native module packages one look and one set of acces
 - **WHEN** a screen receives 429 `urn:stube:problem:rate-limited` with `Retry-After: 30`
 - **THEN** it shows the title and a retry button that is enabled after 30 seconds
 
+### Requirement: A long title in a bar stands on two lines
+A bar title that does not fit one line SHALL take two in the smaller title style. At 1.3x and 2x text the words SHALL neither be cut off nor overlap: the bar grows, or a bar of fixed height draws them smaller. A name inside a title MAY end in an ellipsis after the second line.
+
+#### Scenario: A long German page title
+- **WHEN** a page titled „Von einem anderen Gerät beenden“ is shown on a phone at 2x text
+- **THEN** all of the title is in the bar, and the page starts below it
+
 ### Requirement: Components are accessible
 
 Every interactive `stube_ui` component SHALL have a semantics label, a touch target of at least 48 by 48 logical pixels, text contrast meeting WCAG 2.2 AA for its token roles, support text scaling to 200% without clipping, and honour reduce-motion.

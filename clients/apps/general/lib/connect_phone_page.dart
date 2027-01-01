@@ -514,7 +514,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     return PopScope(
       canPop: !_creating || _signingIn || _slow,
       child: Scaffold(
-        appBar: AppBar(title: Text(_says.connectTitle(widget.appName))),
+        appBar: StubeAppBar(title: _says.connectTitle(widget.appName)),
         body: _setup == null && _error == null
             ? StubeLoading(label: _says.loading)
             : StubeActionPage(

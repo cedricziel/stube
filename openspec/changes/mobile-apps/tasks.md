@@ -787,3 +787,7 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 - [x] 81.1 A shared item that comes back under another id keeps its file. Failing tests `keeps_its_file_and_is_not_sent_again` and `keeps_a_file_that_had_to_take_another_name` in `clients/apps/photos/test/backup/shared_mixup_test.dart`.
 - [x] 81.2 A shared album that comes back under another id goes on with the album it had. Failing tests `goes_on_with_the_album_it_had`, `does_not_bring_back_what_was_taken_out`, `is_not_made_again_after_it_was_deleted`, `is_another_album_when_it_has_only_one_photo_of_it`, `is_not_made_while_its_photos_are_still_being_sent` and `a shared album never takes the album of an own one` in `clients/apps/photos/test/backup/phone_albums_test.dart`, and `a shared album with a new id fills the album it had` in `clients/apps/photos/test/backup/phone_albums_run_test.dart`.
 - [ ] 81.3 On a real iPhone, turn Shared Albums off and on again, back up, and see no new copies in Files and no second albums.
+
+## 82. Long titles in a bar (scopes `ui`, `app-files`, `app-photos`)
+
+- [x] 82.1 A long page or album title stands on two lines; the import tray's second line may take two. Failing tests `a_long_title_is_whole_on_two_lines_at_1.0x` and `a_long_second_line_takes_two_lines` in `clients/packages/stube_ui/test/layout/`, `a_german_page_title_is_whole_at_1.3x` in `clients/apps/general/test/page_titles_test.dart` and `a_long_album_name_stands_whole_in_the_bar_at_1.0` in `clients/apps/photos/test/album_cover_header_test.dart`.

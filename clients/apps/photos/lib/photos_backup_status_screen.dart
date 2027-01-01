@@ -1205,7 +1205,7 @@ class _ItemView extends StatelessWidget {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final style = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(leading: const CloseButton(), title: Text(title)),
+      appBar: StubeAppBar(title: title, leading: const CloseButton()),
       body: SafeArea(
         child: ListView(
           padding: EdgeInsets.all(tokens.space4),
