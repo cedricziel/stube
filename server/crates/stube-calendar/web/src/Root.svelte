@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
     Button,
@@ -31,12 +32,13 @@
     type Opened,
     type Outcome,
   } from "./api.ts";
-  import { clientOf, local, type Schemas } from "./client.ts";
+  import { clientOf, local, newKey, retryAfter, type Schemas } from "./client.ts";
   import Day from "./Day.svelte";
   import DeleteCalendar from "./DeleteCalendar.svelte";
   import Deleted from "./Deleted.svelte";
   import Details from "./Details.svelte";
   import EventForm from "./EventForm.svelte";
+  import { follow, snapshotOf, type Snapshot } from "./follow.ts";
   import { Hiding } from "./hiding.ts";
   import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
@@ -69,6 +71,7 @@
   import Calendars from "./Calendars.svelte";
   import LeaveCalendar from "./LeaveCalendar.svelte";
   import Naming from "./Naming.svelte";
+  import NewAddress from "./NewAddress.svelte";
   import { save } from "./save.ts";
   import ShareCalendar from "./ShareCalendar.svelte";
   import TakeOver from "./TakeOver.svelte";
@@ -189,6 +192,8 @@
   let listing = $state<string>();
   /** A calendar gets a name: a new one, or this one. */
   let naming = $state.raw<{ calendar?: Calendar; own?: boolean }>();
+  /** A subscribed calendar gets a new address. */
+  let addressing = $state.raw<Calendar>();
   /** The calendar that they are asked about before it is deleted. */
   let deleting = $state.raw<Calendar>();
   /** The calendar that they are asked about before they leave it. */
@@ -206,15 +211,69 @@
   let home = "/";
   let root = $state<HTMLElement>();
   let notice = $state<string>();
+  /** The calendar whose requested read is followed. */
+  let watching = $state.raw<readonly string[]>([]);
+  /** The requested reads that are followed, by calendar ID. */
+  const follows = new SvelteMap<string, { stop: () => void }>();
   /** An event that a link names, until its day is known. */
   let link = $state.raw<Link>();
   /** The key of the event that the link led to. */
   let chosen = $state<string>();
   let generation = 0;
+  /** Counts reads of the days, so that a late answer does not undo a newer one. */
+  let reads = 0;
+  /** The sign-in ended behind an open dialog. */
+  let stale = $state(false);
+
+  function syncWatching() {
+    watching = [...follows.keys()];
+  }
+
+  function stopFollowing(id: string) {
+    follows.get(id)?.stop();
+    follows.delete(id);
+    syncWatching();
+  }
+
+  function stopWatching() {
+    for (const current of follows.values()) current.stop();
+    follows.clear();
+    syncWatching();
+  }
+
+  const dialogOpen = () =>
+    Boolean(
+      naming ?? addressing ?? deleting ?? sharing ?? quitting ?? taking ?? restoring,
+    );
+
+  // The dialog is closed: the page asks again, and says what it finds.
+  $effect(() => {
+    if (!stale || form || dialogOpen()) return;
+    stale = false;
+    untrack(() => void refresh());
+  });
+
+  /** A background 401 leaves typed words and open dialogs alone. */
+  function signedOutWhileBusy(denied?: ProblemError) {
+    stopWatching();
+    if (form) {
+      out = true;
+      return;
+    }
+    if (dialogOpen()) {
+      notice = undefined;
+      stale = true;
+      return;
+    }
+    clear();
+    if (denied) refuse(denied);
+  }
 
   /** Everything that a person without access must not see any more. */
   function clear() {
     generation++;
+    stale = false;
+    stopWatching();
     if (form) void leaveForm();
     listed = undefined;
     names = new Map();
@@ -227,6 +286,7 @@
     choosing = undefined;
     listing = undefined;
     naming = undefined;
+    addressing = undefined;
     deleting = undefined;
     sharing = undefined;
     quitting = undefined;
@@ -401,7 +461,7 @@
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    const asking = naming ?? deleting ?? sharing ?? quitting ?? taking ?? restoring;
+    const asking = dialogOpen();
     if (form || asking || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
@@ -410,6 +470,7 @@
     }
     today = todayIn(zone);
     const current = ++generation;
+    reads++;
     problem = undefined;
     notice = undefined;
     const followed = link;
@@ -460,6 +521,39 @@
             );
     }
   }
+  /** Reloads the days after a read stored something, also while a panel is open. */
+  async function reloadEvents(): Promise<boolean> {
+    const aborted = () => ctx.signal.aborted;
+    if (aborted()) return false;
+    const wanted = range;
+    const read = ++reads;
+    const from = days[0] ?? selected;
+    try {
+      const answer = await load(from, addDays(days.at(-1) ?? from, 1));
+      if (aborted() || !isListed()) return false;
+      if (wanted !== range || read !== reads) return true;
+      found = answer.found;
+      loaded = wanted;
+      incomplete = answer.missing;
+      return true;
+    } catch (error) {
+      if (aborted() || !isListed()) return false;
+      if (wanted !== range) return true;
+      const denied = error instanceof ProblemError ? error : undefined;
+      if (signedOut(error) || denied?.status === 401) {
+        signedOutWhileBusy(denied);
+        return false;
+      }
+      if (denied && [403, 404].includes(denied.status)) {
+        clear();
+        refuse(denied);
+        return false;
+      }
+      notice = t.subscription.followFailed;
+      return false;
+    }
+  }
+
   /** Settings owns app passwords, so this window never handles one. */
   function connectPhone() {
     ctx
@@ -487,11 +581,13 @@
   }
 
   async function deleted(result: Outcome, denied?: ProblemError) {
+    const place = deleting;
     deleting = undefined;
     if (denied) {
       clear();
       refuse(denied);
     } else if (result === "done") {
+      if (place) stopFollowing(place.id);
       await refresh();
       if (!problem) ctx.toast(t.done.calendarDeleted);
     }
@@ -534,6 +630,136 @@
     }
   }
 
+  /** Follows a requested read by asking the list again, for 30 seconds at most. */
+  function followFeed(
+    place: Calendar,
+    sent: Calendar,
+    kind: "refresh" | "address",
+  ) {
+    stopFollowing(place.id);
+    const before: Snapshot = snapshotOf(sent.subscription) ??
+      snapshotOf(place.subscription) ?? {
+        state: "",
+        refreshed_at: null,
+        problem: null,
+        skipped: null,
+        private: null,
+      };
+    /** An earlier read stored events that this page has not loaded. */
+    const unseen =
+      sent.subscription?.refreshed_at !== place.subscription?.refreshed_at;
+    const id = place.id;
+    const current = follow({
+      id,
+      before,
+      read: async () => {
+        const asked = generation;
+        const items = await calendars(ctx);
+        // The person may have changed the list since.
+        return asked === generation ? items : (listed ?? items);
+      },
+      update: (items) => {
+        if (!ctx.signal.aborted) listed = items;
+      },
+      done: async (now, result) => {
+        stopFollowing(id);
+        const name = now?.name ?? place.name;
+        if (result === "gone") {
+          const asked = generation;
+          await reloadEvents();
+          if (!problem && asked === generation) notice = t.notices.calendarGone(name);
+          return;
+        }
+        if (result === "unreachable") {
+          notice = t.subscription.followFailed;
+          return;
+        }
+        if (result === "updated" || unseen) {
+          const loaded = await reloadEvents();
+          if (!loaded || problem || follows.has(id)) return;
+          if (result === "checked") result = "updated";
+        }
+        notice = {
+          updated: t.subscription.announce.updated(name),
+          failed: t.subscription.announce.failed(name),
+          waiting: t.subscription.announce.waiting(name),
+          checked: t.subscription.announce.checked(name),
+        }[result];
+      },
+      fail: (error) => {
+        stopFollowing(id);
+        if (ctx.signal.aborted) return;
+        const denied = error instanceof ProblemError ? error : undefined;
+        if (signedOut(error) || denied?.status === 401) {
+          signedOutWhileBusy(denied);
+        } else if (denied && [403, 404].includes(denied.status)) {
+          clear();
+          refuse(denied);
+        } else {
+          notice = t.subscription.followFailed;
+        }
+      },
+    });
+    follows.set(id, current);
+    syncWatching();
+    notice =
+      kind === "address"
+        ? t.subscription.announce.address(place.name)
+        : t.subscription.announce.reading(place.name);
+  }
+
+  async function refreshFeed(place: Calendar) {
+    notice = undefined;
+    try {
+      const { data } = await clientOf(ctx).POST(
+        "/api/calendar/v1/calendars/{id}/refresh",
+        {
+          params: { path: { id: local(place.id) }, header: newKey() },
+        },
+      );
+      followFeed(place, data, "refresh");
+    } catch (error) {
+      if (ctx.signal.aborted) return;
+      const denied = error instanceof ProblemError ? error : undefined;
+      if (signedOut(error) || denied?.status === 401) {
+        signedOutWhileBusy(denied);
+      } else if (denied && [403].includes(denied.status)) {
+        clear();
+        refuse(denied);
+      } else if (denied?.status === 404) {
+        await refresh();
+        if (!problem) notice = t.notices.calendarGone(place.name);
+      } else if (denied?.status === 429) {
+        const wait = retryAfter(denied);
+        notice =
+          wait !== undefined
+            ? t.subscription.rateLimited(wait)
+            : (denied.detail ?? denied.title);
+      } else if (denied?.status === 400) {
+        notice = denied.errors[0]?.detail ?? denied.detail ?? denied.title;
+      } else {
+        notice = t.subscription.refreshFailed;
+      }
+    }
+  }
+
+  async function addressed(saved?: Calendar, denied?: ProblemError) {
+    const calendar = addressing;
+    addressing = undefined;
+    if (denied) {
+      if (calendar && denied.status === 404) {
+        await refresh();
+        if (!problem) notice = t.notices.calendarGone(calendar.name);
+        return;
+      }
+      clear();
+      refuse(denied);
+      return;
+    }
+    if (!saved || !calendar) return;
+    followFeed(calendar, saved, "address");
+  }
+
   async function hide(place: Calendar, away: boolean) {
     const kept = hiding.keep(place, away);
     // Its events are not here yet.
@@ -561,6 +787,7 @@
   let saving = $state(false);
   const steps: CalendarSteps = $derived({
     saving,
+    watching,
     share: (calendar: Calendar) => (sharing = calendar),
     hide: (calendar: Calendar) => void hide(calendar, true),
     leave: (calendar: Calendar) => (quitting = calendar),
@@ -569,6 +796,8 @@
     recolour: (calendar: Calendar) => (naming = { calendar, own: true }),
     save: (calendar: Calendar) => void saveFile(calendar),
     remove: (calendar: Calendar) => (deleting = calendar),
+    refresh: (calendar: Calendar) => void refreshFeed(calendar),
+    address: (calendar: Calendar) => (addressing = calendar),
   });
   /** What asks something, or says something on the page, comes after the panel. */
   const panelSteps: CalendarSteps = $derived.by(() => {
@@ -578,6 +807,7 @@
       });
     return {
       saving,
+      watching,
       hide: steps.hide,
       share: after(steps.share),
       leave: after(steps.leave),
@@ -586,6 +816,8 @@
       recolour: after(steps.recolour),
       save: after(steps.save),
       remove: after(steps.remove),
+      refresh: steps.refresh,
+      address: after(steps.address),
     };
   });
   async function saveFile(place: Calendar) {
@@ -1035,6 +1267,7 @@
           hide={(place: Calendar, away: boolean) => void hide(place, away)}
           {steps}
           {locale}
+          {watching}
           add={member ? () => (naming = {}) : undefined}
         />
       </aside>
@@ -1180,6 +1413,7 @@
             hide={(place: Calendar, away: boolean) => void hide(place, away)}
             steps={panelSteps}
             {locale}
+            {watching}
             add={member
               ? () => void closePanel().then(() => (naming = {}))
               : undefined}
@@ -1204,6 +1438,14 @@
   {/if}
   {#if deleting}
     <DeleteCalendar {ctx} calendar={deleting} done={deleted} />
+  {/if}
+  {#if addressing}
+    <NewAddress
+      {ctx}
+      calendar={addressing}
+      done={(saved?: Calendar, denied?: ProblemError) =>
+        void addressed(saved, denied)}
+    />
   {/if}
   {#if quitting?.share}
     <LeaveCalendar

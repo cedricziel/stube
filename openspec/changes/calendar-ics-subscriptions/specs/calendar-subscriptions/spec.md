@@ -565,8 +565,9 @@ SHALL be able to bring it back for 30 days. After that the sealed address SHALL 
 ### Requirement: Enter a new address
 
 `PUT /api/calendar/v1/calendars/{id}/address` SHALL let the owner replace the address in the
-form of Calendar and SHALL ask for a read. Name, colour, shares and events SHALL stay. The
-rules for an address and for who may send it SHALL be those of subscribing.
+form of Calendar and SHALL ask for a read. Name, colour and shares SHALL stay. Until the first
+good read of the new address, the stored events SHALL stay; after it, they SHALL be those of the
+new address. The rules for an address and for who may send it SHALL be those of subscribing.
 
 #### Scenario: The school sends a new address
 

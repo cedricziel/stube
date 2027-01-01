@@ -16,11 +16,31 @@ export function limited(ctx: ModuleContext, path: string, init?: RequestInit, wa
   return ctx.api.fetch(path, { ...init, signal: AbortSignal.any(signals) });
 }
 
+const waits = new WeakMap<ProblemError, number>();
+
+function waitOf(response: Response): number | undefined {
+  const header = response.headers.get("Retry-After");
+  if (!header) return undefined;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.ceil(seconds);
+  const at = Date.parse(header);
+  if (Number.isNaN(at)) return undefined;
+  return Math.max(1, Math.ceil((at - Date.now()) / 1_000));
+}
+
 /** Why the server refused, in the language of the page. */
-export const refusal = async (response: Response) =>
-  inPageLanguage(
+export const refusal = async (response: Response) => {
+  const problem = inPageLanguage(
     (await ProblemError.fromResponse(response)) ?? new ProblemError({}, response),
   );
+  const wait = waitOf(response);
+  if (wait !== undefined) waits.set(problem, wait);
+  return problem;
+};
+
+/** The seconds that a problem's `Retry-After` header asks to wait, when it has one. */
+export const retryAfter = (problem: ProblemError | undefined) =>
+  problem ? waits.get(problem) : undefined;
 
 /**
  * The typed operations of the server. `answered` hears of each answer before it is read, so

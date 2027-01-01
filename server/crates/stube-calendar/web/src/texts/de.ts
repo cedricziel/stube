@@ -79,6 +79,15 @@ const units = {
   yearly: "Jahre",
 };
 
+const amount = (count: number, one: string, many: string) =>
+  `${String(count)} ${count === 1 ? one : many}`;
+const duration = (seconds: number) => {
+  const all = Math.max(1, Math.ceil(seconds));
+  return all >= 60
+    ? amount(Math.ceil(all / 60), "Minute", "Minuten")
+    : amount(all, "Sekunde", "Sekunden");
+};
+
 /** Calendar in German with "du"; `de-formal.ts` has the texts that differ with "Sie". */
 export const de: Texts = {
   calendar: "Kalender",
@@ -190,6 +199,8 @@ export const de: Texts = {
     share: "Kalender teilen",
     rename: "Name oder Farbe ändern",
     deleteCalendar: "Kalender löschen",
+    refreshNow: "Jetzt aktualisieren",
+    newAddress: "Neue Adresse",
   },
   list: {
     label: "Kalender, die zu sehen sind",
@@ -433,6 +444,39 @@ export const de: Texts = {
         "Stube kann die gespeicherte Adresse nicht öffnen. Die Termine bleiben. Bitte im Menü des Kalenders eine neue Adresse eingeben.",
       unknown:
         "Stube konnte diesen Kalender nicht aktualisieren. Bitte später noch einmal mit „Jetzt aktualisieren“ versuchen oder im Menü des Kalenders eine neue Adresse eingeben.",
+    },
+    address: "Adresse",
+    addressNote:
+      "Der Server kann Stube an einen anderen öffentlichen Server weiterreichen. Jeder davon erfährt die Internetadresse deines Zuhauses.",
+    newAddress: {
+      title: (name) => `Neue Adresse für „${name}“`,
+      description:
+        "Name, Farbe und Freigaben bleiben. Stube liest die alte Adresse nicht mehr und liest die neue. Bis zum ersten erfolgreichen Lesen bleiben die alten Termine; danach sind es die der neuen Adresse.",
+      save: "Adresse ändern",
+      invalid:
+        "Gib die HTTPS-Adresse eines öffentlichen Kalenders ein. Sie darf keinen Benutzernamen und kein Passwort brauchen und nicht im Heimnetz liegen.",
+      signedOut:
+        "Du bist abgemeldet. Deshalb lässt sich die Adresse hier nicht speichern. Lade die Seite neu und melde dich wieder an.",
+      tooOld:
+        "Dieser Versuch ist zu lange her, um ihn zu wiederholen, und hat vielleicht geklappt. Bitte zuerst nachsehen, ob die neue Adresse schon gilt.",
+      unknown:
+        "Es ist nicht klar, ob die Adresse gespeichert wurde. Vielleicht gilt sie schon. Noch einmal versuchen: Geändert wird nur einmal.",
+    },
+    refreshing: "Wird aktualisiert …",
+    rateLimited: (seconds) =>
+      `Du hast Stube zu oft Kalender lesen lassen. Du kannst es in ${duration(seconds)} erneut versuchen.`,
+    refreshFailed:
+      "Die Aktualisierung konnte nicht gestartet werden. Bitte die Verbindung prüfen und noch einmal versuchen.",
+    followFailed:
+      "Die Kalender konnten nicht geladen werden, während auf die neuen Termine gewartet wurde.",
+    announce: {
+      reading: (name) => `Stube liest „${name}“.`,
+      address: (name) =>
+        `Die Adresse wurde geändert. Stube liest „${name}“.`,
+      updated: (name) => `„${name}“ wurde aktualisiert.`,
+      failed: (name) => `„${name}“ konnte nicht aktualisiert werden.`,
+      waiting: (name) => `Stube liest „${name}“ noch.`,
+      checked: (name) => `Bisher nichts Neues von „${name}“.`,
     },
   },
   event: {

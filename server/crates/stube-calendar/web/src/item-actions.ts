@@ -1,5 +1,5 @@
 import type { MenuItem } from "@stube/ui";
-import type { Calendar, Days } from "./api.ts";
+import { subscribed, type Calendar, type Days } from "./api.ts";
 import type { Occurrence } from "./month.ts";
 import { texts } from "./texts/index.ts";
 
@@ -159,6 +159,12 @@ export interface CalendarSteps {
   readonly recolour: (calendar: Calendar) => void;
   readonly save: (calendar: Calendar) => void;
   readonly remove: (calendar: Calendar) => void;
+  /** Asks Stube to read a subscribed calendar now. */
+  readonly refresh: (calendar: Calendar) => void;
+  /** Asks for a new address of a subscribed calendar. */
+  readonly address: (calendar: Calendar) => void;
+  /** The calendars whose requested reads are followed. */
+  readonly watching: readonly string[];
   /** A file is being saved now. */
   readonly saving: boolean;
 }
@@ -175,6 +181,9 @@ export function calendarActions(
     recolour,
     save,
     remove,
+    refresh,
+    address,
+    watching,
     saving,
   }: CalendarSteps,
 ): MenuItem[] {
@@ -241,7 +250,30 @@ export function calendarActions(
           ]
         : []),
     ];
+  const feed = subscribed(calendar);
   return [
+    ...(feed
+      ? [
+          ...(calendar.subscription?.server && !watching.includes(calendar.id)
+            ? [
+                {
+                  id: "refresh",
+                  label: t.refreshNow,
+                  onselect: () => {
+                    refresh(calendar);
+                  },
+                },
+              ]
+            : []),
+          {
+            id: "address",
+            label: t.newAddress,
+            onselect: () => {
+              address(calendar);
+            },
+          },
+        ]
+      : []),
     {
       id: "share",
       label: t.share,
