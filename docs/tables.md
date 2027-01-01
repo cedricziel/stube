@@ -69,6 +69,8 @@ Select **Export** on any table you can see. The **Export “Household inventory�
 
 The ZIP has two files, `schema.json` and `rows.jsonl`. `schema.json` holds the format version, the table details and the ordered columns with stable IDs, names and types. `rows.jsonl` holds one JSON object per line with each row's ID, revision and cells keyed by column ID. Values keep their type. Decimals keep the written digits, dates use ISO text, Boolean is true or false and blank cells are left out. The archive is one consistent snapshot of all rows, not only the filtered page. Make a new export after later changes.
 
+To take all tables that you own at once, open **Settings → My data** on the web and select **Export my data**. The archive has the same two files for each of them, in the folder `tables`.
+
 An approved assistant with the `tables_read` tool gets a `stube:tables:collection:<uuid>` link for the same ZIP. MCP `resources/read` returns it as an `application/zip` blob up to 4 MiB. For a larger table use **Export** in web or Hub, which streams from the server.
 
 ## Check access

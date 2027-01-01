@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets a household or an account take the data of every module that contributes an exporter out of Stube in standard formats that other software reads without Stube.
+Lets a household or an account take the data of every module that contributes an exporter or keeps its data in Records out of Stube in standard formats that other software reads without Stube.
 
 ## ADDED Requirements
 
@@ -14,6 +14,25 @@ A module SHALL be able to contribute an exporter that writes a household's or on
 
 - **WHEN** a household export runs and `calendar` contributes an exporter
 - **THEN** the archive's `calendar/` folder holds one `.ics` file per event series, valid per RFC 5545
+
+### Requirement: Records leave with the account that owns them
+
+For a module that keeps its data in Records and contributes no exporter, the core SHALL write the collections that the account owns into the module's folder of an account export, each with a `schema.json` and a `rows.jsonl` that name its fields. This holds for modules from outside too, so their authors need no code for it. A household export SHALL hold a fixed note instead, because every collection belongs to one member.
+
+#### Scenario: Records of an installed module
+
+- **WHEN** a member who owns two collections of the installed module `inventory` exports their account
+- **THEN** the archive has both, with every row, under `inventory/`
+
+#### Scenario: Records of somebody else
+
+- **WHEN** a member exports their account and can read a collection that another member owns
+- **THEN** the archive does not have that collection
+
+#### Scenario: Household export
+
+- **WHEN** the owner exports the household
+- **THEN** the folder of `inventory` holds only the note, which is the same whether or not anyone has records
 
 ### Requirement: Exports are requested and run as jobs
 
@@ -41,7 +60,7 @@ A module SHALL be able to contribute an exporter that writes a household's or on
 
 ### Requirement: Export archives need no Stube to read
 
-The archive SHALL be a ZIP file with a top-level `manifest.json` (Stube version, creation time, scope, household, and per module its folder, formats and standards) and one folder per exported module. Every installed module that is not exported SHALL be listed in the manifest with `exported: false` and a `reason`: `no-exporter` when it contributes no exporter, `instance-disabled` when the instance configuration disables it, since its stored data is then left out of the archive.
+The archive SHALL be a ZIP file with a top-level `manifest.json` (Stube version, creation time, scope, household, and per module its folder, formats and standards) and one folder per exported module. Every installed module that is not exported SHALL be listed in the manifest with `exported: false` and a `reason`: `no-exporter` when nothing exports it, `instance-disabled` when the instance configuration disables it.
 
 #### Scenario: Archive layout
 

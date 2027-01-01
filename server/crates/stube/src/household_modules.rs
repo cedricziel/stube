@@ -19,6 +19,7 @@ use axum::http::Method;
 use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
+use stube_sdk::Capability;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::events::{EventError, Events, NewEvent};
 use stube_sdk::household_modules::HouseholdModules as _;
@@ -78,6 +79,8 @@ pub struct ModuleEntry {
     /// Whether the instance configuration has it on; off here means off for every
     /// household, which may still record its own choice.
     pub instance_enabled: bool,
+    /// Whether it keeps its data in Records.
+    pub records: bool,
 }
 
 impl ModuleEntry {
@@ -97,6 +100,8 @@ impl ModuleEntry {
             content_reads: manifest.content_reads,
             surface,
             instance_enabled,
+            records: (manifest.capabilities.iter())
+                .any(|capability| capability.name() == Capability::Records.name()),
         }
     }
 

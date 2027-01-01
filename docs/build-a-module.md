@@ -211,6 +211,8 @@ If you approve two updates without a restart between them, the version that stil
 
 To change to releases, delete its folder and restart before you add the version from GitHub. Its records stay. Your first approval turns the module off in every household, so turn it on again after the restart.
 
+Each member can take their own records out: on the web, open **Settings → My data** and select **Export my data**. The archive has a folder with the module's ID, and in it a `schema.json` and a `rows.jsonl` for each collection that the member owns. You write no code for that.
+
 The records of a stopped module stay, but nobody can read or export them until it runs again.
 
 To delete the records instead, turn the module off while it still runs. Then a household owner chooses **Delete data** beside its switch in **Admin → Apps**.
