@@ -37,6 +37,11 @@ const NOT_FOUND = "urn:stube:problem:not-found";
 const FORBIDDEN = "urn:stube:problem:forbidden";
 
 const at = (path: string): string => `${live?.origin ?? ""}${path}`;
+/** Chooses `name` behind "More actions" of the open table. */
+async function choose(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const secretFree = (text: string): string =>
   text
@@ -239,7 +244,7 @@ async function addColumn(page: Page, name: string, kind: string, first: boolean)
 }
 
 async function shareDialog(page: Page, title: string): Promise<ReturnType<Page["getByRole"]>> {
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await choose(page, "Share");
   const share = page.getByRole("dialog", { name: `Share “${title}”` });
   await share.waitFor();
   return share;
@@ -298,7 +303,7 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     await create.getByRole("button", { name: "Create table", exact: true }).click();
     await page.getByRole("heading", { name: "Inventory", exact: true }).waitFor();
 
-    await page.getByRole("button", { name: "Rename table", exact: true }).click();
+    await choose(page, "Rename table");
     const rename = page.getByRole("dialog", { name: "Rename table" });
     await rename.getByLabel("Table name").fill("Household inventory");
     await rename.getByRole("button", { name: "Save", exact: true }).click();
@@ -377,7 +382,7 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     expect(await tool(editor, "tables_list_rows", { id: tableId })).toEqual(withRow);
 
     // The owner sees the row in web, renames the populated decimal column, edits price and clears Bought.
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await choose(page, "Refresh");
     await page.getByRole("cell", { name: "Drill", exact: true }).waitFor();
     const columnsButton = page.getByRole("button", { name: "Columns", exact: true });
     if ((await columnsButton.getAttribute("aria-expanded")) !== "true") await columnsButton.click();
@@ -558,7 +563,7 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     expect(await tool(editor, "tables_list", {})).toEqual({ items: [] });
     expect(await rest(owner, "GET", TABLES)).toEqual(expect.objectContaining({ items: [expect.objectContaining({ id: tableId })] }));
     expect((await rest(owner, "GET", `${TABLES}/${tableId}/rows`)).items.map((row: any) => row.id)).toEqual([saw.id]);
-    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await choose(page, "Refresh");
     await page.getByRole("cell", { name: "Saw", exact: true }).waitFor();
 
     const end = await Promise.race([

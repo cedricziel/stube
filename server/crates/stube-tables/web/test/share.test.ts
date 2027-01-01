@@ -10,6 +10,7 @@ import { afterEach, expect, test } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import Root from "../src/Root.svelte";
 import {
+  choose,
   Fake,
   drill,
   graceAccount,
@@ -66,7 +67,7 @@ test("web_share_role_change_and_revoke", async () => {
   fake.members = roster();
   const { container, view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Share" }));
+  await choose(view, "Share");
   const dialog = within(await view.findByRole("dialog"));
   await dialog.findByText("Only you can see this table.");
   await dialog.findByRole("combobox", { name: "Person" });
@@ -155,7 +156,7 @@ test("web_share_retry_keeps_key_and_revision", async () => {
   fake.members = roster();
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Share" }));
+  await choose(view, "Share");
   const dialog = within(await view.findByRole("dialog"));
   await dialog.findByRole("combobox", { name: "Person" });
   await pick(view, "Grace");
@@ -198,7 +199,7 @@ test("web_share_conflict_refreshes_detail_and_grants", async () => {
   fake.grants.set(tableId, [{ account_id: heidiAccount, role: "editor" }]);
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Share" }));
+  await choose(view, "Share");
   const dialog = within(await view.findByRole("dialog"));
   await dialog.findByRole("combobox", { name: "Access for Heidi" });
   await dialog.findByRole("combobox", { name: "Person" });
@@ -263,7 +264,7 @@ test("web_share_denial_clears_grid_and_dialog", async () => {
   fake.members = roster();
   const { ctx, container, view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Share" }));
+  await choose(view, "Share");
   const dialog = within(await view.findByRole("dialog"));
   await dialog.findByRole("combobox", { name: "Person" });
   await pick(view, "Grace");
@@ -285,13 +286,15 @@ test("web_share_is_owner_only", async () => {
   fake.members = roster();
   const first = open(fake, `/table/${tableId}`);
   await first.view.findByText("Drill");
-  expect(first.view.queryByRole("button", { name: "Share" })).toBeNull();
+  expect(
+    first.view.queryByRole("menuitem", { name: "Share", hidden: true }),
+  ).toBeNull();
 
   cleanup();
   fake.tables = [inventory];
   const second = open(fake, `/table/${tableId}`);
   await second.view.findByText("Drill");
-  await fireEvent.click(second.view.getByRole("button", { name: "Share" }));
+  await choose(second.view, "Share");
   const dialog = within(await second.view.findByRole("dialog"));
   expect(
     dialog.getByRole("heading", { name: "Share “Inventory”" }),
@@ -305,7 +308,7 @@ test("web_share_requires_person_and_resets_after_success", async () => {
   fake.members = roster();
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Share" }));
+  await choose(view, "Share");
   const dialog = within(await view.findByRole("dialog"));
   await dialog.findByRole("combobox", { name: "Person" });
   const share = () => dialog.getByRole("button", { name: "Share" });
@@ -334,7 +337,7 @@ test("web_share_ignores_silent_base_refresh_while_open", async () => {
   fake.members = roster();
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Share" }));
+  await choose(view, "Share");
   const dialog = within(await view.findByRole("dialog"));
   await dialog.findByRole("combobox", { name: "Person" });
 
@@ -409,7 +412,7 @@ test("web_share_refresh_failure_hides_stale_grants_after_grant", async () => {
   };
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Share" }));
+  await choose(view, "Share");
   const dialog = within(await view.findByRole("dialog"));
   await dialog.findByRole("combobox", { name: "Person" });
   await pick(view, "Grace");
@@ -465,7 +468,7 @@ test("web_share_refresh_failure_hides_stale_grants_after_conflict", async () => 
   };
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Share" }));
+  await choose(view, "Share");
   const dialog = within(await view.findByRole("dialog"));
   await dialog.findByRole("combobox", { name: "Access for Heidi" });
   await dialog.findByRole("combobox", { name: "Person" });

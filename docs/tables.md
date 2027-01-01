@@ -15,7 +15,7 @@ A new table is private to you until you share it. Tables stores plain typed valu
 2. A new table has no columns. Select **Add column**, enter **Column name** and choose **Text**, **Decimal**, **Date** or **Boolean**. On the web the **Add column** dialog has a **Type** list and an **Add** button; in Hub the editor appears inline with type chips and **Add**.
 3. Add columns before entering rows. For the example use **Name** as **Text**, **Price** as **Decimal**, **Bought** as **Date**, **Insured** as **Boolean** and **Location** as **Text**.
 
-A column keeps its type after it is created. When a table has columns, both clients put its column controls behind **Columns**. On the web **Rename table** stays in the header; in Hub it is inside **Columns**. On an empty table there is no **Columns** toggle: the web shows its **Columns** section open with **Add column** and **Rename table** in the header, while Hub shows **Add column** and **Rename table** directly. Select **Add column** and use **Add** to add a column; select **Rename** beside a column and use **Save** to rename it. Existing values stay with the column. To change the table name select **Rename table**, enter **Table name** and select **Save**. Only the owner sees these controls.
+A column keeps its type after it is created. When a table has columns, both clients put its column controls behind **Columns**. On the web **Rename table** is behind **More actions** (⋯); in Hub it is inside **Columns**. On an empty table there is no **Columns** toggle: the web shows its **Columns** section open with **Add column**, while Hub shows **Add column** and **Rename table** directly. Select **Add column** and use **Add** to add a column; select **Rename** beside a column and use **Save** to rename it. Existing values stay with the column. To change the table name select **Rename table**, enter **Table name** and select **Save**. Only the owner sees these controls.
 
 ## Add a drill and maintain rows
 
@@ -27,11 +27,11 @@ When Stube is in German, numbers have a decimal comma and dates start with the d
 
 To change a row select **Open** on the web (its accessible name is **Open row Drill**) or select the row in Hub. The editor is **Row details**. Change fields and select **Save**. Clear a text, date or decimal field to blank its cell. To delete a row select **Delete row**, then **Delete** to confirm or **Keep row** to keep it. Deleting cannot be undone.
 
-To see changes from another person select **Refresh** or return to the window. In an open table in Hub, **Refresh**, **Share** and **Export** are behind **More actions** (⋮) at the top. On the web the grid shows columns in order; in a narrow window it keeps the first column and lists the other values beneath each row. In Hub a narrow screen leads each row with its first filled value and lists the other values beneath it.
+To see changes from another person select **Refresh** or return to the window. In an open table **Refresh**, **Share** and **Export** are behind **More actions** (⋮, on the web ⋯) at the top. On the web the grid shows columns in order; in a narrow window it keeps the first column and lists the other values beneath each row. In Hub a narrow screen leads each row with its first filled value and lists the other values beneath it.
 
 ## Share, change a role or revoke access
 
-Only the owner sees **Share**. Select **Share**, in Hub behind **More actions**, to open **Share “Household inventory”**.
+Only the owner sees **Share**. Select **More actions**, then **Share**, to open **Share “Household inventory”**.
 
 - To add someone on the web choose a member under **Person** and a role under **Access**, then select **Share**. In Hub choose the person and role chips, then select **Share**. A confirmed change closes **Share** in Hub; open it again to see the updated access.
 - **Reader** can see and export the table. **Editor** can also add, change and delete rows. Only the owner can change the table name, columns or sharing.
@@ -67,7 +67,7 @@ If the web cannot confirm a change, the dialog offers **Try again** and repeats 
 
 ## Export a copy
 
-Select **Export** on any table you can see. The **Export “Household inventory”** dialog says the whole table is included, even rows hidden by a filter, and saved copies stay on the device after access is revoked. Select **Save ZIP** on the web to save `Household inventory.zip`. In Hub select **More actions**, then **Export**, then **Export** again in the dialog and choose where to save the ZIP.
+Select **More actions**, then **Export**, on any table you can see. The **Export “Household inventory”** dialog says the whole table is included, even rows hidden by a filter, and saved copies stay on the device after access is revoked. Select **Save ZIP** on the web to save `Household inventory.zip`. In Hub select **Export** again in the dialog and choose where to save the ZIP.
 
 The ZIP has two files, `schema.json` and `rows.jsonl`. `schema.json` holds the format version, the table details and the ordered columns with stable IDs, names and types. `rows.jsonl` holds one JSON object per line with each row's ID, revision and cells keyed by column ID. Values keep their type. Decimals keep the written digits, dates use ISO text, Boolean is true or false and blank cells are left out. The archive is one consistent snapshot of all rows, not only the filtered page. Make a new export after later changes.
 

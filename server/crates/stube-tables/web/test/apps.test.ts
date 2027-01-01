@@ -10,6 +10,7 @@ import { afterEach, expect, test } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import Root from "../src/Root.svelte";
 import {
+  choose,
   Fake,
   drill,
   graceAccount,
@@ -44,12 +45,17 @@ const localApp = (id: string) => id.slice(-36);
 
 function expectNoOwnerControls(view: View) {
   expect(
-    view.queryByRole("button", {
+    view.queryByRole("menuitem", {
+      hidden: true,
       name: /publish as app|remove.*app|unpublish/i,
     }),
   ).toBeNull();
-  expect(view.queryByRole("button", { name: "Rename table" })).toBeNull();
-  expect(view.queryByRole("button", { name: "Share" })).toBeNull();
+  expect(
+    view.queryByRole("menuitem", { name: "Rename table", hidden: true }),
+  ).toBeNull();
+  expect(
+    view.queryByRole("menuitem", { name: "Share", hidden: true }),
+  ).toBeNull();
   expect(view.queryByRole("button", { name: "Columns" })).toBeNull();
 }
 
@@ -74,10 +80,17 @@ test("web_publish_launch_and_remove_inventory", async () => {
   let { container, view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
 
-  const publish = await view.findByRole("button", { name: "Publish as app" });
-  expect(publish.textContent.trim()).toBe("Publish as app");
-  publish.focus();
-  await userEvent.keyboard("{Enter}");
+  const more = view.getByRole("button", { name: "More actions" });
+  more.focus();
+  const last = async () => {
+    await userEvent.keyboard("{ArrowUp}");
+    await waitFor(() => {
+      expect(document.activeElement?.textContent.trim()).toBe("Publish as app");
+    });
+    await userEvent.keyboard("{Enter}");
+  };
+  await view.findByRole("menuitem", { name: "Publish as app", hidden: true });
+  await last();
   let dialog = within(await view.findByRole("dialog"));
   const dialogElement = view.getByRole("dialog");
   await waitFor(() => {
@@ -97,11 +110,10 @@ test("web_publish_launch_and_remove_inventory", async () => {
   await userEvent.keyboard("{Escape}");
   await waitFor(() => {
     expect(view.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(publish);
+    expect(document.activeElement).toBe(more);
   });
 
-  publish.focus();
-  await userEvent.keyboard("{Enter}");
+  await last();
   dialog = within(await view.findByRole("dialog"));
   await fireEvent.input(dialog.getByLabelText("App name"), {
     target: { value: "Home Inventory" },
@@ -169,11 +181,7 @@ test("web_publish_launch_and_remove_inventory", async () => {
     expect(listReads()).toBeGreaterThan(listBefore);
     expect(reads(detailPath)).toBeGreaterThan(listDetailBefore);
   });
-  const remove = await view.findByRole("button", {
-    name: "Remove app “Home Inventory”",
-  });
-  remove.focus();
-  await fireEvent.click(remove);
+  await choose(view, "Remove app");
   let confirm = within(await view.findByRole("dialog"));
   const confirmation = view.getByRole("dialog").textContent;
   expect(confirmation).toMatch(/table/i);
@@ -186,12 +194,14 @@ test("web_publish_launch_and_remove_inventory", async () => {
   await fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
     expect(view.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(remove);
+    expect(document.activeElement).toBe(
+      view.getByRole("button", { name: "More actions" }),
+    );
   });
   expect(fake.apps.map((app) => app.id)).toContain(published.id);
   expect(fake.sent.some(({ method }) => method === "DELETE")).toBe(false);
 
-  await fireEvent.click(remove);
+  await choose(view, "Remove app");
   confirm = within(await view.findByRole("dialog"));
   await fireEvent.click(confirm.getByRole("button", { name: "Remove app" }));
   await waitFor(() => {
@@ -206,7 +216,7 @@ test("web_publish_launch_and_remove_inventory", async () => {
     { account_id: graceAccount, role: "editor" },
   ]);
   expect(
-    await view.findByRole("button", { name: "Publish as app" }),
+    await view.findByRole("menuitem", { name: "Publish as app", hidden: true }),
   ).toBeTruthy();
 
   cleanup();
@@ -237,15 +247,7 @@ test("web_long_app_name_fits_compact_controls_and_confirmation_names_it", async 
   fake.apps = [app];
   const { container, view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  const remove = await view.findByRole("button", {
-    name: `Remove app “${longName}”`,
-  });
-  expect(remove.textContent.trim()).toBe("Remove app");
-  const removeBox = remove.getBoundingClientRect();
-  expect(removeBox.left).toBeGreaterThanOrEqual(-0.5);
-  expect(removeBox.right).toBeLessThanOrEqual(390.5);
-  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
-  await fireEvent.click(remove);
+  await choose(view, "Remove app");
   const dialog = within(await view.findByRole("dialog"));
   expect(
     dialog.getByRole("heading", { name: `Remove app “${longName}”?` }),
@@ -272,18 +274,14 @@ test("web_publication_changes_use_narrow_invalidation", async () => {
   try {
     const { view } = open(fake, `/table/${tableId}`);
     await view.findByText("Drill");
-    await fireEvent.click(
-      await view.findByRole("button", { name: "Publish as app" }),
-    );
+    await choose(view, "Publish as app");
     const publish = within(await view.findByRole("dialog"));
     await fireEvent.click(publish.getByRole("button", { name: "Publish" }));
-    await view.findByRole("button", { name: "Remove app “Inventory”" });
-    await fireEvent.click(
-      view.getByRole("button", { name: "Remove app “Inventory”" }),
-    );
+    await view.findByRole("menuitem", { name: "Remove app", hidden: true });
+    await choose(view, "Remove app");
     const remove = within(await view.findByRole("dialog"));
     await fireEvent.click(remove.getByRole("button", { name: "Remove app" }));
-    await view.findByRole("button", { name: "Publish as app" });
+    await view.findByRole("menuitem", { name: "Publish as app", hidden: true });
     expect(events.filter((name) => name === "visibility")).toEqual([]);
     expect(events.filter((name) => name === "invalidated")).toHaveLength(2);
   } finally {
@@ -318,17 +316,24 @@ test("web_owner_lookup_failure_is_unknown_and_retryable", async () => {
     },
   );
   await view.findByText("Drill");
-  const retry = await view.findByRole("button", {
+  const retry = await view.findByRole("menuitem", {
+    hidden: true,
     name: "Check published apps again",
   });
-  expect(view.queryByRole("button", { name: "Publish as app" })).toBeNull();
-  expect(view.queryByRole("button", { name: /remove app/i })).toBeNull();
+  expect(
+    view.queryByRole("menuitem", { name: "Publish as app", hidden: true }),
+  ).toBeNull();
+  expect(
+    view.queryByRole("menuitem", { name: /remove app/i, hidden: true }),
+  ).toBeNull();
   expect(calls).toBe(1);
 
   fail = false;
   await fireEvent.click(retry);
-  await view.findByRole("button", { name: "Remove app “Inventory”" });
-  expect(view.queryByRole("button", { name: "Publish as app" })).toBeNull();
+  await view.findByRole("menuitem", { name: "Remove app", hidden: true });
+  expect(
+    view.queryByRole("menuitem", { name: "Publish as app", hidden: true }),
+  ).toBeNull();
 });
 
 test("web_pending_owner_lookup_is_not_unpublished", async () => {
@@ -359,10 +364,17 @@ test("web_pending_owner_lookup_is_not_unpublished", async () => {
     expect(resolveList).toBeDefined();
   });
   expect(
-    view.getByRole("progressbar", { name: "Checking published apps" }),
+    view.getByRole("menuitem", {
+      name: "Checking published apps",
+      hidden: true,
+    }),
   ).toBeTruthy();
-  expect(view.queryByRole("button", { name: "Publish as app" })).toBeNull();
-  expect(view.queryByRole("button", { name: /remove app/i })).toBeNull();
+  expect(
+    view.queryByRole("menuitem", { name: "Publish as app", hidden: true }),
+  ).toBeNull();
+  expect(
+    view.queryByRole("menuitem", { name: /remove app/i, hidden: true }),
+  ).toBeNull();
 
   const list = resolveList;
   if (!list) throw new Error("the apps list was not requested");
@@ -371,7 +383,7 @@ test("web_pending_owner_lookup_is_not_unpublished", async () => {
       items: [{ id: app.id, name: app.name, icon: app.icon }],
     }),
   );
-  await view.findByRole("button", { name: "Remove app “Inventory”" });
+  await view.findByRole("menuitem", { name: "Remove app", hidden: true });
 });
 
 test("web_owner_lookup_validates_entries_and_fetches_bounded", async () => {
@@ -448,7 +460,7 @@ test("web_owner_lookup_validates_entries_and_fetches_bounded", async () => {
     ]);
   });
   releases.shift()?.();
-  await view.findByRole("button", { name: "Remove app “Inventory”" });
+  await view.findByRole("menuitem", { name: "Remove app", hidden: true });
   expect(requested).toHaveLength(2);
 });
 
@@ -520,13 +532,15 @@ test("web_stale_owner_lookup_does_not_overwrite_newer_result", async () => {
       items: [{ id: app.id, name: app.name, icon: app.icon }],
     }),
   );
-  await view.findByRole("button", { name: "Remove app “Inventory”" });
+  await view.findByRole("menuitem", { name: "Remove app", hidden: true });
   older(Response.json({ items: [] }));
   for (let i = 0; i < 8; i++) await Promise.resolve();
   expect(
-    view.getByRole("button", { name: "Remove app “Inventory”" }),
+    view.getByRole("menuitem", { name: "Remove app", hidden: true }),
   ).toBeTruthy();
-  expect(view.queryByRole("button", { name: "Publish as app" })).toBeNull();
+  expect(
+    view.queryByRole("menuitem", { name: "Publish as app", hidden: true }),
+  ).toBeNull();
 });
 
 test("web_reader_cannot_manage_or_edit", async () => {

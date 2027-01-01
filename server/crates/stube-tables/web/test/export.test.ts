@@ -10,7 +10,7 @@ import { page } from "vitest/browser";
 import { afterEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import Root from "../src/Root.svelte";
-import { Fake, drill, inventory, problem, tableId } from "./fake.ts";
+import { choose, Fake, drill, inventory, problem, tableId } from "./fake.ts";
 
 const exportPath = `/api/tables/v1/tables/${tableId}/export`;
 
@@ -56,7 +56,7 @@ function captureDownload() {
 }
 
 async function openExport(view: ReturnType<typeof open>["view"]) {
-  await fireEvent.click(view.getByRole("button", { name: "Export" }));
+  await choose(view, "Export");
   return within(await view.findByRole("dialog", { name: /Export/ }));
 }
 

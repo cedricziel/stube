@@ -18,6 +18,10 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 - **WHEN** the owner lists grants, adds an editor who enters a drill in Hub and edits its price on web
 - **THEN** REST and MCP list and retrieve the same row under matching location filters and numeric sort, and deletion removes it from both clients
 
+#### Scenario: A phone with large text
+- **WHEN** the owner opens Tables on the web at 320 pixels, also with text at twice its size
+- **THEN** the page does not scroll sideways, and an open table shows **New row**, **Columns** and **More actions**, which holds refreshing, renaming, sharing, exporting and the app
+
 #### Scenario: Take a copy
 - **WHEN** a reader exports via either client or transport
 - **THEN** the archive contains the same authorized schema and records for an unchanged table

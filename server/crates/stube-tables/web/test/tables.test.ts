@@ -9,7 +9,7 @@ import { page, userEvent } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import Root from "../src/Root.svelte";
-import { Fake, drill, inventory, nameField, tableId } from "./fake.ts";
+import { choose, Fake, drill, inventory, nameField, tableId } from "./fake.ts";
 
 afterEach(async () => {
   cleanup();
@@ -49,7 +49,7 @@ test("web_inventory_schema_and_rows", async () => {
       ?.headers.get("Idempotency-Key"),
   ).toBeTruthy();
 
-  await fireEvent.click(view.getByRole("button", { name: "Rename table" }));
+  await choose(view, "Rename table");
   let form = within(await view.findByRole("dialog"));
   await fireEvent.input(form.getByLabelText("Table name"), {
     target: { value: "Household Inventory" },

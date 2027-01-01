@@ -1,5 +1,11 @@
 import "../../../../../web/packages/tokens/dist/tokens.css";
 import { createTestContext, type TestContext } from "@stube/sdk/testing";
+import {
+  fireEvent,
+  type BoundFunctions,
+  type queries,
+} from "@testing-library/svelte";
+import { userEvent } from "vitest/browser";
 import type { components } from "@stube/sdk/openapi";
 
 export type Schema = components["schemas"];
@@ -492,4 +498,26 @@ export class Fake {
       },
     }) as TestContext;
   }
+}
+
+/** Chooses `name` behind "More actions". */
+export async function choose(
+  view: BoundFunctions<typeof queries>,
+  name: string,
+): Promise<void> {
+  await userEvent.click(
+    await view.findByRole("button", {
+      name: /^(More actions|Weitere Aktionen)$/,
+    }),
+  );
+  await userEvent.click(await view.findByRole("menuitem", { name }));
+}
+
+/** Refreshes while a dialog is in front, where no pointer gets to the menu. */
+export async function refreshBehind(
+  view: BoundFunctions<typeof queries>,
+): Promise<void> {
+  await fireEvent.click(
+    view.getByRole("menuitem", { name: "Refresh", hidden: true }),
+  );
 }
