@@ -234,6 +234,26 @@ export const en = {
         "Stube deletes what it read in the photos of this household. The photos stay, and names, places and dates still find them. If you switch it on again, Stube reads all photos anew, which can take hours.",
       off: "Switch off",
     },
+    faces: {
+      label: "Recognise people in photos",
+      about:
+        "Stube finds the faces in your household's photos. Members can then name people under People in Photos and open their photos.",
+      noWorker:
+        "People cannot be found in photos yet, because the photo worker is not set up on this server.",
+      workerGone:
+        "The photo worker has not answered for a while. Until it does, no new people are found in photos.",
+      onQuestion: "Recognise people in photos?",
+      onDetail:
+        "Stube looks for faces in all photos of this household, also in those of other members, and stores how each face looks. Ask the people in your photos first. Everything stays on this server. Members see only people in photos they can see, and guests see nobody. You can switch it off and delete all of it at any time.",
+      on: "Switch on",
+      kept: "The faces and names found so far are still stored.",
+      delete: "Delete all face data",
+      deleteQuestion: "Delete all face data?",
+      deleteDetail:
+        "Stube deletes all faces, people and names of this household. This cannot be undone. Your photos stay as they are.",
+      deleting: "All face data is being deleted…",
+      deleted: "All face data was deleted.",
+    },
   },
   providers: {
     title: "Sign-in providers",
