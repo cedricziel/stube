@@ -68,6 +68,15 @@ impl Module for CapturingWorkflows {
     ) -> BoxFuture<'a, Result<Value, Problem>> {
         self.inner.call_tool(call, action, args)
     }
+
+    fn call_target<'a>(
+        &'a self,
+        call: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: &'a Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        self.inner.call_target(call, action, args)
+    }
 }
 
 pub(crate) const ROOT: &str = "/api/workflows/v1/rules";

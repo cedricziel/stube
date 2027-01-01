@@ -29,6 +29,18 @@ class WorkflowsApi {
         decode: (json) => json as Object,
       );
 
+  /// enableRule
+  Future<Object> enableRule({
+    required String id,
+    String? ifMatch,
+    required Map<String, dynamic> body,
+  }) => _client.post<Object>(
+    '/api/workflows/v1/rules/${id}/enable',
+    body: body,
+    ifMatch: ifMatch,
+    decode: (json) => json as Object,
+  );
+
   /// getRule
   Future<Object> getRule({required String id}) => _client.get<Object>(
     '/api/workflows/v1/rules/${id}',
