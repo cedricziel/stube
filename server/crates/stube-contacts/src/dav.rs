@@ -12,8 +12,10 @@ use http::{
     HeaderMap, Method, StatusCode as Status, Uri,
     header::{CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH},
 };
+use std::borrow::Cow;
 use stube_dav::{Write, need_privileges, refusal};
 use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
+use stube_vcard::one_4_0;
 use uuid::Uuid;
 
 const HOME: &str = "/dav/contacts/";
@@ -108,13 +110,16 @@ fn other_version() -> Response {
     error("<C:supported-address-data/>")
 }
 
-/// Why the body of a PUT is not saved.
-fn unreadable(source: &str) -> Response {
-    let version = source.lines().find_map(|line| {
+fn version(source: &str) -> Option<&str> {
+    source.lines().find_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.eq_ignore_ascii_case("VERSION").then(|| value.trim())
-    });
-    if version.is_some_and(|version| version != "3.0") {
+    })
+}
+
+/// Why the body of a PUT is not saved.
+fn unreadable(source: &str) -> Response {
+    if version(source).is_some_and(|version| version != "3.0") {
         other_version()
     } else {
         error("<C:valid-address-data/>")
@@ -131,6 +136,45 @@ struct Request {
     headers: HeaderMap,
     matching: IfMatch,
     none: IfNoneMatch,
+}
+
+impl Request {
+    fn unconditional_put(&self) -> bool {
+        self.method == Method::PUT
+            && !self.headers.contains_key(IF_MATCH)
+            && !self.headers.contains_key(IF_NONE_MATCH)
+    }
+
+    fn expected(&self, current: Option<&(Uuid, String)>) -> Result<Option<Uuid>, Response> {
+        if self.unconditional_put() {
+            if current.is_some() {
+                return Err(Status::PRECONDITION_REQUIRED.into_response());
+            }
+            return Ok(None);
+        }
+        let create = self.method == Method::PUT
+            && self.headers.get(IF_NONE_MATCH).is_some_and(|v| v == "*")
+            && !self.headers.contains_key(IF_MATCH);
+        if create {
+            if current.is_some() {
+                return Err(Status::PRECONDITION_FAILED.into_response());
+            }
+            return Ok(None);
+        }
+        if self.headers.get(IF_MATCH).and_then(ETag::parse).is_none()
+            || self.headers.get_all(IF_MATCH).iter().count() != 1
+            || self.headers.contains_key(IF_NONE_MATCH)
+        {
+            return Err(Status::PRECONDITION_REQUIRED.into_response());
+        }
+        let id = current
+            .map(|(id, _)| *id)
+            .ok_or_else(|| Status::PRECONDITION_FAILED.into_response())?;
+        self.matching
+            .check(&tag(id))
+            .map_err(|p| p.status().into_response())?;
+        Ok(Some(id))
+    }
 }
 
 async fn handle(
@@ -237,27 +281,8 @@ async fn transfer(
         };
         return Err(error(&need_privileges(write, at)));
     }
-    let create = req.method == Method::PUT
-        && req.headers.get(IF_NONE_MATCH).is_some_and(|v| v == "*")
-        && !req.headers.contains_key(IF_MATCH);
-    let expected = if create {
-        if current.is_some() {
-            return Err(Status::PRECONDITION_FAILED.into_response());
-        }
-        None
-    } else {
-        if req.headers.get(IF_MATCH).and_then(ETag::parse).is_none()
-            || req.headers.get_all(IF_MATCH).iter().count() != 1
-            || req.headers.contains_key(IF_NONE_MATCH)
-        {
-            return Err(Status::PRECONDITION_REQUIRED.into_response());
-        }
-        let (id, _) = current.ok_or_else(|| Status::PRECONDITION_FAILED.into_response())?;
-        req.matching
-            .check(&tag(id))
-            .map_err(|p| p.status().into_response())?;
-        Some(id)
-    };
+    let unconditional = req.unconditional_put();
+    let expected = req.expected(current.as_ref())?;
     if req.method == Method::DELETE
         && let Some(id) = expected
     {
@@ -268,7 +293,15 @@ async fn transfer(
         return Ok(Status::NO_CONTENT.into_response());
     }
     let source = std::str::from_utf8(body).map_err(|_| error("<C:valid-address-data/>"))?;
-    let card = Card::parse(source).ok_or_else(|| unreadable(source))?;
+    let card_source: Cow<'_, str> = if unconditional && version(source) == Some("4.0") {
+        match one_4_0(body) {
+            Ok(ready) => ready.source,
+            Err(_) => return Err(error("<C:valid-address-data/>")),
+        }
+    } else {
+        Cow::Borrowed(source)
+    };
+    let card = Card::parse(&card_source).ok_or_else(|| unreadable(source))?;
     let (status, result) = match expected {
         Some(id) => (
             Status::NO_CONTENT,
@@ -289,9 +322,16 @@ async fn transfer(
                 .unwrap_or(href);
             return Err(conflict(folder, target));
         }
+        Err(p) if unconditional && p.status() == Status::PRECONDITION_FAILED => {
+            return Err(Status::PRECONDITION_REQUIRED.into_response());
+        }
         Err(p) => return Err(p.status().into_response()),
     };
-    Ok((status, tag(id), ()).into_response())
+    if status == Status::CREATED && card.source().as_bytes() != body {
+        Ok(Status::CREATED.into_response())
+    } else {
+        Ok((status, tag(id), ()).into_response())
+    }
 }
 mod discovery;
 mod report;

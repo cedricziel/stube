@@ -77,6 +77,7 @@ pub struct Found<'a> {
     raw: &'a [u8],
     /// 2.1 breaks a line before a space that belongs to the text.
     spaced: bool,
+    version: Option<&'static str>,
 }
 
 impl Found<'_> {
@@ -325,8 +326,27 @@ impl<'a> Iterator for Cards<'a> {
             card,
             raw,
             spaced: version == Some("2.1"),
+            version,
         })
     }
+}
+
+/// The one vCard 4.0 card of a resource as 3.0 to store, with the checks of [`cards`].
+/// A resource with no card, two cards or another version is left out.
+///
+/// # Errors
+/// Returns why the resource does not hold one card that can be stored as 3.0.
+pub fn one_4_0(raw: &[u8]) -> Result<Ready<'_>, LeftOut> {
+    let mut found = cards(raw);
+    let first = found.next().ok_or(LeftOut::Unreadable)?;
+    if found.next().is_some() {
+        return Err(LeftOut::Nested);
+    }
+    let ready = first.card?;
+    if first.version != Some("4.0") {
+        return Err(LeftOut::Version);
+    }
+    Ok(ready)
 }
 
 /// Whether the text fits the character sets that its lines name. 3.0 and 4.0 are always UTF-8,
