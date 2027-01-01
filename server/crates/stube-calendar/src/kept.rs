@@ -56,6 +56,7 @@ impl Reason {
 /// What the list shows of an event without reading its payload.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Summary {
+    /// Empty for an event without a title.
     pub(crate) name: String,
     /// A date for a whole day, else a UTC time as RFC 3339. Null when the start cannot be read.
     pub(crate) starts_at: Option<String>,
@@ -66,7 +67,6 @@ pub(crate) struct Summary {
 }
 
 const UNREADABLE: &str = "Unreadable event";
-const UNTITLED: &str = "Untitled";
 
 fn point_text(point: &Point) -> String {
     match point {
@@ -80,10 +80,7 @@ pub(crate) fn summary_of(source: &str) -> Json<Summary> {
     if Resource::parse(source).is_none() {
         return unreadable();
     }
-    let name = stube_ical::words(source)
-        .map(|words| words.title.trim().to_owned())
-        .filter(|title| !title.is_empty())
-        .unwrap_or_else(|| UNTITLED.to_owned());
+    let name = stube_ical::words(source).map_or_default(|words| words.title.trim().to_owned());
     let starts_at = stube_ical::first_day(source).map(|(_, point)| point_text(&point));
     Json(Summary {
         name,
