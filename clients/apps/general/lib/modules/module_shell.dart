@@ -385,11 +385,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       listenable: place,
       builder: (context, _) => switch (place.status) {
         FilesPlaceStatus.unknown => const SizedBox.shrink(),
-        FilesPlaceStatus.off when !offered => const SizedBox.shrink(),
+        FilesPlaceStatus.off when !offered && place.kept.isEmpty =>
+          const SizedBox.shrink(),
         final status => StubeValueTile(
           icon: 'folder',
           title: says.filesPlace(finder: place.inFinder),
-          value: says.filesPlaceState(status),
+          value: place.kept.isNotEmpty
+              ? says.filesPlaceKeptState
+              : says.filesPlaceState(status),
           onTap: () => _openAccountPage(place: place),
         ),
       },
