@@ -1,3 +1,3 @@
-// Whether Hub contains the Files extension. The App Store refuses it until its Info.plist names an
-// app group (error 90360). Every build compiles it; the signing lane reads this line too.
-STUBE_FILES_EXTENSION = NO
+// Whether Hub contains the Files extension. NO leaves it out and hides Show in Files. Every build
+// compiles it; the signing lane reads this line too.
+STUBE_FILES_EXTENSION = YES
