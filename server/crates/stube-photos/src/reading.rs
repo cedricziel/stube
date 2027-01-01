@@ -22,6 +22,7 @@ mod library;
 mod people;
 mod people_api;
 mod people_correct;
+mod people_delete;
 mod people_edit;
 mod people_mcp;
 mod people_merge;

@@ -145,6 +145,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "face-seeding",
         sql: include_str!("../migrations/0028_face_seeding.sql"),
     },
+    Migration {
+        version: 29,
+        name: "face-suppression-revision",
+        sql: include_str!("../migrations/0029_face_suppression_revision.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -258,8 +263,9 @@ mod tests {
              array_fill(0.5::real, ARRAY[10]), 1, 1, '{1,0}', $1, 'auto')",
             "INSERT INTO m_photos.ml_face_rejections (household_id, face_id, person_id) \
              VALUES (core.current_household(), $1, $1)",
-            "INSERT INTO m_photos.ml_face_suppressions (household_id, asset_id, id, box) \
-             VALUES (core.current_household(), $1, $1, '{0,0,1,1}')",
+            "INSERT INTO m_photos.ml_face_suppressions \
+             (household_id, asset_id, id, box, asset_revision) \
+             VALUES (core.current_household(), $1, $1, '{0,0,1,1}', 1)",
         ] {
             sqlx::query(statement)
                 .bind(asset)
@@ -363,8 +369,9 @@ mod tests {
              array_fill(0.5::real, ARRAY[10]), 1, 1, '{1,0}', $1, 'auto')",
             "INSERT INTO m_photos.ml_face_rejections (household_id, face_id, person_id) \
              VALUES (core.current_household(), $1, $1)",
-            "INSERT INTO m_photos.ml_face_suppressions (household_id, asset_id, id, box) \
-             VALUES (core.current_household(), $1, $1, '{0,0,1,1}')",
+            "INSERT INTO m_photos.ml_face_suppressions \
+             (household_id, asset_id, id, box, asset_revision) \
+             VALUES (core.current_household(), $1, $1, '{0,0,1,1}', 1)",
         ] {
             sqlx::query(statement)
                 .bind(asset)
@@ -549,8 +556,9 @@ mod tests {
                  model_key, box, landmarks, score, quality, embedding, assignment) \
                  VALUES (core.current_household(), $1, $1, 1, 'm@1', '{0,0,1,1}', \
                  array_fill(0.5::real, ARRAY[10]), 1, 1, '{1,0}', 'pending')",
-                "INSERT INTO m_photos.ml_face_suppressions (household_id, asset_id, id, box) \
-                 VALUES (core.current_household(), $1, $1, '{0,0,1,1}')",
+                "INSERT INTO m_photos.ml_face_suppressions \
+             (household_id, asset_id, id, box, asset_revision) \
+                 VALUES (core.current_household(), $1, $1, '{0,0,1,1}', 1)",
             ] {
                 let mut tx = begin(db, b).await;
                 let error = sqlx::query(statement)

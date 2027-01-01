@@ -155,9 +155,9 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO ml_face_rejections (household_id, face_id, person_id)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000017',
         '00000000-0000-7000-8000-000000000016');
-INSERT INTO ml_face_suppressions (household_id, asset_id, id, box)
+INSERT INTO ml_face_suppressions (household_id, asset_id, id, box, asset_revision)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000011',
-        '00000000-0000-7000-8000-000000000018', '{0,0,1,1}');
+        '00000000-0000-7000-8000-000000000018', '{0,0,1,1}', 1);
 ";
 
 /// One row in every table of Music.
