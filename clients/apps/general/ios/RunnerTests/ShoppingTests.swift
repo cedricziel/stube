@@ -501,17 +501,21 @@ extension ShoppingTests {
 
   @Test func visitedListOpensWithItsRows() {
     var reader = visited()
-    #expect(reader.reopen("l", at: now.addingTimeInterval(299)))
+    let reopened = reader.reopen("l", at: now.addingTimeInterval(299))
+    #expect(reopened)
     #expect(reader.page?.items.first?.label == "Milk")
     #expect(reader.updated == now)
     #expect(reader.begin().arguments == ["context": "session", "list": "l"])
-    #expect(!reader.reopen("l", at: now))
-    #expect(!reader.reopen("never", at: now))
+    let again = reader.reopen("l", at: now)
+    #expect(!again)
+    let unknown = reader.reopen("never", at: now)
+    #expect(!unknown)
   }
 
   @Test func visitedListExpires() {
     var reader = visited()
-    #expect(!reader.reopen("l", at: now.addingTimeInterval(300)))
+    let reopened = reader.reopen("l", at: now.addingTimeInterval(300))
+    #expect(!reopened)
     reader.expire(at: now.addingTimeInterval(300))
     #expect(reader.pageForList("l") == nil)
     #expect(reader.pageForList("b") != nil)
@@ -522,7 +526,8 @@ extension ShoppingTests {
     var reader = visited()
     reader.receive(["status": status], for: reader.begin(), at: now.addingTimeInterval(60))
     #expect(reader.pageForList("l") == nil)
-    #expect(!reader.reopen("l", at: now.addingTimeInterval(60)))
+    let reopened = reader.reopen("l", at: now.addingTimeInterval(60))
+    #expect(!reopened)
     reader = visited()
     reader.close()
     #expect(reader.pageForList("l") == nil)
@@ -539,7 +544,8 @@ extension ShoppingTests {
 
   @Test func offlineShowsTheReopenedList() {
     var reader = visited()
-    #expect(reader.reopen("l", at: now.addingTimeInterval(60)))
+    let reopened = reader.reopen("l", at: now.addingTimeInterval(60))
+    #expect(reopened)
     reader.disconnect(at: now.addingTimeInterval(60))
     #expect(reader.page?.name == "Market")
     #expect(reader.pageForList("b") == nil)
@@ -553,7 +559,8 @@ extension ShoppingTests {
     ]
     reader.receive(day, for: reader.begin(list: "today"), at: now)
     #expect(reader.directory?.lists.map(\.id) == ["l", "b"])
-    #expect(reader.reopen("l", at: now))
+    let reopened = reader.reopen("l", at: now)
+    #expect(reopened)
     #expect(reader.pageForList("today") != nil)
     reader.clockChanged()
     #expect(reader.pageForList("today") == nil)
@@ -561,7 +568,8 @@ extension ShoppingTests {
 
   @Test func tapDuringARefreshCounts() throws {
     var reader = visited()
-    #expect(reader.reopen("l", at: now))
+    let reopened = reader.reopen("l", at: now)
+    #expect(reopened)
     let refresh = reader.begin()
     #expect(reader.loading)
     #expect(!reader.writing)
@@ -571,7 +579,8 @@ extension ShoppingTests {
     #expect(reader.writing)
     reader.receive(response, for: refresh, at: now)
     #expect(reader.writing)
-    #expect(reader.toggle(item, list: "l") == nil)
+    let second = reader.toggle(item, list: "l")
+    #expect(second == nil)
     #expect(check.arguments["checked"] == "true")
   }
 
