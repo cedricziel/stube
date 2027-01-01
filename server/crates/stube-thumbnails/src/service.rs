@@ -23,6 +23,8 @@ use crate::job::{
 /// nothing about what others do.
 const PER_ACCOUNT: i64 = 200;
 const WITHOUT_ACCOUNT: i64 = 50;
+/// How many of those may be small ones, so that a long list leaves room for an opened photo.
+const SMALL_WITHOUT_ACCOUNT: i64 = 30;
 const ON_SERVER: i64 = 1000;
 
 /// The files previews are made of: pictures, the first page of a PDF, and a frame of a video.
@@ -140,7 +142,7 @@ impl ModuleThumbnails {
             _ => (None, false),
         };
         // Before the row is read: a member may have had the picture made already.
-        if guest && !self.for_guests(scope, owner, hash).await? {
+        if guest && !self.for_guests(scope, owner, hash, size).await? {
             return Err(BlobError::NotFound);
         }
         let mut tx = self.store.begin(scope).await?;
@@ -150,7 +152,7 @@ impl ModuleThumbnails {
         if !MEDIA_TYPES.contains(&media_type) {
             return Ok(Thumbnail::Unavailable);
         }
-        let full = self.full(account).await?;
+        let full = self.full(account, size).await?;
         // A failure with a time is the server's, and is forgotten once that time passed.
         let row: Row = sqlx::query_as(
             "INSERT INTO core.thumbnails AS t \
@@ -195,13 +197,14 @@ impl ModuleThumbnails {
         }
     }
 
-    /// Whether a visitor without an account gets a picture of the content `hash` of `owner`,
-    /// by its first bytes.
+    /// Whether a visitor without an account gets a picture of `size` of the content `hash` of
+    /// `owner`, by its first bytes.
     async fn for_guests(
         &self,
         scope: &TxScope,
         owner: &GlobalId,
         hash: &BlobHash,
+        size: ThumbnailSize,
     ) -> Result<bool, BlobError> {
         let mut tx = self.store.begin(scope).await?;
         let held = self.store.referenced(&mut tx, hash, owner).await?;
@@ -219,7 +222,7 @@ impl ModuleThumbnails {
             read => read?,
         };
         let chunks: Vec<Bytes> = read.body.try_collect().await.map_err(backend)?;
-        Ok(is_for_guests(&chunks.concat()))
+        Ok(is_for_guests(&chunks.concat(), size))
     }
 
     /// Stores `image` as the preview of the content `grant` names, unless the file has a
@@ -308,12 +311,13 @@ impl ModuleThumbnails {
         Ok(())
     }
 
-    /// Whether no further preview may wait for `account`, or for anyone without one.
-    async fn full(&self, account: Option<Uuid>) -> Result<bool, BlobError> {
+    /// Whether no further preview of `size` may wait for `account`, or for anyone without one.
+    async fn full(&self, account: Option<Uuid>, size: ThumbnailSize) -> Result<bool, BlobError> {
         let mut tx = self.store.instance_tx().await?;
         let full = sqlx::query_scalar(
             "SELECT count(*) FILTER (WHERE t.requested_by IS NOT DISTINCT FROM $1) >= $2 \
                OR count(*) >= $3 \
+               OR $4 AND count(*) FILTER (WHERE t.requested_by IS NULL AND t.size = $5) >= $6 \
              FROM core.thumbnails t JOIN core.jobs j ON j.id = t.job_id \
              WHERE t.state = 'pending' AND j.state IN ('scheduled', 'pending', 'running')",
         )
@@ -324,6 +328,9 @@ impl ModuleThumbnails {
             WITHOUT_ACCOUNT
         })
         .bind(ON_SERVER)
+        .bind(account.is_none() && size == ThumbnailSize::Small)
+        .bind(column(size))
+        .bind(SMALL_WITHOUT_ACCOUNT)
         .fetch_one(tx.conn())
         .await
         .map_err(backend)?;

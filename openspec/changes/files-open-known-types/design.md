@@ -103,7 +103,11 @@ A first page can show private content in a list. It is visible only to people wh
 
 Guests can open the content of a shared file, so a picture of it tells them nothing new. The reason to offer HEIC to them is that a relative without an Apple device cannot see such a photo after downloading it either. Group 10 lets a view link ask for the large picture of a file below the link. Requests without an account share a limit of 50 waiting pictures across all households, so guests cannot fill the line. The request over the limit gets the same `202` as one that waits, which does not reveal that others are waiting.
 
-Only the large picture of a HEIC or HEIF photo is served. The small previews, and pictures of any other type, stay `404` for a link, and the list of the share page keeps its icons.
+The large picture is served of a HEIC or HEIF photo only; other photos show in every browser as they are. The small one is served of every photo: JPEG, PNG, WebP, GIF, AVIF, HEIC and HEIF. PDFs, videos and any other type stay `404` for a link. Group 11 changed this on 1 January 2027: before, the small previews were `404` too. The list of the share page keeps its icons until the second part of that group.
+
+For a small picture the first bytes must be those of one of these formats, and the checks below against a PDF or a video hold as well. A JPEG from a phone can say its size only after the 64 KiB, so the job looks for the size in the first 4 MiB, as it does for members, and decodes nothing without one or over the pixel limit.
+
+Small pictures may take 30 of the 50 waiting places for guests. A long list then never keeps another guest from a photo they opened.
 
 The stored type can be a guess from the file's name, so the content decides. After the link's `view` check, and before a finished picture is given or a new one is queued, the core reads the first 64 KiB. It goes on only when every brand in them is one of a still HEIC or HEIF photo, the size of the picture is known, and the job would draw no page of a PDF and no frame of a video. A file that also names a brand of a video, or one the core does not know, counts as no photo. The job for a guest asks the same function again before it starts a program. A refusal looks like that of any other type, `404` `urn:stube:problem:not-found`, and leaves nothing on the row, which members share. A photo whose boxes do not fit into 64 KiB stays a download for guests; members still see it.
 
