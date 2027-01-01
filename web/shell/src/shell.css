@@ -8,6 +8,8 @@ body {
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* The browser's font size, from 0.85 to 2 times the usual one: what the pages fit. */
+  font-size: clamp(13.6px, 100%, 32px);
 }
 
 body {

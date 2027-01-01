@@ -147,6 +147,30 @@ export function reflectTheme(
   return theme.onChange(apply);
 }
 
+/**
+ * The text styles multiply by `--text-scale`. Here it is the font size set in the browser, which
+ * `shell.css` keeps between what the pages fit. No event tells of a change, so an unseen element
+ * of that width is watched. Its own text has the usual size: where Safari makes only the text
+ * bigger, both sizes grow, and the text is not enlarged a second time.
+ */
+export function reflectTextSize(root: HTMLElement): () => void {
+  const probe = document.createElement("div");
+  probe.style.cssText =
+    "position:absolute;width:1rem;font-size:16px;visibility:hidden";
+  root.append(probe);
+  const size = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+  const apply = (): void => {
+    root.style.setProperty("--text-scale", String(size(root) / size(probe)));
+  };
+  apply();
+  const watch = new ResizeObserver(apply);
+  watch.observe(probe);
+  return () => {
+    watch.disconnect();
+    probe.remove();
+  };
+}
+
 export function createServices(options: ServicesOptions): ModuleServices {
   const { toasts } = options;
   return {
