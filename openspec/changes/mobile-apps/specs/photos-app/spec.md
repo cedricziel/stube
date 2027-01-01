@@ -708,7 +708,9 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 #### Scenario: A large card for a shared album
 
 - **WHEN** a member with a shared album that has a cover looks at their albums on a window at least 600 wide
-- **THEN** the most recently changed one stands above the grid, with who it is shared with, its title and its number of items, and is not repeated in the grid
+- **THEN** the most recently changed one stands first, with who it is shared with, its title and its number of items, and is not repeated in the grid
+- **AND** the line naming the list, with the sort, follows the card and heads the grid, which leaves 20 between rows and 16 between columns
+- **AND** the card is 330 high, darkens smoothly from 45 % down, and its people are light discs with a dark ring in Day and Evening
 - **AND** a phone has no such card, finding an album puts it back in the grid, and an audience that cannot be read leaves the card saying Shared
 
 #### Scenario: Find an album by name or description
