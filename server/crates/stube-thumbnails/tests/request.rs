@@ -3,6 +3,7 @@
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use stube_blobs::store::{BlobStore, StoreSettings};
 use stube_blobs::{Backend, BlobsConfig};
@@ -119,6 +120,9 @@ struct Fixture {
     home: HouseholdId,
     _staging: tempfile::TempDir,
 }
+
+/// The pool's size, as `TestDb::new` makes it.
+const CONNECTIONS: usize = 5;
 
 impl Fixture {
     async fn new() -> Self {
@@ -375,4 +379,66 @@ async fn a_type_without_previews_queues_nothing() {
 
     assert_eq!(asked, Thumbnail::Unavailable);
     assert_eq!(f.rows().await, 0);
+}
+
+/// Asks for the preview of each of `files` at the same time.
+async fn at_once(f: &Fixture, files: &[(GlobalId, BlobHash)]) -> Vec<Thumbnail> {
+    let asked = files
+        .iter()
+        .map(|(owner, hash)| f.ask(f.home, owner, hash, "image/jpeg"));
+    let all = futures_util::future::join_all(asked);
+    let answers = tokio::time::timeout(Duration::from_secs(5), all).await;
+    assert!(
+        answers.is_ok(),
+        "the requests wait for each other's connections"
+    );
+    answers.unwrap().into_iter().map(Result::unwrap).collect()
+}
+
+/// More files than the pool has connections.
+async fn more_files_than_connections(f: &Fixture) -> Vec<(GlobalId, BlobHash)> {
+    let mut files = Vec::new();
+    for n in 0..CONNECTIONS * 2 + 2 {
+        let owner = file();
+        let hash = f.keep("files", &owner, &format!("picture {n}")).await;
+        files.push((owner, hash));
+    }
+    files
+}
+
+#[tokio::test]
+async fn more_made_previews_than_connections_are_asked_for_at_once() {
+    let f = Fixture::new().await;
+    let files = more_files_than_connections(&f).await;
+    for (owner, hash) in &files {
+        f.ask(f.home, owner, hash, "image/jpeg").await.unwrap();
+        let row = f.settle(owner, "asked_at = now()").await;
+        let preview = GlobalId::from_parts(CORE_ID, "thumbnail", row).unwrap();
+        let thumb = f.keep(CORE_ID, &preview, &format!("small {row}")).await;
+        f.settle(
+            owner,
+            &format!("state = 'ready', width = 4, height = 3, thumb_hash = '\\x{thumb}'"),
+        )
+        .await;
+    }
+
+    let answers = at_once(&f, &files).await;
+
+    assert!(
+        answers
+            .iter()
+            .all(|answer| matches!(answer, Thumbnail::Ready { .. })),
+        "{answers:?}"
+    );
+}
+
+#[tokio::test]
+async fn more_unmade_previews_than_connections_are_asked_for_at_once() {
+    let f = Fixture::new().await;
+    let files = more_files_than_connections(&f).await;
+
+    let answers = at_once(&f, &files).await;
+
+    assert_eq!(answers, vec![Thumbnail::Pending; files.len()]);
+    assert_eq!(f.rows().await, i64::try_from(files.len()).unwrap());
 }

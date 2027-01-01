@@ -145,6 +145,9 @@ impl ModuleThumbnails {
         if guest && !self.for_guests(scope, owner, hash, size).await? {
             return Err(BlobError::NotFound);
         }
+        // Counted first: it takes its own connection, which a request must not ask for while it
+        // holds one.
+        let full = self.full(account, size).await?;
         let mut tx = self.store.begin(scope).await?;
         if !self.store.referenced(&mut tx, hash, owner).await? {
             return Err(BlobError::NotFound);
@@ -152,7 +155,6 @@ impl ModuleThumbnails {
         if !MEDIA_TYPES.contains(&media_type) {
             return Ok(Thumbnail::Unavailable);
         }
-        let full = self.full(account, size).await?;
         // A failure with a time is the server's, and is forgotten once that time passed.
         let row: Row = sqlx::query_as(
             "INSERT INTO core.thumbnails AS t \
