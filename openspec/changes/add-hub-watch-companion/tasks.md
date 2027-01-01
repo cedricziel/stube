@@ -65,3 +65,8 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 - [x] 5.1 Start with `faceCountExpires` and `accessLost`. Publish only a confirmed count and deadline and clear on invalidation.
 - [x] 5.2 Start with `test_complication_distribution`. Embed the circular complication, configure Match and verify the signed product.
 - [ ] 5.3 Run Mac tests, unsigned watchOS build, spec-check, verify and CI. Check privacy and launch on a provisioned pair in #2618.
+
+## 6. Show fewer loading views
+
+- [x] 6.1 Keep the pages read in the last five minutes while the app is open and refresh them in place. Prove with `visitedListOpensWithItsRows`, `visitedListExpires`, `visitedListsGoWithAccess`, `tapDuringARefreshCounts` and `shortInterruptionKeepsTheRows`. Start independent reads in Hub together, proved by `reads the two parts of a list at the same time`.
+- [ ] 6.2 Check on a paired Watch that moving between lists and Today shows rows at once, and that raising the wrist does not flash **Offline**. Record the result in #2618.

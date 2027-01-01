@@ -140,7 +140,7 @@ extension ShoppingTests {
     reader.receive(value, for: next, at: now)
     #expect(reader.page?.name == "Chores")
     #expect(reader.page?.chores?.first?.title == "Bins")
-    #expect(reader.pageForList("l") == nil)
+    #expect(reader.pageForList("l")?.name == "Market")
     #expect(reader.pageForList("c")?.name == "Chores")
     #expect(reader.begin().list == "c")
   }
@@ -484,5 +484,214 @@ extension ShoppingTests {
     #expect(reader.page == nil)
     #expect(reader.addition == nil)
     #expect(reader.draft == nil)
+  }
+}
+
+extension ShoppingTests {
+  /// A reader that opened Market, then Bakery.
+  private func visited() -> Shopping {
+    var reader = Shopping()
+    reader.receive(response, for: reader.begin(), at: now)
+    var bakery = response
+    bakery["selected"] = "b"
+    bakery["items"] = []
+    reader.receive(bakery, for: reader.begin(list: "b"), at: now.addingTimeInterval(60))
+    return reader
+  }
+
+  @Test func visitedListOpensWithItsRows() {
+    var reader = visited()
+    let reopened = reader.reopen("l", at: now.addingTimeInterval(299))
+    #expect(reopened)
+    #expect(reader.page?.items.first?.label == "Milk")
+    #expect(reader.updated == now)
+    #expect(reader.begin().arguments == ["context": "session", "list": "l"])
+    let again = reader.reopen("l", at: now)
+    #expect(!again)
+    let unknown = reader.reopen("never", at: now)
+    #expect(!unknown)
+  }
+
+  @Test func visitedListExpires() {
+    var reader = visited()
+    let reopened = reader.reopen("l", at: now.addingTimeInterval(300))
+    #expect(!reopened)
+    reader.expire(at: now.addingTimeInterval(300))
+    #expect(reader.pageForList("l") == nil)
+    #expect(reader.pageForList("b") != nil)
+  }
+
+  @Test func expiredPageIsNotShownDuringAChange() {
+    let reader = visited()
+    #expect(reader.pageForList("l", at: now.addingTimeInterval(299)) != nil)
+    #expect(reader.pageForList("l", at: now.addingTimeInterval(300)) == nil)
+  }
+
+  @Test(arguments: ["denied", "signedOut", "reset", "unavailable", "offline"])
+  func visitedListsGoWithAccess(status: String) {
+    var reader = visited()
+    reader.receive(["status": status], for: reader.begin(), at: now.addingTimeInterval(60))
+    #expect(reader.pageForList("l") == nil)
+    let reopened = reader.reopen("l", at: now.addingTimeInterval(60))
+    #expect(!reopened)
+    reader = visited()
+    reader.close()
+    #expect(reader.pageForList("l") == nil)
+  }
+
+  @Test func listNoLongerSharedIsForgotten() {
+    var reader = visited()
+    var bakery = response
+    bakery["selected"] = "b"
+    bakery["lists"] = [["id": "b", "name": "Bakery"]]
+    reader.receive(bakery, for: reader.begin(), at: now.addingTimeInterval(60))
+    #expect(reader.pageForList("l") == nil)
+  }
+
+  /// A reader that opened My due tasks, then Today, both with a chore from Market.
+  private func summaries(todayChores: Bool) -> Shopping {
+    var reader = Shopping()
+    let chores = [["id": "c", "title": "Bins", "due_on": "2026-12-25", "list": "l"]]
+    var assigned = response
+    assigned["selected"] = "assigned"
+    assigned["items"] = []
+    assigned["today"] = "2027-01-03"
+    assigned["chores"] = chores
+    reader.receive(assigned, for: reader.begin(list: "assigned"), at: now)
+    var day: [String: Any] = [
+      "context": "session", "household": "Home", "status": "ok", "selected": "today",
+      "items": [], "lists": [], "zone": "Europe/Berlin", "calendarAvailable": true,
+    ]
+    if todayChores { day["chores"] = chores }
+    reader.receive(day, for: reader.begin(list: "today"), at: now)
+    return reader
+  }
+
+  @Test func todayWithoutTasksForgetsChores() {
+    let allowed = summaries(todayChores: true)
+    #expect(allowed.pageForList("assigned")?.chores?.count == 1)
+    let refused = summaries(todayChores: false)
+    #expect(refused.pageForList("assigned") == nil)
+    #expect(refused.pageForList("today") != nil)
+  }
+
+  @Test(arguments: [true, false])
+  func summariesForgetUnsharedLists(shared: Bool) {
+    var reader = summaries(todayChores: true)
+    var bakery = response
+    bakery["selected"] = "b"
+    if !shared { bakery["lists"] = [["id": "b", "name": "Bakery"]] }
+    reader.receive(bakery, for: reader.begin(list: "b"), at: now)
+    #expect((reader.pageForList("assigned") != nil) == shared)
+    #expect((reader.pageForList("today") != nil) == shared)
+    #expect(reader.pageForList("b") != nil)
+  }
+
+  @Test func offlineShowsTheReopenedList() {
+    var reader = visited()
+    let reopened = reader.reopen("l", at: now.addingTimeInterval(60))
+    #expect(reopened)
+    reader.disconnect(at: now.addingTimeInterval(60))
+    #expect(reader.page?.name == "Market")
+    #expect(reader.pageForList("b") == nil)
+  }
+
+  @Test func listsStayWhileTodayIsOpen() {
+    var reader = visited()
+    let day: [String: Any] = [
+      "context": "session", "household": "Home", "status": "ok", "selected": "today",
+      "items": [], "lists": [], "zone": "Europe/Berlin", "calendarAvailable": true, "chores": [],
+    ]
+    reader.receive(day, for: reader.begin(list: "today"), at: now)
+    #expect(reader.directory?.lists.map(\.id) == ["l", "b"])
+    let reopened = reader.reopen("l", at: now)
+    #expect(reopened)
+    #expect(reader.pageForList("today") != nil)
+    reader.clockChanged()
+    #expect(reader.pageForList("today") == nil)
+  }
+
+  @Test func tapDuringARefreshCounts() throws {
+    var reader = visited()
+    let reopened = reader.reopen("l", at: now)
+    #expect(reopened)
+    let refresh = reader.begin()
+    #expect(reader.loading)
+    #expect(!reader.writing)
+    let item = try #require(reader.page?.items.first)
+    let tap = reader.toggle(item, list: "l")
+    let check = try #require(tap)
+    #expect(reader.writing)
+    reader.receive(response, for: refresh, at: now)
+    #expect(reader.writing)
+    let second = reader.toggle(item, list: "l")
+    #expect(second == nil)
+    #expect(check.arguments["checked"] == "true")
+  }
+
+  @Test func waitingTapBlocksAnother() throws {
+    var reader = visited()
+    #expect(reader.page?.name == "Bakery")
+    let back = reader.reopen("l", at: now)
+    #expect(back)
+    let item = try #require(reader.page?.items.first)
+    reader.interrupt(holding: true)
+    #expect(reader.writing)
+    let other = reader.toggle(item, list: "l")
+    #expect(other == nil)
+    reader.release()
+    let sent = reader.toggle(item, list: "l")
+    #expect(sent?.change?.item == "i")
+    #expect(!reader.holding)
+  }
+
+  @Test func waitingAddKeepsItsName() {
+    var reader = visited()
+    reader.edit("Milk")
+    reader.interrupt(holding: true)
+    reader.edit("Eggs")
+    reader.edit(nil)
+    reader.release()
+    let add = reader.confirmAdd(list: "b")
+    #expect(add?.addition?.label == "Milk")
+  }
+
+  @Test func lostCompletionForgetsOtherPages() throws {
+    var reader = Shopping()
+    var list = response
+    list["today"] = "2027-01-03"
+    list["items"] = []
+    list["chores"] = [["id": "c", "title": "Bins", "due_on": "2026-12-25", "list": "l"]]
+    var assigned = list
+    assigned["selected"] = "assigned"
+    reader.receive(assigned, for: reader.begin(list: "assigned"), at: now)
+    reader.receive(list, for: reader.begin(list: "l"), at: now)
+    let row = try #require(reader.page?.weekly.first)
+    let sent = reader.complete(row, list: "l")
+    #expect(sent != nil)
+    reader.interrupt()
+    list["chores"] = [["id": "c", "title": "Bins", "due_on": "2027-01-08"]]
+    reader.receive(list, for: reader.begin(), at: now)
+    #expect(reader.completion == nil)
+    #expect(reader.pageForList("assigned") == nil)
+    #expect(reader.pageForList("l") != nil)
+  }
+
+  @Test func shortInterruptionKeepsTheRows() {
+    var reader = visited()
+    let lost = reader.begin()
+    reader.interrupt()
+    #expect(reader.interrupted)
+    #expect(!reader.loading)
+    #expect(reader.message == nil)
+    #expect(reader.page?.name == "Bakery")
+    reader.receive(["status": "denied"], for: lost, at: now)
+    #expect(reader.page != nil)
+    var back = reader
+    _ = back.begin()
+    #expect(!back.interrupted)
+    reader.disconnect(at: now)
+    #expect(!reader.interrupted)
+    #expect(reader.message == "Offline")
   }
 }

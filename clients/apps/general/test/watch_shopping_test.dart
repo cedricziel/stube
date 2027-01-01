@@ -12,9 +12,11 @@ void main() {
   var home = 'home';
   var status = 200;
   var itemReads = 0;
+  var listsOffline = false;
   var checked = false;
   var writeStatus = 200;
   final writes = <http.Request>[];
+  final started = <String>[];
   final added = <String, Map<String, Object>>{};
   var weeklyStatus = 200;
   var weeklyOnly = false;
@@ -23,6 +25,7 @@ void main() {
     baseUrl: Uri.https('example.test'),
     httpClient: MockClient((request) async {
       final query = request.url.queryParameters;
+      started.add(request.url.path);
       http.Response json(Object data) => http.Response(jsonEncode(data), 200);
       switch (request.url.path) {
         case '/api/v1/ui/manifest':
@@ -30,6 +33,7 @@ void main() {
             'household': {'id': home, 'name': 'Home'},
           });
         case '/api/tasks/v1/lists':
+          if (listsOffline) throw http.ClientException('offline');
           return json(
             query['cursor'] == null
                 ? {
@@ -62,6 +66,7 @@ void main() {
             return json({'items': <Object>[], 'next_cursor': 'weekly'});
           }
           expect(query['cursor'], 'weekly');
+          if (weeklyStatus == 0) throw http.ClientException('offline');
           if (weeklyStatus != 200) return http.Response('{}', weeklyStatus);
           return json({
             'items': [
@@ -132,9 +137,11 @@ void main() {
     name = 'Groceries';
     home = 'home';
     itemReads = 0;
+    listsOffline = false;
     checked = false;
     writeStatus = 200;
     writes.clear();
+    started.clear();
     added.clear();
     weeklyOnly = false;
     weeklyStatus = 200;
@@ -182,6 +189,16 @@ void main() {
     }
   });
 
+  test('reads the two parts of a list at the same time', () async {
+    final hold = gate = Completer<void>();
+    final reply = watch.read({});
+    await pumpEventQueue();
+    gate = null;
+    expect(started, contains('/api/tasks/v1/chores'));
+    hold.complete();
+    expect((await reply)['status'], 'ok');
+  });
+
   test('private and unknown selections cannot redirect a read', () async {
     final result = await watch.read({});
     for (final id in ['secret', 'unknown', 'deleted']) {
@@ -227,6 +244,27 @@ void main() {
     home = 'different';
     expect(await watch.read({}), {'status': 'reset'});
     expect(itemReads, 0);
+  });
+
+  test('a failed part of a list does not hide a denial', () async {
+    weeklyStatus = 0;
+    for (final (code, expected) in [(403, 'denied'), (200, 'offline')]) {
+      status = code;
+      final hold = gate = Completer<void>();
+      final reply = watch.read({});
+      await pumpEventQueue();
+      hold.complete();
+      expect((await reply)['status'], expected);
+    }
+    gate = null;
+    status = 200;
+  });
+
+  test('another household is found even if its lists cannot be read', () async {
+    listsOffline = true;
+    expect(await watch.read({}), {'status': 'offline'});
+    home = 'different';
+    expect(await watch.read({}), {'status': 'reset'});
   });
 
   test('only transport errors allow stale shopping data', () async {

@@ -176,7 +176,7 @@ From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tas
 
 ## Shop with a shared list on Apple Watch
 
-Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch. On **Lists**, tap **Shopping** or **Chores** and turn the Digital Crown to scroll. **Weekly** shows recurring tasks with the earliest due dates first. Use the back button to switch lists. Private lists stay off the Watch.
+Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch. On **Lists**, tap **Shopping** or **Chores** and turn the Digital Crown to scroll. **Weekly** shows recurring tasks with the earliest due dates first. Use the back button to switch lists. A list you opened in the last five minutes appears at once while the Watch checks for changes. Private lists stay off the Watch.
 
 Add **Hub Tasks** to a circular complication slot on your watch face. Open a shared list on the Watch to show its unchecked one-time item count for up to five minutes. Weekly tasks are excluded. The checklist alone means the count is hidden or unavailable. Tap it to open Hub and refresh. Changes on your phone can take time to reach the face.
 

@@ -17,22 +17,25 @@ Future<List<Map<String, Object>>> assignedChores(
   String today, {
   bool completing = false,
 }) async {
-  final rows = <Map<String, Object>>[];
-  for (final id in sharedListIds) {
-    await for (final chore in tasks.listChoresAll(listId: id)) {
-      if (isDueAssignment(chore, accountId, today)) {
-        rows.add({
-          'id': chore.id,
-          'title': chore.title,
-          'due_on': chore.dueOn,
-          if (!completing || canComplete(chore, accountId, today)) 'list': id,
-          if (completing && chore.repeatsOnPhone == true)
-            'repeats_on_phone': true,
-        });
-      }
-    }
-  }
-  return rows..sort(
+  final found = await Future.wait([
+    for (final id in sharedListIds)
+      tasks
+          .listChoresAll(listId: id)
+          .where((chore) => isDueAssignment(chore, accountId, today))
+          .map(
+            (chore) => <String, Object>{
+              'id': chore.id,
+              'title': chore.title,
+              'due_on': chore.dueOn,
+              if (!completing || canComplete(chore, accountId, today))
+                'list': id,
+              if (completing && chore.repeatsOnPhone == true)
+                'repeats_on_phone': true,
+            },
+          )
+          .toList(),
+  ], eagerError: true);
+  return found.expand((rows) => rows).toList()..sort(
     (a, b) => (a['due_on']! as String).compareTo(b['due_on']! as String),
   );
 }
