@@ -83,7 +83,11 @@
           title = album.title;
           description = album.description;
           sort = album.sort;
-          base = { title: album.title, description: album.description, sort: album.sort };
+          base = {
+            title: album.title,
+            description: album.description,
+            sort: album.sort,
+          };
           elsewhere = {};
           errors = {};
           message = null;
@@ -118,7 +122,8 @@
   /** The sorts to choose from; one this client does not know still shows, as the server names it. */
   const sorts = $derived(sortOptions(album.sort, page));
 
-  const shown = (text: string): string => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
+  const shown = (text: string): string =>
+    text.length > 60 ? `${text.slice(0, 60)}…` : text;
 
   /**
    * Takes a fresh album into the draft after a refusal as stale. A field the member did not touch
@@ -128,14 +133,23 @@
   function rebase(fresh: AlbumDetail): void {
     const next: Elsewhere = {};
     if (sort === base.sort) sort = fresh.sort;
-    else if (fresh.sort !== base.sort && fresh.sort !== sort) next.sort = sortLabel(fresh.sort, page);
+    else if (fresh.sort !== base.sort && fresh.sort !== sort)
+      next.sort = sortLabel(fresh.sort, page);
     if (title.trim() === base.title) title = fresh.title;
-    else if (fresh.title !== base.title && fresh.title !== title.trim()) next.title = fresh.title;
+    else if (fresh.title !== base.title && fresh.title !== title.trim())
+      next.title = fresh.title;
     if (description === base.description) description = fresh.description;
-    else if (fresh.description !== base.description && fresh.description !== description)
+    else if (
+      fresh.description !== base.description &&
+      fresh.description !== description
+    )
       next.description = fresh.description;
     elsewhere = next;
-    base = { title: fresh.title, description: fresh.description, sort: fresh.sort };
+    base = {
+      title: fresh.title,
+      description: fresh.description,
+      sort: fresh.sort,
+    };
   }
 
   const focusFault = async (): Promise<void> => {
@@ -168,7 +182,14 @@
     pending = mine;
     const sentAt = stamp();
     try {
-      const saved = await updateAlbum(api, target, album.revision, edit, key, signal);
+      const saved = await updateAlbum(
+        api,
+        target,
+        album.revision,
+        edit,
+        key,
+        signal,
+      );
       if (signal.aborted) return;
       keys.release(key);
       const late = left();
@@ -184,7 +205,11 @@
       }
       // The fields stayed open while the save ran: what was typed since is not saved, and is not
       // thrown away. What is saved is the base now, so the next save carries only what differs.
-      base = { title: saved.title, description: saved.description, sort: saved.sort };
+      base = {
+        title: saved.title,
+        description: saved.description,
+        sort: saved.sort,
+      };
       elsewhere = {};
       notice = texts.savedPartly;
     } catch (error) {
@@ -253,9 +278,9 @@
       }}
     />
     <div role="status">
-      {#if notice}<p class="notice">{notice}</p>{/if}{#if elsewhere.sort !== undefined}<p
-          class="notice"
-        >
+      {#if notice}<p class="notice">
+          {notice}
+        </p>{/if}{#if elsewhere.sort !== undefined}<p class="notice">
           {texts.sortElsewhere(elsewhere.sort)}
         </p>{/if}
     </div>
@@ -274,7 +299,9 @@
     >
       {texts.cancel}
     </Button>
-    <Button type="submit" form={formId} variant="primary" loading={submitting}>{texts.save}</Button>
+    <Button type="submit" form={formId} variant="primary" loading={submitting}>
+      {texts.save}
+    </Button>
   {/snippet}
 </Dialog>
 

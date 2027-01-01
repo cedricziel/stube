@@ -5,7 +5,9 @@ export async function recordedVideo(): Promise<string> {
   canvas.height = 64;
   const paint = canvas.getContext("2d");
   if (!paint) throw new Error("expected a canvas to draw on");
-  const recorder = new MediaRecorder(canvas.captureStream(10), { mimeType: "video/webm" });
+  const recorder = new MediaRecorder(canvas.captureStream(10), {
+    mimeType: "video/webm",
+  });
   const chunks: Blob[] = [];
   recorder.ondataavailable = (event) => chunks.push(event.data);
   const stopped = new Promise<void>((resolve) => {

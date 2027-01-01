@@ -131,7 +131,9 @@ export const en = {
     /** The same button for a screen reader. */
     named: (action: string, name: string) => `${action} ${name}`,
     onPhone: (done: boolean): string =>
-      done ? "Reopen it in your reminders or calendar app." : "Tick it off in your reminders or calendar app.",
+      done
+        ? "Reopen it in your reminders or calendar app."
+        : "Tick it off in your reminders or calendar app.",
   },
   completed: {
     title: (count: number) => `Completed (${String(count)})`,

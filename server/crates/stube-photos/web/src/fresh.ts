@@ -40,7 +40,8 @@ function schedule(): void {
   const due = Math.min(...waiting.map((entry) => entry.due));
   timer = setTimeout(
     () => {
-      for (const entry of entries) if (entry.due <= Date.now()) run(entry, false);
+      for (const entry of entries)
+        if (entry.due <= Date.now()) run(entry, false);
       schedule();
     },
     Math.max(0, due - Date.now()),
@@ -50,12 +51,14 @@ function schedule(): void {
 async function settle(entry: Entry): Promise<void> {
   let ok: boolean;
   try {
-    ok = !entries.has(entry) || !visible() || (await entry.check(entry.returned));
+    ok =
+      !entries.has(entry) || !visible() || (await entry.check(entry.returned));
   } catch {
     ok = false;
   }
   entry.failures = ok ? 0 : entry.failures + 1;
-  entry.due = Date.now() + Math.min(MAX_WAIT_MS, entry.every * 2 ** entry.failures);
+  entry.due =
+    Date.now() + Math.min(MAX_WAIT_MS, entry.every * 2 ** entry.failures);
   entry.busy = false;
   if (entry.again && ok && entries.has(entry)) run(entry, true);
   entry.again = false;
@@ -67,7 +70,9 @@ function run(entry: Entry, returned: boolean): void {
   entry.busy = true;
   entry.returned = returned;
   // With nothing ahead of it, a check starts in this turn.
-  const next: Promise<void> = queue ? queue.then(() => settle(entry)) : settle(entry);
+  const next: Promise<void> = queue
+    ? queue.then(() => settle(entry))
+    : settle(entry);
   queue = next;
   void next.then(() => {
     if (queue === next) queue = null;

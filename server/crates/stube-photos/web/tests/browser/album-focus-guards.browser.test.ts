@@ -6,7 +6,8 @@ import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
-const gid = (n: number) => `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const gid = (n: number) =>
+  `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const summary = (n: number) => ({
   id: gid(n),
   title: `Album ${String(n)}`,
@@ -18,7 +19,9 @@ const summary = (n: number) => ({
   updated_at: "2026-07-12T10:00:00Z",
 });
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag: '"x"' },
+  });
 
 const mounted: (() => void)[] = [];
 afterEach(async () => {
@@ -36,19 +39,36 @@ async function openAt(width: number, route: string, gate?: Promise<void>) {
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+  });
   ctx.api.fetch = (target) => {
     const url = new URL(target, location.origin);
-    if (url.pathname === "/api/photos/v1/timeline/buckets") return Promise.resolve(json({ buckets: [] }));
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return Promise.resolve(json({ buckets: [] }));
     if (url.pathname === "/api/photos/v1/albums") {
       const second = url.searchParams.get("cursor") === "c1";
-      const answer = () => json({ items: second ? [summary(5)] : [summary(1), summary(2)], next_cursor: second ? null : "c1" });
+      const answer = () =>
+        json({
+          items: second ? [summary(5)] : [summary(1), summary(2)],
+          next_cursor: second ? null : "c1",
+        });
       return gate && !second ? gate.then(answer) : Promise.resolve(answer());
     }
     const read = /\/albums\/0{8}-0{4}-7000-8000-0*(\d+)$/.exec(url.pathname);
     if (read)
       return Promise.resolve(
-        json({ id: gid(Number(read[1])), title: `Album ${read[1] ?? ""}`, description: "", cover: null, sort: "taken_desc", revision: 1, role: "owner", updated_at: "2026-07-12T10:00:00Z" }),
+        json({
+          id: gid(Number(read[1])),
+          title: `Album ${read[1] ?? ""}`,
+          description: "",
+          cover: null,
+          sort: "taken_desc",
+          revision: 1,
+          role: "owner",
+          updated_at: "2026-07-12T10:00:00Z",
+        }),
       );
     return Promise.resolve(json({}));
   };
@@ -58,11 +78,16 @@ async function openAt(width: number, route: string, gate?: Promise<void>) {
 }
 
 const path = (n: number) => `/albums/${encodeURIComponent(gid(n))}`;
-const tileOf = (n: number) => document.querySelector<HTMLElement>(`[data-album-id="${gid(n)}"]`);
-const heading = () => document.querySelector<HTMLElement>("[data-albums-heading]");
-const back = () => page.getByRole("button", { name: "Back to Albums", exact: true });
+const tileOf = (n: number) =>
+  document.querySelector<HTMLElement>(`[data-album-id="${gid(n)}"]`);
+const heading = () =>
+  document.querySelector<HTMLElement>("[data-albums-heading]");
+const back = () =>
+  page.getByRole("button", { name: "Back to Albums", exact: true });
 const status = () =>
-  [...document.querySelectorAll('[role="status"]')].find((node) => node.closest("dialog") === null)?.textContent;
+  [...document.querySelectorAll('[role="status"]')].find(
+    (node) => node.closest("dialog") === null,
+  )?.textContent;
 
 describe.each([
   ["desktop", 1280],
@@ -78,8 +103,9 @@ describe.each([
     await userEvent.click(back());
     // A sidebar, or on a phone, where an opened album has no tabs, something of the page around Photos.
     const nav =
-      document.querySelector<HTMLElement>('nav[aria-label="Photos sections"] button') ??
-      document.body.appendChild(document.createElement("button"));
+      document.querySelector<HTMLElement>(
+        'nav[aria-label="Photos sections"] button',
+      ) ?? document.body.appendChild(document.createElement("button"));
     nav.focus();
     expect(document.activeElement).toBe(nav);
 
@@ -106,7 +132,9 @@ describe.each([
     });
     expect(tileOf(5)).toBeNull();
 
-    const more = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent.trim() === "Show more albums");
+    const more = [
+      ...document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((b) => b.textContent.trim() === "Show more albums");
     more?.focus();
     await userEvent.keyboard("{Enter}");
     await waitFor(() => {

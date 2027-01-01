@@ -41,9 +41,7 @@
 
   /** Only clearing completed tasks removes several at once. */
   const named = (row: Deletion) =>
-    row.count === 1
-      ? (row.names[0] ?? "")
-      : t.recent.several(row.count);
+    row.count === 1 ? (row.names[0] ?? "") : t.recent.several(row.count);
   function about({ names, count, restorable_until }: Row) {
     const until = day.format(new Date(restorable_until));
     return count === 1
@@ -65,7 +63,9 @@
       const read: Row[] = [];
       let after: { cursor?: string } | undefined = {};
       while (after) {
-        const { data }: { data: { items: Deletion[]; next_cursor: string | null } } =
+        const {
+          data,
+        }: { data: { items: Deletion[]; next_cursor: string | null } } =
           await client.GET("/api/tasks/v1/lists/{id}/deletions", {
             params: { path: { id: list }, query: { limit: 200, ...after } },
             signal: ctx.signal,
@@ -96,8 +96,7 @@
         rows = rows?.filter((row) => row.id !== id);
         await load();
         failed ??= t.problems.tooLate(name);
-      } else
-        refused(error, t.recent.unknown);
+      } else refused(error, t.recent.unknown);
     } finally {
       restoring = undefined;
     }

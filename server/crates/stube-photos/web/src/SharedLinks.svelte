@@ -1,6 +1,14 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, EmptyState, Icon, myLinks, ProblemView, Spinner, unshare } from "@stube/ui";
+  import {
+    Button,
+    EmptyState,
+    Icon,
+    myLinks,
+    ProblemView,
+    Spinner,
+    unshare,
+  } from "@stube/ui";
   import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { linksTexts } from "./texts/links-en.ts";
@@ -22,12 +30,15 @@
   let region: HTMLElement | undefined = $state();
 
   const date = (iso: string): string =>
-    new Intl.DateTimeFormat(ctx.session.locale, { dateStyle: "medium", timeZone: ctx.session.timeZone }).format(
-      new Date(iso),
-    );
+    new Intl.DateTimeFormat(ctx.session.locale, {
+      dateStyle: "medium",
+      timeZone: ctx.session.timeZone,
+    }).format(new Date(iso));
   const picture = (link: Link): string =>
-    // eslint-disable-next-line stube/generated-client -- the address of a picture
-    ctx.api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(link.object.id))}/thumbnail/thumb`);
+    ctx.api.mediaUrl(
+      // eslint-disable-next-line stube/generated-client -- the address of a picture
+      `/api/photos/v1/assets/${encodeURIComponent(localId(link.object.id))}/thumbnail/thumb`,
+    );
 
   async function load(): Promise<void> {
     problem = null;
@@ -77,19 +88,31 @@
 
 <div class="links" tabindex="-1" bind:this={region}>
   {#if problem}
-    <div class="state"><ProblemView {problem} onretry={() => void load()} /></div>
+    <div class="state">
+      <ProblemView {problem} onretry={() => void load()} />
+    </div>
   {:else if links === null}
     <div class="state"><Spinner label={words.loading} /></div>
   {:else if links.length === 0}
     <div class="state">
-      <EmptyState icon="photos" title={words.none} description={words.noneMeaning} />
+      <EmptyState
+        icon="photos"
+        title={words.none}
+        description={words.noneMeaning}
+      />
     </div>
   {:else}
     <ul aria-label={words.list}>
       {#each links as link (link.id)}
         <li>
           {#if unpictured.has(link.id)}
-            <span class="picture empty" role="img" aria-label={link.object.title}><Icon name="photos" /></span>
+            <span
+              class="picture empty"
+              role="img"
+              aria-label={link.object.title}
+            >
+              <Icon name="photos" />
+            </span>
           {:else}
             <img
               class="picture"
@@ -102,14 +125,18 @@
           {/if}
           <span class="who">
             <span>{link.object.title}</span>
-            <span class="meta">{words.expires(date(link.expires_at), link.has_password)}</span>
+            <span class="meta">
+              {words.expires(date(link.expires_at), link.has_password)}
+            </span>
           </span>
           <Button
             variant="quiet"
             aria-label={words.endOf(link.object.title)}
             loading={ending === link.id}
-            onclick={() => void end(link.id)}>{words.end}</Button
+            onclick={() => void end(link.id)}
           >
+            {words.end}
+          </Button>
         </li>
       {/each}
     </ul>

@@ -44,7 +44,8 @@
         who,
         title,
         places: places.filter(
-          ({ seen_by, birthdays }) => (birthdays ? "contacts" : seen_by) === who,
+          ({ seen_by, birthdays }) =>
+            (birthdays ? "contacts" : seen_by) === who,
         ),
       }))
       .filter(({ places }) => places.length),

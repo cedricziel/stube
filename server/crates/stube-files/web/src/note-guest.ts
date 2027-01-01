@@ -16,21 +16,34 @@ export type Ways = ReadonlyMap<string, string>;
 const MOST = 100;
 const AT_ONCE = 4;
 
-export const keyOf = (link: Link): string => ("path" in link ? `path:${link.path}` : `name:${link.name}`);
+export const keyOf = (link: Link): string =>
+  "path" in link ? `path:${link.path}` : `name:${link.name}`;
 
 /** The links to other files in `parts`, each once, in the order of the note. */
-function linksIn(parts: readonly NotePart[], found = new Map<string, Link>()): ReadonlyMap<string, Link> {
+function linksIn(
+  parts: readonly NotePart[],
+  found = new Map<string, Link>(),
+): ReadonlyMap<string, Link> {
   for (const part of parts) {
-    const link = part.is === "path" ? part.to : part.is === "note" && !part.link.embed ? part.link : undefined;
+    const link =
+      part.is === "path"
+        ? part.to
+        : part.is === "note" && !part.link.embed
+          ? part.link
+          : undefined;
     if (link && ("path" in link || link.name)) found.set(keyOf(link), link);
-    if (part.is === "table") for (const cell of part.rows.flat()) linksIn(cell.parts, found);
+    if (part.is === "table")
+      for (const cell of part.rows.flat()) linksIn(cell.parts, found);
     else if ("parts" in part) linksIn(part.parts, found);
   }
   return found;
 }
 
 /** `api` for at most `MOST` requests, and none after the server asked to wait. */
-function sparing(api: ApiAccess): { readonly api: ApiAccess; readonly spent: () => boolean } {
+function sparing(api: ApiAccess): {
+  readonly api: ApiAccess;
+  readonly spent: () => boolean;
+} {
   let left = MOST;
   return {
     spent: () => left <= 0,
@@ -58,19 +71,31 @@ export async function waysFrom(
   const links = [...linksIn(parts)];
   // A note shared on its own has no folder the guest may see.
   if (links.length === 0 || !note.parent) return ways;
-  const above = (await getPath(api, note.id, signal)).map(({ id }) => id).reverse();
+  const above = (await getPath(api, note.id, signal))
+    .map(({ id }) => id)
+    .reverse();
   const folder = above[0];
   if (folder === undefined) return ways;
 
   const few = sparing(api);
-  const look = async (link: Link): Promise<{ id: string; parent: string } | undefined> => {
+  const look = async (
+    link: Link,
+  ): Promise<{ id: string; parent: string } | undefined> => {
     if ("path" in link) {
       const found = await fileAt(few.api, link.path, above, signal);
-      return typeof found === "object" ? { id: found.id, parent: found.parent ?? folder } : undefined;
+      return typeof found === "object"
+        ? { id: found.id, parent: found.parent ?? folder }
+        : undefined;
     }
-    const entries = (await named(few.api, folder, link.name, signal)).map(({ id, name, kind, modified_at }) => ({
-      id, name, kind, modified_at, parent: folder,
-    }));
+    const entries = (await named(few.api, folder, link.name, signal)).map(
+      ({ id, name, kind, modified_at }) => ({
+        id,
+        name,
+        kind,
+        modified_at,
+        parent: folder,
+      }),
+    );
     const found = new Tree(folder, entries).resolve(link.name, folder);
     return found && { id: found.id, parent: folder };
   };
@@ -84,7 +109,11 @@ export async function waysFrom(
           if (!signal.aborted) console.error(error);
           return undefined;
         });
-        if (found) ways.set(key, `/file/${found.id}?from=${encodeURIComponent(found.parent)}`);
+        if (found)
+          ways.set(
+            key,
+            `/file/${found.id}?from=${encodeURIComponent(found.parent)}`,
+          );
       }
     }),
   );

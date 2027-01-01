@@ -2,7 +2,15 @@ import { screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { albumPath } from "../../src/albums.ts";
-import { album, detailOf, json, open, pageOf, photo, problem } from "../albums-helpers.ts";
+import {
+  album,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  photo,
+  problem,
+} from "../albums-helpers.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
@@ -25,7 +33,8 @@ async function press(name: string): Promise<void> {
   if (name === review || name === "Download album") {
     await waitFor(() => {
       expect(
-        screen.queryByRole("button", { name }) ?? screen.queryByRole("button", { name: "More album actions" }),
+        screen.queryByRole("button", { name }) ??
+          screen.queryByRole("button", { name: "More album actions" }),
       ).not.toBeNull();
     });
     const menu = screen.queryByRole("button", { name: "More album actions" });
@@ -62,10 +71,17 @@ function setup(allowDownload = false) {
         return next();
       }
       if (url.pathname === "/api/photos/v1/downloads") {
-        plans.push(JSON.parse(typeof init?.body === "string" ? init.body : "null"));
+        plans.push(
+          JSON.parse(typeof init?.body === "string" ? init.body : "null"),
+        );
         if (allowDownload && plans.length === 1) {
           return json(
-            { download: "/api/photos/v1/downloads/example", name: "Holiday.zip", items: 2, bytes: 594 },
+            {
+              download: "/api/photos/v1/downloads/example",
+              name: "Holiday.zip",
+              items: 2,
+              bytes: 594,
+            },
             { status: 201 },
           );
         }
@@ -111,10 +127,16 @@ it("web_review_opens_only_confirmed_album", async () => {
   await press("Open album");
   await action("More album actions");
   expect(app.reads()).toBe(2);
-  expect(app.ctx.calls.navigate).toEqual([{ path: albumPath(target.id), replace: false }]);
-  expect(app.detailRequests()).toEqual(Array(2).fill("/api/photos/v1/albums/" + target.id.slice(-36)));
+  expect(app.ctx.calls.navigate).toEqual([
+    { path: albumPath(target.id), replace: false },
+  ]);
+  expect(app.detailRequests()).toEqual(
+    Array(2).fill("/api/photos/v1/albums/" + target.id.slice(-36)),
+  );
   expect(app.plans).toEqual([]);
-  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => undefined);
   await press("Download album");
   await screen.findByText("That is no longer available.");
   expect(app.plans).toEqual([{ album: target.id }]);
@@ -124,7 +146,9 @@ it("web_review_opens_only_confirmed_album", async () => {
 it("web_confirmed_album_zip_matches_selection", async () => {
   const app = setup(true);
   const handedOff: string[] = [];
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
     handedOff.push(this.download);
   });
   await press(review);
@@ -152,13 +176,22 @@ it("web_cancel_or_revoke_stays_put", async () => {
   });
   pending.resolve(json(app.suggestion));
   await waitFor(() => {
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "More album actions" }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "More album actions" }),
+    );
   });
   expect(app.ctx.calls.navigate).toEqual([]);
   expect(app.plans).toEqual([]);
 });
 
-for (const reason of ["revoked", "expired", "replaced", "renewed", "account", "household"]) {
+for (const reason of [
+  "revoked",
+  "expired",
+  "replaced",
+  "renewed",
+  "account",
+  "household",
+]) {
   it("discards confirmation after " + reason, async () => {
     const app = setup();
     await press(review);
@@ -167,17 +200,23 @@ for (const reason of ["revoked", "expired", "replaced", "renewed", "account", "h
     app.reply(() => pending.promise);
     await press("Open album");
     expect(app.reads()).toBe(2);
-    if (reason === "account") Object.assign(app.ctx.session, { accountId: "someone else" });
-    if (reason === "household") Object.assign(app.ctx.session, { householdId: "another home" });
+    if (reason === "account")
+      Object.assign(app.ctx.session, { accountId: "someone else" });
+    if (reason === "household")
+      Object.assign(app.ctx.session, { householdId: "another home" });
     if (reason === "expired")
-      vi.spyOn(Date, "now").mockReturnValue(Date.parse(app.suggestion.expires_at) + 1);
+      vi.spyOn(Date, "now").mockReturnValue(
+        Date.parse(app.suggestion.expires_at) + 1,
+      );
     pending.resolve(
       reason === "revoked"
         ? problem("Gone", 404)
         : json({
             album: reason === "replaced" ? decoy.id : target.id,
             expires_at:
-              reason === "renewed" ? new Date(Date.now() + 60_000).toISOString() : app.suggestion.expires_at,
+              reason === "renewed"
+                ? new Date(Date.now() + 60_000).toISOString()
+                : app.suggestion.expires_at,
           }),
     );
     await waitFor(() => {
@@ -206,7 +245,9 @@ it("a late response cannot replace a new review", async () => {
 
 it("rejects a malformed target before requesting details", async () => {
   const app = setup();
-  app.reply(() => Promise.resolve(json({ ...app.suggestion, album: target.id + "/assets" })));
+  app.reply(() =>
+    Promise.resolve(json({ ...app.suggestion, album: target.id + "/assets" })),
+  );
   await press(review);
   await screen.findByText(/No suggested album/);
   expect(app.detailRequests()).toEqual([]);

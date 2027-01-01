@@ -1,11 +1,16 @@
 /** The photos of an open album in German, in the words of the phone app: "du", then where "Sie" differs. */
 import type { AlbumPhotosTexts } from "./album-photos-en.ts";
 
-const photos = (count: number): string => `${String(count)} ${count === 1 ? "Foto" : "Fotos"}`;
+const photos = (count: number): string =>
+  `${String(count)} ${count === 1 ? "Foto" : "Fotos"}`;
 
 function words(polite: boolean): AlbumPhotosTexts {
-  const say = (informal: string, formal: string): string => (polite ? formal : informal);
-  const again = say("Versuche es noch einmal.", "Versuchen Sie es noch einmal.");
+  const say = (informal: string, formal: string): string =>
+    polite ? formal : informal;
+  const again = say(
+    "Versuche es noch einmal.",
+    "Versuchen Sie es noch einmal.",
+  );
   const can = say("Du kannst", "Sie können");
   const own = say("deine", "Ihre");
   const gone = "Dieses Album ist nicht mehr verfügbar";
@@ -30,13 +35,15 @@ function words(polite: boolean): AlbumPhotosTexts {
     coverRefused: "Dieses Foto kann nicht als Cover verwendet werden",
     coverFailed: `Das Cover konnte nicht geändert werden. ${again}`,
     removed: `Aus dem Album entfernt. Das Foto bleibt in ${say("deiner", "Ihrer")} Mediathek.`,
-    removedOfOthers: "Aus dem Album entfernt. Das Foto bleibt in der Mediathek der Person, die es hinzugefügt hat.",
+    removedOfOthers:
+      "Aus dem Album entfernt. Das Foto bleibt in der Mediathek der Person, die es hinzugefügt hat.",
     notInAlbum: "Dieses Foto ist nicht mehr in diesem Album verfügbar.",
     removeFailed: "Das Foto konnte nicht aus dem Album entfernt werden",
     albumGone: gone,
     summary: {
       removed: (count) => `${photos(count)} aus dem Album entfernt.`,
-      missing: (count) => `${photos(count)} ${count === 1 ? "war" : "waren"} nicht mehr darin.`,
+      missing: (count) =>
+        `${photos(count)} ${count === 1 ? "war" : "waren"} nicht mehr darin.`,
       leftOut: (count) =>
         count === 1
           ? "1 Foto wird schon entfernt und wurde ausgelassen."

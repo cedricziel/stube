@@ -1,12 +1,26 @@
 import { fireEvent } from "@testing-library/dom";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { pathId } from "../src/api.ts";
 import { type Request, save } from "../src/note-save.ts";
 import { Desk, type Draft, join } from "../src/notes/desk.ts";
 import { PAUSE_MS } from "../src/notes/pace.ts";
 import { note as texts } from "../src/texts/note-en.ts";
 import { fileId, problem } from "./fixtures.ts";
-import { BOOK, filled, notePath, type NotesServer, openNotes } from "./notes-server.ts";
+import {
+  BOOK,
+  filled,
+  notePath,
+  type NotesServer,
+  openNotes,
+} from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 import { textOf, write } from "./writing.ts";
 
@@ -31,7 +45,9 @@ function intercept(server: NotesServer, handle: Hook) {
   server.api = {
     ...api,
     fetch: (path, init) =>
-      handle((init?.method ?? "GET").toUpperCase(), path, init, () => api.fetch(path, init)),
+      handle((init?.method ?? "GET").toUpperCase(), path, init, () =>
+        api.fetch(path, init),
+      ),
   };
 }
 
@@ -42,7 +58,8 @@ const isNew = (method: string, path: string): boolean =>
 const lost = (): never => {
   throw new TypeError("Failed to fetch");
 };
-const full = (): Response => problem(507, "urn:stube:problem:insufficient-storage", "Full");
+const full = (): Response =>
+  problem(507, "urn:stube:problem:insufficient-storage", "Full");
 const garden = (server: NotesServer, text = MAY, version = 1): void => {
   server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text, version });
 };
@@ -53,17 +70,28 @@ const fresh = (text = MAY): NotesServer => {
 };
 const newDesk = (server: NotesServer): Desk => new Desk(server.api, texts);
 const at = (server: NotesServer, id = GARDEN) => server.files.get(id);
-const expectFile = (server: NotesServer, text: string, version: number): void => {
+const expectFile = (
+  server: NotesServer,
+  text: string,
+  version: number,
+): void => {
   expect(at(server)).toMatchObject({ text, version });
 };
 const shopping = (server: NotesServer) =>
   [...server.files.values()].filter(({ name }) => name.startsWith("Shopping"));
-const expectShopping = (server: NotesServer, text: string, version: number): void => {
-  expect(shopping(server).map(({ name, text: body, version: v }) => [name, body, v])).toEqual([
-    ["Shopping.md", text, version],
-  ]);
+const expectShopping = (
+  server: NotesServer,
+  text: string,
+  version: number,
+): void => {
+  expect(
+    shopping(server).map(({ name, text: body, version: v }) => [name, body, v]),
+  ).toEqual([["Shopping.md", text, version]]);
 };
-const draft = (text: string, base: Draft["base"] = { file: GARDEN, etag: '"1"', text: MAY }): Draft => ({
+const draft = (
+  text: string,
+  base: Draft["base"] = { file: GARDEN, etag: '"1"', text: MAY },
+): Draft => ({
   base,
   book: BOOK,
   parent: BOOK,
@@ -103,8 +131,13 @@ describe("Continuing after a lost reply", () => {
     const desk = newDesk(server);
     await desk.save(GARDEN, draft(JUNE));
     garden(server, "Beans in June\n\nWater twice daily", 3);
-    const saved = await desk.save(GARDEN, draft("Beans in June and July\n\nWater daily"));
-    expect(saved.written?.base?.text).toBe("Beans in June and July\n\nWater twice daily");
+    const saved = await desk.save(
+      GARDEN,
+      draft("Beans in June and July\n\nWater daily"),
+    );
+    expect(saved.written?.base?.text).toBe(
+      "Beans in June and July\n\nWater twice daily",
+    );
     expectFile(server, "Beans in June and July\n\nWater twice daily", 4);
     expect(server.files.size).toBe(3);
   });
@@ -115,8 +148,14 @@ describe("Continuing after a lost reply", () => {
     garden(server, old.replace("Peas", "Peas THEIRS"), 2);
     const base = { file: GARDEN, etag: '"1"', text: old };
     const desk = newDesk(server);
-    const first = desk.save(GARDEN, draft("Beans in June\n\nWater daily\n\nPeas", base));
-    const second = desk.save(GARDEN, draft("Beans in July\n\nWater daily\n\nPeas", base));
+    const first = desk.save(
+      GARDEN,
+      draft("Beans in June\n\nWater daily\n\nPeas", base),
+    );
+    const second = desk.save(
+      GARDEN,
+      draft("Beans in July\n\nWater daily\n\nPeas", base),
+    );
     await Promise.all([first, second]);
     expectFile(server, "Beans in July\n\nWater daily\n\nPeas THEIRS", 4);
     expect(server.files.size).toBe(3);
@@ -128,7 +167,8 @@ describe("Continuing after a lost reply", () => {
     let puts = 0;
     let blind = true;
     intercept(server, async (method, path, _init, go) => {
-      if (blind && method === "GET" && path.endsWith("/content") && creates > 0) lost();
+      if (blind && method === "GET" && path.endsWith("/content") && creates > 0)
+        lost();
       const response = await go();
       if (isNew(method, path) && creates++ === 0) lost();
       if (isPut(method, path) && response.ok && puts++ === 0) lost();
@@ -136,20 +176,31 @@ describe("Continuing after a lost reply", () => {
     });
     const desk = newDesk(server);
     await desk.save("n", note("Shopping\n\nMilk\n\nBread"));
-    expect(await desk.save("n", note("Shopping\n\nMilk and eggs\n\nBread"))).toMatchObject({
+    expect(
+      await desk.save("n", note("Shopping\n\nMilk and eggs\n\nBread")),
+    ).toMatchObject({
       unsure: true,
     });
     blind = false;
-    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    const file = [...server.files.values()].find(
+      ({ name }) => name === "Shopping.md",
+    );
     if (file) {
       file.text = "Shopping\n\nMilk\n\nBread THEIRS";
       file.version = 2;
     }
-    expect(await desk.save("n", note("Shopping\n\nMilk and eggs\n\nBread"))).toMatchObject({
+    expect(
+      await desk.save("n", note("Shopping\n\nMilk and eggs\n\nBread")),
+    ).toMatchObject({
       unsure: true,
     });
-    const saved = await desk.save("n", note("Shopping\n\nMilk and ten eggs\n\nBread"));
-    expect(saved.written?.base?.text).toBe("Shopping\n\nMilk and ten eggs\n\nBread THEIRS");
+    const saved = await desk.save(
+      "n",
+      note("Shopping\n\nMilk and ten eggs\n\nBread"),
+    );
+    expect(saved.written?.base?.text).toBe(
+      "Shopping\n\nMilk and ten eggs\n\nBread THEIRS",
+    );
     expectShopping(server, "Shopping\n\nMilk and ten eggs\n\nBread THEIRS", 4);
   });
 
@@ -159,7 +210,10 @@ describe("Continuing after a lost reply", () => {
     await desk.save(GARDEN, draft(JUNE));
     expectFile(server, JUNE, 2);
     const stale = { file: GARDEN, etag: '"1"', text: MAY };
-    const saved = await desk.save(GARDEN, draft("Beans in July\n\nWater daily", stale));
+    const saved = await desk.save(
+      GARDEN,
+      draft("Beans in July\n\nWater daily", stale),
+    );
     expect(saved.written?.copy).toEqual(expect.any(String) as unknown);
     expectFile(server, JUNE, 2);
     expect(server.files.size).toBe(4);
@@ -172,7 +226,9 @@ describe("Continuing after a lost reply", () => {
     let puts = 0;
     intercept(server, async (method, path, _init, go) => {
       if (isPut(method, path) && puts++ === 0) {
-        const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+        const file = [...server.files.values()].find(
+          ({ name }) => name === "Shopping.md",
+        );
         if (file) {
           file.text = old.replace("Bread", "Bread THEIRS");
           file.version += 1;
@@ -195,7 +251,9 @@ describe("Continuing after a lost reply", () => {
     intercept(server, async (method, path, _init, go) => {
       const response = await go();
       if (isNew(method, path) && creates++ === 0) {
-        const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+        const file = [...server.files.values()].find(
+          ({ name }) => name === "Shopping.md",
+        );
         if (file) {
           file.text = old.replace("Bread", "Bread THEIRS");
           file.version += 1;
@@ -216,7 +274,10 @@ describe("Continuing after a lost reply", () => {
     const desk = newDesk(server);
     await desk.save(GARDEN, draft(JUNE));
     garden(server, "Beans in August\n\nWater daily", 3);
-    const saved = await desk.save(GARDEN, draft("Beans in June and July\n\nWater daily"));
+    const saved = await desk.save(
+      GARDEN,
+      draft("Beans in June and July\n\nWater daily"),
+    );
     expect(saved.written?.copy).toEqual(expect.any(String) as unknown);
     expectFile(server, "Beans in August\n\nWater daily", 3);
     expect(
@@ -257,7 +318,9 @@ describe("Continuing after a lost reply", () => {
     });
     const desk = newDesk(server);
     await desk.save(GARDEN, draft(JUNE));
-    expect(await desk.save(GARDEN, draft(JULY))).toMatchObject({ unsure: true });
+    expect(await desk.save(GARDEN, draft(JULY))).toMatchObject({
+      unsure: true,
+    });
     expect(await desk.save(GARDEN, draft(JULY))).toMatchObject({ later: true });
     const saved = await desk.save(GARDEN, draft(JULY));
     expect(saved.written?.base).toMatchObject({ etag: '"3"', text: JULY });
@@ -277,7 +340,9 @@ describe("Continuing after a lost reply", () => {
     });
     const desk = newDesk(server);
     await desk.save("n", note("Shopping\nMilk"));
-    expect(await desk.save("n", note("Shopping\nMilk and eggs"))).toMatchObject({ later: true });
+    expect(await desk.save("n", note("Shopping\nMilk and eggs"))).toMatchObject(
+      { later: true },
+    );
     const saved = await desk.save("n", note("Shopping\nMilk and eggs"));
     expect(saved.written?.base?.text).toBe("Shopping\nMilk and eggs");
     expectShopping(server, "Shopping\nMilk and eggs", 2);
@@ -290,13 +355,17 @@ describe("Continuing after a lost reply", () => {
     const first = await desk.save("n", note(old));
     const base = first.written?.base;
     expect(base).toBeDefined();
-    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    const file = [...server.files.values()].find(
+      ({ name }) => name === "Shopping.md",
+    );
     if (!file) throw new Error("no Shopping.md");
     file.text = old.replace("Bread", "Bread THEIRS");
     file.version = 2;
     const mine = old.replace("Milk", "Milk and ten eggs");
     const saved = await desk.save("n", { ...note(mine), base });
-    expect(saved.written?.base?.text).toBe(mine.replace("Bread", "Bread THEIRS"));
+    expect(saved.written?.base?.text).toBe(
+      mine.replace("Bread", "Bread THEIRS"),
+    );
     expectShopping(server, mine.replace("Bread", "Bread THEIRS"), 3);
   });
 
@@ -305,13 +374,20 @@ describe("Continuing after a lost reply", () => {
     loseNewNote(server);
     const desk = newDesk(server);
     await desk.save("n", note("Shopping\n\nMilk\n\nBread"));
-    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    const file = [...server.files.values()].find(
+      ({ name }) => name === "Shopping.md",
+    );
     if (file) {
       file.text = "Shopping\n\nMilk\n\nBread and jam";
       file.version = 2;
     }
-    const saved = await desk.save("n", note("Shopping on Friday\n\nMilk\n\nBread"));
-    expect(saved.written?.base?.text).toBe("Shopping on Friday\n\nMilk\n\nBread and jam");
+    const saved = await desk.save(
+      "n",
+      note("Shopping on Friday\n\nMilk\n\nBread"),
+    );
+    expect(saved.written?.base?.text).toBe(
+      "Shopping on Friday\n\nMilk\n\nBread and jam",
+    );
     expectShopping(server, "Shopping on Friday\n\nMilk\n\nBread and jam", 3);
   });
 
@@ -320,7 +396,9 @@ describe("Continuing after a lost reply", () => {
     loseNewNote(server);
     const desk = newDesk(server);
     await desk.save("n", note(SHOP));
-    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    const file = [...server.files.values()].find(
+      ({ name }) => name === "Shopping.md",
+    );
     expect(file).toBeTruthy();
     if (file) {
       file.text = SHOP_THEIRS;
@@ -333,7 +411,9 @@ describe("Continuing after a lost reply", () => {
     const denied = await desk.save("n", note(SHOP_MINE));
     expect(denied.written).toBeUndefined();
     expect(denied.unsure).toBeUndefined();
-    expect(denied.message).toContain("You can view this note but not change it.");
+    expect(denied.message).toContain(
+      "You can view this note but not change it.",
+    );
     expect(await desk.left("n")).toMatchObject({ text: SHOP_MINE });
     expectShopping(server, SHOP_THEIRS, 2);
     server.fail = undefined;
@@ -358,7 +438,9 @@ describe("Continuing after a lost reply", () => {
     await desk.save(GARDEN, draft(JUNE));
     server.etags = true;
     failRead = true;
-    expect(await desk.save(GARDEN, draft(JULY))).toMatchObject({ unsure: true });
+    expect(await desk.save(GARDEN, draft(JULY))).toMatchObject({
+      unsure: true,
+    });
     expectFile(server, JUNE, 2);
     failRead = false;
     const saved = await desk.save(GARDEN, draft(JULY));
@@ -373,7 +455,8 @@ describe("Continuing after a lost reply", () => {
     let puts = 0;
     let blind = true;
     intercept(server, async (method, path, _init, go) => {
-      if (blind && method === "GET" && path.endsWith("/content") && creates > 0) lost();
+      if (blind && method === "GET" && path.endsWith("/content") && creates > 0)
+        lost();
       const response = await go();
       if (isNew(method, path) && creates++ === 0) lost();
       if (isPut(method, path) && puts++ === 0) lost();
@@ -381,9 +464,13 @@ describe("Continuing after a lost reply", () => {
     });
     const desk = newDesk(server);
     await desk.save("n", note("Shopping\nMilk"));
-    expect(await desk.save("n", note("Shopping\nMilk and eggs"))).toMatchObject({ unsure: true });
+    expect(await desk.save("n", note("Shopping\nMilk and eggs"))).toMatchObject(
+      { unsure: true },
+    );
     blind = false;
-    expect(await desk.save("n", note("Shopping\nMilk and eggs"))).toMatchObject({ unsure: true });
+    expect(await desk.save("n", note("Shopping\nMilk and eggs"))).toMatchObject(
+      { unsure: true },
+    );
     const saved = await desk.save("n", note("Shopping\nMilk and ten eggs"));
     expect(saved.written?.base?.text).toBe("Shopping\nMilk and ten eggs");
     await desk.save("n", note("Shopping\nMilk and ten eggs"));
@@ -406,14 +493,18 @@ describe("Continuing after a lost reply", () => {
     });
     const desk = newDesk(server);
     await desk.save(GARDEN, draft(JUNE));
-    expect(await desk.save(GARDEN, draft("SECRET\n\nWater daily"))).toMatchObject({
+    expect(
+      await desk.save(GARDEN, draft("SECRET\n\nWater daily")),
+    ).toMatchObject({
       unsure: true,
     });
     down = false;
     const saved = await desk.save(GARDEN, draft(JULY));
     expect(saved.written?.base?.text).toBe(JULY);
     expectFile(server, JULY, 3);
-    expect(server.writes.map(({ text }) => text)).not.toContain("SECRET\n\nWater daily");
+    expect(server.writes.map(({ text }) => text)).not.toContain(
+      "SECRET\n\nWater daily",
+    );
   });
 
   it("discarding_clears_an_unanswered_save", async () => {
@@ -427,7 +518,9 @@ describe("Continuing after a lost reply", () => {
       return go();
     });
     const desk = newDesk(server);
-    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unanswered: true });
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({
+      unanswered: true,
+    });
     desk.drop(GARDEN);
     const saved = await desk.save(GARDEN, draft(JULY));
     expect(saved.written?.base?.text).toBe(JULY);
@@ -482,13 +575,17 @@ describe("Continuing after a lost reply", () => {
     const desk = newDesk(server);
     active.desk = desk;
     await desk.save("n", note(SHOP));
-    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    const file = [...server.files.values()].find(
+      ({ name }) => name === "Shopping.md",
+    );
     expect(file).toBeTruthy();
     if (file) {
       file.text = SHOP_THEIRS;
       file.version = 2;
     }
-    expect(await desk.save("n", note(SHOP_MINE))).toMatchObject({ unsure: true });
+    expect(await desk.save("n", note(SHOP_MINE))).toMatchObject({
+      unsure: true,
+    });
     expect(dropped).toBe(true);
     expect(await desk.left("n")).toBeUndefined();
     expectShopping(server, SHOP_THEIRS, 2);
@@ -534,7 +631,8 @@ describe("Continuing after a lost reply", () => {
     garden(server, "Beans in June\n\nWater twice daily", 2);
     let empty = 0;
     intercept(server, async (method, path, init, go) => {
-      if (isPut(method, path) && !new Headers(init?.headers).get("if-match")) empty += 1;
+      if (isPut(method, path) && !new Headers(init?.headers).get("if-match"))
+        empty += 1;
       return go();
     });
     const request: Request = {
@@ -546,7 +644,9 @@ describe("Continuing after a lost reply", () => {
     };
     const saved = await save(server.api, request, texts);
     expect(empty).toBe(0);
-    expect(saved.written?.base?.text).toBe("Beans in July\n\nWater twice daily");
+    expect(saved.written?.base?.text).toBe(
+      "Beans in July\n\nWater twice daily",
+    );
     expectFile(server, "Beans in July\n\nWater twice daily", 3);
   });
 
@@ -557,7 +657,9 @@ describe("Continuing after a lost reply", () => {
       const response = await go();
       if (isNew(method, path) && creates++ < 2) {
         const name = creates === 1 ? "Garden (1).md" : "Garden (1) (1).md";
-        const copy = [...server.files.values()].find((one) => one.name === name);
+        const copy = [...server.files.values()].find(
+          (one) => one.name === name,
+        );
         if (copy) {
           copy.text =
             creates === 1
@@ -570,13 +672,22 @@ describe("Continuing after a lost reply", () => {
     });
     const desk = newDesk(server);
     garden(server, "Beans in July\n\nWater daily", 2);
-    const first = await desk.save(GARDEN, draft("Beans in June\n\nWater daily"));
+    const first = await desk.save(
+      GARDEN,
+      draft("Beans in June\n\nWater daily"),
+    );
     const firstCopy = [...server.files.entries()].find(
       ([, one]) => one.name === "Garden (1).md",
     )?.[0];
-    expect(first.written).toMatchObject({ copy: firstCopy, name: "Garden (1).md" });
+    expect(first.written).toMatchObject({
+      copy: firstCopy,
+      name: "Garden (1).md",
+    });
     expect(first.written?.base).toBeUndefined();
-    const second = await desk.save(GARDEN, draft("Beans in August\n\nWater daily"));
+    const second = await desk.save(
+      GARDEN,
+      draft("Beans in August\n\nWater daily"),
+    );
     const secondCopy = [...server.files.entries()].find(
       ([, one]) => one.name === "Garden (1) (1).md",
     )?.[0];
@@ -585,7 +696,10 @@ describe("Continuing after a lost reply", () => {
       name: "Garden (1) (1).md",
     });
     expect(second.written?.base).toBeUndefined();
-    const third = await desk.save(GARDEN, draft("Beans in September\n\nWater daily"));
+    const third = await desk.save(
+      GARDEN,
+      draft("Beans in September\n\nWater daily"),
+    );
     expect(third.written).toMatchObject({
       copy: secondCopy,
       name: "Garden (1) (1).md",
@@ -624,14 +738,21 @@ describe("Continuing after a lost reply", () => {
       return go();
     });
     const desk = newDesk(server);
-    expect(await desk.save(GARDEN, draft("First\n\nWater daily"))).toMatchObject({
+    expect(
+      await desk.save(GARDEN, draft("First\n\nWater daily")),
+    ).toMatchObject({
       unsure: true,
     });
     garden(server, "Theirs\n\nWater daily", 2);
-    expect(await desk.save(GARDEN, draft("Second\n\nWater daily"))).toMatchObject({
+    expect(
+      await desk.save(GARDEN, draft("Second\n\nWater daily")),
+    ).toMatchObject({
       unsure: true,
     });
-    expect(at(server, firstCopy)).toMatchObject({ text: "Second\n\nWater daily", version: 2 });
+    expect(at(server, firstCopy)).toMatchObject({
+      text: "Second\n\nWater daily",
+      version: 2,
+    });
     server.files.set(firstCopy, {
       name: "Garden (1).md",
       parent: BOOK,
@@ -648,7 +769,10 @@ describe("Continuing after a lost reply", () => {
       text: "Changed again\n\nWater daily",
       version: 3,
     });
-    expect(at(server, secondCopy)).toMatchObject({ text: "Third\n\nWater daily", version: 1 });
+    expect(at(server, secondCopy)).toMatchObject({
+      text: "Third\n\nWater daily",
+      version: 1,
+    });
     expect(server.files.size).toBe(5);
   });
 });
@@ -667,7 +791,8 @@ describe("Lost notes in the page", () => {
     for (const off of cleanup.splice(0)) await off();
     document.body.replaceChildren();
   });
-  const pass = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
+  const pass = (ms: number): Promise<unknown> =>
+    vi.advanceTimersByTimeAsync(ms);
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 50; i++) {
       await pass(500);
@@ -693,7 +818,9 @@ describe("Lost notes in the page", () => {
     const app = opened(openNotes(server, "/"));
     await app.ui.findByRole("tree");
     fireEvent.click(app.ui.getByRole("button", { name: "New note" }));
-    const area = await app.ui.findByRole("textbox", { name: "Text of the new note" });
+    const area = await app.ui.findByRole("textbox", {
+      name: "Text of the new note",
+    });
     return { ...app, area };
   }
   const old = "Beans in May\n\nWater daily\n\nPeas";
@@ -717,7 +844,10 @@ describe("Lost notes in the page", () => {
   };
   const shopFiles = (server: NotesServer) =>
     shopping(server).map(({ name, text }) => [name, text]);
-  const typeOn = async (server: NotesServer, ui: ReturnType<typeof openNotes>["ui"]) => {
+  const typeOn = async (
+    server: NotesServer,
+    ui: ReturnType<typeof openNotes>["ui"],
+  ) => {
     const box = shopBox(ui);
     const seen = textOf(box);
     write(box, seen.replace("eggs", "ten eggs"));
@@ -728,7 +858,9 @@ describe("Lost notes in the page", () => {
     });
   };
   function changeTheirLine(server: NotesServer): void {
-    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    const file = [...server.files.values()].find(
+      ({ name }) => name === "Shopping.md",
+    );
     if (file) {
       file.text = sTheir;
       file.version += 1;
@@ -767,7 +899,9 @@ describe("Lost notes in the page", () => {
     intercept(server, async (method, path, _init, go) => {
       if (isNew(method, path)) await gate;
       if (isPut(method, path) && puts++ === 0) {
-        const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+        const file = [...server.files.values()].find(
+          ({ name }) => name === "Shopping.md",
+        );
         if (file) {
           file.text = old.replace("Bread", "Bread THEIRS");
           file.version += 1;
@@ -799,7 +933,9 @@ describe("Lost notes in the page", () => {
       if (!isNew(method, path)) return go();
       const response = await go();
       if (creates++ === 0) {
-        const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+        const file = [...server.files.values()].find(
+          ({ name }) => name === "Shopping.md",
+        );
         if (file) {
           file.text = old.replace("Bread", "Bread THEIRS");
           file.version += 1;
@@ -928,7 +1064,10 @@ describe("Lost notes in the page", () => {
     expect(server.files.size).toBe(3);
   });
 
-  async function newNoteOwnLine(leave: boolean, failUpload = false): Promise<void> {
+  async function newNoteOwnLine(
+    leave: boolean,
+    failUpload = false,
+  ): Promise<void> {
     const server = filled();
     let freeCreate = (): void => undefined;
     const createGate = new Promise<void>((resolve) => {
@@ -943,7 +1082,8 @@ describe("Lost notes in the page", () => {
     let uploadFails = 0;
     let bad = 0;
     intercept(server, async (method, path, init, go) => {
-      if (isPut(method, path) && !new Headers(init?.headers).get("if-match")) bad += 1;
+      if (isPut(method, path) && !new Headers(init?.headers).get("if-match"))
+        bad += 1;
       if (
         failUpload &&
         puts > 0 &&
@@ -1106,8 +1246,7 @@ describe("Lost notes in the page", () => {
     free();
     for (
       let i = 0;
-      i < 100 &&
-      !ui.queryByText("Garden (1)", { selector: ".file" });
+      i < 100 && !ui.queryByText("Garden (1)", { selector: ".file" });
       i++
     ) {
       await pass(10);
@@ -1153,8 +1292,7 @@ describe("Lost notes in the page", () => {
     await pass(PAUSE_MS + 200);
     for (
       let i = 0;
-      i < 20 &&
-      !ui.queryAllByText("Not saved: no connection").length;
+      i < 20 && !ui.queryAllByText("Not saved: no connection").length;
       i++
     )
       await pass(10);
@@ -1195,7 +1333,8 @@ describe("Lost notes in the page", () => {
     let puts = 0;
     let bad = 0;
     intercept(server, async (method, path, init, go) => {
-      if (isPut(method, path) && !new Headers(init?.headers).get("if-match")) bad += 1;
+      if (isPut(method, path) && !new Headers(init?.headers).get("if-match"))
+        bad += 1;
       const response = await go();
       if (isPut(method, path) && puts++ === 1) await gate;
       return response;
@@ -1285,7 +1424,10 @@ describe("Lost notes in the page", () => {
   const expectCopy = (
     server: NotesServer,
     expected: string,
-    more: { readonly page?: string | undefined; readonly shut?: boolean | undefined } = {},
+    more: {
+      readonly page?: string | undefined;
+      readonly shut?: boolean | undefined;
+    } = {},
   ): void => {
     expect({
       ...("page" in more && { page: more.page }),
@@ -1312,7 +1454,9 @@ describe("Lost notes in the page", () => {
   ] as const;
   it.each(
     tickKinds.flatMap(([name, kind]) =>
-      versions.map(([version, edited]) => [name, version, kind, edited] as const),
+      versions.map(
+        ([version, edited]) => [name, version, kind, edited] as const,
+      ),
     ),
   )("%s_%s", async (_name, _version, kind, edited) => {
     const { area, ui, server, free, close } = await tickClash(edited);
@@ -1341,7 +1485,11 @@ describe("Lost notes in the page", () => {
       kind === "typing"
         ? theirTick(edited).replace("Middle", "Middle LATER")
         : theirTick(edited);
-    expectCopy(server, expected, kind === "closing" ? { shut } : { page: textOf(area) });
+    expectCopy(
+      server,
+      expected,
+      kind === "closing" ? { shut } : { page: textOf(area) },
+    );
   });
 
   it("keeps_a_tick_made_during_an_ordinary_save_when_text_returns", async () => {
@@ -1485,7 +1633,9 @@ describe("Releasing a taken-back draft", () => {
       return go();
     });
     const desk = newDesk(server);
-    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({
+      unsure: true,
+    });
     desk.release(GARDEN);
     expect(await desk.left(GARDEN)).toMatchObject({ text: JUNE });
   });
@@ -1494,7 +1644,9 @@ describe("Releasing a taken-back draft", () => {
     const server = fresh();
     server.etags = false;
     const desk = newDesk(server);
-    expect((await desk.save(GARDEN, draft(JUNE))).written?.base).toBeUndefined();
+    expect(
+      (await desk.save(GARDEN, draft(JUNE))).written?.base,
+    ).toBeUndefined();
     desk.hold(GARDEN, draft(JULY));
     desk.release(GARDEN);
     expect(await desk.left(GARDEN)).toMatchObject({ text: JULY });
@@ -1505,7 +1657,9 @@ describe("Releasing a taken-back draft", () => {
     intercept(server, async (method, path, _init, go) => {
       const response = await go();
       if (isNew(method, path)) {
-        const copy = [...server.files.values()].find((one) => one.name === "Garden (1).md");
+        const copy = [...server.files.values()].find(
+          (one) => one.name === "Garden (1).md",
+        );
         if (copy) {
           copy.text = "THEIRS\n\nWater daily";
           copy.version += 1;
@@ -1575,7 +1729,9 @@ describe("Unsettled plain saves", () => {
     losePut(server);
     const desk = newDesk(server);
     expect(desk.unsettled(GARDEN, MAY)).toBe(false);
-    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({
+      unsure: true,
+    });
     expect(desk.unsettled(GARDEN, JUNE)).toBe(true);
     expect(desk.unsettled(GARDEN, MAY)).toBe(true);
   });
@@ -1591,7 +1747,9 @@ describe("Unsettled plain saves", () => {
       return go();
     });
     const desk = newDesk(server);
-    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({
+      unsure: true,
+    });
     const theirs = JUNE.replace("June", "June THEIRS");
     garden(server, theirs, 2);
     const undone = await desk.save(GARDEN, draft(MAY));
@@ -1612,7 +1770,9 @@ describe("Unsettled plain saves", () => {
     const server = fresh();
     losePut(server);
     const desk = newDesk(server);
-    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({
+      unsure: true,
+    });
     desk.typed(GARDEN, draft(MAY));
     desk.release(GARDEN, { file: GARDEN, etag: '"1"', text: MAY });
     expect(await desk.saveAll()).toBe(true);
@@ -1620,7 +1780,9 @@ describe("Unsettled plain saves", () => {
     expect(desk.waiting).toBe(false);
     expectFile(server, MAY, 3);
     expect(server.files.size).toBe(3);
-    const puts = server.writes.filter(({ method, path }) => isPut(method, path));
+    const puts = server.writes.filter(({ method, path }) =>
+      isPut(method, path),
+    );
     expect(puts.map(({ text, replay }) => [text, replay])).toEqual([
       [JUNE, false],
       [JUNE, true],
@@ -1648,7 +1810,9 @@ describe("Unsettled plain saves", () => {
       return go();
     });
     const desk = newDesk(server);
-    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({
+      unsure: true,
+    });
     desk.typed(GARDEN, draft(MAY));
     desk.release(GARDEN, { file: GARDEN, etag: '"1"', text: MAY });
     expect(await desk.saveAll()).toBe(false);
@@ -1670,7 +1834,9 @@ describe("Unsettled plain saves", () => {
     expect(await desk.left(GARDEN)).toBeUndefined();
     expectFile(server, MAY, 3);
     expect(server.files.size).toBe(3);
-    const after = server.writes.filter(({ method, path }) => isPut(method, path));
+    const after = server.writes.filter(({ method, path }) =>
+      isPut(method, path),
+    );
     expect(after.map(({ text, replay }) => [text, replay])).toEqual([
       [JUNE, false],
       [JUNE, true],
@@ -1703,7 +1869,9 @@ describe("Unsettled plain saves", () => {
         return go();
       });
       const desk = newDesk(server);
-      expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+      expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({
+        unsure: true,
+      });
       desk.typed(GARDEN, draft(MAY));
       desk.release(GARDEN, { file: GARDEN, etag: '"1"', text: MAY });
       expect(await desk.saveAll()).toBe(false);

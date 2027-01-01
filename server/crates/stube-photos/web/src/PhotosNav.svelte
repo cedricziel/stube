@@ -76,8 +76,10 @@
       onclick={() => {
         onselect(section.id);
       }}
-      >{section.label} {#if section.id === "albums"}<NewCount count={news} />{/if}</button
     >
+      {section.label}
+      {#if section.id === "albums"}<NewCount count={news} />{/if}
+    </button>
   {/each}
 </nav>
 

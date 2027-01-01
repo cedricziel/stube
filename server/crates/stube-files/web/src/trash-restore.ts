@@ -257,10 +257,7 @@ function boundedRestoredMessage(
   t: TrashTexts,
 ): string {
   const prioritized = restored.filter((item) => !ordinaryRestored(item));
-  const ordinary = some(
-    restored.length - prioritized.length,
-    t.restoredBack,
-  );
+  const ordinary = some(restored.length - prioritized.length, t.restoredBack);
   const withAllPriority = [
     ...prioritized.map((item) => itemRestoredMessage(item, t)),
     ordinary,
@@ -307,11 +304,8 @@ export function restoredMessage(
       fitItemMessage(first, TOAST_LIMIT, t) ??
       ellipsize(itemRestoredMessage(first, t), TOAST_LIMIT)
     );
-  if (restored.every(ordinaryRestored))
-    return t.allRestored(restored.length);
-  const full = restored
-    .map((item) => itemRestoredMessage(item, t))
-    .join(" ");
+  if (restored.every(ordinaryRestored)) return t.allRestored(restored.length);
+  const full = restored.map((item) => itemRestoredMessage(item, t)).join(" ");
   if (full.length <= TOAST_LIMIT) return full;
   return boundedRestoredMessage(restored, t);
 }
@@ -380,9 +374,7 @@ export function restoreErrorMessage(
   const parts = [
     gone.length === 1 ? t.gone(gone[0]?.entry.name, 1) : goneText,
     failedText,
-    skipped.length === 1
-      ? t.skipped(skipped[0]?.entry.name, 1)
-      : skippedText,
+    skipped.length === 1 ? t.skipped(skipped[0]?.entry.name, 1) : skippedText,
   ].filter(Boolean);
   if (parts.length === 0) return undefined;
   const full = parts.join(" ");

@@ -88,7 +88,9 @@ export function sortServer(options: SortServerOptions = {}) {
           };
           reads.push(seen);
           const wait = options.hold?.(seen);
-          const answer = options.failRead?.(seen, reads.length) ?? page(seen.sort, seen.cursor);
+          const answer =
+            options.failRead?.(seen, reads.length) ??
+            page(seen.sort, seen.cursor);
           return wait === undefined ? answer : wait.then(() => answer);
         }
         if (init?.method !== "PATCH") return undefined;
@@ -126,7 +128,9 @@ export const staleCursorProblem = (): Response =>
       type: "urn:stube:problem:validation",
       title: "Validation failed",
       status: 400,
-      errors: [{ pointer: "/cursor", detail: "That cursor is for another sort" }],
+      errors: [
+        { pointer: "/cursor", detail: "That cursor is for another sort" },
+      ],
     }),
     { status: 400, headers: { "content-type": "application/problem+json" } },
   );

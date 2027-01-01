@@ -1,7 +1,17 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { action, calendar, club, Fake, id, newEvent, occurrence, own, place } from "./fake.ts";
+import {
+  action,
+  calendar,
+  club,
+  Fake,
+  id,
+  newEvent,
+  occurrence,
+  own,
+  place,
+} from "./fake.ts";
 
 beforeEach(async () => {
   await page.viewport(1100, 800);
@@ -70,27 +80,30 @@ test("keeps a hidden calendar hidden after a reload", async () => {
   });
 });
 
-test.each([0, 500])("a choice that fails with %i is put back", async (status) => {
-  const fake = three(club);
-  fake.display = status;
-  const view = fake.open();
-  await view.findByRole("button", { name: "Dentist" });
-  await fireEvent.click(box(view, "Private"));
-  const said = await view.findByRole("alert");
-  expect(said.textContent).toBe("Could not hide “Private”. Try again.");
-  expect(box(view, "Private").checked).toBe(true);
-  expect(sees(view, "Dentist")).toBe(true);
-  await fireEvent.click(box(view, "Club"));
-  await view.findByText("Could not show “Club”. Try again.");
-  expect(box(view, "Club").checked).toBe(false);
-  expect(sees(view, "Practice")).toBe(false);
-  fake.display = 200;
-  await fireEvent.click(box(view, "Private"));
-  await waitFor(() => {
-    expect(fake.calendars[1]?.hidden).toBe(true);
-  });
-  expect(box(view, "Private").checked).toBe(false);
-});
+test.each([0, 500])(
+  "a choice that fails with %i is put back",
+  async (status) => {
+    const fake = three(club);
+    fake.display = status;
+    const view = fake.open();
+    await view.findByRole("button", { name: "Dentist" });
+    await fireEvent.click(box(view, "Private"));
+    const said = await view.findByRole("alert");
+    expect(said.textContent).toBe("Could not hide “Private”. Try again.");
+    expect(box(view, "Private").checked).toBe(true);
+    expect(sees(view, "Dentist")).toBe(true);
+    await fireEvent.click(box(view, "Club"));
+    await view.findByText("Could not show “Club”. Try again.");
+    expect(box(view, "Club").checked).toBe(false);
+    expect(sees(view, "Practice")).toBe(false);
+    fake.display = 200;
+    await fireEvent.click(box(view, "Private"));
+    await waitFor(() => {
+      expect(fake.calendars[1]?.hidden).toBe(true);
+    });
+    expect(box(view, "Private").checked).toBe(false);
+  },
+);
 
 test("the last of several quick choices stays", async () => {
   const fake = three();
@@ -255,15 +268,18 @@ test.each(["menu", "form", "import"] as const)(
   },
 );
 
-test.each([401, 403])("a choice refused with %i clears the page", async (status) => {
-  const fake = three(club);
-  fake.display = status;
-  const view = fake.open();
-  await view.findByRole("button", { name: "Dentist" });
-  await fireEvent.click(box(view, "Household"));
-  await view.findByText("Refused");
-  for (const title of ["Choir", "Dentist", "Practice"])
-    expect(sees(view, title)).toBe(false);
-  expect(view.queryByRole("checkbox")).toBeNull();
-  expect(view.container.textContent).not.toContain("Club");
-});
+test.each([401, 403])(
+  "a choice refused with %i clears the page",
+  async (status) => {
+    const fake = three(club);
+    fake.display = status;
+    const view = fake.open();
+    await view.findByRole("button", { name: "Dentist" });
+    await fireEvent.click(box(view, "Household"));
+    await view.findByText("Refused");
+    for (const title of ["Choir", "Dentist", "Practice"])
+      expect(sees(view, title)).toBe(false);
+    expect(view.queryByRole("checkbox")).toBeNull();
+    expect(view.container.textContent).not.toContain("Club");
+  },
+);

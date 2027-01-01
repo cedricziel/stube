@@ -58,8 +58,7 @@ export const subscribed = (place: Calendar | undefined) =>
 export const canChange = (place: Calendar) =>
   place.can_change && !subscribed(place);
 /** Someone else added it and is still its owner. */
-export const ofOther = ({ owner, mine }: Calendar) =>
-  Boolean(owner) && !mine;
+export const ofOther = ({ owner, mine }: Calendar) => Boolean(owner) && !mine;
 /** Somebody added it whose account is gone or who left for good. Nobody shares or renames it. */
 export const ownerless = ({ kind, owner }: Calendar) =>
   kind === "added" && !owner;
@@ -125,7 +124,9 @@ export async function calendars(
   deleted = false,
 ): Promise<Calendar[]> {
   const query = deleted ? { deleted } : {};
-  const { data } = await clientOf(ctx).GET("/api/calendar/v1/calendars", { params: { query } });
+  const { data } = await clientOf(ctx).GET("/api/calendar/v1/calendars", {
+    params: { query },
+  });
   return data.items
     .map((one) => ({
       ...one,
@@ -136,7 +137,10 @@ export async function calendars(
 }
 
 /** After a refusal: the first of these that this person cannot change now, if Calendar still answers. */
-export async function lost(ctx: ModuleContext, ...tried: (Calendar | undefined)[]) {
+export async function lost(
+  ctx: ModuleContext,
+  ...tried: (Calendar | undefined)[]
+) {
   try {
     const now = await calendars(ctx);
     return tried.find(
@@ -154,8 +158,7 @@ export async function request(
   wait?: number,
 ) {
   const response = await limited(ctx, path, init, wait);
-  if (!response.ok)
-    throw await refusal(response);
+  if (!response.ok) throw await refusal(response);
   return response;
 }
 

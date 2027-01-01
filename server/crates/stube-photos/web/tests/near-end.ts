@@ -8,7 +8,10 @@ class FakeObserver {
   readonly #nodes = new Set<Element>();
   constructor(callback: IntersectionObserverCallback) {
     this.#near = () => {
-      callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      callback(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver,
+      );
     };
   }
   observe(node: Element): void {
@@ -16,7 +19,8 @@ class FakeObserver {
     watched.set(node, this.#near);
   }
   disconnect(): void {
-    for (const node of this.#nodes) if (watched.get(node) === this.#near) watched.delete(node);
+    for (const node of this.#nodes)
+      if (watched.get(node) === this.#near) watched.delete(node);
   }
 }
 vi.stubGlobal("IntersectionObserver", FakeObserver);

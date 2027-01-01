@@ -58,7 +58,8 @@ export function eventActions(
   // A day without its series cannot move alone.
   const moves =
     changes &&
-    (row.repeats || row.recurrence_id === null) && others.length <= NEAR;
+    (row.repeats || row.recurrence_id === null) &&
+    others.length <= NEAR;
   const item = (
     id: string,
     label: string,
@@ -106,46 +107,46 @@ export function eventActions(
     ...(!changes
       ? []
       : both
-      ? [
-          item(
-            "delete",
-            t.deleteOne,
-            () => {
-              remove("one");
-            },
-            { danger: true },
-          ),
-          ...(following
-            ? [
-                item(
-                  "delete-following",
-                  t.deleteFollowing,
-                  () => {
-                    remove("following");
-                  },
-                  { danger: true },
-                ),
-              ]
-            : []),
-          item(
-            "delete-all",
-            t.deleteAll,
-            () => {
-              remove("all");
-            },
-            { danger: true },
-          ),
-        ]
-      : [
-          item(
-            "delete",
-            t.delete,
-            () => {
-              remove(whole);
-            },
-            { danger: true },
-          ),
-        ]),
+        ? [
+            item(
+              "delete",
+              t.deleteOne,
+              () => {
+                remove("one");
+              },
+              { danger: true },
+            ),
+            ...(following
+              ? [
+                  item(
+                    "delete-following",
+                    t.deleteFollowing,
+                    () => {
+                      remove("following");
+                    },
+                    { danger: true },
+                  ),
+                ]
+              : []),
+            item(
+              "delete-all",
+              t.deleteAll,
+              () => {
+                remove("all");
+              },
+              { danger: true },
+            ),
+          ]
+        : [
+            item(
+              "delete",
+              t.delete,
+              () => {
+                remove(whole);
+              },
+              { danger: true },
+            ),
+          ]),
   ];
 }
 
@@ -239,16 +240,16 @@ export function calendarActions(
             },
           ]
         : calendar.seen_by === "household"
-        ? [
-            {
-              id: "hide",
-              label: t.hide,
-              onselect: () => {
-                hide(calendar);
+          ? [
+              {
+                id: "hide",
+                label: t.hide,
+                onselect: () => {
+                  hide(calendar);
+                },
               },
-            },
-          ]
-        : []),
+            ]
+          : []),
     ];
   const feed = subscribed(calendar);
   return [

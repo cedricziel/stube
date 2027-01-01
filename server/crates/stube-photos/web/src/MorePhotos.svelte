@@ -53,8 +53,9 @@
   {/if}
   {#if now === "error" || retrying}
     <p aria-hidden={says || undefined}>{problem}</p>
-    <Button loading={now === "loading"} onclick={retry}>{texts.more.retry}</Button
-    >
+    <Button loading={now === "loading"} onclick={retry}>
+      {texts.more.retry}
+    </Button>
   {:else if now === "loading"}
     <Spinner label={texts.more.loading} />
   {/if}

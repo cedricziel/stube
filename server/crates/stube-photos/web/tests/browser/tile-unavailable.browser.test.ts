@@ -25,7 +25,10 @@ it("says_the_whole_of_it_in_a_tile_of_a_phone", () => {
   const container = document.createElement("div");
   container.style.cssText = "position:relative;width:114px;height:114px";
   document.body.replaceChildren(container);
-  const api = { fetch: () => new Promise<Response>(() => undefined), mediaUrl: () => "data:," } as ApiAccess;
+  const api = {
+    fetch: () => new Promise<Response>(() => undefined),
+    mediaUrl: () => "data:,",
+  } as ApiAccess;
   render(PhotoTile, {
     target: container,
     props: {

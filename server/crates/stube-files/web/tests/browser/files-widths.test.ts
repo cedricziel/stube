@@ -112,13 +112,13 @@ async function fits(el: HTMLElement): Promise<void> {
 
 /** The selected note's "Open with" is on screen, or in More. */
 function opensWith(el: HTMLElement): void {
-  const direct = [...el.querySelectorAll<HTMLButtonElement>(".main button")].find(
-    (b) => b.textContent.trim() === "Open with" && b.checkVisibility(),
-  );
+  const direct = [
+    ...el.querySelectorAll<HTMLButtonElement>(".main button"),
+  ].find((b) => b.textContent.trim() === "Open with" && b.checkVisibility());
   if (!direct) {
-    expect(el.querySelector('[role=menu][aria-label="More"]')?.textContent).toContain(
-      "Open with Notes",
-    );
+    expect(
+      el.querySelector('[role=menu][aria-label="More"]')?.textContent,
+    ).toContain("Open with Notes");
     return;
   }
   const box = direct.getBoundingClientRect();
@@ -151,18 +151,23 @@ describe("F6 where the sidebar is hidden", () => {
   it.each([
     [600, true, ["details", "path", "list", "details"]],
     [390, false, ["path", "list", "path"]],
-  ])("goes_round_the_regions_on_screen_at_%i_px", async (width, details, visited) => {
-    const el = await open(width);
-    if (details) await openDetails(el);
-    expect(el.querySelector(".sidebar")?.checkVisibility() ?? false).toBe(false);
-    el.querySelector<HTMLElement>("[role=listbox]")?.focus();
-    expect(region()).toBe("list");
+  ])(
+    "goes_round_the_regions_on_screen_at_%i_px",
+    async (width, details, visited) => {
+      const el = await open(width);
+      if (details) await openDetails(el);
+      expect(el.querySelector(".sidebar")?.checkVisibility() ?? false).toBe(
+        false,
+      );
+      el.querySelector<HTMLElement>("[role=listbox]")?.focus();
+      expect(region()).toBe("list");
 
-    for (const [press, next] of visited.entries()) {
-      await userEvent.keyboard("{F6}");
-      expect(region(), `after press ${String(press + 1)}`).toBe(next);
-    }
-  });
+      for (const [press, next] of visited.entries()) {
+        await userEvent.keyboard("{F6}");
+        expect(region(), `after press ${String(press + 1)}`).toBe(next);
+      }
+    },
+  );
 });
 
 describe("The toolbar between a phone and a desktop", () => {
@@ -183,7 +188,9 @@ describe("The toolbar between a phone and a desktop", () => {
       opensWith(el);
       // Where Details push the sidebar out, its places are in More.
       if (!el.querySelector(".sidebar")?.checkVisibility())
-        expect(el.querySelector('[role=menu][aria-label="More"]')?.textContent).toContain("Trash");
+        expect(
+          el.querySelector('[role=menu][aria-label="More"]')?.textContent,
+        ).toContain("Trash");
     },
   );
 });
@@ -201,7 +208,9 @@ describe("A new note from the keyboard", () => {
     });
     await userEvent.keyboard("Shopping{Enter}");
     await waitFor(() => {
-      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+        /^Text of/,
+      );
     });
     await userEvent.keyboard("Milk, eggs");
     await userEvent.keyboard("{Escape}");
@@ -214,58 +223,69 @@ describe("A new note from the keyboard", () => {
   it.each([
     ["100 %", 1, 750, 338, 46],
     ["150 %", 1.5, 500, 225, 31],
-  ])("shows_the_line_when_the_keyboard_is_open_already %s", async (_, scale, width, height, left) => {
-    const seen = Object.assign(new EventTarget(), {
-      width,
-      height,
-      offsetTop: 0,
-      scale,
-    });
-    const real = window.visualViewport;
-    const matches = window.matchMedia.bind(window);
-    Object.defineProperty(window, "visualViewport", { value: seen, configurable: true });
-    window.matchMedia = (query) =>
-      query === "(pointer: coarse)"
-        ? Object.assign(new EventTarget(), matches("all"), { matches: true })
-        : matches(query);
-    try {
-      const el = await open(width, height);
-      await userEvent.click(button(el, "Add") as HTMLElement);
-      await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
-      await waitFor(() => {
-        expect(document.activeElement?.tagName).toBe("INPUT");
+  ])(
+    "shows_the_line_when_the_keyboard_is_open_already %s",
+    async (_, scale, width, height, left) => {
+      const seen = Object.assign(new EventTarget(), {
+        width,
+        height,
+        offsetTop: 0,
+        scale,
       });
-      const keyboard = (room: number): void => {
-        seen.height = room;
-        seen.dispatchEvent(new Event("resize"));
-      };
-      // The keyboard comes for the name and stays for the text.
-      keyboard(left);
-      await userEvent.keyboard("Shopping{Enter}");
-      await waitFor(() => {
-        expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
+      const real = window.visualViewport;
+      const matches = window.matchMedia.bind(window);
+      Object.defineProperty(window, "visualViewport", {
+        value: seen,
+        configurable: true,
       });
-      const inView = async (): Promise<void> => {
-        // The text scrolls once more after it was laid out.
-        for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
-        const line = document.activeElement?.querySelector(".cm-line");
-        const { top, bottom } = line?.getBoundingClientRect() ?? {};
-        expect(top).toBeGreaterThanOrEqual(0);
-        expect(bottom).toBeLessThanOrEqual(left);
-      };
-      await inView();
-      for (const letter of "Milk") {
-        await userEvent.keyboard(letter);
+      window.matchMedia = (query) =>
+        query === "(pointer: coarse)"
+          ? Object.assign(new EventTarget(), matches("all"), { matches: true })
+          : matches(query);
+      try {
+        const el = await open(width, height);
+        await userEvent.click(button(el, "Add") as HTMLElement);
+        await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
+        await waitFor(() => {
+          expect(document.activeElement?.tagName).toBe("INPUT");
+        });
+        const keyboard = (room: number): void => {
+          seen.height = room;
+          seen.dispatchEvent(new Event("resize"));
+        };
+        // The keyboard comes for the name and stays for the text.
+        keyboard(left);
+        await userEvent.keyboard("Shopping{Enter}");
+        await waitFor(() => {
+          expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+            /^Text of/,
+          );
+        });
+        const inView = async (): Promise<void> => {
+          // The text scrolls once more after it was laid out.
+          for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
+          const line = document.activeElement?.querySelector(".cm-line");
+          const { top, bottom } = line?.getBoundingClientRect() ?? {};
+          expect(top).toBeGreaterThanOrEqual(0);
+          expect(bottom).toBeLessThanOrEqual(left);
+        };
         await inView();
+        for (const letter of "Milk") {
+          await userEvent.keyboard(letter);
+          await inView();
+        }
+        keyboard(height);
+        keyboard(left);
+        await inView();
+      } finally {
+        Object.defineProperty(window, "visualViewport", {
+          value: real,
+          configurable: true,
+        });
+        window.matchMedia = matches;
       }
-      keyboard(height);
-      keyboard(left);
-      await inView();
-    } finally {
-      Object.defineProperty(window, "visualViewport", { value: real, configurable: true });
-      window.matchMedia = matches;
-    }
-  });
+    },
+  );
 });
 
 // An iPhone whose pages are shown at 150 %, for somebody who needs larger text.
@@ -282,7 +302,9 @@ describe("A new note in large text", () => {
     });
     await userEvent.keyboard("Shopping{Enter}");
     await waitFor(() => {
-      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(
+        /^Text of/,
+      );
     });
     const dialog = document.activeElement?.closest("dialog");
     if (!dialog) throw new Error("no editor");
@@ -293,7 +315,9 @@ describe("A new note in large text", () => {
       const { left, top, width, height } = part.getBoundingClientRect();
       return document.elementsFromPoint(left + width / 2, top + height / 2);
     };
-    expect(at(dialog.querySelector(".cm-line"))[0]?.closest(".cm-editor")).toBeTruthy();
+    expect(
+      at(dialog.querySelector(".cm-line"))[0]?.closest(".cm-editor"),
+    ).toBeTruthy();
     const said = [...dialog.querySelectorAll("p, label")];
     const buttons = [...dialog.querySelectorAll("button")];
     expect(said.length).toBeGreaterThan(1);
@@ -326,28 +350,41 @@ describe("A new note in large text", () => {
   it("the_count_covers_no_row_in_a_low_window", async () => {
     const el = await open(500, 110);
     const count = el.querySelector("[data-summary]")?.getBoundingClientRect();
-    const row = el.querySelector(`[data-node="${NOTE.id}"]`)?.getBoundingClientRect();
+    const row = el
+      .querySelector(`[data-node="${NOTE.id}"]`)
+      ?.getBoundingClientRect();
     expect(count?.top).toBeGreaterThanOrEqual(row?.bottom ?? Infinity);
   });
 
   it.each([
     ["upright", 268, 476],
     ["sideways", 500, 225],
-  ])("the_question_before_a_draft_goes_is_seen %s", async (_, width, height) => {
-    const el = await open(width, height);
-    await userEvent.click(button(el, "Add") as HTMLElement);
-    await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
-    await waitFor(() => {
-      expect(document.activeElement?.tagName).toBe("INPUT");
-    });
-    await userEvent.keyboard("Shopping{Enter}");
-    await userEvent.click(page.getByRole("button", { name: "Discard draft" }));
-    const keep = page.getByRole("button", { name: "Keep editing" }).element();
-    const go = page.getByRole("button", { name: "Discard", exact: true }).element();
-    expect(document.activeElement).toBe(keep);
-    for (const one of [keep, go]) {
-      const { left, top, width, height } = one.getBoundingClientRect();
-      expect(one.contains(document.elementFromPoint(left + width / 2, top + height / 2))).toBe(true);
-    }
-  });
+  ])(
+    "the_question_before_a_draft_goes_is_seen %s",
+    async (_, width, height) => {
+      const el = await open(width, height);
+      await userEvent.click(button(el, "Add") as HTMLElement);
+      await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
+      await waitFor(() => {
+        expect(document.activeElement?.tagName).toBe("INPUT");
+      });
+      await userEvent.keyboard("Shopping{Enter}");
+      await userEvent.click(
+        page.getByRole("button", { name: "Discard draft" }),
+      );
+      const keep = page.getByRole("button", { name: "Keep editing" }).element();
+      const go = page
+        .getByRole("button", { name: "Discard", exact: true })
+        .element();
+      expect(document.activeElement).toBe(keep);
+      for (const one of [keep, go]) {
+        const { left, top, width, height } = one.getBoundingClientRect();
+        expect(
+          one.contains(
+            document.elementFromPoint(left + width / 2, top + height / 2),
+          ),
+        ).toBe(true);
+      }
+    },
+  );
 });

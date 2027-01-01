@@ -72,8 +72,7 @@
     if (listingFailed) return w.unopened(labelOf(destination));
     if (!canReceive(destination))
       return w.refused.external(labelOf(destination));
-    if (canAdd === false)
-      return w.move.notInto(labelOf(destination));
+    if (canAdd === false) return w.move.notInto(labelOf(destination));
     return undefined;
   });
   /** Who sees the files: the place decides, and a person must know before attaching. */
@@ -93,7 +92,11 @@
       nameError = words.enterName;
       return;
     }
-    const request = { config_id: offer.config_id, parent: destination.id, name: wanted };
+    const request = {
+      config_id: offer.config_id,
+      parent: destination.id,
+      name: wanted,
+    };
     const body = JSON.stringify(request);
     if (sent?.body !== body) sent = { body, key: newKey() };
     busy = true;
@@ -104,7 +107,11 @@
       onattached(wanted);
       open = false;
     } catch (error) {
-      if (!unanswered(error) || (error instanceof ProblemError && error.status === 409)) sent = null;
+      if (
+        !unanswered(error) ||
+        (error instanceof ProblemError && error.status === 409)
+      )
+        sent = null;
       if (refusedWith(error, "urn:stube:problem:files:name-conflict"))
         nameError = t.attach.taken(labelOf(destination));
       else

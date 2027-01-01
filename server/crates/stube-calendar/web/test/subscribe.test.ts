@@ -1306,9 +1306,7 @@ test("after leaving with a lost answer a new form uses a new key", async () => {
   });
   const posts = fake.sent.filter(({ path }) => path === NEW);
   expect(posts).toHaveLength(2);
-  expect(
-    new Headers(posts[1]?.init.headers).get("Idempotency-Key"),
-  ).not.toBe(
+  expect(new Headers(posts[1]?.init.headers).get("Idempotency-Key")).not.toBe(
     new Headers(posts[0]?.init.headers).get("Idempotency-Key"),
   );
 });
@@ -1371,7 +1369,9 @@ test("after a lost answer a wait limit keeps the key and never says nothing was 
       "You asked Stube to read calendars too often. You can ask again in 2 minutes.",
     );
   });
-  expect(form.getByRole("alert").textContent).not.toContain("Nothing was added");
+  expect(form.getByRole("alert").textContent).not.toContain(
+    "Nothing was added",
+  );
   expect(view.getByRole("button", { name: "Try again" })).toBeTruthy();
   await fireEvent.click(view.getByRole("button", { name: "Try again" }));
   await waitFor(() => {
@@ -1424,9 +1424,7 @@ test("a wait limit on the first try may use a new key", async () => {
   });
   const posts = fake.sent.filter(({ path }) => path === NEW);
   expect(posts).toHaveLength(2);
-  expect(
-    new Headers(posts[1]?.init.headers).get("Idempotency-Key"),
-  ).not.toBe(
+  expect(new Headers(posts[1]?.init.headers).get("Idempotency-Key")).not.toBe(
     new Headers(posts[0]?.init.headers).get("Idempotency-Key"),
   );
 });
@@ -1524,9 +1522,16 @@ test("an older followed list read keeps a new calendar", async () => {
   ];
   fake.event = (path, init) => {
     const refresh = /\/calendars\/.{36}\/refresh$/.exec(path)?.[0];
-    if (refresh && init?.method === "POST") return Response.json(school(), { status: 202 });
+    if (refresh && init?.method === "POST")
+      return Response.json(school(), { status: 202 });
     if (path === NEW && init?.method === "POST") {
-      fake.calendars = [...fake.calendars, place(club.replace(/2$/, "3"), "added", "Music", "green", { can_change: false, subscription: sub({ state: "waiting", refreshed_at: null }) })];
+      fake.calendars = [
+        ...fake.calendars,
+        place(club.replace(/2$/, "3"), "added", "Music", "green", {
+          can_change: false,
+          subscription: sub({ state: "waiting", refreshed_at: null }),
+        }),
+      ];
       return Response.json(fake.calendars.at(-1), { status: 201 });
     }
     return undefined;
@@ -1803,7 +1808,9 @@ test("forgets the subscribe link after Keep editing", async () => {
     await fireEvent.click(discard);
     await pause();
   }
-  expect(view.queryByRole("form", { name: "Subscribe to a calendar" })).toBeNull();
+  expect(
+    view.queryByRole("form", { name: "Subscribe to a calendar" }),
+  ).toBeNull();
   expect(fake.ctx.route.path).toBe("/");
 });
 
@@ -1811,14 +1818,18 @@ test("holds a subscribe link until the New calendar dialog closes", async () => 
   const fake = household();
   const view = fake.open();
   await fireEvent.click(await view.findByRole("button", { name: "Calendars" }));
-  await fireEvent.click(await view.findByRole("button", { name: "New calendar" }));
+  await fireEvent.click(
+    await view.findByRole("button", { name: "New calendar" }),
+  );
   const dialog = within(
     await view.findByRole("dialog", { name: "New calendar" }),
   );
   fake.ctx.navigate("/subscribe");
   await pause();
   expect(view.queryByRole("dialog", { name: "New calendar" })).not.toBeNull();
-  expect(view.queryByRole("form", { name: "Subscribe to a calendar" })).toBeNull();
+  expect(
+    view.queryByRole("form", { name: "Subscribe to a calendar" }),
+  ).toBeNull();
   await fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
     expect(
@@ -1847,14 +1858,18 @@ test("forgets a held subscribe link when an event form saves", async () => {
   await pause();
   fake.ctx.navigate("/subscribe");
   await pause();
-  expect(view.queryByRole("form", { name: "Subscribe to a calendar" })).toBeNull();
+  expect(
+    view.queryByRole("form", { name: "Subscribe to a calendar" }),
+  ).toBeNull();
   fake.hold = undefined;
   release();
   await waitFor(() => {
     expect(fake.ctx.route.path).toBe("/");
   });
   await pause(120);
-  expect(view.queryByRole("form", { name: "Subscribe to a calendar" })).toBeNull();
+  expect(
+    view.queryByRole("form", { name: "Subscribe to a calendar" }),
+  ).toBeNull();
 });
 
 test("forgets a held subscribe link when an event save loses access", async () => {
@@ -1882,7 +1897,9 @@ test("forgets a held subscribe link when an event save loses access", async () =
     expect(view.container.textContent).toContain("Access revoked");
   });
   await pause(120);
-  expect(view.queryByRole("form", { name: "Subscribe to a calendar" })).toBeNull();
+  expect(
+    view.queryByRole("form", { name: "Subscribe to a calendar" }),
+  ).toBeNull();
   expect(fake.ctx.route.path).toBe("/");
 });
 
@@ -1890,7 +1907,9 @@ test("forgets a held subscribe link on another route change", async () => {
   const fake = household();
   const view = fake.open();
   await fireEvent.click(await view.findByRole("button", { name: "Calendars" }));
-  await fireEvent.click(await view.findByRole("button", { name: "New calendar" }));
+  await fireEvent.click(
+    await view.findByRole("button", { name: "New calendar" }),
+  );
   const dialog = within(
     await view.findByRole("dialog", { name: "New calendar" }),
   );
@@ -1901,7 +1920,9 @@ test("forgets a held subscribe link on another route change", async () => {
   expect(fake.ctx.route.path).toBe("/");
   await fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   await pause(150);
-  expect(view.queryByRole("form", { name: "Subscribe to a calendar" })).toBeNull();
+  expect(
+    view.queryByRole("form", { name: "Subscribe to a calendar" }),
+  ).toBeNull();
   expect(fake.ctx.route.path).toBe("/");
 });
 
@@ -1915,7 +1936,9 @@ test("a second subscribe link keeps the open form", async () => {
   expect((view.getByLabelText("Address") as HTMLInputElement).value).toBe(
     "https://typed.example/a.ics",
   );
-  expect(view.getByRole("form", { name: "Subscribe to a calendar" })).toBeTruthy();
+  expect(
+    view.getByRole("form", { name: "Subscribe to a calendar" }),
+  ).toBeTruthy();
   await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
     expect(
@@ -1942,18 +1965,16 @@ test("a late message waits for a dialog to close", async () => {
   await pause();
   fake.hold = undefined;
   await fireEvent.click(await view.findByRole("button", { name: "Calendars" }));
-  await fireEvent.click(await view.findByRole("button", { name: "New calendar" }));
+  await fireEvent.click(
+    await view.findByRole("button", { name: "New calendar" }),
+  );
   const dialog = await view.findByRole("dialog", { name: "New calendar" });
   gate.release();
   await pause(150);
-  expect(
-    view.container.textContent,
-  ).not.toContain(
+  expect(view.container.textContent).not.toContain(
     "It is not clear whether the subscription worked. The calendar may already be there. Look at your calendars before you subscribe again.",
   );
-  await fireEvent.click(
-    within(dialog).getByRole("button", { name: "Cancel" }),
-  );
+  await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
     expect(
       view.getAllByRole("alert").map((alert) => alert.textContent),
@@ -1988,7 +2009,9 @@ test("an event read finishing behind a held link does not open a form", async ()
   fake.holdReads = gate.promise;
   await fireEvent.click(row);
   await fireEvent.click(await view.findByRole("button", { name: "Calendars" }));
-  await fireEvent.click(await view.findByRole("button", { name: "New calendar" }));
+  await fireEvent.click(
+    await view.findByRole("button", { name: "New calendar" }),
+  );
   await view.findByRole("dialog", { name: "New calendar" });
   fake.ctx.navigate("/subscribe");
   await pause();
@@ -1999,7 +2022,6 @@ test("an event read finishing behind a held link does not open a form", async ()
   expect(view.queryByRole("form", { name: "New event" })).toBeNull();
   expect(fake.ctx.route.path).toBe("/subscribe");
 });
-
 
 test("says in every language that the calendar limit counts added calendars", async () => {
   const cases = [
@@ -2065,7 +2087,9 @@ test("a limit after a lost answer and leaving says that the calendar may be ther
       "It is not clear whether the subscription worked.",
     );
   });
-  expect(view.container.textContent).toContain("You can ask again in 2 minutes.");
+  expect(view.container.textContent).toContain(
+    "You can ask again in 2 minutes.",
+  );
   expect(view.container.textContent).not.toContain("Nothing was added");
 });
 

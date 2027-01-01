@@ -136,7 +136,9 @@
             {#if found.length}
               <div class="titles">
                 {#each found.slice(0, found.length > 3 ? 2 : 3) as event, index (index)}
-                  {@const place = places.find(({ id }) => id === event.calendar)}
+                  {@const place = places.find(
+                    ({ id }) => id === event.calendar,
+                  )}
                   <span
                     class="title"
                     data-title={keyOf(event)}

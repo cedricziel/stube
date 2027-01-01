@@ -38,10 +38,7 @@ function open(route: string, locale: string, items: object[], name?: string) {
     return Promise.resolve(
       Response.json({
         items: path.endsWith("/lists")
-          ? [
-              list("shopping", name ?? "Shopping"),
-              list("chores", "Chores"),
-            ]
+          ? [list("shopping", name ?? "Shopping"), list("chores", "Chores")]
           : path.includes("/chores?") && route === "/chores"
             ? items
             : [],

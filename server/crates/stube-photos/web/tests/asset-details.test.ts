@@ -9,7 +9,15 @@ const details = (place: AssetDetails["place"]): AssetDetails =>
     taken_local: "2026-07-12 10:00:00.0",
     tz_offset_min: null,
     sources: { taken: "exif" },
-    camera: { make: null, model: null, lens: null, f_number: null, exposure_s: null, iso: null, focal_mm: null },
+    camera: {
+      make: null,
+      model: null,
+      lens: null,
+      f_number: null,
+      exposure_s: null,
+      iso: null,
+      focal_mm: null,
+    },
     description: null,
     width: null,
     height: null,
@@ -17,31 +25,45 @@ const details = (place: AssetDetails["place"]): AssetDetails =>
     place,
   }) as AssetDetails;
 
-const placeRow = (place: AssetDetails["place"]) => detailRows(details(place)).find(([term]) => term === "Place")?.[1];
+const placeRow = (place: AssetDetails["place"]) =>
+  detailRows(details(place)).find(([term]) => term === "Place")?.[1];
 
 describe("the Place row", () => {
   it("names the country, not its code", () => {
-    expect(placeRow({ city: "Munich", region: "Bavaria", country: "DE", country_name: "Germany" })).toBe(
-      "Munich, Bavaria, Germany",
-    );
+    expect(
+      placeRow({
+        city: "Munich",
+        region: "Bavaria",
+        country: "DE",
+        country_name: "Germany",
+      }),
+    ).toBe("Munich, Bavaria, Germany");
   });
 
   it("shows the code when the server sent no name", () => {
-    expect(placeRow({ city: "Munich", region: "Bavaria", country: "DE" })).toBe("Munich, Bavaria, DE");
+    expect(placeRow({ city: "Munich", region: "Bavaria", country: "DE" })).toBe(
+      "Munich, Bavaria, DE",
+    );
   });
 
   it("is a city alone beside a border and absent without a place", () => {
-    expect(placeRow({ city: "Konstanz", region: null, country: null })).toBe("Konstanz");
+    expect(placeRow({ city: "Konstanz", region: null, country: null })).toBe(
+      "Konstanz",
+    );
     expect(placeRow(undefined)).toBeUndefined();
   });
 });
 
 describe("the Date row", () => {
   const dateRow = (more: Partial<AssetDetails>, locale: string) =>
-    detailRows({ ...details(undefined), ...more }, locale).find(([term]) => term === "Date")?.[1];
+    detailRows({ ...details(undefined), ...more }, locale).find(
+      ([term]) => term === "Date",
+    )?.[1];
 
   it("follows the member's language", () => {
-    expect(dateRow({}, "de")).toBe("12. Juli 2026 um 10:00:00 (time zone unknown)");
+    expect(dateRow({}, "de")).toBe(
+      "12. Juli 2026 um 10:00:00 (time zone unknown)",
+    );
   });
 
   it("names_only_the_day_a_photo_without_a_capture_date_is_listed_under", () => {

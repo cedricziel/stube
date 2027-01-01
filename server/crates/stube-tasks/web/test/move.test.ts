@@ -1,5 +1,11 @@
 import { createTestContext } from "@stube/sdk/testing";
-import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/svelte";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/svelte";
 import axe from "axe-core";
 import { afterEach, expect, test } from "vitest";
 import Root from "../src/Root.svelte";
@@ -28,7 +34,9 @@ function open(
   week: Record<string, boolean> = {},
 ) {
   const ctx = createTestContext({ session: { accountId: alex }, route });
-  const items = [{ id: "a", label: "Present", checked: false, revision: 3, ...phone }];
+  const items = [
+    { id: "a", label: "Present", checked: false, revision: 3, ...phone },
+  ];
   const chores = [
     {
       id: "b",
@@ -56,7 +64,12 @@ function open(
       : path.endsWith("/members")
         ? [
             { id: "sam", display_name: "Sam", username: "sam", role: "member" },
-            { id: alex, display_name: "Alex", username: "alex", role: "member" },
+            {
+              id: alex,
+              display_name: "Alex",
+              username: "alex",
+              role: "member",
+            },
           ]
         : path.includes("/chores?")
           ? chores
@@ -76,7 +89,9 @@ function open(
       expect(edit.disabled).toBe(false);
     });
     await fireEvent.click(edit);
-    await fireEvent.click(await view.findByRole("button", { name: "Move to …" }));
+    await fireEvent.click(
+      await view.findByRole("button", { name: "Move to …" }),
+    );
     await fireEvent.click(await view.findByRole("menuitem", { name: to }));
   }
   return { view, container, sent, lost, moveTo };
@@ -91,7 +106,9 @@ test("asks when others gain or lose sight", async () => {
     "Only you will see it. It disappears for the others.",
   );
   expect(dialog.textContent).not.toContain("your task");
-  expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual([]);
+  expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual(
+    [],
+  );
   expect(away.sent).toEqual([]);
   await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
@@ -105,7 +122,9 @@ test("asks when others gain or lose sight", async () => {
   await back.view.findByText(
     "Everyone in your household except guests will see and can change it.",
   );
-  await fireEvent.click(back.view.getByRole("button", { name: "Move to Trip" }));
+  await fireEvent.click(
+    back.view.getByRole("button", { name: "Move to Trip" }),
+  );
   await back.view.findByText("Moved “Present” to Trip.");
   expect(back.view.queryByRole("button", { name: "Edit Present" })).toBeNull();
   expect(back.sent).toMatchObject([
@@ -139,42 +158,55 @@ test("says that notes from the phone go along when others get to see them", asyn
 test.each([
   [false, "Complete", "Tick it off in your reminders or calendar app."],
   [true, "Undo", "Reopen it in your reminders or calendar app."],
-])("says why another repeat cannot change here, done: %s", async (checked, word, told) => {
-  const { view, container, sent } = open("/shopping", alex, {
-    repeats_on_phone: true,
-    checked,
-  });
-  const complete = await view.findByRole<HTMLButtonElement>("button", {
-    name: `${word} Present`,
-  });
-  await waitFor(() => {
-    expect(
-      view.getByRole<HTMLButtonElement>("button", { name: "Edit Present" }).disabled,
-    ).toBe(false);
-  });
-  expect(complete.disabled).toBe(true);
-  const why = complete.getAttribute("aria-describedby") ?? "";
-  expect(document.getElementById(why)?.textContent.trim()).toBe(told);
-  const row = container.querySelector("[data-item=a]");
-  if (!row) throw new Error("no row");
-  await fireEvent.contextMenu(row);
-  const item = await view.findByRole<HTMLButtonElement>("menuitem", {
-    name: told,
-  });
-  expect(item.disabled).toBe(true);
-  expect(view.queryByRole("menuitem", { name: word })).toBeNull();
-  expect(sent).toEqual([]);
-  expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual([]);
-});
+])(
+  "says why another repeat cannot change here, done: %s",
+  async (checked, word, told) => {
+    const { view, container, sent } = open("/shopping", alex, {
+      repeats_on_phone: true,
+      checked,
+    });
+    const complete = await view.findByRole<HTMLButtonElement>("button", {
+      name: `${word} Present`,
+    });
+    await waitFor(() => {
+      expect(
+        view.getByRole<HTMLButtonElement>("button", { name: "Edit Present" })
+          .disabled,
+      ).toBe(false);
+    });
+    expect(complete.disabled).toBe(true);
+    const why = complete.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(why)?.textContent.trim()).toBe(told);
+    const row = container.querySelector("[data-item=a]");
+    if (!row) throw new Error("no row");
+    await fireEvent.contextMenu(row);
+    const item = await view.findByRole<HTMLButtonElement>("menuitem", {
+      name: told,
+    });
+    expect(item.disabled).toBe(true);
+    expect(view.queryByRole("menuitem", { name: word })).toBeNull();
+    expect(sent).toEqual([]);
+    expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual(
+      [],
+    );
+  },
+);
 
 test("keeps a weekly task with a week that only the phone knows", async () => {
-  const { view, container, sent } = open("/shopping", "sam", {}, {
-    repeats_on_phone: true,
-  });
+  const { view, container, sent } = open(
+    "/shopping",
+    "sam",
+    {},
+    {
+      repeats_on_phone: true,
+    },
+  );
   const complete = await view.findByRole<HTMLButtonElement>("button", {
     name: /^Complete.* Bins$/,
   });
-  const edit = view.getByRole<HTMLButtonElement>("button", { name: "Edit Bins" });
+  const edit = view.getByRole<HTMLButtonElement>("button", {
+    name: "Edit Bins",
+  });
   await waitFor(() => {
     expect(edit.disabled).toBe(false);
   });
@@ -191,7 +223,9 @@ test("keeps a weekly task with a week that only the phone knows", async () => {
   expect(field("Name").disabled).toBe(true);
   expect(field("Due date").disabled).toBe(true);
   view.getByText("Change its name and date in your reminders or calendar app.");
-  expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual([]);
+  expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual(
+    [],
+  );
   const person = view.getByRole("combobox", { name: "Assigned to" });
   expect(document.activeElement).toBe(person);
   await fireEvent.click(person);
@@ -201,7 +235,12 @@ test("keeps a weekly task with a week that only the phone knows", async () => {
     expect(sent).toMatchObject([
       {
         path: "/api/tasks/v1/chores/b",
-        body: { title: "Bins", due_on: "2027-01-05", assignee: alex, revision: 4 },
+        body: {
+          title: "Bins",
+          due_on: "2027-01-05",
+          assignee: alex,
+          revision: 4,
+        },
       },
     ]);
   });

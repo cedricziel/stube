@@ -10,7 +10,8 @@ function viewOf(note: HTMLElement): EditorView {
 }
 
 /** What the note says, with one kind of line end. */
-export const textOf = (note: HTMLElement): string => viewOf(note).state.doc.toString();
+export const textOf = (note: HTMLElement): string =>
+  viewOf(note).state.doc.toString();
 
 /** Replaces the text, with the cursor at its end. */
 export function write(note: HTMLElement, text: string): void {
@@ -41,4 +42,5 @@ export function cursorOf(note: HTMLElement): { line: string; at: number } {
   return { line: text, at: selection.main.head - from };
 }
 
-export const saveNow = (note: HTMLElement): boolean => fireEvent.keyDown(note, { key: "s", ctrlKey: true });
+export const saveNow = (note: HTMLElement): boolean =>
+  fireEvent.keyDown(note, { key: "s", ctrlKey: true });

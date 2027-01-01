@@ -76,11 +76,7 @@
   </ol>
 {:else}
   <p>
-    {incomplete
-      ? t.day.emptyMaybe
-      : hiding
-        ? t.day.emptyShown
-        : t.day.empty}
+    {incomplete ? t.day.emptyMaybe : hiding ? t.day.emptyShown : t.day.empty}
   </p>
 {/if}
 

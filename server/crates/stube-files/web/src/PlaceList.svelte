@@ -106,7 +106,11 @@
   );
   const selectionText = $derived.by(() => {
     if (allAllowed) return w.summary.selected(chosen.length);
-    const deniedText = deniedRestoreText(selectedEntries.length, denied.length, t);
+    const deniedText = deniedRestoreText(
+      selectedEntries.length,
+      denied.length,
+      t,
+    );
     if (deniedText) return deniedText;
     return t.unchecked(selectedEntries.length === 1);
   });
@@ -156,9 +160,7 @@
   const trashMenuItems = $derived.by((): MenuItem[] => {
     const targets = askedEntries;
     if (targets.length === 0) return [];
-    const failedTargets = targets.filter(
-      (entry) => may[entry.id] === "failed",
-    );
+    const failedTargets = targets.filter((entry) => may[entry.id] === "failed");
     if (targets.every(canRestore))
       return [
         {

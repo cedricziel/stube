@@ -5,7 +5,12 @@ import { userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Kept } from "../../src/notes/kept.ts";
 import { fileId, problem } from "../../test/fixtures.ts";
-import { BOOK, filled, type NotesServer, openNotes } from "../../test/notes-server.ts";
+import {
+  BOOK,
+  filled,
+  type NotesServer,
+  openNotes,
+} from "../../test/notes-server.ts";
 import { saveNow, write } from "../../test/writing.ts";
 
 const WAIT = { timeout: 5000 };
@@ -55,7 +60,9 @@ function loseAnswers({ api }: NotesServer): () => void {
 }
 const made = (server: NotesServer) => {
   const before = new Set(filled().files.keys());
-  return [...server.files].filter(([id]) => !before.has(id)).map(([, file]) => file);
+  return [...server.files]
+    .filter(([id]) => !before.has(id))
+    .map(([, file]) => file);
 };
 async function begin(server: NotesServer, button = "New note") {
   const app = open(server);
@@ -88,15 +95,27 @@ async function forgetKeys(server: NotesServer): Promise<void> {
   const [one] = (await kept?.take()) ?? [];
   const lost = server.writes.filter(({ method }) => method === "POST").at(-1);
   if (!one?.text.attempt || !lost) await kept?.close();
-  if (!one?.text.attempt || !lost) throw new Error("The device does not know the lost request");
+  if (!one?.text.attempt || !lost)
+    throw new Error("The device does not know the lost request");
   expect(one.text.attempt.copyKey).toBe(lost.key);
   const before = filled().files;
-  for (const id of server.files.keys()) if (!before.has(id)) server.files.delete(id);
+  for (const id of server.files.keys())
+    if (!before.has(id)) server.files.delete(id);
   const copyKey = `"${crypto.randomUUID()}"`;
-  const headers = { "Content-Type": "application/json", "Idempotency-Key": copyKey };
-  await server.api.fetch(lost.path, { method: "POST", headers, body: lost.body });
+  const headers = {
+    "Content-Type": "application/json",
+    "Idempotency-Key": copyKey,
+  };
+  await server.api.fetch(lost.path, {
+    method: "POST",
+    headers,
+    body: lost.body,
+  });
   expect(made(server)).toHaveLength(1);
-  await kept?.put(one.id, { ...one.text, attempt: { ...one.text.attempt, copyKey } });
+  await kept?.put(one.id, {
+    ...one.text,
+    attempt: { ...one.text.attempt, copyKey },
+  });
   await kept?.close();
 }
 
@@ -132,7 +151,9 @@ it("a_new_note_returns", async () => {
   server.fail = undefined;
   open(server);
   await isKept(0);
-  expect(made(server)).toMatchObject([{ name: "Shopping.md", parent: BOOK, text: FIRST }]);
+  expect(made(server)).toMatchObject([
+    { name: "Shopping.md", parent: BOOK, text: FIRST },
+  ]);
 });
 
 it("a_new_note_that_is_given_up_goes", async () => {
@@ -155,7 +176,9 @@ describe("After a lost answer", () => {
     await forgetKeys(server);
     open(server);
     await isKept(0);
-    expect(made(server)).toMatchObject([{ name: "Shopping.md", parent: BOOK, text }]);
+    expect(made(server)).toMatchObject([
+      { name: "Shopping.md", parent: BOOK, text },
+    ]);
     expect(server.writes.some(({ replay }) => replay)).toBe(true);
   });
 
@@ -165,14 +188,20 @@ describe("After a lost answer", () => {
     const sent = server.writes.length;
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DAY });
     const { ui } = open(server);
-    await userEvent.click(await ui.findByRole("button", { name: "Show my text" }, WAIT));
+    await userEvent.click(
+      await ui.findByRole("button", { name: "Show my text" }, WAIT),
+    );
     const dialog = within(await ui.findByRole("dialog", undefined, WAIT));
-    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(FIRST);
+    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(
+      FIRST,
+    );
     // The note may be there, so nothing is made before the person said so.
     dialog.getByText(/may already be in Shopping/);
     expect(server.writes).toHaveLength(sent);
     await isKept(1);
-    await userEvent.click(dialog.getByRole("button", { name: "Save as a new note" }));
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Save as a new note" }),
+    );
     await isKept(0);
     expect(made(server).map(({ text }) => text)).toEqual([FIRST, FIRST]);
   });
@@ -199,7 +228,9 @@ it("an_old_key_asks_in_an_open_window_too", async () => {
   expect(server.writes.slice(sent)).toEqual([]);
   await userEvent.click(show);
   const dialog = within(await ui.findByRole("dialog", undefined, WAIT));
-  expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(MORE);
+  expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(
+    MORE,
+  );
   await isKept(1);
 });
 
@@ -207,48 +238,61 @@ it.each([
   ["nothing is stored", "never", false],
   ["the newest text is not stored", "later", false],
   ["it is stored", "", true],
-])("a_text_set_aside_stops_the_first_close_unless_stored: %s", async (_, refused, free) => {
-  if (refused === "never") vi.spyOn(indexedDB, "open").mockImplementation(refuse);
-  const server = filled();
-  const { ui, area, close } = await begin(server);
-  const answers = loseAnswers(server);
-  write(area, FIRST);
-  saveNow(area);
-  await vi.waitFor(() => {
-    expect(made(server)).toHaveLength(1);
-  }, WAIT);
-  await ui.findAllByText("Not saved: no connection", undefined, WAIT);
-  answers();
-  if (refused !== "never") await isKept(1);
-  if (refused) vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(refuse);
-  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DAY });
-  write(area, MORE);
-  saveNow(area);
-  const show = await ui.findByRole("button", { name: "Show my text" }, WAIT);
-  // The last write may still be on its way.
-  await vi.waitFor(() => {
-    const leaving = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(leaving);
-    expect(leaving.defaultPrevented).toBe(!free);
-  }, WAIT);
-  expect(await close()).toBe(free);
-  await userEvent.click(show);
-  const dialog = within(await ui.findByRole("dialog", undefined, WAIT));
-  expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(MORE);
-  // Asked a second time, the window goes.
-  expect(await close()).toBe(true);
-});
+])(
+  "a_text_set_aside_stops_the_first_close_unless_stored: %s",
+  async (_, refused, free) => {
+    if (refused === "never")
+      vi.spyOn(indexedDB, "open").mockImplementation(refuse);
+    const server = filled();
+    const { ui, area, close } = await begin(server);
+    const answers = loseAnswers(server);
+    write(area, FIRST);
+    saveNow(area);
+    await vi.waitFor(() => {
+      expect(made(server)).toHaveLength(1);
+    }, WAIT);
+    await ui.findAllByText("Not saved: no connection", undefined, WAIT);
+    answers();
+    if (refused !== "never") await isKept(1);
+    if (refused)
+      vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(refuse);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DAY });
+    write(area, MORE);
+    saveNow(area);
+    const show = await ui.findByRole("button", { name: "Show my text" }, WAIT);
+    // The last write may still be on its way.
+    await vi.waitFor(() => {
+      const leaving = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(leaving);
+      expect(leaving.defaultPrevented).toBe(!free);
+    }, WAIT);
+    expect(await close()).toBe(free);
+    await userEvent.click(show);
+    const dialog = within(await ui.findByRole("dialog", undefined, WAIT));
+    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(
+      MORE,
+    );
+    // Asked a second time, the window goes.
+    expect(await close()).toBe(true);
+  },
+);
 
 it("a_refused_place_still_asks_after_a_reload", async () => {
   const server = filled();
   await unanswered(server);
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DAY });
   const { ui } = open(server);
-  await userEvent.click(await ui.findByRole("button", { name: "Show my text" }, WAIT));
+  await userEvent.click(
+    await ui.findByRole("button", { name: "Show my text" }, WAIT),
+  );
   const dialog = within(await ui.findByRole("dialog", undefined, WAIT));
   server.fail = (method, path) =>
-    creates(method, path) ? problem(403, "urn:stube:problem:forbidden", "Forbidden") : undefined;
-  await userEvent.click(dialog.getByRole("button", { name: "Save as a new note" }));
+    creates(method, path)
+      ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+      : undefined;
+  await userEvent.click(
+    dialog.getByRole("button", { name: "Save as a new note" }),
+  );
   await dialog.findByRole("alert", undefined, WAIT);
   await end();
   server.fail = undefined;
@@ -265,7 +309,9 @@ it("a_sent_note_that_is_emptied_keeps_what_was_sent", async () => {
   saveNow(area);
   await isKept(1);
   await vi.waitFor(() => {
-    expect(server.log.some((line) => line.startsWith("POST /api/files/v1/files"))).toBe(true);
+    expect(
+      server.log.some((line) => line.startsWith("POST /api/files/v1/files")),
+    ).toBe(true);
   }, WAIT);
   await new Promise((done) => setTimeout(done, 300));
   write(area, "#");
@@ -316,9 +362,13 @@ it("a_rescued_text_is_saved_once_after_a_lost_answer", async () => {
   const answers = loseAnswers(server);
   const save = async () => {
     const { ui } = open(server);
-    await userEvent.click(await ui.findByRole("button", { name: "Show my text" }, WAIT));
+    await userEvent.click(
+      await ui.findByRole("button", { name: "Show my text" }, WAIT),
+    );
     const dialog = within(await ui.findByRole("dialog", undefined, WAIT));
-    await userEvent.click(dialog.getByRole("button", { name: "Save as a new note" }));
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Save as a new note" }),
+    );
     return dialog;
   };
   await (await save()).findByRole("alert", undefined, WAIT);

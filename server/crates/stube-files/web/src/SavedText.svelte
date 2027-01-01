@@ -10,7 +10,11 @@
   import { versionsTexts } from "./texts/versions.ts";
 
   /** What a note said in one of its versions, to read before it comes back. */
-  let { ctx, id, version }: { ctx: ModuleContext; id: string; version: number } = $props();
+  let {
+    ctx,
+    id,
+    version,
+  }: { ctx: ModuleContext; id: string; version: number } = $props();
 
   const words = versionsTexts();
   const t = words.text;
@@ -28,10 +32,9 @@
       if (!signal.aborted) text = found;
     } catch (error) {
       if (signal.aborted) return;
-      failure =
-        refusedWith(error, "urn:stube:problem:not-found")
-          ? t.gone
-          : t.unread;
+      failure = refusedWith(error, "urn:stube:problem:not-found")
+        ? t.gone
+        : t.unread;
     }
   }
   onMount(() => {
@@ -54,7 +57,9 @@
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="text" role="region" aria-label={t.label} tabindex="0">
-    {#if parts?.length}<NoteView tree={parts} named />{:else}<SourceText {text} />{/if}
+    {#if parts?.length}<NoteView tree={parts} named />{:else}<SourceText
+        {text}
+      />{/if}
   </div>
 {/if}
 

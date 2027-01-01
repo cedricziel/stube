@@ -18,7 +18,9 @@ it("without_the_editor_the_note_can_still_be_read", async () => {
   if (garden) garden.text = "Beans in **May**";
   const { ui, el, unmount } = openNotes(server, notePath(fileId(11)));
   close = unmount;
-  expect((await ui.findByRole("alert")).textContent).toContain("The editor could not be loaded");
+  expect((await ui.findByRole("alert")).textContent).toContain(
+    "The editor could not be loaded",
+  );
   expect(await ui.findByText("May")).toBeTruthy();
   expect(el.querySelector("strong")?.textContent).toBe("May");
   expect(ui.queryByRole("textbox")).toBeNull();

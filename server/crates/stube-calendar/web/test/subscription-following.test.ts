@@ -65,7 +65,14 @@ function household(...more: Calendar[]) {
 const stored = (fake: Fake, id = club) => {
   fake.calendars = fake.calendars.map((one) =>
     one.id === id
-      ? { ...one, subscription: { state: "current", refreshed_at: now, server: "example.org" } }
+      ? {
+          ...one,
+          subscription: {
+            state: "current",
+            refreshed_at: now,
+            server: "example.org",
+          },
+        }
       : one,
   );
 };
@@ -190,27 +197,30 @@ test.each([
   ["Rename or change colour", "list"],
   ["New address", "list"],
   ["New address", "events"],
-])("shows the end of the sign-in after %s closes, from the %s", async (item, from) => {
-  const fake = household(school());
-  fake.days = [trip("School trip")];
-  const view = await start(fake);
-  await choose(view, "Refresh now");
-  await choose(view, item);
-  if (from === "events") {
-    stored(fake);
-    fake.late = (path) => {
-      if (days(path)) fake.denied = 401;
-      return undefined;
-    };
-  } else fake.denied = 401;
-  await settle(2_000);
-  expect(view.getByRole("dialog")).toBeTruthy();
-  expect(notices(view)).not.toContain("Stube is reading “School”.");
-  await fireEvent.click(inDialog(view, "Cancel"));
-  await settle();
-  expect(words(view)).toContain("Access revoked");
-  expect(words(view)).not.toContain("School trip");
-});
+])(
+  "shows the end of the sign-in after %s closes, from the %s",
+  async (item, from) => {
+    const fake = household(school());
+    fake.days = [trip("School trip")];
+    const view = await start(fake);
+    await choose(view, "Refresh now");
+    await choose(view, item);
+    if (from === "events") {
+      stored(fake);
+      fake.late = (path) => {
+        if (days(path)) fake.denied = 401;
+        return undefined;
+      };
+    } else fake.denied = 401;
+    await settle(2_000);
+    expect(view.getByRole("dialog")).toBeTruthy();
+    expect(notices(view)).not.toContain("Stube is reading “School”.");
+    await fireEvent.click(inDialog(view, "Cancel"));
+    await settle();
+    expect(words(view)).toContain("Access revoked");
+    expect(words(view)).not.toContain("School trip");
+  },
+);
 
 test("tells an open event form that the sign-in ended", async () => {
   const fake = household(school());
@@ -282,7 +292,9 @@ test("leaves an unsubscribed calendar away when an older list arrives", async ()
   await choose(view, "Unsubscribe");
   const list = hold();
   fake.late = (path, init) =>
-    /\/calendars(\?|$)/.test(path) && (init?.method ?? "GET") === "GET" ? list.held : undefined;
+    /\/calendars(\?|$)/.test(path) && (init?.method ?? "GET") === "GET"
+      ? list.held
+      : undefined;
   await settle(2_000);
   fake.late = () => undefined;
   await fireEvent.click(inDialog(view, "Unsubscribe"));

@@ -6,14 +6,16 @@ export const linksEn = {
   none: "No shared links",
   noneMeaning: "Links you make to a photo show up here.",
   list: "Shared links",
-  expires: (date: string, password: boolean): string => `Expires ${date}${password ? " · Password" : ""}`,
+  expires: (date: string, password: boolean): string =>
+    `Expires ${date}${password ? " · Password" : ""}`,
   endOf: (title: string): string => `End link to ${title}`,
   end: "End link",
   ended: "Link ended",
   notEnded: "The link could not be ended.",
   notLoaded: "The links could not be loaded",
   checking: "Checking the photo",
-  gives: "People with the link see and can download a smaller copy, without location or camera data.",
+  gives:
+    "People with the link see and can download a smaller copy, without location or camera data.",
   noMotion: "The motion is not included.",
   pending: "A link can be made once the preview of this photo is ready.",
   unshowable: "This photo can't be shown, so it can't be shared by link.",

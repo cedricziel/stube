@@ -13,7 +13,9 @@ export function bulkBody(
   value: boolean,
 ): { assets: string[]; [flag: string]: unknown } {
   if (ids.length < 1 || ids.length > SELECTION_CAP)
-    throw new RangeError(`a state write takes 1 to ${String(SELECTION_CAP)} assets`);
+    throw new RangeError(
+      `a state write takes 1 to ${String(SELECTION_CAP)} assets`,
+    );
   return { assets: [...ids], [flag]: value };
 }
 
@@ -22,11 +24,14 @@ export function bulkBody(
  * this client does not know) counts as gone. Undefined when the answer has no list of results, which
  * says nothing about what was written.
  */
-export function parseResults(json: unknown): { updated: number; missing: number } | undefined {
+export function parseResults(
+  json: unknown,
+): { updated: number; missing: number } | undefined {
   const results = (json as { results?: unknown } | null)?.results;
   if (!Array.isArray(results)) return undefined;
   const updated = results.filter(
-    (result: unknown) => (result as { status?: unknown } | null)?.status === "updated",
+    (result: unknown) =>
+      (result as { status?: unknown } | null)?.status === "updated",
   ).length;
   return { updated, missing: results.length - updated };
 }
@@ -44,7 +49,11 @@ export function bulkSummary(
 }
 
 /** What to say when a write failed and the server named no problem. */
-export function bulkFailure(flag: StateFlag, value: boolean, texts: PhotosTexts = en): string {
+export function bulkFailure(
+  flag: StateFlag,
+  value: boolean,
+  texts: PhotosTexts = en,
+): string {
   return texts.selection.failed(flag, value);
 }
 
@@ -72,14 +81,22 @@ export async function problemTitle(response: Response): Promise<string> {
 export function bulkLabels(
   items: readonly TimelineAsset[],
   view: string,
-): { favourite: "Favourite" | "Unfavourite"; archived: "Archive" | "Unarchive" | undefined } {
+): {
+  favourite: "Favourite" | "Unfavourite";
+  archived: "Archive" | "Unarchive" | undefined;
+} {
   const favourite = items.length > 0 && items.every((item) => item.favourite);
   const archived = items.map((item) => knownValue(item, view, "archived"));
   if (items.length === 0 || archived.includes(undefined))
-    return { favourite: favourite ? "Unfavourite" : "Favourite", archived: undefined };
+    return {
+      favourite: favourite ? "Unfavourite" : "Favourite",
+      archived: undefined,
+    };
   return {
     favourite: favourite ? "Unfavourite" : "Favourite",
-    archived: archived.every((value) => value === true) ? "Unarchive" : "Archive",
+    archived: archived.every((value) => value === true)
+      ? "Unarchive"
+      : "Archive",
   };
 }
 
@@ -92,7 +109,9 @@ export async function writeState(
   signal: AbortSignal,
   texts: PhotosTexts = en,
 ): Promise<{ updated: number; missing: number } | { failed: string }> {
-  const failed = (title = "") => ({ failed: title || bulkFailure(flag, value, texts) });
+  const failed = (title = "") => ({
+    failed: title || bulkFailure(flag, value, texts),
+  });
   try {
     const { data } = await clientOf(api).POST("/api/photos/v1/assets/state", {
       body: bulkBody(ids, flag, value),

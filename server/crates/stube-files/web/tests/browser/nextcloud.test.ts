@@ -1,4 +1,8 @@
-import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js/index-native.js";
+import {
+  BlobReader,
+  BlobWriter,
+  ZipWriter,
+} from "@zip.js/zip.js/index-native.js";
 import { page, userEvent } from "vitest/browser";
 import { expect, it, vi } from "vitest";
 import { mount } from "../../test/mount.ts";
@@ -74,7 +78,9 @@ it("says a folder can hide names and offers the ZIP that keeps them", async () =
       await button("More").click();
       await page.getByText("Preview Nextcloud folder").click();
     };
-    const warning = page.getByText(/leaves some names out without listing them/);
+    const warning = page.getByText(
+      /leaves some names out without listing them/,
+    );
     await open();
     await button("Choose folder").click();
     await expect.element(warning).toBeVisible();
@@ -86,7 +92,9 @@ it("says a folder can hide names and offers the ZIP that keeps them", async () =
     const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
     // A name Chromium never lists from a picked folder.
     await zip.add("Holiday/desktop.ini", new BlobReader(new Blob(["abc"])));
-    const input = el.querySelector<HTMLInputElement>('input[accept="application/zip"]');
+    const input = el.querySelector<HTMLInputElement>(
+      'input[accept="application/zip"]',
+    );
     if (!input) throw new Error("No ZIP input");
     await userEvent.upload(input, new File([await zip.close()], "Holiday.zip"));
     await expect
@@ -107,12 +115,18 @@ async function archive(
 ) {
   const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
   for (const name of names)
-    await zip.add(name, new BlobReader(new Blob([name.endsWith("/") ? "" : "abc"])), {
-      directory: name.endsWith("/"),
-      ...(options.password ? { password: options.password } : {}),
-      ...(options.symlink ? { unixMode: 0o120777 } : {}),
-    });
-  return new File([await zip.close()], "Holiday.zip", { type: "application/zip" });
+    await zip.add(
+      name,
+      new BlobReader(new Blob([name.endsWith("/") ? "" : "abc"])),
+      {
+        directory: name.endsWith("/"),
+        ...(options.password ? { password: options.password } : {}),
+        ...(options.symlink ? { unixMode: 0o120777 } : {}),
+      },
+    );
+  return new File([await zip.close()], "Holiday.zip", {
+    type: "application/zip",
+  });
 }
 
 const REFUSALS = [
@@ -188,7 +202,9 @@ it("says why a ZIP is refused and writes nothing", async () => {
     await button("More").click();
     await page.getByText("Preview Nextcloud folder").click();
     await expect.element(button("Choose ZIP")).toBeVisible();
-    const input = el.querySelector<HTMLInputElement>('input[accept="application/zip"]');
+    const input = el.querySelector<HTMLInputElement>(
+      'input[accept="application/zip"]',
+    );
     if (!input) throw new Error("No ZIP input");
     const writes = () =>
       ctx.calls.api.filter(
@@ -204,7 +220,9 @@ it("says why a ZIP is refused and writes nothing", async () => {
         value: [await refusal.source()],
       });
       input.dispatchEvent(new Event("change", { bubbles: true }));
-      await expect.element(page.getByRole("alert")).toHaveTextContent(refusal.says);
+      await expect
+        .element(page.getByRole("alert"))
+        .toHaveTextContent(refusal.says);
       expect(writes(), refusal.cause).toHaveLength(before);
     }
   } finally {

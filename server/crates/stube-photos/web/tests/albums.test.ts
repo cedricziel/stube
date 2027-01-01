@@ -28,7 +28,11 @@ const summary = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const reply = (body: unknown, init: ResponseInit = {}, type = "application/json"): Response =>
+const reply = (
+  body: unknown,
+  init: ResponseInit = {},
+  type = "application/json",
+): Response =>
   new Response(JSON.stringify(body), {
     status: 200,
     headers: { "content-type": type },
@@ -39,8 +43,12 @@ const sentBody = (init: RequestInit | undefined): unknown =>
   JSON.parse(typeof init?.body === "string" ? init.body : "null");
 
 function api(respond: (path: string, init?: RequestInit) => Response) {
-  const fetch = vi.fn((path: string, init?: RequestInit) => Promise.resolve(respond(path, init)));
-  return { fetch, mediaUrl: (path: string) => path } satisfies ApiAccess & { fetch: unknown };
+  const fetch = vi.fn((path: string, init?: RequestInit) =>
+    Promise.resolve(respond(path, init)),
+  );
+  return { fetch, mediaUrl: (path: string) => path } satisfies ApiAccess & {
+    fetch: unknown;
+  };
 }
 
 const session = (kind: "user" | "link", role: string): SessionInfo => ({
@@ -67,11 +75,16 @@ describe("listAlbums", () => {
 
   it("list_parses_cover_and_count", async () => {
     const access = api(() =>
-      reply({ items: [summary(), summary({ id: `${ALBUM}2`, cover: null, count: 0 })], next_cursor: "n" }),
+      reply({
+        items: [summary(), summary({ id: `${ALBUM}2`, cover: null, count: 0 })],
+        next_cursor: "n",
+      }),
     );
     const page = await listAlbums(access, null, new AbortController().signal);
     expect(page.nextCursor).toBe("n");
-    expect(page.items.map((album) => [album.title, album.count, album.cover])).toEqual([
+    expect(
+      page.items.map((album) => [album.title, album.count, album.cover]),
+    ).toEqual([
       ["Summer", 2, ASSET],
       ["Summer", 0, null],
     ]);
@@ -80,12 +93,18 @@ describe("listAlbums", () => {
   it("list_throws_the_problem", async () => {
     const access = api(() =>
       reply(
-        { type: "urn:stube:problem:photos:library-too-large", title: "Library too large", status: 503 },
+        {
+          type: "urn:stube:problem:photos:library-too-large",
+          title: "Library too large",
+          status: 503,
+        },
         { status: 503 },
         "application/problem+json",
       ),
     );
-    await expect(listAlbums(access, null, new AbortController().signal)).rejects.toMatchObject({
+    await expect(
+      listAlbums(access, null, new AbortController().signal),
+    ).rejects.toMatchObject({
       title: "Library too large",
       status: 503,
     });
@@ -107,33 +126,51 @@ describe("createAlbum", () => {
 
   it("create_sends_idempotency_key_and_body", async () => {
     const access = api(() => reply(created, { status: 201 }));
-    const album = await createAlbum(access, { title: " Summer ", description: "Sea" }, "key-1");
+    const album = await createAlbum(
+      access,
+      { title: " Summer ", description: "Sea" },
+      "key-1",
+    );
     const [path, init] = access.fetch.mock.calls[0] ?? [];
     expect(path).toBe("/api/photos/v1/albums");
     expect(init?.method).toBe("POST");
     expect(new Headers(init?.headers).get("idempotency-key")).toBe('"key-1"');
-    expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
+    expect(new Headers(init?.headers).get("content-type")).toBe(
+      "application/json",
+    );
     expect(sentBody(init)).toEqual({ title: "Summer", description: "Sea" });
-    expect(album).toMatchObject({ id: ALBUM, title: "Summer", count: 0, cover: null, shared: false });
+    expect(album).toMatchObject({
+      id: ALBUM,
+      title: "Summer",
+      count: 0,
+      cover: null,
+      shared: false,
+    });
   });
 
   it("create_omits_an_empty_description", async () => {
     const access = api(() => reply(created, { status: 201 }));
     await createAlbum(access, { title: "Summer", description: "" }, "key-1");
-    expect(sentBody(access.fetch.mock.calls[0]?.[1])).toEqual({ title: "Summer" });
+    expect(sentBody(access.fetch.mock.calls[0]?.[1])).toEqual({
+      title: "Summer",
+    });
   });
 
   it("create_throws_the_problem", async () => {
     const access = api(() =>
       reply(
-        { type: "urn:stube:problem:forbidden", title: "Forbidden", status: 403 },
+        {
+          type: "urn:stube:problem:forbidden",
+          title: "Forbidden",
+          status: 403,
+        },
         { status: 403 },
         "application/problem+json",
       ),
     );
-    await expect(createAlbum(access, { title: "x", description: "" }, "k")).rejects.toBeInstanceOf(
-      ProblemError,
-    );
+    await expect(
+      createAlbum(access, { title: "x", description: "" }, "k"),
+    ).rejects.toBeInstanceOf(ProblemError);
   });
 });
 
@@ -171,19 +208,35 @@ const rejected = (draft: AlbumDraft): object => {
 
 describe("validateDraft", () => {
   it("validate_trims_and_bounds_title_and_description", () => {
-    expect(validateDraft({ title: "  Summer  ", description: "" })).toEqual({ ok: true, value: { title: "Summer", description: "" } });
+    expect(validateDraft({ title: "  Summer  ", description: "" })).toEqual({
+      ok: true,
+      value: { title: "Summer", description: "" },
+    });
     expect(rejected({ title: "   ", description: "" })).toHaveProperty("title");
-    expect(rejected({ title: "x".repeat(201), description: "" })).toHaveProperty("title");
-    expect(validateDraft({ title: "x".repeat(200), description: "" }).ok).toBe(true);
-    expect(rejected({ title: "a", description: "d".repeat(2001) })).toHaveProperty("description");
-    expect(validateDraft({ title: "a", description: "d".repeat(2000) }).ok).toBe(true);
+    expect(
+      rejected({ title: "x".repeat(201), description: "" }),
+    ).toHaveProperty("title");
+    expect(validateDraft({ title: "x".repeat(200), description: "" }).ok).toBe(
+      true,
+    );
+    expect(
+      rejected({ title: "a", description: "d".repeat(2001) }),
+    ).toHaveProperty("description");
+    expect(
+      validateDraft({ title: "a", description: "d".repeat(2000) }).ok,
+    ).toBe(true);
   });
 });
 
 describe("serverFieldErrors", () => {
   const problem = (errors: unknown) =>
     new ProblemError(
-      { type: "urn:stube:problem:validation", title: "Validation failed", status: 400, errors },
+      {
+        type: "urn:stube:problem:validation",
+        title: "Validation failed",
+        status: 400,
+        errors,
+      },
       new Response(null, { status: 400 }),
     );
 
@@ -206,14 +259,21 @@ describe("serverFieldErrors", () => {
 
 describe("the count of an album", () => {
   it("count_label_singular_plural", () => {
-    expect([0, 1, 2, 1234].map(albumsEn.items)).toEqual(["0 items", "1 item", "2 items", "1,234 items"]);
+    expect([0, 1, 2, 1234].map(albumsEn.items)).toEqual([
+      "0 items",
+      "1 item",
+      "2 items",
+      "1,234 items",
+    ]);
   });
 });
 
 describe("canUseAlbums", () => {
   it("can_use_albums_allowlist", () => {
-    for (const role of ["owner", "admin", "member"]) expect(canUseAlbums(session("user", role))).toBe(true);
-    for (const role of ["guest", "", "viewer", "OWNER"]) expect(canUseAlbums(session("user", role))).toBe(false);
+    for (const role of ["owner", "admin", "member"])
+      expect(canUseAlbums(session("user", role))).toBe(true);
+    for (const role of ["guest", "", "viewer", "OWNER"])
+      expect(canUseAlbums(session("user", role))).toBe(false);
     expect(canUseAlbums(session("link", "member"))).toBe(false);
   });
 });
@@ -230,21 +290,42 @@ describe("coverUrl", () => {
 
 describe("retriesWithSameKey", () => {
   const failure = (status: number, type = "urn:stube:problem:internal") =>
-    new ProblemError({ type, title: "Failed", status }, new Response(null, { status }));
+    new ProblemError(
+      { type, title: "Failed", status },
+      new Response(null, { status }),
+    );
 
   it("same_key_only_when_the_answer_was_not_stored", () => {
     // No answer, a 5xx, and the answers the gateway never stores: a 429 (answered before the
     // idempotency layer) and the 409 for a request with this key that is still running.
     expect(retriesWithSameKey(new TypeError("offline"))).toBe(true);
-    expect(retriesWithSameKey(new DOMException("aborted", "AbortError"))).toBe(true);
+    expect(retriesWithSameKey(new DOMException("aborted", "AbortError"))).toBe(
+      true,
+    );
     expect(retriesWithSameKey(failure(500))).toBe(true);
     expect(retriesWithSameKey(failure(503))).toBe(true);
-    expect(retriesWithSameKey(failure(409, "urn:stube:problem:conflict"))).toBe(true);
-    expect(retriesWithSameKey(failure(429, "urn:stube:problem:rate-limited"))).toBe(true);
+    expect(retriesWithSameKey(failure(409, "urn:stube:problem:conflict"))).toBe(
+      true,
+    );
+    expect(
+      retriesWithSameKey(failure(429, "urn:stube:problem:rate-limited")),
+    ).toBe(true);
     // Every other answer is stored and would only be replayed.
-    expect(retriesWithSameKey(failure(400, "urn:stube:problem:validation"))).toBe(false);
-    expect(retriesWithSameKey(failure(403, "urn:stube:problem:forbidden"))).toBe(false);
-    expect(retriesWithSameKey(failure(409, "urn:stube:problem:photos:album-conflict"))).toBe(false);
-    expect(retriesWithSameKey(failure(422, "urn:stube:problem:idempotency-key-reused"))).toBe(false);
+    expect(
+      retriesWithSameKey(failure(400, "urn:stube:problem:validation")),
+    ).toBe(false);
+    expect(
+      retriesWithSameKey(failure(403, "urn:stube:problem:forbidden")),
+    ).toBe(false);
+    expect(
+      retriesWithSameKey(
+        failure(409, "urn:stube:problem:photos:album-conflict"),
+      ),
+    ).toBe(false);
+    expect(
+      retriesWithSameKey(
+        failure(422, "urn:stube:problem:idempotency-key-reused"),
+      ),
+    ).toBe(false);
   });
 });

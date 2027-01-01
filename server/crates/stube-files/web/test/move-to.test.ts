@@ -157,7 +157,10 @@ const rowOf = (el: HTMLElement, id: string): Promise<HTMLElement> =>
     const found = el
       .querySelector(`[data-node="${id}"]`)
       ?.closest<HTMLElement>("[role=option]");
-    if (!found) throw new Error(`no row for ${id}: ${[...el.querySelectorAll("[data-node]")].map((e) => e.textContent).join("|")}`);
+    if (!found)
+      throw new Error(
+        `no row for ${id}: ${[...el.querySelectorAll("[data-node]")].map((e) => e.textContent).join("|")}`,
+      );
     return found;
   });
 
@@ -190,7 +193,8 @@ const folderRow = (name: string) =>
     const found = [
       ...dialog().querySelectorAll<HTMLButtonElement>("[data-dest]"),
     ].find((b) => b.textContent.trim() === name);
-    if (!found) throw new Error(`no destination ${name}: ${dialog().textContent}`);
+    if (!found)
+      throw new Error(`no destination ${name}: ${dialog().textContent}`);
     return found;
   });
 const status = () =>
@@ -209,7 +213,8 @@ describe("Files Move to…", () => {
 
   it("move_to_shows_a_denied_space", async () => {
     const win = open({
-      family: () => problem(403, "urn:stube:problem:forbidden", "Access denied"),
+      family: () =>
+        problem(403, "urn:stube:problem:forbidden", "Access denied"),
     });
     fireEvent.click(await spaces(win.el));
     await waitFor(() => {
@@ -229,9 +234,12 @@ describe("Files Move to…", () => {
     });
     const family = vi.fn(() => pending);
     let finishHome!: (response: Response) => void;
-    const home = vi.fn(() => new Promise<Response>((resolve) => {
-      finishHome = resolve;
-    }));
+    const home = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finishHome = resolve;
+        }),
+    );
     const win = open({ family, home });
     fireEvent.click(await spaces(win.el));
     await waitFor(() => {
@@ -290,9 +298,7 @@ describe("Files Move to…", () => {
     expect(sheet.textContent).toContain("Docs");
     expect(await axeViolations(sheet)).toEqual([]);
     // Moving to the folder the items are in is refused.
-    expect((buttonIn(sheet, "Move here")).disabled).toBe(
-      true,
-    );
+    expect(buttonIn(sheet, "Move here").disabled).toBe(true);
 
     fireEvent.click(await folderRow("Archive"));
     await waitFor(() => {

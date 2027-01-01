@@ -3,7 +3,13 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import "../src/notes/join.ts";
 import { pathId } from "../src/api.ts";
 import { fileId, problem } from "./fixtures.ts";
-import { BOOK, filled, type NotesServer, notePath, openNotes } from "./notes-server.ts";
+import {
+  BOOK,
+  filled,
+  type NotesServer,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 import { saveNow, textOf, write } from "./writing.ts";
 
@@ -71,7 +77,12 @@ interface Case {
 async function setup(c: Case) {
   const status = c.status ?? 403;
   const server = filled();
-  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  server.files.set(GARDEN, {
+    name: "Garden.md",
+    parent: BOOK,
+    text: base,
+    version: 1,
+  });
   let gate: Promise<void> | undefined;
   let free = (): void => undefined;
   let held = 0;
@@ -156,14 +167,18 @@ const refusedCases = ([false, true] as const).flatMap((late) =>
 );
 
 const refusalMatrix = [403, 404].flatMap((status) =>
-  refusedCases.map(([name, shape]) => [status, name, { ...shape, status }] as const),
+  refusedCases.map(
+    ([name, shape]) => [status, name, { ...shape, status }] as const,
+  ),
 );
 
 it.each(refusalMatrix)(
   "refused_tick_%i_%s_stops_without_extra_writes",
   async (status, _name, c) => {
     const { ui, server, area, puts, calls, said } = await setup(c);
-    const kept = c.keep ? ticked(base).replace("Two", "Two MINE") : ticked(base);
+    const kept = c.keep
+      ? ticked(base).replace("Two", "Two MINE")
+      : ticked(base);
     const alert = ui.getByRole("alert").querySelector("p")?.textContent ?? "";
     expect({
       status: said(),
@@ -171,8 +186,9 @@ it.each(refusalMatrix)(
       file: gardenFiles(server),
       alert,
       reasonCount:
-        [...calls.toast.map(({ message }) => message), alert].join("|").split(reason(status))
-          .length - 1,
+        [...calls.toast.map(({ message }) => message), alert]
+          .join("|")
+          .split(reason(status)).length - 1,
     }).toEqual({
       status: "Not saved",
       page: kept,
@@ -185,7 +201,9 @@ it.each(refusalMatrix)(
     await pass(120_000);
     await settle();
     expect(puts.length).toBe(attempts);
-    expect(gardenFiles(server)).toEqual([["Garden.md", c.other ? their : base]]);
+    expect(gardenFiles(server)).toEqual([
+      ["Garden.md", c.other ? their : base],
+    ]);
   },
   120_000,
 );
@@ -265,13 +283,21 @@ it.each([403, 404] as const)(
   "tick_only_rolls_back_without_not_saved_%i",
   async (status) => {
     const server = filled();
-    server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+    server.files.set(GARDEN, {
+      name: "Garden.md",
+      parent: BOOK,
+      text: base,
+      version: 1,
+    });
     let puts = 0;
     const { api } = server;
     server.api = {
       ...api,
       fetch: async (path, init = {}) => {
-        if ((init.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/content")) {
+        if (
+          (init.method ?? "GET").toUpperCase() === "PUT" &&
+          path.endsWith("/content")
+        ) {
           puts += 1;
           return denied(status);
         }
@@ -328,7 +354,6 @@ for (const kind of ["space", "connection"] as const)
     });
   }, 120_000);
 
-
 async function switchTo(
   ui: ReturnType<typeof openNotes>["ui"],
   name: string,
@@ -348,18 +373,19 @@ type Handle = (
 
 async function pageOn(handle?: Handle) {
   const server = filled();
-  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  server.files.set(GARDEN, {
+    name: "Garden.md",
+    parent: BOOK,
+    text: base,
+    version: 1,
+  });
   if (handle) {
     const { api } = server;
     server.api = {
       ...api,
       fetch: (path, init = {}) =>
-        handle(
-          server,
-          (init.method ?? "GET").toUpperCase(),
-          path,
-          init,
-          () => api.fetch(path, init),
+        handle(server, (init.method ?? "GET").toUpperCase(), path, init, () =>
+          api.fetch(path, init),
         ),
     };
   }
@@ -372,9 +398,18 @@ async function pageOn(handle?: Handle) {
 
 type DestroyMode = "before" | "held";
 type DestroyResult = "saved" | "denied" | "offline";
-async function destroyCase(mode: DestroyMode, result: DestroyResult, status = 403) {
+async function destroyCase(
+  mode: DestroyMode,
+  result: DestroyResult,
+  status = 403,
+) {
   const server = filled();
-  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  server.files.set(GARDEN, {
+    name: "Garden.md",
+    parent: BOOK,
+    text: base,
+    version: 1,
+  });
   let down = true;
   let put = 0;
   let held = 0;
@@ -386,7 +421,9 @@ async function destroyCase(mode: DestroyMode, result: DestroyResult, status = 40
   server.api = {
     ...api,
     fetch: async (path, init = {}) => {
-      const isPut = (init.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/content");
+      const isPut =
+        (init.method ?? "GET").toUpperCase() === "PUT" &&
+        path.endsWith("/content");
       if (!isPut) return api.fetch(path, init);
       put += 1;
       if (result === "saved") {
@@ -428,7 +465,14 @@ async function destroyCase(mode: DestroyMode, result: DestroyResult, status = 40
   await switchTo(app.ui, "Backpack repair");
   if (mode === "held") free();
   await settle();
-  return { ...app, server, puts: () => put, recover: () => { down = false; } };
+  return {
+    ...app,
+    server,
+    puts: () => put,
+    recover: () => {
+      down = false;
+    },
+  };
 }
 
 const destroyMatrix = [403, 404].flatMap((status) =>
@@ -452,7 +496,11 @@ it.each(destroyMatrix)(
 it.each(destroyMatrix)(
   "destroy_%i_%s_under_denial_keeps_the_draft_and_says_unsaved",
   async (status, mode) => {
-    const { server, ui, puts, calls } = await destroyCase(mode, "denied", status);
+    const { server, ui, puts, calls } = await destroyCase(
+      mode,
+      "denied",
+      status,
+    );
     const draft = ticked(base).replace("Two", "Two MINE");
     const message = `Garden: ${reason(status)} Nothing was saved. Your text is still here.`;
     expect([gardenFiles(server), puts(), calls.toast.at(-1)?.message]).toEqual([
@@ -463,17 +511,20 @@ it.each(destroyMatrix)(
     const area = await switchTo(ui, "Garden");
     expect(textOf(area)).toBe(draft);
     await settle();
-    expect([textOf(area), ui.getByRole("alert").querySelector("p")?.textContent]).toEqual([
-      draft,
-      message.slice("Garden: ".length),
-    ]);
+    expect([
+      textOf(area),
+      ui.getByRole("alert").querySelector("p")?.textContent,
+    ]).toEqual([draft, message.slice("Garden: ".length)]);
   },
 );
 
 it.each(["before", "held"] as const)(
   "destroy_%s_without_an_answer_recovers_once_without_a_duplicate",
   async (mode) => {
-    const { server, ui, puts, calls, recover } = await destroyCase(mode, "offline");
+    const { server, ui, puts, calls, recover } = await destroyCase(
+      mode,
+      "offline",
+    );
     const draft = ticked(base).replace("Two", "Two MINE");
     expect([puts(), gardenFiles(server), calls.toast.at(-1)?.message]).toEqual([
       3,
@@ -502,7 +553,12 @@ it.each([403, 404] as const)(
   "destroy_while_a_quiet_keep_saves_preserves_latest_typing_%i",
   async (status) => {
     const server = filled();
-    server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+    server.files.set(GARDEN, {
+      name: "Garden.md",
+      parent: BOOK,
+      text: base,
+      version: 1,
+    });
     let put = 0;
     let held = 0;
     let free = (): void => undefined;
@@ -513,7 +569,10 @@ it.each([403, 404] as const)(
     server.api = {
       ...api,
       fetch: async (path, init = {}) => {
-        if ((init.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/content")) {
+        if (
+          (init.method ?? "GET").toUpperCase() === "PUT" &&
+          path.endsWith("/content")
+        ) {
           put += 1;
           if (put === 1) {
             held += 1;
@@ -559,7 +618,12 @@ const strapped = "- [x] Strap\n\nNew";
 
 async function twoNotes() {
   const server = filled();
-  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  server.files.set(GARDEN, {
+    name: "Garden.md",
+    parent: BOOK,
+    text: base,
+    version: 1,
+  });
   server.files.set(BACKPACK, {
     name: "Backpack repair.md",
     parent: BOOK,
@@ -580,7 +644,10 @@ async function twoNotes() {
   server.api = {
     ...api,
     fetch: async (path, init = {}) => {
-      if ((init.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/content")) {
+      if (
+        (init.method ?? "GET").toUpperCase() === "PUT" &&
+        path.endsWith("/content")
+      ) {
         if (path.includes(pathId(GARDEN))) {
           gardenHeld += 1;
           await garden;
@@ -620,11 +687,15 @@ it("leaving_garden_keeps_backpack_tick_waiting_until_it_saves", async () => {
   ]).toEqual([[["Garden.md", base.replace("Two", "Two MINE")]], strap, true]);
   releaseBackpack();
   await settle();
-  expect([server.files.get(BACKPACK)?.text, waiting()]).toEqual([strapped, false]);
+  expect([server.files.get(BACKPACK)?.text, waiting()]).toEqual([
+    strapped,
+    false,
+  ]);
 });
 
 it("closing_after_switching_back_waits_for_the_other_notes_tick", async () => {
-  const { ui, server, close, releaseGarden, releaseBackpack } = await twoNotes();
+  const { ui, server, close, releaseGarden, releaseBackpack } =
+    await twoNotes();
   releaseGarden();
   await settle();
   await switchTo(ui, "Garden");
@@ -650,19 +721,32 @@ it("quick_return_shows_the_other_notes_saved_tick", async () => {
   await settle();
   releaseBackpack();
   await settle();
-  const area = await ui.findByRole("textbox", { name: "Text of Backpack repair" });
-  expect([textOf(area), server.files.get(BACKPACK)?.text]).toEqual([strapped, strapped]);
+  const area = await ui.findByRole("textbox", {
+    name: "Text of Backpack repair",
+  });
+  expect([textOf(area), server.files.get(BACKPACK)?.text]).toEqual([
+    strapped,
+    strapped,
+  ]);
 });
 
 async function switchWithTick(refuse: (put: number) => Response | undefined) {
   const server = filled();
-  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  server.files.set(GARDEN, {
+    name: "Garden.md",
+    parent: BOOK,
+    text: base,
+    version: 1,
+  });
   let put = 0;
   const { api } = server;
   server.api = {
     ...api,
     fetch: async (path, init = {}) => {
-      if ((init.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/content")) {
+      if (
+        (init.method ?? "GET").toUpperCase() === "PUT" &&
+        path.endsWith("/content")
+      ) {
         put += 1;
         const refused = refuse(put);
         if (refused) return refused;
@@ -710,13 +794,15 @@ it("switch_persistent_denial_gives_one_named_warning", async () => {
 
 it("v4b_lost_read_after_412_saves_typed_text_by_itself", async () => {
   let reads = 0;
-  const { ui, area, server, el } = await pageOn(async (_server, method, path, _init, go) => {
-    const response = await go();
-    if (method === "GET" && path.endsWith("/content") && ++reads === 3) {
-      throw new TypeError("Failed to fetch");
-    }
-    return response;
-  });
+  const { ui, area, server, el } = await pageOn(
+    async (_server, method, path, _init, go) => {
+      const response = await go();
+      if (method === "GET" && path.endsWith("/content") && ++reads === 3) {
+        throw new TypeError("Failed to fetch");
+      }
+      return response;
+    },
+  );
   const file = server.files.get(GARDEN);
   if (file) {
     file.text = their;
@@ -726,21 +812,23 @@ it("v4b_lost_read_after_412_saves_typed_text_by_itself", async () => {
   await pass(300);
   write(area, textOf(area).replace("Two", "Two MINE"));
   await settle();
-  expect([gardenFiles(server)[0]?.[1], el.querySelector(".said")?.textContent]).toEqual([
-    ticked(their).replace("Two", "Two MINE"),
-    "Saved",
-  ]);
+  expect([
+    gardenFiles(server)[0]?.[1],
+    el.querySelector(".said")?.textContent,
+  ]).toEqual([ticked(their).replace("Two", "Two MINE"), "Saved"]);
 });
 
 it("v5_keeps_changing_during_the_tick_saves_typed_text_by_itself", async () => {
   let twists = 0;
-  const { ui, area, server, el } = await pageOn(async (server, method, path, _init, go) => {
-    if (method === "PUT" && path.endsWith("/content") && twists++ < 4) {
-      const file = server.files.get(GARDEN);
-      if (file) file.version += 1;
-    }
-    return go();
-  });
+  const { ui, area, server, el } = await pageOn(
+    async (server, method, path, _init, go) => {
+      if (method === "PUT" && path.endsWith("/content") && twists++ < 4) {
+        const file = server.files.get(GARDEN);
+        if (file) file.version += 1;
+      }
+      return go();
+    },
+  );
   const file = server.files.get(GARDEN);
   if (file) {
     file.text = their;
@@ -750,21 +838,23 @@ it("v5_keeps_changing_during_the_tick_saves_typed_text_by_itself", async () => {
   await pass(300);
   write(area, textOf(area).replace("Two", "Two MINE"));
   await settle();
-  expect([gardenFiles(server)[0]?.[1], el.querySelector(".said")?.textContent]).toEqual([
-    ticked(their).replace("Two", "Two MINE"),
-    "Saved",
-  ]);
+  expect([
+    gardenFiles(server)[0]?.[1],
+    el.querySelector(".said")?.textContent,
+  ]).toEqual([ticked(their).replace("Two", "Two MINE"), "Saved"]);
 });
 
 it("v6_successful_tick_clears_old_refusal_for_later_typing", async () => {
   let refused = true;
-  const { ui, area, server, el } = await pageOn(async (_server, method, path, _init, go) => {
-    if (method === "PUT" && path.endsWith("/content") && refused) {
-      refused = false;
-      return denied(403);
-    }
-    return go();
-  });
+  const { ui, area, server, el } = await pageOn(
+    async (_server, method, path, _init, go) => {
+      if (method === "PUT" && path.endsWith("/content") && refused) {
+        refused = false;
+        return denied(403);
+      }
+      return go();
+    },
+  );
   const milk = () => ui.getByRole("checkbox", { name: /Milk/ });
   fireEvent.click(milk());
   await pass(300);
@@ -781,10 +871,9 @@ it("v6_successful_tick_clears_old_refusal_for_later_typing", async () => {
   ]);
   write(area, textOf(area).replace("Two", "Two MINE"));
   await settle();
-  expect([el.querySelector(".said")?.textContent, gardenFiles(server)]).toEqual([
-    "Saved",
-    [["Garden.md", ticked(base).replace("Two", "Two MINE")]],
-  ]);
+  expect([el.querySelector(".said")?.textContent, gardenFiles(server)]).toEqual(
+    ["Saved", [["Garden.md", ticked(base).replace("Two", "Two MINE")]]],
+  );
 });
 
 it.each(["stay", "leave"] as const)(
@@ -798,7 +887,12 @@ it.each(["stay", "leave"] as const)(
       release = resolve;
     });
     const server = filled();
-    server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+    server.files.set(GARDEN, {
+      name: "Garden.md",
+      parent: BOOK,
+      text: base,
+      version: 1,
+    });
     const { api } = server;
     server.api = {
       ...api,
@@ -833,7 +927,10 @@ it.each(["stay", "leave"] as const)(
     await settle();
     await pass(120_000);
     await settle();
-    const shown = mode === "leave" ? textOf(await switchTo(app.ui, "Garden")) : textOf(area);
+    const shown =
+      mode === "leave"
+        ? textOf(await switchTo(app.ui, "Garden"))
+        : textOf(area);
     expect([
       shown,
       gardenFiles(server),
@@ -853,13 +950,22 @@ for (const external of ["same", "other"] as const) {
         release = resolve;
       });
       const server = filled();
-      server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
-      const changed = external === "same" ? base.replace("Two", "Two THEIRS") : their;
+      server.files.set(GARDEN, {
+        name: "Garden.md",
+        parent: BOOK,
+        text: base,
+        version: 1,
+      });
+      const changed =
+        external === "same" ? base.replace("Two", "Two THEIRS") : their;
       const { api } = server;
       server.api = {
         ...api,
         fetch: async (path, init = {}) => {
-          if ((init.method ?? "GET").toUpperCase() === "GET" && path.endsWith("/content")) {
+          if (
+            (init.method ?? "GET").toUpperCase() === "GET" &&
+            path.endsWith("/content")
+          ) {
             reads += 1;
             if (reads === 3) {
               third += 1;
@@ -873,7 +979,9 @@ for (const external of ["same", "other"] as const) {
       };
       const app = openNotes(server, notePath(GARDEN));
       cleanup.push(() => app.unmount());
-      const area = await app.ui.findByRole("textbox", { name: "Text of Garden" });
+      const area = await app.ui.findByRole("textbox", {
+        name: "Text of Garden",
+      });
       await pass(1000);
       const file = server.files.get(GARDEN);
       if (file) {
@@ -893,7 +1001,9 @@ for (const external of ["same", "other"] as const) {
       await pass(120_000);
       await settle();
       const expected = ticked(changed);
-      const shown = leave ? textOf(await switchTo(app.ui, "Garden")) : textOf(area);
+      const shown = leave
+        ? textOf(await switchTo(app.ui, "Garden"))
+        : textOf(area);
       expect([
         shown,
         gardenFiles(server),
@@ -924,7 +1034,9 @@ async function refusedUndo(status: number, withTick: boolean) {
 it.each(
   [403, 404].flatMap((status) =>
     [false, true].flatMap((withTick) =>
-      (["reopen", "close"] as const).map((end) => [status, withTick, end] as const),
+      (["reopen", "close"] as const).map(
+        (end) => [status, withTick, end] as const,
+      ),
     ),
   ),
 )(
@@ -949,7 +1061,10 @@ it.each(
     expect(await until(() => shut !== undefined)).toBe(true);
     await closing;
     await settle();
-    expect([shut, gardenFiles(app.server)]).toEqual([true, [["Garden.md", base]]]);
+    expect([shut, gardenFiles(app.server)]).toEqual([
+      true,
+      [["Garden.md", base]],
+    ]);
   },
   120_000,
 );
@@ -969,7 +1084,10 @@ it("opening_and_leaving_before_ready_keeps_the_refused_draft", async () => {
   fireEvent.click(app.ui.getByRole("treeitem", { name: "Backpack repair" }));
   await settle();
   const reopened = await switchTo(app.ui, "Garden");
-  expect([textOf(reopened), gardenFiles(app.server)]).toEqual([draft, [["Garden.md", base]]]);
+  expect([textOf(reopened), gardenFiles(app.server)]).toEqual([
+    draft,
+    [["Garden.md", base]],
+  ]);
 });
 
 it("typing_after_undoing_refused_edit_saves_only_the_new_text", async () => {
@@ -983,17 +1101,21 @@ it("typing_after_undoing_refused_edit_saves_only_the_new_text", async () => {
 
 it("lost_answer_after_landing_then_undo_and_retype_saves_one_text", async () => {
   let down = true;
-  const { area, server, ui } = await pageOn(async (_server, method, path, _init, go) => {
-    if (down && method === "PUT" && path.endsWith("/content")) {
-      await go();
-      throw new TypeError("Failed to fetch");
-    }
-    return go();
-  });
+  const { area, server, ui } = await pageOn(
+    async (_server, method, path, _init, go) => {
+      if (down && method === "PUT" && path.endsWith("/content")) {
+        await go();
+        throw new TypeError("Failed to fetch");
+      }
+      return go();
+    },
+  );
   const typed = base.replace("Two", "Two MINE");
   write(area, typed);
   saveNow(area);
-  expect(await until(() => server.files.get(GARDEN)?.text === typed)).toBe(true);
+  expect(await until(() => server.files.get(GARDEN)?.text === typed)).toBe(
+    true,
+  );
   await pass(500);
   write(area, base);
   await pass(500);
@@ -1004,11 +1126,11 @@ it("lost_answer_after_landing_then_undo_and_retype_saves_one_text", async () => 
   await settle();
   await pass(120_000);
   await settle();
-  expect([gardenFiles(server), server.files.get(GARDEN)?.version, ui.queryByRole("alert")]).toEqual([
-    [["Garden.md", later]],
-    3,
-    null,
-  ]);
+  expect([
+    gardenFiles(server),
+    server.files.get(GARDEN)?.version,
+    ui.queryByRole("alert"),
+  ]).toEqual([[["Garden.md", later]], 3, null]);
 });
 
 for (const end of ["close", "reopen"] as const) {
@@ -1036,11 +1158,15 @@ for (const end of ["close", "reopen"] as const) {
       cleanup.push(() => app.unmount());
       await app.ui.findByRole("tree");
       fireEvent.click(app.ui.getByRole("button", { name: "New note" }));
-      const area = await app.ui.findByRole("textbox", { name: "Text of the new note" });
+      const area = await app.ui.findByRole("textbox", {
+        name: "Text of the new note",
+      });
       write(area, "Shopping\n\n- [ ] Milk\n\nTwo");
       saveNow(area);
       await settle();
-      const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+      const file = [...server.files.values()].find(
+        ({ name }) => name === "Shopping.md",
+      );
       if (!file) throw new Error("no Shopping.md");
       file.text += "\n\nTHEIRS";
       file.version += 1;
@@ -1060,11 +1186,13 @@ for (const end of ["close", "reopen"] as const) {
         await settle();
       }
       refuse = false;
-      const expected = undo ? loaded : ticked(loaded).replace("Two", "Two MINE");
+      const expected = undo
+        ? loaded
+        : ticked(loaded).replace("Two", "Two MINE");
       expect(refused).toBe(1);
-      expect(!window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(
-        !undo,
-      );
+      expect(
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+      ).toBe(!undo);
       if (end === "close") {
         let shut: boolean | undefined;
         const closing = app.close().then((yes) => {
@@ -1092,13 +1220,15 @@ for (const end of ["close", "reopen"] as const) {
 
 it("v7_typed_and_taken_back_with_a_refused_tick_uses_the_tick_toast", async () => {
   let refused = true;
-  const { ui, area, server, el, calls } = await pageOn(async (_server, method, path, _init, go) => {
-    if (method === "PUT" && path.endsWith("/content") && refused) {
-      refused = false;
-      return denied(403);
-    }
-    return go();
-  });
+  const { ui, area, server, el, calls } = await pageOn(
+    async (_server, method, path, _init, go) => {
+      if (method === "PUT" && path.endsWith("/content") && refused) {
+        refused = false;
+        return denied(403);
+      }
+      return go();
+    },
+  );
   fireEvent.click(ui.getByRole("checkbox", { name: /Milk/ }));
   await pass(300);
   write(area, textOf(area).replace("Two", "Two MINE"));

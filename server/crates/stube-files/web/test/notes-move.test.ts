@@ -2,7 +2,13 @@ import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { fileId, folderId, problem } from "./fixtures.ts";
-import { type NotesServer, BOOK, filled, notePath, openNotes } from "./notes-server.ts";
+import {
+  type NotesServer,
+  BOOK,
+  filled,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 import { textOf, write } from "./writing.ts";
 
@@ -33,7 +39,9 @@ function open(server: NotesServer, note = GARDEN) {
   const { ui } = app;
   /** Opens the question; the text on the page is saved by then. */
   const ask = async (): Promise<HTMLElement> => {
-    fireEvent.click(await ui.findByRole("menuitem", { name: "Move", hidden: true }));
+    fireEvent.click(
+      await ui.findByRole("menuitem", { name: "Move", hidden: true }),
+    );
     return ui.findByRole("dialog", { name: "Move note" });
   };
   const choose = async (folder: string): Promise<void> => {
@@ -61,9 +69,13 @@ describe("Moving a note", () => {
     const { ui, el, ask, choose } = open(server);
     const dialog = await ask();
     await choose("Trips");
-    await ui.findByText("Links in 1 note will change, so that they still work.");
+    await ui.findByText(
+      "Links in 1 note will change, so that they still work.",
+    );
     expect(ui.getByText("Links in these notes may stop working:")).toBeTruthy();
-    const names = [...dialog.querySelectorAll("li")].map((one) => one.textContent.trim());
+    const names = [...dialog.querySelectorAll("li")].map((one) =>
+      one.textContent.trim(),
+    );
     expect(names).toEqual(["Backpack repair"]);
     expect(parentOf(server)).toBe(BOOK);
     expect(await axeViolations(el)).toEqual([]);
@@ -76,13 +88,17 @@ describe("Moving a note", () => {
     await choose("Trips");
     send();
     const undo = await ui.findByRole("button", UNDO);
-    expect(ui.getByText(/^Garden is in Trips now\. Links in 1 note changed\./)).toBeTruthy();
+    expect(
+      ui.getByText(/^Garden is in Trips now\. Links in 1 note changed\./),
+    ).toBeTruthy();
     expect(parentOf(server)).toBe(TRIPS);
     await waitFor(() => {
       expect(document.activeElement).toBe(undo);
     });
     await waitFor(() => {
-      expect(ui.getByRole("treeitem", { name: "Garden" }).getAttribute("aria-level")).toBe("2");
+      expect(
+        ui.getByRole("treeitem", { name: "Garden" }).getAttribute("aria-level"),
+      ).toBe("2");
     });
     expect(await axeViolations(el)).toEqual([]);
 
@@ -93,7 +109,9 @@ describe("Moving a note", () => {
     expect(parentOf(server)).toBe(BOOK);
     expect(server.undone).toEqual([{ id: PACKING, version: 2 }]);
     await waitFor(() => {
-      expect(ui.getByRole("treeitem", { name: "Garden" }).getAttribute("aria-level")).toBe("1");
+      expect(
+        ui.getByRole("treeitem", { name: "Garden" }).getAttribute("aria-level"),
+      ).toBe("1");
     });
   });
 
@@ -104,16 +122,24 @@ describe("Moving a note", () => {
     const { ui, ask } = open(server, PACKING);
     await ask();
     fireEvent.click(ui.getByRole("combobox", { name: "Folder" }));
-    const names = (await ui.findAllByRole("option")).map((one) => one.textContent.trim());
+    const names = (await ui.findAllByRole("option")).map((one) =>
+      one.textContent.trim(),
+    );
     expect(names).toEqual(["Notes", "Trips / 2026"]);
   });
 
   it("who_may_only_view_cannot_move", async () => {
     const server = filled();
-    server.books.splice(0, 1, ...server.books.map((one) => ({ ...one, can_edit: false })));
+    server.books.splice(
+      0,
+      1,
+      ...server.books.map((one) => ({ ...one, can_edit: false })),
+    );
     const { ui } = open(server);
     await ui.findByText("Beans in May");
-    expect(ui.queryByRole("menuitem", { name: "Move", hidden: true })).toBeNull();
+    expect(
+      ui.queryByRole("menuitem", { name: "Move", hidden: true }),
+    ).toBeNull();
   });
 
   it("a_notebook_without_folders_says_so", async () => {
@@ -122,7 +148,11 @@ describe("Moving a note", () => {
     server.files.delete(PACKING);
     const { ui, ask } = open(server);
     await ask();
-    expect(ui.getByText("This notebook has no other folder. You can add one in Files.")).toBeTruthy();
+    expect(
+      ui.getByText(
+        "This notebook has no other folder. You can add one in Files.",
+      ),
+    ).toBeTruthy();
     expect(ui.queryByRole("combobox", { name: "Folder" })).toBeNull();
   });
 
@@ -139,7 +169,9 @@ describe("Moving a note", () => {
     await waitFor(() => {
       expect(parentOf(server)).toBe(BOOK);
     });
-    expect(textOf(ui.getByRole("textbox", { name: "Text of Garden" }))).toBe("Beans in May, peas in June");
+    expect(textOf(ui.getByRole("textbox", { name: "Text of Garden" }))).toBe(
+      "Beans in May, peas in June",
+    );
   });
 
   it("text_typed_after_the_move_is_saved_before_undo", async () => {
@@ -186,7 +218,9 @@ describe("Moving a note", () => {
     const { ui, ask, choose, send } = open(server);
     await ask();
     await choose("Trips");
-    await ui.findByText("Links in 2 notes would have to change, too many for one move. They may stop working.");
+    await ui.findByText(
+      "Links in 2 notes would have to change, too many for one move. They may stop working.",
+    );
     send("Move only the note");
     fireEvent.click(await ui.findByRole("button", UNDO));
     await waitFor(() => {
@@ -200,7 +234,9 @@ describe("Moving a note", () => {
     const { ui, ask, choose } = open(server);
     await ask();
     await choose("Trips");
-    await ui.findByText("Links will not change, because you cannot open the whole notebook.");
+    await ui.findByText(
+      "Links will not change, because you cannot open the whole notebook.",
+    );
   });
 
   it("a_refusal_is_told_and_asked_again_with_a_new_key", async () => {
@@ -208,9 +244,15 @@ describe("Moving a note", () => {
     const keys: (string | null)[] = [];
     let refuse = true;
     server.fail = (_, path, init) => {
-      if (!path.endsWith("/note-move") || (init.body as string).includes("dry_run")) return undefined;
+      if (
+        !path.endsWith("/note-move") ||
+        (init.body as string).includes("dry_run")
+      )
+        return undefined;
       keys.push(new Headers(init.headers).get("idempotency-key"));
-      return refuse ? problem(409, "urn:stube:problem:conflict", "The name is taken") : undefined;
+      return refuse
+        ? problem(409, "urn:stube:problem:conflict", "The name is taken")
+        : undefined;
     };
     const { ui, ask, choose, send } = open(server);
     await ask();
@@ -253,10 +295,14 @@ describe("Moving a note", () => {
     send();
     const undo = await ui.findByRole("button", UNDO);
     server.fail = (_, path) =>
-      path.endsWith("/note-move") ? problem(409, "urn:stube:problem:conflict", "The name is taken") : undefined;
+      path.endsWith("/note-move")
+        ? problem(409, "urn:stube:problem:conflict", "The name is taken")
+        : undefined;
     fireEvent.click(undo);
     await waitFor(() => {
-      expect(calls.toast.at(-1)?.message).toBe("Garden is still in Trips. The name is taken");
+      expect(calls.toast.at(-1)?.message).toBe(
+        "Garden is still in Trips. The name is taken",
+      );
     });
     expect(ui.getByRole("button", UNDO)).toBeTruthy();
   });

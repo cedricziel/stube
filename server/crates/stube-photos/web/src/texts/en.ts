@@ -3,16 +3,28 @@ type Kind = "all" | "photo" | "video";
 
 const plural = (kind: Kind): string => (kind === "video" ? "videos" : "photos");
 const singular = (kind: Kind): string => (kind === "video" ? "video" : "photo");
-const capital = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
+const capital = (word: string): string =>
+  word.charAt(0).toUpperCase() + word.slice(1);
 
 const photos = (count: number): string => (count === 1 ? "photo" : "photos");
 const verb = (flag: "favourite" | "archived", value: boolean): string =>
-  flag === "favourite" ? (value ? "Favourited" : "Unfavourited") : value ? "Archived" : "Unarchived";
+  flag === "favourite"
+    ? value
+      ? "Favourited"
+      : "Unfavourited"
+    : value
+      ? "Archived"
+      : "Unarchived";
 
 export const en = {
   /** For dates that follow the texts; undefined is the browser's own. */
   locale: undefined as string | undefined,
-  nav: { sections: "Photos sections", timeline: "Timeline", albums: "Albums", people: "People" },
+  nav: {
+    sections: "Photos sections",
+    timeline: "Timeline",
+    albums: "Albums",
+    people: "People",
+  },
   sidebar: {
     favourites: "Favourites",
     archive: "Archive",
@@ -29,7 +41,10 @@ export const en = {
     download: "Download album",
     leave: "Leave album",
   },
-  albumMenu: { open: "Open", actionsFor: (title: string): string => `Actions for ${title}` },
+  albumMenu: {
+    open: "Open",
+    actionsFor: (title: string): string => `Actions for ${title}`,
+  },
   news: {
     /** After a number that only a screen reader needs told what it counts. */
     spoken: "new",
@@ -46,10 +61,12 @@ export const en = {
   },
   /** What adding photos to an album did. */
   add: {
-    added: (count: number): string => `Added ${String(count)} ${count === 1 ? "photo" : "photos"}.`,
+    added: (count: number): string =>
+      `Added ${String(count)} ${count === 1 ? "photo" : "photos"}.`,
     already: (count: number): string =>
       `${String(count)} ${count === 1 ? "photo was" : "photos were"} already in the album.`,
-    failed: (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"} couldn't be added.`,
+    failed: (count: number): string =>
+      `${String(count)} ${count === 1 ? "photo" : "photos"} couldn't be added.`,
     nothing: "No photos were added.",
     notAdded: "The photos couldn't be added",
     notAllowed: "You can't add to that album any more",
@@ -67,7 +84,8 @@ export const en = {
     loading: "Loading Photos timeline",
     grid: "Photo timeline",
     jumpToMonth: "Jump to month",
-    month: (month: string, count: number): string => `${month} (${String(count)} items)`,
+    month: (month: string, count: number): string =>
+      `${month} (${String(count)} items)`,
     loadingMonth: (month: string): string => `Loading ${month}`,
     emptyMonth: "No photos in this month.",
     loadFailed: "The timeline could not be loaded",
@@ -81,7 +99,8 @@ export const en = {
     leave: "Leave selection",
     count: (count: number): string => `${String(count)} selected`,
     cap: (cap: number): string => `You can select up to ${String(cap)} photos`,
-    addCap: (cap: number): string => `Choose up to ${String(cap)} photos at a time`,
+    addCap: (cap: number): string =>
+      `Choose up to ${String(cap)} photos at a time`,
     more: "More",
     month: (month: string): string => `Select ${month}`,
     select: "Select",
@@ -89,12 +108,22 @@ export const en = {
     addToAlbum: "Add to album",
     /** On the page of a person, for photos that show somebody else. */
     notThisPerson: "Not this person",
-    actions: { Favourite: "Favourite", Unfavourite: "Unfavourite", Archive: "Archive", Unarchive: "Unarchive" },
+    actions: {
+      Favourite: "Favourite",
+      Unfavourite: "Unfavourite",
+      Archive: "Archive",
+      Unarchive: "Unarchive",
+    },
     photoActions: "Photo actions",
-    actionsFor: (count: number): string => `Actions for ${String(count)} ${photos(count)}`,
-    done: (flag: "favourite" | "archived", value: boolean, updated: number): string =>
-      `${verb(flag, value)} ${String(updated)} ${photos(updated)}`,
-    missing: (count: number): string => `${String(count)} ${count === 1 ? "is" : "are"} no longer available`,
+    actionsFor: (count: number): string =>
+      `Actions for ${String(count)} ${photos(count)}`,
+    done: (
+      flag: "favourite" | "archived",
+      value: boolean,
+      updated: number,
+    ): string => `${verb(flag, value)} ${String(updated)} ${photos(updated)}`,
+    missing: (count: number): string =>
+      `${String(count)} ${count === 1 ? "is" : "are"} no longer available`,
     failed: (flag: "favourite" | "archived", value: boolean): string =>
       `The photos couldn't be ${verb(flag, value).toLowerCase()}`,
   },
@@ -112,8 +141,10 @@ export const en = {
       `${number} ${count === 1 ? "item" : "items"}, about ${size}`,
   },
   asset: {
-    from: (video: boolean, time: string): string => `${video ? "Video" : "Photo"} from ${time}`,
-    fileFrom: (video: boolean, time: string): string => `${video ? "Video" : "Photo"}, file from ${time}`,
+    from: (video: boolean, time: string): string =>
+      `${video ? "Video" : "Photo"} from ${time}`,
+    fileFrom: (video: boolean, time: string): string =>
+      `${video ? "Video" : "Photo"}, file from ${time}`,
     favourite: "favourite",
     previewUnavailable: "Preview unavailable",
     /** The same within the name of a tile, after other words. */
@@ -124,7 +155,8 @@ export const en = {
   },
   viewer: {
     photo: "Photo",
-    position: (number: number, loaded: number): string => `${String(number)} of ${String(loaded)} loaded`,
+    position: (number: number, loaded: number): string =>
+      `${String(number)} of ${String(loaded)} loaded`,
     addedBy: (name: string): string => `Added by ${name}`,
     close: "Close",
     info: "Info",
@@ -173,7 +205,8 @@ export const en = {
     size: "Size",
     file: "File",
     path: "Path",
-    fileDay: "(no capture date; this is the day the file was added or last changed)",
+    fileDay:
+      "(no capture date; this is the day the file was added or last changed)",
     fileName: "(taken from the file name; time zone unknown)",
     unknownZone: "(time zone unknown)",
   },
@@ -185,17 +218,26 @@ export const en = {
   },
   empty: {
     /** A person whose last photo went, or who was merged into another or deleted. */
-    person: { title: "This person isn't here", description: "You see none of their photos at the moment." },
+    person: {
+      title: "This person isn't here",
+      description: "You see none of their photos at the moment.",
+    },
     timeline: (kind: Kind) => ({
       title: `No ${plural(kind)} yet`,
       description: `${capital(plural(kind))} will appear here when they are ready.`,
     }),
     favourites: (kind: Kind) => ({
-      title: kind === "all" ? "No favourites yet" : `No ${plural(kind)} in Favourites`,
+      title:
+        kind === "all"
+          ? "No favourites yet"
+          : `No ${plural(kind)} in Favourites`,
       description: `Favourite a ${singular(kind)} and it will appear here.`,
     }),
     archive: (kind: Kind) => ({
-      title: kind === "all" ? "Nothing archived" : `No ${plural(kind)} in the Archive`,
+      title:
+        kind === "all"
+          ? "Nothing archived"
+          : `No ${plural(kind)} in the Archive`,
       description: `Archived ${plural(kind)} appear here.`,
     }),
   },

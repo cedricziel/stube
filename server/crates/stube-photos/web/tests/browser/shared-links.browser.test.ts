@@ -15,7 +15,9 @@ afterEach(() => {
 });
 
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json" },
+  });
 
 describe("The maker's shared links on a phone", () => {
   it("leaves_phone_backups_out", async () => {
@@ -23,13 +25,20 @@ describe("The maker's shared links on a phone", () => {
     const element = document.createElement("div");
     element.style.height = "100vh";
     document.body.append(element);
-    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route: ALBUMS_PATH });
-    ctx.api.fetch = () => Promise.resolve(json({ items: [], reports: [], buckets: [], next_cursor: null }));
+    const ctx = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+      route: ALBUMS_PATH,
+    });
+    ctx.api.fetch = () =>
+      Promise.resolve(
+        json({ items: [], reports: [], buckets: [], next_cursor: null }),
+      );
     const handle = mount(element, ctx);
     mounted.push(() => {
       void handle.unmount();
     });
-    const backups = () => screen.queryByRole("button", { name: /Phone backups/ });
+    const backups = () =>
+      screen.queryByRole("button", { name: /Phone backups/ });
     await waitFor(() => {
       expect(backups()).not.toBeNull();
     });

@@ -4,7 +4,8 @@ import type { PhonesTexts } from "./phones-en.ts";
 const phones = (count: number): string => (count === 1 ? "Handy" : "Handys");
 
 function words(polite: boolean): PhonesTexts {
-  const say = (informal: string, formal: string): string => (polite ? formal : informal);
+  const say = (informal: string, formal: string): string =>
+    polite ? formal : informal;
   return {
     locale: "de",
     title: "Handy-Sicherungen",
@@ -12,7 +13,9 @@ function words(polite: boolean): PhonesTexts {
     upToDate: (count) =>
       `${String(count)} ${phones(count)} ${count === 1 ? "ist" : "sind"} auf dem neuesten Stand`,
     behind: (behind, count) =>
-      count === 1 ? "Bei 1 Handy bitte nachsehen" : `Bei ${String(behind)} von ${String(count)} Handys bitte nachsehen`,
+      count === 1
+        ? "Bei 1 Handy bitte nachsehen"
+        : `Bei ${String(behind)} von ${String(count)} Handys bitte nachsehen`,
     checking: "Handy-Sicherungen werden geprüft",
     none: "Noch keine Berichte von Handys",
     noneMeaning: say(
@@ -22,7 +25,8 @@ function words(polite: boolean): PhonesTexts {
     phone: (id, when) => `Handy ${id} · ${when}`,
     interrupted: "Die letzte Prüfung endete vorzeitig.",
     never: "Noch nie vollständig geprüft.",
-    stale: (when) => `Seit 24 Stunden nicht vollständig geprüft. Zuletzt geprüft: ${when}.`,
+    stale: (when) =>
+      `Seit 24 Stunden nicht vollständig geprüft. Zuletzt geprüft: ${when}.`,
     completed: (when) => `Zuletzt geprüft: ${when}.`,
     counts: (done, failed, queued, skipped, unread) =>
       `${String(done)} gesichert · ${String(failed)} fehlgeschlagen · ${String(queued)} ${queued === 1 ? "wartet" : "warten"} · ${String(skipped)} übersprungen · ${String(unread)} in geteilten Alben nicht lesbar`,

@@ -1,12 +1,21 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { fileId } from "../../test/fixtures.ts";
-import { BOOK, notePath, notesServer, openNotes } from "../../test/notes-server.ts";
+import {
+  BOOK,
+  notePath,
+  notesServer,
+  openNotes,
+} from "../../test/notes-server.ts";
 
 // The editor looks once, when it is loaded, whether it runs on an iPhone.
 vi.hoisted(() => {
-  const is = { vendor: "Apple Computer, Inc.", userAgent: "iPhone Version/26.0 Mobile/15E148 Safari/604.1" };
-  for (const [name, value] of Object.entries(is)) Object.defineProperty(navigator, name, { value, configurable: true });
+  const is = {
+    vendor: "Apple Computer, Inc.",
+    userAgent: "iPhone Version/26.0 Mobile/15E148 Safari/604.1",
+  };
+  for (const [name, value] of Object.entries(is))
+    Object.defineProperty(navigator, name, { value, configurable: true });
 });
 
 const cleanup: (() => unknown)[] = [];
@@ -32,8 +41,19 @@ function edit(command: string, data?: string): void {
 async function open() {
   await page.viewport(390, 844);
   const server = notesServer();
-  server.books.push({ id: BOOK, name: "Notes", own: true, shared: false, can_edit: true });
-  server.files.set(fileId(10), { name: "Garden.md", parent: BOOK, text: "Garden\n\nBeans in May", version: 1 });
+  server.books.push({
+    id: BOOK,
+    name: "Notes",
+    own: true,
+    shared: false,
+    can_edit: true,
+  });
+  server.files.set(fileId(10), {
+    name: "Garden.md",
+    parent: BOOK,
+    text: "Garden\n\nBeans in May",
+    version: 1,
+  });
   const app = openNotes(server, notePath(fileId(10)));
   cleanup.push(() => app.unmount());
   const note = page.getByRole("textbox", { name: "Text of Garden" });
@@ -43,27 +63,54 @@ async function open() {
   const words = [...el.querySelectorAll(".cm-line")].at(-1)?.firstChild;
   if (!words) throw new Error("no text");
   // Between "Beans" and " in May".
-  document.getSelection()?.collapse(words.nodeType === Node.TEXT_NODE ? words : words.firstChild, 5);
+  document
+    .getSelection()
+    ?.collapse(words.nodeType === Node.TEXT_NODE ? words : words.firstChild, 5);
   await pause(50);
   return {
     /** The phone tells that a key went down. */
     down: (key: Key): void => {
       el.dispatchEvent(
-        // eslint-disable-next-line @typescript-eslint/no-deprecated -- the editor reads the code
-        new KeyboardEvent("keydown", { key, keyCode: KEYS[key][0], bubbles: true, cancelable: true }),
+        new KeyboardEvent("keydown", {
+          key,
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- the editor reads the code
+          keyCode: KEYS[key][0],
+          bubbles: true,
+          cancelable: true,
+        }),
       );
     },
     /** The phone changes the text for it, unless it is told not to. */
     act: (key: Key): void => {
       const [, inputType, command] = KEYS[key];
-      if (el.dispatchEvent(new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true }))) edit(command);
+      if (
+        el.dispatchEvent(
+          new InputEvent("beforeinput", {
+            inputType,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      )
+        edit(command);
     },
     type: (data: string): void => {
-      el.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+      el.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertText",
+          data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
       edit("insertText", data);
     },
     /** The last paragraph, with | for every new line. */
-    text: (): string => [...el.querySelectorAll(".cm-line")].slice(2).map((line) => line.textContent).join("|"),
+    text: (): string =>
+      [...el.querySelectorAll(".cm-line")]
+        .slice(2)
+        .map((line) => line.textContent)
+        .join("|"),
   };
 }
 

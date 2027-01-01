@@ -20,7 +20,9 @@ export interface Filter {
   /** Only letters without sender, date and amount, of every year. */
   readonly bare: boolean;
 }
-export type PaperworkFile = components["schemas"]["FilesNode"] & { readonly paperwork: Paperwork };
+export type PaperworkFile = components["schemas"]["FilesNode"] & {
+  readonly paperwork: Paperwork;
+};
 
 /** The most files that a search with words answers over all its pages. */
 export const BEST = 200;
@@ -44,7 +46,8 @@ export const filterOf = (query: URLSearchParams): Filter => ({
   bare: query.get("details") === "none",
 });
 
-export const isBare = ({ paperwork }: PaperworkFile): boolean => isEmpty(paperwork);
+export const isBare = ({ paperwork }: PaperworkFile): boolean =>
+  isEmpty(paperwork);
 
 const FILTERS = { type: "files/file", "facet.paperwork": "yes" };
 
@@ -53,17 +56,27 @@ export async function choicesOf(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<{ readonly years: readonly string[]; readonly bare: boolean }> {
-  const query = { ...FILTERS, facets: "paperwork_year,paperwork_details", limit: "1" };
-  const { data } = await createApiClient<paths>(api).GET("/api/v1/search", { params: { query }, signal });
+  const query = {
+    ...FILTERS,
+    facets: "paperwork_year,paperwork_details",
+    limit: "1",
+  };
+  const { data } = await createApiClient<paths>(api).GET("/api/v1/search", {
+    params: { query },
+    signal,
+  });
   const valuesOf = (wanted: string): string[] =>
-    (data.facets.find(({ key }) => key === wanted)?.values ?? []).map(({ value }) => value);
+    (data.facets.find(({ key }) => key === wanted)?.values ?? []).map(
+      ({ value }) => value,
+    );
   return {
     years: valuesOf("paperwork_year").sort((a, b) => b.localeCompare(a)),
     bare: valuesOf("paperwork_details").includes("none"),
   };
 }
 
-const wordsIn = (text: string): string[] => text.toLowerCase().split(/\s+/).filter(Boolean);
+const wordsIn = (text: string): string[] =>
+  text.toLowerCase().split(/\s+/).filter(Boolean);
 
 /** The files of one filter, page by page. */
 export class PaperworkPages {
@@ -103,14 +116,17 @@ export class PaperworkPages {
   async first(): Promise<void> {
     await this.#page();
     // The search learns of a change a moment later; this window knows its own.
-    const early = await this.#read(justNoted().filter((id) => !this.#seen.has(id)));
+    const early = await this.#read(
+      justNoted().filter((id) => !this.#seen.has(id)),
+    );
     const words = wordsIn(this.filter.words);
     const held = early.filter(({ name, paperwork }) => {
       const text = `${name} ${paperwork.supplier ?? ""}`.toLowerCase();
       return words.every((word) => text.includes(word));
     });
     this.#add(held, true);
-    while (this.filter.year && this.more && this.rows.length < YEAR) await this.#page();
+    while (this.filter.year && this.more && this.rows.length < YEAR)
+      await this.#page();
   }
 
   /** Reads on until there are more rows, or no more pages. */
@@ -121,7 +137,9 @@ export class PaperworkPages {
 
   /** Puts what the person just saved into its row, so that nothing has to be read again. */
   note(id: string, paperwork: Paperwork): void {
-    this.rows = this.rows.map((row) => (row.id === id ? { ...row, paperwork } : row));
+    this.rows = this.rows.map((row) =>
+      row.id === id ? { ...row, paperwork } : row,
+    );
   }
 
   async all(): Promise<readonly PaperworkFile[]> {
@@ -140,11 +158,16 @@ export class PaperworkPages {
       ...(words && { query: words, mode: "lexical" }),
       ...(this.#cursor !== null && { cursor: this.#cursor }),
     };
-    const { data } = await createApiClient<paths>(this.#api).GET("/api/v1/search", {
-      params: { query },
-      signal: this.#signal,
-    });
-    const ids = data.items.map(({ id }) => id).filter((id) => !this.#seen.has(id));
+    const { data } = await createApiClient<paths>(this.#api).GET(
+      "/api/v1/search",
+      {
+        params: { query },
+        signal: this.#signal,
+      },
+    );
+    const ids = data.items
+      .map(({ id }) => id)
+      .filter((id) => !this.#seen.has(id));
     const rows = await this.#read(ids);
     this.#cursor = data.next_cursor ?? null;
     this.#found += data.items.length;
@@ -159,17 +182,22 @@ export class PaperworkPages {
   /** The files among `ids` that are paperwork of the filter's year now, in that order. */
   async #read(ids: readonly string[]): Promise<PaperworkFile[]> {
     if (ids.length === 0) return [];
-    const { data } = await createApiClient<paths>(this.#api).POST("/api/files/v1/nodes/stat", {
-      body: { ids: [...ids] },
-      signal: this.#signal,
-    });
+    const { data } = await createApiClient<paths>(this.#api).POST(
+      "/api/files/v1/nodes/stat",
+      {
+        body: { ids: [...ids] },
+        signal: this.#signal,
+      },
+    );
     const known = new Map(data.items.map((item) => [item.id, item]));
     return ids.flatMap((id) => {
       const item = known.get(id);
       const paperwork = item?.paperwork;
       if (!item || !paperwork) return [];
       const { year, bare } = this.filter;
-      const left = (year && !paperwork.document_date?.startsWith(year)) || (bare && !isEmpty(paperwork));
+      const left =
+        (year && !paperwork.document_date?.startsWith(year)) ||
+        (bare && !isEmpty(paperwork));
       return left ? [] : [{ ...item, paperwork }];
     });
   }
@@ -182,8 +210,15 @@ export interface Order {
 }
 
 /** `rows` in `order`; what has no value stands last either way. */
-export function sorted(rows: readonly PaperworkFile[], order: Order, collator: Intl.Collator): PaperworkFile[] {
-  const value = ({ name, paperwork }: PaperworkFile): string | number | null | undefined =>
+export function sorted(
+  rows: readonly PaperworkFile[],
+  order: Order,
+  collator: Intl.Collator,
+): PaperworkFile[] {
+  const value = ({
+    name,
+    paperwork,
+  }: PaperworkFile): string | number | null | undefined =>
     ({
       name,
       supplier: paperwork.supplier,
@@ -196,7 +231,12 @@ export function sorted(rows: readonly PaperworkFile[], order: Order, collator: I
     if (x == null || y == null) return Number(x == null) - Number(y == null);
     if (typeof x === "number" && typeof y === "number")
       // Different currencies cannot be compared, so each stands together.
-      return collator.compare(a.paperwork.currency ?? "", b.paperwork.currency ?? "") || sign * (x - y);
+      return (
+        collator.compare(
+          a.paperwork.currency ?? "",
+          b.paperwork.currency ?? "",
+        ) || sign * (x - y)
+      );
     return sign * collator.compare(String(x), String(y));
   });
 }
@@ -232,12 +272,17 @@ async function foldersOf(
 }
 
 /** What people typed or named, so that no spreadsheet runs it as a formula. */
-const asText = (text: string): string => (/^\s*[=+\-@\uFF0B\uFF0D\uFF1D\uFF20]|^[\t\r\n]/.test(text) ? `'${text}` : text);
+const asText = (text: string): string =>
+  /^\s*[=+\-@\uFF0B\uFF0D\uFF1D\uFF20]|^[\t\r\n]/.test(text)
+    ? `'${text}`
+    : text;
 const quoted = (cell: string): string => `"${cell.replaceAll('"', '""')}"`;
 
 /** Whether `locale` writes `12,50`. */
 const hasComma = (locale: string): boolean =>
-  new Intl.NumberFormat(locale).formatToParts(0.5).some(({ type, value }) => type === "decimal" && value === ",");
+  new Intl.NumberFormat(locale)
+    .formatToParts(0.5)
+    .some(({ type, value }) => type === "decimal" && value === ",");
 
 /**
  * The table of `rows` as CSV, with the byte order mark that spreadsheets need for umlauts. A
@@ -255,15 +300,26 @@ export async function tableOf(
   const folders = await foldersOf(ctx.api, rows, spaces, names, signal);
   const comma = hasComma(ctx.session.locale);
   const lines = rows.map((row) => {
-    const { supplier, document_date: date, amount_minor: amount, currency } = row.paperwork;
+    const {
+      supplier,
+      document_date: date,
+      amount_minor: amount,
+      currency,
+    } = row.paperwork;
     return [
       asText(row.name),
       asText(folders.get(row.parent ?? row.id) ?? ""),
       asText(supplier ?? ""),
       date ?? "",
-      amount == null || !currency ? "" : decimal(amount, currency).replace(".", comma ? "," : "."),
+      amount == null || !currency
+        ? ""
+        : decimal(amount, currency).replace(".", comma ? "," : "."),
       amount == null ? "" : (currency ?? ""),
-      canonicalLink(ctx.api, ctx.basePath, row as Pick<FileNode, "id" | "kind">),
+      canonicalLink(
+        ctx.api,
+        ctx.basePath,
+        row as Pick<FileNode, "id" | "kind">,
+      ),
     ];
   });
   return `\uFEFF${[head, ...lines].map((cells) => `${cells.map(quoted).join(comma ? ";" : ",")}\r\n`).join("")}`;

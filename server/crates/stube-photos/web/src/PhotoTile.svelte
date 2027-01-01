@@ -189,10 +189,14 @@
     />
   {/if}
   {#if asset.favourite}
-    <span class="badge favourite" aria-hidden="true"><Icon name="favourite" size="sm" /></span>
+    <span class="badge favourite" aria-hidden="true">
+      <Icon name="favourite" size="sm" />
+    </span>
   {/if}
   {#if fresh}
-    <span class="badge new" data-new aria-hidden="true">{texts.asset.mark}</span>
+    <span class="badge new" data-new aria-hidden="true">
+      {texts.asset.mark}
+    </span>
   {/if}
   {#if asset.kind === "video"}
     <span class="badge video" aria-hidden="true">
@@ -200,7 +204,9 @@
     </span>
   {/if}
   {#if selecting}
-    <span class="mark" aria-hidden="true">{#if picked}<Icon name="check" size="sm" />{/if}</span>
+    <span class="mark" aria-hidden="true">
+      {#if picked}<Icon name="check" size="sm" />{/if}
+    </span>
   {/if}
 </div>
 

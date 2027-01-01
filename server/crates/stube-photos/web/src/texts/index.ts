@@ -13,7 +13,10 @@ import type { PhonesTexts } from "./phones-en.ts";
 import type { UploadTexts } from "./upload-en.ts";
 
 /** The window's texts. English leaves out what a screen that is fetched later brings itself. */
-export type PhotosTexts = typeof en & { albums?: AlbumsTexts; albumPage?: AlbumPageTexts; albumPhotos?: AlbumPhotosTexts;
+export type PhotosTexts = typeof en & {
+  albums?: AlbumsTexts;
+  albumPage?: AlbumPageTexts;
+  albumPhotos?: AlbumPhotosTexts;
   addAlbum?: AddAlbumTexts;
   phones?: PhonesTexts;
   imports?: ImportTexts;
@@ -40,7 +43,9 @@ export const { texts: pageTexts, load: loadTexts } = catalogue<PhotosTexts>(
 export const translated = (): boolean => pageTexts().failures !== undefined;
 
 /** A failure title written in English beside the request it belongs to, as the page says it. */
-export const said = (title: string): string => pageTexts().failures?.[title] ?? title;
+export const said = (title: string): string =>
+  pageTexts().failures?.[title] ?? title;
 
 /** The texts of the window a component is in; English unless the window provides others. */
-export const photosTexts = (): PhotosTexts => getContext<PhotosTexts | undefined>(PHOTOS_TEXTS) ?? en;
+export const photosTexts = (): PhotosTexts =>
+  getContext<PhotosTexts | undefined>(PHOTOS_TEXTS) ?? en;

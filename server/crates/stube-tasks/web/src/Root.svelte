@@ -341,7 +341,8 @@
       const status = error instanceof ProblemError ? error.status : 0;
       // A missing task or list is not lost access; only the lists themselves are.
       // A refused change can be about a list of somebody else. The next read tells.
-      const partly = status === 403 && read === undefined && lists.some(ofOther);
+      const partly =
+        status === 403 && read === undefined && lists.some(ofOther);
       if (
         ([401, 403].includes(status) && !partly) ||
         (status === 404 && ofLists)
@@ -351,9 +352,9 @@
     }
   }
   async function pages<T>(
-    read: (
-      after: { cursor?: string },
-    ) => Promise<ApiAnswer<{ items: T[]; next_cursor: string | null }>>,
+    read: (after: {
+      cursor?: string;
+    }) => Promise<ApiAnswer<{ items: T[]; next_cursor: string | null }>>,
     current: number,
     ofLists = false,
   ) {
@@ -628,7 +629,9 @@
   function movesTo(row: Row, id: string) {
     const to = lists.find((list) => list.id === id);
     if (!to) return;
-    const others = [to, selected].some((list) => isMine(list) || isChosen(list));
+    const others = [to, selected].some(
+      (list) => isMine(list) || isChosen(list),
+    );
     if ((others && !(mine && isMine(to))) || becomesMine(row, to))
       moving = { row, to };
     else moveTask(row, to);
@@ -802,8 +805,7 @@
         editing = undefined;
         lists = lists.filter((other) => other.id !== list.id);
         notice = {
-          text:
-            t.did.listDeleted(list.name, list.kind === "added"),
+          text: t.did.listDeleted(list.name, list.kind === "added"),
         };
         ctx.navigate("/shopping");
         return true;
@@ -938,8 +940,7 @@
         return;
       }
       if (failure?.type === "urn:stube:problem:tasks:list-not-empty") {
-        message =
-          t.problems.notEmpty;
+        message = t.problems.notEmpty;
         editing = undefined;
         await refresh();
         return;
@@ -957,8 +958,7 @@
         return;
       }
       if (status === 507) {
-        message =
-          t.problems.tooMany;
+        message = t.problems.tooMany;
         await refresh();
         return;
       }
@@ -971,8 +971,7 @@
         const why = editing && failure?.errors[0]?.detail;
         if (why) message = t.problems.refused(why);
         else if (failure?.errors[0]?.pointer === "/assignee")
-          message =
-            t.problems.assignee;
+          message = t.problems.assignee;
         else invalid = true;
         await refresh();
         return;
@@ -993,8 +992,7 @@
         retry = undefined;
         if (write.keep) {
           editing = selected;
-          changed =
-            t.problems.listChanged(listName(selected));
+          changed = t.problems.listChanged(listName(selected));
           focusNext = "[data-editor] input";
         } else {
           editing = undefined;
@@ -1014,8 +1012,7 @@
       ) {
         edited = latest;
         retry = undefined;
-        changed =
-          t.problems.taskChanged(described(latest));
+        changed = t.problems.taskChanged(described(latest));
         focusNext = "[data-editor] input";
         return;
       }
@@ -1024,8 +1021,7 @@
         !reading &&
         original &&
         !rows?.some(
-          (row) =>
-            row.id === original.id && row.revision === original.revision,
+          (row) => row.id === original.id && row.revision === original.revision,
         )
       ) {
         edited = undefined;
@@ -1089,11 +1085,7 @@
     if (!document.hidden) void refresh();
   }}
 />
-<section
-  aria-label={t.page}
-  bind:this={root}
-  {@attach formAboveKeyboard}
->
+<section aria-label={t.page} bind:this={root} {@attach formAboveKeyboard}>
   {#if denied}
     <p role="alert">{t.lists.denied}</p>
   {:else}
@@ -1146,11 +1138,11 @@
                     ? t.mark.you
                     : ownerless(l)
                       ? t.mark.ownerless
-                    : ofOther(l)
-                      ? t.mark.from(ownerOf(l))
-                      : isChosen(l)
-                        ? t.mark.shared
-                        : ""),
+                      : ofOther(l)
+                        ? t.mark.from(ownerOf(l))
+                        : isChosen(l)
+                          ? t.mark.shared
+                          : ""),
               }))}
               value={selected?.id}
               disabled={locked}
@@ -1184,7 +1176,9 @@
       </nav>
       <article>
         <header>
-          <h2 data-item={selected?.kind === "private" ? undefined : selected?.id}>
+          <h2
+            data-item={selected?.kind === "private" ? undefined : selected?.id}
+          >
             {selected ? listName(selected) : t.title}
           </h2>
           {#if owns(selected)}<Button
@@ -1246,7 +1240,11 @@
                       },
                     ]
                   : []),
-                { id: "connect", label: t.lists.connect, onselect: connectPhone },
+                {
+                  id: "connect",
+                  label: t.lists.connect,
+                  onselect: connectPhone,
+                },
               ]}
             />
           </div>
@@ -1257,7 +1255,10 @@
           {:else if mine}
             <Icon name="lock" size="sm" /> {t.audience.you(!looks)}
           {:else if selected?.kind === "added"}
-            <Icon name={isChosen(selected) ? "people" : "household"} size="sm" />
+            <Icon
+              name={isChosen(selected) ? "people" : "household"}
+              size="sm"
+            />
             {isChosen(selected)
               ? t.audience.chosen(peopleOf(selected))
               : t.audience.everyone}
@@ -1358,8 +1359,8 @@
                 />
               </div>
               <Button disabled={blocked} onclick={() => void keepOne()}>
-              {t.cancel}
-            </Button>
+                {t.cancel}
+              </Button>
               <Button
                 type="submit"
                 variant="primary"
@@ -1368,50 +1369,50 @@
                 {t.task.addMany(items.length)}
               </Button>
             {:else}
-            <div class="grow">
-              <TextField
-                label={t.task.label}
-                placeholder={t.task.placeholder}
-                maxlength={200}
-                disabled={blocked}
-                bind:value={label}
-              />
-            </div>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={blocked ||
-                !label.trim() ||
-                (weekly && (!due || (!mine && !assignee)))}
-            >
-              {t.task.add}
-            </Button>
-            <div class="details">
-              <Checkbox
-                label={t.task.weekly}
-                disabled={blocked}
-                bind:checked={weekly}
-              />
-              {#if weekly}
+              <div class="grow">
                 <TextField
-                  type="date"
-                  label={t.task.due}
-                  min="0001-01-01"
-                  max="9999-12-31"
-                  required
+                  label={t.task.label}
+                  placeholder={t.task.placeholder}
+                  maxlength={200}
                   disabled={blocked}
-                  bind:value={due}
+                  bind:value={label}
                 />
-                {#if !mine}
-                  <Select
-                    label={t.task.assigned}
-                    {options}
+              </div>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={blocked ||
+                  !label.trim() ||
+                  (weekly && (!due || (!mine && !assignee)))}
+              >
+                {t.task.add}
+              </Button>
+              <div class="details">
+                <Checkbox
+                  label={t.task.weekly}
+                  disabled={blocked}
+                  bind:checked={weekly}
+                />
+                {#if weekly}
+                  <TextField
+                    type="date"
+                    label={t.task.due}
+                    min="0001-01-01"
+                    max="9999-12-31"
+                    required
                     disabled={blocked}
-                    bind:value={assignee}
+                    bind:value={due}
                   />
+                  {#if !mine}
+                    <Select
+                      label={t.task.assigned}
+                      {options}
+                      disabled={blocked}
+                      bind:value={assignee}
+                    />
+                  {/if}
                 {/if}
-              {/if}
-            </div>
+              </div>
             {/if}
           </form>
         {:else if !selected && !reading && !stale}
@@ -1437,14 +1438,16 @@
               {/if}
             </p>
           {/if}
-          {#if retry && !saving}{t.state.unconfirmed} <Button
+          {#if retry && !saving}{t.state.unconfirmed}
+            <Button
               onclick={() => {
                 if (retry) void save(retry);
               }}
             >
               {t.state.retry}
             </Button>
-          {:else if saving}{t.state.saving}{:else if reading}{t.state.refreshing}
+          {:else if saving}{t.state.saving}{:else if reading}{t.state
+              .refreshing}
           {:else if invalid}{t.state.invalid}
           {:else if message}{message}
           {:else if conflict}{t.state.conflict}
@@ -1531,7 +1534,9 @@
                           t.due,
                         )}
                         <small>
-                          {t.task.due_on(mine ? undefined : name(item.assignee))}<em class={when.tone}>{when.text}</em>
+                          {t.task.due_on(
+                            mine ? undefined : name(item.assignee),
+                          )}<em class={when.tone}>{when.text}</em>
                         </small>{/if}{#if item.repeats_on_phone && !looks}<small
                           id="{uid}-phone-{item.id}"
                         >
@@ -1539,33 +1544,36 @@
                         </small>{/if}
                     </span>
                     {#if !looks}
-                    <div class="actions">
-                    <Button
-                      variant="quiet"
-                      disabled={blocked ||
-                        !!editing ||
-                        !!edited ||
-                        !!item.repeats_on_phone}
-                      aria-label={t.complete.named(action, title)}
-                      aria-describedby={item.repeats_on_phone
-                        ? `${uid}-phone-${item.id}`
-                        : undefined}
-                      onclick={() => {
-                        submit(item);
-                      }}
-                    >
-                      <Icon name={done ? "undo" : "check"} size="sm" />{action}
-                    </Button>
-                    <IconButton
-                      icon="more"
-                      label={t.editNamed(title)}
-                      data-edit={item.id}
-                      disabled={blocked || !!editing || !!edited}
-                      onclick={() => {
-                        editTask(item);
-                      }}
-                    />
-                    </div>
+                      <div class="actions">
+                        <Button
+                          variant="quiet"
+                          disabled={blocked ||
+                            !!editing ||
+                            !!edited ||
+                            !!item.repeats_on_phone}
+                          aria-label={t.complete.named(action, title)}
+                          aria-describedby={item.repeats_on_phone
+                            ? `${uid}-phone-${item.id}`
+                            : undefined}
+                          onclick={() => {
+                            submit(item);
+                          }}
+                        >
+                          <Icon
+                            name={done ? "undo" : "check"}
+                            size="sm"
+                          />{action}
+                        </Button>
+                        <IconButton
+                          icon="more"
+                          label={t.editNamed(title)}
+                          data-edit={item.id}
+                          disabled={blocked || !!editing || !!edited}
+                          onclick={() => {
+                            editTask(item);
+                          }}
+                        />
+                      </div>
                     {/if}
                   {/if}
                 </li>

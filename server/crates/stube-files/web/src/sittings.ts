@@ -36,6 +36,12 @@ export function sittings(saves: readonly Save[], more: boolean): Sitting[] {
 }
 
 function together(save: Save, later: Save): boolean {
-  if (!save.saved_at || !later.saved_at || !save.saved_by || save.saved_by !== later.saved_by) return false;
+  if (
+    !save.saved_at ||
+    !later.saved_at ||
+    !save.saved_by ||
+    save.saved_by !== later.saved_by
+  )
+    return false;
   return Date.parse(later.saved_at) - Date.parse(save.saved_at) < GAP_MS;
 }

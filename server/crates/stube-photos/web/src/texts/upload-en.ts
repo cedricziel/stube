@@ -3,12 +3,14 @@ import type { NOTES } from "../upload-notes.ts";
 import { photosTexts } from "./index.ts";
 
 export const uploadEn = {
-  sharedHome: "Other people can see your home space, so they will see these uploads.",
+  sharedHome:
+    "Other people can see your home space, so they will see these uploads.",
   anyway: "Upload anyway",
   cancel: "Cancel uploads",
   held: "Waiting for your answer",
   adding: "Adding to the album",
-  uploading: (count: number): string => `Uploading ${String(count)} ${count === 1 ? "photo" : "photos"}`,
+  uploading: (count: number): string =>
+    `Uploading ${String(count)} ${count === 1 ? "photo" : "photos"}`,
   notes: undefined as Record<keyof typeof NOTES, string> | undefined,
 };
 

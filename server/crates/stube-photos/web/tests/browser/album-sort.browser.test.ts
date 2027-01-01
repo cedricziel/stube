@@ -59,7 +59,12 @@ async function openAt(width: number, pageSize = 10) {
     module: { id: "photos", version: "0.1.0" },
     route: `/albums/${encodeURIComponent(ID)}`,
   });
-  const state = { title: "Album 1", description: "By the sea", sort: "taken_desc", revision: 1 };
+  const state = {
+    title: "Album 1",
+    description: "By the sea",
+    sort: "taken_desc",
+    revision: 1,
+  };
   const patches: { ifMatch: string | null; raw: string }[] = [];
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, location.origin);
@@ -67,8 +72,13 @@ async function openAt(width: number, pageSize = 10) {
       return Promise.resolve(json({ buckets: [] }));
     if (url.pathname === "/api/photos/v1/albums")
       return Promise.resolve(json({ items: [], next_cursor: null }));
-    if (url.pathname === "/api/photos/v1/assets/state" && init?.method === "POST")
-      return Promise.resolve(json({ results: [{ id: "x", status: "updated" }] }));
+    if (
+      url.pathname === "/api/photos/v1/assets/state" &&
+      init?.method === "POST"
+    )
+      return Promise.resolve(
+        json({ results: [{ id: "x", status: "updated" }] }),
+      );
     if (
       url.pathname.startsWith("/api/photos/v1/assets/") &&
       url.pathname !== "/api/photos/v1/assets/state"
@@ -100,7 +110,8 @@ async function openAt(width: number, pageSize = 10) {
     if (url.pathname.endsWith("/assets")) {
       // A cursor belongs to the sort it was made in: another sort refuses it, as the server does.
       const cursor = url.searchParams.get("cursor");
-      const [made, at] = cursor === null ? [state.sort, "0"] : cursor.split(":").slice(1);
+      const [made, at] =
+        cursor === null ? [state.sort, "0"] : cursor.split(":").slice(1);
       if (made !== state.sort)
         return Promise.resolve(
           json(
@@ -108,9 +119,17 @@ async function openAt(width: number, pageSize = 10) {
               type: "urn:stube:problem:validation",
               title: "Validation failed",
               status: 400,
-              errors: [{ pointer: "/cursor", detail: "That cursor is for another sort" }],
+              errors: [
+                {
+                  pointer: "/cursor",
+                  detail: "That cursor is for another sort",
+                },
+              ],
             },
-            { status: 400, headers: { "content-type": "application/problem+json" } },
+            {
+              status: 400,
+              headers: { "content-type": "application/problem+json" },
+            },
           ),
         );
       const from = Number(at);
@@ -119,7 +138,9 @@ async function openAt(width: number, pageSize = 10) {
         json({
           items: order.slice(from, from + pageSize).map(photo),
           next_cursor:
-            from + pageSize < order.length ? `c:${state.sort}:${String(from + pageSize)}` : null,
+            from + pageSize < order.length
+              ? `c:${state.sort}:${String(from + pageSize)}`
+              : null,
         }),
       );
     }
@@ -146,13 +167,17 @@ async function openAt(width: number, pageSize = 10) {
   return { state, patches };
 }
 
-const dialogEl = () => document.querySelector<HTMLDialogElement>("dialog[open]");
+const dialogEl = () =>
+  document.querySelector<HTMLDialogElement>("dialog[open]");
 const combobox = () => page.getByRole("combobox", { name: "Sort photos" });
 const comboboxEl = () => combobox().element() as HTMLElement;
-const listboxEl = () => document.querySelector<HTMLElement>("[role=listbox][aria-labelledby]");
+const listboxEl = () =>
+  document.querySelector<HTMLElement>("[role=listbox][aria-labelledby]");
 const tiles = (): number[] =>
   [
-    ...document.querySelectorAll<HTMLElement>('[aria-label="Photos in this album"] [role=option]'),
+    ...document.querySelectorAll<HTMLElement>(
+      '[aria-label="Photos in this album"] [role=option]',
+    ),
   ].map((tile) => Number(tile.id.slice(-12)));
 const focusedText = () => (document.activeElement?.textContent ?? "").trim();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
@@ -215,7 +240,9 @@ describe.each([
       expect(tiles()).toEqual([1, 2, 3, 4]);
     });
     const opener = document.activeElement as HTMLElement;
-    expect(opener.getAttribute("aria-label") ?? opener.textContent.trim()).toBe(editOpener(width));
+    expect(opener.getAttribute("aria-label") ?? opener.textContent.trim()).toBe(
+      editOpener(width),
+    );
   });
 
   it("escape_closes_the_open_list_first_and_the_dialog_only_on_the_next_press", async () => {
@@ -249,14 +276,17 @@ describe.each([
     expect(box?.left).toBeGreaterThanOrEqual(0);
     expect(box?.right).toBeLessThanOrEqual(width);
     expect(box?.bottom).toBeLessThanOrEqual(844);
-    for (const option of list?.querySelectorAll<HTMLElement>("[role=option]") ?? []) {
+    for (const option of list?.querySelectorAll<HTMLElement>("[role=option]") ??
+      []) {
       // No label is cut off: the longest one fits its row.
       expect(option.scrollWidth).toBeLessThanOrEqual(option.clientWidth);
     }
     const select = comboboxEl().getBoundingClientRect();
     expect(select.left).toBeGreaterThanOrEqual(0);
     expect(select.right).toBeLessThanOrEqual(width);
-    expect(dialogEl()?.scrollWidth).toBeLessThanOrEqual(dialogEl()?.clientWidth ?? 0);
+    expect(dialogEl()?.scrollWidth).toBeLessThanOrEqual(
+      dialogEl()?.clientWidth ?? 0,
+    );
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
 
@@ -293,7 +323,10 @@ describe.each([
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
 
-    await page.getByRole("dialog").getByRole("button", { name: "Archive" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Archive" })
+      .click();
 
     // Two photos end within a screen, so the next two follow by themselves: only the whole list lasts.
     await waitFor(() => {

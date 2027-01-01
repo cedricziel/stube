@@ -53,14 +53,17 @@ interface Place {
 
 /** Puts line ends back that an undone change had removed. */
 const back = StateEffect.define<readonly Place[]>({
-  map: (places, changes) => places.map(({ at, ending }) => ({ at: changes.mapPos(at, 1), ending })),
+  map: (places, changes) =>
+    places.map(({ at, ending }) => ({ at: changes.mapPos(at, 1), ending })),
 });
 
 const field = StateField.define<Endings>({
   create: () => ({ before: "", usual: "\n", others: RangeSet.of<Other>([]) }),
   update(value, { changes, docChanged, effects }) {
     const add = effects.flatMap((effect) =>
-      effect.is(back) ? effect.value.map(({ at, ending }) => new Other(ending).range(at)) : [],
+      effect.is(back)
+        ? effect.value.map(({ at, ending }) => new Other(ending).range(at))
+        : [],
     );
     if (!docChanged && !add.length) return value;
     const others = value.others.map(changes);
@@ -83,7 +86,11 @@ const undoable = invertedEffects.of(({ startState, changes }) => {
 });
 
 /** The editor's state for `source`, with the cursor at `cursor`. */
-export function stateOf(source: string, extensions: Extension, cursor = 0): EditorState {
+export function stateOf(
+  source: string,
+  extensions: Extension,
+  cursor = 0,
+): EditorState {
   const before = source.startsWith(MARK) ? MARK : "";
   const text = source.slice(before.length);
   const ends = text.match(BREAK) ?? [];
@@ -102,7 +109,11 @@ export function stateOf(source: string, extensions: Extension, cursor = 0): Edit
   return EditorState.create({
     doc,
     selection: { anchor: Math.min(cursor, doc.length) },
-    extensions: [field.init(() => ({ before, usual, others: RangeSet.of(others) })), undoable, extensions],
+    extensions: [
+      field.init(() => ({ before, usual, others: RangeSet.of(others) })),
+      undoable,
+      extensions,
+    ],
   });
 }
 
@@ -110,11 +121,20 @@ export function stateOf(source: string, extensions: Extension, cursor = 0): Edit
  * What makes `state` say `source`, so that the cursor stays in its words and an undo takes back only
  * what was typed here. Undefined when the line ends differ, which no change of the text can say.
  */
-export function towards(state: EditorState, source: string): TransactionSpec | undefined {
+export function towards(
+  state: EditorState,
+  source: string,
+): TransactionSpec | undefined {
   const next = stateOf(source, []);
   const now = state.field(field);
   const then = next.field(field);
-  if (now.others.size || then.others.size || now.before !== then.before || now.usual !== then.usual) return undefined;
+  if (
+    now.others.size ||
+    then.others.size ||
+    now.before !== then.before ||
+    now.usual !== then.usual
+  )
+    return undefined;
   return {
     changes: differences(state.doc, next.doc),
     annotations: Transaction.addToHistory.of(false),
@@ -128,7 +148,10 @@ function differences(a: Text, b: Text): ChangeSpec[] {
   const to = linesOf(b.toString());
   const found: ChangeSpec[] = [];
   let [i, j, at, into] = [0, 0, 0, 0];
-  for (const [n, m] of [...matches(from, to), [from.length, to.length] as const]) {
+  for (const [n, m] of [
+    ...matches(from, to),
+    [from.length, to.length] as const,
+  ]) {
     const old = from.slice(i, n).join("");
     const put = to.slice(j, m).join("");
     if (old !== put) {
@@ -136,7 +159,11 @@ function differences(a: Text, b: Text): ChangeSpec[] {
       let head = 0;
       while (head < most && old[head] === put[head]) head += 1;
       let tail = 0;
-      while (tail < most - head && old[old.length - 1 - tail] === put[put.length - 1 - tail]) tail += 1;
+      while (
+        tail < most - head &&
+        old[old.length - 1 - tail] === put[put.length - 1 - tail]
+      )
+        tail += 1;
       found.push({
         from: at + head,
         to: at + old.length - tail,
@@ -165,7 +192,8 @@ export function sourceOf(state: EditorState): string {
 /** Where `at` in the editor stands in the note's file, in characters. */
 export function placeOf(state: EditorState, at: number): number {
   const { before, usual, others } = state.field(field);
-  let place = before.length + at + (state.doc.lineAt(at).number - 1) * (usual.length - 1);
+  let place =
+    before.length + at + (state.doc.lineAt(at).number - 1) * (usual.length - 1);
   others.between(0, at, (from, _, { ending }) => {
     if (from < at) place += ending.length - usual.length;
   });

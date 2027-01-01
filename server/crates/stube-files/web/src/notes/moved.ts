@@ -11,5 +11,3 @@ export interface MovedNote {
   /** Only the file was moved, so only the file goes back. */
   readonly alone: boolean;
 }
-
-

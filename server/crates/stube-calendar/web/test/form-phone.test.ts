@@ -2,7 +2,11 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { arrow, iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
+import {
+  arrow,
+  iPhone,
+  touchScreen,
+} from "../../../../../web/packages/ui/test/iphone.ts";
 import { club, Fake, newEvent, place } from "./fake.ts";
 
 beforeEach(() => {
@@ -203,7 +207,9 @@ test("the page has its own end again without a keyboard", async () => {
   title.focus();
   keyboard(384, 0);
   await waitFor(() => {
-    expect(parseFloat(getComputedStyle(area).paddingBottom)).toBeGreaterThan(200);
+    expect(parseFloat(getComputedStyle(area).paddingBottom)).toBeGreaterThan(
+      200,
+    );
   });
   // A lower keyboard changes that room, and not what is in view.
   const where = view.getByLabelText("Place");
@@ -251,7 +257,9 @@ test("Save does not take the room of a very low page", async () => {
 test("the calendar is right below the times", async () => {
   const { view, form } = await open(390, 640);
   const of = (name: string) => box(view.getByRole("radiogroup", { name })).top;
-  expect(of("Calendar")).toBeGreaterThan(box(view.getByLabelText("Ends at")).bottom);
+  expect(of("Calendar")).toBeGreaterThan(
+    box(view.getByLabelText("Ends at")).bottom,
+  );
   expect(of("Calendar")).toBeLessThan(
     box(view.getByRole("combobox", { name: "Repeats" })).top,
   );

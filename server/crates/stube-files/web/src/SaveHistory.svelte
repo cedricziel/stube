@@ -89,9 +89,7 @@
   }
 
   const who = ({ saved_by }: Save): string | undefined =>
-    saved_by && names
-      ? (names.get(account(saved_by)) ?? t.left)
-      : undefined;
+    saved_by && names ? (names.get(account(saved_by)) ?? t.left) : undefined;
 
   /** "Saved <when> by <who>", or what is known of a save from before all were kept. */
   function saved(version: Save): string {
@@ -104,10 +102,7 @@
 
   function groupsOf(read: FileVersions): Sitting[] {
     const now: Save[] = read.current ? [read.current] : [];
-    return sittings(
-      [...now, ...(read.items ?? [])],
-      Boolean(read.next_cursor),
-    );
+    return sittings([...now, ...(read.items ?? [])], Boolean(read.next_cursor));
   }
   const wholeOf = (groups: readonly Sitting[]): readonly Sitting[] =>
     groups.filter((group) => group.whole);
@@ -164,7 +159,10 @@
   }
 
   /** `from` with further pages, until one more sitting is whole. */
-  async function onward(from: FileVersions, had: number): Promise<FileVersions> {
+  async function onward(
+    from: FileVersions,
+    had: number,
+  ): Promise<FileVersions> {
     let read = from;
     for (let page = 1; page < PAGES && read.next_cursor; page++) {
       if (!read.keeps_all || wholeOf(groupsOf(read)).length > had) break;
@@ -227,8 +225,7 @@
       if (history.keeps_all) {
         await load();
         message = t.restore.done;
-      }
-      else {
+      } else {
         message = undo ? t.restore.undone : t.restore.donePrevious;
         undo = !undo;
       }

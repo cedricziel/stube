@@ -60,9 +60,15 @@ export async function granted(
   const client = clientOf(api);
   for (const list of [
     (cursor?: string) =>
-      client.GET("/api/v1/shares", { params: { query: { object, ...(cursor && { cursor }) } }, signal }),
+      client.GET("/api/v1/shares", {
+        params: { query: { object, ...(cursor && { cursor }) } },
+        signal,
+      }),
     (cursor?: string) =>
-      client.GET("/api/v1/share-links", { params: { query: { object, ...(cursor && { cursor }) } }, signal }),
+      client.GET("/api/v1/share-links", {
+        params: { query: { object, ...(cursor && { cursor }) } },
+        signal,
+      }),
   ]) {
     let cursor: string | undefined;
     do {
@@ -82,7 +88,10 @@ async function claim(
   signal: AbortSignal,
 ): Promise<{ id: string; fresh: boolean }> {
   try {
-    const { data } = await clientOf(api).POST("/api/files/v1/folders", { body: { parent, name }, signal });
+    const { data } = await clientOf(api).POST("/api/files/v1/folders", {
+      body: { parent, name },
+      signal,
+    });
     return { id: data.id, fresh: true };
   } catch (error) {
     const existing: unknown =

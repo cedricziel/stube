@@ -10,7 +10,13 @@ import { Shelf } from "../../src/notes/shelf.ts";
 import { note as texts } from "../../src/texts/note-en.ts";
 import { window as notes } from "../../src/texts/notes-en.ts";
 import { fileId, problem } from "../../test/fixtures.ts";
-import { BOOK, filled, notePath, type NotesServer, openNotes } from "../../test/notes-server.ts";
+import {
+  BOOK,
+  filled,
+  notePath,
+  type NotesServer,
+  openNotes,
+} from "../../test/notes-server.ts";
 import { saveNow, textOf, write } from "../../test/writing.ts";
 
 const GARDEN = fileId(11);
@@ -221,7 +227,9 @@ it("a_refused_save_keeps_the_newest_text", async () => {
   const { area, ui } = open(server);
   const note = await area();
   server.fail = (method) =>
-    method === "PUT" ? problem(403, "urn:stube:problem:forbidden", "Forbidden") : undefined;
+    method === "PUT"
+      ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+      : undefined;
   write(note, "Beans in June");
   saveNow(note);
   await ui.findByRole("alert", undefined, WAIT);
@@ -240,10 +248,14 @@ it("text_that_is_taken_back_or_given_up_goes", async () => {
   write(note, "Beans in May");
   await isKept(0);
   server.fail = (method) =>
-    method === "PUT" ? problem(403, "urn:stube:problem:forbidden", "Forbidden") : undefined;
+    method === "PUT"
+      ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+      : undefined;
   write(note, "Beans in July");
   saveNow(note);
-  await userEvent.click(await ui.findByRole("button", { name: "Discard my changes" }, WAIT));
+  await userEvent.click(
+    await ui.findByRole("button", { name: "Discard my changes" }, WAIT),
+  );
   await isKept(0);
 });
 
@@ -269,7 +281,10 @@ it("an_undo_after_a_lost_answer_stays_with_the_attempt", async () => {
   await end();
   expect(garden(server)?.text).toBe("Beans in June");
   const [kept] = await device();
-  expect([kept?.text, kept?.attempt?.text]).toEqual(["Beans in May", "Beans in June"]);
+  expect([kept?.text, kept?.attempt?.text]).toEqual([
+    "Beans in May",
+    "Beans in June",
+  ]);
   api.fetch = fetch;
   open(server);
   await vi.waitFor(() => {
@@ -384,17 +399,26 @@ it("two_texts_of_one_note_are_both_kept", async () => {
 
 it("an_unanswered_attempt_is_settled_first", async () => {
   const server = filled();
-  await leftBehind({ text: "Beans in June and July", attempt: await attempt("Beans in June") });
+  await leftBehind({
+    text: "Beans in June and July",
+    attempt: await attempt("Beans in June"),
+  });
   open(server);
   await vi.waitFor(() => {
-    expect(garden(server)).toMatchObject({ text: "Beans in June and July", version: 3 });
+    expect(garden(server)).toMatchObject({
+      text: "Beans in June and July",
+      version: 3,
+    });
   }, WAIT);
   expect(server.writes[0]).toMatchObject({
     key: '"first-key"',
     ifMatch: '"1"',
     text: "Beans in June",
   });
-  expect(server.writes.map((one) => one.text)).toEqual(["Beans in June", "Beans in June and July"]);
+  expect(server.writes.map((one) => one.text)).toEqual([
+    "Beans in June",
+    "Beans in June and July",
+  ]);
   await isKept(0);
 });
 
@@ -403,7 +427,10 @@ it.each(["no space", "no upload"])(
   async (why) => {
     const server = filled();
     elsewhere(server, "Beans in June");
-    await leftBehind({ text: "Beans in May", attempt: await attempt("Beans in June") });
+    await leftBehind({
+      text: "Beans in May",
+      attempt: await attempt("Beans in June"),
+    });
     const { api } = server;
     const fetch = api.fetch.bind(api);
     let blocked = false;
@@ -462,12 +489,21 @@ it("a_text_is_deleted_only_when_the_server_took_what_the_page_shows", async () =
   const desk = new Desk(server.api, texts, new Shelf(ctx, () => undefined));
   try {
     const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
-    const draft = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
+    const draft = {
+      base,
+      book: BOOK,
+      parent: BOOK,
+      name: "Garden.md",
+      text: "Beans in June",
+    };
     expect((await desk.save(GARDEN, draft)).unsure).toBe(true);
     desk.typed(GARDEN, { ...draft, text: "Beans in May" });
     desk.release(GARDEN, base);
     await vi.waitFor(async () => {
-      expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+      expect(garden(server)).toMatchObject({
+        text: "Beans in June",
+        version: 2,
+      });
       expect(await count()).toBe(1);
     }, WAIT);
     lose = false;
@@ -489,68 +525,74 @@ it.each(
   ([403, 404] as const).flatMap((status) =>
     (["stay", "leave"] as const).map((mode) => [status, mode] as const),
   ),
-)("a_refused_undo_while_open_is_dropped_from_the_device: %i %s", async (status, mode) => {
-  const server = filled();
-  const { api } = server;
-  const fetch = api.fetch.bind(api);
-  let puts = 0;
-  api.fetch = async (path, init) => {
-    if (init?.method === "PUT") {
-      puts += 1;
-      if (puts === 1) {
-        await fetch(path, init);
-        throw new TypeError("no answer");
+)(
+  "a_refused_undo_while_open_is_dropped_from_the_device: %i %s",
+  async (status, mode) => {
+    const server = filled();
+    const { api } = server;
+    const fetch = api.fetch.bind(api);
+    let puts = 0;
+    api.fetch = async (path, init) => {
+      if (init?.method === "PUT") {
+        puts += 1;
+        if (puts === 1) {
+          await fetch(path, init);
+          throw new TypeError("no answer");
+        }
+        if (puts === 3)
+          return problem(
+            status,
+            status === 403
+              ? "urn:stube:problem:forbidden"
+              : "urn:stube:problem:not-found",
+            "Refused",
+          );
       }
-      if (puts === 3)
-        return problem(
-          status,
-          status === 403
-            ? "urn:stube:problem:forbidden"
-            : "urn:stube:problem:not-found",
-          "Refused",
-        );
+      return fetch(path, init);
+    };
+    const app = open(server);
+    const note = await app.area();
+    write(note, "Beans in June");
+    saveNow(note);
+    await vi.waitFor(() => {
+      expect(app.said()).toBe("Not saved: no connection");
+    }, WAIT);
+    expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+    write(note, "Beans in May");
+    await isKept(1);
+    if (mode === "stay") saveNow(note);
+    else
+      await userEvent.click(
+        app.ui.getByRole("treeitem", { name: "Backpack repair" }),
+      );
+    const why =
+      status === 403
+        ? "You can view this note but not change it."
+        : "You can no longer open this note.";
+    await vi.waitFor(() => {
+      expect(puts).toBe(3);
+      if (mode === "stay") expect(textOf(note)).toBe("Beans in June");
+      const said = warnings(app);
+      expect(said.split(why).length - 1).toBe(1);
+      expect(said).toMatch(/undo/i);
+    }, WAIT);
+    await isKept(0);
+    expect(await device()).toEqual([]);
+    if (mode === "leave") {
+      fireEvent.click(app.ui.getByRole("treeitem", { name: "Garden" }));
+      expect(textOf(await app.area())).toBe("Beans in June");
     }
-    return fetch(path, init);
-  };
-  const app = open(server);
-  const note = await app.area();
-  write(note, "Beans in June");
-  saveNow(note);
-  await vi.waitFor(() => {
-    expect(app.said()).toBe("Not saved: no connection");
-  }, WAIT);
-  expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
-  write(note, "Beans in May");
-  await isKept(1);
-  if (mode === "stay") saveNow(note);
-  else await userEvent.click(app.ui.getByRole("treeitem", { name: "Backpack repair" }));
-  const why =
-    status === 403
-      ? "You can view this note but not change it."
-      : "You can no longer open this note.";
-  await vi.waitFor(() => {
-    expect(puts).toBe(3);
-    if (mode === "stay") expect(textOf(note)).toBe("Beans in June");
-    const said = warnings(app);
-    expect(said.split(why).length - 1).toBe(1);
-    expect(said).toMatch(/undo/i);
-  }, WAIT);
-  await isKept(0);
-  expect(await device()).toEqual([]);
-  if (mode === "leave") {
-    fireEvent.click(app.ui.getByRole("treeitem", { name: "Garden" }));
-    expect(textOf(await app.area())).toBe("Beans in June");
-  }
-  const sent = puts;
-  await end();
-  const again = open(server);
-  const reopened = await again.area();
-  expect(textOf(reopened)).toBe("Beans in June");
-  await new Promise((done) => setTimeout(done, 600));
-  expect(puts).toBe(sent);
-  expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
-  await isKept(0);
-});
+    const sent = puts;
+    await end();
+    const again = open(server);
+    const reopened = await again.area();
+    expect(textOf(reopened)).toBe("Beans in June");
+    await new Promise((done) => setTimeout(done, 600));
+    expect(puts).toBe(sent);
+    expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+    await isKept(0);
+  },
+);
 
 it.each([
   [403, "next open"],
@@ -611,7 +653,9 @@ it.each([
     write(note, "Beans in May");
     await isKept(mode === "no storage" ? 0 : 1);
     if (mode === "left") {
-      await userEvent.click(app.ui.getByRole("treeitem", { name: "Backpack repair" }));
+      await userEvent.click(
+        app.ui.getByRole("treeitem", { name: "Backpack repair" }),
+      );
       await third;
       const closing = app.close();
       release();
@@ -632,7 +676,10 @@ it.each([
       refuse = false;
       const again = open(server);
       expect(textOf(await again.area())).toBe("Beans in June");
-      expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+      expect(garden(server)).toMatchObject({
+        text: "Beans in June",
+        version: 2,
+      });
       await isKept(0);
       return;
     }
@@ -645,9 +692,15 @@ it.each([
           ? problem(404, "urn:stube:problem:not-found", "Not found")
           : undefined;
       const again = open(server, "/");
-      await userEvent.click(await again.ui.findByRole("button", { name: "Show my text" }, WAIT));
-      const dialog = within(await again.ui.findByRole("dialog", undefined, WAIT));
-      expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe("Beans in May");
+      await userEvent.click(
+        await again.ui.findByRole("button", { name: "Show my text" }, WAIT),
+      );
+      const dialog = within(
+        await again.ui.findByRole("dialog", undefined, WAIT),
+      );
+      expect(
+        dialog.getByRole("region", { name: "Your text" }).textContent,
+      ).toBe("Beans in May");
       expect(await count()).toBe(1);
       return;
     }
@@ -655,7 +708,10 @@ it.each([
     const again = open(server);
     const reopened = await again.area();
     await vi.waitFor(() => {
-      expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+      expect(garden(server)).toMatchObject({
+        text: "Beans in May",
+        version: 3,
+      });
     }, WAIT);
     expect(textOf(reopened)).toBe("Beans in May");
     expect(
@@ -730,9 +786,15 @@ it.each(["retry", "typing", "rescue", "hidden"] as const)(
           ? problem(404, "urn:stube:problem:not-found", "Not found")
           : undefined;
       const again = open(server, "/");
-      await userEvent.click(await again.ui.findByRole("button", { name: "Show my text" }, WAIT));
-      const dialog = within(await again.ui.findByRole("dialog", undefined, WAIT));
-      expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe("Beans in May");
+      await userEvent.click(
+        await again.ui.findByRole("button", { name: "Show my text" }, WAIT),
+      );
+      const dialog = within(
+        await again.ui.findByRole("dialog", undefined, WAIT),
+      );
+      expect(
+        dialog.getByRole("region", { name: "Your text" }).textContent,
+      ).toBe("Beans in May");
       expect(await count()).toBe(1);
       return;
     }
@@ -740,7 +802,10 @@ it.each(["retry", "typing", "rescue", "hidden"] as const)(
     if (mode === "retry") {
       await userEvent.click(app.ui.getByRole("button", { name: "Save note" }));
       await vi.waitFor(() => {
-        expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+        expect(garden(server)).toMatchObject({
+          text: "Beans in May",
+          version: 3,
+        });
       }, WAIT);
       expect(textOf(await app.area())).toBe("Beans in May");
       await isKept(0);
@@ -748,12 +813,15 @@ it.each(["retry", "typing", "rescue", "hidden"] as const)(
     }
     const typed = await app.area();
     write(typed, "Beans in May and peas");
-    await vi.waitFor(() => {
-      expect(garden(server)).toMatchObject({
-        text: "Beans in May and peas",
-        version: 3,
-      });
-    }, { timeout: 9000 });
+    await vi.waitFor(
+      () => {
+        expect(garden(server)).toMatchObject({
+          text: "Beans in May and peas",
+          version: 3,
+        });
+      },
+      { timeout: 9000 },
+    );
     expect(textOf(typed)).toBe("Beans in May and peas");
     await isKept(0);
   },
@@ -768,7 +836,8 @@ it("a_refused_lost_undo_during_close_keeps_the_undo_without_its_withdrawn_attemp
     if (init?.method === "PUT") {
       puts += 1;
       if (puts === 1) throw new TypeError("no connection");
-      if (puts >= 2) return problem(403, "urn:stube:problem:forbidden", "Refused");
+      if (puts >= 2)
+        return problem(403, "urn:stube:problem:forbidden", "Refused");
     }
     return fetch(path, init);
   };
@@ -816,7 +885,8 @@ it("a_refused_lost_undo_then_newer_typing_reopens_without_withdrawn_words", asyn
     if (init?.method === "PUT") {
       puts += 1;
       if (puts === 1 || offline) throw new TypeError("no connection");
-      if (puts === 2) return problem(403, "urn:stube:problem:forbidden", "Refused");
+      if (puts === 2)
+        return problem(403, "urn:stube:problem:forbidden", "Refused");
     }
     return fetch(path, init);
   };
@@ -963,7 +1033,8 @@ it.each(["failed read", "remote diverged"] as const)(
     allow();
     const again = open(server);
     const reopened = await again.area();
-    const remote = mode === "failed read" ? "Beans in June" : "Beans in June and peas";
+    const remote =
+      mode === "failed read" ? "Beans in June" : "Beans in June and peas";
     const version = mode === "failed read" ? 2 : 3;
     await vi.waitFor(() => {
       expect(garden(server)).toMatchObject({ text: remote, version });
@@ -1034,7 +1105,13 @@ it("a_refused_undo_reopened_while_still_refused_warns_once_and_drops_it", async 
 
 describe("the desk behind an open page", () => {
   const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
-  const page = (text: string) => ({ base, book: BOOK, parent: BOOK, name: "Garden.md", text });
+  const page = (text: string) => ({
+    base,
+    book: BOOK,
+    parent: BOOK,
+    name: "Garden.md",
+    text,
+  });
   const desks: Desk[] = [];
   const deskOf = async (server: NotesServer): Promise<Desk> => {
     const { ctx, unmount } = openNotes(server, "/");
@@ -1067,7 +1144,13 @@ describe("the desk behind an open page", () => {
     };
     const desk = await deskOf(server);
     const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
-    const june = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
+    const june = {
+      base,
+      book: BOOK,
+      parent: BOOK,
+      name: "Garden.md",
+      text: "Beans in June",
+    };
     const saving = desk.save(GARDEN, june);
     await vi.waitFor(() => {
       expect(held).toBe(true);
@@ -1080,7 +1163,10 @@ describe("the desk behind an open page", () => {
     desk.release(GARDEN, base);
     await new Promise((done) => setTimeout(done, 600));
     expect([garden(server)?.text, await count()]).toEqual(["Beans in June", 1]);
-    const { written, unsure } = await desk.save(GARDEN, { ...june, text: "Beans in May" });
+    const { written, unsure } = await desk.save(GARDEN, {
+      ...june,
+      text: "Beans in May",
+    });
     expect(unsure).toBeUndefined();
     expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
     desk.release(GARDEN, written?.base);
@@ -1096,7 +1182,8 @@ describe("the desk behind an open page", () => {
     api.fetch = async (path, init) => {
       if (init?.method !== "PUT") return fetch(path, init);
       puts += 1;
-      if (puts > 2 && !room) return problem(507, INSUFFICIENT_STORAGE, "No space");
+      if (puts > 2 && !room)
+        return problem(507, INSUFFICIENT_STORAGE, "No space");
       const answer = await fetch(path, init);
       if (puts === 1) throw new TypeError("no answer");
       return answer;
@@ -1121,7 +1208,10 @@ describe("the desk behind an open page", () => {
       const server = filled();
       elsewhere(server, "Beans in June");
       offline(server);
-      await leftBehind({ text: "Beans in May", attempt: await attempt("Beans in June") });
+      await leftBehind({
+        text: "Beans in May",
+        attempt: await attempt("Beans in June"),
+      });
       const desk = await deskOf(server);
       // The page opens with the undone text, and the person types on.
       expect((await desk.left(GARDEN))?.text).toBe("Beans in May");
@@ -1137,7 +1227,10 @@ describe("the desk behind an open page", () => {
     const server = filled();
     elsewhere(server, "Beans in June");
     offline(server);
-    await leftBehind({ text: "Beans in May", attempt: await attempt("Beans in June") });
+    await leftBehind({
+      text: "Beans in May",
+      attempt: await attempt("Beans in June"),
+    });
     const desk = await deskOf(server);
     await desk.left(GARDEN);
     await desk.resume(() => undefined);
@@ -1157,7 +1250,8 @@ it("a_text_that_becomes_free_later_is_saved_too", async () => {
   let held = false;
   let away = true;
   api.fetch = async (path, init) => {
-    if (init?.method === "PUT" && held && away) throw new TypeError("no connection");
+    if (init?.method === "PUT" && held && away)
+      throw new TypeError("no connection");
     if (init?.method === "PUT" && !held) {
       held = true;
       await new Promise<void>((_, failed) => {
@@ -1196,30 +1290,42 @@ it("a_text_that_becomes_free_later_is_saved_too", async () => {
 describe("a note the person cannot open any more", () => {
   const lost = async (status = 404) => {
     const server = filled();
-    await leftBehind({ text: "Beans in June", attempt: await attempt("Beans in Ju") });
+    await leftBehind({
+      text: "Beans in June",
+      attempt: await attempt("Beans in Ju"),
+    });
     if (status === 404) server.files.delete(GARDEN);
     server.fail = (_, path) =>
       path.includes(GARDEN.split(":").at(-1) ?? "")
         ? problem(status, "urn:stube:problem:not-found", "Not found")
         : undefined;
     const app = open(server, "/");
-    await userEvent.click(await app.ui.findByRole("button", { name: "Show my text" }, WAIT));
+    await userEvent.click(
+      await app.ui.findByRole("button", { name: "Show my text" }, WAIT),
+    );
     const dialog = within(await app.ui.findByRole("dialog", undefined, WAIT));
-    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe("Beans in June");
+    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(
+      "Beans in June",
+    );
     return { ...app, server, dialog };
   };
 
-  it.each([404, 403])("without_access_the_words_can_be_saved: %i", async (status) => {
-    const { server, dialog } = await lost(status);
-    expect(await count()).toBe(1);
-    await userEvent.click(dialog.getByRole("button", { name: "Save as a new note" }));
-    await isKept(0);
-    const made = [...server.files].filter(
-      ([id, one]) => id !== GARDEN && one.text === "Beans in June",
-    );
-    expect(made).toHaveLength(1);
-    expect(made[0]?.[1].parent).toBe(BOOK);
-  });
+  it.each([404, 403])(
+    "without_access_the_words_can_be_saved: %i",
+    async (status) => {
+      const { server, dialog } = await lost(status);
+      expect(await count()).toBe(1);
+      await userEvent.click(
+        dialog.getByRole("button", { name: "Save as a new note" }),
+      );
+      await isKept(0);
+      const made = [...server.files].filter(
+        ([id, one]) => id !== GARDEN && one.text === "Beans in June",
+      );
+      expect(made).toHaveLength(1);
+      expect(made[0]?.[1].parent).toBe(BOOK);
+    },
+  );
 
   it("without_access_the_words_can_be_copied_and_stay", async () => {
     const { dialog, server } = await lost();
@@ -1233,18 +1339,24 @@ describe("a note the person cannot open any more", () => {
     expect(writing).toHaveBeenLastCalledWith("Beans in June");
     await new Promise((done) => setTimeout(done, 300));
     expect(await count()).toBe(1);
-    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe("Beans in June");
+    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe(
+      "Beans in June",
+    );
     expect(server.writes).toEqual([]);
   });
 
   it("the_words_are_deleted_only_after_a_question", async () => {
     const { ui, dialog, server } = await lost();
     const ask = () =>
-      userEvent.click(dialog.getByRole("button", { name: "Delete from this device" }));
+      userEvent.click(
+        dialog.getByRole("button", { name: "Delete from this device" }),
+      );
     await ask();
     await dialog.findByText(/Stube has no other copy of it/, undefined, WAIT);
     const cancel = dialog.getByRole("button", { name: "Cancel" });
-    expect((cancel.getRootNode() as Document | ShadowRoot).activeElement).toBe(cancel);
+    expect((cancel.getRootNode() as Document | ShadowRoot).activeElement).toBe(
+      cancel,
+    );
     await userEvent.click(cancel);
     expect(await count()).toBe(1);
     await ask();
@@ -1258,10 +1370,13 @@ describe("a note the person cannot open any more", () => {
     const { server, dialog, ui } = await lost();
     const { fail } = server;
     server.fail = (method, path, init) => {
-      if (method === "POST" && path.endsWith("/files")) throw new TypeError("no connection");
+      if (method === "POST" && path.endsWith("/files"))
+        throw new TypeError("no connection");
       return fail?.(method, path, init);
     };
-    await userEvent.click(dialog.getByRole("button", { name: "Save as a new note" }));
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Save as a new note" }),
+    );
     await dialog.findByRole("alert", undefined, WAIT);
     await userEvent.click(dialog.getByRole("button", { name: "Later" }));
     await ui.findByRole("button", { name: "Show my text" }, WAIT);
@@ -1273,14 +1388,18 @@ describe("a note the person cannot open any more", () => {
     const { area, ui } = open(server);
     const note = await area();
     server.fail = (method) =>
-      method === "PUT" ? problem(403, "urn:stube:problem:forbidden", "Forbidden") : undefined;
+      method === "PUT"
+        ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+        : undefined;
     write(note, "Beans in June");
     saveNow(note);
-    await userEvent.click(await ui.findByRole("button", { name: "Save a copy in my Home" }, WAIT));
-    await isKept(0);
-    expect([...server.files.values()].filter((one) => one.text === "Beans in June")).toHaveLength(
-      1,
+    await userEvent.click(
+      await ui.findByRole("button", { name: "Save a copy in my Home" }, WAIT),
     );
+    await isKept(0);
+    expect(
+      [...server.files.values()].filter((one) => one.text === "Beans in June"),
+    ).toHaveLength(1);
   });
 });
 
@@ -1294,7 +1413,11 @@ it("without_storage_it_says_so", async () => {
   offline(server);
   write(note, "Beans in June");
   saveNow(note);
-  await ui.findByText(/This browser does not keep unsaved text/, undefined, WAIT);
+  await ui.findByText(
+    /This browser does not keep unsaved text/,
+    undefined,
+    WAIT,
+  );
   server.fail = undefined;
   saveNow(note);
   await vi.waitFor(() => {

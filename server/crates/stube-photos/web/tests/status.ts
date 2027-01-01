@@ -16,7 +16,8 @@ export const pageStatus = (): HTMLElement => {
     .getAllByRole("status")
     .filter((region) => region.closest("dialog") === null);
   const [only] = regions;
-  if (regions.length !== 1 || !only) throw new Error("expected one page status region");
+  if (regions.length !== 1 || !only)
+    throw new Error("expected one page status region");
   return only;
 };
 
@@ -43,8 +44,12 @@ export function recordStatus(region: HTMLElement): { stop: () => string[] } {
       const texts: string[] = [];
       for (const [index, record] of records.entries()) {
         if (record.type !== "characterData") continue;
-        const next = records.slice(index + 1).find((later) => later.target === record.target);
-        texts.push(next ? (next.oldValue ?? "") : (record.target.textContent ?? ""));
+        const next = records
+          .slice(index + 1)
+          .find((later) => later.target === record.target);
+        texts.push(
+          next ? (next.oldValue ?? "") : (record.target.textContent ?? ""),
+        );
       }
       return texts;
     },

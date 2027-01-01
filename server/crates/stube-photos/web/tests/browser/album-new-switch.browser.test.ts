@@ -30,7 +30,10 @@ it("the_switches_stay_in_one_row_with_their_numbers_on_a_phone", async () => {
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route: "/albums" });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route: "/albums",
+  });
   // Ten and more in each, the widest the numbers get in a real household.
   const items = Array.from({ length: 12 }, (_, n) => album(n + 1));
   ctx.api.fetch = () =>
@@ -42,16 +45,25 @@ it("the_switches_stay_in_one_row_with_their_numbers_on_a_phone", async () => {
   const handle = mount(element, ctx);
   mounted.push(() => void handle.unmount());
 
-  const buttons = () => [...document.querySelectorAll<HTMLElement>('[aria-label="Albums to show"] button')];
+  const buttons = () => [
+    ...document.querySelectorAll<HTMLElement>(
+      '[aria-label="Albums to show"] button',
+    ),
+  ];
   await waitFor(() => {
-    expect(buttons().map((button) => /12\s*new/.test(button.textContent))).toEqual([true, true, false]);
+    expect(
+      buttons().map((button) => /12\s*new/.test(button.textContent)),
+    ).toEqual([true, true, false]);
   });
 
-  const [mine, shared, links] = buttons().map((button) => button.getBoundingClientRect());
+  const [mine, shared, links] = buttons().map((button) =>
+    button.getBoundingClientRect(),
+  );
   if (!mine || !shared || !links) throw new Error("expected three switches");
   // One row, which scrolls sideways where the numbers make it too long for the phone.
   expect(shared.top).toBe(mine.top);
   expect(links.top).toBe(mine.top);
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
-  for (const button of buttons()) expect(button.scrollHeight).toBeLessThanOrEqual(button.clientHeight);
+  for (const button of buttons())
+    expect(button.scrollHeight).toBeLessThanOrEqual(button.clientHeight);
 });

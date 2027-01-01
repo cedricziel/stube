@@ -13,7 +13,13 @@ beforeAll(polyfillDialog);
 
 const link = {
   id: "stube:core:link:00000000-0000-7000-8000-000000000001",
-  object: { id: asset(1), type: "photos/asset", title: "IMG 1", icon: "asset", deep_link: "/x" },
+  object: {
+    id: asset(1),
+    type: "photos/asset",
+    title: "IMG 1",
+    icon: "asset",
+    deep_link: "/x",
+  },
   role: "viewer",
   has_password: true,
   created_at: "2026-12-01T10:00:00Z",
@@ -21,9 +27,18 @@ const link = {
 };
 
 function dialog(state: string, texts = de): void {
-  const base = createTestContext({ module: { id: "photos", version: "0.1.0" }, route: "/" });
-  const ctx = { ...base, api: { ...base.api, fetch: () => Promise.resolve(json({ state })) } };
-  render(PhotoLink, { props: { open: true, ctx, id: asset(1), motion: false }, context: new Map([[PHOTOS_TEXTS, texts]]) });
+  const base = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route: "/",
+  });
+  const ctx = {
+    ...base,
+    api: { ...base.api, fetch: () => Promise.resolve(json({ state })) },
+  };
+  render(PhotoLink, {
+    props: { open: true, ctx, id: asset(1), motion: false },
+    context: new Map([[PHOTOS_TEXTS, texts]]),
+  });
 }
 
 describe("Links in German", () => {
@@ -31,16 +46,22 @@ describe("Links in German", () => {
     open("/albums", {
       texts: de,
       other: (url, init) => {
-        if (url.pathname === "/api/v1/share-links") return json({ items: [link], next_cursor: null });
-        if (init?.method === "DELETE") return new Response(null, { status: 204 });
+        if (url.pathname === "/api/v1/share-links")
+          return json({ items: [link], next_cursor: null });
+        if (init?.method === "DELETE")
+          return new Response(null, { status: 204 });
         return undefined;
       },
     });
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Geteilte Links" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Geteilte Links" }),
+    );
     const list = await screen.findByRole("list", { name: "Geteilte Links" });
     expect(list.textContent).toMatch(/Gültig bis .* · Passwort/);
-    await fireEvent.click(within(list).getByRole("button", { name: "Link beenden: IMG 1" }));
+    await fireEvent.click(
+      within(list).getByRole("button", { name: "Link beenden: IMG 1" }),
+    );
 
     expect(await screen.findByText("Link beendet")).toBeTruthy();
     expect(screen.getByText("Keine geteilten Links")).toBeTruthy();
@@ -51,7 +72,11 @@ describe("Links in German", () => {
 
     const shown = within(screen.getByRole("dialog", { name: "Link teilen" }));
     expect(shown.getByRole("button", { name: "Schließen" })).toBeTruthy();
-    expect(await shown.findByText("Ein Link kann erstellt werden, sobald die Vorschau dieses Fotos fertig ist.")).toBeTruthy();
+    expect(
+      await shown.findByText(
+        "Ein Link kann erstellt werden, sobald die Vorschau dieses Fotos fertig ist.",
+      ),
+    ).toBeTruthy();
   });
 
   it("speaks_formally_when_asked_to", async () => {

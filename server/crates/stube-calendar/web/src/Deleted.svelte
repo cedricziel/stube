@@ -32,15 +32,16 @@
   const until = ({ restorable_until: day }: Calendar) =>
     day
       ? t.deleted.until(
-          new Intl.DateTimeFormat(locale, { dateStyle: "long" }).format(new Date(day)),
+          new Intl.DateTimeFormat(locale, { dateStyle: "long" }).format(
+            new Date(day),
+          ),
         )
       : "";
 
   /** What a person can do about a failure that did not end their access. */
   function refused(error: unknown, words: string) {
     if (ctx.signal.aborted) return;
-    if (signedOut(error))
-      failed = t.deleted.signedOut;
+    if (signedOut(error)) failed = t.deleted.signedOut;
     else if (error instanceof ProblemError && error.status === 403)
       done(undefined, error);
     else if (error instanceof ProblemError && error.status === 429) {
@@ -65,19 +66,18 @@
     failed = undefined;
     const header = (keys[place.id] ??= newKey());
     try {
-      const { data } = await clientOf(ctx).POST("/api/calendar/v1/calendars/{id}/restore", {
-        params: { path: { id: local(place.id) }, header },
-      });
+      const { data } = await clientOf(ctx).POST(
+        "/api/calendar/v1/calendars/{id}/restore",
+        {
+          params: { path: { id: local(place.id) }, header },
+        },
+      );
       done(data);
     } catch (error) {
       if (error instanceof ProblemError && error.status === 404) {
         await load();
         failed ??= t.deleted.tooLate(place.name);
-      } else
-        refused(
-          error,
-          t.unanswered.restored,
-        );
+      } else refused(error, t.unanswered.restored);
     } finally {
       busy = undefined;
     }

@@ -52,11 +52,16 @@ async function openAlbum(width: number) {
   });
   ctx.api.fetch = async (target, init) => {
     const url = new URL(target, location.origin);
-    if (url.pathname === "/api/photos/v1/timeline/buckets") return json({ buckets: [] });
-    if (url.pathname === `/api/photos/v1/albums/${UUID}/assets/remove` && init?.method === "POST") {
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return json({ buckets: [] });
+    if (
+      url.pathname === `/api/photos/v1/albums/${UUID}/assets/remove` &&
+      init?.method === "POST"
+    ) {
       posts.push(typeof init.body === "string" ? init.body : "");
       await gate;
-      const wanted = (JSON.parse(posts.at(-1) ?? "{}") as { assets: string[] }).assets;
+      const wanted = (JSON.parse(posts.at(-1) ?? "{}") as { assets: string[] })
+        .assets;
       for (const asset of wanted)
         present.splice(
           present.findIndex((n) => id(n) === asset),
@@ -89,17 +94,24 @@ async function openAlbum(width: number) {
   };
 }
 
-const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
+const tiles = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+];
 const viewer = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const button = (name: string) => {
-  const found = [...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+  const found = [
+    ...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? []),
+  ].find(
     // The narrow and the wide form of an action are both there; only one of them is shown.
-    (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name && b.checkVisibility(),
+    (b) =>
+      (b.getAttribute("aria-label") ?? b.textContent.trim()) === name &&
+      b.checkVisibility(),
   );
   if (!found) throw new Error(`no ${name} button`);
   return found;
 };
-const status = () => viewer()?.querySelector('[role="status"]')?.textContent ?? "";
+const status = () =>
+  viewer()?.querySelector('[role="status"]')?.textContent ?? "";
 
 describe.each([
   ["phone 320", 320],
@@ -121,7 +133,9 @@ describe.each([
     // On a phone the action is behind "More".
     if (width < 496) {
       await waitFor(() => {
-        expect(button("More").getBoundingClientRect().height).toBeGreaterThan(0);
+        expect(button("More").getBoundingClientRect().height).toBeGreaterThan(
+          0,
+        );
       });
       await userEvent.click(button("More"));
     }
@@ -129,8 +143,12 @@ describe.each([
     const box = remove.getBoundingClientRect();
     expect(box.left).toBeGreaterThanOrEqual(0);
     expect(box.right).toBeLessThanOrEqual(window.innerWidth);
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
-    expect(viewer()?.scrollWidth).toBeLessThanOrEqual(viewer()?.clientWidth ?? 0);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      window.innerWidth,
+    );
+    expect(viewer()?.scrollWidth).toBeLessThanOrEqual(
+      viewer()?.clientWidth ?? 0,
+    );
     expect(remove.textContent.trim()).toBe("Remove from album");
 
     await userEvent.click(remove);
@@ -146,7 +164,9 @@ describe.each([
       expect(tiles()).toHaveLength(2);
     });
     await waitFor(() => {
-      expect(status()).toBe("Removed from this album. It's still in your library.");
+      expect(status()).toBe(
+        "Removed from this album. It's still in your library.",
+      );
     });
     expect(viewer()?.getAttribute("aria-labelledby")).not.toBeNull();
     expect(document.activeElement).toBe(next);

@@ -24,7 +24,12 @@ function parameters(header: string): Map<string, string> {
     if (name === undefined || raw === undefined) continue;
     const key = name.toLowerCase();
     if (found.has(key)) continue;
-    found.set(key, raw.startsWith('"') ? raw.slice(1, -1).replace(/\\(.)/g, "$1") : raw.trim());
+    found.set(
+      key,
+      raw.startsWith('"')
+        ? raw.slice(1, -1).replace(/\\(.)/g, "$1")
+        : raw.trim(),
+    );
   }
   return found;
 }
@@ -51,8 +56,13 @@ function safe(name: string): string | undefined {
  * The name the server gave the file in `Content-Disposition`: `filename*` (RFC 8187) first, then
  * `filename`, else `fallback`. Whatever it is, it is a bare file name.
  */
-export function filenameFrom(disposition: string | null, fallback: string): string {
-  const named = disposition ? parameters(disposition) : new Map<string, string>();
+export function filenameFrom(
+  disposition: string | null,
+  fallback: string,
+): string {
+  const named = disposition
+    ? parameters(disposition)
+    : new Map<string, string>();
   const star = named.get("filename*");
   const plain = named.get("filename");
   return (
@@ -66,7 +76,10 @@ export function filenameFrom(disposition: string | null, fallback: string): stri
  * The name of a Live Photo's clip when it is downloaded beside its still `stillName`: the same
  * name with the extension its media type says (an MP4, else a QuickTime movie).
  */
-export function clipName(stillName: string, contentType: string | null): string {
+export function clipName(
+  stillName: string,
+  contentType: string | null,
+): string {
   const dot = stillName.lastIndexOf(".");
   const stem = dot > 0 ? stillName.slice(0, dot) : stillName;
   const type = contentType?.split(";")[0]?.trim().toLowerCase();

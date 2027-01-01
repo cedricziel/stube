@@ -189,7 +189,10 @@ describe("Album sort and the photos already read", () => {
     const server = sortServer({ holdPatch: () => held.promise });
     const app = open(albumPath(A), {
       ...server.options,
-      detail: (url) => (url.pathname.endsWith(UUID_A) ? server.options.detail() : json(detailOf(2))),
+      detail: (url) =>
+        url.pathname.endsWith(UUID_A)
+          ? server.options.detail()
+          : json(detailOf(2)),
     });
     await heading("Album 1");
     const dialog = await openEdit();
@@ -204,7 +207,9 @@ describe("Album sort and the photos already read", () => {
     held.release();
     await settle();
 
-    expect(screen.getByRole("heading", { level: 1, name: "Album 2" })).not.toBeNull();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Album 2" }),
+    ).not.toBeNull();
     expect(server.reads).toHaveLength(1);
     // The server model answers album 1's photos itself; the one read the app counts is album 2's.
     expect(app.photoRequests()).toHaveLength(1);

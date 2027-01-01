@@ -169,7 +169,9 @@ describe("Open with", () => {
     await waitFor(() => {
       expect(el.textContent).toContain("Mit Musik öffnen");
     });
-    const remove = el.querySelector("[role=menuitem][aria-keyshortcuts=Delete]");
+    const remove = el.querySelector(
+      "[role=menuitem][aria-keyshortcuts=Delete]",
+    );
     expect(remove?.textContent).toContain("Entf");
     expect(remove?.textContent).not.toContain("Delete");
   });

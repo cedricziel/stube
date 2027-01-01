@@ -1,6 +1,13 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { add, dialog, mountPicker, ok, radios, world } from "./album-picker-helpers.ts";
+import {
+  add,
+  dialog,
+  mountPicker,
+  ok,
+  radios,
+  world,
+} from "./album-picker-helpers.ts";
 import { album, detailOf, json, pageOf, problem } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 
@@ -8,9 +15,25 @@ beforeAll(polyfillDialog);
 
 const SAM = "stube:core:account:0190aa00-0000-7000-8000-0000000000a1";
 const ROBIN = "stube:core:account:0190aa00-0000-7000-8000-0000000000a2";
-const lake = album(5, { title: "Lake", count: 3, role: "contributor", owner: SAM, shared: true });
-const garden = album(6, { title: "Garden", role: "viewer", owner: SAM, shared: true });
-const party = album(7, { title: "Party", role: "contributor", owner: SAM, shared: true });
+const lake = album(5, {
+  title: "Lake",
+  count: 3,
+  role: "contributor",
+  owner: SAM,
+  shared: true,
+});
+const garden = album(6, {
+  title: "Garden",
+  role: "viewer",
+  owner: SAM,
+  shared: true,
+});
+const party = album(7, {
+  title: "Party",
+  role: "contributor",
+  owner: SAM,
+  shared: true,
+});
 const members = () =>
   json({
     items: [
@@ -20,20 +43,31 @@ const members = () =>
     next_cursor: null,
   });
 const detail = () =>
-  json(detailOf(5, { role: "contributor", owner: SAM, audience: { everyone: false, accounts: [SAM, ROBIN] } }));
+  json(
+    detailOf(5, {
+      role: "contributor",
+      owner: SAM,
+      audience: { everyone: false, accounts: [SAM, ROBIN] },
+    }),
+  );
 
 describe("AlbumPicker with albums others share", () => {
   it("picker_lists_albums_one_may_add_to", async () => {
     // The second page is read too: an album further down would otherwise be missing.
     const { api } = world({
-      shared: (url) => (url.searchParams.has("cursor") ? pageOf([party]) : pageOf([lake, garden], "next")),
+      shared: (url) =>
+        url.searchParams.has("cursor")
+          ? pageOf([party])
+          : pageOf([lake, garden], "next"),
       members,
       detail,
     });
     const onsubmit = vi.fn(ok);
     mountPicker(api, onsubmit);
 
-    const group = await within(dialog()).findByRole("group", { name: "Shared with me" });
+    const group = await within(dialog()).findByRole("group", {
+      name: "Shared with me",
+    });
     expect(within(group).getAllByRole("radio")).toHaveLength(2);
     expect(within(group).getByRole("radio", { name: /Lake/ })).not.toBeNull();
     expect(within(group).getByText("Shared by Sam · 3 items")).not.toBeNull();
@@ -57,7 +91,9 @@ describe("AlbumPicker with albums others share", () => {
     expect(onsubmit).not.toHaveBeenCalled();
     answer(detail());
 
-    expect(await screen.findByText(/^Sam and Robin can see what you add\./)).not.toBeNull();
+    expect(
+      await screen.findByText(/^Sam and Robin can see what you add\./),
+    ).not.toBeNull();
     await fireEvent.click(add());
     await waitFor(() => {
       expect(onsubmit).toHaveBeenCalledTimes(1);
@@ -76,7 +112,10 @@ describe("AlbumPicker with albums others share", () => {
   });
 
   it("without_an_album_to_add_to_the_picker_is_as_it_was", async () => {
-    const { api, requests, sharedReads } = world({ shared: () => pageOf([garden]), members });
+    const { api, requests, sharedReads } = world({
+      shared: () => pageOf([garden]),
+      members,
+    });
     mountPicker(api, ok);
     await screen.findByRole("radio", { name: /Album 1/ });
 
@@ -84,14 +123,18 @@ describe("AlbumPicker with albums others share", () => {
       expect(sharedReads).toEqual(["GET /api/photos/v1/albums?filter=shared"]);
     });
     expect(screen.queryByRole("group", { name: "Shared with me" })).toBeNull();
-    expect(requests.some((request) => request.includes("household"))).toBe(false);
+    expect(requests.some((request) => request.includes("household"))).toBe(
+      false,
+    );
   });
 
   it("shared_albums_that_cannot_be_read_leave_the_own_ones", async () => {
     const { api } = world({ shared: () => problem("Down", 503) });
     mountPicker(api, ok);
 
-    expect(await screen.findByText("Shared albums could not be loaded.")).not.toBeNull();
+    expect(
+      await screen.findByText("Shared albums could not be loaded."),
+    ).not.toBeNull();
     expect(radios()).toHaveLength(2);
   });
 });

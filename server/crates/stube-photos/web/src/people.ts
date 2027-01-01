@@ -16,19 +16,24 @@ export interface PeoplePage {
 export const PEOPLE_PATH = "/people";
 
 const PERSON_PATH = "/person";
-const PERSON_ID = /^stube:photos:person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PERSON_ID =
+  /^stube:photos:person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The most characters a name has. */
 export const MAX_NAME = 100;
 
-export const personPath = (id: string): string => `${PERSON_PATH}/${encodeURIComponent(id)}`;
+export const personPath = (id: string): string =>
+  `${PERSON_PATH}/${encodeURIComponent(id)}`;
 
 /** The person whose photos `path` shows; `null` for every other path, `undefined` for no person's id. */
 export const parsePersonRoute = (path: string): string | null | undefined =>
   idUnder(path, PERSON_PATH, PERSON_ID);
 
 /** Whether the household lets Stube recognise faces; an older server never does. */
-export async function facesAreOn(api: ApiAccess, signal: AbortSignal): Promise<boolean> {
+export async function facesAreOn(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<boolean> {
   const { data } = await clientOf(api).GET("/api/photos/v1/status", { signal });
   return data.intelligence?.faces?.enabled ?? false;
 }
@@ -41,7 +46,12 @@ export async function listPeople(
   hidden = false,
 ): Promise<PeoplePage> {
   const { data } = await clientOf(api).GET("/api/photos/v1/persons", {
-    params: { query: { ...(cursor ? { cursor } : {}), ...(hidden ? { include_hidden: true } : {}) } },
+    params: {
+      query: {
+        ...(cursor ? { cursor } : {}),
+        ...(hidden ? { include_hidden: true } : {}),
+      },
+    },
     signal,
     failure: said("The people could not be loaded"),
   });
@@ -51,7 +61,11 @@ export async function listPeople(
 /** How reading a person again went. */
 export type Reread = "read" | "gone" | "failed";
 
-export async function readPerson(api: ApiAccess, id: string, signal: AbortSignal): Promise<Person> {
+export async function readPerson(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<Person> {
   const { data } = await clientOf(api).GET("/api/photos/v1/persons/{id}", {
     params: { path: { id: localId(id) } },
     signal,
@@ -71,7 +85,10 @@ export async function namePerson(
   const { data } = await clientOf(api).PATCH("/api/photos/v1/persons/{id}", {
     params: {
       path: { id: localId(person.id) },
-      header: { "If-Match": `"${String(person.revision)}"`, ...idempotent(key) },
+      header: {
+        "If-Match": `"${String(person.revision)}"`,
+        ...idempotent(key),
+      },
     },
     body: { name },
     signal,
@@ -91,7 +108,10 @@ export async function hidePerson(
   const { data } = await clientOf(api).PATCH("/api/photos/v1/persons/{id}", {
     params: {
       path: { id: localId(person.id) },
-      header: { "If-Match": `"${String(person.revision)}"`, ...idempotent(key) },
+      header: {
+        "If-Match": `"${String(person.revision)}"`,
+        ...idempotent(key),
+      },
     },
     body: { hidden },
     signal,
@@ -107,11 +127,14 @@ export async function mergePeople(
   key: string,
   signal: AbortSignal,
 ): Promise<Person> {
-  const { data } = await clientOf(api).POST("/api/photos/v1/persons/{id}/merge", {
-    params: { path: { id: localId(person.id) }, header: idempotent(key) },
-    body: { sources: [other.id] },
-    signal,
-  });
+  const { data } = await clientOf(api).POST(
+    "/api/photos/v1/persons/{id}/merge",
+    {
+      params: { path: { id: localId(person.id) }, header: idempotent(key) },
+      body: { sources: [other.id] },
+      signal,
+    },
+  );
   return data;
 }
 
@@ -135,5 +158,7 @@ export const isProblem = (error: unknown, status: number): boolean =>
 
 /** The picture of a person: the clearest face that the caller sees. */
 export const faceUrl = (api: ApiAccess, person: Person): string =>
-  // eslint-disable-next-line stube/generated-client -- the address of a picture
-  api.mediaUrl(`/api/photos/v1/faces/${encodeURIComponent(localId(person.cover.face))}/thumbnail?size=320`);
+  api.mediaUrl(
+    // eslint-disable-next-line stube/generated-client -- the address of a picture
+    `/api/photos/v1/faces/${encodeURIComponent(localId(person.cover.face))}/thumbnail?size=320`,
+  );

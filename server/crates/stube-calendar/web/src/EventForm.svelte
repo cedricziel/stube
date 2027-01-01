@@ -101,7 +101,9 @@
   let failed = $state(false);
   /** A request that may have arrived. It is only sent again as it was. */
   let unconfirmed = $state.raw<{
-    send: (api: ReturnType<typeof clientOf>) => Promise<{ data: { id: string } }>;
+    send: (
+      api: ReturnType<typeof clientOf>,
+    ) => Promise<{ data: { id: string } }>;
     started: number;
   }>();
   /** So many days that were changed one by one would be lost. */
@@ -197,7 +199,8 @@
     const measure = () => {
       const { paddingTop, paddingBottom } = getComputedStyle(page);
       // The room at its end is under the keyboard, but for as much as there is at the top.
-      room = page.clientHeight + parseFloat(paddingTop) - parseFloat(paddingBottom);
+      room =
+        page.clientHeight + parseFloat(paddingTop) - parseFloat(paddingBottom);
     };
     // Before the one that brings the field into view, which depends on the line with Save.
     const size = new ResizeObserver(measure);
@@ -220,7 +223,10 @@
       ctx.onRouteChange(({ path }) => {
         if (path === FORM) return;
         const asking =
-          deleting || moving !== undefined || losing > 0 || leaving !== undefined;
+          deleting ||
+          moving !== undefined ||
+          losing > 0 ||
+          leaving !== undefined;
         if (!typed && !sending && !asking) {
           done("closed");
           return;
@@ -344,8 +350,7 @@
     if (!opened && unconfirmed && tooOldToRepeat(unconfirmed.started)) {
       // It would make a second event when the first save had worked.
       unconfirmed = undefined;
-      refused =
-        f.tooOld;
+      refused = f.tooOld;
       return void showProblem();
     }
     if (!unconfirmed) {
@@ -603,7 +608,11 @@
         autocomplete="off"
         error={problems.title}
       />
-      <Checkbox label={t.fields.allDay} bind:checked={draft.allDay} disabled={locked} />
+      <Checkbox
+        label={t.fields.allDay}
+        bind:checked={draft.allDay}
+        disabled={locked}
+      />
       <div class="moment">
         <TextField
           label={draft.allDay ? t.fields.firstDay : t.fields.startsOn}
@@ -714,26 +723,26 @@
       />
     </fieldset>
   {/if}
-    {#if out}
-      <p role="alert" class="failed" tabindex="-1">
-        {f.signedOut}
-      </p>
-    {:else if refused !== undefined || failed}
-      <p role="alert" class="failed" tabindex="-1">
-        {#if refused}
-          {refused}
-        {:else if unconfirmed}
-          {opened ? f.changeUnknown : f.addUnknown}
-        {:else}
-          {f.failed}
-        {/if}
-      </p>
-    {/if}
-    {#if opened?.has_reminder && !opened.event && !gone}
-      <p class="audience">
-        {t.reminders.otherAppStays}
-      </p>
-    {/if}
+  {#if out}
+    <p role="alert" class="failed" tabindex="-1">
+      {f.signedOut}
+    </p>
+  {:else if refused !== undefined || failed}
+    <p role="alert" class="failed" tabindex="-1">
+      {#if refused}
+        {refused}
+      {:else if unconfirmed}
+        {opened ? f.changeUnknown : f.addUnknown}
+      {:else}
+        {f.failed}
+      {/if}
+    </p>
+  {/if}
+  {#if opened?.has_reminder && !opened.event && !gone}
+    <p class="audience">
+      {t.reminders.otherAppStays}
+    </p>
+  {/if}
   <div class="actions" bind:offsetHeight={bar}>
     {#if !gone && (!opened || opened.event)}
       <Button type="submit" variant="primary" loading={sending}>
@@ -951,7 +960,10 @@
       padding: var(--space-3) var(--space-4);
       background: var(--surface);
       /* The form goes on under the arrows above the keyboard, which one can see through. */
-      box-shadow: 0 var(--space-12) var(--surface), 0 calc(2 * var(--space-12)) var(--surface), 0 calc(3 * var(--space-12)) var(--surface);
+      box-shadow:
+        0 var(--space-12) var(--surface),
+        0 calc(2 * var(--space-12)) var(--surface),
+        0 calc(3 * var(--space-12)) var(--surface);
     }
     /* What has the focus is above the line. */
     .pinned > :global(:not(.actions)),

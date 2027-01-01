@@ -7,7 +7,8 @@ import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 import { viewerStatus } from "../status.ts";
 
-const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const assetId = (n: number) =>
+  `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const photos = (w: number, h: number) =>
   [1, 2].map((n) => ({
     id: `stube:photos:asset:${assetId(n)}`,
@@ -30,10 +31,16 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** A solid-colour PNG of the given size, as an object URL. */
-async function png(width: number, height: number, colour: string): Promise<string> {
+async function png(
+  width: number,
+  height: number,
+  colour: string,
+): Promise<string> {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -64,7 +71,9 @@ async function openPhoto(
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
   ctx.api.mediaUrl = (path) =>
-    new URL(path, location.origin).pathname.endsWith("/original") ? original : preview;
+    new URL(path, location.origin).pathname.endsWith("/original")
+      ? original
+      : preview;
   ctx.api.fetch = (path) => {
     const { pathname } = new URL(path, location.origin);
     fetched.push(pathname);
@@ -88,7 +97,10 @@ async function openPhoto(
       );
     return Promise.resolve(
       pathname === "/api/photos/v1/timeline/buckets"
-        ? json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"')
+        ? json(
+            { buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] },
+            '"list"',
+          )
         : json({ items }, '"c"'),
     );
   };
@@ -96,7 +108,9 @@ async function openPhoto(
   mounted.push(() => {
     void handle.unmount();
   });
-  const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+  const listbox = await screen.findByRole("listbox", {
+    name: "Photo timeline",
+  });
   await waitFor(() => {
     expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(2);
   });
@@ -104,7 +118,11 @@ async function openPhoto(
   await userEvent.keyboard("{ArrowRight}{Enter}");
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("1 of 2 loaded");
-  return { listbox, dialog, zoom: () => screen.getByRole("button", { name: "Zoom" }) };
+  return {
+    listbox,
+    dialog,
+    zoom: () => screen.getByRole("button", { name: "Zoom" }),
+  };
 }
 
 /** Tabs, at most `limit` times, until `target` has focus; returns how many presses it took. */
@@ -140,7 +158,9 @@ describe("Photos zoom in a real browser", () => {
     await userEvent.click(zoom());
 
     const original = await waitFor(() => {
-      const image = present(dialog.querySelector<HTMLImageElement>("img.original"));
+      const image = present(
+        dialog.querySelector<HTMLImageElement>("img.original"),
+      );
       expect(image.hidden).toBe(false);
       return image;
     });
@@ -154,9 +174,12 @@ describe("Photos zoom in a real browser", () => {
 
   it("undecodable_original_falls_back_to_preview", async () => {
     const heic = URL.createObjectURL(
-      new Blob([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99])], {
-        type: "image/heic",
-      }),
+      new Blob(
+        [new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99])],
+        {
+          type: "image/heic",
+        },
+      ),
     );
     urls.push(heic);
     const page = location.href;
@@ -165,7 +188,9 @@ describe("Photos zoom in a real browser", () => {
     await userEvent.click(zoom());
 
     await waitFor(() => {
-      expect(viewerStatus().textContent).toContain("The original can't be shown here");
+      expect(viewerStatus().textContent).toContain(
+        "The original can't be shown here",
+      );
     });
     expect(dialog.querySelector("img.original")).toBeNull();
     expect(dialog.querySelector("img.preview")).not.toBeNull();
@@ -175,10 +200,14 @@ describe("Photos zoom in a real browser", () => {
   });
 
   it("arrows_and_escape_still_work_when_zoomed", async () => {
-    const { listbox, dialog, zoom } = await openPhoto(await png(1600, 1200, "#36c"));
+    const { listbox, dialog, zoom } = await openPhoto(
+      await png(1600, 1200, "#36c"),
+    );
     await userEvent.click(zoom());
     await waitFor(() => {
-      expect(present(dialog.querySelector<HTMLImageElement>("img.original")).hidden).toBe(false);
+      expect(
+        present(dialog.querySelector<HTMLImageElement>("img.original")).hidden,
+      ).toBe(false);
     });
 
     await userEvent.keyboard("{ArrowRight}");
@@ -243,7 +272,11 @@ describe("Photos zoom keyboard and revalidation in a real browser", () => {
 
   it("refresh_does_not_refetch_original", async () => {
     const fetched: string[] = [];
-    const { dialog } = await openPhoto(await png(4000, 3000, "#36c"), [4000, 3000], fetched);
+    const { dialog } = await openPhoto(
+      await png(4000, 3000, "#36c"),
+      [4000, 3000],
+      fetched,
+    );
     await userEvent.click(screen.getByRole("button", { name: "Info" }));
     const detailsReads = () =>
       fetched.filter((path) => path === `/api/photos/v1/assets/${assetId(1)}`);
@@ -254,18 +287,25 @@ describe("Photos zoom keyboard and revalidation in a real browser", () => {
     dialog.addEventListener(
       "load",
       (event) => {
-        if (event.target instanceof Element && event.target.matches("img.original")) loads += 1;
+        if (
+          event.target instanceof Element &&
+          event.target.matches("img.original")
+        )
+          loads += 1;
       },
       true,
     );
     await userEvent.click(screen.getByRole("button", { name: "Zoom" }));
     const shown = await waitFor(() => {
-      const image = present(dialog.querySelector<HTMLImageElement>("img.original"));
+      const image = present(
+        dialog.querySelector<HTMLImageElement>("img.original"),
+      );
       expect(image.hidden).toBe(false);
       return image;
     });
     const buckets = () =>
-      fetched.filter((path) => path === "/api/photos/v1/timeline/buckets").length;
+      fetched.filter((path) => path === "/api/photos/v1/timeline/buckets")
+        .length;
     const before = { buckets: buckets(), details: detailsReads().length };
 
     window.dispatchEvent(new Event("focus"));
@@ -285,7 +325,9 @@ describe("Photos zoom keyboard and revalidation in a real browser", () => {
 
   it("repeated_plus_keeps_original_and_panning", async () => {
     const { dialog, region } = await openZoomed();
-    const shown = present(region.querySelector<HTMLImageElement>("img.original"));
+    const shown = present(
+      region.querySelector<HTMLImageElement>("img.original"),
+    );
 
     await userEvent.keyboard("+=");
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -305,6 +347,7 @@ describe("Photos zoom keyboard and revalidation in a real browser", () => {
 });
 
 function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) throw new Error("expected the element to exist");
+  if (value === null || value === undefined)
+    throw new Error("expected the element to exist");
   return value;
 }

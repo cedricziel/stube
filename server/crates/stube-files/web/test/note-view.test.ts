@@ -21,7 +21,12 @@ import {
 const { fromMarkdown } = vi.hoisted(() => ({ fromMarkdown: vi.fn() }));
 vi.mock("mdast-util-from-markdown", async (original) => {
   const real = await original<typeof import("mdast-util-from-markdown")>();
-  return { ...real, fromMarkdown: fromMarkdown.mockImplementation(real.fromMarkdown as () => unknown) };
+  return {
+    ...real,
+    fromMarkdown: fromMarkdown.mockImplementation(
+      real.fromMarkdown as () => unknown,
+    ),
+  };
 });
 
 const show = (source: string): HTMLElement => {
@@ -116,14 +121,16 @@ describe("A formatted note", () => {
       ].join("\n\n"),
     );
     const links = [...el.querySelectorAll("a")];
-    expect(links.map((a) => a.textContent.replace(/\s+/g, " ").trim())).toEqual([
-      "https://bank.example (evil.example)",
-      "Recipe (food.example)",
-      "https://plain.example/a",
-      "https://аpple.example (xn--pple-43d.example)",
-      "Call (+49301234)",
-      "Write (sam@example.com)",
-    ]);
+    expect(links.map((a) => a.textContent.replace(/\s+/g, " ").trim())).toEqual(
+      [
+        "https://bank.example (evil.example)",
+        "Recipe (food.example)",
+        "https://plain.example/a",
+        "https://аpple.example (xn--pple-43d.example)",
+        "Call (+49301234)",
+        "Write (sam@example.com)",
+      ],
+    );
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
       "https://evil.example/login",
       "https://food.example/pancakes",
@@ -171,7 +178,9 @@ describe("A formatted note", () => {
   it("a_note_with_very_many_parts_falls_back_to_the_source", () => {
     // The tree is given: reading a note of that size is most of the work, and not what is asked here.
     const parts = (count: number) => {
-      const children = Array.from({ length: count }, () => ({ type: "thematicBreak" }));
+      const children = Array.from({ length: count }, () => ({
+        type: "thematicBreak",
+      }));
       fromMarkdown.mockReturnValueOnce({ type: "root", children });
       return parseNote("---");
     };
@@ -195,13 +204,33 @@ describe("A formatted note", () => {
   });
 
   it("a_long_line_of_dashes_is_still_a_line", () => {
-    expect(all(show(`Trip\n\n${"-".repeat(200)}\n\n${"* ".repeat(60)}`), "hr")).toHaveLength(2);
+    expect(
+      all(show(`Trip\n\n${"-".repeat(200)}\n\n${"* ".repeat(60)}`), "hr"),
+    ).toHaveLength(2);
   });
 
   const TENT = [{ is: "text", text: "Tent" }] as const;
   it.each<[string, NotePart, string]>([
-    ["list", { is: "ul", parts: Array.from({ length: 401 }, () => ({ is: "li", done: null, parts: TENT })) }, "li"],
-    ["table", { is: "table", rows: Array.from({ length: 401 }, () => [{ align: null, parts: TENT }]) }, "tr"],
+    [
+      "list",
+      {
+        is: "ul",
+        parts: Array.from({ length: 401 }, () => ({
+          is: "li",
+          done: null,
+          parts: TENT,
+        })),
+      },
+      "li",
+    ],
+    [
+      "table",
+      {
+        is: "table",
+        rows: Array.from({ length: 401 }, () => [{ align: null, parts: TENT }]),
+      },
+      "tr",
+    ],
   ])("a_long_note_is_drawn_in_slices: %s", async (_name, long, part) => {
     vi.useFakeTimers();
     try {
@@ -242,7 +271,9 @@ class PageWorker extends EventTarget {
   postMessage(text: string): void {
     if (!stuck)
       queueMicrotask(() =>
-        this.onmessage?.(new MessageEvent("message", { data: parseNote(text) })),
+        this.onmessage?.(
+          new MessageEvent("message", { data: parseNote(text) }),
+        ),
       );
   }
   terminate(): void {
@@ -339,9 +370,17 @@ describe("A note's page", () => {
       expect(all(el, "h2")).toEqual(["Pancakes"]);
     });
     // A box only shows what is done.
-    expect(el.querySelector("article [role=img]")?.getAttribute("aria-label")).toBe("Not done");
-    expect(el.querySelector("input, textarea, [contenteditable], [role=checkbox], [role=textbox]")).toBeNull();
-    const buttons = [...el.querySelectorAll("button")].map((b) => b.textContent.trim());
+    expect(
+      el.querySelector("article [role=img]")?.getAttribute("aria-label"),
+    ).toBe("Not done");
+    expect(
+      el.querySelector(
+        "input, textarea, [contenteditable], [role=checkbox], [role=textbox]",
+      ),
+    ).toBeNull();
+    const buttons = [...el.querySelectorAll("button")].map((b) =>
+      b.textContent.trim(),
+    );
     expect(buttons).toEqual(["Source", "Download"]);
     expect(await axeViolations(el)).toEqual([]);
     fireEvent.click(await button(el, "Source"));
@@ -352,10 +391,20 @@ describe("A note's page", () => {
 
   const ROOT = node(folderId(85), "Trips", { parent: null });
   const FRANCE = node(folderId(86), "France", { parent: ROOT.id });
-  const PLAN = node(NOTE.id, "Plan.md", { media_type: "text/markdown", parent: FRANCE.id });
-  const beside = node(fileId(87), "Tent.md", { media_type: "text/markdown", parent: FRANCE.id });
-  const above = node(fileId(88), "Packing list.md", { media_type: "text/markdown", parent: ROOT.id });
-  const LINKS = "# Plan\n\n[[Tent]] [list](../Packing%20list.md) [[Secret]] [out](../../Secret.md) [gone](Gone.md) [top](#Plan)";
+  const PLAN = node(NOTE.id, "Plan.md", {
+    media_type: "text/markdown",
+    parent: FRANCE.id,
+  });
+  const beside = node(fileId(87), "Tent.md", {
+    media_type: "text/markdown",
+    parent: FRANCE.id,
+  });
+  const above = node(fileId(88), "Packing list.md", {
+    media_type: "text/markdown",
+    parent: ROOT.id,
+  });
+  const LINKS =
+    "# Plan\n\n[[Tent]] [list](../Packing%20list.md) [[Secret]] [out](../../Secret.md) [gone](Gone.md) [top](#Plan)";
   const nothing = { items: [], next_cursor: null, state: "s1" };
   const byName = (folder: string, name: string) =>
     `GET /api/files/v1/folders/${pathId(folder)}/children?sort=name&order=asc&name=${name}&limit=200`;
@@ -389,7 +438,9 @@ describe("A note's page", () => {
     // The words of the others stand as they are, and a link out of the folder asks the server nothing.
     expect(all(el, "article p")).toEqual(["Tent list Secret out gone top"]);
     expect(asked).toHaveLength(6);
-    fireEvent.click([...el.querySelectorAll("article [role=link]")][1] as HTMLElement);
+    fireEvent.click(
+      [...el.querySelectorAll("article [role=link]")][1] as HTMLElement,
+    );
     await waitFor(() => {
       expect(ctx.calls.navigate).toContainEqual({
         path: `/file/${above.id}?from=${encodeURIComponent(ROOT.id)}`,
@@ -399,24 +450,41 @@ describe("A note's page", () => {
   });
 
   /** A note with links to the files `names` beside it, each answered by `answer`. */
-  const openLinking = (names: readonly string[], answer: (name: string, asked: number) => Response) => {
+  const openLinking = (
+    names: readonly string[],
+    answer: (name: string, asked: number) => Response,
+  ) => {
     let asked = 0;
     const { el } = open(
       {
         [nodePath(NOTE.id)]: PLAN,
         [pathPath(NOTE.id)]: { items: [ROOT, FRANCE] },
-        [content]: () => new Response(names.map((name) => `[${name}](${name}.txt)`).join("\n\n")),
+        [content]: () =>
+          new Response(
+            names.map((name) => `[${name}](${name}.txt)`).join("\n\n"),
+          ),
         ...Object.fromEntries(
-          names.map((name) => [byName(FRANCE.id, `${name}.txt`), () => answer(name, ++asked)]),
+          names.map((name) => [
+            byName(FRANCE.id, `${name}.txt`),
+            () => answer(name, ++asked),
+          ]),
         ),
       },
       true,
     );
     return { el, asked: () => asked };
   };
-  const numbered = (count: number) => Array.from({ length: count }, (_, i) => `n${String(i)}`);
+  const numbered = (count: number) =>
+    Array.from({ length: count }, (_, i) => `n${String(i)}`);
   const foundOne = (name: string) =>
-    Response.json({ ...nothing, items: [node(fileId(100 + Number(name.slice(1))), `${name}.txt`, { parent: FRANCE.id })] });
+    Response.json({
+      ...nothing,
+      items: [
+        node(fileId(100 + Number(name.slice(1))), `${name}.txt`, {
+          parent: FRANCE.id,
+        }),
+      ],
+    });
 
   it("a_lost_lookup_costs_a_guest_one_link", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -432,7 +500,9 @@ describe("A note's page", () => {
   it("a_busy_server_is_asked_no_more_and_found_links_stay", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { el, asked } = openLinking(numbered(60), (name) =>
-      Number(name.slice(1)) < 8 ? foundOne(name) : problem(429, "urn:stube:problem:rate-limited"),
+      Number(name.slice(1)) < 8
+        ? foundOne(name)
+        : problem(429, "urn:stube:problem:rate-limited"),
     );
     await waitFor(() => {
       expect(links(el)).toEqual(numbered(8));
@@ -459,14 +529,23 @@ describe("A note's page", () => {
 
   it("a_guest_loads_no_picture_of_a_note", async () => {
     const { el } = open(
-      { [content]: () => new Response("# Trip\n\n![Map](https://x.example/a.png) ![Tent](tent.png) ![[boat.png]]") },
+      {
+        [content]: () =>
+          new Response(
+            "# Trip\n\n![Map](https://x.example/a.png) ![Tent](tent.png) ![[boat.png]]",
+          ),
+      },
       true,
     );
     await waitFor(() => {
       expect(all(el, "h2")).toEqual(["Trip"]);
     });
-    expect(el.querySelector("img, picture, iframe, [src], [style*=url]")).toBeNull();
+    expect(
+      el.querySelector("img, picture, iframe, [src], [style*=url]"),
+    ).toBeNull();
     expect(all(el, "article p")).toEqual(["Map (x.example) Tent boat.png"]);
-    expect(el.querySelector("article a")?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(el.querySelector("article a")?.getAttribute("rel")).toBe(
+      "noopener noreferrer",
+    );
   });
 });

@@ -43,7 +43,8 @@ describe("Photos web scaffold", () => {
     const first = open("/album/first");
     const second = open("/album/second");
     const firstRoot = first.element.querySelector<HTMLElement>("[data-route]");
-    const secondRoot = second.element.querySelector<HTMLElement>("[data-route]");
+    const secondRoot =
+      second.element.querySelector<HTMLElement>("[data-route]");
 
     expect(firstRoot?.dataset["route"]).toBe("/album/first");
     expect(secondRoot?.dataset["route"]).toBe("/album/second");

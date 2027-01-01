@@ -22,8 +22,7 @@
 
   const { download: t } = frameTexts();
   const REASONS: Readonly<Record<string, string>> = {
-    "urn:stube:problem:unauthenticated":
-      t.signedOut,
+    "urn:stube:problem:unauthenticated": t.signedOut,
     "urn:stube:problem:not-found": t.gone,
     "urn:stube:problem:forbidden": t.gone,
     "urn:stube:problem:rate-limited": t.busy,
@@ -61,9 +60,7 @@
         if (saved && !ctx.signal.aborted)
           ctx.toast(
             // A link's host only starts the download.
-            ctx.session.kind === "link"
-              ? t.startedFolder
-              : t.saved,
+            ctx.session.kind === "link" ? t.startedFolder : t.saved,
             { kind: "success" },
           );
         return;

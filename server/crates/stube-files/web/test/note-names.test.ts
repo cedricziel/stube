@@ -62,7 +62,15 @@ describe("The title of a note", () => {
   ])("the_title_is_what_the_editor_draws_as_one %j", (text, kind) => {
     const found = firstLine(text);
     expect(found && (found.heading ? "heading" : "words")).toBe(kind);
-    const first = markdown.parser.parse(text.replaceAll("\r", "")).topNode.firstChild?.name ?? "";
-    expect(first.includes('Heading') ? "heading" : first === "Paragraph" ? "words" : undefined).toBe(kind);
+    const first =
+      markdown.parser.parse(text.replaceAll("\r", "")).topNode.firstChild
+        ?.name ?? "";
+    expect(
+      first.includes("Heading")
+        ? "heading"
+        : first === "Paragraph"
+          ? "words"
+          : undefined,
+    ).toBe(kind);
   });
 });

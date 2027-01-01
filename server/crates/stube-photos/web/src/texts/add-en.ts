@@ -26,9 +26,15 @@ export const addAlbumEn = {
       `${String(count)} ${others ? "other " : ""}${count === 1 ? "person" : "people"}`,
     list: "en",
     /** `several` names more than one person; `sharer` is named to someone who does not own the album. */
-    note: (who: string, _several: boolean, sharer: string | null | undefined): string => {
+    note: (
+      who: string,
+      _several: boolean,
+      sharer: string | null | undefined,
+    ): string => {
       const later =
-        sharer === undefined ? "" : `${sharer ?? "The owner"} can share the album with more people later. `;
+        sharer === undefined
+          ? ""
+          : `${sharer ?? "The owner"} can share the album with more people later. `;
       return `${who} can see what you add. ${later}Originals include where a photo was taken.`;
     },
   },
@@ -57,7 +63,8 @@ export const addAlbumEn = {
     server: "Server",
     account: "Account",
     household: "Household",
-    compare: "Compare the album ID with your assistant’s suggestion. Opening the album won’t download anything.",
+    compare:
+      "Compare the album ID with your assistant’s suggestion. Opening the album won’t download anything.",
     checking: "Checking for a suggestion…",
     close: "Close",
     cancel: "Cancel",
@@ -68,4 +75,5 @@ export const addAlbumEn = {
 export type AddAlbumTexts = typeof addAlbumEn;
 
 /** These texts for the window a component is in; call it while the component is set up. */
-export const addAlbumTexts = (): AddAlbumTexts => photosTexts().addAlbum ?? addAlbumEn;
+export const addAlbumTexts = (): AddAlbumTexts =>
+  photosTexts().addAlbum ?? addAlbumEn;

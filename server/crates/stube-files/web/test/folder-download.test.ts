@@ -119,9 +119,10 @@ it.each(["cancel", "denied"])(
   async (outcome) => {
     const { ui, saved, ctx } = await detailsFor(
       new Response("PK"),
-      () => outcome === "denied"
-        ? Promise.reject(new Error("not-found"))
-        : Promise.resolve({ saved: false }),
+      () =>
+        outcome === "denied"
+          ? Promise.reject(new Error("not-found"))
+          : Promise.resolve({ saved: false }),
       true,
     );
     const button = await ui.findByRole("button", { name: "Download ZIP" });

@@ -17,7 +17,10 @@ export type AskAlbum = (album: AlbumSummary, at: Point) => boolean;
 /** What this person may do with the album; giving it up comes last. */
 export function albumActions(
   album: { readonly role: string },
-  { sharing, download }: { readonly sharing: boolean; readonly download: boolean },
+  {
+    sharing,
+    download,
+  }: { readonly sharing: boolean; readonly download: boolean },
 ): AlbumAction[] {
   const owner = album.role === "owner";
   return [

@@ -20,11 +20,18 @@ const asset: TimelineAsset = {
 const place = { top: 0, left: 0, width: 25, height: 90 };
 const tile = () => screen.getByRole("option");
 const refusal = (state: "pending" | "failed") =>
-  new Response(JSON.stringify({ type: "urn:stube:problem:derivative-unavailable", state }), { status: 404 });
+  new Response(
+    JSON.stringify({ type: "urn:stube:problem:derivative-unavailable", state }),
+    { status: 404 },
+  );
 const image = () => new Response("x", { status: 200 });
 
 function show(answers: (() => Response)[]) {
-  const fetch = vi.fn(() => Promise.resolve(((answers.length > 1 ? answers.shift() : answers[0]) ?? image)()));
+  const fetch = vi.fn(() =>
+    Promise.resolve(
+      ((answers.length > 1 ? answers.shift() : answers[0]) ?? image)(),
+    ),
+  );
   const failed = new SvelteSet<string>();
   const view = render(PhotoTile, {
     asset,
@@ -43,12 +50,18 @@ afterEach(() => {
 describe("A preview that is still being made", () => {
   it("waits_calmly_and_shows_it_once_it_is_there", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { fetch } = show([() => refusal("pending"), () => refusal("pending"), image]);
+    const { fetch } = show([
+      () => refusal("pending"),
+      () => refusal("pending"),
+      image,
+    ]);
 
     await fireEvent.error(screen.getByRole("img"));
 
     await waitFor(() => {
-      expect(tile().getAttribute("aria-label")).toBe(`${assetLabel(asset)}, preview not ready yet`);
+      expect(tile().getAttribute("aria-label")).toBe(
+        `${assetLabel(asset)}, preview not ready yet`,
+      );
     });
     expect(tile().textContent).not.toContain("Preview unavailable");
     expect(screen.queryByRole("img")).toBeNull();
@@ -106,7 +119,9 @@ describe("A preview that is still being made", () => {
 
     see(true);
     await waitFor(() => {
-      expect(tile().getAttribute("aria-label")).toContain("preview not ready yet");
+      expect(tile().getAttribute("aria-label")).toContain(
+        "preview not ready yet",
+      );
     });
     expect(fetch).toHaveBeenCalledTimes(1);
 

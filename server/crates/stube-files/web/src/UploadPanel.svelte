@@ -25,19 +25,17 @@
   });
 
   const rows = $derived(
-    items.map(
-      (item): UploadRow => ({
-        id: item.id,
-        name: item.name,
-        fraction: item.size === 0 ? 1 : item.sent / item.size,
-        state:
-          item.state === "queued" || item.state === "uploading"
-            ? "active"
-            : item.state,
-        error: item.error,
-        retryable: item.retryable,
-      }),
-    ),
+    items.map((item): UploadRow => ({
+      id: item.id,
+      name: item.name,
+      fraction: item.size === 0 ? 1 : item.sent / item.size,
+      state:
+        item.state === "queued" || item.state === "uploading"
+          ? "active"
+          : item.state,
+      error: item.error,
+      retryable: item.retryable,
+    })),
   );
 </script>
 

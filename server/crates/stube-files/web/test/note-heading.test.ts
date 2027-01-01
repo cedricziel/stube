@@ -24,8 +24,11 @@ async function open() {
     api: {
       ...SPACES,
       [nodePath(NOTE)]: node(NOTE, "Start.md"),
-      [`GET /api/files/v1/files/${pathId(NOTE)}/content?disposition=inline`]: () =>
-        new Response("[[#To pack]]\n\n## To pack\n\nSocks", { headers: { etag: '"1"' } }),
+      [`GET /api/files/v1/files/${pathId(NOTE)}/content?disposition=inline`]:
+        () =>
+          new Response("[[#To pack]]\n\n## To pack\n\nSocks", {
+            headers: { etag: '"1"' },
+          }),
       "POST /api/v1/authz/check": { allowed: false },
     },
   });

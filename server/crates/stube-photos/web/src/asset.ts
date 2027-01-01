@@ -21,18 +21,26 @@ export async function fetchAsset(
   return data;
 }
 
-const join = (separator: string, ...parts: readonly (string | null | undefined)[]): string =>
-  parts.filter((part): part is string => !!part).join(separator);
+const join = (
+  separator: string,
+  ...parts: readonly (string | null | undefined)[]
+): string => parts.filter((part): part is string => !!part).join(separator);
 
 /** Whether no capture date is known, so that only the day of the file can be shown. */
-export const noCaptureDate = (details: AssetDetails): boolean => details.sources.taken === "file-time";
+export const noCaptureDate = (details: AssetDetails): boolean =>
+  details.sources.taken === "file-time";
 
 /**
  * The capture time in the viewer's locale, with the capture offset or that it is unknown, and where a
  * guess comes from. Without a capture date it is the day the photo is listed under.
  */
-export function takenLabel(details: AssetDetails, locale?: string, texts: PhotosTexts = en): string {
-  if (noCaptureDate(details)) return `${dayText(details.taken_local, locale)} ${texts.details.fileDay}`;
+export function takenLabel(
+  details: AssetDetails,
+  locale?: string,
+  texts: PhotosTexts = en,
+): string {
+  if (noCaptureDate(details))
+    return `${dayText(details.taken_local, locale)} ${texts.details.fileDay}`;
   const date = takenText(details.taken_local, "medium", locale);
   const minutes = details.tz_offset_min;
   if (minutes == null)
@@ -53,7 +61,11 @@ export function detailRows(
   const exposure = camera.exposure_s;
   const settings = [
     camera.f_number == null ? null : `ƒ/${String(camera.f_number)}`,
-    exposure == null ? null : exposure < 1 ? `1/${String(Math.round(1 / exposure))} s` : `${String(exposure)} s`,
+    exposure == null
+      ? null
+      : exposure < 1
+        ? `1/${String(Math.round(1 / exposure))} s`
+        : `${String(exposure)} s`,
     camera.iso == null ? null : `ISO ${String(camera.iso)}`,
     camera.focal_mm == null ? null : `${String(camera.focal_mm)} mm`,
   ];
@@ -61,14 +73,29 @@ export function detailRows(
     details.width != null && details.height != null
       ? `${String(details.width)} × ${String(details.height)}`
       : null;
-  const seconds = details.duration_ms == null ? null : `${String(Math.round(details.duration_ms / 1000))} s`;
+  const seconds =
+    details.duration_ms == null
+      ? null
+      : `${String(Math.round(details.duration_ms / 1000))} s`;
   const rows: readonly (readonly [string, string | null | undefined])[] = [
     [terms.date, takenLabel(details, locale, texts)],
     [terms.camera, join(" ", camera.make, camera.model)],
     [terms.lens, camera.lens],
     [terms.settings, join(", ", ...settings)],
-    [terms.place, place && join(", ", place.city, place.region, place.country_name ?? place.country)],
-    [terms.coordinates, location && `${String(location.latitude)}, ${String(location.longitude)}`],
+    [
+      terms.place,
+      place &&
+        join(
+          ", ",
+          place.city,
+          place.region,
+          place.country_name ?? place.country,
+        ),
+    ],
+    [
+      terms.coordinates,
+      location && `${String(location.latitude)}, ${String(location.longitude)}`,
+    ],
     [terms.description, details.description],
     [terms.size, join(", ", size, details.kind === "video" ? seconds : null)],
     [terms.file, details.file_name],

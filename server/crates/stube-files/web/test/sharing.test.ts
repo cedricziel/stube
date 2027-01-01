@@ -131,16 +131,19 @@ describe("Sharing", () => {
       item,
     );
     const panel = within(await sharingOf(el, item));
-    const role = await panel.findByRole("combobox", { name: "Access for Grace" });
+    const role = await panel.findByRole("combobox", {
+      name: "Access for Grace",
+    });
     fireEvent.click(role);
-    expect(panel.getAllByRole("option").map((o) => o.textContent.trim())).toEqual([
-      "Can view",
-      "Can edit",
-    ]);
+    expect(
+      panel.getAllByRole("option").map((o) => o.textContent.trim()),
+    ).toEqual(["Can view", "Can edit"]);
     fireEvent.click(panel.getByRole("option", { name: "Can edit" }));
     await waitFor(() => {
       expect(
-        ctx.calls.api.filter((call) => call.startsWith("GET /api/v1/shares?object=")),
+        ctx.calls.api.filter((call) =>
+          call.startsWith("GET /api/v1/shares?object="),
+        ),
       ).toHaveLength(2);
     });
     expect(edits).toEqual([['"1"', { role: "editor" }]]);
@@ -152,7 +155,10 @@ describe("Sharing", () => {
         expect(panel.queryByRole("combobox")).toBeNull();
         expect(panel.queryByRole("button")).toBeNull();
       } else if (status === 404) expect(role.isConnected).toBe(false);
-      else expect(role.textContent).toContain(status === 200 ? "Can edit" : "Can view");
+      else
+        expect(role.textContent).toContain(
+          status === 200 ? "Can edit" : "Can view",
+        );
     });
   });
 

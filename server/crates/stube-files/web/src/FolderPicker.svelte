@@ -54,7 +54,9 @@
     | { readonly kind: "failed"; readonly message: string }
     | { readonly kind: "ready"; readonly folders: readonly FileNode[] };
   let listing = $state.raw<Listing>(
-    untrack(() => (path === null ? { kind: "ready", folders: [] } : { kind: "loading" })),
+    untrack(() =>
+      path === null ? { kind: "ready", folders: [] } : { kind: "loading" },
+    ),
   );
   /** What the caller may do per folder shown, as far as asked: `edit`. */
   let editable = $state.raw<Readonly<Record<string, boolean>>>({});
@@ -101,7 +103,10 @@
       },
       (error: unknown) => {
         if (!stop.aborted)
-          listing = { kind: "failed", message: t.unread(toProblem(error, unread).title) };
+          listing = {
+            kind: "failed",
+            message: t.unread(toProblem(error, unread).title),
+          };
       },
     );
     if (!(id in untrack(() => editable)))
@@ -137,7 +142,10 @@
       if (current()) goto([root]);
     } catch (error) {
       if (current())
-        listing = { kind: "failed", message: t.unread(toProblem(error, unread).title) };
+        listing = {
+          kind: "failed",
+          message: t.unread(toProblem(error, unread).title),
+        };
     }
   }
 </script>
@@ -149,7 +157,9 @@
     {#if reason && path}<span class="reason">{reason}</span>{/if}
   </p>
   {#if path && (path.length > 1 || spaces.length > 1)}
-    <div class="up"><Button variant="quiet" disabled={busy} onclick={up}>{t.up}</Button></div>
+    <div class="up">
+      <Button variant="quiet" disabled={busy} onclick={up}>{t.up}</Button>
+    </div>
   {/if}
   <div class="folders" bind:this={list}>
     {#if path === null}

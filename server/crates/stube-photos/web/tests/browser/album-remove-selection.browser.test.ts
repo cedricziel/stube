@@ -51,7 +51,10 @@ async function openAlbum(width: number, count: number) {
     const url = new URL(target, location.origin);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(json({ buckets: [] }));
-    if (url.pathname === `/api/photos/v1/albums/${UUID}/assets/remove` && init?.method === "POST") {
+    if (
+      url.pathname === `/api/photos/v1/albums/${UUID}/assets/remove` &&
+      init?.method === "POST"
+    ) {
       const body = typeof init.body === "string" ? init.body : "";
       posts.push(body);
       const wanted = (JSON.parse(body) as { assets: string[] }).assets;
@@ -63,7 +66,9 @@ async function openAlbum(width: number, count: number) {
       return Promise.resolve(json({ removed: wanted, skipped: [] }));
     }
     if (url.pathname.endsWith("/assets"))
-      return Promise.resolve(json({ items: present.map(photo), next_cursor: null }));
+      return Promise.resolve(
+        json({ items: present.map(photo), next_cursor: null }),
+      );
     if (/\/albums\/[^/]+$/.test(url.pathname))
       return Promise.resolve(
         json({
@@ -85,12 +90,17 @@ async function openAlbum(width: number, count: number) {
 }
 
 const list = () => document.querySelector<HTMLElement>('[role="listbox"]');
-const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
-const picked = () => tiles().filter((tile) => tile.getAttribute("aria-selected") === "true");
+const tiles = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+];
+const picked = () =>
+  tiles().filter((tile) => tile.getAttribute("aria-selected") === "true");
 const viewer = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const title = () => document.querySelector<HTMLElement>("h1");
 const named = (name: string): HTMLButtonElement => {
-  const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+  const found = [
+    ...document.querySelectorAll<HTMLButtonElement>("button"),
+  ].find(
     (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name,
   );
   if (!found) throw new Error(`no ${name} button`);
@@ -99,8 +109,13 @@ const named = (name: string): HTMLButtonElement => {
 /** "Remove from album" in the bar; on a phone it is in "More". */
 async function removeAction(): Promise<HTMLElement> {
   const shown = () =>
-    [...document.querySelectorAll<HTMLElement>('[role="toolbar"] button, [role="menuitem"]')].find(
-      (one) => one.textContent.trim() === "Remove from album" && one.checkVisibility(),
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[role="toolbar"] button, [role="menuitem"]',
+      ),
+    ].find(
+      (one) =>
+        one.textContent.trim() === "Remove from album" && one.checkVisibility(),
     );
   await waitFor(() => {
     expect(shown() ?? named("More").checkVisibility()).toBeTruthy();
@@ -111,7 +126,9 @@ async function removeAction(): Promise<HTMLElement> {
   return found;
 }
 const noSidewaysScroll = () => {
-  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+    window.innerWidth,
+  );
 };
 
 describe.each([
@@ -133,7 +150,9 @@ describe.each([
     await waitFor(() => {
       expect(picked()).toHaveLength(2);
     });
-    const bar = document.querySelector('[role="toolbar"][aria-label="Selection"]');
+    const bar = document.querySelector(
+      '[role="toolbar"][aria-label="Selection"]',
+    );
     expect(bar?.textContent).toContain("2 selected");
     noSidewaysScroll();
     const remove = await removeAction();
@@ -147,12 +166,16 @@ describe.each([
       expect(tiles()).toHaveLength(4);
     });
     expect(server.posts).toHaveLength(1);
-    expect(JSON.parse(server.posts[0] ?? "{}")).toEqual({ assets: [id(3), id(4)] });
+    expect(JSON.parse(server.posts[0] ?? "{}")).toEqual({
+      assets: [id(3), id(4)],
+    });
     await waitFor(() => {
       expect(document.activeElement).toBe(list());
     });
     expect(list()?.getAttribute("aria-activedescendant")).toBe(tiles()[2]?.id);
-    expect(document.querySelector('[role="toolbar"][aria-label="Selection"]')).toBeNull();
+    expect(
+      document.querySelector('[role="toolbar"][aria-label="Selection"]'),
+    ).toBeNull();
     expect(named("Select").getAttribute("aria-pressed")).toBe("false");
     noSidewaysScroll();
   });
@@ -208,7 +231,9 @@ describe.each([
       expect(document.activeElement).toBe(title());
     });
     expect(document.body.textContent).toContain("No photos in this album yet");
-    expect(document.querySelector('[role="toolbar"][aria-label="Selection"]')).toBeNull();
+    expect(
+      document.querySelector('[role="toolbar"][aria-label="Selection"]'),
+    ).toBeNull();
     noSidewaysScroll();
   });
 

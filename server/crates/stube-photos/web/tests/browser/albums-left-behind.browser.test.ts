@@ -10,7 +10,9 @@ const LIST = "/api/photos/v1/albums/left-behind";
 const LONG = "Summer-at-the-lake-with-everyone-from-the-old-house";
 const SECOND = "Garden 2025";
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json" },
+  });
 
 const mounted: (() => void)[] = [];
 afterEach(async () => {
@@ -52,7 +54,8 @@ async function openAsOwner(width: number, height = 700): Promise<void> {
                 {
                   id: "stube:photos:album:00000000-0000-7000-8000-000000000002",
                   title: SECOND,
-                  left_by: "stube:core:account:0190aa00-0000-7000-8000-0000000000a3",
+                  left_by:
+                    "stube:core:account:0190aa00-0000-7000-8000-0000000000a3",
                   everyone_in_household: false,
                   people: 2,
                 },
@@ -63,7 +66,12 @@ async function openAsOwner(width: number, height = 700): Promise<void> {
       });
     if (url.pathname === "/api/v1/household/former-members")
       return json({
-        items: [{ id: "stube:core:account:0190aa00-0000-7000-8000-0000000000a2", display_name: "Sam" }],
+        items: [
+          {
+            id: "stube:core:account:0190aa00-0000-7000-8000-0000000000a2",
+            display_name: "Sam",
+          },
+        ],
         next_cursor: null,
       });
     return json({ items: [], next_cursor: null });
@@ -73,7 +81,8 @@ async function openAsOwner(width: number, height = 700): Promise<void> {
   mounted.push(() => void handle.unmount());
 }
 
-const button = (name: string) => page.getByRole("button", { name, exact: true });
+const button = (name: string) =>
+  page.getByRole("button", { name, exact: true });
 const dialog = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const focused = () =>
   document.activeElement?.getAttribute("aria-label") ??
@@ -81,13 +90,18 @@ const focused = () =>
 
 /** Tabs until the control with this name has focus. */
 async function tabTo(name: string): Promise<void> {
-  for (let step = 0; step < 20 && focused() !== name; step += 1) await userEvent.tab();
+  for (let step = 0; step < 20 && focused() !== name; step += 1)
+    await userEvent.tab();
   expect(focused()).toBe(name);
 }
 
 function fits(): void {
-  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
-  for (const node of document.querySelectorAll("h1, li, li button, dialog[open] button")) {
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+    window.innerWidth,
+  );
+  for (const node of document.querySelectorAll(
+    "h1, li, li button, dialog[open] button",
+  )) {
     const box = node.getBoundingClientRect();
     expect(box.left).toBeGreaterThanOrEqual(0);
     expect(box.right).toBeLessThanOrEqual(window.innerWidth);
@@ -100,25 +114,36 @@ describe.runIf(import.meta.env["VITE_CAPTURE"])("The guide's pictures", () => {
 
   it("show the list and the question", async () => {
     document.documentElement.dataset["theme"] = "light";
-    document.body.style.cssText = "margin:0;background:var(--surface);color:var(--ink)";
+    document.body.style.cssText =
+      "margin:0;background:var(--surface);color:var(--ink)";
     await openAsOwner(720, 420);
     await userEvent.click(button("Albums left behind (2)"));
     await expect.element(button(`Delete: ${SECOND}`)).toBeVisible();
-    await page.screenshot({ element: document.body, path: `${out}/albums-left-behind-web.png` });
+    await page.screenshot({
+      element: document.body,
+      path: `${out}/albums-left-behind-web.png`,
+    });
     await page.viewport(320, 480);
     await userEvent.click(button(`Delete: ${SECOND}`));
     await waitFor(() => {
       expect(dialog()).not.toBeNull();
     });
-    await Promise.all(document.getAnimations().map((animation) => animation.finished));
-    await page.screenshot({ element: document.body, path: `${out}/albums-left-behind-web-delete.png` });
+    await Promise.all(
+      document.getAnimations().map((animation) => animation.finished),
+    );
+    await page.screenshot({
+      element: document.body,
+      path: `${out}/albums-left-behind-web-delete.png`,
+    });
   });
 });
 
 describe.each([320, 1280])("Albums left behind at %s px", (width) => {
   it("is_reached_asked_about_and_left_by_keyboard_and_fits", async () => {
     await openAsOwner(width);
-    await waitFor(() => expect.element(button("Albums left behind (1)")).toBeVisible());
+    await waitFor(() =>
+      expect.element(button("Albums left behind (1)")).toBeVisible(),
+    );
 
     await tabTo("Albums left behind (1)");
     await userEvent.keyboard("{Enter}");

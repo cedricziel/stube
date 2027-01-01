@@ -3,7 +3,13 @@ import { expect, vi } from "vitest";
 import { pathId } from "../src/api.ts";
 import { PAUSE_MS } from "../src/notes/pace.ts";
 import { fileId, problem } from "./fixtures.ts";
-import { BOOK, filled, type NotesServer, notePath, openNotes } from "./notes-server.ts";
+import {
+  BOOK,
+  filled,
+  type NotesServer,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 
 export const GARDEN = fileId(11);
 export const BASE = "- [ ] Milk\n\nOne\n\nTwo\n\nTail";
@@ -25,7 +31,8 @@ export const cleanupAll = async (): Promise<void> => {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
 };
-export const pass = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
+export const pass = (ms: number): Promise<unknown> =>
+  vi.advanceTimersByTimeAsync(ms);
 export const idle = async (steps = 40): Promise<void> => {
   for (let i = 0; i < steps; i++) {
     await pass(1);
@@ -74,7 +81,8 @@ export const gate = (): Gate => {
 };
 
 export type PutResult = "ok" | "lost" | "drop" | "full" | 403 | 404;
-export type PutStep = PutResult | { readonly hold: Gate; readonly then: PutResult };
+export type PutStep =
+  PutResult | { readonly hold: Gate; readonly then: PutResult };
 export interface Scripted {
   readonly attempts: number;
 }
@@ -116,7 +124,9 @@ export function script(
         return problem(507, "urn:stube:problem:insufficient-storage", "Full");
       return problem(
         result,
-        result === 403 ? "urn:stube:problem:forbidden" : "urn:stube:problem:not-found",
+        result === 403
+          ? "urn:stube:problem:forbidden"
+          : "urn:stube:problem:not-found",
         "Refused",
       );
     },
@@ -130,11 +140,18 @@ export function script(
 
 export const garden = (): NotesServer => {
   const server = filled();
-  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: BASE, version: 1 });
+  server.files.set(GARDEN, {
+    name: "Garden.md",
+    parent: BOOK,
+    text: BASE,
+    version: 1,
+  });
   return server;
 };
 const isGardenPut = (method: string, path: string): boolean =>
-  method === "PUT" && path.endsWith("/content") && path.includes(pathId(GARDEN));
+  method === "PUT" &&
+  path.endsWith("/content") &&
+  path.includes(pathId(GARDEN));
 export const gardenFiles = (server: NotesServer): [string, string][] =>
   [...server.files.values()]
     .filter(({ name }) => name.startsWith("Garden"))

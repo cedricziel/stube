@@ -34,20 +34,28 @@ const CURRENCIES: readonly (readonly [number, string])[] = [
 ];
 /** The browser's own digits differ for some, and one digit off is ten times the amount. */
 export const DIGITS: ReadonlyMap<string, number> = new Map(
-  CURRENCIES.flatMap(([digits, codes]) => codes.split(" ").map((code) => [code, digits] as const)),
+  CURRENCIES.flatMap(([digits, codes]) =>
+    codes.split(" ").map((code) => [code, digits] as const),
+  ),
 );
 
-const GROUPED = /^(?:[1-9]\d{0,2}(?:([.,' ])\d{3})(?:\1\d{3})*|[1-9]\d?(?:,\d\d)+,\d{3}|\d+)$/;
+const GROUPED =
+  /^(?:[1-9]\d{0,2}(?:([.,' ])\d{3})(?:\1\d{3})*|[1-9]\d?(?:,\d\d)+,\d{3}|\d+)$/;
 
 /**
  * The amount in the smallest unit of `currency`, as people write it: `84,20`, `84.2`, `1.234,50`,
  * `1 234.50 €`, `84,-` or `-12`. Undefined when it is no amount or has more digits than the
  * currency. Built from the digits as text, so nothing is rounded.
  */
-export function readAmount(typed: string, currency: string): number | undefined {
+export function readAmount(
+  typed: string,
+  currency: string,
+): number | undefined {
   const digits = DIGITS.get(currency);
   if (digits === undefined) return undefined;
-  const names = [currency, symbolOf(currency)].map((name) => name.toUpperCase());
+  const names = [currency, symbolOf(currency)].map((name) =>
+    name.toUpperCase(),
+  );
   const bare = (text: string): string =>
     names
       .reduce(
@@ -60,7 +68,14 @@ export function readAmount(typed: string, currency: string): number | undefined 
         text,
       )
       .trim();
-  const said = bare(typed.toUpperCase().replace(/\s+/g, " ").replace(/[−–—]/g, "-").replace(/’/g, "'").trim())
+  const said = bare(
+    typed
+      .toUpperCase()
+      .replace(/\s+/g, " ")
+      .replace(/[−–—]/g, "-")
+      .replace(/’/g, "'")
+      .trim(),
+  )
     // "84,-" is how a price without cents is written.
     .replace(/[.,]-{0,2}$/, "");
   const minus = said.startsWith("-");
@@ -69,10 +84,15 @@ export function readAmount(typed: string, currency: string): number | undefined 
   const at = Math.max(text.lastIndexOf("."), text.lastIndexOf(","));
   const tail = text.slice(at + 1);
   const isPart =
-    at >= 0 && /^\d+$/.test(tail) && tail.length <= digits && !text.slice(0, at).includes(text.charAt(at));
+    at >= 0 &&
+    /^\d+$/.test(tail) &&
+    tail.length <= digits &&
+    !text.slice(0, at).includes(text.charAt(at));
   const whole = isPart ? text.slice(0, at) || "0" : text;
   if (!GROUPED.test(whole)) return undefined;
-  const units = BigInt(whole.replace(/\D/g, "") + (isPart ? tail : "").padEnd(digits, "0"));
+  const units = BigInt(
+    whole.replace(/\D/g, "") + (isPart ? tail : "").padEnd(digits, "0"),
+  );
   if (units > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
   return units === 0n || !minus ? Number(units) : -Number(units);
 }
@@ -95,7 +115,11 @@ export function decimal(minor: number, currency: string): string {
 }
 
 /** The amount as `locale` writes it, such as `84,20 €`. */
-export function showAmount(minor: number, currency: string, locale: string): string {
+export function showAmount(
+  minor: number,
+  currency: string,
+  locale: string,
+): string {
   const digits = DIGITS.get(currency) ?? 2;
   return new Intl.NumberFormat(locale, {
     style: "currency",
@@ -107,15 +131,23 @@ export function showAmount(minor: number, currency: string, locale: string): str
 
 /** The day on the letter, which has no time zone. */
 export const showDay = (day: string, locale: string): string =>
-  new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(day));
+  new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  }).format(new Date(day));
 
 const LAST_CURRENCY = "stube.files.paperwork.currency";
 
 /** The fields for `values`. The currency used last on this device is proposed, at first the euro. */
-export function draftOf(values: Paperwork | null | undefined, locale: string): Draft {
+export function draftOf(
+  values: Paperwork | null | undefined,
+  locale: string,
+): Draft {
   const { amount_minor: amount, currency } = values ?? {};
   const last = localStorage.getItem(LAST_CURRENCY) ?? "";
-  const point = new Intl.NumberFormat(locale).formatToParts(0.5).find((p) => p.type === "decimal")?.value;
+  const point = new Intl.NumberFormat(locale)
+    .formatToParts(0.5)
+    .find((p) => p.type === "decimal")?.value;
   return {
     supplier: values?.supplier ?? "",
     date: values?.document_date ?? "",
@@ -129,7 +161,10 @@ export function draftOf(values: Paperwork | null | undefined, locale: string): D
 
 /** The values in the fields; undefined while the amount cannot be read. */
 export function valuesOf(draft: Draft): Paperwork | undefined {
-  const amount = draft.amount.trim() === "" ? null : readAmount(draft.amount, draft.currency);
+  const amount =
+    draft.amount.trim() === ""
+      ? null
+      : readAmount(draft.amount, draft.currency);
   if (amount === undefined) return undefined;
   return {
     supplier: draft.supplier.trim() || null,
@@ -139,9 +174,13 @@ export function valuesOf(draft: Draft): Paperwork | undefined {
   };
 }
 
-export const isEmpty = (values: Paperwork): boolean => Object.values(values).every((value) => value === null);
+export const isEmpty = (values: Paperwork): boolean =>
+  Object.values(values).every((value) => value === null);
 
-export const sameValues = (a: Paperwork | null | undefined, b: Paperwork | null | undefined): boolean =>
+export const sameValues = (
+  a: Paperwork | null | undefined,
+  b: Paperwork | null | undefined,
+): boolean =>
   (a?.supplier ?? null) === (b?.supplier ?? null) &&
   (a?.document_date ?? null) === (b?.document_date ?? null) &&
   (a?.amount_minor ?? null) === (b?.amount_minor ?? null) &&
@@ -164,7 +203,10 @@ export function onNoted(changed: () => void): () => void {
   };
 }
 function tell(id: string, has: boolean): void {
-  noted = [...(has ? [id] : []), ...noted.filter((other) => other !== id)].slice(0, NOTED);
+  noted = [
+    ...(has ? [id] : []),
+    ...noted.filter((other) => other !== id),
+  ].slice(0, NOTED);
   for (const changed of told) changed();
 }
 
@@ -177,10 +219,13 @@ export async function readPaperwork(
   signal: AbortSignal,
 ): Promise<FilePaperwork | null> {
   try {
-    const { data } = await createApiClient<paths>(api).GET("/api/files/v1/nodes/{id}/paperwork", {
-      params: { path: of(id) },
-      signal,
-    });
+    const { data } = await createApiClient<paths>(api).GET(
+      "/api/files/v1/nodes/{id}/paperwork",
+      {
+        params: { path: of(id) },
+        signal,
+      },
+    );
     return data;
   } catch (error) {
     if (error instanceof ProblemError && error.status === 404) return null;
@@ -195,10 +240,13 @@ export async function savePaperwork(
   etag: string,
   values: Paperwork,
 ): Promise<FilePaperwork> {
-  const { data } = await createApiClient<paths>(api).PUT("/api/files/v1/nodes/{id}/paperwork", {
-    params: { path: of(id), header: { "If-Match": etag } },
-    body: values,
-  });
+  const { data } = await createApiClient<paths>(api).PUT(
+    "/api/files/v1/nodes/{id}/paperwork",
+    {
+      params: { path: of(id), header: { "If-Match": etag } },
+      body: values,
+    },
+  );
   if (values.currency) localStorage.setItem(LAST_CURRENCY, values.currency);
   tell(id, true);
   return data;
@@ -230,13 +278,17 @@ export async function replacePaperwork(
     // An earlier try of ours arrived and only its answer was lost.
     if (sameValues(now.paperwork, values)) return now;
     // Something else about the file changed, such as its name.
-    if (sameValues(now.paperwork, file.paperwork)) return savePaperwork(api, id, now.etag, values);
+    if (sameValues(now.paperwork, file.paperwork))
+      return savePaperwork(api, id, now.etag, values);
     throw new Overtaken(now);
   }
 }
 
 /** The values as one line; null without any. */
-export function sentence(values: Paperwork | null | undefined, locale: string): string | null {
+export function sentence(
+  values: Paperwork | null | undefined,
+  locale: string,
+): string | null {
   const parts = [
     values?.supplier,
     values?.document_date ? showDay(values.document_date, locale) : null,
@@ -248,8 +300,13 @@ export function sentence(values: Paperwork | null | undefined, locale: string): 
 }
 
 /** Why nothing was saved, for the person. */
-export function refusal(error: unknown, locale: string, texts: PaperworkTexts["refused"]): string {
-  if (error instanceof Overtaken) return texts.overtaken(sentence(error.now.paperwork, locale));
+export function refusal(
+  error: unknown,
+  locale: string,
+  texts: PaperworkTexts["refused"],
+): string {
+  if (error instanceof Overtaken)
+    return texts.overtaken(sentence(error.now.paperwork, locale));
   // No answer came, so nobody knows whether it was saved.
   if (!(error instanceof ProblemError)) return texts.unsure;
   const { status, title } = error;
@@ -258,15 +315,25 @@ export function refusal(error: unknown, locale: string, texts: PaperworkTexts["r
   return status === 503 ? texts.unsure : texts.other(title);
 }
 
-export async function removePaperwork(api: ApiAccess, id: string): Promise<void> {
-  await createApiClient<paths>(api).DELETE("/api/files/v1/nodes/{id}/paperwork", {
-    params: { path: of(id) },
-  });
+export async function removePaperwork(
+  api: ApiAccess,
+  id: string,
+): Promise<void> {
+  await createApiClient<paths>(api).DELETE(
+    "/api/files/v1/nodes/{id}/paperwork",
+    {
+      params: { path: of(id) },
+    },
+  );
   tell(id, false);
 }
 
 /** Writes `values` for a letter that was just uploaded. */
-export const noteLetter = (api: ApiAccess, letter: FileNode, values: Paperwork): Promise<FilePaperwork> =>
+export const noteLetter = (
+  api: ApiAccess,
+  letter: FileNode,
+  values: Paperwork,
+): Promise<FilePaperwork> =>
   savePaperwork(api, letter.id, `"${String(letter.version)}"`, values);
 
 /**

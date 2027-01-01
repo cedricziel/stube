@@ -30,7 +30,8 @@
         paper = opened;
       },
       (error: unknown) => {
-        if (!ends.signal.aborted) trouble = error instanceof PdfError ? error.trouble : "broken";
+        if (!ends.signal.aborted)
+          trouble = error instanceof PdfError ? error.trouble : "broken";
       },
     );
     return () => {
@@ -55,11 +56,14 @@
   /** Where each page starts, and the end of the last. */
   const tops = $derived.by(() => {
     let at = GAP;
-    return [...ratios.map((ratio) => {
-      const top = at;
-      at += width * ratio + GAP;
-      return top;
-    }), at];
+    return [
+      ...ratios.map((ratio) => {
+        const top = at;
+        at += width * ratio + GAP;
+        return top;
+      }),
+      at,
+    ];
   });
   /** The page that `at` falls on. */
   function pageAt(at: number): number {
@@ -105,7 +109,8 @@
   });
 
   function learn(page: number, ratio: number): void {
-    if (Math.abs((ratios[page] ?? 0) - ratio) > 0.001) ratios = ratios.map((known, at) => (at === page ? ratio : known));
+    if (Math.abs((ratios[page] ?? 0) - ratio) > 0.001)
+      ratios = ratios.map((known, at) => (at === page ? ratio : known));
   }
 
   function turn(by: number): void {
@@ -126,25 +131,37 @@
       if (view) view.scrollLeft = middle * view.scrollWidth - wide / 2;
     });
   }
-  const step = (by: number): number | undefined => ZOOMS[ZOOMS.indexOf(zoom) + by];
+  const step = (by: number): number | undefined =>
+    ZOOMS[ZOOMS.indexOf(zoom) + by];
 
   function onkeydown(event: KeyboardEvent): void {
     // Escape closes the question where a link leads, and not the preview with it.
-    if (event.key === "Escape" && view?.querySelector(":popover-open")) event.stopPropagation();
+    if (event.key === "Escape" && view?.querySelector(":popover-open"))
+      event.stopPropagation();
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const to = event.key === "+" || event.key === "=" ? step(1) : event.key === "-" ? step(-1) : event.key === "0" ? 1 : undefined;
+    const to =
+      event.key === "+" || event.key === "="
+        ? step(1)
+        : event.key === "-"
+          ? step(-1)
+          : event.key === "0"
+            ? 1
+            : undefined;
     if (to !== undefined) resize(to);
   }
 
   /** Keys scroll the pages at once, or close the preview once the pages are gone, unless the person is somewhere else by now. */
   function takeFocus(el: HTMLElement): void {
     const root = el.getRootNode() as Document | ShadowRoot;
-    if (!root.activeElement || root.activeElement.contains(el)) el.focus({ preventScroll: true });
+    if (!root.activeElement || root.activeElement.contains(el))
+      el.focus({ preventScroll: true });
   }
 </script>
 
 {#if trouble}
-  <div class="center"><p role="alert" tabindex="-1" {@attach takeFocus}>{t.trouble[trouble]}</p></div>
+  <div class="center">
+    <p role="alert" tabindex="-1" {@attach takeFocus}>{t.trouble[trouble]}</p>
+  </div>
 {:else if !paper}
   <div class="center"><Spinner label={frame.loading} /></div>
 {:else}
@@ -162,7 +179,11 @@
       {onkeydown}
       {@attach takeFocus}
     >
-      <div class="pages" style:block-size="{tops.at(-1)}px" style:inline-size="{width + 2 * GAP}px">
+      <div
+        class="pages"
+        style:block-size="{tops.at(-1)}px"
+        style:inline-size="{width + 2 * GAP}px"
+      >
         {#each near as page (page)}
           <PdfPage
             {paper}
@@ -181,15 +202,50 @@
     </div>
     <div class="tools">
       <Toolbar label={t.tools}>
-        <IconButton label={t.previous} icon="chevron-up" disabled={current === 0} onclick={() => { turn(-1); }} />
+        <IconButton
+          label={t.previous}
+          icon="chevron-up"
+          disabled={current === 0}
+          onclick={() => {
+            turn(-1);
+          }}
+        />
         <span class="count">{t.page(current + 1, paper.pages)}</span>
-        <IconButton label={t.next} icon="chevron-down" disabled={current === paper.pages - 1} onclick={() => { turn(1); }} />
+        <IconButton
+          label={t.next}
+          icon="chevron-down"
+          disabled={current === paper.pages - 1}
+          onclick={() => {
+            turn(1);
+          }}
+        />
         <span class="space"></span>
-        <IconButton label={t.smaller} icon="minimize" disabled={step(-1) === undefined} onclick={() => { resize(step(-1) ?? zoom); }} />
-        <Button variant="quiet" size="sm" aria-label={t.fit(Math.round(zoom * 100))} onclick={() => { resize(1); }}>
+        <IconButton
+          label={t.smaller}
+          icon="minimize"
+          disabled={step(-1) === undefined}
+          onclick={() => {
+            resize(step(-1) ?? zoom);
+          }}
+        />
+        <Button
+          variant="quiet"
+          size="sm"
+          aria-label={t.fit(Math.round(zoom * 100))}
+          onclick={() => {
+            resize(1);
+          }}
+        >
           {t.percent(Math.round(zoom * 100))}
         </Button>
-        <IconButton label={t.larger} icon="plus" disabled={step(1) === undefined} onclick={() => { resize(step(1) ?? zoom); }} />
+        <IconButton
+          label={t.larger}
+          icon="plus"
+          disabled={step(1) === undefined}
+          onclick={() => {
+            resize(step(1) ?? zoom);
+          }}
+        />
       </Toolbar>
       <span class="spoken" role="status">{said}</span>
     </div>

@@ -1,7 +1,13 @@
 import { fireEvent } from "@testing-library/dom";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { fileId } from "./fixtures.ts";
-import { BOOK, filled, type NotesServer, notePath, openNotes } from "./notes-server.ts";
+import {
+  BOOK,
+  filled,
+  type NotesServer,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 import { textOf, write } from "./writing.ts";
 import "../src/notes/join.ts";
@@ -39,7 +45,12 @@ const settle = async (): Promise<void> => {
 };
 const garden = (): NotesServer => {
   const server = filled();
-  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  server.files.set(GARDEN, {
+    name: "Garden.md",
+    parent: BOOK,
+    text: base,
+    version: 1,
+  });
   return server;
 };
 const change = (server: NotesServer, text: string): void => {
@@ -75,7 +86,9 @@ it("keeps_their_change_when_typing_after_a_skipped_read", async () => {
   server.api = {
     ...api,
     fetch: async (path, init = {}) => {
-      const read = (init.method ?? "GET").toUpperCase() === "GET" && path.endsWith("/content");
+      const read =
+        (init.method ?? "GET").toUpperCase() === "GET" &&
+        path.endsWith("/content");
       const response = await api.fetch(path, init);
       if (gate && read) {
         reading += 1;

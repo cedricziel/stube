@@ -25,8 +25,17 @@ const details = {
   taken_local: "2026-07-12 10:00:01.0",
   tz_offset_min: 120,
   sources: { taken: "exif" },
-  camera: { make: "Pixel", model: "8", lens: null, f_number: 1.8, exposure_s: 0.005, iso: 100, focal_mm: 6.9 },
-  description: "A long description that wraps over several lines in a narrow panel",
+  camera: {
+    make: "Pixel",
+    model: "8",
+    lens: null,
+    f_number: 1.8,
+    exposure_s: 0.005,
+    iso: 100,
+    focal_mm: 6.9,
+  },
+  description:
+    "A long description that wraps over several lines in a narrow panel",
   width: 4000,
   height: 3000,
   duration_ms: null,
@@ -44,7 +53,9 @@ afterEach(() => {
 });
 
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json" },
+  });
 
 async function openInfo(count = 1) {
   const opened: unknown[][] = [];
@@ -66,11 +77,20 @@ async function openInfo(count = 1) {
   ctx.api.fetch = (path) => {
     const { pathname } = new URL(path, location.origin);
     if (pathname === "/api/photos/v1/timeline/buckets")
-      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: tiles.length, etag: '"b"' }] }));
+      return Promise.resolve(
+        json({
+          buckets: [{ key: "2026-07", count: tiles.length, etag: '"b"' }],
+        }),
+      );
     const read = /\/assets\/([^/]+)$/.exec(pathname);
     if (read) {
       const { source, ...rest } = details;
-      return Promise.resolve(json({ ...(reads.source ? details : rest), id: `stube:photos:asset:${read[1] ?? ""}` }));
+      return Promise.resolve(
+        json({
+          ...(reads.source ? details : rest),
+          id: `stube:photos:asset:${read[1] ?? ""}`,
+        }),
+      );
     }
     return Promise.resolve(json({ items: tiles }));
   };
@@ -78,7 +98,9 @@ async function openInfo(count = 1) {
   mounted.push(() => {
     void handle.unmount();
   });
-  const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+  const listbox = await screen.findByRole("listbox", {
+    name: "Photo timeline",
+  });
   await waitFor(() => {
     expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(count);
   });
@@ -86,7 +108,14 @@ async function openInfo(count = 1) {
   await userEvent.keyboard("{ArrowRight}{Enter}");
   const dialog = await screen.findByRole("dialog");
   const toggle = screen.getByRole("button", { name: "Info" });
-  return { listbox, dialog, toggle, opened, reads, stage: present(dialog.querySelector(".stage")) };
+  return {
+    listbox,
+    dialog,
+    toggle,
+    opened,
+    reads,
+    stage: present(dialog.querySelector(".stage")),
+  };
 }
 
 describe("Photos viewer info panel browser behavior", () => {
@@ -98,20 +127,30 @@ describe("Photos viewer info panel browser behavior", () => {
       await page.viewport(width, 800);
       const { dialog, toggle, stage } = await openInfo();
       await userEvent.click(toggle);
-      const panel = await screen.findByRole("complementary", { name: "Details" });
+      const panel = await screen.findByRole("complementary", {
+        name: "Details",
+      });
       await waitFor(() => {
         expect(panel.textContent).toContain("Photos/Holidays");
       });
 
-      const [preview, details] = [stage, panel].map((element) => element.getBoundingClientRect());
-      if (stacked) expect(details?.top).toBeGreaterThanOrEqual(preview?.bottom ?? 0);
+      const [preview, details] = [stage, panel].map((element) =>
+        element.getBoundingClientRect(),
+      );
+      if (stacked)
+        expect(details?.top).toBeGreaterThanOrEqual(preview?.bottom ?? 0);
       else {
         expect(details?.left).toBeGreaterThanOrEqual(preview?.right ?? 0);
         expect(details?.top).toBeLessThan(preview?.bottom ?? 0);
       }
-      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(innerWidth);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+        innerWidth,
+      );
       expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
-      expect(screen.getByRole("button", { name: "Close" }).getBoundingClientRect().bottom).toBeLessThanOrEqual(innerHeight);
+      expect(
+        screen.getByRole("button", { name: "Close" }).getBoundingClientRect()
+          .bottom,
+      ).toBeLessThanOrEqual(innerHeight);
       await userEvent.keyboard("{Escape}");
       await waitFor(() => {
         expect(dialog.hasAttribute("open")).toBe(false);
@@ -131,7 +170,9 @@ describe("Photos viewer info panel browser behavior", () => {
     await userEvent.keyboard(" ");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     await userEvent.keyboard("{Tab}");
-    expect(present(toggle.closest("dialog")).contains(document.activeElement)).toBe(true);
+    expect(
+      present(toggle.closest("dialog")).contains(document.activeElement),
+    ).toBe(true);
   });
 
   it("show_in_files_vanishing_keeps_keyboard_navigation", async () => {
@@ -155,7 +196,9 @@ describe("Photos viewer info panel browser behavior", () => {
     window.dispatchEvent(new Event("focus"));
 
     await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Show in Files" })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Show in Files" }),
+      ).toBeNull();
     });
     await waitFor(() => {
       expect(dialog.contains(document.activeElement)).toBe(true);
@@ -177,7 +220,9 @@ describe("Photos viewer info panel browser behavior", () => {
     await userEvent.click(toggle);
     const files = await screen.findByRole("button", { name: "Show in Files" });
     const facts = present(files.closest("aside")?.querySelector("dl"));
-    expect(files.getBoundingClientRect().top - facts.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(12);
+    expect(
+      files.getBoundingClientRect().top - facts.getBoundingClientRect().bottom,
+    ).toBeGreaterThanOrEqual(12);
   });
 
   it("show_in_files_from_info_panel", async () => {
@@ -214,6 +259,7 @@ describe("Photos viewer info panel browser behavior", () => {
 });
 
 function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) throw new Error("expected the element to exist");
+  if (value === null || value === undefined)
+    throw new Error("expected the element to exist");
   return value;
 }

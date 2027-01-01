@@ -18,7 +18,10 @@ afterEach(async () => {
 });
 
 const made = (n: number, title: string) =>
-  json({ ...album(n, { title }), sort: "manual", revision: 1 }, { status: 201 });
+  json(
+    { ...album(n, { title }), sort: "manual", revision: 1 },
+    { status: 201 },
+  );
 
 interface Options {
   /** How many albums the member has; they are listed 30 at a time. */
@@ -34,7 +37,10 @@ interface Options {
  * A picker opened by a button. Every add is held until `answer(n, outcome)` is called for it, every
  * create too when asked, so a test decides what has happened by the time a late answer arrives.
  */
-async function setup(width: number, { albums = 2, height = 844, ...options }: Options = {}) {
+async function setup(
+  width: number,
+  { albums = 2, height = 844, ...options }: Options = {},
+) {
   await page.viewport(width, height);
   const target = document.createElement("div");
   document.body.append(target);
@@ -53,16 +59,23 @@ async function setup(width: number, { albums = 2, height = 844, ...options }: Op
         const one = posts;
         const reply = made(8 + one, one === 1 ? "Holiday" : "Beach");
         if (!options.gateCreates) return Promise.resolve(reply);
-        return new Promise<Response>((resolve) => (createGates[one - 1] = resolve));
+        return new Promise<Response>(
+          (resolve) => (createGates[one - 1] = resolve),
+        );
       }
       // Nobody shares an album with this member.
       // The sidebar's reads, in the largest pages, are not the ones counted here.
-      if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
-      if (url.searchParams.get("filter") === "shared") return Promise.resolve(pageOf([]));
+      if (url.searchParams.has("limit"))
+        return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
+      if (url.searchParams.get("filter") === "shared")
+        return Promise.resolve(pageOf([]));
       reads.push(url.search);
       const cursor = url.searchParams.get("cursor");
       const from = cursor === null ? 0 : Number(cursor);
-      const items = Array.from({ length: Math.min(30, albums - from) }, (_, n) => album(from + n + 1));
+      const items = Array.from(
+        { length: Math.min(30, albums - from) },
+        (_, n) => album(from + n + 1),
+      );
       const next = from + 30 < albums ? String(from + 30) : null;
       const reply = Promise.resolve(pageOf(items, next));
       if (cursor === null || !options.gatePages) return reply;
@@ -80,7 +93,9 @@ async function setup(width: number, { albums = 2, height = 844, ...options }: Op
       signal: new AbortController().signal,
       onsubmit: (chosen: AlbumSummary) => {
         submits.push(chosen);
-        return new Promise<PickerOutcome>((resolve) => (submitGates[submits.length - 1] = resolve));
+        return new Promise<PickerOutcome>(
+          (resolve) => (submitGates[submits.length - 1] = resolve),
+        );
       },
     },
   });
@@ -111,17 +126,24 @@ async function setup(width: number, { albums = 2, height = 844, ...options }: Op
 
 const dialogs = () => Array.from(document.querySelectorAll("dialog[open]"));
 const picker = (): HTMLElement => {
-  const found = dialogs().find((dialog) => dialog.querySelector("h2")?.textContent === "Add to album");
-  if (!(found instanceof HTMLElement)) throw new Error("the picker is not open");
+  const found = dialogs().find(
+    (dialog) => dialog.querySelector("h2")?.textContent === "Add to album",
+  );
+  if (!(found instanceof HTMLElement))
+    throw new Error("the picker is not open");
   return found;
 };
 const active = () => document.activeElement;
 const nameOf = (el: Element | null): string =>
   (el?.closest("label")?.textContent ?? el?.textContent ?? "").trim();
 const addButton = () => document.querySelector<HTMLElement>("[data-add]");
-const radios = () => Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+const radios = () =>
+  Array.from(
+    document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+  );
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
-const alertText = () => document.querySelector("dialog[open] [role=alert]")?.textContent.trim();
+const alertText = () =>
+  document.querySelector("dialog[open] [role=alert]")?.textContent.trim();
 
 async function openWithKeyboard(opener: HTMLElement) {
   opener.focus();
@@ -149,7 +171,10 @@ async function closeFromParent(opener: HTMLElement, close: () => void) {
 
 /** Shift+Tab from the first action enters the radio group at its last radio. */
 async function enterGroup() {
-  await tabTo(() => active()?.getAttribute("type") === "radio", { back: true, limit: 3 });
+  await tabTo(() => active()?.getAttribute("type") === "radio", {
+    back: true,
+    limit: 3,
+  });
 }
 
 async function tabTo(done: () => boolean, { back = false, limit = 12 } = {}) {
@@ -241,10 +266,16 @@ describe.each([
     // A browser takes focus from a control that is disabled at its next frame, not at once.
     await settle();
     expect(active()).toBe(radio);
-    expect(picker().querySelector("form")?.getAttribute("aria-busy")).toBe("true");
+    expect(picker().querySelector("form")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
     await userEvent.keyboard("{ArrowDown}");
     expect(radios().find((candidate) => candidate.checked)).toBe(radio);
-    answer(1, { ok: false, message: "The photos couldn't be added", retry: true });
+    answer(1, {
+      ok: false,
+      message: "The photos couldn't be added",
+      retry: true,
+    });
     await waitFor(() => {
       expect(alertText()).toBe("The photos couldn't be added");
     });
@@ -258,7 +289,9 @@ describe.each([
     await startAdd(opener, submits);
     // Before any Escape the add is held: the picker is busy and nothing has answered.
     expect(addButton()?.getAttribute("aria-busy")).toBe("true");
-    expect(picker().querySelector("form")?.getAttribute("aria-busy")).toBe("true");
+    expect(picker().querySelector("form")?.getAttribute("aria-busy")).toBe(
+      "true",
+    );
     expect(dialogs()).toHaveLength(1);
 
     await userEvent.keyboard("{Escape}{Escape}");
@@ -296,11 +329,16 @@ describe.each([
     ["refresh", { ok: false, message: "Gone", refresh: true }],
   ] as const) {
     it(`a_late_${late}_after_the_parent_closed_and_reopened_it_changes_nothing`, async () => {
-      const { opener, submits, reads, parentClose, answer } = await setup(width);
+      const { opener, submits, reads, parentClose, answer } =
+        await setup(width);
       await startAdd(opener, submits);
       await closeFromParent(opener, parentClose);
       await openWithKeyboard(opener);
-      const before = { reads: reads.length, focus: active(), dialogs: dialogs().length };
+      const before = {
+        reads: reads.length,
+        focus: active(),
+        dialogs: dialogs().length,
+      };
 
       answer(1, outcome);
       await settle();
@@ -314,12 +352,17 @@ describe.each([
 
   describe("paging", () => {
     it("the_last_page_hands_focus_to_the_first_new_album_only_while_the_button_holds_it", async () => {
-      const { opener, answerPage } = await setup(width, { albums: 35, gatePages: true });
+      const { opener, answerPage } = await setup(width, {
+        albums: 35,
+        gatePages: true,
+      });
       await openWithKeyboard(opener);
       await waitFor(() => {
         expect(radios()).toHaveLength(30);
       });
-      await tabTo(() => nameOf(active()) === "Show more albums", { back: true });
+      await tabTo(() => nameOf(active()) === "Show more albums", {
+        back: true,
+      });
 
       await userEvent.keyboard("{Enter}");
       // The page is still on its way and the button, busy, still holds focus.
@@ -336,12 +379,17 @@ describe.each([
     });
 
     it("a_page_that_arrives_after_focus_moved_away_does_not_take_it_back", async () => {
-      const { opener, answerPage } = await setup(width, { albums: 35, gatePages: true });
+      const { opener, answerPage } = await setup(width, {
+        albums: 35,
+        gatePages: true,
+      });
       await openWithKeyboard(opener);
       await waitFor(() => {
         expect(radios()).toHaveLength(30);
       });
-      await tabTo(() => nameOf(active()) === "Show more albums", { back: true });
+      await tabTo(() => nameOf(active()) === "Show more albums", {
+        back: true,
+      });
       await userEvent.keyboard("{Enter}");
       await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
       const moved = active();
@@ -397,7 +445,11 @@ describe.each([
         expect(nameOf(active())).toContain("Holiday");
       });
 
-      answer(1, { ok: false, message: "The photos couldn't be added", retry: true });
+      answer(1, {
+        ok: false,
+        message: "The photos couldn't be added",
+        retry: true,
+      });
 
       await waitFor(() => {
         expect(nameOf(active())).toBe("Retry");
@@ -406,7 +458,10 @@ describe.each([
       await waitFor(() => {
         expect(submits).toHaveLength(2);
       });
-      expect(submits.map((chosen) => chosen.id)).toEqual([album(9).id, album(9).id]);
+      expect(submits.map((chosen) => chosen.id)).toEqual([
+        album(9).id,
+        album(9).id,
+      ]);
       expect(posts()).toBe(1);
     });
 
@@ -425,12 +480,16 @@ describe.each([
     });
 
     it("a_failed_create_leaves_the_picker_usable_and_shows_its_message", async () => {
-      const { opener, submits, answerCreate } = await setup(width, { gateCreates: true });
+      const { opener, submits, answerCreate } = await setup(width, {
+        gateCreates: true,
+      });
       await openWithKeyboard(opener);
       await fill("Holiday");
       answerCreate(1, problem("Albums are down", 500));
 
-      await expect.element(page.getByText("The album could not be created. Try again.")).toBeVisible();
+      await expect
+        .element(page.getByText("The album could not be created. Try again."))
+        .toBeVisible();
       await userEvent.keyboard("{Escape}");
 
       await waitFor(() => {
@@ -445,7 +504,9 @@ describe.each([
       const { opener, parentClose } = await setup(width);
       await openWithKeyboard(opener);
       await page.getByRole("button", { name: "New album" }).click();
-      await expect.element(page.getByRole("textbox", { name: "Title" })).toBeVisible();
+      await expect
+        .element(page.getByRole("textbox", { name: "Title" }))
+        .toBeVisible();
 
       parentClose();
 
@@ -459,9 +520,10 @@ describe.each([
 
     for (const late of ["success", "failure"] as const) {
       it(`overlapping_create_after_reopen_${late === "success" ? "only_the_second_completes" : "late_failure_does_not_reach_the_second"}`, async () => {
-        const { opener, submits, posts, parentClose, answer, answerCreate } = await setup(width, {
-          gateCreates: true,
-        });
+        const { opener, submits, posts, parentClose, answer, answerCreate } =
+          await setup(width, {
+            gateCreates: true,
+          });
         await openWithKeyboard(opener);
         await fill("Holiday");
         await waitFor(() => {
@@ -476,14 +538,19 @@ describe.each([
         const second = document.querySelector("dialog[open]:last-of-type");
         const before = { dialogs: dialogs().length, focus: active() };
 
-        answerCreate(1, late === "success" ? made(9, "Holiday") : problem("Down", 500));
+        answerCreate(
+          1,
+          late === "success" ? made(9, "Holiday") : problem("Down", 500),
+        );
         await settle();
 
         expect(submits).toHaveLength(0);
         expect(dialogs()).toHaveLength(before.dialogs);
         expect(active()).toBe(before.focus);
         expect(alertText()).toBe("");
-        expect(document.querySelector("dialog[open]:last-of-type")).toBe(second);
+        expect(document.querySelector("dialog[open]:last-of-type")).toBe(
+          second,
+        );
         expect(page.getByRole("textbox", { name: "Title" })).toBeDefined();
 
         answerCreate(2, made(10, "Beach"));
@@ -512,7 +579,9 @@ describe("album picker on a short phone", () => {
     });
     const inView = (el: Element | null): boolean => {
       const box = el?.getBoundingClientRect();
-      return box !== undefined && box.top >= 0 && box.bottom <= window.innerHeight;
+      return (
+        box !== undefined && box.top >= 0 && box.bottom <= window.innerHeight
+      );
     };
     const dialog = picker();
     const seen = new Set<string>();

@@ -12,7 +12,8 @@ import { uploadEn } from "../src/texts/upload-en.ts";
 import { ROOT } from "./upload-fake.ts";
 import { fakeServer } from "./upload-server.ts";
 
-const photo = (name = "a.jpg"): File => new File(["abc"], name, { type: "image/jpeg", lastModified: 0 });
+const photo = (name = "a.jpg"): File =>
+  new File(["abc"], name, { type: "image/jpeg", lastModified: 0 });
 
 const full = (scope: string): string =>
   noSpaceMessage(
@@ -30,14 +31,23 @@ afterEach(async () => {
 
 describe("Uploading in German", () => {
   it("says_every_upload_note_in_german", () => {
-    const notes = [...Object.values(NOTES), full("account"), full("household"), full("instance"), full("other")];
+    const notes = [
+      ...Object.values(NOTES),
+      full("account"),
+      full("household"),
+      full("instance"),
+      full("other"),
+    ];
     for (const note of notes)
-      for (const words of [uploadDe, uploadDeFormal]) expect(sayUpload(note, words), note).not.toBe(note);
+      for (const words of [uploadDe, uploadDeFormal])
+        expect(sayUpload(note, words), note).not.toBe(note);
   });
 
   it("leaves_english_and_what_the_server_said_as_they_are", () => {
     expect(sayUpload(NOTES.empty, uploadEn)).toBe(NOTES.empty);
-    expect(sayUpload("Some refusal of the server", uploadDe)).toBe("Some refusal of the server");
+    expect(sayUpload("Some refusal of the server", uploadDe)).toBe(
+      "Some refusal of the server",
+    );
   });
 
   it("asks_about_a_shared_space_and_tells_the_shell_in_german", async () => {
@@ -49,14 +59,27 @@ describe("Uploading in German", () => {
 
     uploads.add([photo(), new File([], "leer.jpg", { type: "image/jpeg" })]);
 
-    expect(await screen.findByRole("button", { name: "Trotzdem hochladen" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Uploads abbrechen" })).toBeTruthy();
-    expect(screen.getByText(/Andere können deinen eigenen Bereich sehen/)).toBeTruthy();
-    expect(await screen.findByText("Wartet auf deine Entscheidung")).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Trotzdem hochladen" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Uploads abbrechen" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Andere können deinen eigenen Bereich sehen/),
+    ).toBeTruthy();
+    expect(
+      await screen.findByText("Wartet auf deine Entscheidung"),
+    ).toBeTruthy();
     expect(screen.getByText("Diese Datei ist leer")).toBeTruthy();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Trotzdem hochladen" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Trotzdem hochladen" }),
+    );
     await uploads.idle();
-    expect(progress).toHaveBeenCalledWith("photos-upload", expect.objectContaining({ label: "1 Foto wird hochgeladen" }));
+    expect(progress).toHaveBeenCalledWith(
+      "photos-upload",
+      expect.objectContaining({ label: "1 Foto wird hochgeladen" }),
+    );
   });
 });

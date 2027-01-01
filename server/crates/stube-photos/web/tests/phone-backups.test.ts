@@ -24,7 +24,11 @@ async function show(answer: () => Response) {
   });
   // The line is fetched beside the timeline, which takes a while on a loaded machine.
   await fireEvent.click(
-    await screen.findByRole("button", { name: /Phone backups|phones? / }, { timeout: 5000 }),
+    await screen.findByRole(
+      "button",
+      { name: /Phone backups|phones? / },
+      { timeout: 5000 },
+    ),
   );
 }
 

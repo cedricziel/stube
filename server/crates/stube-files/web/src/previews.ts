@@ -16,9 +16,13 @@ const RETRY_WAIT = 30;
 const TRIES = 3;
 /** The types the server makes previews of. */
 const TYPES = new Set([
-  ...["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map((type) => `image/${type}`),
+  ...["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map(
+    (type) => `image/${type}`,
+  ),
   "application/pdf",
-  ...["mp4", "quicktime", "x-m4v", "3gpp", "webm", "x-matroska"].map((type) => `video/${type}`),
+  ...["mp4", "quicktime", "x-m4v", "3gpp", "webm", "x-matroska"].map(
+    (type) => `video/${type}`,
+  ),
 ]);
 
 /** The problems that say no picture or text can be made. */
@@ -40,13 +44,18 @@ interface Entry {
 }
 
 /** A new version of a file is another picture. */
-const keyOf = (item: FileNode): string => `${item.id}@${item.blake3 ?? String(item.version)}`;
+const keyOf = (item: FileNode): string =>
+  `${item.id}@${item.blake3 ?? String(item.version)}`;
 
 const previewed = (item: FileNode): boolean =>
-  item.kind === "file" && item.origin === "managed" && TYPES.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
+  item.kind === "file" &&
+  item.origin === "managed" &&
+  TYPES.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
 
 /** A new version of a file is another address, so a cached picture is never an old one. */
-const pathOf = (item: Pick<FileNode, "id"> & { readonly version: number | string }): string =>
+const pathOf = (
+  item: Pick<FileNode, "id"> & { readonly version: number | string },
+): string =>
   // eslint-disable-next-line stube/generated-client -- the answer is a picture
   `/api/files/v1/files/${pathId(item.id)}/thumbnail?v=${encodeURIComponent(item.version)}`;
 
@@ -57,31 +66,48 @@ const seconds = (response: Response | undefined, otherwise = WAIT): number =>
  * What the server makes of one open file, asked for until it is there; null when nothing can be
  * made. Lost access and other failures are thrown.
  */
-export async function madeByServer(api: ApiAccess, path: string, signal: AbortSignal): Promise<Response | null> {
+export async function madeByServer(
+  api: ApiAccess,
+  path: string,
+  signal: AbortSignal,
+): Promise<Response | null> {
   for (;;) {
     const response = await api.fetch(path, { signal });
     if (response.status === 200) return response;
     if (response.status !== 202 && response.status !== 429) {
       const problem = await ProblemError.fromResponse(response);
       if (problem && NOTHING_MADE.has(problem.type)) return null;
-      throw problem ?? new Error(`The preview answered ${String(response.status)}`);
+      throw (
+        problem ?? new Error(`The preview answered ${String(response.status)}`)
+      );
     }
     await pause(seconds(response), signal);
   }
 }
 
 /** The large picture of one open file, or null. */
-export async function pictureOf(api: ApiAccess, item: Parameters<typeof pathOf>[0], signal: AbortSignal): Promise<Blob | null> {
-  return (await madeByServer(api, `${pathOf(item)}&size=large`, signal))?.blob() ?? null;
+export async function pictureOf(
+  api: ApiAccess,
+  item: Parameters<typeof pathOf>[0],
+  signal: AbortSignal,
+): Promise<Blob | null> {
+  return (
+    (await madeByServer(api, `${pathOf(item)}&size=large`, signal))?.blob() ??
+    null
+  );
 }
 
 const pause = (wait: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(resolve, wait * 1000);
-    signal.addEventListener("abort", () => {
-      clearTimeout(timer);
-      reject(new DOMException("The viewer closed", "AbortError"));
-    }, { once: true });
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException("The viewer closed", "AbortError"));
+      },
+      { once: true },
+    );
   });
 
 export function createPreviews(api: ApiAccess) {
@@ -117,8 +143,17 @@ export function createPreviews(api: ApiAccess) {
     });
   }
 
-  function enter(el: Element, { key, path }: { key: string; path: string }): void {
-    const entry = entries.get(key) ?? { path, shown: new Set<Element>(), request: undefined, timer: undefined, failed: 0 };
+  function enter(
+    el: Element,
+    { key, path }: { key: string; path: string },
+  ): void {
+    const entry = entries.get(key) ?? {
+      path,
+      shown: new Set<Element>(),
+      request: undefined,
+      timer: undefined,
+      failed: 0,
+    };
     entry.shown.add(el);
     entries.set(key, entry);
   }
@@ -149,10 +184,15 @@ export function createPreviews(api: ApiAccess) {
 
   function pump(): void {
     if (Date.now() < pausedUntil) return;
-    const free = MOST - [...entries.values()].filter((entry) => entry.request).length;
+    const free =
+      MOST - [...entries.values()].filter((entry) => entry.request).length;
     if (free <= 0) return;
     const wanted = ([key, entry]: [string, Entry]): boolean =>
-      !entry.request && entry.shown.size > 0 && entry.failed < TRIES && !urls.has(key) && !none.has(key);
+      !entry.request &&
+      entry.shown.size > 0 &&
+      entry.failed < TRIES &&
+      !urls.has(key) &&
+      !none.has(key);
     const next = [...entries]
       .filter(wanted)
       .map(([key, entry]) => ({ key, entry, at: top(entry) }))
@@ -163,7 +203,11 @@ export function createPreviews(api: ApiAccess) {
     }
   }
 
-  async function ask(key: string, entry: Entry, signal: AbortSignal): Promise<void> {
+  async function ask(
+    key: string,
+    entry: Entry,
+    signal: AbortSignal,
+  ): Promise<void> {
     let response: Response | undefined;
     let image: Blob | undefined;
     try {
@@ -174,17 +218,21 @@ export function createPreviews(api: ApiAccess) {
     }
     if (signal.aborted) return;
     if (response?.status === 202) {
-      entry.timer = setTimeout(() => {
-        // Paused meanwhile: give the place back and wait with the others.
-        if (Date.now() < pausedUntil) entry.request = undefined;
-        else void ask(key, entry, signal);
-      }, seconds(response) * 1000);
+      entry.timer = setTimeout(
+        () => {
+          // Paused meanwhile: give the place back and wait with the others.
+          if (Date.now() < pausedUntil) entry.request = undefined;
+          else void ask(key, entry, signal);
+        },
+        seconds(response) * 1000,
+      );
       return;
     }
     entry.request = undefined;
     if (response?.status === 429) pause(seconds(response));
     else if (image) urls.set(key, URL.createObjectURL(image));
-    else if (response?.status === 404 || response?.status === 507) none.add(key);
+    else if (response?.status === 404 || response?.status === 507)
+      none.add(key);
     else {
       // A lost connection, an ended session or a restarting server passes.
       entry.failed += 1;

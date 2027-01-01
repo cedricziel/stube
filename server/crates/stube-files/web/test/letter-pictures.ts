@@ -1,7 +1,11 @@
 /** Synthetic JPEG files for the letter tests: real structure, made-up values, no real picture data. */
 
-const ascii = (text: string): number[] => Array.from(text, (c) => c.charCodeAt(0));
-export const segment = (marker: number, payload: readonly number[]): number[] => [
+const ascii = (text: string): number[] =>
+  Array.from(text, (c) => c.charCodeAt(0));
+export const segment = (
+  marker: number,
+  payload: readonly number[],
+): number[] => [
   0xff,
   marker,
   (payload.length + 2) >> 8,
@@ -19,10 +23,15 @@ export const exif = (orientation: number, values = ""): number[] =>
   ]);
 
 /** An ICC profile for RGB, as much of it as a reader looks at. */
-export const PROFILE = [...new Array<number>(16).fill(1), ...ascii("RGB "), ...new Array<number>(108).fill(2)];
+export const PROFILE = [
+  ...new Array<number>(16).fill(1),
+  ...ascii("RGB "),
+  ...new Array<number>(108).fill(2),
+];
 export const icc = (part = 1, parts = 1, profile = PROFILE): number[] =>
   segment(0xe2, [...ascii("ICC_PROFILE\0"), part, parts, ...profile]);
-export const named = (marker: number, text: string): number[] => segment(marker, ascii(text));
+export const named = (marker: number, text: string): number[] =>
+  segment(marker, ascii(text));
 
 const SIZE = [0, 40, 0, 30];
 /** A picture 30 wide and 40 high. `scan` stands for its data, with a stuffed FF and a restart. */
@@ -46,5 +55,8 @@ export function jpeg({
   ]);
 }
 
-export const picture = (name: string, bytes: Uint8Array<ArrayBuffer>, type = "image/jpeg"): File =>
-  new File([bytes], name, { type });
+export const picture = (
+  name: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  type = "image/jpeg",
+): File => new File([bytes], name, { type });

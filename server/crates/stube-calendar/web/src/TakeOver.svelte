@@ -21,11 +21,9 @@
 
 <Confirm
   title={t.takeOver.title(calendar.name)}
-  description={
-    subscribed(calendar)
-      ? t.takeOver.subscription
-      : t.takeOver.description(calendar.can_change)
-  }
+  description={subscribed(calendar)
+    ? t.takeOver.subscription
+    : t.takeOver.description(calendar.can_change)}
   action={t.menu.takeOver}
   ask={(header: Key) =>
     clientOf(ctx).POST("/api/calendar/v1/calendars/{id}/take-over", {

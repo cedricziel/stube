@@ -6,7 +6,15 @@ import ReadScans from "../src/ReadScans.svelte";
 import { texts as formal } from "../src/texts/de-formal.ts";
 import WithTexts from "./WithTexts.svelte";
 import { axeViolations } from "./axe.ts";
-import { HOME, SETTINGS, SPACES, filesContext, folder, node, problem } from "./fixtures.ts";
+import {
+  HOME,
+  SETTINGS,
+  SPACES,
+  filesContext,
+  folder,
+  node,
+  problem,
+} from "./fixtures.ts";
 
 const SAVE = "PATCH /api/v1/settings/files/household";
 const ACCOUNT = { default_view: "list", show_hidden: false, sort: "name" };
@@ -19,7 +27,10 @@ afterEach(async () => {
 });
 
 function open(role: string, save: unknown = {}) {
-  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get: () => 600,
+  });
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({
@@ -38,8 +49,11 @@ function open(role: string, save: unknown = {}) {
 }
 
 const button = (name: string): HTMLElement | undefined =>
-  [...document.body.querySelectorAll<HTMLElement>("button, [role=menuitem]")].find(
-    (found) => (found.getAttribute("aria-label") ?? found.textContent).trim() === name,
+  [
+    ...document.body.querySelectorAll<HTMLElement>("button, [role=menuitem]"),
+  ].find(
+    (found) =>
+      (found.getAttribute("aria-label") ?? found.textContent).trim() === name,
   );
 
 async function click(name: string): Promise<void> {
@@ -59,32 +73,41 @@ async function theSwitch(): Promise<HTMLElement> {
   });
 }
 
-it.each(["owner", "admin"])("a household %s turns reading off and on", async (role) => {
-  const saved: unknown[] = [];
-  const { ctx } = open(role, async (request: Request) => {
-    saved.push(await request.json());
-    return Response.json({});
-  });
-  await click("Upload");
-  await click("Read scans");
-  const toggle = await theSwitch();
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-  const dialog = toggle.closest("dialog") as HTMLElement;
-  expect(dialog.textContent.replace(/\s+/g, " ")).toContain("Turning this off erases the words already read");
-  expect(await axeViolations(dialog)).toEqual([]);
+it.each(["owner", "admin"])(
+  "a household %s turns reading off and on",
+  async (role) => {
+    const saved: unknown[] = [];
+    const { ctx } = open(role, async (request: Request) => {
+      saved.push(await request.json());
+      return Response.json({});
+    });
+    await click("Upload");
+    await click("Read scans");
+    const toggle = await theSwitch();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    const dialog = toggle.closest("dialog") as HTMLElement;
+    expect(dialog.textContent.replace(/\s+/g, " ")).toContain(
+      "Turning this off erases the words already read",
+    );
+    expect(await axeViolations(dialog)).toEqual([]);
 
-  fireEvent.click(toggle);
-  await waitFor(() => {
-    expect(dialog.querySelector("[role=status]")?.textContent).toContain("Reading is off.");
-  });
-  fireEvent.click(toggle);
-  await waitFor(() => {
-    expect(dialog.querySelector("[role=status]")?.textContent).toContain("Reading is on.");
-  });
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(dialog.querySelector("[role=status]")?.textContent).toContain(
+        "Reading is off.",
+      );
+    });
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(dialog.querySelector("[role=status]")?.textContent).toContain(
+        "Reading is on.",
+      );
+    });
 
-  expect(saved).toEqual([{ read_scans: false }, { read_scans: true }]);
-  expect(ctx.calls.api.filter((key) => key === SAVE)).toHaveLength(2);
-});
+    expect(saved).toEqual([{ read_scans: false }, { read_scans: true }]);
+    expect(ctx.calls.api.filter((key) => key === SAVE)).toHaveLength(2);
+  },
+);
 
 it.each(["member", "guest"])("a %s is not offered the switch", async (role) => {
   open(role);
@@ -123,16 +146,26 @@ it("turns_reading_scans_off_in_german", async () => {
       [SAVE]: () => answer(),
     },
   });
-  const ui = render(WithTexts, { texts: formal, shows: ReadScans as never, given: { ctx, onclose: () => undefined } });
+  const ui = render(WithTexts, {
+    texts: formal,
+    shows: ReadScans as never,
+    given: { ctx, onclose: () => undefined },
+  });
   const toggle = await ui.findByRole("switch", { name: "Scans lesen" });
-  ui.getByText(/Wenn Sie das ausschalten, werden die schon gelesenen Wörter gelöscht\./);
+  ui.getByText(
+    /Wenn Sie das ausschalten, werden die schon gelesenen Wörter gelöscht\./,
+  );
   fireEvent.click(toggle);
-  await ui.findByText("Das Lesen ist ausgeschaltet. Die schon gelesenen Wörter werden gelöscht.");
+  await ui.findByText(
+    "Das Lesen ist ausgeschaltet. Die schon gelesenen Wörter werden gelöscht.",
+  );
   answer = () => {
     throw new TypeError("Connection lost");
   };
   fireEvent.click(toggle);
-  await ui.findByText("Nicht gespeichert. Prüfen Sie die Verbindung und versuchen Sie es noch einmal.");
+  await ui.findByText(
+    "Nicht gespeichert. Prüfen Sie die Verbindung und versuchen Sie es noch einmal.",
+  );
   answer = () => problem(403, "urn:stube:problem:forbidden", "Forbidden");
   await waitFor(() => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");

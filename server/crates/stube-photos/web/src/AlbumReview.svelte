@@ -75,10 +75,13 @@
     checking = true;
     try {
       if (!current()) throw new Error();
-      const { data } = await clientOf(ctx.api).GET("/api/photos/v1/album-handoff", {
-        signal: pending,
-        init: { cache: "no-store", redirect: "error" },
-      });
+      const { data } = await clientOf(ctx.api).GET(
+        "/api/photos/v1/album-handoff",
+        {
+          signal: pending,
+          init: { cache: "no-store", redirect: "error" },
+        },
+      );
       const { album, expires_at } = data;
       pending.throwIfAborted();
       if (
@@ -90,7 +93,8 @@
       )
         throw new Error();
       if (previous) {
-        if (previous.album !== album || previous.expires_at !== expires_at) throw new Error();
+        if (previous.album !== album || previous.expires_at !== expires_at)
+          throw new Error();
         cancel();
         onnavigate(albumPath(album));
         return;
@@ -121,7 +125,9 @@
 </script>
 
 <!-- Where the title's line has no room for both, the suggestion moves into a menu. -->
-<span class="named"><Button variant="quiet" onclick={() => check()}>{words.open}</Button></span>
+<span class="named">
+  <Button variant="quiet" onclick={() => check()}>{words.open}</Button>
+</span>
 <span class="in-menu">
   <MenuButton
     label={words.menu}
@@ -156,7 +162,13 @@
   {#snippet actions()}
     <Button onclick={cancel}>{unavailable ? words.close : words.cancel}</Button>
     {#if review}
-      <Button variant="primary" loading={checking} onclick={() => check(review)}>{words.confirm}</Button>
+      <Button
+        variant="primary"
+        loading={checking}
+        onclick={() => check(review)}
+      >
+        {words.confirm}
+      </Button>
     {/if}
   {/snippet}
 </Dialog>

@@ -40,9 +40,11 @@ it("undo_in_flight_leave_writes_undo_once", async () => {
   write(app.area, BASE);
   await switchTo(app.ui, "Backpack repair");
   held.release();
-  expect(await until(() => put.attempts === 2 && server.files.get(GARDEN)?.version === 3)).toBe(
-    true,
-  );
+  expect(
+    await until(
+      () => put.attempts === 2 && server.files.get(GARDEN)?.version === 3,
+    ),
+  ).toBe(true);
   await pass(120_000);
   await idle(30);
   const back = await switchTo(app.ui, "Garden");
@@ -51,7 +53,11 @@ it("undo_in_flight_leave_writes_undo_once", async () => {
     files: gardenFiles(server),
     version: server.files.get(GARDEN)?.version,
     page: textOf(back),
-    writes: writes.map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay })),
+    writes: writes.map(({ ifMatch, text, replay }) => ({
+      ifMatch,
+      text,
+      replay,
+    })),
     keys: new Set(writes.map(({ key }) => key)).size,
     keysPresent: writes.every(({ key }) => key !== null),
   }).toEqual({
@@ -73,14 +79,18 @@ it("undo_after_first_save_finishes_writes_undo", async () => {
   const app = await open(server);
   write(app.area, MINE);
   saveNow(app.area);
-  expect(await until(() => put.attempts === 1 && server.files.get(GARDEN)?.version === 2)).toBe(
-    true,
-  );
+  expect(
+    await until(
+      () => put.attempts === 1 && server.files.get(GARDEN)?.version === 2,
+    ),
+  ).toBe(true);
   write(app.area, BASE);
   saveNow(app.area);
-  expect(await until(() => put.attempts === 2 && server.files.get(GARDEN)?.version === 3)).toBe(
-    true,
-  );
+  expect(
+    await until(
+      () => put.attempts === 2 && server.files.get(GARDEN)?.version === 3,
+    ),
+  ).toBe(true);
   await pass(120_000);
   await idle(30);
   const writes = gardenWrites(server);
@@ -88,7 +98,11 @@ it("undo_after_first_save_finishes_writes_undo", async () => {
     files: gardenFiles(server),
     version: server.files.get(GARDEN)?.version,
     page: textOf(app.area),
-    writes: writes.map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay })),
+    writes: writes.map(({ ifMatch, text, replay }) => ({
+      ifMatch,
+      text,
+      replay,
+    })),
   }).toEqual({
     files: [["Garden.md", BASE]],
     version: 3,
@@ -128,13 +142,19 @@ it.each([403, 404] as const)(
     saveNow(app.area);
     held.release();
     await idle(80);
-    expect(await until(() => put.attempts === 2 && textOf(app.area) === MINE, 80, 100)).toBe(
-      true,
-    );
+    expect(
+      await until(
+        () => put.attempts === 2 && textOf(app.area) === MINE,
+        80,
+        100,
+      ),
+    ).toBe(true);
     expect(gets).toBe(reads);
     expectUndoWarning(app, status);
     expect(app.ui.queryByRole("button", { name: "Save note" })).toBeNull();
-    expect(app.ui.queryByRole("button", { name: "Discard my changes" })).toBeNull();
+    expect(
+      app.ui.queryByRole("button", { name: "Discard my changes" }),
+    ).toBeNull();
     const before = put.attempts;
     const beforeUploads = uploads;
     server.fail = undefined;
@@ -183,7 +203,9 @@ it("queued_undo_same_line_conflict_warns_once_and_shows_theirs", async () => {
   file.text = SAME_LINE;
   file.version = 3;
   second.release();
-  expect(await until(() => textOf(app.area) === SAME_LINE, 100, 100)).toBe(true);
+  expect(await until(() => textOf(app.area) === SAME_LINE, 100, 100)).toBe(
+    true,
+  );
   await idle(80);
   const why = "Someone else changed this note, so their text stays.";
   const said = warnings(app);
@@ -217,9 +239,13 @@ it.each(["same", "different"] as const)(
     write(app.area, BASE);
     saveNow(app.area);
     held.release();
-    expect(await until(() => put.attempts === 2 && textOf(app.area) === MINE, 80, 100)).toBe(
-      true,
-    );
+    expect(
+      await until(
+        () => put.attempts === 2 && textOf(app.area) === MINE,
+        80,
+        100,
+      ),
+    ).toBe(true);
     const theirs =
       where === "same"
         ? MINE.replace("Two MINE", "Two MINE THEIRS")
@@ -285,7 +311,11 @@ it.each([403, 404] as const)(
     saveNow(app.area);
     held.release();
     expect(
-      await until(() => put.attempts === 3 && server.files.get(GARDEN)?.text === newer, 100, 100),
+      await until(
+        () => put.attempts === 3 && server.files.get(GARDEN)?.text === newer,
+        100,
+        100,
+      ),
     ).toBe(true);
     await idle(60);
     expect({
@@ -338,7 +368,11 @@ it.each([403, 404] as const)(
     expect(textOf(app.area)).toBe(newer);
     saveNow(app.area);
     expect(
-      await until(() => put.attempts === 3 && server.files.get(GARDEN)?.text === newer, 100, 100),
+      await until(
+        () => put.attempts === 3 && server.files.get(GARDEN)?.text === newer,
+        100,
+        100,
+      ),
     ).toBe(true);
     await pass(120_000);
     await idle(30);
@@ -367,18 +401,26 @@ it.each(["autosave", "save"] as const)(
     await held.entered;
     write(app.area, BASE);
     held.release();
-    expect(await until(() => put.attempts === 1 && server.files.get(GARDEN)?.version === 2)).toBe(
-      true,
-    );
+    expect(
+      await until(
+        () => put.attempts === 1 && server.files.get(GARDEN)?.version === 2,
+      ),
+    ).toBe(true);
     await idle(80);
     if (trigger === "save") saveNow(app.area);
     else await settleAuto();
-    expect(await until(() => put.attempts === 2 && textOf(app.area) === MINE, 80, 100)).toBe(
-      true,
-    );
+    expect(
+      await until(
+        () => put.attempts === 2 && textOf(app.area) === MINE,
+        80,
+        100,
+      ),
+    ).toBe(true);
     expectUndoWarning(app, 403);
     expect(app.ui.queryByRole("button", { name: "Save note" })).toBeNull();
-    expect(app.ui.queryByRole("button", { name: "Discard my changes" })).toBeNull();
+    expect(
+      app.ui.queryByRole("button", { name: "Discard my changes" }),
+    ).toBeNull();
     const before = put.attempts;
     await pass(120_000);
     await idle(30);
@@ -404,16 +446,22 @@ it("undo_after_first_save_finishes_refused_keeps_normal_save", async () => {
   const app = await open(server);
   write(app.area, MINE);
   saveNow(app.area);
-  expect(await until(() => put.attempts === 1 && server.files.get(GARDEN)?.version === 2)).toBe(
-    true,
-  );
+  expect(
+    await until(
+      () => put.attempts === 1 && server.files.get(GARDEN)?.version === 2,
+    ),
+  ).toBe(true);
   write(app.area, BASE);
   saveNow(app.area);
   expect(await until(() => put.attempts === 2)).toBe(true);
   await idle(60);
-  expect(app.ui.queryByRole("alert")?.textContent).toContain("Nothing was saved");
+  expect(app.ui.queryByRole("alert")?.textContent).toContain(
+    "Nothing was saved",
+  );
   expect(app.ui.queryByRole("button", { name: "Save note" })).not.toBeNull();
-  expect(app.ui.queryByRole("button", { name: "Discard my changes" })).not.toBeNull();
+  expect(
+    app.ui.queryByRole("button", { name: "Discard my changes" }),
+  ).not.toBeNull();
   expect(textOf(app.area)).toBe(BASE);
   await pass(120_000);
   await idle(30);
@@ -522,7 +570,10 @@ it.each(
   "lost_undo_with_same_line_change_makes_no_copy_landed=%s_%s",
   async (landed, mode) => {
     const server = garden();
-    const put = script(server, landed ? ["lost", "ok", "ok"] : ["drop", "ok", "ok"]);
+    const put = script(
+      server,
+      landed ? ["lost", "ok", "ok"] : ["drop", "ok", "ok"],
+    );
     const app = await open(server);
     write(app.area, MINE);
     saveNow(app.area);
@@ -578,7 +629,11 @@ it("control_no_undo_in_flight_leave_writes_today", async () => {
   expect({
     files: gardenFiles(server),
     version: server.files.get(GARDEN)?.version,
-    writes: gardenWrites(server).map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay })),
+    writes: gardenWrites(server).map(({ ifMatch, text, replay }) => ({
+      ifMatch,
+      text,
+      replay,
+    })),
   }).toEqual({
     files: [["Garden.md", MINE]],
     version: 2,
@@ -607,7 +662,11 @@ it("control_undo_then_retype_in_flight_leave_writes_today", async () => {
   expect({
     files: gardenFiles(server),
     version: server.files.get(GARDEN)?.version,
-    writes: gardenWrites(server).map(({ ifMatch, text, replay }) => ({ ifMatch, text, replay })),
+    writes: gardenWrites(server).map(({ ifMatch, text, replay }) => ({
+      ifMatch,
+      text,
+      replay,
+    })),
   }).toEqual({
     files: [["Garden.md", MINE]],
     version: 2,

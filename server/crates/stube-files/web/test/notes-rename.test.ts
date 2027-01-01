@@ -99,7 +99,9 @@ describe("Renaming a note", () => {
     await ui.findByText(
       "2 notes link here, too many to change. Links to the old name in 2 notes will stop working.",
     );
-    expect(ui.getByRole("button", { name: "Rename only the note" })).toBeTruthy();
+    expect(
+      ui.getByRole("button", { name: "Rename only the note" }),
+    ).toBeTruthy();
     expect(await axeViolations(el)).toEqual([]);
     send();
     await ui.findByRole("heading", { name: "Vegetables", level: 1 });
@@ -180,7 +182,9 @@ describe("Renaming a note", () => {
     const { ui } = app;
     const offer = "Name the file “Backpack repair”";
     fireEvent.click(await ui.findByRole("button", { name: "More" }));
-    fireEvent.click(await ui.findByRole("menuitem", { name: offer, hidden: true }));
+    fireEvent.click(
+      await ui.findByRole("menuitem", { name: offer, hidden: true }),
+    );
     const field = await ui.findByRole("textbox", { name: "Name" });
     expect(field).toHaveProperty("value", "Backpack repair");
     fireEvent.submit(field.closest("form") as HTMLElement);
@@ -236,7 +240,9 @@ describe("Renaming a note", () => {
       method === "GET"
         ? undefined
         : problem(507, "urn:stube:problem:insufficient-storage", "Full");
-    fireEvent.click(await ui.findByRole("menuitem", { name: "Rename", hidden: true }));
+    fireEvent.click(
+      await ui.findByRole("menuitem", { name: "Rename", hidden: true }),
+    );
     expect(await ui.findByRole("alert")).toBeTruthy();
     expect(ui.queryByRole("dialog", { name: "Rename note" })).toBeNull();
   });

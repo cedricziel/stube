@@ -4,7 +4,13 @@ import { createTestContext } from "@stube/sdk/testing";
 import type { CollectionEvent } from "@stube/sdk";
 import type { TestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
-import { gridGeometry, motionUrl, originalUrl, previewUrl, thumbnailUrl } from "../src/timeline.ts";
+import {
+  gridGeometry,
+  motionUrl,
+  originalUrl,
+  previewUrl,
+  thumbnailUrl,
+} from "../src/timeline.ts";
 
 const monthRows = [
   { key: "2026-07", count: 100_000, etag: '"bucket-2026"' },
@@ -38,7 +44,8 @@ const contentsResponse = (id: string) =>
 const mounted: (() => void)[] = [];
 
 function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) throw new Error("expected the element to exist");
+  if (value === null || value === undefined)
+    throw new Error("expected the element to exist");
   return value;
 }
 
@@ -64,7 +71,9 @@ function open(setup?: (context: TestContext) => void) {
     const pathname = new URL(path, "http://stube.test").pathname;
     requests.push({ path: pathname, request });
     const fixture = api[`${request.method} ${pathname}`];
-    return Promise.resolve(fixture ? fixture(request) : new Response(null, { status: 404 }));
+    return Promise.resolve(
+      fixture ? fixture(request) : new Response(null, { status: 404 }),
+    );
   };
   setup?.(ctx);
   const handle = mount(element, ctx);
@@ -81,35 +90,58 @@ describe("Photos timeline", () => {
     const app = open();
 
     await screen.findByRole("listbox", { name: "Photo timeline" });
-    expect(app.requests.map((request) => request.path)).toContain("/api/photos/v1/timeline/buckets");
+    expect(app.requests.map((request) => request.path)).toContain(
+      "/api/photos/v1/timeline/buckets",
+    );
 
     for (const row of monthRows) {
-      expect(app.element.querySelector(`[data-month-key="${row.key}"]`)).not.toBeNull();
-      expect(app.element.querySelector(`[data-month-key="${row.key}"]`)?.getAttribute("data-count")).toBe(
-        String(row.count),
-      );
+      expect(
+        app.element.querySelector(`[data-month-key="${row.key}"]`),
+      ).not.toBeNull();
+      expect(
+        app.element
+          .querySelector(`[data-month-key="${row.key}"]`)
+          ?.getAttribute("data-count"),
+      ).toBe(String(row.count));
     }
-    expect(app.requests.some(({ path }) => path === monthPath("2006-01"))).toBe(false);
-    expect(app.element.querySelector('[data-month-key="2006-01"]')?.getAttribute("data-loaded")).toBe("false");
+    expect(app.requests.some(({ path }) => path === monthPath("2006-01"))).toBe(
+      false,
+    );
+    expect(
+      app.element
+        .querySelector('[data-month-key="2006-01"]')
+        ?.getAttribute("data-loaded"),
+    ).toBe("false");
   });
 
   it("scrub_loads_only_target_and_neighbours", async () => {
     const app = open();
-    const scrubber = await screen.findByRole("slider", { name: "Jump to month" });
+    const scrubber = await screen.findByRole("slider", {
+      name: "Jump to month",
+    });
 
     await fireEvent.input(scrubber, { target: { value: "4" } });
 
     await waitFor(() => {
-      expect(app.requests.some(({ path }) => path === monthPath("2006-01"))).toBe(true);
+      expect(
+        app.requests.some(({ path }) => path === monthPath("2006-01")),
+      ).toBe(true);
     });
-    expect(app.requests.some(({ path }) => path === monthPath("2010-01"))).toBe(true);
-    expect(app.requests.some(({ path }) => path === monthPath("2020-01"))).toBe(false);
+    expect(app.requests.some(({ path }) => path === monthPath("2010-01"))).toBe(
+      true,
+    );
+    expect(app.requests.some(({ path }) => path === monthPath("2020-01"))).toBe(
+      false,
+    );
   });
 
   it("event_refreshes_month_by_etag", async () => {
     const listeners: ((event: CollectionEvent) => void)[] = [];
     const subscribe = vi.fn(
-      (_collections: readonly string[], listener: (event: CollectionEvent) => void) => {
+      (
+        _collections: readonly string[],
+        listener: (event: CollectionEvent) => void,
+      ) => {
         listeners.push(listener);
         return () => {
           const index = listeners.indexOf(listener);
@@ -125,7 +157,10 @@ describe("Photos timeline", () => {
       expect(listeners).toHaveLength(1);
     });
 
-    listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
+    listeners[0]?.({
+      kind: "changed",
+      changed: { "photos/asset": { changed: "updated" } },
+    });
 
     await waitFor(() => {
       expect(
@@ -136,7 +171,10 @@ describe("Photos timeline", () => {
         ),
       ).toBe(true);
     });
-    expect(subscribe).toHaveBeenCalledWith(["photos/asset"], expect.any(Function));
+    expect(subscribe).toHaveBeenCalledWith(
+      ["photos/asset"],
+      expect.any(Function),
+    );
     await waitFor(() => {
       expect(
         app.requests.some(
@@ -168,18 +206,32 @@ describe("Photos timeline", () => {
     window.dispatchEvent(new Event("focus"));
 
     await waitFor(() => {
-      expect(app.requests.filter(({ path }) => path === "/api/photos/v1/timeline/buckets")).toHaveLength(2);
+      expect(
+        app.requests.filter(
+          ({ path }) => path === "/api/photos/v1/timeline/buckets",
+        ),
+      ).toHaveLength(2);
     });
-    const listRequests = app.requests.filter(({ path }) => path === "/api/photos/v1/timeline/buckets");
-    expect(listRequests[1]?.request.headers.get("if-none-match")).toBe('"list-v1"');
+    const listRequests = app.requests.filter(
+      ({ path }) => path === "/api/photos/v1/timeline/buckets",
+    );
+    expect(listRequests[1]?.request.headers.get("if-none-match")).toBe(
+      '"list-v1"',
+    );
   });
 
   describe("when a thumbnail cannot be shown", () => {
     const firstTile = async (app: ReturnType<typeof open>) => {
       await waitFor(() => {
-        expect(app.element.querySelector('[data-month-key="2026-07"] .tile')).not.toBeNull();
+        expect(
+          app.element.querySelector('[data-month-key="2026-07"] .tile'),
+        ).not.toBeNull();
       });
-      return present(app.element.querySelector<HTMLElement>('[data-month-key="2026-07"] .tile'));
+      return present(
+        app.element.querySelector<HTMLElement>(
+          '[data-month-key="2026-07"] .tile',
+        ),
+      );
     };
     const box = (tile: HTMLElement) => [
       tile.style.top,
@@ -192,21 +244,33 @@ describe("Photos timeline", () => {
       const app = open();
       if (thumbhash === null) {
         app.api[`GET ${monthPath("2026-07")}`] = () =>
-          new Response(JSON.stringify({ items: [{ ...asset("2026-07"), thumbhash: null }] }), {
-            headers: { "content-type": "application/json", etag: '"contents-2026-07"' },
-          });
+          new Response(
+            JSON.stringify({
+              items: [{ ...asset("2026-07"), thumbhash: null }],
+            }),
+            {
+              headers: {
+                "content-type": "application/json",
+                etag: '"contents-2026-07"',
+              },
+            },
+          );
       }
       const tile = await firstTile(app);
       const before = box(tile);
       const thumbnail = tile.querySelector<HTMLImageElement>("img.thumbnail");
       expect(thumbnail).not.toBeNull();
-      expect(Boolean(tile.querySelector("img.placeholder"))).toBe(thumbhash !== null);
+      expect(Boolean(tile.querySelector("img.placeholder"))).toBe(
+        thumbhash !== null,
+      );
       const requestsBefore = app.requests.length;
 
       await fireEvent.error(present(thumbnail));
 
       await waitFor(() => {
-        expect(tile.getAttribute("aria-label")).toMatch(/, preview unavailable$/);
+        expect(tile.getAttribute("aria-label")).toMatch(
+          /, preview unavailable$/,
+        );
       });
       expect(tile.textContent).toContain("Preview unavailable");
       expect(tile.querySelector("img.thumbnail")).toBeNull();
@@ -215,7 +279,9 @@ describe("Photos timeline", () => {
       expect(tile.textContent).not.toMatch(/retry|failed|error/i);
       expect(tile.querySelector("button, a")).toBeNull();
       // One question why, and no more.
-      const asked = app.requests.slice(requestsBefore).filter(({ path }) => path.includes("/thumbnail/"));
+      const asked = app.requests
+        .slice(requestsBefore)
+        .filter(({ path }) => path.includes("/thumbnail/"));
       expect(asked).toHaveLength(1);
     }
 
@@ -243,18 +309,28 @@ describe("Photos timeline", () => {
 
       app.api["GET /api/photos/v1/timeline/buckets"] = () =>
         bucketsResponse(
-          monthRows.map((row) => (row.key === "2026-07" ? { ...row, etag: '"bucket-2026-v2"' } : row)),
+          monthRows.map((row) =>
+            row.key === "2026-07" ? { ...row, etag: '"bucket-2026-v2"' } : row,
+          ),
           '"list-v2"',
         );
       app.api[`GET ${monthPath("2026-07")}`] = () =>
         new Response(
           JSON.stringify({ items: [{ ...asset("2026-07"), thumb_v: "v2" }] }),
-          { headers: { "content-type": "application/json", etag: '"contents-2026-07-v2"' } },
+          {
+            headers: {
+              "content-type": "application/json",
+              etag: '"contents-2026-07-v2"',
+            },
+          },
         );
       await waitFor(() => {
         expect(listeners).toHaveLength(1);
       });
-      listeners[0]?.({ kind: "changed", changed: { "photos/asset": { changed: "updated" } } });
+      listeners[0]?.({
+        kind: "changed",
+        changed: { "photos/asset": { changed: "updated" } },
+      });
 
       await waitFor(() => {
         const thumbnail = app.element.querySelector<HTMLImageElement>(
@@ -264,7 +340,9 @@ describe("Photos timeline", () => {
       });
       const refreshed = await firstTile(app);
       expect(refreshed.textContent).not.toContain("Preview unavailable");
-      expect(refreshed.getAttribute("aria-label")).not.toMatch(/preview unavailable/);
+      expect(refreshed.getAttribute("aria-label")).not.toMatch(
+        /preview unavailable/,
+      );
 
       await fireEvent.load(present(refreshed.querySelector("img.thumbnail")));
       expect(refreshed.querySelector("img.thumbnail")).not.toBeNull();
@@ -292,7 +370,10 @@ describe("Photos grid geometry", () => {
     for (const [width, columns, rowHeight] of rows) {
       const geometry = gridGeometry(width, BASE);
       expect(geometry.columns, `columns at ${String(width)}`).toBe(columns);
-      expect(geometry.rowHeight, `row height at ${String(width)}`).toBeCloseTo(rowHeight, 5);
+      expect(geometry.rowHeight, `row height at ${String(width)}`).toBeCloseTo(
+        rowHeight,
+        5,
+      );
     }
   });
 
@@ -309,8 +390,14 @@ describe("Photos grid geometry", () => {
   });
 
   it("grid_geometry_squares_tiles_inside_the_padding", () => {
-    expect(gridGeometry(375, BASE, 44, 24)).toEqual({ columns: 3, rowHeight: 117 });
-    expect(gridGeometry(1265, BASE, 44, 48)).toEqual({ columns: 6, rowHeight: 192 });
+    expect(gridGeometry(375, BASE, 44, 24)).toEqual({
+      columns: 3,
+      rowHeight: 117,
+    });
+    expect(gridGeometry(1265, BASE, 44, 48)).toEqual({
+      columns: 6,
+      rowHeight: 192,
+    });
   });
 
   it("grid_geometry_never_returns_no_columns", () => {
@@ -320,7 +407,9 @@ describe("Photos grid geometry", () => {
 
 describe("Photos media URLs", () => {
   it("preview_url_uses_preview_variant", () => {
-    const { api } = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const { api } = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
     const item = { ...asset("7"), kind: "photo" as const, thumb_v: "v 2" };
 
     const preview = new URL(previewUrl(api, item));
@@ -334,7 +423,9 @@ describe("Photos media URLs", () => {
   });
 
   it("original_url_is_versioned_by_content", () => {
-    const { api } = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const { api } = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
     const item = { ...asset("7"), kind: "photo" as const, thumb_v: "v 2" };
 
     const original = new URL(originalUrl(api, item));
@@ -347,7 +438,9 @@ describe("Photos media URLs", () => {
   });
 
   it("motion_url_has_no_version_or_hidden_flag", () => {
-    const { api } = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const { api } = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
     const item = { ...asset("7"), kind: "photo" as const, thumb_v: "v 2" };
 
     const motion = new URL(motionUrl(api, item));

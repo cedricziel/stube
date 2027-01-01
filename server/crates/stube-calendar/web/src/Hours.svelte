@@ -80,7 +80,9 @@
     });
     return (n: number) => format.format(n * 3_600_000);
   });
-  const above = $derived(bars(events ?? new Map<string, Occurrence[]>(), days, LINES));
+  const above = $derived(
+    bars(events ?? new Map<string, Occurrence[]>(), days, LINES),
+  );
   const columns = $derived(
     days.map((day, n) => ({
       day,
@@ -93,7 +95,12 @@
     places.find(({ id }) => id === event.calendar);
 
   /** All that the picture says, in words. */
-  function words(event: Occurrence, day: string, before: boolean, after: boolean) {
+  function words(
+    event: Occurrence,
+    day: string,
+    before: boolean,
+    after: boolean,
+  ) {
     return [
       event.title || t.untitled,
       event.cancelled ? t.cancelled : undefined,
@@ -197,23 +204,40 @@
     const grid = scroller as HTMLElement | undefined;
     const day = grid?.querySelector<HTMLElement>(".day");
     if (!day?.clientHeight) return;
-    cover = day.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    cover =
+      day.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top +
+      scroller.scrollTop;
     const minutes = (pixels: number) => (pixels / day.clientHeight) * DAY;
     // Half a pixel is not a part of an event that anyone sees.
     const from = minutes(scroller.scrollTop + 0.5);
-    const to = minutes(scroller.scrollTop + scroller.clientHeight - cover - 0.5);
+    const to = minutes(
+      scroller.scrollTop + scroller.clientHeight - cover - 0.5,
+    );
     const timed = columns.flatMap(({ hours }) => [
-      ...hours.blocks.map(({ top, height, event }) => ({ top, height, keys: [keyOf(event)] })),
-      ...hours.more.map(({ top, height, held }) => ({ top, height, keys: held.map(keyOf) })),
+      ...hours.blocks.map(({ top, height, event }) => ({
+        top,
+        height,
+        keys: [keyOf(event)],
+      })),
+      ...hours.more.map(({ top, height, held }) => ({
+        top,
+        height,
+        keys: held.map(keyOf),
+      })),
     ]);
     const outside = (found: typeof timed): Outside => ({
       keys: [...new Set(found.flatMap(({ keys }) => keys))],
       top: found[0]?.top ?? 0,
     });
     earlier = outside(
-      timed.filter(({ top, height }) => top + height <= from).sort((a, b) => b.top - a.top),
+      timed
+        .filter(({ top, height }) => top + height <= from)
+        .sort((a, b) => b.top - a.top),
     );
-    later = outside(timed.filter(({ top }) => top >= to).sort((a, b) => a.top - b.top));
+    later = outside(
+      timed.filter(({ top }) => top >= to).sort((a, b) => a.top - b.top),
+    );
   }
 
   /** Scrolls to the nearest of them and takes the focus there, as the button may be gone then. */
@@ -221,7 +245,11 @@
     scrollTo(top - 60);
     measure();
     await tick();
-    const found = [...scroller.querySelectorAll<HTMLElement>(".block [data-event], [data-held]")];
+    const found = [
+      ...scroller.querySelectorAll<HTMLElement>(
+        ".block [data-event], [data-held]",
+      ),
+    ];
     found
       .find((each) => keysOf(each).includes(keys[0] ?? ""))
       ?.focus({ preventScroll: true });
@@ -277,7 +305,9 @@
       {/if}
     </span>
     <span>{when(event, day)}</span>
-    {#if where && height >= (days.length === 1 ? 50 : 120)}<span>{where.name}</span>{/if}
+    {#if where && height >= (days.length === 1 ? 50 : 120)}<span>
+        {where.name}
+      </span>{/if}
   </span>
 {/snippet}
 
@@ -285,180 +315,184 @@
 <svelte:window onpointerdowncapture={onpointerdown} />
 
 <div class="frame">
-{#if earlier.keys.length}
-  <div class="edge" style:top="{cover}px">
-    <Button size="sm" onclick={() => void reach(earlier)}>
-      {t.hours.earlier(earlier.keys.length)}
-    </Button>
-  </div>
-{/if}
-<!-- The hours scroll with the arrow keys, also when no event is there to focus. -->
-<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div
-  class="hours"
-  class:single={days.length === 1}
-  bind:this={scroller}
-  role="region"
-  onscroll={measure}
-  aria-label={t.hours.label}
-  tabindex="0"
-  style:--lines={above.lines}
->
-  <div class="clock" aria-hidden="true">
-    {#if days.length > 1}<div class="head"></div>{/if}
-    <div class="above"></div>
-    <div class="day">
-      {#each { length: 23 }, n (n)}
-        <span style:--top={(n + 1) * 60}>{hour(n + 1)}</span>
-      {/each}
+  {#if earlier.keys.length}
+    <div class="edge" style:top="{cover}px">
+      <Button size="sm" onclick={() => void reach(earlier)}>
+        {t.hours.earlier(earlier.keys.length)}
+      </Button>
     </div>
-  </div>
-  {#each columns as { day, bars, more, hours }, n (n)}
-    <div class="column" style:--after={days.length - n}>
-      {#if days.length > 1}
-        <div class="head">
-          <button
-            type="button"
-            class="name"
-            class:today={day === today}
-            class:selected={day === selected}
-            data-day={day}
-            tabindex={day === stop ? 0 : -1}
-            aria-label={named(day, today, events, incomplete)}
-            aria-current={day === today ? "date" : undefined}
-            {onkeydown}
-            onclick={() => {
-              enter(day);
-            }}
-          >
-            <span class="number">{number(day)}</span>
-          </button>
-          <span class="weekday" aria-hidden="true">{short(day)}</span>
-        </div>
-      {/if}
-      <div role="list" aria-label={long(day)}>
-        <div class="above" data-empty={day}>
-          {#each bars as { event, line, span, before, after } (keyOf(event))}
-            <div role="listitem" class="bar" style:--line={line}>
-              <button
-                type="button"
-                class:before
-                class:after
-                style={colours(place(event))}
-                class:chosen={keyOf(event) === chosen}
-                data-event={keyOf(event)}
-                aria-current={keyOf(event) === chosen ? "true" : undefined}
-                tabindex={span ? 0 : -1}
-                aria-label={words(event, day, before, after)}
-                onclick={() => {
-                  open(event, day);
-                }}
-              >
-                {#if span}
-                  <span class="over" class:cancelled-bar={event.cancelled} style:--span={span}>
-                    {#if event.birthday}
-                      <Icon name="birthday" size="sm" />
-                    {:else if isPrivate(place(event))}
-                      <Icon name="lock" size="sm" />
-                    {/if}
-                    {#if event.cancelled}
-                      <span class="strike">{event.title || t.untitled}</span>
-                      <span class="cancelled-word">{t.cancelled}</span>
-                    {:else}
-                      {event.title || t.untitled}
-                    {/if}
-                  </span>
-                {/if}
-              </button>
-            </div>
-          {/each}
-          {#if more}
-            <div role="listitem" class="bar" style:--line={LINES}>
-              <button
-                type="button"
-                class="more"
-                aria-label={t.hours.more(more, long(day))}
-                onclick={() => {
-                  list(day);
-                }}
-              >
-                +{more}
-              </button>
-            </div>
-          {/if}
-        </div>
-        <!-- With the keyboard, New event starts on the chosen day. -->
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div
-          class="day"
-          data-hours={day}
-          onclick={(event) => {
-            addAt(event, day);
-          }}
-        >
-          {#if day === today}
-            <div class="now" aria-hidden="true" style:--top={now}></div>
-          {/if}
-          {#each hours.blocks as { event, top, height, lane, lanes, before, after } (keyOf(event))}
-            <div
-              role="listitem"
-              class="block"
-              style:--top={top}
-              style:--height={height}
-              style:--lane={lane}
-              style:--lanes={lanes}
-            >
-              <button
-                type="button"
-                class:before
-                class:after
-                style={colours(place(event))}
-                class:chosen={keyOf(event) === chosen}
-                data-event={keyOf(event)}
-                aria-current={keyOf(event) === chosen ? "true" : undefined}
-                aria-label={words(event, day, before, after)}
-                onclick={() => {
-                  open(event, day);
-                }}
-              >
-                {@render face(event, day, height)}
-              </button>
-            </div>
-          {/each}
-          {#each hours.more as { top, height, lane, lanes, held } (top)}
-            <div
-              role="listitem"
-              class="block"
-              style:--top={top}
-              style:--height={height}
-              style:--lane={lane}
-              style:--lanes={lanes}
-            >
-              <button
-                type="button"
-                class="more"
-                data-held={held.map(keyOf).join("\n")}
-                aria-label={t.hours.more(held.length, long(day))}
-                onclick={() => {
-                  list(day);
-                }}
-              >
-                +{held.length}
-              </button>
-            </div>
-          {/each}
-        </div>
+  {/if}
+  <!-- The hours scroll with the arrow keys, also when no event is there to focus. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="hours"
+    class:single={days.length === 1}
+    bind:this={scroller}
+    role="region"
+    onscroll={measure}
+    aria-label={t.hours.label}
+    tabindex="0"
+    style:--lines={above.lines}
+  >
+    <div class="clock" aria-hidden="true">
+      {#if days.length > 1}<div class="head"></div>{/if}
+      <div class="above"></div>
+      <div class="day">
+        {#each { length: 23 }, n (n)}
+          <span style:--top={(n + 1) * 60}>{hour(n + 1)}</span>
+        {/each}
       </div>
     </div>
-  {/each}
-</div>
-{#if later.keys.length}
-  <div class="edge bottom">
-    <Button size="sm" onclick={() => void reach(later)}>
-      {t.hours.later(later.keys.length)}
-    </Button>
+    {#each columns as { day, bars, more, hours }, n (n)}
+      <div class="column" style:--after={days.length - n}>
+        {#if days.length > 1}
+          <div class="head">
+            <button
+              type="button"
+              class="name"
+              class:today={day === today}
+              class:selected={day === selected}
+              data-day={day}
+              tabindex={day === stop ? 0 : -1}
+              aria-label={named(day, today, events, incomplete)}
+              aria-current={day === today ? "date" : undefined}
+              {onkeydown}
+              onclick={() => {
+                enter(day);
+              }}
+            >
+              <span class="number">{number(day)}</span>
+            </button>
+            <span class="weekday" aria-hidden="true">{short(day)}</span>
+          </div>
+        {/if}
+        <div role="list" aria-label={long(day)}>
+          <div class="above" data-empty={day}>
+            {#each bars as { event, line, span, before, after } (keyOf(event))}
+              <div role="listitem" class="bar" style:--line={line}>
+                <button
+                  type="button"
+                  class:before
+                  class:after
+                  style={colours(place(event))}
+                  class:chosen={keyOf(event) === chosen}
+                  data-event={keyOf(event)}
+                  aria-current={keyOf(event) === chosen ? "true" : undefined}
+                  tabindex={span ? 0 : -1}
+                  aria-label={words(event, day, before, after)}
+                  onclick={() => {
+                    open(event, day);
+                  }}
+                >
+                  {#if span}
+                    <span
+                      class="over"
+                      class:cancelled-bar={event.cancelled}
+                      style:--span={span}
+                    >
+                      {#if event.birthday}
+                        <Icon name="birthday" size="sm" />
+                      {:else if isPrivate(place(event))}
+                        <Icon name="lock" size="sm" />
+                      {/if}
+                      {#if event.cancelled}
+                        <span class="strike">{event.title || t.untitled}</span>
+                        <span class="cancelled-word">{t.cancelled}</span>
+                      {:else}
+                        {event.title || t.untitled}
+                      {/if}
+                    </span>
+                  {/if}
+                </button>
+              </div>
+            {/each}
+            {#if more}
+              <div role="listitem" class="bar" style:--line={LINES}>
+                <button
+                  type="button"
+                  class="more"
+                  aria-label={t.hours.more(more, long(day))}
+                  onclick={() => {
+                    list(day);
+                  }}
+                >
+                  +{more}
+                </button>
+              </div>
+            {/if}
+          </div>
+          <!-- With the keyboard, New event starts on the chosen day. -->
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div
+            class="day"
+            data-hours={day}
+            onclick={(event) => {
+              addAt(event, day);
+            }}
+          >
+            {#if day === today}
+              <div class="now" aria-hidden="true" style:--top={now}></div>
+            {/if}
+            {#each hours.blocks as { event, top, height, lane, lanes, before, after } (keyOf(event))}
+              <div
+                role="listitem"
+                class="block"
+                style:--top={top}
+                style:--height={height}
+                style:--lane={lane}
+                style:--lanes={lanes}
+              >
+                <button
+                  type="button"
+                  class:before
+                  class:after
+                  style={colours(place(event))}
+                  class:chosen={keyOf(event) === chosen}
+                  data-event={keyOf(event)}
+                  aria-current={keyOf(event) === chosen ? "true" : undefined}
+                  aria-label={words(event, day, before, after)}
+                  onclick={() => {
+                    open(event, day);
+                  }}
+                >
+                  {@render face(event, day, height)}
+                </button>
+              </div>
+            {/each}
+            {#each hours.more as { top, height, lane, lanes, held } (top)}
+              <div
+                role="listitem"
+                class="block"
+                style:--top={top}
+                style:--height={height}
+                style:--lane={lane}
+                style:--lanes={lanes}
+              >
+                <button
+                  type="button"
+                  class="more"
+                  data-held={held.map(keyOf).join("\n")}
+                  aria-label={t.hours.more(held.length, long(day))}
+                  onclick={() => {
+                    list(day);
+                  }}
+                >
+                  +{held.length}
+                </button>
+              </div>
+            {/each}
+          </div>
+        </div>
+      </div>
+    {/each}
   </div>
-{/if}
+  {#if later.keys.length}
+    <div class="edge bottom">
+      <Button size="sm" onclick={() => void reach(later)}>
+        {t.hours.later(later.keys.length)}
+      </Button>
+    </div>
+  {/if}
 </div>
 
 <style>

@@ -74,10 +74,12 @@
     const own = item.getAttribute("data-event");
     if (own !== null) return own;
     const root = item.getRootNode() as Document | ShadowRoot;
-    return root
-      .elementsFromPoint(x, y)
-      .find((under) => item.contains(under) && under.matches("[data-title]"))
-      ?.getAttribute("data-title") ?? undefined;
+    return (
+      root
+        .elementsFromPoint(x, y)
+        .find((under) => item.contains(under) && under.matches("[data-title]"))
+        ?.getAttribute("data-title") ?? undefined
+    );
   }
 
   const clock = (day: string, start: string) =>
@@ -112,7 +114,8 @@
         items: calendarActions(place, calendar),
         at,
       };
-    else if (day && places.some(canChange)) asked = {
+    else if (day && places.some(canChange))
+      asked = {
         ...ofDay(day, hours ? timeAt(item, at) : undefined),
         at,
       };

@@ -11,13 +11,7 @@ import { texts } from "./texts/index.ts";
 
 /** How the form ends. */
 export type Result =
-  | "saved"
-  | "moved"
-  | "deleted"
-  | "imported"
-  | "closed"
-  | "gone"
-  | "denied";
+  "saved" | "moved" | "deleted" | "imported" | "closed" | "gone" | "denied";
 
 /** An event as `POST` takes it and every answer shows it. */
 export type Fields = Schemas["CalendarEventFields"];
@@ -196,11 +190,7 @@ const whole = (text: string, most: number) =>
 
 /** What is wrong with a date, and with its time unless there is none. */
 const incomplete = (day: string, time: string | undefined, enter: string) =>
-  !day || time === ""
-    ? enter
-    : known(day)
-      ? undefined
-      : texts().wrong.years;
+  !day || time === "" ? enter : known(day) ? undefined : texts().wrong.years;
 
 /**
  * What a person has to correct before the server is asked. Other programs may have stored
@@ -213,16 +203,8 @@ export function check(draft: Draft, before?: Draft): Problems {
   if ("title" in changes && !draft.title.trim()) found.title = t.title;
   if (changes.start ?? changes.end) {
     const time = (text: string) => (draft.allDay ? undefined : text);
-    const start = incomplete(
-      draft.startDay,
-      time(draft.startTime),
-      t.start,
-    );
-    const end = incomplete(
-      draft.endDay,
-      time(draft.endTime),
-      t.end,
-    );
+    const start = incomplete(draft.startDay, time(draft.startTime), t.start);
+    const end = incomplete(draft.endDay, time(draft.endTime), t.end);
     if (start) found.start = start;
     if (end) found.end = end;
     else if (!start && draft.zone === draft.endZone) {
@@ -332,9 +314,7 @@ export function inWords(
     const { frequency, interval, weekdays: days, until, count } = repeat;
     if (frequency === "custom") return custom;
     return [
-      interval === 1
-        ? r[frequency]
-        : r.every(after.interval, frequency),
+      interval === 1 ? r[frequency] : r.every(after.interval, frequency),
       ...(days?.length
         ? [r.on(days.map((day) => named(onDay(day))).join(", "))]
         : []),

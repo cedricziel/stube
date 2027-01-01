@@ -17,14 +17,21 @@
   } = $props();
 </script>
 
-<span class="line" class:failed={coming.error !== undefined} role="group" aria-label={coming.name}>
+<span
+  class="line"
+  class:failed={coming.error !== undefined}
+  role="group"
+  aria-label={coming.name}
+>
   {#if coming.error === undefined}
     <Spinner size="sm" label={t.label} />
     <span class="words">{t.percent(coming.name, coming.percent)}</span>
   {:else}
     <Icon name="error" size="sm" />
     <span class="words">{t.missing(coming.name, coming.error)}</span>
-    {#if coming.again}<Button size="sm" onclick={onretry}>{t.again}</Button>{/if}
+    {#if coming.again}<Button size="sm" onclick={onretry}>
+        {t.again}
+      </Button>{/if}
   {/if}
   <Button size="sm" variant="quiet" onclick={onremove}>{t.remove}</Button>
 </span>

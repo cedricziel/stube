@@ -8,7 +8,8 @@ export const provideCaller = (accountId: string | null): void => {
   setContext(CALLER, accountId);
 };
 /** The account whose session this is; null for a share link. */
-export const callerId = (): string | null => getContext<string | null | undefined>(CALLER) ?? null;
+export const callerId = (): string | null =>
+  getContext<string | null | undefined>(CALLER) ?? null;
 
 /**
  * The household's members by account id, to name who shared an album: modules have no name lookup.
@@ -19,7 +20,12 @@ export async function memberNames(
   signal: AbortSignal,
 ): Promise<ReadonlyMap<string, string>> {
   try {
-    return new Map((await listMembers(api, signal)).map((member) => [member.id, member.display_name]));
+    return new Map(
+      (await listMembers(api, signal)).map((member) => [
+        member.id,
+        member.display_name,
+      ]),
+    );
   } catch {
     return new Map();
   }

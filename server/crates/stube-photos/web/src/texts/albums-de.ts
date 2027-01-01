@@ -18,7 +18,8 @@ export const albumsDe: AlbumsTexts = {
   none: "Noch keine Alben",
   noneMeaning: "Hier erscheinen deine eigenen Alben.",
   nothingShared: "Noch nichts mit dir geteilt",
-  nothingSharedMeaning: "Hier erscheinen Alben, die andere im Haushalt mit dir teilen.",
+  nothingSharedMeaning:
+    "Hier erscheinen Alben, die andere im Haushalt mit dir teilen.",
   countUnavailable: "Anzahl nicht verfügbar",
   countUpdating: "Anzahl wird aktualisiert …",
   more: "Weitere Alben laden",
@@ -79,14 +80,17 @@ export const albumsDeFormal: AlbumsTexts = {
   ...albumsDe,
   noneMeaning: "Hier erscheinen Ihre eigenen Alben.",
   nothingShared: "Noch nichts mit Ihnen geteilt",
-  nothingSharedMeaning: "Hier erscheinen Alben, die andere im Haushalt mit Ihnen teilen.",
+  nothingSharedMeaning:
+    "Hier erscheinen Alben, die andere im Haushalt mit Ihnen teilen.",
   leftBehind: {
     ...albumsDe.leftBehind,
-    failed: "Das Album konnte nicht gelöscht werden. Versuchen Sie es noch einmal.",
+    failed:
+      "Das Album konnte nicht gelöscht werden. Versuchen Sie es noch einmal.",
   },
   create: {
     ...albumsDe.create,
-    pending: "Das Album wird noch erstellt. Versuchen Sie es gleich noch einmal.",
+    pending:
+      "Das Album wird noch erstellt. Versuchen Sie es gleich noch einmal.",
     notAllowed: "Sie können keine Alben erstellen",
     failed:
       "Es ist nicht sicher, ob das Album erstellt wurde. Versuchen Sie es mit denselben Angaben noch einmal.",

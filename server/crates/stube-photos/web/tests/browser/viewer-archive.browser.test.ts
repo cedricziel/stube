@@ -39,7 +39,9 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** A library whose archived assets leave the timeline once the member archives them. */
 function start(items: Tile[]) {
@@ -51,15 +53,21 @@ function start(items: Tile[]) {
     const url = new URL(path, location.origin);
     const shown = () => items.filter((item) => !item.archived);
     if (url.pathname === "/api/photos/v1/assets/state") {
-      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      const body = JSON.parse(
+        typeof init?.body === "string" ? init.body : "{}",
+      ) as {
         assets: string[];
         archived?: boolean;
       };
       for (const item of items)
-        if (body.assets.includes(item.id) && body.archived !== undefined) item.archived = body.archived;
+        if (body.assets.includes(item.id) && body.archived !== undefined)
+          item.archived = body.archived;
       version += 1;
       return Promise.resolve(
-        json({ results: body.assets.map((id) => ({ id, status: "updated" })) }, '"s"'),
+        json(
+          { results: body.assets.map((id) => ({ id, status: "updated" })) },
+          '"s"',
+        ),
       );
     }
     if (url.pathname === "/api/photos/v1/timeline/buckets") {
@@ -68,7 +76,13 @@ function start(items: Tile[]) {
         json(
           {
             buckets: list.length
-              ? [{ key: "2026-07", count: list.length, etag: `"b${String(version)}"` }]
+              ? [
+                  {
+                    key: "2026-07",
+                    count: list.length,
+                    etag: `"b${String(version)}"`,
+                  },
+                ]
               : [],
           },
           `"l${String(version)}"`,
@@ -100,7 +114,9 @@ async function tabTo(target: HTMLElement) {
 describe("Photos Archive in a real browser", () => {
   it("archive_by_keyboard_advances_with_focus_in_dialog", async () => {
     start([tile(1), tile(2), tile(3)]);
-    const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+    const listbox = await screen.findByRole("listbox", {
+      name: "Photo timeline",
+    });
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -133,7 +149,9 @@ describe("Photos Archive in a real browser", () => {
 
   it("archive_last_item_by_keyboard_focuses_view_radio", async () => {
     start([tile(1)]);
-    const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+    const listbox = await screen.findByRole("listbox", {
+      name: "Photo timeline",
+    });
     await waitFor(() => {
       expect(options()).toHaveLength(1);
     });
@@ -150,7 +168,9 @@ describe("Photos Archive in a real browser", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("radio", { name: "All" }));
+      expect(document.activeElement).toBe(
+        screen.getByRole("radio", { name: "All" }),
+      );
     });
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("Archived");

@@ -234,7 +234,10 @@ describe("Notes", () => {
         const response = await fetch(path, init);
         if (server.files.get(GARDEN)?.version !== 2) return response;
         if (method === "PUT" && url.pathname.endsWith("/content")) {
-          const data = (await response.clone().json()) as Record<string, unknown>;
+          const data = (await response.clone().json()) as Record<
+            string,
+            unknown
+          >;
           return Response.json(
             { ...data, modified_at: ownTime },
             { status: response.status, headers: response.headers },

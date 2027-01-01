@@ -9,7 +9,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const places = () => within(screen.getByRole("navigation", { name: "Bereiche in Fotos" }));
+const places = () =>
+  within(screen.getByRole("navigation", { name: "Bereiche in Fotos" }));
 
 describe("Focus in the German window", () => {
   it("stays_on_the_chosen_tab_of_a_narrow_window", async () => {
@@ -48,7 +49,9 @@ describe("Focus in the German window", () => {
     await fireEvent.click(archive);
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(places().getByRole("button", { name: "Mediathek" }));
+      expect(document.activeElement).toBe(
+        places().getByRole("button", { name: "Mediathek" }),
+      );
     });
   });
 });

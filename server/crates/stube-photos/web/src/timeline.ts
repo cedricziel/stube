@@ -49,11 +49,19 @@ const listOptions = (
   signal: AbortSignal,
   failure: string,
 ) => ({
-  query: { ...(typeof shown === "string" ? { view: shown } : shown), ...(kind ? { kind } : {}) },
-  rest: { signal, failure: said(failure), ...(etag ? { init: { headers: { "If-None-Match": etag } } } : {}) },
+  query: {
+    ...(typeof shown === "string" ? { view: shown } : shown),
+    ...(kind ? { kind } : {}),
+  },
+  rest: {
+    signal,
+    failure: said(failure),
+    ...(etag ? { init: { headers: { "If-None-Match": etag } } } : {}),
+  },
 });
 
-const unchanged = (error: unknown): boolean => error instanceof ProblemError && error.status === 304;
+const unchanged = (error: unknown): boolean =>
+  error instanceof ProblemError && error.status === 304;
 
 export async function fetchBuckets(
   api: ApiAccess,
@@ -65,11 +73,18 @@ export async function fetchBuckets(
 ): Promise<TimelineResponse<readonly TimelineBucket[]>> {
   const { query, rest } = listOptions(shown, kind, etag, signal, failure);
   try {
-    const { data, response } = await clientOf(api).GET("/api/photos/v1/timeline/buckets", {
-      params: { query },
-      ...rest,
-    });
-    return { unchanged: false, etag: response.headers.get("ETag"), value: data.buckets };
+    const { data, response } = await clientOf(api).GET(
+      "/api/photos/v1/timeline/buckets",
+      {
+        params: { query },
+        ...rest,
+      },
+    );
+    return {
+      unchanged: false,
+      etag: response.headers.get("ETag"),
+      value: data.buckets,
+    };
   } catch (error) {
     if (unchanged(error)) return { unchanged: true, etag, value: null };
     throw error;
@@ -87,18 +102,27 @@ export async function fetchBucketContents(
 ): Promise<TimelineResponse<readonly TimelineAsset[]>> {
   const { query, rest } = listOptions(shown, kind, etag, signal, failure);
   try {
-    const { data, response } = await clientOf(api).GET("/api/photos/v1/timeline/buckets/{key}", {
-      params: { path: { key: bucket.key }, query },
-      ...rest,
-    });
-    return { unchanged: false, etag: response.headers.get("ETag") ?? bucket.etag, value: data.items };
+    const { data, response } = await clientOf(api).GET(
+      "/api/photos/v1/timeline/buckets/{key}",
+      {
+        params: { path: { key: bucket.key }, query },
+        ...rest,
+      },
+    );
+    return {
+      unchanged: false,
+      etag: response.headers.get("ETag") ?? bucket.etag,
+      value: data.items,
+    };
   } catch (error) {
     if (unchanged(error)) return { unchanged: true, etag, value: null };
     throw error;
   }
 }
 
-export function thumbHashDataUrl(encoded: string | null | undefined): string | null {
+export function thumbHashDataUrl(
+  encoded: string | null | undefined,
+): string | null {
   if (!encoded) return null;
   try {
     const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
@@ -109,16 +133,24 @@ export function thumbHashDataUrl(encoded: string | null | undefined): string | n
 }
 
 /** The local UUID of a global asset id, as the module's own REST paths take it. */
-export const localId = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
+export const localId = (id: string): string =>
+  id.slice(id.lastIndexOf(":") + 1);
 
-const mediaVariantPath = (asset: TimelineAsset, variant: "thumb" | "preview"): string =>
+const mediaVariantPath = (
+  asset: TimelineAsset,
+  variant: "thumb" | "preview",
+): string =>
   // eslint-disable-next-line stube/generated-client -- the address of a picture or video
   `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/thumbnail/${variant}?v=${encodeURIComponent(asset.thumb_v)}`;
 
-const mediaVariantUrl = (api: ApiAccess, asset: TimelineAsset, variant: "thumb" | "preview"): string =>
-  api.mediaUrl(mediaVariantPath(asset, variant));
+const mediaVariantUrl = (
+  api: ApiAccess,
+  asset: TimelineAsset,
+  variant: "thumb" | "preview",
+): string => api.mediaUrl(mediaVariantPath(asset, variant));
 
-export const thumbnailPath = (asset: TimelineAsset): string => mediaVariantPath(asset, "thumb");
+export const thumbnailPath = (asset: TimelineAsset): string =>
+  mediaVariantPath(asset, "thumb");
 
 export const thumbnailUrl = (api: ApiAccess, asset: TimelineAsset): string =>
   mediaVariantUrl(api, asset, "thumb");
@@ -149,7 +181,6 @@ export const motionPath = (asset: TimelineAsset): string =>
 export const motionUrl = (api: ApiAccess, asset: TimelineAsset): string =>
   api.mediaUrl(motionPath(asset));
 
-
 /** A capture time without a zone, or an instant in the viewer's zone, in words; the text itself when it is no time. */
 export function takenText(
   taken: string,
@@ -159,7 +190,9 @@ export function takenText(
   const wall = new Date(taken.replace(" ", "T"));
   return Number.isNaN(wall.getTime())
     ? taken
-    : new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle }).format(wall);
+    : new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle }).format(
+        wall,
+      );
 }
 
 /** The day `taken` names, which is the same for every viewer, in words; the text itself when it is no time. */
@@ -167,14 +200,21 @@ export function dayText(taken: string, locale?: string): string {
   const day = new Date(`${taken.slice(0, 10)}T00:00:00Z`);
   return Number.isNaN(day.getTime())
     ? taken
-    : new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(day);
+    : new Intl.DateTimeFormat(locale, {
+        dateStyle: "long",
+        timeZone: "UTC",
+      }).format(day);
 }
 
 /**
  * What an asset is called: its kind and when it was taken, to the minute, in the viewer's locale.
  * Without a capture date it is the day the timeline shows it under, never a time.
  */
-export const assetLabel = (asset: TimelineAsset, locale?: string, texts: PhotosTexts = en): string => {
+export const assetLabel = (
+  asset: TimelineAsset,
+  locale?: string,
+  texts: PhotosTexts = en,
+): string => {
   const video = asset.kind === "video";
   return asset.no_capture_date
     ? texts.asset.fileFrom(video, dayText(asset.taken_local, locale))
@@ -182,7 +222,8 @@ export const assetLabel = (asset: TimelineAsset, locale?: string, texts: PhotosT
 };
 
 /** The local part of a global asset id, as the timeline tile's DOM id uses it. */
-export const tileId = (asset: TimelineAsset): string => `asset-${localId(asset.id)}`;
+export const tileId = (asset: TimelineAsset): string =>
+  `asset-${localId(asset.id)}`;
 
 /**
  * The grid's columns and row height for a container `width`, of which `inset` is padding the tiles
@@ -205,9 +246,16 @@ export function gridGeometry(
   touchTarget = 44,
   inset = 0,
 ): { readonly columns: number; readonly rowHeight: number } {
-  if (width >= 960) return { columns: Math.max(4, Math.floor(width / baseRow)), rowHeight: baseRow };
+  if (width >= 960)
+    return {
+      columns: Math.max(4, Math.floor(width / baseRow)),
+      rowHeight: baseRow,
+    };
   const columns = width < 560 ? 3 : Math.max(4, Math.floor(width / baseRow));
-  return { columns, rowHeight: Math.max(touchTarget, (width - inset) / columns) };
+  return {
+    columns,
+    rowHeight: Math.max(touchTarget, (width - inset) / columns),
+  };
 }
 
 export function estimateRows(count: number, columns: number): number {
@@ -217,5 +265,8 @@ export function estimateRows(count: number, columns: number): number {
 export function monthLabel(key: string, locale?: string): string {
   const [yearText, monthText] = key.split("-");
   const date = new Date(Number(yearText), Number(monthText) - 1, 1);
-  return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(date);
+  return new Intl.DateTimeFormat(locale, {
+    month: "long",
+    year: "numeric",
+  }).format(date);
 }

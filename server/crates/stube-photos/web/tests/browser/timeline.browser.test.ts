@@ -17,7 +17,8 @@ const monthRows = Array.from({ length: 240 }, (_, index) => {
 const mounted: (() => void)[] = [];
 
 function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) throw new Error("expected the element to exist");
+  if (value === null || value === undefined)
+    throw new Error("expected the element to exist");
   return value;
 }
 
@@ -32,18 +33,30 @@ describe("Photos timeline browser behavior", () => {
     element.style.height = "100vh";
     document.body.append(element);
     const calls: string[] = [];
-    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
-  ctx.api.fetch = (path, init) => {
+    const ctx = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
+    ctx.api.fetch = (path, init) => {
       const request = new Request(new URL(path, location.origin), init);
       const url = new URL(request.url);
       calls.push(url.pathname);
       if (url.pathname === "/api/photos/v1/timeline/buckets")
-        return Promise.resolve(new Response(JSON.stringify({ buckets: monthRows }), {
-          headers: { "content-type": "application/json", etag: '"list-100k"' },
-        }));
-      return Promise.resolve(new Response(JSON.stringify({ items: [] }), {
-        headers: { "content-type": "application/json", etag: request.headers.get("if-none-match") ?? '"empty"' },
-      }));
+        return Promise.resolve(
+          new Response(JSON.stringify({ buckets: monthRows }), {
+            headers: {
+              "content-type": "application/json",
+              etag: '"list-100k"',
+            },
+          }),
+        );
+      return Promise.resolve(
+        new Response(JSON.stringify({ items: [] }), {
+          headers: {
+            "content-type": "application/json",
+            etag: request.headers.get("if-none-match") ?? '"empty"',
+          },
+        }),
+      );
     };
     const handle = mount(element, ctx);
     mounted.push(() => {
@@ -66,24 +79,44 @@ describe("Photos timeline browser behavior", () => {
     const element = document.createElement("div");
     element.style.height = "100vh";
     document.body.append(element);
-    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const ctx = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
     ctx.api.mediaUrl = (path) => `/__missing__${path}`;
     ctx.api.fetch = (path, init) => {
-      const url = new URL(new Request(new URL(path, location.origin), init).url);
+      const url = new URL(
+        new Request(new URL(path, location.origin), init).url,
+      );
       if (url.pathname === "/api/photos/v1/timeline/buckets")
-        return Promise.resolve(new Response(JSON.stringify({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }), {
-          headers: { "content-type": "application/json", etag: '"list"' },
-        }));
-      return Promise.resolve(new Response(JSON.stringify({ items: [{
-        id: "stube:photos:asset:00000000-0000-7000-8000-000000000001",
-        taken_local: "2026-07-12T10:00:00",
-        w: 1200,
-        h: 800,
-        kind: "photo",
-        favourite: false,
-        thumbhash: null,
-        thumb_v: "v1",
-      }] }), { headers: { "content-type": "application/json", etag: '"c"' } }));
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              buckets: [{ key: "2026-07", count: 1, etag: '"b"' }],
+            }),
+            {
+              headers: { "content-type": "application/json", etag: '"list"' },
+            },
+          ),
+        );
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "stube:photos:asset:00000000-0000-7000-8000-000000000001",
+                taken_local: "2026-07-12T10:00:00",
+                w: 1200,
+                h: 800,
+                kind: "photo",
+                favourite: false,
+                thumbhash: null,
+                thumb_v: "v1",
+              },
+            ],
+          }),
+          { headers: { "content-type": "application/json", etag: '"c"' } },
+        ),
+      );
     };
     const handle = mount(element, ctx);
     mounted.push(() => {

@@ -148,9 +148,7 @@ function open(server: ReturnType<typeof household>) {
   const reread = () => fireEvent(document, new Event("visibilitychange"));
   const focused = (name: string) =>
     waitFor(() => {
-      expect(document.activeElement).toBe(
-        view.getByRole("button", { name }),
-      );
+      expect(document.activeElement).toBe(view.getByRole("button", { name }));
     });
   const click = (name: string) => press_(view, name);
   const fill = async (label: string, value: string) =>
@@ -337,9 +335,7 @@ test("a renamed list keeps the typed name", async () => {
   Object.assign(server.lists[0] ?? {}, { name: "Food", revision: 4 });
   server.status = 409;
   await view.click("Save");
-  await view.findByText(
-    "Someone else changed this list. It is now “Food”.",
-  );
+  await view.findByText("Someone else changed this list. It is now “Food”.");
   expect(view.value("List name")).toBe("Groceries");
   await waitFor(() => {
     expect(document.activeElement).toBe(view.getByLabelText("List name"));

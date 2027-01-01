@@ -17,10 +17,7 @@ const PATH = `/api/calendar/v1/calendars/${club.slice(-36)}`;
 const today = new Date().toISOString().slice(0, 10);
 
 /** Answers each change in turn: a status, or 0 for a lost connection. */
-async function open(
-  events: number | Partial<Calendar>,
-  ...answers: number[]
-) {
+async function open(events: number | Partial<Calendar>, ...answers: number[]) {
   const fake = new Fake();
   const more = typeof events === "number" ? { events } : events;
   const calendar = place(club, "added", "Club", "red", more);

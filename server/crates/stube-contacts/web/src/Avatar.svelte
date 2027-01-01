@@ -25,7 +25,9 @@
       draggable="false"
       onerror={() => (failed = photo)}
     />
-  {:else if letters}<span class="letters">{letters}</span>{:else}<Icon name="user" />{/if}
+  {:else if letters}<span class="letters">{letters}</span>{:else}<Icon
+      name="user"
+    />{/if}
 </span>
 
 <style>

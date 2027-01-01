@@ -1,10 +1,27 @@
 <script lang="ts">
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import { onMount, tick, untrack } from "svelte";
-  import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
+  import {
+    SvelteMap,
+    SvelteSet,
+    SvelteURLSearchParams,
+  } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, focusedElement, Icon, itemMenu, Menu, ProblemView, RadioGroup, Spinner, provideUiTexts, type Point, type UiTexts } from "@stube/ui";
+  import {
+    Button,
+    EmptyState,
+    focusedElement,
+    Icon,
+    itemMenu,
+    Menu,
+    ProblemView,
+    RadioGroup,
+    Spinner,
+    provideUiTexts,
+    type Point,
+    type UiTexts,
+  } from "@stube/ui";
   import Download from "./Download.svelte";
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
@@ -22,14 +39,32 @@
   } from "./rows.ts";
   import PhotosNav from "./PhotosNav.svelte";
   import Uploads from "./Uploads.svelte";
-  import { asksToFavourite, menuLabel, menuOf, type DownloadControl, type ItemAction } from "./item-actions.ts";
+  import {
+    asksToFavourite,
+    menuLabel,
+    menuOf,
+    type DownloadControl,
+    type ItemAction,
+  } from "./item-actions.ts";
   import SelectionBar from "./SelectionBar.svelte";
-  import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
+  import {
+    ACCEPT,
+    homeRoot,
+    inSessionHousehold,
+  } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
   import { uploadTexts } from "./texts/upload-en.ts";
   import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
-  import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, readProblem, type AlbumSummary } from "./albums.ts";
+  import {
+    ALBUMS_PATH,
+    addBlock,
+    albumPath,
+    canUseAlbums,
+    parseAlbumRoute,
+    readProblem,
+    type AlbumSummary,
+  } from "./albums.ts";
   import NewAlbum from "./NewAlbum.svelte";
   import AlbumMenu from "./AlbumMenu.svelte";
   import type { AlbumStep, AskAlbum } from "./album-actions.ts";
@@ -37,7 +72,12 @@
   import { parseAssetRoute, type Section } from "./routes.ts";
   import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
-  import { facesAreOn, parsePersonRoute, PEOPLE_PATH, personPath } from "./people.ts";
+  import {
+    facesAreOn,
+    parsePersonRoute,
+    PEOPLE_PATH,
+    personPath,
+  } from "./people.ts";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
   import { photosTexts, translated } from "./texts/index.ts";
@@ -79,7 +119,8 @@
    * problem instead; the items such a month keeps are for the viewer.
    */
   const showsTiles = (month: MonthState | undefined): boolean =>
-    month?.status === "ready" || (month?.status === "loading" && month.refreshing === true);
+    month?.status === "ready" ||
+    (month?.status === "loading" && month.refreshing === true);
 
   // Fetched beside the timeline rather than with it; see the module's bundle budget.
   const phoneBackups = import("./PhoneBackups.svelte");
@@ -87,7 +128,8 @@
   const mountedPhotos = import("./Mounted.svelte");
   mountedPhotos.catch(() => undefined);
 
-  let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } = $props();
+  let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } =
+    $props();
   // For the shared panels inside, so that the window speaks one language.
   untrack(() => {
     if (uiTexts) provideUiTexts(uiTexts);
@@ -99,7 +141,9 @@
    */
   let route: Route = $state(
     untrack(() =>
-      parseAlbumRoute(ctx.route.path) || parseAssetRoute(ctx.route.path) || ctx.route.path === PEOPLE_PATH
+      parseAlbumRoute(ctx.route.path) ||
+      parseAssetRoute(ctx.route.path) ||
+      ctx.route.path === PEOPLE_PATH
         ? { path: "/", query: new URLSearchParams() }
         : ctx.route,
     ),
@@ -123,7 +167,11 @@
     try {
       const home = await homeRoot(ctx.api, ctx.signal);
       // Read after the home space, so a switch between the two is seen.
-      const here = await inSessionHousehold(ctx.api, ctx.session.householdId, ctx.signal);
+      const here = await inSessionHousehold(
+        ctx.api,
+        ctx.session.householdId,
+        ctx.signal,
+      );
       // No home space yet is not kept: one given later is taken then.
       if (!here) uploads.usePageHome(null);
       else if (home !== undefined) uploads.usePageHome(home);
@@ -134,7 +182,8 @@
     }
   }
   /** The dialog brings the ZIP reader along, so it is fetched when it is first asked for. */
-  let importLibrary: Promise<typeof import("./ImportLibrary.svelte")> | undefined = $state.raw();
+  let importLibrary:
+    Promise<typeof import("./ImportLibrary.svelte")> | undefined = $state.raw();
   let importing = $state(false);
   function openImport(): void {
     importLibrary ??= import("./ImportLibrary.svelte");
@@ -163,7 +212,8 @@
   const albumsAllowed = untrack(() => canUseAlbums(ctx.session));
   // The Albums screen is a part of its own, so that the window starts without it. It is asked for
   // at once, to be there when it is wanted; a failure is said where it is shown.
-  const loadAlbums = (): Promise<typeof import("./Albums.svelte")> => import("./Albums.svelte");
+  const loadAlbums = (): Promise<typeof import("./Albums.svelte")> =>
+    import("./Albums.svelte");
   let albumsPart: typeof import("./Albums.svelte") | undefined = $state.raw();
   if (albumsAllowed)
     loadAlbums().then(
@@ -171,7 +221,9 @@
       () => undefined,
     );
   /** What the route asks of the Albums section, `null` outside it and for a session without albums. */
-  const albumRoute = $derived(albumsAllowed ? parseAlbumRoute(current.path) : null);
+  const albumRoute = $derived(
+    albumsAllowed ? parseAlbumRoute(current.path) : null,
+  );
   const onAlbums = $derived(albumRoute !== null);
   const onPeople = $derived(albumsAllowed && current.path === PEOPLE_PATH);
   /** Whether another screen lies over the timeline. */
@@ -184,8 +236,10 @@
     if (person) lastPerson = person;
   });
   // The People screen and the title of a person's page come when they are first wanted.
-  const loadPeople = (): Promise<typeof import("./People.svelte")> => import("./People.svelte");
-  const loadPersonHead = (): Promise<typeof import("./PersonHead.svelte")> => import("./PersonHead.svelte");
+  const loadPeople = (): Promise<typeof import("./People.svelte")> =>
+    import("./People.svelte");
+  const loadPersonHead = (): Promise<typeof import("./PersonHead.svelte")> =>
+    import("./PersonHead.svelte");
   /** Whether People shows the hidden ones too, also after one of them was open. */
   let hiddenPeople = $state(false);
   /** Whether the household lets Stube recognise faces; `null` until that is known. */
@@ -208,11 +262,14 @@
   /** What the route asks of the single-asset viewer, `null` outside `/asset`. */
   const assetRoute = $derived(parseAssetRoute(current.path));
   /** Whether the single asset is up; the timeline stays hidden until then. */
-  let assetStatus: "loading" | "ready" | "unavailable" | "error" = $state("loading");
+  let assetStatus: "loading" | "ready" | "unavailable" | "error" =
+    $state("loading");
   /** Counts what may have changed the sidebar's lists: entering or leaving an album, and what the
    * section reports. Stepping through photos moves the path and changes no list. */
   let changes = $state(0);
-  const openAlbum = $derived(albumRoute?.kind === "detail" ? albumRoute.id : null);
+  const openAlbum = $derived(
+    albumRoute?.kind === "detail" ? albumRoute.id : null,
+  );
   let countedAlbum: string | null = null;
   $effect(() => {
     if (openAlbum === countedAlbum) return;
@@ -220,7 +277,8 @@
     untrack(() => (changes += 1));
   });
   /** What the phone backup line last said; it moves on the Albums tab when a phone needs a look. */
-  let phoneStatus: { summary: string; attention: boolean } | undefined = $state.raw();
+  let phoneStatus: { summary: string; attention: boolean } | undefined =
+    $state.raw();
   function tellPhones(status: { summary: string; attention: boolean }): void {
     phoneStatus = status;
   }
@@ -251,11 +309,18 @@
     }
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else if (section === "people") ctx.navigate(PEOPLE_PATH);
-    else ctx.navigate(timelineQuery ? `${timelinePath}?${timelineQuery}` : timelinePath);
+    else
+      ctx.navigate(
+        timelineQuery ? `${timelinePath}?${timelineQuery}` : timelinePath,
+      );
   }
 
   const focusSection = (section: string): void => {
-    page?.querySelector<HTMLElement>(`nav[data-photos-sections] [data-section='${section}']`)?.focus();
+    page
+      ?.querySelector<HTMLElement>(
+        `nav[data-photos-sections] [data-section='${section}']`,
+      )
+      ?.focus();
   };
 
   /** Somebody who has moved on meanwhile keeps their place. */
@@ -268,7 +333,9 @@
 
   /** The timeline's own query, which the Timeline tab goes back to. */
   const timelineQuery = $derived(route.query.toString());
-  const timelinePath = $derived(parsePersonRoute(route.path) === null ? route.path : "/");
+  const timelinePath = $derived(
+    parsePersonRoute(route.path) === null ? route.path : "/",
+  );
   /** Whether the timeline has been read; a visit that starts on Albums leaves it for later. */
   let timelineStarted = false;
   let buckets: readonly TimelineBucket[] = $state([]);
@@ -310,7 +377,9 @@
   $effect(() => {
     if (selection.ids.size === 0) return;
     const held = new Set(
-      buckets.flatMap((bucket) => (contents[bucket.key]?.items ?? []).map((item) => item.id)),
+      buckets.flatMap((bucket) =>
+        (contents[bucket.key]?.items ?? []).map((item) => item.id),
+      ),
     );
     selection = pruneSelection(selection, held);
   });
@@ -354,15 +423,26 @@
   let selectToggle: HTMLElement | undefined = $state();
   let downloadButton: DownloadControl | undefined = $state();
   /** What can be done with `assets`: the selection, or `one` photo by its menu. */
-  function actionsOn(assets: readonly TimelineAsset[], one?: string): ItemAction[] {
+  function actionsOn(
+    assets: readonly TimelineAsset[],
+    one?: string,
+  ): ItemAction[] {
     if (assets.length === 0) return [];
     const labels = bulkLabels(assets, view);
     const hint = one === undefined ? {} : { hint: "F" };
     return [
       ...(albumsAllowed
-        ? [{ id: "add", label: texts.selection.addToAlbum, keep: true, disabled: bulkBusy, onselect: () => {
-            openAdd(one);
-          } }]
+        ? [
+            {
+              id: "add",
+              label: texts.selection.addToAlbum,
+              keep: true,
+              disabled: bulkBusy,
+              onselect: () => {
+                openAdd(one);
+              },
+            },
+          ]
         : []),
       ...(members
         ? [
@@ -371,7 +451,8 @@
               label: texts.selection.actions[labels.favourite],
               loading: bulkBusy,
               ...hint,
-              onselect: () => void bulk("favourite", labels.favourite === "Favourite", one),
+              onselect: () =>
+                void bulk("favourite", labels.favourite === "Favourite", one),
             },
           ]
         : []),
@@ -381,23 +462,40 @@
               id: "archive",
               label: texts.selection.actions[labels.archived],
               loading: bulkBusy,
-              onselect: () => void bulk("archived", labels.archived === "Archive", one),
+              onselect: () =>
+                void bulk("archived", labels.archived === "Archive", one),
             },
           ]
         : []),
       ...(person
-        ? [{ id: "not-them", label: texts.selection.notThisPerson, keep: true, disabled: bulkBusy, onselect: () => {
-            notThem = { person, assets: assets.map(({ id }) => id), one: one !== undefined };
-            askingNotThem = true;
-          } }]
+        ? [
+            {
+              id: "not-them",
+              label: texts.selection.notThisPerson,
+              keep: true,
+              disabled: bulkBusy,
+              onselect: () => {
+                notThem = {
+                  person,
+                  assets: assets.map(({ id }) => id),
+                  one: one !== undefined,
+                };
+                askingNotThem = true;
+              },
+            },
+          ]
         : []),
     ];
   }
   /** The photos that show somebody else, as they were when the member said so. */
-  let notThem: { readonly person: string; readonly assets: readonly string[]; readonly one: boolean } | null =
-    $state.raw(null);
+  let notThem: {
+    readonly person: string;
+    readonly assets: readonly string[];
+    readonly one: boolean;
+  } | null = $state.raw(null);
   let askingNotThem = $state(false);
-  const loadNotThem = (): Promise<typeof import("./NotThisPerson.svelte")> => import("./NotThisPerson.svelte");
+  const loadNotThem = (): Promise<typeof import("./NotThisPerson.svelte")> =>
+    import("./NotThisPerson.svelte");
   const selectionActions = $derived.by((): ItemAction[] => {
     const current = activeBucket;
     const covered = current && coverage(selection, monthIdsOf(current));
@@ -407,9 +505,15 @@
         ? [
             {
               id: "month",
-              label: texts.selection.month(monthLabel(current.key, texts.locale)),
+              label: texts.selection.month(
+                monthLabel(current.key, texts.locale),
+              ),
               pressed:
-                covered === "all" ? ("true" as const) : covered === "some" ? ("mixed" as const) : ("false" as const),
+                covered === "all"
+                  ? ("true" as const)
+                  : covered === "some"
+                    ? ("mixed" as const)
+                    : ("false" as const),
               onselect: () => void selectMonth(current),
             },
           ]
@@ -462,11 +566,17 @@
     if (ctx.signal.aborted) return;
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    if (away) page?.querySelector<HTMLElement>("[data-albums-heading], [data-people-heading]")?.focus();
+    if (away)
+      page
+        ?.querySelector<HTMLElement>(
+          "[data-albums-heading], [data-people-heading]",
+        )
+        ?.focus();
     else viewport?.focus();
   }
   /** Why an action on the choice did not work, shown while the choice is still the one it left. */
-  let unfinished: { readonly of: Selection; readonly message: string } | null = $state.raw(null);
+  let unfinished: { readonly of: Selection; readonly message: string } | null =
+    $state.raw(null);
   /**
    * The picker has closed on an add that worked: what the album did not take stays picked, else
    * select mode ends and the host shows the news.
@@ -489,7 +599,9 @@
   // The actions on the selection: one write at a time, for the assets as the grid shows them.
   let bulkBusy = $state(false);
   let bulkRun = 0;
-  const loadedItems = $derived(buckets.flatMap((bucket) => contents[bucket.key]?.items ?? []));
+  const loadedItems = $derived(
+    buckets.flatMap((bucket) => contents[bucket.key]?.items ?? []),
+  );
 
   /** One stop of the timeline's walk: an asset, or a month that had not been read. */
   type Stop = { readonly id: string } | { readonly month: string };
@@ -507,7 +619,8 @@
     });
   }
   /** Whether a month the grid holds, even one being read again, still lists the asset. */
-  const holds = (id: string): boolean => loadedItems.some((item) => item.id === id);
+  const holds = (id: string): boolean =>
+    loadedItems.some((item) => item.id === id);
   /**
    * The nearest asset to `from` that the write left in place: the next one in the walk, else the
    * previous one. A month that had not been read is read on the way, and its first asset counts going
@@ -523,17 +636,24 @@
     if (at < 0) return undefined;
     const forward = walk.slice(at + 1);
     const back = walk.slice(0, at).reverse();
-    for (const [stops, last] of [[forward, false], [back, true]] as const) {
+    for (const [stops, last] of [
+      [forward, false],
+      [back, true],
+    ] as const) {
       for (const stop of stops) {
         if ("id" in stop) {
           if (!sent.has(stop.id) && holds(stop.id)) return stop.id;
           continue;
         }
-        const bucket = buckets.find((candidate) => candidate.key === stop.month);
+        const bucket = buckets.find(
+          (candidate) => candidate.key === stop.month,
+        );
         if (!bucket) continue;
         await loadMonth(bucket);
         if (!still()) return undefined;
-        const kept = (contents[bucket.key]?.items ?? []).filter((item) => !sent.has(item.id));
+        const kept = (contents[bucket.key]?.items ?? []).filter(
+          (item) => !sent.has(item.id),
+        );
         const pick = last ? kept[kept.length - 1] : kept[0];
         if (pick) return pick.id;
       }
@@ -593,7 +713,8 @@
     // A newer write takes the run: what an older one still has to do after its answer is not done.
     const run = ++bulkRun;
     const origin = focusedElement();
-    const current = () => !ctx.signal.aborted && started === generation && run === bulkRun;
+    const current = () =>
+      !ctx.signal.aborted && started === generation && run === bulkRun;
     // Tiles that leave the view are replaced under the member by the nearest one that stays.
     const leaving = leavesView(view, { flag, value });
     const sent = new Set(ids);
@@ -602,12 +723,20 @@
     const baseline = intent;
     let own = 0;
     bulkBusy = true;
-    const counts = await writeState(ctx.api, ids, flag, value, ctx.signal, texts);
+    const counts = await writeState(
+      ctx.api,
+      ids,
+      flag,
+      value,
+      ctx.signal,
+      texts,
+    );
     if ("failed" in counts) {
       if (!current()) return;
       bulkBusy = false;
       // Without select mode there is no bar to say it under.
-      if (one !== undefined || !selecting) ctx.toast(counts.failed, { kind: "error" });
+      if (one !== undefined || !selecting)
+        ctx.toast(counts.failed, { kind: "error" });
       else {
         unfinished = { of: selection, message: counts.failed };
         void announce(counts.failed);
@@ -618,7 +747,10 @@
     bulkBusy = false;
     if (selecting && one === undefined) {
       const before = intent;
-      const left = pruneSelection(selection, new Set([...selection.ids].filter((id) => !sent.has(id))));
+      const left = pruneSelection(
+        selection,
+        new Set([...selection.ids].filter((id) => !sent.has(id))),
+      );
       overtake();
       if (left.ids.size === 0) leaveSelecting(false);
       else {
@@ -628,7 +760,13 @@
       }
       own = intent - before;
     }
-    const summary = bulkSummary(flag, value, counts.updated, counts.missing, texts);
+    const summary = bulkSummary(
+      flag,
+      value,
+      counts.updated,
+      counts.missing,
+      texts,
+    );
     if (one === undefined || flag === "archived") ctx.toast(summary);
     else void announce(summary);
     await revalidate();
@@ -639,7 +777,10 @@
         current() &&
         intent - own === baseline &&
         !viewerOpen &&
-        (focus === null || focus === document.body || focus === origin || focus === viewport)
+        (focus === null ||
+          focus === document.body ||
+          focus === origin ||
+          focus === viewport)
       );
     };
     await settleAfterRemoval(walk, sent, still);
@@ -647,9 +788,12 @@
   const monthIdsOf = (bucket: TimelineBucket): string[] =>
     (contents[bucket.key]?.items ?? []).map((item) => item.id);
   const monthIndexOf = (id: string): number =>
-    buckets.findIndex((bucket) => contents[bucket.key]?.items.some((item) => item.id === id));
+    buckets.findIndex((bucket) =>
+      contents[bucket.key]?.items.some((item) => item.id === id),
+    );
   /** A month the grid shows has what a range needs. */
-  const usable = (bucket: TimelineBucket): boolean => showsTiles(contents[bucket.key]);
+  const usable = (bucket: TimelineBucket): boolean =>
+    showsTiles(contents[bucket.key]);
   /**
    * Reads the months that have no items to use. "stale" means the view or a newer action replaced
    * this one meanwhile, so its answer is dropped; "failed" that a month could not be read.
@@ -675,7 +819,10 @@
    * The anchor is the one at the start (or `from`, where there was none), so a range that was slow
    * is the one the member asked for, or nothing.
    */
-  async function selectRange(targetId: string, from: string | null = null): Promise<void> {
+  async function selectRange(
+    targetId: string,
+    from: string | null = null,
+  ): Promise<void> {
     const mine = overtake();
     const anchor = from ?? selection.anchor;
     const span = () => {
@@ -692,7 +839,14 @@
       return;
     }
     const ordered = span().flatMap(monthIdsOf);
-    choose(extend(selection, ordered.length > 0 ? ordered : [targetId], targetId, anchor));
+    choose(
+      extend(
+        selection,
+        ordered.length > 0 ? ordered : [targetId],
+        targetId,
+        anchor,
+      ),
+    );
   }
   async function selectMonth(bucket: TimelineBucket): Promise<void> {
     const mine = overtake();
@@ -715,23 +869,29 @@
   let pageWidth = $state(0);
   const compact = $derived(pageWidth > 0 && pageWidth <= 720);
   /** Where the word Upload does not fit beside the tabs, its icon stands for it. A translation is longer. */
-  const slim = $derived(pageWidth > 0 && pageWidth < (translated() ? 440 : 390));
+  const slim = $derived(
+    pageWidth > 0 && pageWidth < (translated() ? 440 : 390),
+  );
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
 
-  const view = $derived(person === null ? (route.query.get("view") ?? "timeline") : "person");
+  const view = $derived(
+    person === null ? (route.query.get("view") ?? "timeline") : "person",
+  );
   /** What the requests ask for. */
   const shown: Shown = $derived(person ? { person } : view);
   /** The selected assets as the grid shows them. */
-  const chosen = $derived(loadedItems.filter((item) => selection.ids.has(item.id)));
+  const chosen = $derived(
+    loadedItems.filter((item) => selection.ids.has(item.id)),
+  );
   const favourites = $derived(view === "favourites");
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
   const members = $derived(ctx.session.kind !== "link");
-  const KINDS: readonly { value: string; label: string }[] = (["all", "photo", "video"] as const).map(
-    (value) => ({ value, label: texts.timeline.kinds[value] }),
-  );
+  const KINDS: readonly { value: string; label: string }[] = (
+    ["all", "photo", "video"] as const
+  ).map((value) => ({ value, label: texts.timeline.kinds[value] }));
   let views: HTMLElement | undefined = $state();
   /** The media type the route filters by; anything but a video or photo means every kind. */
   const mediaKind = $derived.by(() => {
@@ -744,9 +904,11 @@
 
   /** "Sun 12 July": the month's title above says the year. */
   const dayLabel = (date: string): string =>
-    new Intl.DateTimeFormat(texts.locale, { weekday: "short", day: "numeric", month: "long" }).format(
-      new Date(`${date}T12:00:00`),
-    );
+    new Intl.DateTimeFormat(texts.locale, {
+      weekday: "short",
+      day: "numeric",
+      month: "long",
+    }).format(new Date(`${date}T12:00:00`));
 
   function showKind(next: string): void {
     const query = new SvelteURLSearchParams(route.query);
@@ -776,15 +938,20 @@
   }
 
   const placeTitle = $derived(
-    favourites ? texts.sidebar.favourites : archive ? texts.sidebar.archive : texts.nav.timeline,
+    favourites
+      ? texts.sidebar.favourites
+      : archive
+        ? texts.sidebar.archive
+        : texts.nav.timeline,
   );
 
   /** Where the focus goes when the grid has gone: the sidebar's current view, or the chosen pill. */
   const viewControl = (): HTMLElement | null =>
     (compact
       ? views?.querySelector<HTMLElement>("input:checked")
-      : page?.querySelector<HTMLElement>("nav[data-photos-sections] [aria-current='page']")) ??
-    null;
+      : page?.querySelector<HTMLElement>(
+          "nav[data-photos-sections] [aria-current='page']",
+        )) ?? null;
 
   let hadBuckets = false;
   // With nothing left to show there is no viewer and the grid is gone, so a focus the page just
@@ -800,8 +967,7 @@
     viewerOpen = false;
     void tick().then(() => {
       const active = document.activeElement;
-      if (!active || active === document.body)
-        viewControl()?.focus();
+      if (!active || active === document.body) viewControl()?.focus();
     });
   });
   const activeBucket = $derived(buckets[activeIndex]);
@@ -845,18 +1011,24 @@
   // The scroll stays on what is shown when the rows move: a resize, or a month above or around the
   // member getting its real height. A change of the viewport's height alone moves no month, so it
   // only reveals a tile that fell out.
-  let laidOut: { width: number; height: number; layouts: typeof monthLayouts } | undefined;
+  let laidOut:
+    { width: number; height: number; layouts: typeof monthLayouts } | undefined;
   /** Set while a re-read keeps the member's place by the photo itself. */
   let keeping = false;
   $effect(() => {
-    const now = { width: rowOptions.width, height: viewportHeight, layouts: monthLayouts };
+    const now = {
+      width: rowOptions.width,
+      height: viewportHeight,
+      layouts: monthLayouts,
+    };
     const before = laidOut;
     laidOut = now;
     if (!before) return;
     untrack(() => {
       const node = viewport;
       if (!node || keeping) return;
-      const resized = before.width !== now.width || before.height !== now.height;
+      const resized =
+        before.width !== now.width || before.height !== now.height;
       const held = gridActive && before.layouts[gridActive.monthIndex];
       const box = gridActive && held?.rows?.boxes[gridActive.offset];
       if (resized && gridActive && held && box) {
@@ -867,15 +1039,27 @@
         }
       }
       const earlier = before.layouts.find(
-        (layout) => scrollTop >= layout.top && scrollTop < layout.top + layout.height,
+        (layout) =>
+          scrollTop >= layout.top && scrollTop < layout.top + layout.height,
       );
-      const layout = earlier && now.layouts.find((each) => each.bucket.key === earlier.bucket.key);
+      const layout =
+        earlier &&
+        now.layouts.find((each) => each.bucket.key === earlier.bucket.key);
       if (!earlier || !layout) return;
       const offset = scrollTop - earlier.top;
       let next = layout.top + offset;
-      if (earlier.rows && layout.rows && earlier.rows !== layout.rows && offset > monthHead) {
+      if (
+        earlier.rows &&
+        layout.rows &&
+        earlier.rows !== layout.rows &&
+        offset > monthHead
+      ) {
         // By the first photo still on screen, which keeps its place on it.
-        const { first } = between(earlier.rows.boxes, offset - monthHead, Infinity);
+        const { first } = between(
+          earlier.rows.boxes,
+          offset - monthHead,
+          Infinity,
+        );
         const from = earlier.rows.boxes[first];
         const to = layout.rows.boxes[first];
         if (from && to) next += to.top - from.top;
@@ -907,10 +1091,13 @@
     gridEntries.findIndex((entry) => entry.asset.id === activeAssetId),
   );
   const gridActive = $derived(gridEntries[gridActiveIndex]);
-  const activeEntry = $derived(viewerEntries.find((entry) => entry.asset.id === activeAssetId));
+  const activeEntry = $derived(
+    viewerEntries.find((entry) => entry.asset.id === activeAssetId),
+  );
   const activeTileId = $derived.by(() => {
     const layout = gridActive && monthLayouts[gridActive.monthIndex];
-    if (!gridActive || !layout || !showsTiles(contents[layout.bucket.key])) return undefined;
+    if (!gridActive || !layout || !showsTiles(contents[layout.bucket.key]))
+      return undefined;
     const { firstItem, lastItem } = itemWindow(layout);
     return gridActive.offset >= firstItem && gridActive.offset < lastItem
       ? tileId(gridActive.asset)
@@ -966,7 +1153,8 @@
       viewportWidth = node.clientWidth;
       const style = getComputedStyle(node);
       viewportInset =
-        (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+        (Number.parseFloat(style.paddingLeft) || 0) +
+        (Number.parseFloat(style.paddingRight) || 0);
     };
     measure();
     // A viewport that mounts later (after a view switch) is where it is, not where the last one was.
@@ -1050,7 +1238,8 @@
         })
         .finally(() => {
           activeRequests -= 1;
-          if (inFlight.get(job.bucket.key) === job.request) inFlight.delete(job.bucket.key);
+          if (inFlight.get(job.bucket.key) === job.request)
+            inFlight.delete(job.bucket.key);
           job.resolve();
           pump();
         });
@@ -1058,9 +1247,17 @@
   }
 
   /** A `quiet` load of a month in error keeps the problem and its Retry up while it reads. */
-  function loadMonth(bucket: TimelineBucket, force = false, quiet = false): Promise<void> {
+  function loadMonth(
+    bucket: TimelineBucket,
+    force = false,
+    quiet = false,
+  ): Promise<void> {
     const current = contents[bucket.key];
-    if (!force && current?.status === "ready" && current.sourceEtag === bucket.etag)
+    if (
+      !force &&
+      current?.status === "ready" &&
+      current.sourceEtag === bucket.etag
+    )
       return Promise.resolve();
     const running = inFlight.get(bucket.key);
     if (running) {
@@ -1082,16 +1279,17 @@
       return after;
     }
 
-    if (!(quiet && current?.status === "error")) contents = {
-      ...contents,
-      [bucket.key]: {
-        status: "loading",
-        refreshing: current?.status === "ready",
-        items: current?.items ?? [],
-        etag: current?.etag ?? null,
-        sourceEtag: current?.sourceEtag ?? null,
-      },
-    };
+    if (!(quiet && current?.status === "error"))
+      contents = {
+        ...contents,
+        [bucket.key]: {
+          status: "loading",
+          refreshing: current?.status === "ready",
+          items: current?.items ?? [],
+          etag: current?.etag ?? null,
+          sourceEtag: current?.sourceEtag ?? null,
+        },
+      };
     let settle!: () => void;
     const request = new Promise<void>((resolve) => {
       settle = resolve;
@@ -1113,14 +1311,24 @@
   const around = (index: number): readonly TimelineBucket[] =>
     buckets.slice(Math.max(0, index - 1), index + 2);
 
-  async function loadAround(index: number, force = false, quiet = false): Promise<void> {
-    await Promise.all(around(index).map((bucket) => loadMonth(bucket, force, quiet)));
+  async function loadAround(
+    index: number,
+    force = false,
+    quiet = false,
+  ): Promise<void> {
+    await Promise.all(
+      around(index).map((bucket) => loadMonth(bucket, force, quiet)),
+    );
   }
 
   /** The months the grid and the viewer need that could not be read. */
   const failedMonths = (): boolean =>
-    [...around(activeIndex), activeEntry ? buckets[activeEntry.monthIndex] : undefined].some(
-      (bucket) => bucket !== undefined && contents[bucket.key]?.status === "error",
+    [
+      ...around(activeIndex),
+      activeEntry ? buckets[activeEntry.monthIndex] : undefined,
+    ].some(
+      (bucket) =>
+        bucket !== undefined && contents[bucket.key]?.status === "error",
     );
 
   /** Reads the month list; false when the view changed meanwhile, so the answer was dropped. */
@@ -1184,18 +1392,25 @@
     if (!quiet) revalidations += 1;
     // The viewer arrows through every loaded month, so the asset on screen may sit outside the
     // ones the grid is scrolled to.
-    const shown = activeEntry ? buckets[activeEntry.monthIndex]?.key : undefined;
+    const shown = activeEntry
+      ? buckets[activeEntry.monthIndex]?.key
+      : undefined;
     if (!(await refreshList())) return;
     if (quiet) {
       // An unchanged list leaves only the months that failed to read again.
       if (listEtag !== before) revalidations += 1;
       else if (!failedMonths()) return;
     }
-    const at = shown === undefined ? -1 : buckets.findIndex((bucket) => bucket.key === shown);
+    const at =
+      shown === undefined
+        ? -1
+        : buckets.findIndex((bucket) => bucket.key === shown);
     const bucket = buckets[at];
     await Promise.all([
       loadAround(activeIndex, !quiet, quiet),
-      bucket && Math.abs(at - activeIndex) > 1 ? loadMonth(bucket, !quiet, quiet) : undefined,
+      bucket && Math.abs(at - activeIndex) > 1
+        ? loadMonth(bucket, !quiet, quiet)
+        : undefined,
     ]);
   }
 
@@ -1215,7 +1430,11 @@
   const moreThanAScreen = $derived.by(() => {
     const last = monthLayouts.at(-1);
     // Nothing measured yet says nothing about what fits.
-    return viewportHeight === 0 || !last || last.top + last.height > viewportHeight * 1.25;
+    return (
+      viewportHeight === 0 ||
+      !last ||
+      last.top + last.height > viewportHeight * 1.25
+    );
   });
 
   /** A pointer is dragging the scrubber: the grid follows it, and only where it lands is read. */
@@ -1240,7 +1459,12 @@
    * a second finger, and not a ctrl-click (the context menu on macOS, which is not tried there).
    */
   function startScrub(event: PointerEvent): void {
-    if (!event.isPrimary || event.button !== 0 || (event.pointerType === "mouse" && event.ctrlKey)) return;
+    if (
+      !event.isPrimary ||
+      event.button !== 0 ||
+      (event.pointerType === "mouse" && event.ctrlKey)
+    )
+      return;
     scrubPointer = event.pointerId;
     scrubbing = true;
     showStrip();
@@ -1265,7 +1489,10 @@
   $effect.pre(() => {
     const now = compact;
     refocusScrubber = untrack(
-      () => now !== placedCompact && scrubberInput !== undefined && focusedElement() === scrubberInput,
+      () =>
+        now !== placedCompact &&
+        scrubberInput !== undefined &&
+        focusedElement() === scrubberInput,
     );
   });
   $effect(() => {
@@ -1285,7 +1512,8 @@
     refocusSection = untrack(() => {
       if (now === navCompact) return null;
       const focused = focusedElement();
-      return focused instanceof HTMLElement && focused.closest("nav[data-photos-sections]")
+      return focused instanceof HTMLElement &&
+        focused.closest("nav[data-photos-sections]")
         ? (focused.dataset["section"] ?? null)
         : null;
     });
@@ -1308,7 +1536,10 @@
     };
     measure();
     window.addEventListener("resize", measure);
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
     observer?.observe(node);
     return () => {
       window.removeEventListener("resize", measure);
@@ -1322,7 +1553,8 @@
     scrollTop = viewport.scrollTop;
     showStrip();
     // The scrubber owns the month while it is dragged and where it jumped to, however short that month is.
-    if (scrubbing || (jumpedTo !== null && Math.abs(scrollTop - jumpedTo) < 1)) return;
+    if (scrubbing || (jumpedTo !== null && Math.abs(scrollTop - jumpedTo) < 1))
+      return;
     jumpedTo = null;
     const middle = scrollTop + viewportHeight / 2;
     const index = monthLayouts.findIndex(
@@ -1335,22 +1567,40 @@
   }
 
   /** The photos of a month near the screen: what is in view and two rows either side. */
-  function itemWindow(layout: MonthLayout): { firstItem: number; lastItem: number } {
+  function itemWindow(layout: MonthLayout): {
+    firstItem: number;
+    lastItem: number;
+  } {
     if (!layout.rows) return { firstItem: 0, lastItem: 0 };
     const margin = rowOptions.target * 2;
     const from = scrollTop - layout.top - monthHead;
-    const { first, end } = between(layout.rows.boxes, from - margin, from + viewportHeight + margin);
+    const { first, end } = between(
+      layout.rows.boxes,
+      from - margin,
+      from + viewportHeight + margin,
+    );
     return { firstItem: first, lastItem: end };
   }
 
   /** Where a tile's row starts in the scroller. */
-  function tileTop({ monthIndex, offset }: { monthIndex: number; offset: number }): number {
+  function tileTop({
+    monthIndex,
+    offset,
+  }: {
+    monthIndex: number;
+    offset: number;
+  }): number {
     const layout = monthLayouts[monthIndex];
     return layout ? layout.top + within(layout, offset) : 0;
   }
 
-  const tileHeight = ({ monthIndex, offset }: { monthIndex: number; offset: number }): number =>
-    monthLayouts[monthIndex]?.rows?.boxes[offset]?.height ?? 0;
+  const tileHeight = ({
+    monthIndex,
+    offset,
+  }: {
+    monthIndex: number;
+    offset: number;
+  }): number => monthLayouts[monthIndex]?.rows?.boxes[offset]?.height ?? 0;
 
   function revealActive(): void {
     if (!gridActive || !viewport || !tileHeight(gridActive)) return;
@@ -1360,7 +1610,8 @@
     const covered = monthHead + rowOptions.heading;
     let next = scrollTop;
     if (top - covered < scrollTop) next = top - covered;
-    else if (bottom > scrollTop + viewportHeight) next = bottom - viewportHeight;
+    else if (bottom > scrollTop + viewportHeight)
+      next = bottom - viewportHeight;
     viewport.scrollTop = next;
     scrollTop = next;
   }
@@ -1382,21 +1633,32 @@
       if (!next) return 0;
       month = next.monthIndex;
       const other = monthLayouts[month]?.rows?.boxes ?? [];
-      target = nearestInRow(other, next.offset, direction, box.left + box.width / 2);
+      target = nearestInRow(
+        other,
+        next.offset,
+        direction,
+        box.left + box.width / 2,
+      );
     }
-    const found = gridEntries.findIndex((each) => each.monthIndex === month && each.offset === target);
+    const found = gridEntries.findIndex(
+      (each) => each.monthIndex === month && each.offset === target,
+    );
     return found < 0 ? 0 : found - gridActiveIndex;
   }
 
   function moveActive(delta: number): void {
     if (gridEntries.length === 0) return;
-    const first = gridEntries.findIndex((entry) => entry.monthIndex >= activeIndex);
-    const from = gridActiveIndex >= 0
-      ? gridActiveIndex + delta
-      : first >= 0
-        ? first
-        : gridEntries.length - 1;
-    const entry = gridEntries[Math.min(gridEntries.length - 1, Math.max(0, from))];
+    const first = gridEntries.findIndex(
+      (entry) => entry.monthIndex >= activeIndex,
+    );
+    const from =
+      gridActiveIndex >= 0
+        ? gridActiveIndex + delta
+        : first >= 0
+          ? first
+          : gridEntries.length - 1;
+    const entry =
+      gridEntries[Math.min(gridEntries.length - 1, Math.max(0, from))];
     if (!entry) return;
     activeAssetId = entry.asset.id;
     activeIndex = entry.monthIndex;
@@ -1408,7 +1670,9 @@
   let menu: { asset: TimelineAsset; at: Point } | null = $state.raw(null);
   const menuId = $props.id();
   function askMenu(tile: Element, at: Point): boolean {
-    const asset = gridEntries.find((candidate) => tileId(candidate.asset) === tile.id)?.asset;
+    const asset = gridEntries.find(
+      (candidate) => tileId(candidate.asset) === tile.id,
+    )?.asset;
     if (!asset) return false;
     viewport?.focus();
     activeAssetId = asset.id;
@@ -1418,7 +1682,9 @@
   const favouriteOne = (asset: TimelineAsset): void => {
     void bulk("favourite", !asset.favourite, asset.id);
   };
-  const onSelection = $derived.by(() => menu !== null && selecting && isSelected(selection, menu.asset.id));
+  const onSelection = $derived.by(
+    () => menu !== null && selecting && isSelected(selection, menu.asset.id),
+  );
   const menuItems = $derived.by(() => {
     if (!menu) return [];
     const { asset } = menu;
@@ -1426,7 +1692,13 @@
       return [
         ...menuOf(actionsOn(chosen)),
         ...(offersDownload(ctx) && downloadButton?.ready()
-          ? [{ id: "download", label: texts.download.label, onselect: downloadButton.start }]
+          ? [
+              {
+                id: "download",
+                label: texts.download.label,
+                onselect: downloadButton.start,
+              },
+            ]
           : []),
       ];
     }
@@ -1457,7 +1729,9 @@
 
   function onTimelineClick(event: MouseEvent): void {
     const tile = (event.target as Element).closest("[role=option]");
-    const asset = gridEntries.find((candidate) => tileId(candidate.asset) === tile?.id)?.asset;
+    const asset = gridEntries.find(
+      (candidate) => tileId(candidate.asset) === tile?.id,
+    )?.asset;
     if (!asset) return;
     viewport?.focus();
     activeAssetId = asset.id;
@@ -1471,7 +1745,13 @@
   let page: HTMLElement | undefined = $state();
   function onPageKeydown(event: KeyboardEvent): void {
     if (away) return;
-    if (event.key !== "Escape" || event.defaultPrevented || !selecting || viewerOpen) return;
+    if (
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      !selecting ||
+      viewerOpen
+    )
+      return;
     const target = event.target as Element;
     if (target.closest("dialog") || !page?.contains(target)) return;
     event.preventDefault();
@@ -1485,10 +1765,12 @@
       ArrowLeft: -1,
       ArrowRight: 1,
     };
-    const vertical = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : null;
+    const vertical =
+      event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : null;
     const step = vertical === null ? steps[event.key] : verticalStep(vertical);
     // Before any arrow, Enter and Space mean the first photo on screen.
-    if ((event.key === "Enter" || event.key === " ") && !gridActive) moveActive(0);
+    if ((event.key === "Enter" || event.key === " ") && !gridActive)
+      moveActive(0);
     if (asksToFavourite(event) && members && !selecting && gridActive) {
       event.preventDefault();
       favouriteOne(gridActive.asset);
@@ -1499,7 +1781,10 @@
       // With Shift the selection grows from the anchor to the tile the arrow reached; the tile
       // the member was on begins it when there is no anchor yet, and only if the range is applied.
       if (selecting && event.shiftKey && activeAssetId !== null)
-        void selectRange(activeAssetId, selection.anchor === null ? (before ?? null) : null);
+        void selectRange(
+          activeAssetId,
+          selection.anchor === null ? (before ?? null) : null,
+        );
     } else if (event.key === " " && selecting && gridActive) {
       event.preventDefault();
       toggleTile(gridActive.asset.id);
@@ -1517,10 +1802,13 @@
     if (event.key === "Home") index = 0;
     else if (event.key === "End") index = buckets.length - 1;
     else if (event.key === "PageUp") index = Math.max(0, activeIndex - 1);
-    else if (event.key === "PageDown") index = Math.min(buckets.length - 1, activeIndex + 1);
+    else if (event.key === "PageDown")
+      index = Math.min(buckets.length - 1, activeIndex + 1);
     // The rail runs top to bottom, newest at the top, so Up goes to the newer month.
-    else if (compact && event.key === "ArrowUp") index = Math.max(0, activeIndex - 1);
-    else if (compact && event.key === "ArrowDown") index = Math.min(buckets.length - 1, activeIndex + 1);
+    else if (compact && event.key === "ArrowUp")
+      index = Math.max(0, activeIndex - 1);
+    else if (compact && event.key === "ArrowDown")
+      index = Math.min(buckets.length - 1, activeIndex + 1);
     if (index !== undefined) {
       event.preventDefault();
       activeAssetId = null;
@@ -1531,7 +1819,12 @@
   /** A link or a guest that opens the Albums or People screen directly is sent to the timeline, once. */
   function leaveAlbumsWithoutAccess(at: Route): boolean {
     if (albumsAllowed) return false;
-    if (parseAlbumRoute(at.path) === null && at.path !== PEOPLE_PATH && parsePersonRoute(at.path) === null) return false;
+    if (
+      parseAlbumRoute(at.path) === null &&
+      at.path !== PEOPLE_PATH &&
+      parsePersonRoute(at.path) === null
+    )
+      return false;
     redirected = { path: "/", query: new URLSearchParams() };
     current = redirected;
     ctx.navigate("/", { replace: true });
@@ -1543,7 +1836,8 @@
   async function checkTimeline(returned: boolean): Promise<boolean> {
     if (!timelineStarted) return true;
     // A timed run waits while the member is at work; coming back reads whatever is going on.
-    if (!returned && (away || loading || bulkBusy || ranging || scrubbing)) return true;
+    if (!returned && (away || loading || bulkBusy || ranging || scrubbing))
+      return true;
     listFailed = false;
     await keepingPlace(() => revalidate(!returned));
     return !failedMonths() && !listFailed;
@@ -1556,7 +1850,9 @@
     const top = scrollTop;
     // At the very top the member stays there and sees what is new.
     const anchor =
-      top > 0 ? gridEntries.find((entry) => tileTop(entry) + tileHeight(entry) > top) : undefined;
+      top > 0
+        ? gridEntries.find((entry) => tileTop(entry) + tileHeight(entry) > top)
+        : undefined;
     const before = anchor ? tileTop(anchor) : 0;
     keeping = anchor !== undefined;
     try {
@@ -1607,7 +1903,10 @@
         endScrub();
         return;
       }
-      if (albumsAllowed && (parseAlbumRoute(next.path) !== null || next.path === PEOPLE_PATH)) {
+      if (
+        albumsAllowed &&
+        (parseAlbumRoute(next.path) !== null || next.path === PEOPLE_PATH)
+      ) {
         // The timeline stays as it is, but nothing of it may stay open or running under Albums: an
         // open viewer is a modal dialog, which would leave the visible page inert.
         viewerOpen = false;
@@ -1616,7 +1915,8 @@
         return;
       }
       const queryChanged =
-        next.query.toString() !== route.query.toString() || (albumsAllowed ? parsePersonRoute(next.path) : null) !== person;
+        next.query.toString() !== route.query.toString() ||
+        (albumsAllowed ? parsePersonRoute(next.path) : null) !== person;
       if (queryChanged) {
         // A write for the view left behind is not this one's to answer.
         bulkRun += 1;
@@ -1677,7 +1977,10 @@
     {compact}
     api={ctx.api}
     signal={ctx.signal}
-    target={{ assets: [...selection.ids], file: selection.ids.size === 1 ? chosen[0] : undefined }}
+    target={{
+      assets: [...selection.ids],
+      file: selection.ids.size === 1 ? chosen[0] : undefined,
+    }}
     locale={ctx.session.locale}
   />
 {/snippet}
@@ -1697,7 +2000,9 @@
     {:else}
       {@render scrubber()}
     {/if}
-    <span class="scrubbed">{monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}</span>
+    <span class="scrubbed">
+      {monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}
+    </span>
   </label>
 {/snippet}
 
@@ -1724,7 +2029,16 @@
 {/snippet}
 
 {#snippet sections(current: Section)}
-  <PhotosNav people={faces === true} api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} onshown={tabsShown} />
+  <PhotosNav
+    people={faces === true}
+    api={ctx.api}
+    signal={ctx.signal}
+    {changes}
+    {current}
+    onselect={selectSection}
+    bind:news={albumNews}
+    onshown={tabsShown}
+  />
 {/snippet}
 
 {#snippet timelineTabs()}
@@ -1767,8 +2081,7 @@
   {@render mountedLine()}
   <!-- An export is a download on a computer, so Hub leaves the way in out. -->
   {#if canUpload && offersDownload(ctx)}
-    <FootLine onclick={openImport}>{texts.timeline.importExported}</FootLine
-    >
+    <FootLine onclick={openImport}>{texts.timeline.importExported}</FootLine>
   {/if}
   {@render phoneLine()}
 {/snippet}
@@ -1790,8 +2103,10 @@
       onclick={() => {
         viewport?.focus();
         if (!gridActive) moveActive(0);
-      }}>{texts.timeline.skip}</button
+      }}
     >
+      {texts.timeline.skip}
+    </button>
   {/if}
   {#if members && !compact}
     <PhotosSidebar
@@ -1804,10 +2119,10 @@
         : onPeople || person !== null
           ? "people"
           : favourites
-          ? "favourites"
-          : archive
-            ? "archive"
-            : "timeline"}
+            ? "favourites"
+            : archive
+              ? "archive"
+              : "timeline"}
       albums={albumsAllowed}
       people={faces === true}
       {changes}
@@ -1829,345 +2144,419 @@
     />
   {/if}
   <div class="main">
-  {#if albumRoute}
-    {#key created}
-    <Lazy load={loadAlbums} loaded={albumsPart}>
-      {#snippet children({ default: Albums })}
-        <Albums
-          {ctx}
-          api={ctx.api}
-          signal={ctx.signal}
-          route={albumRoute}
-          onnavigate={(path: string) => {
-            ctx.navigate(path);
-          }}
-          openFile={(id: string) => ctx.objects.open(id)}
-          onannounce={(message: string) => {
-            void announce(message);
-          }}
-          onchange={() => {
-            changes += 1;
-          }}
-          onmenu={askAlbum}
-          step={albumStep}
-          onstepped={() => {
-            albumStep = null;
-          }}
-          phones={compact ? foot : undefined}
-          tabs={compact && albumsAllowed ? albumTabs : undefined}
-          phonesFirst={phoneStatus?.attention ?? false}
-        />
-      {/snippet}
-    </Lazy>
-    {/key}
-  {/if}
-  {#if onPeople}
-    <Lazy load={loadPeople}>
-      {#snippet children({ default: People })}
-        <People
-          api={ctx.api}
-          signal={ctx.signal}
-          off={faces === null && !facesAsked ? null : faces === false}
-          from={lastPerson}
-          bind:hidden={hiddenPeople}
-          onopen={(id: string) => {
-            ctx.navigate(personPath(id));
-          }}
-          onsaid={(message: string) => {
-            ctx.toast(message);
-          }}
-          tabs={compact ? peopleTabs : undefined}
-        />
-      {/snippet}
-    </Lazy>
-  {/if}
-  {#if assetRoute}
-    <AssetLink
-      id={assetRoute.kind === "detail" ? assetRoute.id : null}
-      api={ctx.api}
-      locale={ctx.session.locale}
-      signal={ctx.signal}
-      bind:status={assetStatus}
-      openFile={(id: string) => ctx.objects.open(id)}
-      canDownload={ctx.session.kind !== "link"}
-      canAddToAlbum={albumsAllowed}
-      onclose={() => {
-        ctx.navigate("/", { replace: true });
-      }}
-    />
-  {/if}
-  <div class="pane" hidden={away || (assetRoute !== null && assetStatus !== "ready")}>
-  <header class="topbar" class:narrow={compact} class:slim class:tight={pageWidth > 0 && pageWidth < 340} class:crowded={pageWidth > 0 && pageWidth < 370}>
-    <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
-    <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
-    {#if person !== null && away}
-      <!-- Read again, and given the focus, when the same person is opened again. -->
-    {:else if person !== null}
-      {#key person}
-        <Lazy load={loadPersonHead}>
-          {#snippet children({ default: PersonHead })}
-            <PersonHead
+    {#if albumRoute}
+      {#key created}
+        <Lazy load={loadAlbums} loaded={albumsPart}>
+          {#snippet children({ default: Albums })}
+            <Albums
+              {ctx}
               api={ctx.api}
               signal={ctx.signal}
-              id={person ?? null}
-              gone={!loading && !problem && buckets.length === 0}
-              {compact}
-              onback={() => {
-                ctx.navigate(PEOPLE_PATH);
+              route={albumRoute}
+              onnavigate={(path: string) => {
+                ctx.navigate(path);
               }}
-              onmerged={() => void revalidate()}
-              onsaid={(message: string) => {
-                ctx.toast(message);
+              openFile={(id: string) => ctx.objects.open(id)}
+              onannounce={(message: string) => {
+                void announce(message);
               }}
+              onchange={() => {
+                changes += 1;
+              }}
+              onmenu={askAlbum}
+              step={albumStep}
+              onstepped={() => {
+                albumStep = null;
+              }}
+              phones={compact ? foot : undefined}
+              tabs={compact && albumsAllowed ? albumTabs : undefined}
+              phonesFirst={phoneStatus?.attention ?? false}
             />
           {/snippet}
         </Lazy>
       {/key}
-    {:else if compact && albumsAllowed && !away}
-      {@render timelineTabs()}
-      <!-- The tabs stand where the title was; a screen reader still hears which view this is. -->
-      <h1 class="unseen">{placeTitle}</h1>
-    {:else}
-      <h1>{placeTitle}</h1>
     {/if}
-    {#if members && !compact && person === null}
-      <div class="pills" bind:this={views}>
-        <RadioGroup
-          variant="chips"
-          legend={texts.timeline.mediaType}
-          options={KINDS}
-          value={mediaKind}
-          name="photos-kind"
-          onchange={showKind}
-        />
-      </div>
+    {#if onPeople}
+      <Lazy load={loadPeople}>
+        {#snippet children({ default: People })}
+          <People
+            api={ctx.api}
+            signal={ctx.signal}
+            off={faces === null && !facesAsked ? null : faces === false}
+            from={lastPerson}
+            bind:hidden={hiddenPeople}
+            onopen={(id: string) => {
+              ctx.navigate(personPath(id));
+            }}
+            onsaid={(message: string) => {
+              ctx.toast(message);
+            }}
+            tabs={compact ? peopleTabs : undefined}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
-    {#if person === null}<span class="spacer"></span>{/if}
-    {#if buckets.length > 0 && !compact}
-      <!-- While selecting, the selection bar draws the month jump; this one holds its place. -->
-      {@render monthJump(selecting)}
-    {/if}
-    <div class="buttons">
-    {#if members}
-      <span class="normal" bind:this={selectToggle}>
-        <Button
-          aria-pressed={selecting}
-          onclick={() => {
-            selecting = true;
-            viewport?.focus();
-          }}
-        >{texts.timeline.select}</Button>
-      </span>
-    {/if}
-    {#if canUpload && person === null}
-      <Button variant="primary" class={slim ? "slim-upload" : ""} title={texts.timeline.upload} onclick={() => picker?.click()}>
-        {#if slim}<Icon name="upload" />{/if}
-        <span class:unseen={slim}>{texts.timeline.upload}</span>
-      </Button>
-      <input
-        bind:this={picker}
-        type="file"
-        multiple
-        accept={ACCEPT}
-        hidden
-        onchange={(event) => {
-          uploads.add([...(event.currentTarget.files ?? [])]);
-          event.currentTarget.value = "";
+    {#if assetRoute}
+      <AssetLink
+        id={assetRoute.kind === "detail" ? assetRoute.id : null}
+        api={ctx.api}
+        locale={ctx.session.locale}
+        signal={ctx.signal}
+        bind:status={assetStatus}
+        openFile={(id: string) => ctx.objects.open(id)}
+        canDownload={ctx.session.kind !== "link"}
+        canAddToAlbum={albumsAllowed}
+        onclose={() => {
+          ctx.navigate("/", { replace: true });
         }}
       />
     {/if}
-    </div>
-    {#if members && compact && person === null}
-      <div class="pills filters" bind:this={views}>
-        <RadioGroup
-          variant="chips"
-          legend={texts.timeline.show}
-          options={[
-            ...KINDS,
-            { value: "favourites", label: texts.sidebar.favourites },
-            { value: "archive", label: texts.sidebar.archive },
-          ]}
-          value={favourites || archive ? view : mediaKind}
-          name="photos-view"
-          onchange={showFilter}
-        />
-      </div>
-    {/if}
-    </div>
-    {#if selecting}
-      <div class="over">
-        <SelectionBar
-          count={selection.ids.size}
-          actions={selectionActions}
-          extra={buckets.length > 0 && !compact ? barJump : undefined}
-          download={selection.ids.size > 0 && offersDownload(ctx) ? barDownload : undefined}
-          note={unfinished?.of === selection ? unfinished.message : undefined}
-          onleave={() => {
-            leaveSelecting(true, true);
-          }}
-        />
-      </div>
-    {/if}
-  </header>
-
-
-  {#if loading}
-    <div class="state"><Spinner label={texts.timeline.loading} /></div>
-  {:else if problem}
-    <div class="state"><ProblemView {problem} onretry={() => {
-      void initialize();
-    }} /></div>
-  {:else if buckets.length === 0}
-    <div class="state">
-      <EmptyState icon={emptyText.icon} title={emptyText.title} description={emptyText.description} />
-    </div>
-  {:else}
-    <div class="body" class:narrow={compact}>
     <div
-      bind:this={viewport}
-      class="timeline"
-      class:phone={compact}
-      role="listbox"
-      aria-label={texts.timeline.grid}
-      aria-multiselectable={selecting ? "true" : undefined}
-      aria-busy={ranging ? "true" : undefined}
-      aria-activedescendant={activeTileId ?? (activeBucket ? `month-${activeBucket.key}` : undefined)}
-      tabindex="0"
-      onscroll={onScroll}
-      onkeydown={onTimelineKeydown}
-      use:itemMenu={{ items: "[role=option]", ask: askMenu }}
-      onclick={onTimelineClick}
+      class="pane"
+      hidden={away || (assetRoute !== null && assetStatus !== "ready")}
     >
-      {#each monthLayouts as layout (layout.bucket.key)}
-        {@const state = contents[layout.bucket.key]}
-        {@const { firstItem, lastItem } = itemWindow(layout)}
-        {@const covered = selecting ? coverage(selection, monthIdsOf(layout.bucket)) : "none"}
-        <section
-          id="month-{layout.bucket.key}"
-          class="month"
-          role="group"
-          aria-label={texts.timeline.month(monthLabel(layout.bucket.key, texts.locale), layout.bucket.count)}
-          data-month-key={layout.bucket.key}
-          data-count={layout.bucket.count}
-          data-loaded={state?.status === "ready"}
-          aria-busy={state?.status === "loading" && state.refreshing ? "true" : undefined}
-          style:height="{layout.height}px"
+      <header
+        class="topbar"
+        class:narrow={compact}
+        class:slim
+        class:tight={pageWidth > 0 && pageWidth < 340}
+        class:crowded={pageWidth > 0 && pageWidth < 370}
+      >
+        <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
+        <div
+          class="normal"
+          style:visibility={selecting ? "hidden" : null}
+          inert={selecting}
         >
-          <div class="month-head" style:block-size="{monthHead}px">
-            <h2>{monthLabel(layout.bucket.key, texts.locale)}</h2>
-            {#if selecting}
-              <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
-              <button
-                type="button"
-                class="month-box"
-                data-coverage={covered}
-                tabindex="-1"
-                aria-hidden="true"
-                onmousedown={(event) => {
-                  // A clicked button takes the focus, and the grid's keys would stop with it.
-                  event.preventDefault();
-                }}
-                onclick={() => {
-                  viewport?.focus();
-                  void selectMonth(layout.bucket);
-                }}
+          {#if person !== null && away}
+            <!-- Read again, and given the focus, when the same person is opened again. -->
+          {:else if person !== null}
+            {#key person}
+              <Lazy load={loadPersonHead}>
+                {#snippet children({ default: PersonHead })}
+                  <PersonHead
+                    api={ctx.api}
+                    signal={ctx.signal}
+                    id={person ?? null}
+                    gone={!loading && !problem && buckets.length === 0}
+                    {compact}
+                    onback={() => {
+                      ctx.navigate(PEOPLE_PATH);
+                    }}
+                    onmerged={() => void revalidate()}
+                    onsaid={(message: string) => {
+                      ctx.toast(message);
+                    }}
+                  />
+                {/snippet}
+              </Lazy>
+            {/key}
+          {:else if compact && albumsAllowed && !away}
+            {@render timelineTabs()}
+            <!-- The tabs stand where the title was; a screen reader still hears which view this is. -->
+            <h1 class="unseen">{placeTitle}</h1>
+          {:else}
+            <h1>{placeTitle}</h1>
+          {/if}
+          {#if members && !compact && person === null}
+            <div class="pills" bind:this={views}>
+              <RadioGroup
+                variant="chips"
+                legend={texts.timeline.mediaType}
+                options={KINDS}
+                value={mediaKind}
+                name="photos-kind"
+                onchange={showKind}
+              />
+            </div>
+          {/if}
+          {#if person === null}<span class="spacer"></span>{/if}
+          {#if buckets.length > 0 && !compact}
+            <!-- While selecting, the selection bar draws the month jump; this one holds its place. -->
+            {@render monthJump(selecting)}
+          {/if}
+          <div class="buttons">
+            {#if members}
+              <span class="normal" bind:this={selectToggle}>
+                <Button
+                  aria-pressed={selecting}
+                  onclick={() => {
+                    selecting = true;
+                    viewport?.focus();
+                  }}
+                >
+                  {texts.timeline.select}
+                </Button>
+              </span>
+            {/if}
+            {#if canUpload && person === null}
+              <Button
+                variant="primary"
+                class={slim ? "slim-upload" : ""}
+                title={texts.timeline.upload}
+                onclick={() => picker?.click()}
               >
-                {#if covered === "all"}<Icon name="check" size="sm" />{:else if covered === "some"}<span class="dash"></span>{/if}
-              </button>
+                {#if slim}<Icon name="upload" />{/if}
+                <span class:unseen={slim}>{texts.timeline.upload}</span>
+              </Button>
+              <input
+                bind:this={picker}
+                type="file"
+                multiple
+                accept={ACCEPT}
+                hidden
+                onchange={(event) => {
+                  uploads.add([...(event.currentTarget.files ?? [])]);
+                  event.currentTarget.value = "";
+                }}
+              />
             {/if}
           </div>
-          {#if state?.status === "error" && state.problem}
-            <ProblemView problem={state.problem} onretry={() => {
-              void loadMonth(layout.bucket);
-            }} />
-          {:else if state?.status === "loading" && !state.refreshing}
-            <div class="month-state"><Spinner label={texts.timeline.loadingMonth(monthLabel(layout.bucket.key, texts.locale))} /></div>
-          {:else if showsTiles(state) && state?.items.length === 0}
-            <p class="month-state">{texts.timeline.emptyMonth}</p>
-          {:else if state?.items.length}
-            {@const rows = layout.rows}
-            <div class="tile-canvas" role="presentation" style:height="{rows?.height ?? 0}px">
-              {#each rows?.days ?? [] as day (day.date)}
-                <!-- For the eye: every photo's own name says its day. -->
-                <div class="day" aria-hidden="true" style:top="{day.top}px" style:height="{day.height}px">
-                  <h3 style:inset-block-start="{monthHead}px">{dayLabel(day.date)}</h3>
-                </div>
-              {/each}
-              {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
-                {@const index = firstItem + offset}
-                {@const box = rows?.boxes[index]}
-                {@const picked = selecting && isSelected(selection, asset.id)}
-                {#if rows && box}
-                  <PhotoTile
-                    {asset}
-                    api={ctx.api}
-                    locale={ctx.session.locale}
-                    failed={failedThumbnails}
-                    top={box.top}
-                    left={(box.left * 100) / rowOptions.width}
-                    width={(box.width * 100) / rowOptions.width}
-                    height={box.height}
-                    corners={corners(rows, index, "var(--radius-sm)")}
-                    active={asset.id === activeAssetId}
-                    {picked}
-                    {selecting}
-                  />
-                {/if}
-              {/each}
+          {#if members && compact && person === null}
+            <div class="pills filters" bind:this={views}>
+              <RadioGroup
+                variant="chips"
+                legend={texts.timeline.show}
+                options={[
+                  ...KINDS,
+                  { value: "favourites", label: texts.sidebar.favourites },
+                  { value: "archive", label: texts.sidebar.archive },
+                ]}
+                value={favourites || archive ? view : mediaKind}
+                name="photos-view"
+                onchange={showFilter}
+              />
             </div>
-          {:else}
-            <div class="month-placeholder" aria-hidden="true"></div>
           {/if}
-        </section>
-      {/each}
+        </div>
+        {#if selecting}
+          <div class="over">
+            <SelectionBar
+              count={selection.ids.size}
+              actions={selectionActions}
+              extra={buckets.length > 0 && !compact ? barJump : undefined}
+              download={selection.ids.size > 0 && offersDownload(ctx)
+                ? barDownload
+                : undefined}
+              note={unfinished?.of === selection
+                ? unfinished.message
+                : undefined}
+              onleave={() => {
+                leaveSelecting(true, true);
+              }}
+            />
+          </div>
+        {/if}
+      </header>
+
+      {#if loading}
+        <div class="state"><Spinner label={texts.timeline.loading} /></div>
+      {:else if problem}
+        <div class="state">
+          <ProblemView
+            {problem}
+            onretry={() => {
+              void initialize();
+            }}
+          />
+        </div>
+      {:else if buckets.length === 0}
+        <div class="state">
+          <EmptyState
+            icon={emptyText.icon}
+            title={emptyText.title}
+            description={emptyText.description}
+          />
+        </div>
+      {:else}
+        <div class="body" class:narrow={compact}>
+          <div
+            bind:this={viewport}
+            class="timeline"
+            class:phone={compact}
+            role="listbox"
+            aria-label={texts.timeline.grid}
+            aria-multiselectable={selecting ? "true" : undefined}
+            aria-busy={ranging ? "true" : undefined}
+            aria-activedescendant={activeTileId ??
+              (activeBucket ? `month-${activeBucket.key}` : undefined)}
+            tabindex="0"
+            onscroll={onScroll}
+            onkeydown={onTimelineKeydown}
+            use:itemMenu={{ items: "[role=option]", ask: askMenu }}
+            onclick={onTimelineClick}
+          >
+            {#each monthLayouts as layout (layout.bucket.key)}
+              {@const state = contents[layout.bucket.key]}
+              {@const { firstItem, lastItem } = itemWindow(layout)}
+              {@const covered = selecting
+                ? coverage(selection, monthIdsOf(layout.bucket))
+                : "none"}
+              <section
+                id="month-{layout.bucket.key}"
+                class="month"
+                role="group"
+                aria-label={texts.timeline.month(
+                  monthLabel(layout.bucket.key, texts.locale),
+                  layout.bucket.count,
+                )}
+                data-month-key={layout.bucket.key}
+                data-count={layout.bucket.count}
+                data-loaded={state?.status === "ready"}
+                aria-busy={state?.status === "loading" && state.refreshing
+                  ? "true"
+                  : undefined}
+                style:height="{layout.height}px"
+              >
+                <div class="month-head" style:block-size="{monthHead}px">
+                  <h2>{monthLabel(layout.bucket.key, texts.locale)}</h2>
+                  {#if selecting}
+                    <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
+                    <button
+                      type="button"
+                      class="month-box"
+                      data-coverage={covered}
+                      tabindex="-1"
+                      aria-hidden="true"
+                      onmousedown={(event) => {
+                        // A clicked button takes the focus, and the grid's keys would stop with it.
+                        event.preventDefault();
+                      }}
+                      onclick={() => {
+                        viewport?.focus();
+                        void selectMonth(layout.bucket);
+                      }}
+                    >
+                      {#if covered === "all"}<Icon
+                          name="check"
+                          size="sm"
+                        />{:else if covered === "some"}<span class="dash"
+                        ></span>{/if}
+                    </button>
+                  {/if}
+                </div>
+                {#if state?.status === "error" && state.problem}
+                  <ProblemView
+                    problem={state.problem}
+                    onretry={() => {
+                      void loadMonth(layout.bucket);
+                    }}
+                  />
+                {:else if state?.status === "loading" && !state.refreshing}
+                  <div class="month-state">
+                    <Spinner
+                      label={texts.timeline.loadingMonth(
+                        monthLabel(layout.bucket.key, texts.locale),
+                      )}
+                    />
+                  </div>
+                {:else if showsTiles(state) && state?.items.length === 0}
+                  <p class="month-state">{texts.timeline.emptyMonth}</p>
+                {:else if state?.items.length}
+                  {@const rows = layout.rows}
+                  <div
+                    class="tile-canvas"
+                    role="presentation"
+                    style:height="{rows?.height ?? 0}px"
+                  >
+                    {#each rows?.days ?? [] as day (day.date)}
+                      <!-- For the eye: every photo's own name says its day. -->
+                      <div
+                        class="day"
+                        aria-hidden="true"
+                        style:top="{day.top}px"
+                        style:height="{day.height}px"
+                      >
+                        <h3 style:inset-block-start="{monthHead}px">
+                          {dayLabel(day.date)}
+                        </h3>
+                      </div>
+                    {/each}
+                    {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
+                      {@const index = firstItem + offset}
+                      {@const box = rows?.boxes[index]}
+                      {@const picked =
+                        selecting && isSelected(selection, asset.id)}
+                      {#if rows && box}
+                        <PhotoTile
+                          {asset}
+                          api={ctx.api}
+                          locale={ctx.session.locale}
+                          failed={failedThumbnails}
+                          top={box.top}
+                          left={(box.left * 100) / rowOptions.width}
+                          width={(box.width * 100) / rowOptions.width}
+                          height={box.height}
+                          corners={corners(rows, index, "var(--radius-sm)")}
+                          active={asset.id === activeAssetId}
+                          {picked}
+                          {selecting}
+                        />
+                      {/if}
+                    {/each}
+                  </div>
+                {:else}
+                  <div class="month-placeholder" aria-hidden="true"></div>
+                {/if}
+              </section>
+            {/each}
+          </div>
+          {#if compact}
+            <div class="rail" class:shown={stripShown}>
+              {@render scrubber()}
+              <span
+                class="bubble"
+                class:shown={stripShown}
+                aria-hidden="true"
+                style:top="calc(var(--touch-target) / 2 + (100% -
+                var(--touch-target)) * {activeIndex /
+                  Math.max(1, buckets.length - 1)})"
+              >
+                {monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}
+              </span>
+            </div>
+          {/if}
+        </div>
+        <Menu
+          id="{menuId}-item"
+          label={menuLabel(onSelection ? selection.ids.size : 0, texts)}
+          items={menuItems}
+          at={menu?.at ?? null}
+          ontoggle={(open: boolean) => {
+            if (!open) menu = null;
+          }}
+        />
+        <Viewer
+          bind:open={viewerOpen}
+          bind:assetId={activeAssetId}
+          items={viewerAssets}
+          {view}
+          api={ctx.api}
+          locale={ctx.session.locale}
+          refresh={revalidations}
+          openFile={(id: string) => ctx.objects.open(id)}
+          canDownload={ctx.session.kind !== "link"}
+          canChangeState={ctx.session.kind !== "link"}
+          canAddToAlbum={albumsAllowed}
+          onstate={revalidate}
+          onannounce={(message: string) => {
+            void announce(message);
+          }}
+          signal={ctx.signal}
+          onclose={() => {
+            // A viewer left behind by a move to Albums or People puts focus there, not on a tile that is hidden.
+            if (away)
+              page
+                ?.querySelector<HTMLElement>(
+                  "[data-albums-heading], [data-people-heading]",
+                )
+                ?.focus();
+            else revealActive();
+          }}
+        />
+      {/if}
     </div>
-    {#if compact}
-      <div class="rail" class:shown={stripShown}>
-        {@render scrubber()}
-        <span
-          class="bubble"
-          class:shown={stripShown}
-          aria-hidden="true"
-          style:top="calc(var(--touch-target) / 2 + (100% - var(--touch-target)) * {activeIndex / Math.max(1, buckets.length - 1)})"
-        >{monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}</span>
-      </div>
-    {/if}
-    </div>
-    <Menu
-      id="{menuId}-item"
-      label={menuLabel(onSelection ? selection.ids.size : 0, texts)}
-      items={menuItems}
-      at={menu?.at ?? null}
-      ontoggle={(open: boolean) => {
-        if (!open) menu = null;
-      }}
-    />
-    <Viewer
-      bind:open={viewerOpen}
-      bind:assetId={activeAssetId}
-      items={viewerAssets}
-      {view}
-      api={ctx.api}
-      locale={ctx.session.locale}
-      refresh={revalidations}
-      openFile={(id: string) => ctx.objects.open(id)}
-      canDownload={ctx.session.kind !== "link"}
-      canChangeState={ctx.session.kind !== "link"}
-      canAddToAlbum={albumsAllowed}
-      onstate={revalidate}
-      onannounce={(message: string) => {
-        void announce(message);
-      }}
-      signal={ctx.signal}
-      onclose={() => {
-        // A viewer left behind by a move to Albums or People puts focus there, not on a tile that is hidden.
-        if (away) page?.querySelector<HTMLElement>("[data-albums-heading], [data-people-heading]")?.focus();
-        else revealActive();
-      }}
-    />
-  {/if}
-  </div>
-  <Uploads />
+    <Uploads />
   </div>
   {#if importLibrary}
     {#await importLibrary then { default: ImportLibrary }}
@@ -2207,7 +2596,13 @@
         void announce(message);
       }}
     />
-    <AddToAlbum bind:open={adding} api={ctx.api} signal={ctx.signal} ids={addIds} ondone={addDone} />
+    <AddToAlbum
+      bind:open={adding}
+      api={ctx.api}
+      signal={ctx.signal}
+      ids={addIds}
+      ondone={addDone}
+    />
   {/if}
   {#if notThem && notThem.person === person && !away}
     {@const about = notThem}
@@ -2431,27 +2826,27 @@
   }
   .rail input::-webkit-slider-runnable-track {
     width: var(--touch-target);
-    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-1)
-      center / var(--space-2) 100% no-repeat;
+    background: linear-gradient(var(--surface-sunken), var(--surface-sunken))
+      right var(--space-1) center / var(--space-2) 100% no-repeat;
   }
   .rail input::-moz-range-track {
     width: var(--touch-target);
-    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-1)
-      center / var(--space-2) 100% no-repeat;
+    background: linear-gradient(var(--surface-sunken), var(--surface-sunken))
+      right var(--space-1) center / var(--space-2) 100% no-repeat;
   }
   .rail input::-webkit-slider-thumb {
     appearance: none;
     width: var(--touch-target);
     height: var(--touch-target);
-    background: linear-gradient(var(--accent), var(--accent)) right var(--space-1) center /
-      var(--space-2) 100% no-repeat;
+    background: linear-gradient(var(--accent), var(--accent)) right
+      var(--space-1) center / var(--space-2) 100% no-repeat;
     border: 0;
   }
   .rail input::-moz-range-thumb {
     width: var(--touch-target);
     height: var(--touch-target);
-    background: linear-gradient(var(--accent), var(--accent)) right var(--space-1) center /
-      var(--space-2) 100% no-repeat;
+    background: linear-gradient(var(--accent), var(--accent)) right
+      var(--space-1) center / var(--space-2) 100% no-repeat;
     border: 0;
   }
   .bubble {

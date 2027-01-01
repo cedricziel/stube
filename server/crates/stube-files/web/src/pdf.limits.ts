@@ -33,7 +33,12 @@ function numbersIn(ops: Ops, step: number | undefined, args: unknown): number {
   if (step !== ops.constructPath) return 0;
   const [paint, [path]] = args as [number, [ArrayLike<number> | null]];
   const numbers = path?.length ?? 0;
-  if (numbers > MOST_FILLED && paint !== ops.stroke && paint !== ops.closeStroke) throw new Error("Too large a shape");
+  if (
+    numbers > MOST_FILLED &&
+    paint !== ops.stroke &&
+    paint !== ops.closeStroke
+  )
+    throw new Error("Too large a shape");
   return numbers;
 }
 
@@ -74,7 +79,10 @@ class Drawn {
   add(numbers: number): void {
     this.#costs[this.#at] = (this.#costs[this.#at] ?? 0) + numbers;
     this.#numbers += numbers;
-    if (this.#numbers > MOST_DRAWING[typeof document === "undefined" ? "worker" : "window"])
+    if (
+      this.#numbers >
+      MOST_DRAWING[typeof document === "undefined" ? "worker" : "window"]
+    )
       throw new Error("Too much to draw");
   }
 }
@@ -83,7 +91,13 @@ const pages = new WeakMap<object, Drawn>();
 let page = new Drawn();
 
 /** Before each step that `graphics` draws; throws when the page asks for too much. */
-export function countStep(graphics: object, isInner: boolean, ops: Ops, step: number | undefined, args: unknown): true {
+export function countStep(
+  graphics: object,
+  isInner: boolean,
+  ops: Ops,
+  step: number | undefined,
+  args: unknown,
+): true {
   if (isInner) {
     if (++page.innerSteps > MOST_STEPS) throw new Error("Too many steps");
   } else {

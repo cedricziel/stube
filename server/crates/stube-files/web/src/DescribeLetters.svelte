@@ -69,7 +69,10 @@
   let busy = $state(false);
   let notice = $state("");
   /** Why there is no form. */
-  let trouble = $state.raw<{ readonly text: string; readonly again?: () => Promise<void> }>();
+  let trouble = $state.raw<{
+    readonly text: string;
+    readonly again?: () => Promise<void>;
+  }>();
   let asking = $state(false);
   /** Whether the letter itself is shown; it stays so for the next one. */
   let reading = $state(false);
@@ -83,18 +86,24 @@
 
   const values = $derived(draft && valuesOf(draft));
   const typed = $derived(
-    draft !== undefined && start !== undefined && JSON.stringify(draft) !== JSON.stringify(start),
+    draft !== undefined &&
+      start !== undefined &&
+      JSON.stringify(draft) !== JSON.stringify(start),
   );
   const look = $derived.by(() => {
     const kind = (letter.size ?? 0) <= LARGEST ? memberPreviewOf(letter) : null;
-    return kind === "pdf" || kind === "image" || kind === "picture" ? kind : undefined;
+    return kind === "pdf" || kind === "image" || kind === "picture"
+      ? kind
+      : undefined;
   });
 
   /** Opens the form of `next`. False when there is nothing to add to it any more. */
   async function show(next: PaperworkFile): Promise<boolean> {
     const read = await readPaperwork(ctx.api, next.id, signal);
-    if (read?.paperwork && !isEmpty(read.paperwork)) onsaved(next.id, read.paperwork);
-    if (!read?.can_edit || (read.paperwork && !isEmpty(read.paperwork))) return false;
+    if (read?.paperwork && !isEmpty(read.paperwork))
+      onsaved(next.id, read.paperwork);
+    if (!read?.can_edit || (read.paperwork && !isEmpty(read.paperwork)))
+      return false;
     letter = next;
     file = read;
     suggested = read.suggested ? draftOf(read.suggested, locale) : undefined;
@@ -108,8 +117,7 @@
   async function begin(): Promise<void> {
     trouble = undefined;
     try {
-      if (!(await show(letter)))
-        trouble = { text: t.refused };
+      if (!(await show(letter))) trouble = { text: t.refused };
       else await focus();
     } catch (error) {
       if (signal.aborted) return;
@@ -121,7 +129,9 @@
 
   async function focus(): Promise<void> {
     await tick();
-    (done ? closing : box)?.querySelector<HTMLElement>("input, button")?.focus();
+    (done ? closing : box)
+      ?.querySelector<HTMLElement>("input, button")
+      ?.focus();
   }
 
   /** Goes on below `letter`, past letters that somebody else described or that are read only. */
@@ -187,7 +197,10 @@
   }
 
   /** The address of the picture; a browser draws few of the types that phones make. */
-  async function pictureFor(file: PaperworkFile, made: boolean): Promise<string> {
+  async function pictureFor(
+    file: PaperworkFile,
+    made: boolean,
+  ): Promise<string> {
     const picture = made
       ? await pictureOf(ctx.api, file, signal)
       : await (await fileContent(ctx.api, file.id, true, signal)).blob();
@@ -213,35 +226,37 @@
 >
   <div bind:this={box}>
     <p class="spoken" role="status">{said}</p>
-  {#if trouble}
-    <p role="alert">{trouble.text}</p>
-    {#if trouble.again}<Button onclick={() => void trouble?.again?.()}>{list.tryAgain}</Button>{/if}
-  {:else if draft}
-    <form
-      {id}
-      onsubmit={(event) => {
-        event.preventDefault();
-        void save(true);
-      }}
-    >
-      {#key letter.id}
-        {#if look}
-          <div class="show">
-            <Button
-              variant="quiet"
-              size="sm"
-              aria-expanded={reading}
-              onclick={() => {
-                reading = !reading;
-              }}
-            >
-              {reading ? t.hide : t.show}
-            </Button>
-          </div>
-          {#if reading}
-            <div class="paper">
+    {#if trouble}
+      <p role="alert">{trouble.text}</p>
+      {#if trouble.again}<Button onclick={() => void trouble?.again?.()}>
+          {list.tryAgain}
+        </Button>{/if}
+    {:else if draft}
+      <form
+        {id}
+        onsubmit={(event) => {
+          event.preventDefault();
+          void save(true);
+        }}
+      >
+        {#key letter.id}
+          {#if look}
+            <div class="show">
+              <Button
+                variant="quiet"
+                size="sm"
+                aria-expanded={reading}
+                onclick={() => {
+                  reading = !reading;
+                }}
+              >
+                {reading ? t.hide : t.show}
+              </Button>
+            </div>
+            {#if reading}
+              <div class="paper">
                 {#if look === "pdf"}
-                  {#await Promise.all([import("./PdfView.svelte"), bytesOf(letter.id)])}
+                  {#await Promise.all( [import("./PdfView.svelte"), bytesOf(letter.id)] )}
                     <Spinner label={t.opening} />
                   {:then [{ default: PdfView }, bytes]}
                     <PdfView {bytes} />
@@ -253,35 +268,40 @@
                     <Spinner label={t.opening} />
                   {:then url}
                     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-                    <div class="picture" role="region" aria-label={t.picture} tabindex="0">
+                    <div
+                      class="picture"
+                      role="region"
+                      aria-label={t.picture}
+                      tabindex="0"
+                    >
                       <img src={url} alt={letter.name} />
                     </div>
                   {:catch}
                     <p role="alert">{t.notShown}</p>
                   {/await}
                 {/if}
-            </div>
+              </div>
+            {/if}
           {/if}
-        {/if}
-        <PaperworkFields bind:draft {suggested} {locale} disabled={busy} />
-      {/key}
-      {#if notice}<p class="failure" role="alert">{notice}</p>{/if}
-    </form>
-  {:else if !done}
-    <Spinner label={loading} />
-  {/if}
+          <PaperworkFields bind:draft {suggested} {locale} disabled={busy} />
+        {/key}
+        {#if notice}<p class="failure" role="alert">{notice}</p>{/if}
+      </form>
+    {:else if !done}
+      <Spinner label={loading} />
+    {/if}
   </div>
   {#snippet actions()}
     {#if done || trouble}
       <span bind:this={closing}>
-      <Button
-        variant="primary"
-        onclick={() => {
-          open = false;
-        }}
-      >
-        {t.close}
-      </Button>
+        <Button
+          variant="primary"
+          onclick={() => {
+            open = false;
+          }}
+        >
+          {t.close}
+        </Button>
       </span>
     {:else}
       <Button
@@ -293,7 +313,12 @@
       >
         {words.cancel}
       </Button>
-      <Button disabled={busy || !values || isEmpty(values)} onclick={() => void save(false)}>{words.details.save}</Button>
+      <Button
+        disabled={busy || !values || isEmpty(values)}
+        onclick={() => void save(false)}
+      >
+        {words.details.save}
+      </Button>
       <Button
         type="submit"
         form={id}

@@ -36,14 +36,9 @@
         ctx.signal,
       );
       const here = parent === note.parent;
-      if (!here)
-        ctx.toast(
-          t.deleted.elsewhere(title),
-        );
+      if (!here) ctx.toast(t.deleted.elsewhere(title));
       else if (name !== note.name)
-        ctx.toast(
-          t.deleted.renamed(title, titleOf(name)),
-        );
+        ctx.toast(t.deleted.renamed(title, titleOf(name)));
       onback(here);
     } catch (error) {
       if (ctx.signal.aborted) return;
@@ -55,14 +50,18 @@
       }
       // A refusal is kept for its key, and would be given again.
       if (problem.status < 500) key = newKey();
-      ctx.toast(
-        t.deleted.still(title, problem.detail ?? problem.title),
-        { kind: "error" },
-      );
+      ctx.toast(t.deleted.still(title, problem.detail ?? problem.title), {
+        kind: "error",
+      });
     } finally {
       busy = false;
     }
   }
 </script>
 
-<UndoLine words={t.deleted.done(title)} {busy} onundo={() => void undo()} {onclose} />
+<UndoLine
+  words={t.deleted.done(title)}
+  {busy}
+  onundo={() => void undo()}
+  {onclose}
+/>

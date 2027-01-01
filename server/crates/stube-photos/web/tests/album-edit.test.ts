@@ -46,14 +46,18 @@ describe("Edit album", () => {
   it("saved_album_moves_to_the_top_of_the_list_under_its_new_title", async () => {
     const server = album1();
     open("/albums", server.options);
-    await fireEvent.click(await screen.findByRole("button", { name: /Album 1/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Album 1/ }),
+    );
     await heading("Album 1");
     const dialog = await openEdit();
     await type(dialog, "Title", "Alps");
     await save(dialog);
     await heading("Alps");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Back to Albums" }),
+    );
 
     const tiles = await screen.findAllByRole("listitem");
     expect(tiles[0]?.textContent).toContain("Alps");

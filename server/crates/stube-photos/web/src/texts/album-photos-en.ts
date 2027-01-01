@@ -1,7 +1,8 @@
 /** The texts of the photos in an open album, fetched with them. */
 import { photosTexts } from "./index.ts";
 
-const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
+const photos = (count: number): string =>
+  `${String(count)} ${count === 1 ? "photo" : "photos"}`;
 
 export const albumPhotosEn = {
   loading: "Loading photos",
@@ -25,14 +26,17 @@ export const albumPhotosEn = {
   coverRefused: "That photo can't be the album cover",
   coverFailed: "The cover couldn't be set. Try again.",
   removed: "Removed from this album. It's still in your library.",
-  removedOfOthers: "Removed from this album. It's still in the library of the person who added it.",
+  removedOfOthers:
+    "Removed from this album. It's still in the library of the person who added it.",
   notInAlbum: "That photo isn't in this album any more.",
   removeFailed: "The photo couldn't be removed from the album",
   albumGone: "This album isn't available any more",
   /** What removing a selection did, part by part. */
   summary: {
-    removed: (count: number): string => `Removed ${photos(count)} from this album.`,
-    missing: (count: number): string => `${photos(count)} ${count === 1 ? "was" : "were"} no longer in it.`,
+    removed: (count: number): string =>
+      `Removed ${photos(count)} from this album.`,
+    missing: (count: number): string =>
+      `${photos(count)} ${count === 1 ? "was" : "were"} no longer in it.`,
     leftOut: (count: number): string =>
       `${photos(count)} already being removed ${count === 1 ? "was" : "were"} left out.`,
     kept: (count: number, own: boolean): string =>
@@ -48,4 +52,5 @@ export const albumPhotosEn = {
 export type AlbumPhotosTexts = typeof albumPhotosEn;
 
 /** The grid's texts of the window a component is in; call it while the component is set up. */
-export const albumPhotosTexts = (): AlbumPhotosTexts => photosTexts().albumPhotos ?? albumPhotosEn;
+export const albumPhotosTexts = (): AlbumPhotosTexts =>
+  photosTexts().albumPhotos ?? albumPhotosEn;

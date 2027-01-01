@@ -170,7 +170,9 @@ describe("Phone layout", () => {
     });
     const handle = mount(el, ctx);
     cleanup.push(() => handle.unmount());
-    const row = (await listOf(el, note.id)).querySelector<HTMLElement>("[data-node]");
+    const row = (await listOf(el, note.id)).querySelector<HTMLElement>(
+      "[data-node]",
+    );
     if (!row) throw new Error("no note");
     vi.useFakeTimers();
     try {
@@ -207,7 +209,11 @@ describe("Phone layout", () => {
 
     // A press held down selects the row and offers its actions.
     vi.useFakeTimers();
-    fireEvent.pointerDown(row, { pointerType: "touch", clientX: 10, clientY: 10 });
+    fireEvent.pointerDown(row, {
+      pointerType: "touch",
+      clientX: 10,
+      clientY: 10,
+    });
     vi.advanceTimersByTime(600);
     vi.useRealTimers();
 
@@ -217,9 +223,9 @@ describe("Phone layout", () => {
       return dialog;
     });
     expect(sheet.textContent).toContain("Move to trash");
-    expect(
-      row.closest("[role=option]")?.getAttribute("aria-selected"),
-    ).toBe("true");
+    expect(row.closest("[role=option]")?.getAttribute("aria-selected")).toBe(
+      "true",
+    );
     expect(await axeViolations(el)).toEqual([]);
 
     // Letting go of a held press does not also open the folder.

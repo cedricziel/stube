@@ -32,7 +32,10 @@
     phase = "loading";
     ready = false;
     try {
-      const [found, names] = await Promise.all([getAlbum(api, album, own), memberNames(api, own)]);
+      const [found, names] = await Promise.all([
+        getAlbum(api, album, own),
+        memberNames(api, own),
+      ]);
       if (own.aborted) return;
       if (!found.audience) {
         phase = "refused";

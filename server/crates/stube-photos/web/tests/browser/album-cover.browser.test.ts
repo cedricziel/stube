@@ -5,14 +5,19 @@ import AlbumCover from "../../src/AlbumCover.svelte";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
-async function show(width: number): Promise<{ cover: DOMRect; people: DOMRect }> {
+async function show(
+  width: number,
+): Promise<{ cover: DOMRect; people: DOMRect }> {
   const container = document.createElement("div");
   container.style.width = `${String(width)}px`;
   document.body.replaceChildren(container);
   render(AlbumCover, {
     target: container,
     props: {
-      api: { fetch: () => new Promise<Response>(() => undefined), mediaUrl: () => "data:," } as ApiAccess,
+      api: {
+        fetch: () => new Promise<Response>(() => undefined),
+        mediaUrl: () => "data:,",
+      } as ApiAccess,
       title: "Summer",
       cover: null,
       contents: "Jul 12, 2026 · 2 photos",

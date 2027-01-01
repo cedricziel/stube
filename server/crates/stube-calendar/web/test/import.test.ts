@@ -97,7 +97,9 @@ test("shows counts and reasons before importing", async () => {
   const { view, press, pick, asked, fake } = await open({}, { new: 4_997 });
   // The private calendar comes first, and the page says who sees it.
   expect(
-    view.getAllByRole("radio").map((radio) => (radio as HTMLInputElement).value),
+    view
+      .getAllByRole("radio")
+      .map((radio) => (radio as HTMLInputElement).value),
   ).toEqual([own, calendar, club]);
   expect(view.getByText(/Only you see these events in Stube/)).toBeTruthy();
   await pick();
@@ -117,7 +119,11 @@ test("shows counts and reasons before importing", async () => {
 
   await press("Import 4,997 events");
   await view.findByText("4,997 events added to Private");
-  expect((await asked())[1]).toEqual({ to: "private", choices: "", text: TEXT });
+  expect((await asked())[1]).toEqual({
+    to: "private",
+    choices: "",
+    text: TEXT,
+  });
   const months = fake.asked.length;
   await press("Show calendar");
   await view.findByRole("grid");
@@ -127,7 +133,10 @@ test("shows counts and reasons before importing", async () => {
 });
 
 test.each([
-  { name: "Household", who: /Everyone in your household except guests can see/ },
+  {
+    name: "Household",
+    who: /Everyone in your household except guests can see/,
+  },
   { name: "Club", who: "You and 1 other person can see these events." },
 ])("$name takes private events only when asked", async ({ name, who }) => {
   const left = [{ reason: "private" as const, count: 2, parts: [] }];
@@ -164,7 +173,9 @@ test("asks what to do with different events", async () => {
     replaced: 2,
   });
   await pick();
-  const keep = await view.findByRole("radio", { name: "Keep them as in Stube" });
+  const keep = await view.findByRole("radio", {
+    name: "Keep them as in Stube",
+  });
   expect((keep as HTMLInputElement).checked).toBe(true);
   expect(view.getByRole("button", { name: "Import 1 event" })).toBeTruthy();
   await fireEvent.click(
@@ -315,7 +326,9 @@ test.each([360, 1100])("the import fits %s pixels", async (width) => {
 test("sends a file to a calendar that the person added", async () => {
   const { fake, view, pick } = await open({});
   await fireEvent.click(view.getByRole("radio", { name: "Club" }));
-  expect(view.getByText(/You and 1 other person can see these events/)).toBeTruthy();
+  expect(
+    view.getByText(/You and 1 other person can see these events/),
+  ).toBeTruthy();
   await pick();
   await view.findByText("4,997 new events");
   expect(fake.sent[0]?.path).toContain(`/calendars/${club.slice(-36)}/import?`);

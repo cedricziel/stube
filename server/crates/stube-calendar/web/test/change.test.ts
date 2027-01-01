@@ -96,7 +96,9 @@ function open({
     fireEvent.input(view.getByLabelText(label), { target: { value } });
   const value = (label: string) =>
     (view.getByLabelText(label) as HTMLInputElement).value;
-  const choose = async (what: "Only this day" | "All days" | typeof FOLLOWING) => {
+  const choose = async (
+    what: "Only this day" | "All days" | typeof FOLLOWING,
+  ) => {
     await fireEvent.click(await title());
     await view.findByRole("dialog");
     await press(what);
@@ -158,15 +160,21 @@ test("changes this and all following days", async () => {
   ].join("\r\n");
   await choose(FOLLOWING);
   expect(
-    view.getByText(/^This and all following days, from Wednesday, 17 March 2027/),
+    view.getByText(
+      /^This and all following days, from Wednesday, 17 March 2027/,
+    ),
   ).toBeTruthy();
   expect(value("Starts at")).toBe("19:30");
   expect(view.getByRole("combobox", { name: "Repeats" })).toBeTruthy();
-  expect(view.getByRole("button", { name: `Delete ${low(FOLLOWING)}` })).toBeTruthy();
+  expect(
+    view.getByRole("button", { name: `Delete ${low(FOLLOWING)}` }),
+  ).toBeTruthy();
   expect(await axeViolations(view.container)).toEqual([]);
   // One day changed alone is before it, one after it.
   await fireEvent.click(view.getByRole("combobox", { name: "Reminder" }));
-  await fireEvent.click(view.getByRole("option", { name: "10 minutes before" }));
+  await fireEvent.click(
+    view.getByRole("option", { name: "10 minutes before" }),
+  );
   await view.findByText(/^1 day was changed on its own/);
   await press("Cancel");
   await press("Discard");
@@ -249,7 +257,10 @@ test("says why a series cannot be split", async () => {
     path.includes("and_following")
       ? Response.json(
           { title: "Validation failed", errors: [{ pointer: "", detail }] },
-          { status: 400, headers: { "Content-Type": "application/problem+json" } },
+          {
+            status: 400,
+            headers: { "Content-Type": "application/problem+json" },
+          },
         )
       : answer(path, init);
   await fireEvent.click(await title());

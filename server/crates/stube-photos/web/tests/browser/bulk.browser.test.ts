@@ -40,23 +40,34 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** A library whose state writes take effect, and whose archived assets leave the timeline. */
 function start(items: Tile[], route = "/") {
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+  });
   let version = 0;
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
     const view = url.searchParams.get("view");
     const shown = () =>
       items.filter((item) =>
-        view === "favourites" ? item.favourite : view === "archive" ? item.archived : !item.archived,
+        view === "favourites"
+          ? item.favourite
+          : view === "archive"
+            ? item.archived
+            : !item.archived,
       );
     if (url.pathname === "/api/photos/v1/assets/state") {
-      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      const body = JSON.parse(
+        typeof init?.body === "string" ? init.body : "{}",
+      ) as {
         assets: string[];
         favourite?: boolean;
         archived?: boolean;
@@ -68,7 +79,10 @@ function start(items: Tile[], route = "/") {
       }
       version += 1;
       return Promise.resolve(
-        json({ results: body.assets.map((id) => ({ id, status: "updated" })) }, '"s"'),
+        json(
+          { results: body.assets.map((id) => ({ id, status: "updated" })) },
+          '"s"',
+        ),
       );
     }
     if (url.pathname === "/api/photos/v1/timeline/buckets") {
@@ -77,7 +91,13 @@ function start(items: Tile[], route = "/") {
         json(
           {
             buckets: list.length
-              ? [{ key: "2026-07", count: list.length, etag: `"b${String(version)}"` }]
+              ? [
+                  {
+                    key: "2026-07",
+                    count: list.length,
+                    etag: `"b${String(version)}"`,
+                  },
+                ]
               : [],
           },
           `"l${String(version)}"`,
@@ -100,7 +120,11 @@ const options = () => document.querySelectorAll('[role="option"]');
 
 /** Along the toolbar, one arrow at a time, to the control with this name. */
 async function arrowTo(name: string): Promise<void> {
-  for (let step = 0; step < 8 && document.activeElement?.textContent.trim() !== name; step += 1)
+  for (
+    let step = 0;
+    step < 8 && document.activeElement?.textContent.trim() !== name;
+    step += 1
+  )
     await userEvent.keyboard("{ArrowRight}");
 }
 
@@ -139,12 +163,20 @@ describe("Photos bulk state in a real browser", () => {
       expect(document.activeElement).toBe(listbox);
     });
     expect(screen.queryByRole("toolbar")).toBeNull();
-    expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
+    expect(
+      screen
+        .getByRole("button", { name: "Select" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
     // The list is read again after the write. The tiles stay on screen meanwhile, so the month
     // is loaded only once that read has landed.
     await waitFor(() => {
       expect(options()).toHaveLength(3);
-      expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
+      expect(
+        document
+          .querySelector('[data-month-key="2026-07"]')
+          ?.getAttribute("data-loaded"),
+      ).toBe("true");
     });
   });
 
@@ -173,7 +205,11 @@ describe("Photos bulk state in a real browser", () => {
     });
     await userEvent.keyboard("{ArrowRight}");
     await waitFor(() => {
-      expect(document.activeElement).toBe(within(screen.getByRole("toolbar")).getByRole("button", { name: "Archive" }));
+      expect(document.activeElement).toBe(
+        within(screen.getByRole("toolbar")).getByRole("button", {
+          name: "Archive",
+        }),
+      );
     });
 
     await userEvent.keyboard(" ");
@@ -194,11 +230,18 @@ describe("Photos bulk state in a real browser", () => {
       expect(document.activeElement).toBe(listbox);
     });
     expect(screen.queryByRole("toolbar")).toBeNull();
-    expect(screen.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false");
+    expect(
+      screen
+        .getByRole("button", { name: "Select" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 
   it("bulk_unfavourite_all_focuses_view_radio", async () => {
-    const ctx = start([tile(1), tile(2), tile(3)].map((item) => ({ ...item, favourite: true })), "/?view=favourites");
+    const ctx = start(
+      [tile(1), tile(2), tile(3)].map((item) => ({ ...item, favourite: true })),
+      "/?view=favourites",
+    );
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -227,7 +270,9 @@ describe("Photos bulk state in a real browser", () => {
     });
     // Nothing is left in the view, so the focus goes to the view's own radio.
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Favourites" }));
+      expect(document.activeElement).toBe(
+        screen.getByRole("radio", { name: "Favourites" }),
+      );
     });
     expect(options()).toHaveLength(0);
   });

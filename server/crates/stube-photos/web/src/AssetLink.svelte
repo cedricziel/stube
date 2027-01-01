@@ -52,7 +52,10 @@
       : new ProblemError(
           {
             type: "urn:stube:problem:internal",
-            title: error instanceof ProblemError ? error.title : texts.link.loadFailed,
+            title:
+              error instanceof ProblemError
+                ? error.title
+                : texts.link.loadFailed,
             status: error instanceof ProblemError ? error.status : 500,
           },
           new Response(null, { status: 500 }),
@@ -86,7 +89,12 @@
     }
     status = "loading";
     try {
-      const details = await fetchAsset(api, { id: wanted }, signal, texts.details.failed);
+      const details = await fetchAsset(
+        api,
+        { id: wanted },
+        signal,
+        texts.details.failed,
+      );
       if (mine !== run) return;
       item = shown(wanted, details);
       assetId = wanted;
@@ -94,7 +102,10 @@
       status = "ready";
     } catch (error) {
       if (mine !== run || signal.aborted) return;
-      if (error instanceof ProblemError && (error.status === 404 || error.status === 403)) {
+      if (
+        error instanceof ProblemError &&
+        (error.status === 404 || error.status === 403)
+      ) {
         status = "unavailable";
       } else {
         problem = asProblem(error);

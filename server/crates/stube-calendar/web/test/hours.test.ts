@@ -21,7 +21,11 @@ const event = (
   start: string,
   end: string,
   more: Parameters<typeof occurrence>[3] = {},
-) => occurrence(title, start, end, { id: `stube:calendar:event:${String(n++)}`, ...more });
+) =>
+  occurrence(title, start, end, {
+    id: `stube:calendar:event:${String(n++)}`,
+    ...more,
+  });
 const at = (title: string, start: string, end: string) =>
   event(title, `2027-03-17T${start}:00`, `2027-03-17T${end}:00`);
 
@@ -83,7 +87,9 @@ test("shows one day with all-day events above", async () => {
   expect(Math.abs(box(/^Fair/).top - (fair?.top ?? 0))).toBeLessThan(1);
 
   await fireEvent.click(view.getByRole("button", { name: "Next day" }));
-  await view.findByRole("button", { name: /^Night train.*from the day before/ });
+  await view.findByRole("button", {
+    name: /^Night train.*from the day before/,
+  });
   expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
     "Thursday, 18 March 2027",
   );
@@ -125,7 +131,9 @@ test("opens the rest behind +n", async () => {
     within(dialog).getAllByRole("button", { name: /^Lesson/ }),
   ).toHaveLength(10);
   // An event in the list opens, and the list is gone.
-  await fireEvent.click(within(dialog).getByRole("button", { name: "Lesson 8" }));
+  await fireEvent.click(
+    within(dialog).getByRole("button", { name: "Lesson 8" }),
+  );
   await view.findByText(/Could not open “Lesson 8”/);
   expect(view.queryByRole("dialog")).toBeNull();
 });
@@ -203,9 +211,9 @@ async function openWeek(fake: Fake, as = "Week", locale?: string) {
   return view;
 }
 const heads = (view: ReturnType<Fake["open"]>) =>
-  [
-    ...view.container.querySelectorAll<HTMLElement>("[data-day]"),
-  ].map((head) => head.dataset["day"]?.slice(-2));
+  [...view.container.querySelectorAll<HTMLElement>("[data-day]")].map((head) =>
+    head.dataset["day"]?.slice(-2),
+  );
 
 test("starts the week where the person lives", async () => {
   const fake = busy();
@@ -374,7 +382,9 @@ test("the hours start high in a narrow window", async () => {
     Math.round(element?.getBoundingClientRect().top ?? -1);
   expect(top(button("New event"))).toBe(top(button("Today")));
   // Three lines: the day with the calendars, the way to other days, and the views.
-  expect(view.getByRole("heading", { level: 2 }).textContent).toBe("Wed 17 Mar");
+  expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
+    "Wed 17 Mar",
+  );
   const title = view.getByRole("heading", { level: 2 }).getBoundingClientRect();
   const calendars = (
     await view.findByRole("button", { name: "Calendars" })

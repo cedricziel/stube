@@ -115,8 +115,7 @@ function open(
   };
   for (const n of [...FILES, TRIP, DOCS]) {
     routes[`PATCH /api/files/v1/nodes/${pathId(n.id)}`] = answer;
-    routes[`POST /api/files/v1/nodes/${pathId(n.id)}/copy`] =
-      answer;
+    routes[`POST /api/files/v1/nodes/${pathId(n.id)}/copy`] = answer;
   }
   const recorded = recordingDnd();
   const ctx = {

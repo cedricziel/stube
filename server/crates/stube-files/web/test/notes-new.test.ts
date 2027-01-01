@@ -108,7 +108,9 @@ describe("A new note", () => {
     const { ui, type, area, named } = await write();
     type("Garden");
     saveNow(area);
-    expect(await ui.findByText("Garden (1)", { selector: ".file" })).toBeTruthy();
+    expect(
+      await ui.findByText("Garden (1)", { selector: ".file" }),
+    ).toBeTruthy();
     expect(named("Garden.md")).toMatchObject([{ text: "Beans in May" }]);
   });
 

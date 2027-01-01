@@ -17,7 +17,9 @@ const PHOTO = node(fileId(71), "IMG_4012.HEIC", {
   size: 90 * 1024 * 1024,
   version: 3,
 });
-const FILM = node(fileId(72), "birthday.avi", { media_type: "video/x-msvideo" });
+const FILM = node(fileId(72), "birthday.avi", {
+  media_type: "video/x-msvideo",
+});
 const content = (id: string): string =>
   `GET /api/files/v1/files/${pathId(id)}/content`;
 const inline = (id: string): string => `${content(id)}?disposition=inline`;
@@ -131,8 +133,10 @@ describe("iPhone photos", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     cleanup.push(() => vi.useRealTimers());
     const answers = [
-      () => new Response(null, { status: 202, headers: { "retry-after": "5" } }),
-      () => new Response(null, { status: 429, headers: { "retry-after": "2" } }),
+      () =>
+        new Response(null, { status: 202, headers: { "retry-after": "5" } }),
+      () =>
+        new Response(null, { status: 429, headers: { "retry-after": "2" } }),
       picture,
     ];
     const asked = vi.fn(() => answers.shift()?.());
@@ -290,7 +294,9 @@ describe("Recordings", () => {
     const { el } = open(film, {});
     const video = await found<HTMLVideoElement>(el, "video");
     // Played from its address, so the browser asks for the parts it needs.
-    expect(video.src).toContain(`${pathId(film.id)}/content?disposition=inline`);
+    expect(video.src).toContain(
+      `${pathId(film.id)}/content?disposition=inline`,
+    );
 
     const guest = open(film, {}, true);
     await says(guest.el, "Can't be downloaded from this link");
@@ -300,25 +306,27 @@ describe("Recordings", () => {
   it.each([
     { code: 3, probed: false },
     { code: 4, probed: true },
-  ])("an_undecodable_film_offers_the_download ($code)", async ({ code, probed }) => {
-    const { el, ctx } = open(FILM, {
-      [PROBE]: () => new Response("R", { status: 206 }),
-    });
-    fail(await found<HTMLVideoElement>(el, "video"), code);
-    await says(el, "This browser can't play this file. Download it to open it.");
-    expect(el.querySelector("button.retry-preview, video")).toBeNull();
-    expect(el.querySelector("button.download")).not.toBeNull();
-    expect(ctx.calls.api.includes(PROBE)).toBe(probed);
-  });
+  ])(
+    "an_undecodable_film_offers_the_download ($code)",
+    async ({ code, probed }) => {
+      const { el, ctx } = open(FILM, {
+        [PROBE]: () => new Response("R", { status: 206 }),
+      });
+      fail(await found<HTMLVideoElement>(el, "video"), code);
+      await says(
+        el,
+        "This browser can't play this file. Download it to open it.",
+      );
+      expect(el.querySelector("button.retry-preview, video")).toBeNull();
+      expect(el.querySelector("button.download")).not.toBeNull();
+      expect(ctx.calls.api.includes(PROBE)).toBe(probed);
+    },
+  );
 
   it.each([{ guest: false }, { guest: true }])(
     "a_film_without_its_picture_says_so_and_keeps_its_sound (guest: $guest)",
     async ({ guest }) => {
-      const { el } = open(
-        FILM,
-        { [PROBE]: () => new Response("RIFF") },
-        guest,
-      );
+      const { el } = open(FILM, { [PROBE]: () => new Response("RIFF") }, guest);
       const video = await found<HTMLVideoElement>(el, "video");
       const size = (width: number) => {
         Object.defineProperty(video, "videoWidth", {

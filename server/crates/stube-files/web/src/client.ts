@@ -5,4 +5,5 @@ import type { components, paths } from "@stube/sdk/openapi";
 /** The answers and requests of the API document. */
 export type Schemas = components["schemas"];
 
-export const clientOf = (api: ApiAccess): ApiClient<paths> => createApiClient<paths>(api);
+export const clientOf = (api: ApiAccess): ApiClient<paths> =>
+  createApiClient<paths>(api);

@@ -2,14 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keepFresh } from "../src/fresh.ts";
 
 const stops: (() => void)[] = [];
-const keep = (check: (returned: boolean) => Promise<boolean>, every = 60_000) => {
+const keep = (
+  check: (returned: boolean) => Promise<boolean>,
+  every = 60_000,
+) => {
   stops.push(keepFresh(check, every));
 };
-const hidden = () => vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+const hidden = () =>
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
 const back = () => {
   window.dispatchEvent(new Event("focus"));
 };
-const ok = () => vi.fn<(returned: boolean) => Promise<boolean>>(() => Promise.resolve(true));
+const ok = () =>
+  vi.fn<(returned: boolean) => Promise<boolean>>(() => Promise.resolve(true));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -78,7 +83,9 @@ describe("keeping a window fresh", () => {
 
   it("reads_once_more_after_a_return_that_came_while_a_check_ran", async () => {
     const releases: ((done: boolean) => void)[] = [];
-    const check = vi.fn(() => new Promise<boolean>((resolve) => releases.push(resolve)));
+    const check = vi.fn(
+      () => new Promise<boolean>((resolve) => releases.push(resolve)),
+    );
     keep(check);
 
     back();
@@ -94,7 +101,9 @@ describe("keeping a window fresh", () => {
 
   it("runs_the_checks_of_two_windows_one_after_the_other", async () => {
     let release: (done: boolean) => void = () => undefined;
-    const first = vi.fn(() => new Promise<boolean>((resolve) => (release = resolve)));
+    const first = vi.fn(
+      () => new Promise<boolean>((resolve) => (release = resolve)),
+    );
     const second = ok();
     keep(first);
     keep(second);
@@ -109,7 +118,9 @@ describe("keeping a window fresh", () => {
 
   it("backs_off_after_failures_also_on_return_and_recovers", async () => {
     let fail = true;
-    const check = vi.fn(() => (fail ? Promise.reject(new Error("429")) : Promise.resolve(true)));
+    const check = vi.fn(() =>
+      fail ? Promise.reject(new Error("429")) : Promise.resolve(true),
+    );
     keep(check);
 
     await vi.advanceTimersByTimeAsync(60_000);

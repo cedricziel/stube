@@ -19,11 +19,16 @@ export const SWIPE_DOMINANCE = 1.5;
  * go sideways by `SWIPE_DISTANCE`, or by `SWIPE_FLICK_DISTANCE` at `SWIPE_FLICK_SPEED`, and
  * further sideways than vertically by `SWIPE_DOMINANCE`.
  */
-export function swipeStep(start: Point, end: Point, elapsedMs: number): -1 | 0 | 1 {
+export function swipeStep(
+  start: Point,
+  end: Point,
+  elapsedMs: number,
+): -1 | 0 | 1 {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   const across = Math.abs(dx);
-  if (across < SWIPE_FLICK_DISTANCE || across < SWIPE_DOMINANCE * Math.abs(dy)) return 0;
+  if (across < SWIPE_FLICK_DISTANCE || across < SWIPE_DOMINANCE * Math.abs(dy))
+    return 0;
   const quick = across / Math.max(elapsedMs, 1) >= SWIPE_FLICK_SPEED;
   if (across < SWIPE_DISTANCE && !quick) return 0;
   return dx < 0 ? 1 : -1;

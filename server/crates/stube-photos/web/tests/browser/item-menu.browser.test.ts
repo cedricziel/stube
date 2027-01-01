@@ -36,21 +36,32 @@ async function open(route: string, role = "owner") {
   await page.viewport(1280, 800);
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+  });
   const writes: { path: string; body: unknown }[] = [];
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, location.origin);
     if (init?.method && init.method !== "GET") {
-      const body = JSON.parse(typeof init.body === "string" ? init.body : "null") as unknown;
+      const body = JSON.parse(
+        typeof init.body === "string" ? init.body : "null",
+      ) as unknown;
       writes.push({ path: url.pathname, body });
-      return Promise.resolve(json({ results: [{ status: "updated" }], removed: [], skipped: [] }));
+      return Promise.resolve(
+        json({ results: [{ status: "updated" }], removed: [], skipped: [] }),
+      );
     }
     if (url.pathname === "/api/photos/v1/timeline/buckets")
-      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 2, etag: '"a"' }] }));
+      return Promise.resolve(
+        json({ buckets: [{ key: "2026-07", count: 2, etag: '"a"' }] }),
+      );
     if (url.pathname.includes("/timeline/buckets/"))
       return Promise.resolve(json({ items: [photo(1), photo(2)] }));
     if (url.pathname.endsWith("/assets"))
-      return Promise.resolve(json({ items: [photo(1), photo(2)], next_cursor: null }));
+      return Promise.resolve(
+        json({ items: [photo(1), photo(2)], next_cursor: null }),
+      );
     if (/\/albums\/[^/]+$/.test(url.pathname))
       return Promise.resolve(
         json({
@@ -79,20 +90,25 @@ async function open(route: string, role = "owner") {
   return { writes, toasts };
 }
 
-const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
+const tiles = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+];
 const tile = (n: number) => {
   const found = tiles()[n];
   if (!found) throw new Error("no tile");
   return found;
 };
 const listbox = () => tile(0).closest<HTMLElement>('[role="listbox"]');
-const menu = () => document.querySelector<HTMLElement>('[role="menu"]:popover-open');
+const menu = () =>
+  document.querySelector<HTMLElement>('[role="menu"]:popover-open');
 const offered = () =>
   [...(menu()?.querySelectorAll('[role="menuitem"]') ?? [])].map((each) =>
     each.textContent.replace(/\s+/g, " ").trim(),
   );
 const picked = () =>
-  tiles().flatMap((each, n) => (each.getAttribute("aria-selected") === "true" ? [n] : []));
+  tiles().flatMap((each, n) =>
+    each.getAttribute("aria-selected") === "true" ? [n] : [],
+  );
 async function select(...wanted: number[]) {
   const toggle = [...document.querySelectorAll("button")].find(
     (each) => each.textContent.trim() === "Select",
@@ -103,9 +119,9 @@ async function select(...wanted: number[]) {
 }
 const rightClick = (n: number) => userEvent.click(tile(n), { button: "right" });
 const choose = async (name: RegExp) => {
-  const found = [...(menu()?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].find(
-    (each) => name.test(each.textContent),
-  );
+  const found = [
+    ...(menu()?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+  ].find((each) => name.test(each.textContent));
   if (!found) throw new Error("not offered");
   await userEvent.click(found);
 };
@@ -116,11 +132,20 @@ describe("The menu of an item", () => {
 
     await rightClick(1);
 
-    expect(offered()).toEqual(["Open Enter", "Select", "Add to album", "Favourite F", "Archive"]);
+    expect(offered()).toEqual([
+      "Open Enter",
+      "Select",
+      "Add to album",
+      "Favourite F",
+      "Archive",
+    ]);
     await choose(/^\s*Favourite/);
     await waitFor(() => {
       expect(writes).toEqual([
-        { path: "/api/photos/v1/assets/state", body: { assets: [photo(2).id], favourite: true } },
+        {
+          path: "/api/photos/v1/assets/state",
+          body: { assets: [photo(2).id], favourite: true },
+        },
       ]);
     });
     expect(menu()).toBeNull();
@@ -157,7 +182,12 @@ describe("The menu of an item", () => {
   it("opens_by_a_long_press_and_the_release_opens_nothing", async () => {
     await open("/");
     const at = tile(0).getBoundingClientRect();
-    const touch = { pointerType: "touch", clientX: at.x + 10, clientY: at.y + 10, bubbles: true };
+    const touch = {
+      pointerType: "touch",
+      clientX: at.x + 10,
+      clientY: at.y + 10,
+      bubbles: true,
+    };
 
     await fireEvent.pointerDown(tile(0), touch);
     await waitFor(
@@ -190,7 +220,12 @@ describe("The menu of an item", () => {
     await rightClick(0);
 
     expect(menu()?.getAttribute("aria-label")).toBe("Actions for 2 photos");
-    expect(offered()).toEqual(["Add to album", "Favourite", "Archive", "Download"]);
+    expect(offered()).toEqual([
+      "Add to album",
+      "Favourite",
+      "Archive",
+      "Download",
+    ]);
     expect(picked()).toEqual([0, 1]);
     await choose(/Favourite/);
     await waitFor(() => {
@@ -209,7 +244,9 @@ describe("The menu of an item", () => {
     expect(menu()?.getAttribute("aria-label")).toBe("Photo actions");
     await choose(/Favourite/);
     await waitFor(() => {
-      expect(writes.map((each) => each.body)).toEqual([{ assets: [photo(2).id], favourite: true }]);
+      expect(writes.map((each) => each.body)).toEqual([
+        { assets: [photo(2).id], favourite: true },
+      ]);
     });
     expect(picked()).toEqual([0]);
   });
@@ -223,7 +260,9 @@ describe("The menu of an item", () => {
     await waitFor(() => {
       expect(toasts).toEqual(["Archived 1 photo"]);
     });
-    expect(writes.map((each) => each.body)).toEqual([{ assets: [photo(1).id], archived: true }]);
+    expect(writes.map((each) => each.body)).toEqual([
+      { assets: [photo(1).id], archived: true },
+    ]);
   });
 
   it("escape_closes_the_menu_and_keeps_the_selection_in_an_album", async () => {

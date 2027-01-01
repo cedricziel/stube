@@ -15,7 +15,13 @@ for (const [width, height] of [
     await page.viewport(width, height);
     open(albumPath(album(2).id), {
       detail: () =>
-        json(detailOf(2, { role: "contributor", owner: SAM, audience: { everyone: true, accounts: [] } })),
+        json(
+          detailOf(2, {
+            role: "contributor",
+            owner: SAM,
+            audience: { everyone: true, accounts: [] },
+          }),
+        ),
       timeline: (url) =>
         url.pathname.endsWith("/buckets")
           ? json({ buckets: [{ key: "2026-07", count: 90, etag: '"a"' }] })
@@ -29,24 +35,44 @@ for (const [width, height] of [
     await userEvent.keyboard("{End}");
 
     await expect.element(page.getByRole("option").last()).toBeInViewport();
-    await expect.element(page.getByText(/^Everyone in the household can see what you add/)).toBeInViewport({ ratio: 1 });
-    await expect.element(page.getByRole("button", { name: "Add", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect
+      .element(
+        page.getByText(/^Everyone in the household can see what you add/),
+      )
+      .toBeInViewport({ ratio: 1 });
+    await expect
+      .element(page.getByRole("button", { name: "Add", exact: true }))
+      .toBeInViewport({ ratio: 1 });
   });
 
 it("reads_the_next_months_while_the_member_scrolls_and_keeps_what_is_chosen", async () => {
   await page.viewport(1280, 800);
-  const months = [6, 5, 4, 3].map((month) => ({ key: `2026-0${String(month)}`, count: 60, etag: `"${String(month)}"` }));
+  const months = [6, 5, 4, 3].map((month) => ({
+    key: `2026-0${String(month)}`,
+    count: 60,
+    etag: `"${String(month)}"`,
+  }));
   const read: string[] = [];
   let failing = true;
   open(albumPath(album(2).id), {
-    detail: () => json(detailOf(2, { role: "contributor", owner: SAM, audience: { everyone: true, accounts: [] } })),
+    detail: () =>
+      json(
+        detailOf(2, {
+          role: "contributor",
+          owner: SAM,
+          audience: { everyone: true, accounts: [] },
+        }),
+      ),
     timeline: (url) => {
       if (url.pathname.endsWith("/buckets")) return json({ buckets: months });
       const key = url.pathname.slice(-7);
       read.push(key);
-      if (key === "2026-04" && failing) return new Response("{}", { status: 500 });
+      if (key === "2026-04" && failing)
+        return new Response("{}", { status: 500 });
       const from = months.findIndex((month) => month.key === key) * 60;
-      return json({ items: Array.from({ length: 60 }, (_, at) => photo(from + at + 1)) });
+      return json({
+        items: Array.from({ length: 60 }, (_, at) => photo(from + at + 1)),
+      });
     },
   });
   await page.getByRole("button", { name: "Add photos" }).click();
@@ -63,10 +89,16 @@ it("reads_the_next_months_while_the_member_scrolls_and_keeps_what_is_chosen", as
   if (!region) throw new Error("nothing says a failure");
   const said: string[] = [];
   const watch = new MutationObserver(() => said.push(region.textContent));
-  watch.observe(region, { childList: true, characterData: true, subtree: true });
+  watch.observe(region, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
   await userEvent.keyboard("{End}");
   const reason = "More photos could not be loaded.";
-  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Try again" }))
+    .toBeVisible();
   await expect.element(page.getByText(reason).last()).toBeVisible();
   expect(said).toEqual([reason]);
   await page.getByRole("button", { name: "Try again" }).click();

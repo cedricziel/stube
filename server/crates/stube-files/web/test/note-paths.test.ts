@@ -26,7 +26,12 @@ afterEach(async () => {
 /** The page of `note` with one link to `address`; with `reads`, for a person who may not write. */
 function open(address: string, { note = GARDEN, reads = true } = {}) {
   const server = filled();
-  if (reads) server.books.splice(0, 1, ...server.books.slice(0, 1).map((one) => ({ ...one, can_edit: false })));
+  if (reads)
+    server.books.splice(
+      0,
+      1,
+      ...server.books.slice(0, 1).map((one) => ({ ...one, can_edit: false })),
+    );
   const add = (id: string, name: string, parent: string, text = ""): void => {
     server.files.set(id, { name, parent, text, version: 1 });
   };
@@ -66,16 +71,19 @@ describe("Ordinary links in Notes", () => {
     expect(calls.toast).toEqual([]);
   });
 
-  it.each(["My%20boats", "my-boats"])("a_link_goes_to_its_heading: %s", async (heading) => {
-    const { ui, el } = open(`Trips/Lake.md#${heading}`);
-    const link = await ui.findByRole("link", { name: "the other" });
-    expect(await axeViolations(el)).toEqual([]);
-    fireEvent.click(link);
-    expect(await ui.findByText("Two of them")).toBeTruthy();
-    await waitFor(() => {
-      expect(document.activeElement?.textContent).toBe("My boats");
-    });
-  });
+  it.each(["My%20boats", "my-boats"])(
+    "a_link_goes_to_its_heading: %s",
+    async (heading) => {
+      const { ui, el } = open(`Trips/Lake.md#${heading}`);
+      const link = await ui.findByRole("link", { name: "the other" });
+      expect(await axeViolations(el)).toEqual([]);
+      fireEvent.click(link);
+      expect(await ui.findByText("Two of them")).toBeTruthy();
+      await waitFor(() => {
+        expect(document.activeElement?.textContent).toBe("My boats");
+      });
+    },
+  );
 
   it("a_heading_in_the_same_note", async () => {
     const { ui, calls } = open("#Start");
@@ -88,7 +96,9 @@ describe("Ordinary links in Notes", () => {
     const { ui, calls } = open("Trips/Plan.pdf");
     fireEvent.click(await ui.findByRole("link", { name: "the other" }));
     await waitFor(() => {
-      expect(calls.openModule).toEqual([{ moduleId: "files", path: `/file/${PLAN}` }]);
+      expect(calls.openModule).toEqual([
+        { moduleId: "files", path: `/file/${PLAN}` },
+      ]);
     });
     expect(calls.navigate).toEqual([]);
   });
@@ -100,8 +110,14 @@ describe("Ordinary links in Notes", () => {
     ["Trips/Gone.md", "There is no note called Gone here."],
     ["Trips/Gone.pdf", "There is no file called Gone.pdf here."],
     ["Trips", "There is no file called Trips here."],
-    ["../Secret.md", "This link leads out of the notebook, so it does not open."],
-    ["Trips/../../Secret.md", "This link leads out of the notebook, so it does not open."],
+    [
+      "../Secret.md",
+      "This link leads out of the notebook, so it does not open.",
+    ],
+    [
+      "Trips/../../Secret.md",
+      "This link leads out of the notebook, so it does not open.",
+    ],
     ["/Lake.md", "This link leads out of the notebook, so it does not open."],
   ])("what_does_not_open_says_so: %s", async (address, words) => {
     const { ui, calls, server } = open(address);
@@ -114,36 +130,55 @@ describe("Ordinary links in Notes", () => {
     expect(server.files.size).toBe(9);
   });
 
-  it.each(["Trips/Gone.md", "Trips/Gone.pdf"])("hidden_and_missing_take_the_same_steps: %s", async (address) => {
-    const steps = async (hides: boolean) => {
-      const { ui, el, calls, server, unmount } = open(address);
-      if (hides) {
-        const name = address.replace("Trips/", "");
-        server.files.set(fileId(26), { name, parent: TRIPS, text: "Not for you", version: 1 });
-        server.hidden.add(fileId(26));
-      }
-      const link = await ui.findByRole("link", { name: "the other" });
-      server.log.length = 0;
-      const before = el.innerHTML.replace(/c\d+/g, "");
-      const seen: string[] = [];
-      const watch = new MutationObserver(() => seen.push(el.innerHTML));
-      watch.observe(el, { childList: true, subtree: true, attributes: true, characterData: true });
-      fireEvent.click(link);
-      await waitFor(() => {
-        expect(calls.toast).toHaveLength(1);
-      });
-      watch.disconnect();
-      expect(el.innerHTML.replace(/c\d+/g, "")).toBe(before);
-      const { navigate, openModule, toast } = calls;
-      const told = { asked: [...server.log], seen: seen.length, navigate, openModule, toast };
-      await unmount();
-      return told;
-    };
-    const missing = await steps(false);
-    expect(await steps(true)).toEqual(missing);
-    expect(missing).toMatchObject({ seen: 0, navigate: [], openModule: [] });
-    expect(missing.asked.length).toBeGreaterThan(0);
-  });
+  it.each(["Trips/Gone.md", "Trips/Gone.pdf"])(
+    "hidden_and_missing_take_the_same_steps: %s",
+    async (address) => {
+      const steps = async (hides: boolean) => {
+        const { ui, el, calls, server, unmount } = open(address);
+        if (hides) {
+          const name = address.replace("Trips/", "");
+          server.files.set(fileId(26), {
+            name,
+            parent: TRIPS,
+            text: "Not for you",
+            version: 1,
+          });
+          server.hidden.add(fileId(26));
+        }
+        const link = await ui.findByRole("link", { name: "the other" });
+        server.log.length = 0;
+        const before = el.innerHTML.replace(/c\d+/g, "");
+        const seen: string[] = [];
+        const watch = new MutationObserver(() => seen.push(el.innerHTML));
+        watch.observe(el, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          characterData: true,
+        });
+        fireEvent.click(link);
+        await waitFor(() => {
+          expect(calls.toast).toHaveLength(1);
+        });
+        watch.disconnect();
+        expect(el.innerHTML.replace(/c\d+/g, "")).toBe(before);
+        const { navigate, openModule, toast } = calls;
+        const told = {
+          asked: [...server.log],
+          seen: seen.length,
+          navigate,
+          openModule,
+          toast,
+        };
+        await unmount();
+        return told;
+      };
+      const missing = await steps(false);
+      expect(await steps(true)).toEqual(missing);
+      expect(missing).toMatchObject({ seen: 0, navigate: [], openModule: [] });
+      expect(missing.asked.length).toBeGreaterThan(0);
+    },
+  );
 
   it("typed_text_is_saved_before_the_page_changes", async () => {
     for (const address of ["Trips/Lake.md", "Trips/Plan.pdf"]) {
@@ -151,7 +186,9 @@ describe("Ordinary links in Notes", () => {
       const area = await ui.findByRole("textbox");
       write(area, `New words and [the other](${address})`);
       enter(area, "the other");
-      fireEvent.click(await ui.findByRole("button", { name: /^Open (?:Lake|Plan\.pdf)$/ }));
+      fireEvent.click(
+        await ui.findByRole("button", { name: /^Open (?:Lake|Plan\.pdf)$/ }),
+      );
       await waitFor(() => {
         expect(calls.navigate.length + calls.openModule.length).toBe(1);
       });

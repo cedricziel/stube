@@ -2,7 +2,14 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { ALBUMS_PATH, albumPath } from "../src/albums.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { album, detailOf, json, open, pageOf, problem } from "./albums-helpers.ts";
+import {
+  album,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  problem,
+} from "./albums-helpers.ts";
 import { A, day, label, viewer } from "./album-remove-helpers.ts";
 
 beforeAll(polyfillDialog);
@@ -35,10 +42,16 @@ function server(shares: unknown[] = [share(OWN_SHARE, BEA)], owner = SAM) {
           items: [{ id: SAM, display_name: "Sam", role: "member" }],
           next_cursor: null,
         });
-      if (url.pathname === "/api/v1/shares" && url.searchParams.get("subject") === "me")
+      if (
+        url.pathname === "/api/v1/shares" &&
+        url.searchParams.get("subject") === "me"
+      )
         return json({ items: shares, next_cursor: null });
       const method = init?.method;
-      if (url.pathname.startsWith("/api/v1/shares/") && (method === "DELETE" || method === "POST")) {
+      if (
+        url.pathname.startsWith("/api/v1/shares/") &&
+        (method === "DELETE" || method === "POST")
+      ) {
         (method === "DELETE" ? deleted : left).push(url.pathname);
         requests.push(`${method} ${url.pathname}`);
         return new Response(null, { status: 204 });
@@ -50,7 +63,9 @@ function server(shares: unknown[] = [share(OWN_SHARE, BEA)], owner = SAM) {
 }
 
 const leave = async () => {
-  await fireEvent.click(await screen.findByRole("button", { name: "Leave album" }));
+  await fireEvent.click(
+    await screen.findByRole("button", { name: "Leave album" }),
+  );
   return screen.findByRole("dialog", { name: "Leave album" });
 };
 
@@ -64,7 +79,13 @@ describe("A shared album as its viewer sees it", () => {
     expect(screen.getByRole("button", { name: "Leave album" })).not.toBeNull();
 
     const view = await viewer(1, label(1));
-    for (const name of ["Remove from album", "Set as album cover", "Favourite", "Archive", "Add to album"])
+    for (const name of [
+      "Remove from album",
+      "Set as album cover",
+      "Favourite",
+      "Archive",
+      "Add to album",
+    ])
       expect(within(view).queryByRole("button", { name })).toBeNull();
   });
 
@@ -77,7 +98,10 @@ describe("A shared album as its viewer sees it", () => {
   it("without_the_name_of_the_owner_nothing_is_said_of_who_shared_it", async () => {
     open(albumPath(A), {
       detail: () => json(detailOf(1, { role: "viewer", owner: SAM })),
-      other: (url) => (url.pathname === "/api/v1/household/members" ? problem("No", 500) : undefined),
+      other: (url) =>
+        url.pathname === "/api/v1/household/members"
+          ? problem("No", 500)
+          : undefined,
     });
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
 
@@ -85,15 +109,24 @@ describe("A shared album as its viewer sees it", () => {
   });
 
   it("an_empty_shared_album_says_the_owner_shares_the_photos", async () => {
-    open(albumPath(A), { detail: () => json(detailOf(1, { role: "viewer", owner: SAM })) });
+    open(albumPath(A), {
+      detail: () => json(detailOf(1, { role: "viewer", owner: SAM })),
+    });
 
-    expect(await screen.findByText("Photos its owner shares will appear here.")).not.toBeNull();
+    expect(
+      await screen.findByText("Photos its owner shares will appear here."),
+    ).not.toBeNull();
   });
 
   it("the_owner_s_own_album_still_offers_its_actions_and_no_leave", async () => {
-    open(albumPath(A), { detail: () => json(detailOf(1)), assets: () => pageOf([day(1)]) });
+    open(albumPath(A), {
+      detail: () => json(detailOf(1)),
+      assets: () => pageOf([day(1)]),
+    });
 
-    expect(await screen.findByRole("button", { name: "Edit album" })).not.toBeNull();
+    expect(
+      await screen.findByRole("button", { name: "Edit album" }),
+    ).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Leave album" })).toBeNull();
     expect(screen.queryByText(/Shared by/)).toBeNull();
   });
@@ -104,14 +137,20 @@ describe("Leaving a shared album", () => {
     const { app, deleted } = server();
     const dialog = await leave();
 
-    expect(within(dialog).getByText("Leave “Album 1”? You will no longer see it.")).not.toBeNull();
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
+    expect(
+      within(dialog).getByText("Leave “Album 1”? You will no longer see it."),
+    ).not.toBeNull();
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Leave" }),
+    );
 
     await waitFor(() => {
       expect(deleted).toEqual([`/api/v1/shares/${OWN_SHARE}`]);
     });
     await waitFor(() => {
-      expect(app.ctx.calls.navigate).toEqual([{ path: ALBUMS_PATH, replace: false }]);
+      expect(app.ctx.calls.navigate).toEqual([
+        { path: ALBUMS_PATH, replace: false },
+      ]);
     });
   });
 
@@ -119,7 +158,9 @@ describe("Leaving a shared album", () => {
     const { app, deleted } = server();
     const dialog = await leave();
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
 
     expect(deleted).toEqual([]);
     expect(app.ctx.calls.navigate).toEqual([]);
@@ -129,21 +170,32 @@ describe("Leaving a shared album", () => {
     const { app, deleted, left } = server([share(HOUSEHOLD_SHARE, EVERYONE)]);
     const dialog = await leave();
 
-    expect(within(dialog).getByText("Leave “Album 1”? You will no longer see it.")).not.toBeNull();
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
+    expect(
+      within(dialog).getByText("Leave “Album 1”? You will no longer see it."),
+    ).not.toBeNull();
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Leave" }),
+    );
 
     await waitFor(() => {
-      expect(app.ctx.calls.navigate).toEqual([{ path: ALBUMS_PATH, replace: false }]);
+      expect(app.ctx.calls.navigate).toEqual([
+        { path: ALBUMS_PATH, replace: false },
+      ]);
     });
     expect(left).toEqual([`/api/v1/shares/${HOUSEHOLD_SHARE}/leave`]);
     expect(deleted).toEqual([]);
   });
 
   it("the_household_share_is_left_before_the_named_one_is_removed", async () => {
-    const { requests } = server([share(OWN_SHARE, BEA), share(HOUSEHOLD_SHARE, EVERYONE)]);
+    const { requests } = server([
+      share(OWN_SHARE, BEA),
+      share(HOUSEHOLD_SHARE, EVERYONE),
+    ]);
     const dialog = await leave();
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Leave" }),
+    );
 
     await waitFor(() => {
       expect(requests).toEqual([
@@ -154,7 +206,10 @@ describe("Leaving a shared album", () => {
   });
 
   it("an_album_whose_owner_left_says_leaving_cannot_be_undone", async () => {
-    server([share(HOUSEHOLD_SHARE, EVERYONE)], "stube:core:account:0190aa00-0000-7000-8000-0000000000c3");
+    server(
+      [share(HOUSEHOLD_SHARE, EVERYONE)],
+      "stube:core:account:0190aa00-0000-7000-8000-0000000000c3",
+    );
     await screen.findByRole("listbox", { name: "Photos in this album" });
     const dialog = await leave();
 
@@ -169,18 +224,26 @@ describe("Leaving a shared album", () => {
     const app = open(albumPath(A), {
       detail: () => json(detailOf(1, { role: "viewer", owner: SAM })),
       other: (url, init) => {
-        if (url.pathname === "/api/v1/shares" && url.searchParams.get("subject") === "me")
+        if (
+          url.pathname === "/api/v1/shares" &&
+          url.searchParams.get("subject") === "me"
+        )
           return json({ items: [share(OWN_SHARE, BEA)], next_cursor: null });
-        if (init?.method === "DELETE") return problem("Not found", 404, "urn:stube:problem:not-found");
+        if (init?.method === "DELETE")
+          return problem("Not found", 404, "urn:stube:problem:not-found");
         return undefined;
       },
     });
     const dialog = await leave();
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Leave" }),
+    );
 
     await waitFor(() => {
-      expect(app.ctx.calls.navigate).toEqual([{ path: ALBUMS_PATH, replace: false }]);
+      expect(app.ctx.calls.navigate).toEqual([
+        { path: ALBUMS_PATH, replace: false },
+      ]);
     });
   });
 
@@ -188,15 +251,21 @@ describe("Leaving a shared album", () => {
     const app = open(albumPath(A), {
       detail: () => json(detailOf(1, { role: "viewer", owner: SAM })),
       other: (url, init) => {
-        if (url.pathname === "/api/v1/shares" && url.searchParams.get("subject") === "me")
+        if (
+          url.pathname === "/api/v1/shares" &&
+          url.searchParams.get("subject") === "me"
+        )
           return json({ items: [share(OWN_SHARE, BEA)], next_cursor: null });
-        if (init?.method === "DELETE") return problem("Not allowed", 403, "urn:stube:problem:forbidden");
+        if (init?.method === "DELETE")
+          return problem("Not allowed", 403, "urn:stube:problem:forbidden");
         return undefined;
       },
     });
     const dialog = await leave();
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Leave" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Leave" }),
+    );
 
     expect(await within(dialog).findByText("Not allowed")).not.toBeNull();
     expect(app.ctx.calls.navigate).toEqual([]);
@@ -204,13 +273,20 @@ describe("Leaving a shared album", () => {
 
   it("an_album_no_share_reaches_the_member_through_has_nothing_to_leave", async () => {
     // A share of another album that names the member is none of this album's.
-    const other = { ...share(HOUSEHOLD_SHARE, BEA), object: { id: album(9).id } };
+    const other = {
+      ...share(HOUSEHOLD_SHARE, BEA),
+      object: { id: album(9).id },
+    };
     const { app, deleted } = server([other]);
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Leave album" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Leave album" }),
+    );
 
     await waitFor(() => {
-      expect(app.ctx.calls.navigate).toEqual([{ path: ALBUMS_PATH, replace: false }]);
+      expect(app.ctx.calls.navigate).toEqual([
+        { path: ALBUMS_PATH, replace: false },
+      ]);
     });
     expect(deleted).toEqual([]);
   });

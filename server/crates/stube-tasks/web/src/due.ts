@@ -15,7 +15,9 @@ export function due(
   words: { overdue: string; today: string; tomorrow: string },
 ): Due {
   // Swedish writes a day as `2026-12-31`.
-  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(now);
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(
+    now,
+  );
   const at = Date.parse(stored);
   const days = (at - Date.parse(today)) / 86_400_000;
   if (days === 0) return { text: words.today, tone: "today" };

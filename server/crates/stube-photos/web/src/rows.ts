@@ -137,17 +137,28 @@ export function neighbour(
 }
 
 /** In the row that starts at `start`, walking by `step`, the photo whose middle is nearest `middle`. */
-export function nearestInRow(boxes: readonly Box[], start: number, step: -1 | 1, middle: number): number | null {
+export function nearestInRow(
+  boxes: readonly Box[],
+  start: number,
+  step: -1 | 1,
+  middle: number,
+): number | null {
   const row = boxes[start]?.top;
   if (row === undefined) return null;
-  const off = (box: Box | undefined): number => (box ? Math.abs(box.left + box.width / 2 - middle) : Infinity);
+  const off = (box: Box | undefined): number =>
+    box ? Math.abs(box.left + box.width / 2 - middle) : Infinity;
   let best = start;
-  for (let i = start; boxes[i]?.top === row; i += step) if (off(boxes[i]) < off(boxes[best])) best = i;
+  for (let i = start; boxes[i]?.top === row; i += step)
+    if (off(boxes[i]) < off(boxes[best])) best = i;
   return best;
 }
 
 /** The photos that reach into `from`…`to`, as a range; rows never go up the list. */
-export function between(boxes: readonly Box[], from: number, to: number): { first: number; end: number } {
+export function between(
+  boxes: readonly Box[],
+  from: number,
+  to: number,
+): { first: number; end: number } {
   const after = (past: (box: Box) => boolean): number => {
     let low = 0;
     let high = boxes.length;
@@ -159,12 +170,21 @@ export function between(boxes: readonly Box[], from: number, to: number): { firs
     }
     return low;
   };
-  return { first: after((box) => box.top + box.height > from), end: after((box) => box.top >= to) };
+  return {
+    first: after((box) => box.top + box.height > from),
+    end: after((box) => box.top >= to),
+  };
 }
 
 /** The corners of a day's block that this photo draws, as a `border-radius`. */
-export function corners(month: MonthRows, index: number, radius: string): string {
-  const day = month.days.find((each) => index >= each.first && index < each.end);
+export function corners(
+  month: MonthRows,
+  index: number,
+  radius: string,
+): string {
+  const day = month.days.find(
+    (each) => index >= each.first && index < each.end,
+  );
   const box = month.boxes[index];
   if (!day || !box) return "0";
   const top = box.top === month.boxes[day.first]?.top;

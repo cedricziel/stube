@@ -26,11 +26,7 @@ function household(...more: Calendar[]) {
   return fake;
 }
 
-const school = (
-  more: Partial<Calendar> = {},
-  id = club,
-  name = "School",
-) =>
+const school = (more: Partial<Calendar> = {}, id = club, name = "School") =>
   place(id, "added", name, "pink", {
     can_change: false,
     subscription: sub({ server: "example.org" }),
@@ -77,7 +73,6 @@ test("says when it was last refreshed", async () => {
   expect(await axeViolations(view.container)).toEqual([]);
 });
 
-
 test("says that the first read is on its way", async () => {
   const fake = household(
     school({ subscription: sub({ state: "waiting", refreshed_at: null }) }),
@@ -90,7 +85,6 @@ test("says that the first read is on its way", async () => {
   expect(line.textContent).not.toContain("Last refreshed");
   expect(await axeViolations(view.container)).toEqual([]);
 });
-
 
 test("tells only the owner why", async () => {
   const fake = household(
@@ -130,7 +124,6 @@ test("tells only the owner why", async () => {
   expect(await axeViolations(view.container)).toEqual([]);
 });
 
-
 test("shows a neutral text for a state and reason from a newer server", async () => {
   const fake = household(
     school({
@@ -149,7 +142,6 @@ test("shows a neutral text for a state and reason from a newer server", async ()
   expect(line.textContent).toContain("example.org");
   expect(await axeViolations(view.container)).toEqual([]);
 });
-
 
 test("names the server that answered only to the owner", async () => {
   const fake = household(
@@ -184,7 +176,6 @@ test("names the server that answered only to the owner", async () => {
   expect(await axeViolations(view.container)).toEqual([]);
 });
 
-
 test("counts private events apart from unreadable ones and only for the owner", async () => {
   const fake = household(
     school({
@@ -216,7 +207,6 @@ test("counts private events apart from unreadable ones and only for the owner", 
   expect(await axeViolations(view.container)).toEqual([]);
 });
 
-
 test("shows singular counts", async () => {
   const fake = household(
     school({
@@ -233,7 +223,6 @@ test("shows singular counts", async () => {
   expect(within(line).getByText("1 private event is not shown")).toBeTruthy();
   expect(within(line).getByText("1 event could not be read")).toBeTruthy();
 });
-
 
 test("says that nobody's address is in use", async () => {
   const fake = household(
@@ -276,7 +265,6 @@ test("says that nobody's address is in use", async () => {
   expect(await axeViolations(view.container)).toEqual([]);
 });
 
-
 test("says the calendar is too large without a number", async () => {
   const fake = household(
     school({
@@ -292,7 +280,6 @@ test("says the calendar is too large without a number", async () => {
   expect(text).not.toContain("5 MiB");
 });
 
-
 test("says to try again later with Refresh now", async () => {
   const fake = household(
     school({
@@ -304,14 +291,11 @@ test("says to try again later with Refresh now", async () => {
   );
   const view = fake.open();
   const panel = await list(view);
-  expect(row(panel).textContent).toContain(
-    "Try again later with Refresh now",
-  );
+  expect(row(panel).textContent).toContain("Try again later with Refresh now");
   expect(row(panel, "Other").textContent).toContain(
     "Try again later with Refresh now",
   );
 });
-
 
 test("puts the state before the reason and the last good time with a warning icon", async () => {
   const fake = household(
@@ -335,7 +319,6 @@ test("puts the state before the reason and the last good time with a warning ico
     ),
   ).toBe(true);
 });
-
 
 test("says what each failed read means", async () => {
   const cases = [
@@ -377,16 +360,13 @@ test("says what each failed read means", async () => {
   }
 });
 
-
 test("keeps a calendar’s menu centred on its name line", async () => {
   const fake = household(school());
   const view = fake.open();
   const panel = await list(view);
   for (const name of ["Private", "School"]) {
     const line = row(panel, name);
-    const box = within(line)
-      .getByRole("checkbox", { name })
-      .closest(".row");
+    const box = within(line).getByRole("checkbox", { name }).closest(".row");
     const menu = within(line).getByRole("button", { name: `More for ${name}` });
     if (!(box instanceof HTMLElement)) throw new Error("Missing checkbox row");
     const a = box.getBoundingClientRect();
@@ -396,7 +376,6 @@ test("keeps a calendar’s menu centred on its name line", async () => {
     ).toBeLessThanOrEqual(2);
   }
 });
-
 
 test("speaks German and formal German", async () => {
   await loadTexts("de");
@@ -442,7 +421,6 @@ test("speaks German and formal German", async () => {
     "Geben Sie im Menü des Kalenders eine neue Adresse ein.",
   );
 });
-
 
 test("fits a phone with large text", async () => {
   const fake = household(

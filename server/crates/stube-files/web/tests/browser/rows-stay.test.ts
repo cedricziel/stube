@@ -64,7 +64,8 @@ it("the_line_on_who_can_see_a_folder_leaves_the_rows_where_they_are", async () =
   const tops = () =>
     FILES.map(
       (file) =>
-        el.querySelector(`[data-node="${file.id}"]`)?.getBoundingClientRect().top,
+        el.querySelector(`[data-node="${file.id}"]`)?.getBoundingClientRect()
+          .top,
     );
   await waitFor(() => {
     expect(tops()).not.toContain(undefined);

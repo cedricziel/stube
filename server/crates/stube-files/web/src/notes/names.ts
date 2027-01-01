@@ -8,7 +8,10 @@ const LONGEST_BYTES = 240;
 const plain = (line: string): string =>
   line
     // A picture says nothing that names a note.
-    .replace(/!\[\[[^\]|]+\.(?:png|jpe?g|gif|webp|avif|hei[cf])(?:\|[^\]]*)?\]\]/gi, "")
+    .replace(
+      /!\[\[[^\]|]+\.(?:png|jpe?g|gif|webp|avif|hei[cf])(?:\|[^\]]*)?\]\]/gi,
+      "",
+    )
     .replace(
       /^\s*(?:>\s*)*(?:#{1,6}(?=\s|$)|[-*+](?=\s|$)|\d{1,9}[.)](?=\s|$))?\s*(?:\[[ xX]\](?=\s|$))?/,
       "",
@@ -22,21 +25,32 @@ const plain = (line: string): string =>
     .replace(/#+\s*$/, "");
 
 /** What begins something else than words: an item, a quote, a table, code or a rule. */
-const OTHER = /^(?:(?:[-*+]|\d{1,9}[.)])(?:\s|$)|>|\||```|~~~|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const OTHER =
+  /^(?:(?:[-*+]|\d{1,9}[.)])(?:\s|$)|>|\||```|~~~|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
 
 /**
  * The line a note begins with, below its properties: what it says, whether it is a heading, and
  * whether it is a paragraph of its own. Unset when it is neither a heading nor words.
  */
-export function firstLine(
-  text: string,
-): { readonly says: string; readonly heading: boolean; readonly alone: boolean } | undefined {
-  const top = /^\uFEFF?(?:---\r?\n[\w -]+:[^]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))?/.exec(text)?.[0].length ?? 0;
-  const found = /^(?:[ \t]*\r?\n)*([ \t]*)(\S.*)(?:\r?\n(.*))?/.exec(text.slice(top, top + 4000));
+export function firstLine(text: string):
+  | {
+      readonly says: string;
+      readonly heading: boolean;
+      readonly alone: boolean;
+    }
+  | undefined {
+  const top =
+    /^\uFEFF?(?:---\r?\n[\w -]+:[^]*?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))?/.exec(
+      text,
+    )?.[0].length ?? 0;
+  const found = /^(?:[ \t]*\r?\n)*([ \t]*)(\S.*)(?:\r?\n(.*))?/.exec(
+    text.slice(top, top + 4000),
+  );
   const [, blanks = "", line = "", next = ""] = found ?? [];
   const says = plain(line).trim();
   // Four blanks make it code.
-  if (!says || blanks.length > 3 || blanks.includes("\t") || OTHER.test(line)) return undefined;
+  if (!says || blanks.length > 3 || blanks.includes("\t") || OTHER.test(line))
+    return undefined;
   const heading = /^#{1,6}\s/.test(line) || /^ {0,3}(?:=+|-+)\s*$/.test(next);
   return { says, heading, alone: !next.trim() };
 }

@@ -11,9 +11,15 @@ export interface EmptyText {
 }
 
 /** What an empty view says: "All" keeps the view's own text, a kind names what is missing. */
-export function emptyState(view: string, kind: MediaKind, texts: PhotosTexts = en): EmptyText {
-  if (view === "archive") return { icon: "archive", ...texts.empty.archive(kind) };
-  if (view === "favourites") return { icon: "photos", ...texts.empty.favourites(kind) };
+export function emptyState(
+  view: string,
+  kind: MediaKind,
+  texts: PhotosTexts = en,
+): EmptyText {
+  if (view === "archive")
+    return { icon: "archive", ...texts.empty.archive(kind) };
+  if (view === "favourites")
+    return { icon: "photos", ...texts.empty.favourites(kind) };
   if (view === "person") return { icon: "photos", ...texts.empty.person };
   return { icon: "photos", ...texts.empty.timeline(kind) };
 }

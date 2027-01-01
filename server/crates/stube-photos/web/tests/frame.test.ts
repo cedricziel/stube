@@ -1,13 +1,21 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { tick } from "svelte";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { album, asset, detailOf, json, open, pageOf } from "./albums-helpers.ts";
+import {
+  album,
+  asset,
+  detailOf,
+  json,
+  open,
+  pageOf,
+} from "./albums-helpers.ts";
 import { albumPath } from "../src/albums.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 
 beforeAll(polyfillDialog);
 
-const sidebar = () => screen.getByRole("navigation", { name: "Photos sections" });
+const sidebar = () =>
+  screen.getByRole("navigation", { name: "Photos sections" });
 const row = (name: RegExp) => within(sidebar()).findByRole("button", { name });
 const lists = (url: URL) =>
   url.searchParams.get("filter") === "shared"
@@ -26,14 +34,20 @@ describe("The Photos sidebar", () => {
       expect(app.detailRequests()).toHaveLength(1);
     });
     expect((await row(/Album 1/)).getAttribute("aria-current")).toBe("page");
-    expect(within(sidebar()).getByRole("button", { name: "Timeline" }).hasAttribute("aria-current")).toBe(false);
+    expect(
+      within(sidebar())
+        .getByRole("button", { name: "Timeline" })
+        .hasAttribute("aria-current"),
+    ).toBe(false);
   });
 
   it("marks_what_is_new_in_shared_albums", async () => {
     open("/", { sidebar: lists });
 
     expect((await row(/Album 2/)).textContent).toContain("3 new");
-    expect(within(sidebar()).getByRole("heading", { name: "Shared with me" })).toBeTruthy();
+    expect(
+      within(sidebar()).getByRole("heading", { name: "Shared with me" }),
+    ).toBeTruthy();
   });
 
   it("switches_to_favourites_and_names_the_place", async () => {
@@ -41,16 +55,27 @@ describe("The Photos sidebar", () => {
 
     await fireEvent.click(await row(/^Favourites$/));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Favourites" })).toBeTruthy();
-    expect(app.requests.some((request) => request.includes("favourite"))).toBe(true);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Favourites" }),
+    ).toBeTruthy();
+    expect(app.requests.some((request) => request.includes("favourite"))).toBe(
+      true,
+    );
   });
 
   it("a_guest_sees_views_and_no_albums", async () => {
-    const app = open("/", { sidebar: lists, session: { kind: "user", role: "guest" } });
+    const app = open("/", {
+      sidebar: lists,
+      session: { kind: "user", role: "guest" },
+    });
 
     expect(await row(/^Favourites$/)).toBeTruthy();
-    expect(within(sidebar()).queryByRole("button", { name: /Album|New album/ })).toBeNull();
-    expect(app.requests.filter((request) => request.includes("/albums"))).toEqual([]);
+    expect(
+      within(sidebar()).queryByRole("button", { name: /Album|New album/ }),
+    ).toBeNull();
+    expect(
+      app.requests.filter((request) => request.includes("/albums")),
+    ).toEqual([]);
   });
 
   it("creates_an_album_from_the_sidebar", async () => {
@@ -58,7 +83,9 @@ describe("The Photos sidebar", () => {
 
     await fireEvent.click(await row(/New album/));
 
-    expect(await screen.findByRole("dialog", { name: "New album" })).toBeTruthy();
+    expect(
+      await screen.findByRole("dialog", { name: "New album" }),
+    ).toBeTruthy();
   });
 
   it("says_up_to_date_only_when_every_phone_is", async () => {
@@ -95,22 +122,39 @@ describe("The Photos sidebar", () => {
     const app = open("/", {
       sidebar: (url) => {
         const all =
-          url.searchParams.get("filter") === "shared" ? many(40, (i) => (i === 14 ? { new_count: 2 } : {})) : many(10);
-        return json({ items: all.slice(0, Number(url.searchParams.get("limit"))), next_cursor: null });
+          url.searchParams.get("filter") === "shared"
+            ? many(40, (i) => (i === 14 ? { new_count: 2 } : {}))
+            : many(10);
+        return json({
+          items: all.slice(0, Number(url.searchParams.get("limit"))),
+          next_cursor: null,
+        });
       },
     });
 
     await row(/Album 54/);
-    const names = [...document.querySelectorAll(".sidebar [data-album-row] .name")].map((el) => el.textContent);
-    const numbered = (from: number, count: number) => Array.from({ length: count }, (_, i) => `Album ${String(from + i)}`);
-    expect(names).toEqual([...numbered(10, 12), "Album 54", ...numbered(40, 11)]);
-    expect(app.requests).toContain("/api/photos/v1/albums?filter=owned&limit=12");
+    const names = [
+      ...document.querySelectorAll(".sidebar [data-album-row] .name"),
+    ].map((el) => el.textContent);
+    const numbered = (from: number, count: number) =>
+      Array.from({ length: count }, (_, i) => `Album ${String(from + i)}`);
+    expect(names).toEqual([
+      ...numbered(10, 12),
+      "Album 54",
+      ...numbered(40, 11),
+    ]);
+    expect(app.requests).toContain(
+      "/api/photos/v1/albums?filter=owned&limit=12",
+    );
   });
 
   it("does_not_read_the_albums_for_each_photo_step", async () => {
     const app = open("/", { sidebar: lists });
     await row(/Album 2/);
-    const reads = () => app.requests.filter((request) => request.startsWith("/api/photos/v1/albums?")).length;
+    const reads = () =>
+      app.requests.filter((request) =>
+        request.startsWith("/api/photos/v1/albums?"),
+      ).length;
     const before = reads();
 
     app.ctx.navigate(`/asset/${encodeURIComponent(asset(1))}`);
@@ -125,4 +169,3 @@ describe("The Photos sidebar", () => {
     });
   });
 });
-

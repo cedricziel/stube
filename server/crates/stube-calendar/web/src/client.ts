@@ -7,12 +7,21 @@ import { inPageLanguage } from "@stube/ui";
 export type Schemas = components["schemas"];
 
 /** Sends with an end: the page may be locked until the whole answer is there. */
-export function limited(ctx: ModuleContext, path: string, init?: RequestInit, wait = 30_000) {
+export function limited(
+  ctx: ModuleContext,
+  path: string,
+  init?: RequestInit,
+  wait = 30_000,
+) {
   const late = new AbortController();
   setTimeout(() => {
     late.abort();
   }, wait);
-  const signals = [ctx.signal, late.signal, ...(init?.signal ? [init.signal] : [])];
+  const signals = [
+    ctx.signal,
+    late.signal,
+    ...(init?.signal ? [init.signal] : []),
+  ];
   return ctx.api.fetch(path, { ...init, signal: AbortSignal.any(signals) });
 }
 
@@ -31,7 +40,8 @@ function waitOf(response: Response): number | undefined {
 /** Why the server refused, in the language of the page. */
 export const refusal = async (response: Response) => {
   const problem = inPageLanguage(
-    (await ProblemError.fromResponse(response)) ?? new ProblemError({}, response),
+    (await ProblemError.fromResponse(response)) ??
+      new ProblemError({}, response),
   );
   const wait = waitOf(response);
   if (wait !== undefined) waits.set(problem, wait);
@@ -60,10 +70,14 @@ export const clientOf = (
   });
 
 /** The header that names one change. */
-export interface Key { "Idempotency-Key": string }
+export interface Key {
+  "Idempotency-Key": string;
+}
 
 /** For the attempts of one change: a retry after a lost answer does it once. */
-export const newKey = (): Key => ({ "Idempotency-Key": JSON.stringify(crypto.randomUUID()) });
+export const newKey = (): Key => ({
+  "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
+});
 
 /** The ID that a path takes: the UUID alone. */
 export const local = (id: string) => id.slice(-36);

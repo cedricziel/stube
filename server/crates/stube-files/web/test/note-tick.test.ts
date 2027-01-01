@@ -4,11 +4,17 @@ import { signed, spots } from "../src/note-tick.ts";
 import { parseNote } from "../src/note-tree.ts";
 import { axeViolations } from "./axe.ts";
 import { fileId, problem } from "./fixtures.ts";
-import { type NotesServer, filled, notePath, openNotes } from "./notes-server.ts";
+import {
+  type NotesServer,
+  filled,
+  notePath,
+  openNotes,
+} from "./notes-server.ts";
 import { open } from "./note-window.ts";
 import { saveNow, textOf, write } from "./writing.ts";
 
-const LIST = "# Shop\r\n\r\n- [ ] Milk\r\n- [x] **Eggs** from [Sam](https://sam.example)\r\n  * [X]\tBread\n";
+const LIST =
+  "# Shop\r\n\r\n- [ ] Milk\r\n- [x] **Eggs** from [Sam](https://sam.example)\r\n  * [X]\tBread\n";
 
 /** `source` with the checkbox number `nth` set to `done`. */
 function tick(source: string, nth: number, done: boolean): string {
@@ -38,13 +44,22 @@ describe("The sign of a checkbox", () => {
   });
 
   it("a_checkbox_in_a_code_block_is_none", () => {
-    for (const source of ["```\n- [ ] a\n```", "    - [ ] a", "`- [ ] a`", "[ ] a", "- a [ ] b", "- [ ]a", "- \\[ ] a"])
+    for (const source of [
+      "```\n- [ ] a\n```",
+      "    - [ ] a",
+      "`- [ ] a`",
+      "[ ] a",
+      "- a [ ] b",
+      "- [ ]a",
+      "- \\[ ] a",
+    ])
       expect([...spots(parseNote(source) ?? [])], source).toEqual([]);
   });
 });
 
 type Win = ReturnType<typeof open>;
-const box = (win: { ui: Win["ui"] }, name: string) => win.ui.findByRole<HTMLInputElement>("checkbox", { name });
+const box = (win: { ui: Win["ui"] }, name: string) =>
+  win.ui.findByRole<HTMLInputElement>("checkbox", { name });
 /** Files with a note that is a list, once its boxes can be ticked. */
 async function shop(text = "- [ ] Milk\n- [ ] Eggs\n", may = ["edit"]) {
   const win = open(may, null);
@@ -61,7 +76,9 @@ async function shop(text = "- [ ] Milk\n- [ ] Eggs\n", may = ["edit"]) {
 }
 const said = (win: Win, words: RegExp) =>
   waitFor(() => {
-    expect(win.ctx.calls.toast.map(({ message }) => message).join()).toMatch(words);
+    expect(win.ctx.calls.toast.map(({ message }) => message).join()).toMatch(
+      words,
+    );
   }, SOON);
 /** Longer than the two seconds in which ticks are collected. */
 const SOON = { timeout: 4000 };
@@ -94,7 +111,9 @@ describe("Ticking in Files", () => {
     });
     fireEvent.click(milk());
     await waitFor(() => {
-      expect(win.file.text).toBe("Hello\n\n- [ ] Tea\n- [x] Milk\n- [x] Eggs\n");
+      expect(win.file.text).toBe(
+        "Hello\n\n- [ ] Tea\n- [x] Milk\n- [x] Eggs\n",
+      );
     }, SOON);
     expect((await box(win, "Tea")).checked).toBe(false);
     expect((await box(win, "Milk")).checked).toBe(true);
@@ -115,7 +134,8 @@ describe("Ticking in Files", () => {
     await said(win, /changed meanwhile/);
     expect(win.file).toMatchObject({ text, version: 2 });
     expect(win.server.creates).toEqual([]);
-    for (const one of await win.ui.findAllByRole<HTMLInputElement>("checkbox")) expect(one.checked).toBe(false);
+    for (const one of await win.ui.findAllByRole<HTMLInputElement>("checkbox"))
+      expect(one.checked).toBe(false);
   });
 
   it("a_line_that_was_there_twice_is_not_guessed", async () => {
@@ -161,7 +181,8 @@ describe("Ticking in Files", () => {
   it("a_lost_answer_makes_no_second_version", async () => {
     const { win, milk } = await shop();
     let lost = 2;
-    win.server.state.fail = (method) => (method === "PUT" && lost-- > 0 ? "lost" : undefined);
+    win.server.state.fail = (method) =>
+      method === "PUT" && lost-- > 0 ? "lost" : undefined;
     fireEvent.click(milk());
     await said(win, /didn't confirm/);
     expect(milk().checked).toBe(false);
@@ -183,40 +204,62 @@ describe("Ticking in Files", () => {
     win.file.text = "- [x] Milk\n";
     expect(await win.ui.findByRole("img", { name: "Done" })).toBeTruthy();
     await waitFor(() => {
-      expect(win.ctx.calls.api.filter((call) => call === "POST /api/v1/authz/check")).toHaveLength(2);
+      expect(
+        win.ctx.calls.api.filter((call) => call === "POST /api/v1/authz/check"),
+      ).toHaveLength(2);
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(win.ui.queryByRole("checkbox")).toBeNull();
   });
 
   it.each([
-    [403, "urn:stube:problem:forbidden", /You can view this note but not change it\. .*not saved/],
-    [404, "urn:stube:problem:not-found", /You can no longer open this note\. .*not saved/],
-    [507, "urn:stube:problem:insufficient-storage", /enough storage space\. .*not saved/],
+    [
+      403,
+      "urn:stube:problem:forbidden",
+      /You can view this note but not change it\. .*not saved/,
+    ],
+    [
+      404,
+      "urn:stube:problem:not-found",
+      /You can no longer open this note\. .*not saved/,
+    ],
+    [
+      507,
+      "urn:stube:problem:insufficient-storage",
+      /enough storage space\. .*not saved/,
+    ],
   ])("without_access_the_tick_goes_back (%s)", async (status, type, words) => {
     const { win, milk } = await shop();
-    win.server.state.fail = (method) => (method === "PUT" ? problem(status, type) : undefined);
+    win.server.state.fail = (method) =>
+      method === "PUT" ? problem(status, type) : undefined;
     fireEvent.click(milk());
     await said(win, words);
     expect(milk().checked).toBe(false);
     expect(win.file.version).toBe(1);
   });
 
-  it.each(["the app goes to the background", "the window closes"])("a_tick_is_saved_when %s", async (how) => {
-    const { win, milk } = await shop();
-    fireEvent.click(milk());
-    if (how === "the window closes") win.ctx.window.close();
-    else {
-      const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-      fireEvent(document, new Event("visibilitychange"));
-      state.mockRestore();
-      hidden.mockRestore();
-    }
-    await waitFor(() => {
-      expect(win.file.text).toContain("[x] Milk");
-    });
-  });
+  it.each(["the app goes to the background", "the window closes"])(
+    "a_tick_is_saved_when %s",
+    async (how) => {
+      const { win, milk } = await shop();
+      fireEvent.click(milk());
+      if (how === "the window closes") win.ctx.window.close();
+      else {
+        const state = vi
+          .spyOn(document, "visibilityState", "get")
+          .mockReturnValue("hidden");
+        const hidden = vi
+          .spyOn(document, "hidden", "get")
+          .mockReturnValue(true);
+        fireEvent(document, new Event("visibilitychange"));
+        state.mockRestore();
+        hidden.mockRestore();
+      }
+      await waitFor(() => {
+        expect(win.file.text).toContain("[x] Milk");
+      });
+    },
+  );
 });
 
 describe("Ticking in Notes", () => {
@@ -293,7 +336,9 @@ describe("Ticking in Notes", () => {
           can_edit: false,
         };
     });
-    expect(await app.ui.findAllByRole("img", { name: "Not done" })).toHaveLength(2);
+    expect(
+      await app.ui.findAllByRole("img", { name: "Not done" }),
+    ).toHaveLength(2);
     expect(app.ui.queryByRole("checkbox")).toBeNull();
     await app.unmount();
   });

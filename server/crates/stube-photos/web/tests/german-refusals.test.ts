@@ -11,17 +11,26 @@ const speak = async (locale: string): Promise<void> => {
   await translateWindow(document.createElement("div"), locale, loadTexts);
 };
 const explained = (slug: string, title: string, status: number) =>
-  new Response(JSON.stringify({ type: `urn:stube:problem:${slug}`, title, status }), {
-    status,
-    headers: { "content-type": "application/problem+json" },
-  });
-const unexplained = () => new Response("no", { status: 502, statusText: "Bad Gateway" });
+  new Response(
+    JSON.stringify({ type: `urn:stube:problem:${slug}`, title, status }),
+    {
+      status,
+      headers: { "content-type": "application/problem+json" },
+    },
+  );
+const unexplained = () =>
+  new Response("no", { status: 502, statusText: "Bad Gateway" });
 
 async function refused(response: Response): Promise<ProblemError> {
-  const api = { fetch: () => Promise.resolve(response), mediaUrl: (path: string) => path };
-  const error: unknown = await getAlbum(api, "stube:photos:album:1", new AbortController().signal).catch(
-    (thrown: unknown) => thrown,
-  );
+  const api = {
+    fetch: () => Promise.resolve(response),
+    mediaUrl: (path: string) => path,
+  };
+  const error: unknown = await getAlbum(
+    api,
+    "stube:photos:album:1",
+    new AbortController().signal,
+  ).catch((thrown: unknown) => thrown);
   if (!(error instanceof ProblemError)) throw new Error("no problem");
   return error;
 }
@@ -31,7 +40,9 @@ describe("Refusals on a German page", () => {
   afterEach(() => speak("en"));
 
   it("says_in_german_why_the_server_refused", async () => {
-    expect((await refused(explained("not-ready", "Starting", 503))).title).toBe("Stube startet noch");
+    expect((await refused(explained("not-ready", "Starting", 503))).title).toBe(
+      "Stube startet noch",
+    );
   });
 
   it("names_in_german_what_failed_when_the_server_does_not_explain", async () => {
@@ -42,13 +53,18 @@ describe("Refusals on a German page", () => {
   });
 
   it("keeps_the_english_status_line_to_itself", async () => {
-    const problem: unknown = await throwProblem(unexplained()).catch((thrown: unknown) => thrown);
+    const problem: unknown = await throwProblem(unexplained()).catch(
+      (thrown: unknown) => thrown,
+    );
 
     expect((problem as ProblemError).detail).toBeUndefined();
   });
 
   it("shows_the_status_number_for_a_request_that_names_no_failure", async () => {
-    const api = { fetch: () => Promise.resolve(unexplained()), mediaUrl: (path: string) => path };
+    const api = {
+      fetch: () => Promise.resolve(unexplained()),
+      mediaUrl: (path: string) => path,
+    };
 
     const error: unknown = await clientOf(api)
       .GET("/api/photos/v1/albums", { params: { query: {} } })
@@ -60,7 +76,11 @@ describe("Refusals on a German page", () => {
   it("leaves_an_english_page_as_it_was", async () => {
     await speak("en");
 
-    expect((await refused(explained("not-ready", "Starting", 503))).title).toBe("Starting");
-    expect((await refused(unexplained())).title).toBe("The album could not be loaded");
+    expect((await refused(explained("not-ready", "Starting", 503))).title).toBe(
+      "Starting",
+    );
+    expect((await refused(unexplained())).title).toBe(
+      "The album could not be loaded",
+    );
   });
 });

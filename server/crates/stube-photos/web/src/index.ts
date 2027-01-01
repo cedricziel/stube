@@ -27,7 +27,9 @@ export function mount(element: HTMLElement, ctx: ModuleContext): MountHandle {
   const show = (uiTexts?: UiTexts) => {
     if (closed) return;
     const texts = pageTexts();
-    ctx.window.setTitle(link ? linkTexts(ctx.session.locale).photo : texts.timeline.photos);
+    ctx.window.setTitle(
+      link ? linkTexts(ctx.session.locale).photo : texts.timeline.photos,
+    );
     app = mountComponent(link ? LinkPhoto : Root, {
       target: element,
       props: { ctx, uiTexts },
@@ -38,7 +40,9 @@ export function mount(element: HTMLElement, ctx: ModuleContext): MountHandle {
     });
   };
   // A link window brings its own words.
-  const german = link ? null : translateWindow(element, ctx.session.locale, loadTexts);
+  const german = link
+    ? null
+    : translateWindow(element, ctx.session.locale, loadTexts);
   if (german) void german.then(show);
   else show();
   return {

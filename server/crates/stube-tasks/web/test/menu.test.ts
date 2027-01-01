@@ -18,10 +18,22 @@ afterEach(async () => {
 async function start(more: object[] = []) {
   const items = [{ id: "milk", label: "Milk", checked: false, revision: 1 }];
   const chores = [
-    { id: "bins", title: "Bins", due_on: "2027-01-05", assignee: null, revision: 1 },
+    {
+      id: "bins",
+      title: "Bins",
+      due_on: "2027-01-05",
+      assignee: null,
+      revision: 1,
+    },
   ];
   const lists = [
-    { id: "s", name: "Shopping", legacy: "shopping", revision: 1, deletable: false },
+    {
+      id: "s",
+      name: "Shopping",
+      legacy: "shopping",
+      revision: 1,
+      deletable: false,
+    },
     { id: "trip", name: "Trip", legacy: null, revision: 1, deletable: true },
     ...more,
   ];
@@ -60,7 +72,8 @@ async function start(more: object[] = []) {
   });
   return { ctx, writes, view };
 }
-const menu = () => document.querySelector<HTMLElement>("[role=menu]:popover-open");
+const menu = () =>
+  document.querySelector<HTMLElement>("[role=menu]:popover-open");
 const named = () => menu()?.getAttribute("aria-label");
 const items = () => [
   ...(menu()?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? []),
@@ -135,7 +148,13 @@ test("moves a task to another list from its menu", async () => {
 test("with many other lists, one line opens the choice of a list", async () => {
   const names = ["Garden", "Party", "Pharmacy", "School", "Work"];
   const { view, writes } = await start(
-    names.map((name) => ({ id: name.toLowerCase(), name, legacy: null, revision: 1, deletable: true })),
+    names.map((name) => ({
+      id: name.toLowerCase(),
+      name,
+      legacy: null,
+      revision: 1,
+      deletable: true,
+    })),
   );
   await rightClick(view.getByText("Milk"));
   expect(offered()).toEqual(["Complete", "Edit", "Move to …", "Delete"]);
@@ -152,7 +171,13 @@ test("with many other lists, one line opens the choice of a list", async () => {
 test("Escape in the choice of a list moves nothing", async () => {
   const names = ["Garden", "Party", "Pharmacy", "School", "Work"];
   const { view, writes } = await start(
-    names.map((name) => ({ id: name, name, legacy: null, revision: 1, deletable: true })),
+    names.map((name) => ({
+      id: name,
+      name,
+      legacy: null,
+      revision: 1,
+      deletable: true,
+    })),
   );
   const edit = view.getByRole("button", { name: "Edit Milk" });
   edit.focus();
@@ -199,7 +224,15 @@ test("edits and deletes another list than the open one", async () => {
 
 test("the private list only offers to open it", async () => {
   const { ctx, view } = await start([
-    { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private", seen_by: "you" },
+    {
+      id: "own",
+      name: "Private",
+      legacy: null,
+      revision: 0,
+      deletable: false,
+      kind: "private",
+      seen_by: "you",
+    },
   ]);
   const own = () => view.getByRole("button", { name: "Private" });
   await rightClick(own());

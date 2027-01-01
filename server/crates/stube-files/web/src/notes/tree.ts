@@ -105,7 +105,9 @@ export class Tree {
 
   /** Every folder with its path, by path. The notebook itself is not among them. */
   get folders(): readonly { readonly id: string; readonly path: string }[] {
-    const folders = [...this.#byId.values()].filter((entry) => entry.kind === "folder");
+    const folders = [...this.#byId.values()].filter(
+      (entry) => entry.kind === "folder",
+    );
     return folders
       .map(({ id, name }) => {
         const above = this.where(id);

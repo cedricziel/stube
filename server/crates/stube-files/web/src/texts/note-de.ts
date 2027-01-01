@@ -90,7 +90,8 @@ export const note: NoteTexts = {
     refused: (why) => `${why} Es wurde nichts gespeichert. ${HERE}`,
     undoConflict:
       "Jemand anderes hat diese Notiz geändert, deshalb bleibt dessen Text stehen.",
-    undoRefused: (why) => `Dein Rückgängigmachen wurde nicht gespeichert. ${why}`,
+    undoRefused: (why) =>
+      `Dein Rückgängigmachen wurde nicht gespeichert. ${why}`,
     reopen: (failure) => `${failure} „Neue Notiz“ öffnet ihn wieder.`,
     changedNoPlace: (title) =>
       `Jemand anderes hat „${title}“ inzwischen geändert, und du kannst in diesem Ordner keine Notizen hinzufügen. ${HERE}`,

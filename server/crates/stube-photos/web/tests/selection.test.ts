@@ -13,7 +13,8 @@ import {
   toggleMonth,
 } from "../src/selection.ts";
 
-const ids = (count: number, from = 0) => Array.from({ length: count }, (_, n) => `a${String(from + n)}`);
+const ids = (count: number, from = 0) =>
+  Array.from({ length: count }, (_, n) => `a${String(from + n)}`);
 
 describe("selection", () => {
   it("toggle_adds_and_removes", () => {
@@ -67,7 +68,11 @@ describe("selection", () => {
 
   it("prune_never_restores_removed_ids", () => {
     const x = add(empty, ["x"]).selection;
-    const range = extend(add(x, ["a"]).selection, ["a", "b", "t"], "t").selection;
+    const range = extend(
+      add(x, ["a"]).selection,
+      ["a", "b", "t"],
+      "t",
+    ).selection;
 
     const pruned = prune(range, new Set(["b", "t", "z"]));
 
@@ -78,7 +83,9 @@ describe("selection", () => {
     expect(has(next, "x")).toBe(false);
     // The same holds for a range that began at an anchor that stayed, once its base lost an id.
     const stayed = prune(range, new Set(["a", "b", "t", "z"]));
-    expect(has(extend(stayed, ["a", "b", "t", "z"], "z").selection, "x")).toBe(false);
+    expect(has(extend(stayed, ["a", "b", "t", "z"], "z").selection, "x")).toBe(
+      false,
+    );
   });
 
   it("cap_at_500_refuses_whole_change", () => {
@@ -119,7 +126,9 @@ describe("selection", () => {
     // The anchor stays where the range began, so the next one runs from it too, and it replaces
     // the last one: the other side of the anchor drops what the first range took.
     expect(second.selection.anchor).toBe("b");
-    expect([...extend(second.selection, grid, "a").selection.ids].sort()).toEqual(["a", "b"]);
+    expect(
+      [...extend(second.selection, grid, "a").selection.ids].sort(),
+    ).toEqual(["a", "b"]);
   });
 
   it("range_across_months", () => {
@@ -158,12 +167,11 @@ describe("selection", () => {
     expect(coverage(none.selection, month)).toBe("none");
     expect(none.selection.ids.size).toBe(0);
     // Ids of other months stay.
-    expect([...toggleMonth(add(empty, ["x", "m1"]).selection, month).selection.ids].sort()).toEqual([
-      "m1",
-      "m2",
-      "m3",
-      "x",
-    ]);
+    expect(
+      [
+        ...toggleMonth(add(empty, ["x", "m1"]).selection, month).selection.ids,
+      ].sort(),
+    ).toEqual(["m1", "m2", "m3", "x"]);
 
     const full = add(empty, ids(SELECTION_CAP)).selection;
     const refused = toggleMonth(full, month);

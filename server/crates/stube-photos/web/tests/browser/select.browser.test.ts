@@ -28,13 +28,19 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
-function start(items: ReturnType<typeof tile>[], failing: readonly string[] = []) {
+function start(
+  items: ReturnType<typeof tile>[],
+  failing: readonly string[] = [],
+) {
   const element = document.createElement("div");
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
-  const monthOf = (item: { taken_local: string }) => item.taken_local.slice(0, 7);
+  const monthOf = (item: { taken_local: string }) =>
+    item.taken_local.slice(0, 7);
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
     if (url.pathname === "/api/photos/v1/timeline/buckets") {
@@ -54,9 +60,19 @@ function start(items: ReturnType<typeof tile>[], failing: readonly string[] = []
     }
     const month = /\/buckets\/(\d{4}-\d{2})$/.exec(url.pathname)?.[1];
     if (month && failing.includes(month))
-      return Promise.resolve(new Response("{}", { status: 500, headers: { "content-type": "application/problem+json" } }));
+      return Promise.resolve(
+        new Response("{}", {
+          status: 500,
+          headers: { "content-type": "application/problem+json" },
+        }),
+      );
     if (month)
-      return Promise.resolve(json({ items: items.filter((item) => monthOf(item) === month) }, `"c${month}"`));
+      return Promise.resolve(
+        json(
+          { items: items.filter((item) => monthOf(item) === month) },
+          `"c${month}"`,
+        ),
+      );
     return Promise.resolve(json({}, '"x"'));
   };
   const handle = mount(element, ctx);
@@ -67,7 +83,8 @@ function start(items: ReturnType<typeof tile>[], failing: readonly string[] = []
 }
 
 const options = () => document.querySelectorAll('[role="option"]');
-const selected = () => document.querySelectorAll('[role="option"][aria-selected="true"]');
+const selected = () =>
+  document.querySelectorAll('[role="option"][aria-selected="true"]');
 /** The heading's box for a month: for the pointer only, and always the selection's own state. */
 const box = (month: string) =>
   document.querySelector<HTMLElement>(`[data-month-key="${month}"] .month-box`);
@@ -96,7 +113,9 @@ describe("Photos selection in a real browser", () => {
     await userEvent.keyboard(" ");
 
     await waitFor(() => {
-      expect(screen.queryByRole("toolbar", { name: "Selection" })).not.toBeNull();
+      expect(
+        screen.queryByRole("toolbar", { name: "Selection" }),
+      ).not.toBeNull();
     });
     const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
     expect(listbox.getAttribute("aria-multiselectable")).toBe("true");
@@ -112,7 +131,9 @@ describe("Photos selection in a real browser", () => {
     expect(document.activeElement).toBe(button);
     await userEvent.keyboard(" ");
     await waitFor(() => {
-      expect(screen.queryByRole("toolbar", { name: "Selection" })).not.toBeNull();
+      expect(
+        screen.queryByRole("toolbar", { name: "Selection" }),
+      ).not.toBeNull();
     });
     listbox.focus();
     await userEvent.keyboard("{ArrowRight}{ArrowRight} ");
@@ -154,7 +175,9 @@ describe("Photos selection in a real browser", () => {
       expect(pageStatus().textContent).toBe("1 selected");
     });
 
-    await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}");
+    await userEvent.keyboard(
+      "{Shift>}{ArrowRight}{ArrowRight}{ArrowRight}{/Shift}",
+    );
 
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("4 selected");
@@ -169,7 +192,9 @@ describe("Photos selection in a real browser", () => {
     expect(monthButton().getAttribute("aria-pressed")).toBe("true");
     expect(monthButton().textContent.trim()).toBe("Select June 2026");
     // Nothing inside the grid takes a Tab stop.
-    expect(listbox.querySelectorAll("button:not([tabindex='-1']), input, a[href]")).toHaveLength(0);
+    expect(
+      listbox.querySelectorAll("button:not([tabindex='-1']), input, a[href]"),
+    ).toHaveLength(0);
     expect(document.activeElement).toBe(listbox);
   });
 
@@ -247,7 +272,10 @@ describe("Photos selection in a real browser", () => {
   });
 
   it("month_control_state_matches_selection_after_failed_read", async () => {
-    start([tile(1), tile(2), tile(3, "2026-06"), tile(4, "2026-05")], ["2026-05"]);
+    start(
+      [tile(1), tile(2), tile(3, "2026-06"), tile(4, "2026-05")],
+      ["2026-05"],
+    );
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
@@ -257,7 +285,9 @@ describe("Photos selection in a real browser", () => {
     await userEvent.click(heading);
 
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Some months couldn't be loaded; nothing was selected");
+      expect(pageStatus().textContent).toBe(
+        "Some months couldn't be loaded; nothing was selected",
+      );
     });
     // The box did not tick itself, and it is the same element: nothing remounted around it.
     expect(box("2026-05")?.getAttribute("data-coverage")).toBe("none");
@@ -267,7 +297,9 @@ describe("Photos selection in a real browser", () => {
 
     await userEvent.click(boxOf("2026-05"));
     await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Some months couldn't be loaded; nothing was selected");
+      expect(pageStatus().textContent).toBe(
+        "Some months couldn't be loaded; nothing was selected",
+      );
     });
     expect(box("2026-05")?.getAttribute("data-coverage")).toBe("none");
   });

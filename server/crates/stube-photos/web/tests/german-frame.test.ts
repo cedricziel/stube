@@ -19,7 +19,8 @@ function api() {
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
   ctx.api.fetch = (target) => {
     const url = new URL(target, "http://stube.test");
-    if (url.pathname !== "/api/photos/v1/albums") return Promise.resolve(json(null));
+    if (url.pathname !== "/api/photos/v1/albums")
+      return Promise.resolve(json(null));
     return Promise.resolve(
       url.searchParams.get("filter") === "shared"
         ? pageOf([album(2, { role: "viewer", shared: true, new_count: 3 })])
@@ -52,24 +53,48 @@ describe("The Photos frame in German", () => {
       context: speaking(de),
     });
 
-    const sidebar = within(screen.getByRole("navigation", { name: "Bereiche in Fotos" }));
-    for (const name of ["Mediathek", "Favoriten", "Archiv", "Personen", "Alle Alben", "Neues Album"])
+    const sidebar = within(
+      screen.getByRole("navigation", { name: "Bereiche in Fotos" }),
+    );
+    for (const name of [
+      "Mediathek",
+      "Favoriten",
+      "Archiv",
+      "Personen",
+      "Alle Alben",
+      "Neues Album",
+    ])
       expect(sidebar.getByRole("button", { name })).toBeTruthy();
     expect(sidebar.getByRole("heading", { name: "Alben" })).toBeTruthy();
-    expect(await sidebar.findByRole("heading", { name: "Mit mir geteilt" })).toBeTruthy();
-    expect(sidebar.getByRole("button", { name: /Album 2/ }).textContent).toContain("3 neu");
+    expect(
+      await sidebar.findByRole("heading", { name: "Mit mir geteilt" }),
+    ).toBeTruthy();
+    expect(
+      sidebar.getByRole("button", { name: /Album 2/ }).textContent,
+    ).toContain("3 neu");
   });
 
   it("names_the_tabs_and_counts_what_is_new", async () => {
     render(PhotosNav, {
-      props: { api: api(), signal, changes: 0, people: true, current: "timeline", onselect: nothing },
+      props: {
+        api: api(),
+        signal,
+        changes: 0,
+        people: true,
+        current: "timeline",
+        onselect: nothing,
+      },
       context: speaking(de),
     });
 
-    const tabs = within(screen.getByRole("navigation", { name: "Bereiche in Fotos" }));
+    const tabs = within(
+      screen.getByRole("navigation", { name: "Bereiche in Fotos" }),
+    );
     expect(tabs.getByRole("button", { name: "Mediathek" })).toBeTruthy();
     expect(tabs.getByRole("button", { name: "Personen" })).toBeTruthy();
-    expect(await tabs.findByRole("button", { name: /^Alben\s*1\s*neu$/ })).toBeTruthy();
+    expect(
+      await tabs.findByRole("button", { name: /^Alben\s*1\s*neu$/ }),
+    ).toBeTruthy();
   });
 
   it("says_what_an_empty_view_lacks", () => {
@@ -78,7 +103,9 @@ describe("The Photos frame in German", () => {
       description: "Hier erscheinen die Fotos aus der Mediathek des Haushalts.",
     });
     expect(emptyState("timeline", "video", de).title).toBe("Noch keine Videos");
-    expect(emptyState("favourites", "all", de).title).toBe("Noch keine Favoriten");
+    expect(emptyState("favourites", "all", de).title).toBe(
+      "Noch keine Favoriten",
+    );
     expect(emptyState("favourites", "video", de)).toMatchObject({
       title: "Keine Videos unter den Favoriten",
       description: "Markiere ein Video als Favorit, dann erscheint es hier.",
@@ -90,31 +117,50 @@ describe("The Photos frame in German", () => {
       title: "Nichts archiviert",
       description: "Hier erscheinen archivierte Fotos.",
     });
-    expect(emptyState("archive", "photo", deFormal).title).toBe("Keine Fotos im Archiv");
+    expect(emptyState("archive", "photo", deFormal).title).toBe(
+      "Keine Fotos im Archiv",
+    );
   });
 
   it("says_that_a_part_did_not_load_with_du_or_sie", async () => {
     const children = createRawSnippet(() => ({ render: () => "<p></p>" }));
     const load = () => Promise.reject<string>(new TypeError("gone"));
-    const view = render(Lazy, { props: { load, children, onback: nothing }, context: speaking(de) });
+    const view = render(Lazy, {
+      props: { load, children, onback: nothing },
+      context: speaking(de),
+    });
 
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Lade die Seite neu und versuche es noch einmal.",
     );
     expect(screen.getByRole("button", { name: "Neu laden" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Zurück zu den Alben" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Zurück zu den Alben" }),
+    ).toBeTruthy();
     view.unmount();
 
-    render(Lazy, { props: { load, children, reload: false }, context: speaking(deFormal) });
-    expect((await screen.findByRole("alert")).textContent).toContain("Ihre Dateien sind noch nicht hochgeladen.");
+    render(Lazy, {
+      props: { load, children, reload: false },
+      context: speaking(deFormal),
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Ihre Dateien sind noch nicht hochgeladen.",
+    );
   });
 
   it("offers_the_next_page_again", () => {
     render(MorePhotos, {
-      props: { now: "error", problem: "x", after: null, onmore: () => Promise.resolve() },
+      props: {
+        now: "error",
+        problem: "x",
+        after: null,
+        onmore: () => Promise.resolve(),
+      },
       context: speaking(de),
     });
 
-    expect(screen.getByRole("button", { name: "Noch einmal versuchen" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Noch einmal versuchen" }),
+    ).toBeTruthy();
   });
 });

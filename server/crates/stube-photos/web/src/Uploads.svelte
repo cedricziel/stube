@@ -28,25 +28,24 @@
     held: words.held,
     adding: words.adding,
   };
-  const say = (note: string | null): string | null => note && sayUpload(note, words);
+  const say = (note: string | null): string | null =>
+    note && sayUpload(note, words);
   const rows = $derived(
-    items.map(
-      (item): UploadRow => ({
-        id: item.id,
-        name: item.name,
-        fraction: item.size === 0 ? 1 : item.sent / item.size,
-        state:
-          item.state === "done" ||
-          item.state === "failed" ||
-          item.state === "cancelled"
-            ? item.state
-            : "active",
-        error: say(item.note),
-        note: WAITING[item.state] ?? say(item.note),
-        retryable: item.retryable,
-        preparing: item.state === "uploading" ? item.preparing : null,
-      }),
-    ),
+    items.map((item): UploadRow => ({
+      id: item.id,
+      name: item.name,
+      fraction: item.size === 0 ? 1 : item.sent / item.size,
+      state:
+        item.state === "done" ||
+        item.state === "failed" ||
+        item.state === "cancelled"
+          ? item.state
+          : "active",
+      error: say(item.note),
+      note: WAITING[item.state] ?? say(item.note),
+      retryable: item.retryable,
+      preparing: item.state === "uploading" ? item.preparing : null,
+    })),
   );
   const held = $derived(items.some((item) => item.state === "held"));
 </script>
@@ -58,13 +57,17 @@
       variant="primary"
       onclick={() => {
         uploads.uploadAnyway();
-      }}>{words.anyway}</Button
+      }}
     >
+      {words.anyway}
+    </Button>
     <Button
       onclick={() => {
         uploads.cancelHeld();
-      }}>{words.cancel}</Button
+      }}
     >
+      {words.cancel}
+    </Button>
   </div>
 {/if}
 <UploadPanel

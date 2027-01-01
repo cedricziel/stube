@@ -19,14 +19,19 @@ afterEach(async () => {
 });
 
 const made = () =>
-  json({ ...album(9, { title: "Holiday" }), sort: "manual", revision: 1 }, { status: 201 });
+  json(
+    { ...album(9, { title: "Holiday" }), sort: "manual", revision: 1 },
+    { status: 201 },
+  );
 const dialogs = () => Array.from(document.querySelectorAll("dialog[open]"));
 const titled = (title: string) =>
   dialogs().find((dialog) => dialog.querySelector("h2")?.textContent === title);
 const active = () => document.activeElement;
-const nameOf = (el: Element | null) => (el?.closest("label")?.textContent ?? el?.textContent ?? "").trim();
+const nameOf = (el: Element | null) =>
+  (el?.closest("label")?.textContent ?? el?.textContent ?? "").trim();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
-const alertText = (title: string) => titled(title)?.querySelector("[role=alert]")?.textContent.trim();
+const alertText = (title: string) =>
+  titled(title)?.querySelector("[role=alert]")?.textContent.trim();
 
 /** An api whose `POST /albums` is held until `answer` is called, over two albums. */
 function server() {
@@ -43,7 +48,10 @@ function server() {
       return Promise.resolve(pageOf([album(1), album(2)]));
     },
   };
-  return { api, posts: () => posts, answer: (response: Response) => {
+  return {
+    api,
+    posts: () => posts,
+    answer: (response: Response) => {
       release(response);
     },
   };
@@ -55,7 +63,9 @@ async function create(title: string) {
   await page.getByRole("button", { name: "Create album" }).click();
   await waitFor(() => {
     expect(
-      titled("New album")?.querySelector("button[type=submit]")?.getAttribute("aria-busy"),
+      titled("New album")
+        ?.querySelector("button[type=submit]")
+        ?.getAttribute("aria-busy"),
     ).toBe("true");
   });
 }
@@ -121,7 +131,9 @@ describe.each([
   it("standalone_escape_closes_the_dialog_when_nothing_is_pending", async () => {
     const { events } = await standalone();
     await page.getByRole("button", { name: "New album" }).click();
-    await expect.element(page.getByRole("textbox", { name: "Title" })).toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "Title" }))
+      .toBeVisible();
 
     await userEvent.keyboard("{Escape}");
 
@@ -156,11 +168,15 @@ describe.each([
       if (!opener) throw new Error("no opener");
       opener.focus();
       await userEvent.keyboard("{Enter}");
-      await expect.element(page.getByRole("radio", { name: /Album 1/ })).toBeVisible();
+      await expect
+        .element(page.getByRole("radio", { name: /Album 1/ }))
+        .toBeVisible();
       return { opener, submits, posts, answer };
     }
     const checked = () =>
-      Array.from(document.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
+      Array.from(
+        document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+      )
         .filter((radio) => radio.checked)
         .map((radio) => nameOf(radio));
     const picked = async (name: RegExp) => {

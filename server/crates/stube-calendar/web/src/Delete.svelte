@@ -40,9 +40,13 @@
   description={following
     ? t.deleteEvent.following(seen)
     : one
-    ? t.deleteEvent.one(seen)
-    : t.deleteEvent.all(opened.repeats, seen)}
-  action={following ? t.menu.deleteFollowing : one ? t.menu.deleteOne : t.menu.delete}
+      ? t.deleteEvent.one(seen)
+      : t.deleteEvent.all(opened.repeats, seen)}
+  action={following
+    ? t.menu.deleteFollowing
+    : one
+      ? t.menu.deleteOne
+      : t.menu.delete}
   danger
   ask={(key: Key) =>
     clientOf(ctx).DELETE("/api/calendar/v1/events/{id}", {
