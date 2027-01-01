@@ -265,9 +265,38 @@ struct DeletedRow {
     revision: i64,
 }
 
+/// The event as it was when a write without a condition locked it.
+#[derive(sqlx::FromRow)]
+pub(crate) struct CurrentEvent {
+    pub(crate) id: Uuid,
+    pub(crate) href: String,
+    pub(crate) etag: Uuid,
+    pub(crate) uid: String,
+    pub(crate) payload: String,
+    pub(crate) revision: i64,
+}
+
+/// What a `PUT` without a condition did.
+pub(crate) enum PutWithoutCondition {
+    Created(Uuid),
+    Replaced(Uuid),
+    /// `Some` carries the existing `ETag` when the stored text is also the sent bytes.
+    Unchanged(Option<Uuid>),
+    /// The address of the event whose UID conflicts with the sent one.
+    UidConflict(String),
+}
+
 // A database diagnostic can contain the submitted event.
 fn database_error(_: sqlx::Error) -> Problem {
     Problem::core(CoreProblem::Internal)
+}
+
+/// Reads searchable words off the threads that answer requests.
+async fn words_of(source: &str) -> Result<Option<search::Words>, Problem> {
+    let source = source.to_owned();
+    tokio::task::spawn_blocking(move || search::Words::of(&source))
+        .await
+        .map_err(|_| Problem::core(CoreProblem::Internal))
 }
 
 /// Serializes writers that add or replace events in one calendar.
@@ -383,7 +412,7 @@ impl Store {
     }
 
     /// Refuses a caller who may change the calendar and not see it.
-    fn readable(&self) -> Result<(), Problem> {
+    pub(crate) fn readable(&self) -> Result<(), Problem> {
         if self.read {
             Ok(())
         } else {
@@ -455,77 +484,122 @@ impl Store {
         let event = Resource::parse(source)
             .filter(|_| id.get_version_num() == 7 && id.get_variant() == uuid::Variant::RFC4122)
             .ok_or_else(|| Problem::core(CoreProblem::Validation))?;
-        let household = self.tx.household().uuid();
-        let tag = Uuid::now_v7();
         let (first, last) = range(event.span());
-        let revision: Option<i64> = if let Some(previous) = expected {
-            sqlx::query_scalar(
-                "UPDATE events SET etag=$1,payload=$2,indexed=true,
-                        revision=core.next_version(revision),unsearched=false,
-                        first_start=to_timestamp($7),last_end=to_timestamp($8)
-                 WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6
-                   AND calendar_id IS NOT DISTINCT FROM $9
-                 RETURNING revision",
-            )
-            .bind(tag)
-            .bind(source)
-            .bind(household)
-            .bind(id)
-            .bind(previous)
-            .bind(event.uid())
-            .bind(first)
-            .bind(last)
-            .bind(place.column())
-            .fetch_optional(self.tx.conn())
-            .await
+        let tag = if let Some(previous) = expected {
+            self.update_event(place, id, previous, event.uid(), source, (first, last))
+                .await?
         } else {
             self.lock(place).await?;
-            let full: bool = sqlx::query_scalar(
-                "SELECT count(*) >= $7 AND NOT ($5 AND bool_or(id=$2 OR href=$3 OR uid=$4))
-                 FROM events WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $6",
-            )
-            .bind(household)
-            .bind(id)
-            .bind(href)
-            .bind(event.uid())
-            // Without this, a full calendar would tell anyone which events it has.
-            .bind(self.read)
-            .bind(place.column())
-            .bind(import::MAX_EVENTS)
-            .fetch_one(self.tx.conn())
-            .await
-            .map_err(database_error)?;
-            if full {
-                return Err(Problem::core(CoreProblem::InsufficientStorage));
-            }
-            sqlx::query_scalar(
-                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id,revision)
-                 VALUES ($1,$2,$3,$4,$5,$6,true,to_timestamp($7),to_timestamp($8),$9,core.next_version(0))
-                 ON CONFLICT DO NOTHING RETURNING revision",
-            )
-            .bind(household)
-            .bind(id)
-            .bind(href)
-            .bind(event.uid())
-            .bind(tag)
-            .bind(source)
-            .bind(first)
-            .bind(last)
-            .bind(place.column())
-            .fetch_optional(self.tx.conn())
-            .await
-        }
-        .map_err(database_error)?;
-        if let Some(revision) = revision {
-            let words = search::Words::of(source);
-            self.searched(place.global_id()?, (id, revision, tag), words)
-                .await?;
+            self.create_row(place, id, href, event.uid(), source, (first, last))
+                .await?
+        };
+        if let Some(tag) = tag {
             return Ok(tag);
         }
         Err(Problem::core(
             self.collision(place, id, href, event.uid(), expected)
                 .await?,
         ))
+    }
+
+    /// Updates a matching event row and lets search follow the new words. Returns the new
+    /// `ETag`, or `None` when the row revision or UID did not match.
+    async fn update_event(
+        &mut self,
+        place: Place,
+        id: Uuid,
+        expected: Uuid,
+        uid: &str,
+        source: &str,
+        range: (Option<f64>, Option<f64>),
+    ) -> Result<Option<Uuid>, Problem> {
+        let tag = Uuid::now_v7();
+        let (first, last) = range;
+        let revision: Option<i64> = sqlx::query_scalar(
+            "UPDATE events SET etag=$1,payload=$2,indexed=true,
+                    revision=core.next_version(revision),unsearched=false,
+                    first_start=to_timestamp($7),last_end=to_timestamp($8)
+             WHERE household_id=$3 AND id=$4 AND etag=$5 AND uid=$6
+               AND calendar_id IS NOT DISTINCT FROM $9
+             RETURNING revision",
+        )
+        .bind(tag)
+        .bind(source)
+        .bind(self.tx.household().uuid())
+        .bind(id)
+        .bind(expected)
+        .bind(uid)
+        .bind(first)
+        .bind(last)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let Some(revision) = revision else {
+            return Ok(None);
+        };
+        let words = words_of(source).await?;
+        self.searched(place.global_id()?, (id, revision, tag), words)
+            .await?;
+        Ok(Some(tag))
+    }
+
+    /// Inserts a new event into a calendar whose lock the caller holds. Returns the new
+    /// `ETag`, or `None` when nothing was inserted.
+    async fn create_row(
+        &mut self,
+        place: Place,
+        id: Uuid,
+        href: &str,
+        uid: &str,
+        source: &str,
+        range: (Option<f64>, Option<f64>),
+    ) -> Result<Option<Uuid>, Problem> {
+        let household = self.tx.household().uuid();
+        let (first, last) = range;
+        let full: bool = sqlx::query_scalar(
+            "SELECT count(*) >= $7 AND NOT ($5 AND bool_or(id=$2 OR href=$3 OR uid=$4))
+             FROM events WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $6",
+        )
+        .bind(household)
+        .bind(id)
+        .bind(href)
+        .bind(uid)
+        // Without this, a full calendar would tell anyone which events it has.
+        .bind(self.read)
+        .bind(place.column())
+        .bind(import::MAX_EVENTS)
+        .fetch_one(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        if full {
+            return Err(Problem::core(CoreProblem::InsufficientStorage));
+        }
+        let tag = Uuid::now_v7();
+        let revision: Option<i64> = sqlx::query_scalar(
+            "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id,revision)
+             VALUES ($1,$2,$3,$4,$5,$6,true,to_timestamp($7),to_timestamp($8),$9,core.next_version(0))
+             ON CONFLICT DO NOTHING RETURNING revision",
+        )
+        .bind(household)
+        .bind(id)
+        .bind(href)
+        .bind(uid)
+        .bind(tag)
+        .bind(source)
+        .bind(first)
+        .bind(last)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let Some(revision) = revision else {
+            return Ok(None);
+        };
+        let words = words_of(source).await?;
+        self.searched(place.global_id()?, (id, revision, tag), words)
+            .await?;
+        Ok(Some(tag))
     }
 
     /// Lets one request at a time add events to a calendar, so that it stays within what a
@@ -571,6 +645,178 @@ impl Store {
             (_, Some(true)) => CoreProblem::Conflict,
             _ => CoreProblem::NotFound,
         })
+    }
+
+    /// Locks the calendar and the event at `href` for a write without a condition.
+    async fn lock_event(
+        &mut self,
+        place: Place,
+        href: &str,
+    ) -> Result<Option<CurrentEvent>, Problem> {
+        self.lock(place).await?;
+        sqlx::query_as(
+            "SELECT id,href,etag,uid,payload,revision FROM events
+             WHERE household_id=$1 AND href=$2 AND calendar_id IS NOT DISTINCT FROM $3
+             FOR UPDATE",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)
+    }
+
+    /// The address of the event with this UID in the calendar, if one is there.
+    async fn href_of_uid(&mut self, place: Place, uid: &str) -> Result<Option<String>, Problem> {
+        sqlx::query_scalar(
+            "SELECT href FROM events
+             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2 AND uid=$3",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(place.column())
+        .bind(uid)
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)
+    }
+
+    /// Replaces the locked event with `source`, keeping the version before as replaced.
+    /// Returns the new `ETag`, or `None` when both say the same and nothing changed.
+    ///
+    /// # Errors
+    /// Fails on a database, keeping or search error.
+    pub(crate) async fn replace_over_current(
+        &mut self,
+        place: Place,
+        current: &CurrentEvent,
+        source: &str,
+        range: (Option<f64>, Option<f64>),
+    ) -> Result<Option<Uuid>, Problem> {
+        let same = {
+            let stored = current.payload.clone();
+            let sent = source.to_owned();
+            tokio::task::spawn_blocking(move || {
+                stube_ical::digest(&stored) == stube_ical::digest(&sent)
+            })
+            .await
+            .map_err(|_| Problem::core(CoreProblem::Internal))?
+        };
+        if same {
+            return Ok(None);
+        }
+        kept::keep(
+            &self.ctx,
+            &mut self.tx,
+            place,
+            Reason::Replaced,
+            DeletedEvent {
+                event_id: Some(current.id),
+                href: current.href.clone(),
+                uid: current.uid.clone(),
+                payload: current.payload.clone(),
+                revision: current.revision,
+            },
+        )
+        .await?;
+        let Some(tag) = self
+            .update_event(place, current.id, current.etag, &current.uid, source, range)
+            .await?
+        else {
+            return Err(Problem::core(CoreProblem::PreconditionFailed));
+        };
+        Ok(Some(tag))
+    }
+
+    /// Creates, replaces or leaves an event unchanged for a `PUT` without a condition.
+    ///
+    /// # Errors
+    /// Rejects missing permissions, missing read scope and unreadable events.
+    pub(crate) async fn put_without_condition(
+        &mut self,
+        place: Place,
+        href: &str,
+        source: &str,
+    ) -> Result<PutWithoutCondition, Problem> {
+        if !self.write {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        self.readable()?;
+        place.editable()?;
+        let parsed = {
+            let text = source.to_owned();
+            tokio::task::spawn_blocking(move || {
+                Resource::parse(&text).map(|event| (event.uid().to_owned(), range(event.span())))
+            })
+            .await
+            .map_err(|_| Problem::core(CoreProblem::Internal))?
+        }
+        .ok_or_else(|| Problem::core(CoreProblem::Validation))?;
+        let (uid, range) = parsed;
+        if let Some(current) = self.lock_event(place, href).await? {
+            if current.uid != uid {
+                let target = self
+                    .href_of_uid(place, &uid)
+                    .await?
+                    .unwrap_or_else(|| href.to_owned());
+                return Ok(PutWithoutCondition::UidConflict(target));
+            }
+            let same_bytes = current.payload.as_bytes() == source.as_bytes();
+            return match self
+                .replace_over_current(place, &current, source, range)
+                .await?
+            {
+                Some(tag) => Ok(PutWithoutCondition::Replaced(tag)),
+                None => Ok(PutWithoutCondition::Unchanged(
+                    same_bytes.then_some(current.etag),
+                )),
+            };
+        }
+        if let Some(target) = self.href_of_uid(place, &uid).await? {
+            return Ok(PutWithoutCondition::UidConflict(target));
+        }
+        let id = Uuid::now_v7();
+        let Some(tag) = self
+            .create_row(place, id, href, &uid, source, range)
+            .await?
+        else {
+            return Err(Problem::core(CoreProblem::Conflict));
+        };
+        Ok(PutWithoutCondition::Created(tag))
+    }
+
+    /// Deletes what is at `href` without a condition, keeping it as deleted. Returns `false`
+    /// when nothing was there.
+    ///
+    /// # Errors
+    /// Rejects missing permissions, missing read scope and database failures.
+    pub(crate) async fn delete_without_condition(
+        &mut self,
+        place: Place,
+        href: &str,
+    ) -> Result<bool, Problem> {
+        if !self.write {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        self.readable()?;
+        place.editable()?;
+        self.lock(place).await?;
+        let found: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT id,etag FROM events
+             WHERE household_id=$1 AND href=$2 AND calendar_id IS NOT DISTINCT FROM $3
+             FOR UPDATE",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(href)
+        .bind(place.column())
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let Some((id, tag)) = found else {
+            return Ok(false);
+        };
+        self.remove_event(id, tag, true).await?;
+        Ok(true)
     }
 
     /// Delete exactly the revision seen by the client, with all its days. The event is kept
