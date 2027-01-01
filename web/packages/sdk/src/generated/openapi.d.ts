@@ -6382,6 +6382,11 @@ export interface components {
             module_id?: string | null;
             /** @description The module's name, once it was checked. */
             module_name?: string | null;
+            /**
+             * @description Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,
+             *     `damaged`, `replaced-by-folder`, `folder-unreadable` or `cannot-run`.
+             */
+            not_running?: string | null;
             /** @description The repository, as `owner/name`. */
             repository: string;
             /**
@@ -6389,6 +6394,8 @@ export interface components {
              * @description When somebody asked for it.
              */
             requested_at: string;
+            /** @description Whether the server runs it now. */
+            running: boolean;
             /** @description The SHA-256 over both files in hexadecimal, once they were checked. */
             sha256?: string | null;
             /** @description `fetching`, `checking`, `failed`, `ready`, `approved` or `retired`. */

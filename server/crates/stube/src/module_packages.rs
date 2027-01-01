@@ -23,6 +23,7 @@ pub use github::HOSTS;
 use github::{Release, release};
 
 use crate::server::{self, LoadError};
+use crate::wasm_modules::AtStart;
 
 /// The instance job that fetches and checks one version.
 pub const FETCH_JOB: &str = "core.modules.fetch";
@@ -150,6 +151,7 @@ impl std::fmt::Debug for Installer {
 struct Services {
     db: Db,
     installer: Option<Installer>,
+    at_start: AtStart,
 }
 
 /// What the routes and the job work with, filled once the database is there.
@@ -163,9 +165,14 @@ impl std::fmt::Debug for ApiHandle {
 }
 
 impl ApiHandle {
-    /// Opens the routes. Without an installer they only list and discard.
-    pub fn set(&self, db: Db, installer: Option<Installer>) {
-        let _ = self.0.set(Services { db, installer });
+    /// Opens the routes. Without an installer they only list and discard. `at_start` is what
+    /// this process did with the approved versions.
+    pub fn set(&self, db: Db, installer: Option<Installer>, at_start: AtStart) {
+        let _ = self.0.set(Services {
+            db,
+            installer,
+            at_start,
+        });
     }
 
     fn get(&self) -> Result<&Services, Problem> {

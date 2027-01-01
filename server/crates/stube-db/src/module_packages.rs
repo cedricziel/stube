@@ -1,8 +1,13 @@
 //! `core.module_packages`: the versions of modules that an instance administrator asked for,
 //! with their files (module-installation design D1 and D2).
 
+use std::str::FromStr as _;
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+use sqlx::Connection as _;
+use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::types::time::OffsetDateTime;
 use stube_sdk::{AccountId, CORE_ID, InstanceAuditEntry};
 use uuid::Uuid;
@@ -432,4 +437,91 @@ async fn turn_off(
         .execute(tx.conn())
         .await?;
     Ok(households.len())
+}
+
+/// An approved version with its files.
+#[derive(Debug, sqlx::FromRow)]
+pub struct Approved {
+    /// The version.
+    pub id: Uuid,
+    /// The module's ID.
+    pub module_id: String,
+    /// `module.toml`.
+    pub manifest: Vec<u8>,
+    /// `module.wasm`.
+    pub component: Vec<u8>,
+    /// [`digest`] of both when they were checked.
+    pub sha256: Vec<u8>,
+}
+
+/// What an administrator installed.
+#[derive(Debug, Default)]
+pub struct Installed {
+    /// The IDs of the modules that ever had an approved version.
+    pub known: Vec<String>,
+    /// The versions that are approved now.
+    pub approved: Vec<Approved>,
+}
+
+/// Reads what is installed over a connection of its own, for a process that has to know its
+/// modules before it starts anything. Without `files`, only the IDs are read. Before the
+/// first migration nothing is installed.
+///
+/// # Errors
+///
+/// [`DbError`] when `url` is not valid, or the database does not answer within `patience` or
+/// fails.
+pub async fn installed(url: &str, patience: Duration, files: bool) -> Result<Installed, DbError> {
+    let options = PgConnectOptions::from_str(url)
+        .map_err(|_| DbError::InvalidUrl)?
+        .options([("statement_timeout", "30s")]);
+    let connecting = PgConnection::connect_with(&options);
+    let mut conn = tokio::time::timeout(patience, connecting)
+        .await
+        .map_err(|_| sqlx::Error::PoolTimedOut)??;
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT set_config('stube.scope', 'instance', true)")
+        .execute(&mut *tx)
+        .await?;
+    let migrated: bool =
+        sqlx::query_scalar("SELECT to_regclass('core.module_packages') IS NOT NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+    if !migrated {
+        return Ok(Installed::default());
+    }
+    let known = sqlx::query_scalar(
+        "SELECT DISTINCT module_id FROM core.module_packages WHERE approved_at IS NOT NULL",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let approved = if files {
+        sqlx::query_as(
+            "SELECT id, module_id, manifest, component, sha256 FROM core.module_packages \
+             WHERE state = 'approved' ORDER BY module_id",
+        )
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        Vec::new()
+    };
+    tx.commit().await?;
+    conn.close().await?;
+    Ok(Installed { known, approved })
+}
+
+/// Whether any version is approved.
+///
+/// # Errors
+///
+/// [`DbError`] when the database fails.
+pub async fn any_approved(db: &Db) -> Result<bool, DbError> {
+    let mut tx = db.instance_tx().await?;
+    let any = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.module_packages WHERE state = 'approved')",
+    )
+    .fetch_one(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(any)
 }
