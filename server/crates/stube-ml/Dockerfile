@@ -11,13 +11,13 @@ RUN cargo install cargo-auditable --locked --version "${CARGO_AUDITABLE_VERSION}
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY server/crates server/crates
-# `ort-sys` downloads ONNX Runtime 1.28.0 for the CPU, checks it against the SHA-256 in its own
+# `ort-sys` downloads ONNX Runtime 1.31.0 for the CPU, checks it against the SHA-256 in its own
 # source, which Cargo.lock pins, and links it into the binary.
 RUN cargo auditable build --release --locked -p stube-ml \
  && install -D -m 0755 target/release/stube-ml /out/stube-ml \
  && strip /out/stube-ml \
  && { echo "# Third-party components of the Stube photo worker image: name version license."; \
-      echo; echo "onnxruntime 1.28.0 MIT"; \
+      echo; echo "onnxruntime 1.31.0 MIT"; \
       cargo tree --locked -p stube-ml -e normal,build --prefix none --format '{p} {l}' \
         | grep -v ' (/src' | sed 's/ v\([0-9]\)/ \1/' | sort -u; } > /out/THIRD-PARTY.txt
 
@@ -33,8 +33,8 @@ RUN apt-get update \
 COPY --from=build /out/stube-ml /usr/local/bin/stube-ml
 COPY --from=build /out/THIRD-PARTY.txt /licenses/THIRD-PARTY.txt
 COPY LICENSE /licenses/LICENSE
-ADD --checksum=sha256:2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c --chmod=0644 https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.0/LICENSE /licenses/onnxruntime-LICENSE
-ADD --checksum=sha256:0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2 --chmod=0644 https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.0/ThirdPartyNotices.txt /licenses/onnxruntime-ThirdPartyNotices.txt
+ADD --checksum=sha256:2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c --chmod=0644 https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.0/LICENSE /licenses/onnxruntime-LICENSE
+ADD --checksum=sha256:143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3 --chmod=0644 https://raw.githubusercontent.com/microsoft/onnxruntime/v1.31.0/ThirdPartyNotices.txt /licenses/onnxruntime-ThirdPartyNotices.txt
 RUN printf 'Source: %s\nCommit: %s\n' "${SOURCE_URL}" "${REVISION}" > /licenses/SOURCE.txt
 LABEL org.opencontainers.image.source="${SOURCE_URL}" \
       org.opencontainers.image.version="${VERSION}" \
