@@ -21,7 +21,7 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required, Response};
 use stube_sdk::{
-    CoreProblem, FieldError, Principal, Problem, RouteMeta, RouteSpec, StoredResponse, semver,
+    CoreProblem, FieldError, Principal, Problem, RouteMeta, RouteSpec, StoredResponse,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -234,8 +234,7 @@ async fn request(
             "must be `owner/name` of a repository on GitHub",
         )
     })?;
-    let exact = asked.version.len() <= 64 && semver::Version::parse(&asked.version).is_ok();
-    if !exact {
+    if !super::exact(&asked.version) {
         return Err(invalid(
             "/version",
             "must be one exact version, such as 1.2.0",
