@@ -748,7 +748,7 @@ A shared item whose bytes are also recorded for a shared item taken at another t
 
 ### Requirement: Shared albums that come back are not backed up twice
 
-A shared item the phone lists under a new id SHALL keep the file sent for it before when its bytes, the date it was taken and its name are the same, also where Files had put a number behind the name. A shared album the phone lists under a new id SHALL go on with the album in Stube made for it when the former one has left the phone, the name is the same and both hold a photo in common.
+A shared item the phone lists under a new id SHALL keep the file sent for it before when its bytes, the date it was taken and its name are the same, also where Files had put a number behind the name. A shared album the phone lists under a new id SHALL go on with the album in Stube made for it when exactly one former shared album of that name has left the phone and most of what the app put into its album is in the new one. While what is still to be backed up decides that, no album SHALL be made.
 
 #### Scenario: Shared Albums turned off and on again
 
@@ -762,7 +762,7 @@ A shared item the phone lists under a new id SHALL keep the file sent for it bef
 
 #### Scenario: Another album of the same name
 
-- **WHEN** a new shared album has the name of one that is still on the phone, or no photo in common with it
+- **WHEN** a new shared album has the name of one that is still on the phone, or holds only a few of its photos
 - **THEN** it gets an album of its own in Stube
 
 ### Requirement: A shared item keeps the date it was taken

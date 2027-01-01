@@ -321,14 +321,13 @@ void main() {
     );
 
     Future<void> comeBack({
+      Set<String> photos = const {'n1', 'n2', 'n3'},
       Set<String> onPhone = const {'after'},
       String? name,
-      String hash = 'h1',
+      Map<String, String> uploaded = const {'n1': 'h1', 'n2': 'h2', 'n3': 'h3'},
     }) => sync(
-      [
-        shared('after', {'n1', 'n3'}, name),
-      ],
-      uploaded: {'l1': 'h1', 'l2': 'h2', 'n1': hash, 'n3': 'h3'},
+      [shared('after', photos, name)],
+      uploaded: {'l1': 'h1', 'l2': 'h2', ...uploaded},
       onPhone: onPhone,
     );
 
@@ -368,8 +367,8 @@ void main() {
       expect(stube.created, ['Trip', 'Trip (2)']);
     });
 
-    test('is_another_album_when_it_shares_no_photo', () async {
-      await comeBack(hash: 'h9');
+    test('is_another_album_when_it_has_only_one_photo_of_it', () async {
+      await comeBack(photos: {'n1', 'n3'});
 
       expect(stube.created, ['Trip', 'Trip (2)']);
     });
@@ -379,6 +378,61 @@ void main() {
 
       expect(stube.created, ['Trip', 'Party']);
     });
+
+    test('is_not_made_while_its_photos_are_still_being_sent', () async {
+      await comeBack(uploaded: {'n1': 'h1'});
+      expect(stube.created, ['Trip']);
+
+      await comeBack();
+      expect(stube.created, ['Trip']);
+      expect(stube.albums['album-1']!.assets, {'a1', 'a2', 'a3'});
+    });
+
+    test('takes_no_album_with_words_of_its_own_behind_the_name', () async {
+      await sync(
+        [
+          shared('paris', {'l1', 'l2'}, 'Trip (Paris)'),
+        ],
+        onPhone: {'before', 'paris'},
+      );
+
+      await comeBack(onPhone: {'before', 'after'});
+
+      expect(stube.created, ['Trip', 'Trip (Paris)', 'Trip (2)']);
+    });
+
+    test('takes_none_when_two_would_do', () async {
+      await sync(
+        [
+          shared('second', {'l1', 'l2'}),
+        ],
+        onPhone: {'before', 'second'},
+      );
+
+      await comeBack();
+
+      expect(stube.created, ['Trip', 'Trip (2)', 'Trip (3)']);
+    });
+  });
+
+  test('a shared album never takes the album of an own one', () async {
+    await sync([
+      _camera({'l1', 'l2'}, name: 'Trip'),
+    ]);
+
+    await sync(
+      [
+        const PhoneAlbumContents(
+          id: 'shared',
+          name: 'Trip',
+          assetIds: {'l1', 'l2'},
+          shared: true,
+        ),
+      ],
+      onPhone: {'shared'},
+    );
+
+    expect(stube.created, ['Trip', 'Trip (2)']);
   });
 
   test('removed_photo_is_not_added_again', () async {

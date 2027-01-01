@@ -176,6 +176,7 @@ final class _Entry {
     required this.title,
     this.albumId,
     this.gone = false,
+    this.shared,
     Set<String>? added,
     Set<String>? assets,
   }) : added = added ?? {},
@@ -198,6 +199,10 @@ final class _Entry {
         title: title,
         albumId: albumId,
         gone: gone,
+        shared: switch (json['shared']) {
+          final bool shared => shared,
+          _ => null,
+        },
         added: added.cast<String>().toSet(),
         assets: assets.cast<String>().toSet(),
       );
@@ -209,6 +214,9 @@ final class _Entry {
   final String title;
   String? albumId;
   bool gone;
+
+  /// Whether it was made for an iCloud Shared Album; null where an earlier version did not say.
+  bool? shared;
 
   /// The phone's ids of what was put into the album, or is in it as a copy of the same bytes.
   final Set<String> added;
@@ -222,6 +230,7 @@ final class _Entry {
     'title': title,
     'album': albumId,
     'gone': gone,
+    'shared': ?shared,
     'added': added.toList()..sort(),
     'assets': assets.toList()..sort(),
   };
@@ -276,7 +285,15 @@ final class PhoneAlbumSync {
     final missing = <String>{};
     Set<String>? taken;
     for (final album in albums) {
+      if (!entries.containsKey(album.id) &&
+          album.shared &&
+          onPhone != null &&
+          album.assetIds.any(uploaded.containsKey) &&
+          !await _carryOver(album, uploaded, entries, onPhone)) {
+        continue;
+      }
       var entry = entries[album.id];
+      entry?.shared = album.shared;
       if (entry != null && entry.gone) continue;
       final due = [
         for (final id in album.assetIds)
@@ -292,14 +309,6 @@ final class PhoneAlbumSync {
         final assets = {for (final id in part) id: ?found[uploaded[id]]};
         missing.addAll(part.where((id) => !assets.containsKey(id)));
         if (assets.isEmpty) continue;
-        if (entry == null && album.shared && onPhone != null) {
-          final before = _before(album, assets.values, entries, onPhone);
-          if (before != null) {
-            entry = entries[album.id] = entries.remove(before)!;
-            await record._write(entries);
-            if (entry.gone) break;
-          }
-        }
         // A copy of what was added before is handled, not sent: the person may have taken it
         // out.
         final copies = [
@@ -317,6 +326,7 @@ final class PhoneAlbumSync {
           taken ??= await remote.ownedTitles();
           entry = _Entry(
             key: _newKey(),
+            shared: album.shared,
             title: _title(
               album.name.trim().isEmpty ? 'Other' : album.name.trim(),
               onStube: taken,
@@ -355,24 +365,61 @@ final class PhoneAlbumSync {
     return missing;
   }
 
-  // The id [album] had before the phone gave it a new one: of an album that has left the phone,
-  // with this name and a photo in common.
-  static String? _before(
+  // Moves the entry [album] had before the phone gave it a new id to that id, and says whether
+  // the album can be filled now. Not yet, while what is still to be backed up decides whether it
+  // is the same one: a second album made too early would stay.
+  Future<bool> _carryOver(
     PhoneAlbumContents album,
-    Iterable<String> assets,
+    Map<String, String> uploaded,
     Map<String, _Entry> entries,
     Set<String> onPhone,
-  ) {
-    final name = album.name.trim();
-    for (final MapEntry(key: id, value: entry) in entries.entries) {
-      if (!onPhone.contains(id) &&
-          (entry.title == name || entry.title.startsWith('$name (')) &&
-          assets.any(entry.assets.contains)) {
-        return id;
-      }
+  ) async {
+    final former = {
+      for (final MapEntry(key: id, value: entry) in entries.entries)
+        if (!onPhone.contains(id) &&
+            entry.shared != false &&
+            entry.assets.isNotEmpty &&
+            _isTitleOf(entry.title, album.name.trim()))
+          id: entry.assets,
+    };
+    if (former.isEmpty) return true;
+    final hashes = [for (final id in album.assetIds) ?uploaded[id]];
+    final held = <String>{};
+    for (var at = 0; at < hashes.length; at += _batch) {
+      if (!await wanted()) return false;
+      final found = await remote.lookup(
+        hashes.sublist(at, min(at + _batch, hashes.length)),
+      );
+      hashes
+          .skip(at)
+          .take(_batch)
+          .map((hash) => found[hash])
+          .nonNulls
+          .forEach(held.add);
     }
-    return null;
+    // One photo in common is not enough: whoever shares an album chooses its name and photos,
+    // and the album in Stube may be shared with others.
+    bool most(Set<String> assets, int common) => common * 2 > assets.length;
+    final same = [
+      for (final MapEntry(key: id, value: assets) in former.entries)
+        if (most(assets, assets.intersection(held).length)) id,
+    ];
+    if (same.length == 1) {
+      entries[album.id] = entries.remove(same.single)!..shared = true;
+      await record._write(entries);
+      return true;
+    }
+    final open = album.assetIds.length - held.length;
+    return same.isNotEmpty ||
+        !former.values.any(
+          (assets) => most(assets, assets.intersection(held).length + open),
+        );
   }
+
+  // Whether [title] is one that [_title] gives an album called [name].
+  bool _isTitleOf(String title, String name) => RegExp(
+    '^${RegExp.escape(name)}( \\(${RegExp.escape(deviceName)}\\))?( \\(\\d+\\))?\$',
+  ).hasMatch(title);
 
   // A name somebody else's album has gets the device; a second album of this phone with one
   // name gets a number.
