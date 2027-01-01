@@ -886,7 +886,7 @@
           </span>
         {:else if places && places.length > 1}
           <div
-            use:itemMenu={{
+            {@attach itemMenu({
               items: "[data-book]",
               ask: (item, at) => {
                 const of = places.find(
@@ -895,7 +895,7 @@
                 if (of) asked = { of, at };
                 return of !== undefined;
               },
-            }}
+            })}
           >
             <Books {places} {hidden} show={setShown} />
           </div>

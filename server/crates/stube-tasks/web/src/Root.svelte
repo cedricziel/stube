@@ -1091,10 +1091,10 @@
   {:else}
     <div
       class="workspace"
-      use:itemMenu={{
+      {@attach itemMenu({
         items: "[data-item]",
         ask: (item, at) => menus?.ask(item, at) ?? false,
-      }}
+      })}
     >
       <nav aria-label={t.nav}>
         <div class="wide">

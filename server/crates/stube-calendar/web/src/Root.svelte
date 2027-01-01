@@ -1543,7 +1543,7 @@
     />
   {:else}
     {#if beside}
-      <aside use:itemMenu={{ items: ITEMS, ask: askMenu }}>
+      <aside {@attach itemMenu({ items: ITEMS, ask: askMenu })}>
         {@render add()}
         <Calendars
           places={places ?? []}
@@ -1625,7 +1625,7 @@
             {t.page.incomplete((places?.length ?? 0) > 1)}
           </p>
         {/if}
-        <div class="items" use:itemMenu={{ items: ITEMS, ask: askMenu }}>
+        <div class="items" {@attach itemMenu({ items: ITEMS, ask: askMenu })}>
           {#if shown !== "month" && !strip}
             {#if opening}<Spinner label={t.page.opening} />{/if}
             {#if !events}<Spinner label={t.page.loading} />{/if}
@@ -1695,7 +1695,7 @@
         title={t.calendars}
       >
         {#if notice}<p role="alert">{notice}</p>{/if}
-        <div use:itemMenu={{ items: ITEMS, ask: askInPanel }}>
+        <div {@attach itemMenu({ items: ITEMS, ask: askInPanel })}>
           <Calendars
             places={places ?? []}
             {hidden}
@@ -1779,7 +1779,7 @@
       }
       title={dateFormat(locale, { dateStyle: "full" })(day)}
     >
-      <div use:itemMenu={{ items: ITEMS, ask: askListed }}>
+      <div {@attach itemMenu({ items: ITEMS, ask: askListed })}>
         {@render rows(day)}
       </div>
       <!-- Under a dialog that is open, nothing else can be used: it has its own. -->

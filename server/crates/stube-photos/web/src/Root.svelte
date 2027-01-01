@@ -2386,7 +2386,7 @@
             tabindex="0"
             onscroll={onScroll}
             onkeydown={onTimelineKeydown}
-            use:itemMenu={{ items: "[role=option]", ask: askMenu }}
+            {@attach itemMenu({ items: "[role=option]", ask: askMenu })}
             onclick={onTimelineClick}
           >
             {#each monthLayouts as layout (layout.bucket.key)}

@@ -12,14 +12,14 @@
 </script>
 
 <ul
-  use:itemMenu={{
+  {@attach itemMenu({
     items: "[data-item]",
     ask: (item, at) => {
       if (refuse) return false;
       menu = { name: item.getAttribute("data-item") ?? "", at };
       return true;
     },
-  }}
+  })}
 >
   {#each ["Anna", "Ben"] as name (name)}
     <li data-item={name}>
@@ -36,13 +36,13 @@
   tabindex="0"
   aria-label="Photos"
   aria-activedescendant="{id}-two"
-  use:itemMenu={{
+  {@attach itemMenu({
     items: "[role=option]",
     ask: (item, at) => {
       menu = { name: item.textContent.trim(), at };
       return true;
     },
-  }}
+  })}
 >
   <div id="{id}-one" role="option" aria-selected="false">One</div>
   <div id="{id}-two" role="option" aria-selected="false">Two</div>

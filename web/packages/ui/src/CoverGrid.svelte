@@ -26,13 +26,13 @@
 
 <ul
   class={["grid", { people: shape === "round" }]}
-  use:itemMenu={{
+  {@attach itemMenu({
     items: "li > button",
     ask: (tile, at) => {
       const key = tile.getAttribute(keyAttribute);
       return key !== null && (onmenu?.(key, at) ?? false);
     },
-  }}
+  })}
 >
   {#each items as item (item.key)}
     <li>

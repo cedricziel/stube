@@ -286,7 +286,7 @@
         scrollTop = viewport?.scrollTop ?? 0;
       }}
       {onkeydown}
-      use:itemMenu={{ items: "[data-index]", ask: askMenu }}
+      {@attach itemMenu({ items: "[data-index]", ask: askMenu })}
       {onclick}
       ondblclick={(event) => {
         const item = items[indexAt(event) ?? -1];
