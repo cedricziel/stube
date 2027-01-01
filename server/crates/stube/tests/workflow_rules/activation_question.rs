@@ -9,6 +9,75 @@ fn message(reply: &Reply) -> &str {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn activation_question_names_the_table() {
+    let w = World::new().await;
+    let made = w.create_rest("Milk");
+    assert_status(&made, 201);
+    let id = local_id(&made.body["id"]);
+    let args = enable_args(&w.input("Milk"), id, 1);
+
+    let asked = ask_enable(&w, &w.agent, &args);
+    let text = message(&asked);
+    let table = format!(
+        "collection \"Pantry\" (stube:tables:collection:{})",
+        w.table.table_id()
+    );
+    assert!(text.contains(&table), "{text}");
+    assert!(
+        text.contains(&format!("list \"Groceries\" ({})", w.list)),
+        "{text}"
+    );
+
+    // A member who cannot view the table in the arguments sees only its ID.
+    let member = w.f.new_member().await;
+    w.f.approve_account(member).await;
+    let member_user = w.f.token_for(member, "user", SCOPES, "/api");
+    let member_agent = w.f.token_for(member, "agent", SCOPES, "/mcp");
+    let own = PantryStock::new(&w.f, raw_principal(member, w.f.home, &[])).await;
+    let own_row = own.insert_row().await;
+    let input = new_rule_input(&own, own_row.id, &w.list, "Milk");
+    let created = w.f.rest(&member_user, "POST", ROOT, Some(input));
+    assert_status(&created, 201);
+    let member_rule = local_id(&created.body["id"]);
+    let hidden = ask_enable(
+        &w,
+        &member_agent,
+        &enable_args(&w.input("Milk"), member_rule, 1),
+    );
+    assert_eq!(
+        hidden.body["result"]["resultType"], "input_required",
+        "{}",
+        hidden.text
+    );
+    let hidden_text = message(&hidden);
+    assert!(hidden_text.contains("Groceries"), "{hidden_text}");
+    assert!(
+        !hidden_text.contains("Pantry"),
+        "a table the member cannot view was named: {hidden_text}"
+    );
+
+    // An agent without tables:read learns no table name either, even with tables:write.
+    let readless = w.f.token(
+        "agent",
+        "core:read core:write tables:write tasks:read tasks:write workflows:read workflows:write",
+        "/mcp",
+        w.f.home,
+    );
+    let unreadable = ask_enable(&w, &readless, &args);
+    assert_eq!(
+        unreadable.body["result"]["resultType"], "input_required",
+        "{}",
+        unreadable.text
+    );
+    let unreadable_text = message(&unreadable);
+    assert!(unreadable_text.contains("Groceries"), "{unreadable_text}");
+    assert!(
+        !unreadable_text.contains("Pantry"),
+        "an agent without tables:read was told the table name: {unreadable_text}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn activation_question_uses_argument_label_for_future_revision() {
     let w = World::new().await;
     let made = w.create_rest("Milk");
