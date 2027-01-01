@@ -136,7 +136,11 @@ earlier binary, which refuses a newer schema.
 Restoring takes the book's lock and then:
 
 1. **Nothing with its UID is in the book:** the contact comes back with its ID, a higher
-   revision and its old address, or a new address when another contact has the old one.
+   revision and its old address, or a new address when another contact has the old one. An
+   earlier version (`replaced`) gets a new ID: the contact went on changing after it, and search
+   ignores a revision below the last one of an ID. Other deletions of the same contact in this
+   book become `replaced` rows. The list leaves out a deletion whose contact is there, so the
+   version that was deleted last would be lost.
 2. **The contact is still or again there:** its current version becomes a `replaced` row, then
    the kept one takes its place. When both say the same, nothing is written.
 
@@ -148,7 +152,8 @@ A repeated request with the same `Idempotency-Key` gets the first answer. Withou
 answers 404, because the row is gone.
 
 Both MCP restore tools use `always_confirm`. The question names the contact or event and the
-book, and says whether a current version is replaced.
+book, and says whether a current version is replaced. The name comes last, as in the other
+questions, so that it cannot stand in for the rest.
 
 ### 8. Who sees it
 

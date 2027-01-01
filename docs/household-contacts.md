@@ -107,8 +107,8 @@ keep or remove, but not change here.
 To remove a contact, open it, choose the **⋯** button, then **Delete** and **Delete contact**. A
 **Household** contact disappears for everyone, and from their phones after their next
 refresh. A deleted contact stays on the server for 30 days. An assistant connected to Stube
-can list the deleted contacts of an address book and restore one. A page for deleted contacts
-follows. After 30 days the contact is removed for good.
+can list the deleted contacts of an address book and restore one. Stube has no page for that
+yet. After 30 days the contact is removed for good.
 
 ## Bring contacts from another address book
 
