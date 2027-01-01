@@ -13,6 +13,8 @@ Open **Tasks** on the web. The sidebar groups your lists by who sees them:
 
 The line under the name of a list says who sees it. Shopping and Chores keep their existing tasks. You can rename either one.
 
+To add an item to a shared list automatically when stock in a Tables inventory runs low, see [Add to the shopping list when stock runs low](workflows.md).
+
 1. Choose **New list** and type a name such as **Summer trip**. Under **Who sees it**, keep **Only you** or choose **Everyone in your household**, then select **Create**. You can [share a list of your own](#share-a-list-with-chosen-people) later. A list for everyone stays that way, but you can move its tasks to another list.
 2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
 3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**. A weekly task in a list that only you see is always yours, so it asks for no member.

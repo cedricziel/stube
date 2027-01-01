@@ -42,6 +42,8 @@ If sharing fails to refresh, the dialog hides stale grants and Hub says who has 
 
 After someone loses access, the table disappears for them on their next **Refresh** or when they return to the window. A save from an open row is refused and clears the open table. A saved ZIP stays on their device. If a member becomes a **Reader**, **New row** and owner controls disappear on refresh.
 
+To watch a stock column and add a shopping item when it runs low, see [Add to the shopping list when stock runs low](workflows.md).
+
 ## Filter and sort rows
 
 On the web choose a column under **Filter column**, enter **Filter value** and wait briefly for the grid to update. Select **Clear filter** to show all rows again. A **Boolean** filter takes true or false. A **Date** field uses the date control.
