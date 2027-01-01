@@ -47,6 +47,7 @@ public struct AnchorShelf: Sendable {
 
     /// Where the system left off. Calls an anchor expired only when there is a new one to have:
     /// the system then lists again at once, which would never end without one.
+    @available(macOS 14, *)
     func anchor(for token: Data, in place: FilesPlace) async throws -> PlaceAnchor {
         if let known = anchor(for: token) { return known }
         _ = try await self.token(for: place.anchor())
