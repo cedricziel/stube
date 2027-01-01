@@ -3,7 +3,7 @@
     import UniformTypeIdentifiers
 
     /// What the system stores about an item.
-    final class ProviderItem: NSObject, NSFileProviderItem {
+    class ProviderItem: NSObject, NSFileProviderItem {
         private let item: PlaceItem
 
         init(_ item: PlaceItem) { self.item = item }
@@ -18,9 +18,15 @@
             let ending = (item.name as NSString).pathExtension
             return UTType(filenameExtension: ending) ?? item.mediaType.flatMap { UTType(mimeType: $0) } ?? .data
         }
-        /// Reading only, until the extension can save.
         var capabilities: NSFileProviderItemCapabilities {
-            item.kind == .folder ? [.allowsReading, .allowsContentEnumerating] : .allowsReading
+            var allowed: NSFileProviderItemCapabilities = .allowsReading
+            if item.kind == .folder { allowed.insert(.allowsContentEnumerating) }
+            if item.canEdit {
+                // On a folder it allows adding to it.
+                allowed.insert(.allowsWriting)
+                if !item.isSpace { allowed.formUnion([.allowsRenaming, .allowsReparenting, .allowsDeleting]) }
+            }
+            return allowed
         }
         var itemVersion: NSFileProviderItemVersion {
             NSFileProviderItemVersion(
@@ -29,6 +35,26 @@
         var documentSize: NSNumber? { item.size.map { NSNumber(value: $0) } }
         var creationDate: Date? { item.created }
         var contentModificationDate: Date? { item.modified }
+    }
+
+    /// The answer to a change that stays on the device, such as a tag. `changed` holds only what
+    /// changed, so the rest comes from the version.
+    final class LocalItem: ProviderItem {
+        let lastUsedDate: Date?
+        let tagData: Data?
+
+        init?(_ changed: any NSFileProviderItem, version: NSFileProviderItemVersion) {
+            let parent = changed.parentItemIdentifier
+            guard
+                let item = PlaceItem(
+                    id: changed.itemIdentifier.rawValue, parent: parent == .rootContainer ? nil : parent.rawValue,
+                    name: changed.filename, contentVersion: String(decoding: version.contentVersion, as: UTF8.self),
+                    metadataVersion: String(decoding: version.metadataVersion, as: UTF8.self))
+            else { return nil }
+            lastUsedDate = changed.lastUsedDate ?? nil
+            tagData = changed.tagData ?? nil
+            super.init(item)
+        }
     }
 
     /// The place itself, which holds the spaces.

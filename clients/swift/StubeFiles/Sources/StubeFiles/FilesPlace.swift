@@ -11,12 +11,14 @@ import StubeAPI
 
 /// Why the place cannot answer, beside an error of the connection or the server.
 public enum PlaceError: Error, Equatable {
-    /// Another file or folder has the name.
+    /// Another file or folder has the name. Never told to the system, which would rename that one.
     case nameTaken(PlaceItem)
     /// The server will not take the draft, however often it is asked.
     case refused(status: Int)
     /// No room is left for the member.
     case full
+    /// The folder holds something, which the caller did not expect.
+    case notEmpty
     /// It does not exist, or the member may not view it. The server does not say which.
     case gone
     /// The anchor is too old, or what the member may view changed: the system has to list again.

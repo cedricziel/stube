@@ -6,6 +6,8 @@ import Testing
 private actor System: SystemPlaces {
     private(set) var names: [String: String] = [:]
     private var drafts = false
+    /// After how many questions the system notices an edit.
+    private var notices: Int?
     private var stuck = false
     private var refuses = false
     private var overtaken = false
@@ -23,13 +25,15 @@ private actor System: SystemPlaces {
     }
     func hasDrafts(_ identifier: String) async throws -> Bool {
         try await whileAsked?()
-        return drafts
+        if let notices { self.notices = notices - 1 }
+        return drafts || notices.map { $0 <= 0 } ?? false
     }
     /// The other process took the place out a moment earlier.
     func overtake() { overtaken = true }
     func jam() { stuck = true }
     func whileAskedForDrafts(_ work: @escaping @Sendable () async throws -> Void) { whileAsked = work }
     func holdDraft(_ value: Bool) { drafts = value }
+    func noticeDraft(after questions: Int) { notices = questions }
     func refuse() { refuses = true }
 }
 
@@ -37,9 +41,11 @@ private struct Rig {
     let system = System()
     let tokens = Tokens(["code", "code2"])
     private let stores = Stores()
+    var watch = Duration.zero
 
     var keeper: PlaceKeeper {
-        PlaceKeeper(places: system, pause: .zero) { [tokens, stores] in SignIn(store: stores.at($0), send: tokens.send)
+        PlaceKeeper(places: system, pause: .zero, watch: watch) { [tokens, stores] in
+            SignIn(store: stores.at($0), send: tokens.send)
         }
     }
 
@@ -151,6 +157,16 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     await rig.system.holdDraft(false)
     try await rig.keeper.tidy()
     #expect(try await rig.keeper.state() == .off)
+}
+
+/// The system needs a moment to notice an edit.
+@Test func keepsThePlaceWhenADraftShowsUpLate() async throws {
+    var rig = Rig()
+    rig.watch = .milliseconds(400)
+    try await turnOn(rig)
+    await rig.system.noticeDraft(after: 2)
+    try await rig.keeper.turnOff()
+    #expect(try await rig.keeper.state() == .ended(flat))
 }
 
 @Test func aDraftOfAnotherHouseholdNeverGetsTheNewSignIn() async throws {

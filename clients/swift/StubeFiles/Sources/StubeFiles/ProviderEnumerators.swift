@@ -90,6 +90,10 @@
         switch error {
         case PlaceError.gone: code = .noSuchItem
         case PlaceError.expired: code = .syncAnchorExpired
+        // It keeps the draft, marked as not sent, until the file changes again.
+        case PlaceError.refused: code = .cannotSynchronize
+        case PlaceError.full: code = .insufficientQuota
+        case PlaceError.notEmpty: code = .directoryNotEmpty
         case SignInError.ended: code = .notAuthenticated
         case is CancellationError: return CocoaError(.userCancelled) as NSError
         case let error as URLError where error.code == .cancelled: return CocoaError(.userCancelled) as NSError

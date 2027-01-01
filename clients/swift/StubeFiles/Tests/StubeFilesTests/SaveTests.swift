@@ -116,16 +116,17 @@ private func contents(_ server: FakeServer) -> [String: String] {
     #expect(contents(server) == ["Letter.txt": "hash of new"])
 }
 
-@Test func takenNameCollides() async throws {
+/// Reported as a collision, the system would rename the file that has the name, also when it is
+/// somebody else's.
+@Test func takenNameLeavesTheOtherFileAlone() async throws {
     let server = FakeServer(spaces: [home], nodes: [letter()])
-    let place = place(server)
-    await #expect(throws: PlaceError.nameTaken(try place.item(file("letter")))) {
-        try await place.add(draft("mine"), named: "Letter.txt", to: home.root, draft: "d")
+    server.fail(.init(request: "POST files", arrives: true))
+    await #expect(throws: URLError.self) {
+        try await place(server).add(draft("mine"), named: "Letter.txt", to: home.root, draft: "d")
     }
-    // The system asks again under another name, without sending the bytes twice.
-    _ = try await place.add(draft("mine"), named: "Letter 2.txt", to: home.root, draft: "d")
-    #expect(contents(server) == ["Letter.txt": "hash of old", "Letter 2.txt": "hash of mine"])
-    #expect(server.uploads.count == 1)
+    let item = try await place(server).add(draft("mine"), named: "Letter.txt", to: home.root, draft: "d")
+    #expect(item.name == "Letter (1).txt")
+    #expect(contents(server) == ["Letter.txt": "hash of old", "Letter (1).txt": "hash of mine"])
 }
 
 @Test func equalBytesAreAdopted() async throws {
@@ -174,13 +175,17 @@ private func contents(_ server: FakeServer) -> [String: String] {
     #expect(Set(server.nodes.map { $0.blob! }) == ["hash of old", "hash of one", "hash of two"])
 }
 
-@Test func aDraftOfAFileThatIsGoneIsKeptBeside() async throws {
+/// The system may send the draft again as a new file, or drop it.
+@Test func aDraftOfAFileThatIsGoneIsSavedOnce() async throws {
     let server = FakeServer(spaces: [home])
+    let place = place(server)
     await #expect(throws: PlaceError.gone) {
-        try await place(server).replace(
+        try await place.replace(
             file("letter"), with: draft("mine"), base: 7, named: "Letter.txt", in: home.root)
     }
-    #expect(contents(server) == ["Letter (edited on Anna's Mac).txt": "hash of mine"])
+    #expect(contents(server) == ["Letter.txt": "hash of mine"])
+    _ = try await place.add(draft("mine"), named: "Letter.txt", to: home.root, draft: "new")
+    #expect(contents(server) == ["Letter.txt": "hash of mine"])
 }
 
 @Test func refusedDraftIsKept() async throws {
@@ -196,6 +201,25 @@ private func contents(_ server: FakeServer) -> [String: String] {
         try await place.add(draft("mine"), named: "New.txt", to: papers.root, draft: "d")
     }
     #expect(contents(server) == ["Letter.txt": "hash of old"])
+}
+
+/// The server keeps its refusal under the key.
+@Test func aRefusedDraftIsSentOnceItIsAllowed() async throws {
+    var papers = FakeServer.Space(id: "papers", name: "Papers")
+    papers.canEdit = false
+    let server = FakeServer(spaces: [papers], nodes: [letter(in: papers)])
+    let place = place(server)
+    let (changed, new) = (try draft("mine"), try draft("new"))
+    func save() async throws {
+        _ = try await place.replace(file("letter"), with: changed, base: 7, named: "Letter.txt", in: papers.root)
+    }
+    func add() async throws { _ = try await place.add(new, named: "New.txt", to: papers.root, draft: "d") }
+    await #expect(throws: PlaceError.refused(status: 403)) { try await save() }
+    await #expect(throws: PlaceError.refused(status: 403)) { try await add() }
+    server.change { spaces, _ in spaces[0].canEdit = true }
+    try await save()
+    try await add()
+    #expect(contents(server) == ["Letter.txt": "hash of mine", "New.txt": "hash of new"])
 }
 
 /// The file and the folder it was in are out of reach, so the draft has nowhere to go.
