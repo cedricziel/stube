@@ -74,8 +74,9 @@ pub(crate) async fn feed(
     }))?;
     let resume = open_cursor(cursors, principal, fingerprint, query.cursor.as_deref())?;
     let scope = TxScope::from_principal(principal)?;
-    let mut tx = service.tx_source.begin(&scope).await?;
+    // Asked first: a miss of its cache takes a connection of its own.
     let enabled = service.household_modules.enabled_set(household).await?;
+    let mut tx = service.tx_source.begin(&scope).await?;
     if let Some(object) = &query.object
         && (!module_can_read(principal, &enabled, object.module())
             || !object_is_visible(service, &mut tx, principal, object).await?)
@@ -538,6 +539,7 @@ mod tests {
 
     use super::module_can_read;
     use crate::activity::tests::Fixture;
+    use crate::testing::EnabledModules;
 
     #[test]
     fn activity_source_requires_scope_and_enablement() {
@@ -558,6 +560,27 @@ mod tests {
             &BTreeSet::from(["photos".to_owned()]),
             "photos"
         ));
+    }
+
+    #[tokio::test]
+    async fn the_feed_takes_one_connection_at_a_time() {
+        let mut fixture = Fixture::new().await;
+        let db = fixture.db().clone();
+        let modules = EnabledModules::with_ids(&["files"]);
+        modules.read_from(db.clone());
+        fixture.service.household_modules = std::sync::Arc::new(modules);
+        let principal = fixture.principal(&["core:read", "files:read"]);
+        // One of the pool's five connections is left.
+        let mut busy = Vec::new();
+        for _ in 0..4 {
+            busy.push(db.instance_tx().await.unwrap());
+        }
+
+        fixture
+            .service
+            .feed(&principal, FeedQuery::new())
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

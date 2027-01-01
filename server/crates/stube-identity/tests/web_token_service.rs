@@ -499,3 +499,11 @@ async fn reusing_the_parent_refresh_token_revokes_children() {
         assert_eq!(live.error(), Some("invalid_grant"), "{:?}", live.body);
     }
 }
+
+#[tokio::test]
+async fn a_handoff_needs_one_database_connection() {
+    let mut s = setup().await;
+    s.fx.narrow();
+    s.service = s.fx.web_token_service().await;
+    s.handoff(&["core:read"]).await.unwrap();
+}

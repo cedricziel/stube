@@ -335,8 +335,20 @@ impl SigningKeys {
     /// [`KeyError::NoActiveKey`] before the first rotation check, or
     /// [`KeyError::Seal`] when the key does not open.
     pub async fn active(&self, alg: KeyAlg) -> Result<ActiveKey, KeyError> {
-        let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
+        let key = self.active_in(&mut tx, alg).await?;
+        tx.commit().await?;
+        Ok(key)
+    }
+
+    /// [`Self::active`], read in `tx`: a caller that holds a transaction must not
+    /// wait for a second connection.
+    pub(crate) async fn active_in(
+        &self,
+        tx: &mut InstanceTx,
+        alg: KeyAlg,
+    ) -> Result<ActiveKey, KeyError> {
+        let now = self.clock.now();
         let row: Option<(String, Vec<u8>)> = sqlx::query_as(
             "SELECT kid, private_key_sealed FROM core.signing_keys \
              WHERE alg = $1 AND activate_at <= $2 ORDER BY activate_at DESC LIMIT 1",
@@ -345,7 +357,6 @@ impl SigningKeys {
         .bind(now)
         .fetch_optional(tx.conn())
         .await?;
-        tx.commit().await?;
         let (kid, sealed) = row.ok_or(KeyError::NoActiveKey(alg.as_str()))?;
         let private_der =
             Zeroizing::new(self.sealer.open(SEAL_PURPOSE, kid.as_bytes(), &sealed)?);
