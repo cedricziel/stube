@@ -43,7 +43,7 @@ After `invalid_grant` the Watch cannot tell a lost reply from a member ending a 
 
 ### Renew access only when needed, in one place
 
-Only the Watch app renews access, never the widget, and one renewal runs at a time. It happens just before a request when the ten-minute access token has expired, not on a timer. The app stores the new refresh token in the Keychain, on this device only, before it uses the new access token. A lost reply is retried within 60 seconds. After that the app does not send the old token again, and treats the sign-in as ended.
+Only the Watch app renews access, never the widget, and one renewal runs at a time. It happens just before a request when the ten-minute access token has expired, not on a timer. The app stores the new refresh token in the Keychain, on this device only, before it uses the new access token. A lost reply is retried within 60 seconds. After that the app does not send the old token again, and treats the sign-in as ended. The Watch notes in the Keychain when it first sent a token, because the app may close before the answer comes. A request that never left the Watch, or that the server answered with an error other than `invalid_grant`, does not count as lost, so a Watch without reception keeps its sign-in.
 
 A longer retry window on the server would help a Watch in bad reception. It would also weaken theft detection for every app. Group 4 measures how often this happens before anybody changes it.
 
@@ -59,7 +59,8 @@ The Swift generator learns `POST` and `PUT` with a JSON body and `Idempotency-Ke
 
 ### What stays on the Watch
 
-- Keychain: server address, household and refresh token, readable only while the Watch is unlocked.
+- Keychain: server address, household with its name, account ID, refresh token and when it was first sent without an answer, readable only while the Watch is unlocked. Hub passes the name and the account ID with the code, because the Watch's scopes do not open them. The account ID tells which weekly tasks the member can complete.
+- The Watch reports the household and account of its sign-in to Hub over WatchConnectivity. Hub shows that as the state, and ends a sign-in of another account or household.
 - One file: the list opened last and its refresh time, with complete file protection and excluded from backups. Deleted after four hours, when access ends, and when Hub signs out or switches households.
 - The shared group for the watch face keeps only the count and its expiry.
 
