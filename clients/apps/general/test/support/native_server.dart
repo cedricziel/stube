@@ -71,6 +71,12 @@ class NativeServer extends http.BaseClient {
   /// Refuses to read one person.
   int? personStatus;
 
+  /// Reads one person without an answer.
+  bool personOffline = false;
+
+  /// Answers the next read of one person only once this completes.
+  Completer<void>? holdPerson;
+
   Map<String, Object?> get _person => {
     'id': 'stube:photos:person:$albumUuid',
     'name': person,
@@ -348,6 +354,8 @@ class NativeServer extends http.BaseClient {
           'account': <String, Object>{},
         }, request);
       case '/api/photos/v1/persons/$albumUuid':
+        await holdPerson?.future;
+        if (personOffline) throw http.ClientException('offline');
         final status = personStatus ?? (person.isEmpty ? 404 : null);
         return status == null
             ? _json(_person, request)

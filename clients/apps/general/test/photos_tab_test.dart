@@ -858,6 +858,39 @@ void main() {
       expect(find.byTooltip('Rename'), findsOneWidget);
     });
 
+    testWidgets('search_person_without_a_connection', (tester) async {
+      server
+        ..person = 'Anna'
+        ..personOffline = true;
+      await findHits(tester, [personHit]);
+      await tester.tap(find.text('Anna'));
+      await turnPage(tester);
+      expect(find.text('The people could not be loaded'), findsOneWidget);
+      expect(find.textContaining('photo'), findsNothing);
+      server.personOffline = false;
+      await tester.tap(find.text('Try again'));
+      await idle(tester);
+      expect(find.byTooltip('Rename'), findsOneWidget);
+    });
+
+    testWidgets('search_person_answered_after_leaving', (tester) async {
+      server.person = 'Anna';
+      final gate = server.holdPerson = Completer<void>();
+      await findHits(tester, [personHit]);
+      await tester.tap(find.text('Anna'));
+      await turnPage(tester);
+      expect(find.byTooltip('Back to the photos'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to the photos'));
+      await turnPage(tester);
+      await switchToCabin(tester);
+      gate.complete();
+      await idle(tester);
+      expect(find.text('Anna'), findsNothing);
+      expect(find.byTooltip('Rename'), findsNothing);
+      expect(find.byTooltip('Back to the photos'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     for (final kind in ['track', 'album', 'artist']) {
       testWidgets('search_opens_music_$kind', (tester) async {
         enableMusic();

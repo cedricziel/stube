@@ -6,10 +6,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'person_page.dart';
-import 'photos_link_problem.dart';
 import 'photos_send_copy.dart';
 import 'texts/people_words.dart';
-import 'texts/viewer_words.dart';
 
 /// The photos of the one person a link names.
 ///
@@ -54,7 +52,7 @@ class PhotosLinkedPerson extends StatefulWidget {
 
 class _PhotosLinkedPersonState extends State<PhotosLinkedPerson> {
   PhotosPerson? _person;
-  StubeProblem? _problem;
+  Object? _problem;
 
   bool get _current => mounted && widget.isCurrent();
 
@@ -78,9 +76,7 @@ class _PhotosLinkedPersonState extends State<PhotosLinkedPerson> {
       if (_current) setState(() => _person = person);
     } on Object catch (error) {
       if (!_current) return;
-      setState(
-        () => _problem = error is StubeProblem ? error : ViewerProblem.open,
-      );
+      setState(() => _problem = error);
     }
   }
 
@@ -119,8 +115,17 @@ class _PhotosLinkedPersonState extends State<PhotosLinkedPerson> {
           icon: 'user',
           title: says.nameGone,
         ),
-        final problem => StubeScrollWhenTall(
-          child: ViewerProblemView(problem: problem, onRetry: _load),
+        final StubeProblem problem => StubeScrollWhenTall(
+          child: StubeProblemView(
+            problem: problem,
+            unanswered: says.failed,
+            onRetry: _load,
+          ),
+        ),
+        _ => StubeEmptyState(
+          icon: 'error',
+          title: says.failed,
+          action: OutlinedButton(onPressed: _load, child: Text(says.tryAgain)),
         ),
       },
     );
