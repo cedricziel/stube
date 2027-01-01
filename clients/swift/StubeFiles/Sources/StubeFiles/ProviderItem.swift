@@ -10,7 +10,8 @@
 
         var itemIdentifier: NSFileProviderItemIdentifier { NSFileProviderItemIdentifier(item.id) }
         var parentItemIdentifier: NSFileProviderItemIdentifier {
-            item.parent.map { NSFileProviderItemIdentifier($0) } ?? .rootContainer
+            if item.isTrashed { return .trashContainer }
+            return item.parent.map { NSFileProviderItemIdentifier($0) } ?? .rootContainer
         }
         var filename: String { item.name }
         var contentType: UTType {
@@ -20,11 +21,19 @@
         }
         var capabilities: NSFileProviderItemCapabilities {
             var allowed: NSFileProviderItemCapabilities = .allowsReading
+            if item.isTrashed {
+                // The server lists nothing in a folder there, and takes no change but out of it. The
+                // system offers to recover only what may be trashed.
+                return item.canEdit
+                    ? [.allowsReading, .allowsReparenting, .allowsTrashing, .allowsDeleting] : allowed
+            }
             if item.kind == .folder { allowed.insert(.allowsContentEnumerating) }
             if item.canEdit {
                 // On a folder it allows adding to it.
                 allowed.insert(.allowsWriting)
-                if !item.isSpace { allowed.formUnion([.allowsRenaming, .allowsReparenting, .allowsDeleting]) }
+                if !item.isSpace {
+                    allowed.formUnion([.allowsRenaming, .allowsReparenting, .allowsTrashing, .allowsDeleting])
+                }
             }
             return allowed
         }
@@ -45,9 +54,10 @@
 
         init?(_ changed: any NSFileProviderItem, version: NSFileProviderItemVersion) {
             let parent = changed.parentItemIdentifier
+            let isOnTop = parent == .rootContainer || parent == .trashContainer
             guard
                 let item = PlaceItem(
-                    id: changed.itemIdentifier.rawValue, parent: parent == .rootContainer ? nil : parent.rawValue,
+                    id: changed.itemIdentifier.rawValue, parent: isOnTop ? nil : parent.rawValue,
                     name: changed.filename, contentVersion: String(decoding: version.contentVersion, as: UTF8.self),
                     metadataVersion: String(decoding: version.metadataVersion, as: UTF8.self))
             else { return nil }

@@ -579,6 +579,24 @@ public struct FilesPatchNode: Encodable, Sendable {
     }
 }
 
+/// The body of `POST /trash/{id}/restore`.
+public struct FilesRestoreNode: Encodable, Sendable {
+    /// How to resolve a sibling name conflict; `rename` by default.
+    public let onConflict: String?
+    /// The destination folder; the original parent, else the space root, by default.
+    public let parent: String?
+
+    public init(onConflict: String? = nil, parent: String? = nil) {
+        self.onConflict = onConflict
+        self.parent = parent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case onConflict = "on_conflict"
+        case parent = "parent"
+    }
+}
+
 /// One space of the listing.
 public struct FilesSpace: Decodable, Sendable {
     /// Who a shared space is for; left out for a home.
@@ -615,6 +633,97 @@ public struct FilesSpaces: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case items = "items"
+    }
+}
+
+/// One trashed node as `GET /spaces/{id}/trash` returns it.
+public struct FilesTrashItem: Decodable, Sendable {
+    /// Whether the bytes are readable now (an unavailable mount is not).
+    public let available: Bool
+    /// The BLAKE3 hash in hex; `null` for external files.
+    public let blake3: String?
+    /// What a folder holds; only a folder listing sets it.
+    public let childCount: FilesChildCount?
+    /// The content version (content `ETag`).
+    public let contentVersion: Int64
+    /// When the row was created.
+    public let createdAt: String
+    /// The node's global ID.
+    public let id: String
+    /// `folder` or `file`.
+    public let kind: String
+    /// The media type, when known.
+    public let mediaType: String?
+    /// When the row last changed.
+    public let modifiedAt: String
+    /// The account of the last change.
+    public let modifiedBy: String?
+    /// The name.
+    public let name: String
+    /// `managed` or `external`.
+    public let origin: String
+    /// Supplier, date and amount, when a person wrote them; only a listing and
+    /// `POST /nodes/stat` set it, and never for a share link.
+    public let paperwork: Paperwork?
+    /// The parent folder's global ID; `null` when it is invisible or the node is a root.
+    public let parent: String?
+    /// Whether the words on a scan were read; only a listing and `POST /nodes/stat` set it.
+    public let scanText: String?
+    /// The size in bytes; `null` for folders.
+    public let size: Int64?
+    /// The space the node belongs to.
+    public let space: String
+    /// The row version (metadata `ETag`).
+    public let version: Int64
+    /// Visible folder ancestors of the original parent, root first, as global folder IDs,
+    /// including the immediate parent when visible; empty when the immediate parent is
+    /// missing or not visible, even when a higher folder is visible.
+    public let originalAncestorIds: [String]?
+    /// The visible path it was trashed from; `…/` where ancestors are invisible.
+    public let originalPath: String
+    /// When the retention job may purge it.
+    public let purgeAt: String
+    /// When it was trashed.
+    public let trashedAt: String
+    /// The account that trashed it.
+    public let trashedBy: String?
+
+    enum CodingKeys: String, CodingKey {
+        case available = "available"
+        case blake3 = "blake3"
+        case childCount = "child_count"
+        case contentVersion = "content_version"
+        case createdAt = "created_at"
+        case id = "id"
+        case kind = "kind"
+        case mediaType = "media_type"
+        case modifiedAt = "modified_at"
+        case modifiedBy = "modified_by"
+        case name = "name"
+        case origin = "origin"
+        case paperwork = "paperwork"
+        case parent = "parent"
+        case scanText = "scan_text"
+        case size = "size"
+        case space = "space"
+        case version = "version"
+        case originalAncestorIds = "original_ancestor_ids"
+        case originalPath = "original_path"
+        case purgeAt = "purge_at"
+        case trashedAt = "trashed_at"
+        case trashedBy = "trashed_by"
+    }
+}
+
+/// One page of the trash: a `Page<TrashItem>` for the API document.
+public struct FilesTrashPage: Decodable, Sendable {
+    public let items: [FilesTrashItem]
+    /// The cursor of the next page; `null` on the last page.
+    public let nextCursor: String?
+
+    enum CodingKeys: String, CodingKey {
+        case items = "items"
+        case nextCursor = "next_cursor"
     }
 }
 

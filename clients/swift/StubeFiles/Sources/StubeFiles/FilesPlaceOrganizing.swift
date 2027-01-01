@@ -28,6 +28,7 @@ extension FilesPlace {
 
     /// Renames or moves the item that had the version `base`. When it changed since, it stays as
     /// the server has it, because nothing but a name is lost. A taken name gets a number.
+    /// An item in the trash is restored into `folder`.
     public func change(_ id: String, base: Int64, name: String?, folder: String?) async throws -> PlaceItem {
         try await saving {
             try await refuseSpace(id)
@@ -41,6 +42,9 @@ extension FilesPlace {
                 return try await shown(node)
             } catch let error as StubeResponseError where error.status == 412 {
                 return try await item(id)
+            } catch PlaceError.gone {
+                guard let item = try await restore(id, name: name, folder: folder) else { throw PlaceError.gone }
+                return item
             }
         }
     }

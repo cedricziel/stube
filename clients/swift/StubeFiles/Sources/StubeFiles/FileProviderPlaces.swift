@@ -11,8 +11,6 @@
 
         public func add(_ identifier: String, name: String) async throws {
             let domain = Self.domain(identifier, name: name)
-            // Files has a trash of its own, which comes with saving.
-            if #available(iOS 18, macOS 13, *) { domain.supportsSyncingTrash = false }
             try await NSFileProviderManager.add(domain)
             guard let manager = NSFileProviderManager(for: domain) else { return }
             try? await manager.signalErrorResolved(NSFileProviderError(.notAuthenticated))

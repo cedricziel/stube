@@ -36,6 +36,7 @@ extension FakeServer {
     private func write(_ request: URLRequest, _ parts: [String], _ fields: [String: Any]) -> Reply {
         if parts == ["files"] { return create(file(UUID().uuidString), fields) }
         if parts == ["folders"] { return create(folder(UUID().uuidString), fields) }
+        if parts[0] == "trash" { return empty(parts, fields) }
         guard let index = nodes.firstIndex(where: { $0.id.hasSuffix(":\(parts[1])") }) else {
             return refusal(404, "not-found")
         }
@@ -60,12 +61,39 @@ extension FakeServer {
             nodes[index].name = name
             nodes[index].parent = parent
         case ("DELETE", _):
-            trashed.append(nodes.remove(at: index).id)
+            nodes[index].version += 1
+            trash.insert(nodes.remove(at: index), at: 0)
             return Reply(status: 204)
         default: return refusal(404, "not-found")
         }
         nodes[index].version += 1
         return Reply(status: 200, body: json(nodes[index]))
+    }
+
+    /// Restores something, or deletes it for good.
+    private func empty(_ parts: [String], _ fields: [String: Any]) -> Reply {
+        guard let index = trash.firstIndex(where: { $0.id.hasSuffix(":\(parts[1])") }) else {
+            return refusal(404, "not-found")
+        }
+        guard mayEdit(trash[index].space) else { return refusal(403, "forbidden") }
+        guard parts.last == "restore" else {
+            let isFolder = trash.remove(at: index).id.contains(":folder:")
+            return isFolder ? Reply(status: 202, body: ["job": "j"]) : Reply(status: 204)
+        }
+        let parent = fields["parent"] as? String ?? trash[index].parent!
+        let space = spaces.first { $0.root == parent }?.id ?? nodes.first { $0.id == parent }?.space
+        guard let space else { return refusal(404, "not-found") }
+        guard space == trash[index].space || trash[index].id.contains(":file:") else {
+            return refusal(409, "files:cross-space-move")
+        }
+        var node = trash.remove(at: index)
+        (node.parent, node.space) = (parent, space)
+        if nodes.contains(where: { $0.parent == parent && $0.name == node.name }) {
+            node.name = numbered(node.name, in: parent)
+        }
+        node.version += 1
+        nodes.append(node)
+        return Reply(status: 200, body: json(node))
     }
 
     private func create(_ id: String, _ fields: [String: Any]) -> Reply {
