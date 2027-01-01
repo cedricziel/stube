@@ -149,6 +149,7 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `consumers_skip_sequence_gaps`
 - [x] 12.2 Add `stube_events_sequencer_lag_seconds`. Prove with failing test `open_writing_tx_raises_sequencer_lag`.
 - [x] 12.3 Assign the dense per-household `household_position` and maintain `core.event_household_heads` in the sequencing transaction (D7). Prove with failing tests `household_positions_are_dense_per_household` and `other_household_commits_do_not_advance_household_head`.
+- [x] 12.4 Warn in the log when events wait for more than 60 s, and explain it to operators in `docs/operations/late-updates.md`. Prove with failing tests `warns_after_the_limit`, `repeats_every_ten_minutes_and_says_when_it_is_over` and `the_log_says_that_events_wait_and_go_on`; `says_nothing_in_normal_running` guards the rest.
 
 ## 13. Router and delivery lanes
 

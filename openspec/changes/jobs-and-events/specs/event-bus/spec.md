@@ -79,6 +79,21 @@ The system SHALL deliver a committed event to matching subscribers within 1 s un
 - **WHEN** the dispatcher's notification connection drops while an event commits
 - **THEN** the event is delivered within 5 s by polling and the connection is re-established
 
+### Requirement: Late events are reported
+
+The system SHALL log a warning when the oldest event without a position is more than 60 s old, repeat it at most every 10 minutes while that lasts, and log one line when it is over. The lines SHALL hold only how long and how many events wait, and nothing about another program on the PostgreSQL server.
+
+#### Scenario: Another program holds a write open
+
+- **WHEN** a writing transaction in any database of the PostgreSQL server holds events back for more than 60 s
+- **THEN** the log has one warning with the age of the oldest event and the number that wait
+- **AND** after the transaction ends, the events are delivered in order and the log says so once
+
+#### Scenario: Normal running
+
+- **WHEN** an event gets its position in the next pass, also one from a transaction that was open for more than 60 s
+- **THEN** the log says nothing
+
 ### Requirement: Subscriptions by type pattern
 
 The system SHALL deliver to each module-declared subscriber exactly the events whose type matches one of its patterns, where `*` matches one dot-separated segment and a trailing `**` matches one or more segments.

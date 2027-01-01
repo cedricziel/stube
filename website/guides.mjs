@@ -29,6 +29,7 @@ export const groups = [
     guides: [
       "operations/backup.md",
       "operations/storage.md",
+      "operations/late-updates.md",
       "sign-in-providers.md",
       "operations/account-recovery.md",
       "unused-file-cleanup.md",
