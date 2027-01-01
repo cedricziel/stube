@@ -608,7 +608,7 @@ test("says that a feed can lead to another server", async () => {
   expect(field.getAttribute("autocapitalize")).toBe("off");
   expect(field.getAttribute("spellcheck")).toBe("false");
   const note = within(dialog).getByText(
-    "The server can pass Stube on to another public server. Each of them learns your home's internet address.",
+    "The server can pass Stube on to another public server. Each of them learns your home’s internet address.",
   );
   const described = field.getAttribute("aria-describedby") ?? "";
   expect(described.split(/\s+/)).toContain(note.id);

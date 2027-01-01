@@ -245,6 +245,7 @@ export const de: Texts = {
     ownerLeft: "gehört niemandem mehr",
     more: (name) => `Mehr zu ${name}`,
     add: "Neuer Kalender",
+    subscribe: "Kalender abonnieren",
   },
   done: {
     saved: "Termin gespeichert",
@@ -385,7 +386,7 @@ export const de: Texts = {
     subscription:
       "Die Person, der dieser Kalender gehörte, ist nicht mehr da. Er gehört dann dir. Du kannst ihn teilen, umbenennen und das Abo beenden. Seine Termine bleiben schreibgeschützt. Er wird erst wieder aktualisiert, wenn du eine neue Adresse eingibst. Sonst ändert sich für niemanden der Zugriff.",
     conflict: "Dieser Kalender gehört jetzt schon jemandem.",
-    full: "Du hast 20 Kalender. Mehr kann eine Person nicht haben. Ein gelöschter zählt mit, bis er endgültig weg ist.",
+    full: "Du hast 20 Kalender hinzugefügt. Mehr kann eine Person nicht hinzufügen. Ein gelöschter zählt mit, bis er endgültig weg ist.",
   },
   deleted: {
     title: "Gelöschte Kalender",
@@ -513,6 +514,31 @@ export const de: Texts = {
         "Dieser Versuch ist zu lange her, um ihn zu wiederholen, und hat vielleicht geklappt. Bitte zuerst nachsehen, ob die neue Adresse schon gilt.",
       unknown:
         "Es ist nicht klar, ob die Adresse gespeichert wurde. Vielleicht gilt sie schon. Noch einmal versuchen: Geändert wird nur einmal.",
+    },
+    subscribe: {
+      title: "Kalender abonnieren",
+      about:
+        "Nur du siehst diesen Kalender in Stube, und du kannst ihn danach teilen.",
+      secret:
+        "Die Adresse kann ein Geheimnis enthalten. Stube zeigt sie danach nicht mehr.",
+      notAdded: "Es wurde nichts hinzugefügt.",
+      save: "Abonnieren",
+      guest: "Nur Mitglieder des Haushalts können einen Kalender abonnieren.",
+      back: "Zurück zum Kalender",
+      nameInvalid:
+        "Gib dem Kalender einen Namen aus 1 bis 60 Zeichen, ohne unsichtbare Zeichen, und nicht „Private“ oder „Household“.",
+      check: "Prüfe die Eingaben und versuche es noch einmal.",
+      full: "Du hast 20 Kalender hinzugefügt. Mehr kann eine Person nicht hinzufügen. Ein gelöschter zählt mit, bis er endgültig weg ist.",
+      signedOut:
+        "Du bist abgemeldet. Deshalb lässt sich der Kalender hier nicht abonnieren. Lade die Seite neu und melde dich wieder an.",
+      tooOld:
+        "Dieser Versuch ist zu lange her, um ihn zu wiederholen, und hat vielleicht geklappt. Sieh in deinen Kalendern nach, bevor du es noch einmal versuchst.",
+      unknown:
+        "Es ist nicht klar, ob abonniert wurde. Vielleicht gibt es den Kalender schon. Versuche es noch einmal: Hinzugefügt wird er nur einmal.",
+      refusedLeft:
+        "Der Kalender wurde nicht hinzugefügt. Abonniere ihn noch einmal und prüfe dabei Adresse und Namen.",
+      unknownLeft:
+        "Es ist nicht klar, ob das Abonnieren geklappt hat. Der Kalender ist vielleicht schon da. Sieh in deinen Kalendern nach, bevor du noch einmal abonnierst.",
     },
     refreshing: "Wird aktualisiert …",
     rateLimited: (seconds) =>
