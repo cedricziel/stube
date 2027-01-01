@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/files_place.dart';
@@ -21,6 +22,7 @@ import 'support/home.dart';
 import 'support/household_server.dart';
 
 final _iphone = TargetPlatformVariant.only(TargetPlatform.iOS);
+final _mac = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 /// The native side: it keeps one place and who it belongs to.
 class _Phone {
@@ -31,6 +33,9 @@ class _Phone {
   bool refuses = false;
   bool ended = false;
 
+  /// Whether the person allowed it in the Mac's System Settings.
+  bool allowed = true;
+
   Future<Object?> answer(MethodCall call) async {
     calls.add(call);
     switch (call.method) {
@@ -39,19 +44,28 @@ class _Phone {
         if (refuses) throw PlatformException(code: 'failed', message: 'secret');
         place = (call.arguments as Map).cast<String, Object?>();
         ended = false;
+        return _state;
       case 'turnOff':
         place = null;
         ended = false;
       case 'state':
         await holdState?.future;
-        return {
-          'status': ended ? 'ended' : (place == null ? 'off' : 'on'),
-          'household': place?['household'],
-          'account': place?['account'],
-        };
+        return _state;
     }
     return null;
   }
+
+  Map<String, Object?> get _state => {
+    'status': place == null
+        ? 'off'
+        : ended
+        ? 'ended'
+        : allowed
+        ? 'on'
+        : 'disabled',
+    'household': place?['household'],
+    'account': place?['account'],
+  };
 
   List<String> get changes => [
     for (final call in calls)
@@ -99,7 +113,19 @@ class _WantsToken extends http.BaseClient {
   }
 }
 
-/// The setting that shows Stube in the Files app, from the settings row through the real shell
+/// A server that stops answering.
+class _CanVanish extends http.BaseClient {
+  _CanVanish(this.inner);
+
+  static bool gone = false;
+  final http.Client inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      gone ? throw http.ClientException('no connection') : inner.send(request);
+}
+
+/// The setting that shows Stube in the Files app or Finder, from the settings row through the real shell
 /// with a synthetic server and native side.
 void main() {
   late Phone phone;
@@ -375,43 +401,104 @@ void main() {
     expect(find.text('Show in Files'), findsNothing);
   }, variant: _iphone);
 
+  testWidgets('shows_the_place_in_finder', (tester) async {
+    await openSettings(tester);
+    expect(find.text('Show in Files'), findsNothing);
+    await tap(tester, 'Show in Finder');
+    await tap(tester, 'Turn on');
+    expect(find.textContaining('Stube is in Finder'), findsOneWidget);
+    expect(native.place, containsPair('household', homeId));
+  }, variant: _mac);
+
+  testWidgets('showsTheWayToSystemSettings', (tester) async {
+    native.allowed = false;
+    await openSettings(tester);
+    await tap(tester, 'Show in Finder');
+    await tap(tester, 'Turn on');
+    expect(find.textContaining('System Settings'), findsOneWidget);
+    expect(find.text('Turn on'), findsNothing);
+
+    native.allowed = true;
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Stube is in Finder'), findsOneWidget);
+  }, variant: _mac);
+
+  testWidgets('a_place_that_waits_for_approval_goes_with_its_account', (
+    tester,
+  ) async {
+    native
+      ..allowed = false
+      ..place = {'household': homeId, 'account': 'somebody'};
+    await openSettings(tester);
+    expect(native.changes, ['turnOff']);
+    expect(find.text('Off'), findsOneWidget);
+  }, variant: _mac);
+
+  testWidgets('turnsOffWithoutAServer', (tester) async {
+    native.place = placeOf(homeId);
+    await openSettings(tester, client: _CanVanish(server.client));
+    await tap(tester, 'Show in Finder');
+    _CanVanish.gone = true;
+    addTearDown(() => _CanVanish.gone = false);
+    await tap(tester, 'Turn off');
+    expect(native.changes, ['turnOff']);
+    expect(find.text('Turn on'), findsOneWidget);
+  }, variant: _mac);
+
   for (final language in StubeLanguage.values) {
-    testWidgets('reads_well_large_in_${language.name}', (tester) async {
-      useLargeTextPhone(tester);
-      native.place = placeOf(homeId);
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        filesPlaceChannel,
-        native.answer,
-      );
-      final place = FilesPlace(
-        household: homeId,
-        account: session.record.accountKey,
-        server: session.server.origin,
-        api: () => throw StateError('no request is due'),
-        isCurrent: () => true,
-      );
-      addTearDown(place.dispose);
-      await place.read();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: StubeTheme.light(),
-          home: StubeLanguageScope(
-            language: language,
-            child: FilesPlacePage(place: place),
-          ),
-        ),
-      );
-      for (final status in ['on', 'off', 'ended']) {
-        if (status == 'off') native.place = null;
-        native.ended = status == 'ended';
-        if (native.ended) native.place = placeOf(homeId);
+    testWidgets(
+      'reads_well_large_in_${language.name}',
+      (tester) async {
+        useLargeTextPhone(tester);
+        final mac = defaultTargetPlatform == TargetPlatform.macOS;
+        // A narrow window; only the Mac asks for approval, and its word for the settings is long.
+        if (mac) tester.view.physicalSize = const Size(480, 640);
+        native.place = placeOf(homeId);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          filesPlaceChannel,
+          native.answer,
+        );
+        final place = FilesPlace(
+          household: homeId,
+          account: session.record.accountKey,
+          server: session.server.origin,
+          api: () => throw StateError('no request is due'),
+          isCurrent: () => true,
+        );
+        addTearDown(place.dispose);
         await place.read();
-        await tester.pumpAndSettle();
-        expectReadable(tester);
-        if (language.locale.languageCode == 'de') {
-          expectGerman(tester, formal: language == StubeLanguage.germanFormal);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            home: StubeLanguageScope(
+              language: language,
+              child: FilesPlacePage(place: place),
+            ),
+          ),
+        );
+        for (final status in ['on', if (mac) 'disabled', 'off', 'ended']) {
+          native.allowed = status != 'disabled';
+          if (status == 'off') native.place = null;
+          native.ended = status == 'ended';
+          if (native.ended) native.place = placeOf(homeId);
+          await place.read();
+          await tester.pumpAndSettle();
+          expectReadable(tester);
+          if (language.locale.languageCode == 'de') {
+            expectGerman(
+              tester,
+              formal: language == StubeLanguage.germanFormal,
+            );
+          }
         }
-      }
-    }, variant: _iphone);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.macOS,
+      }),
+    );
   }
 }

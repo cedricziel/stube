@@ -31,6 +31,17 @@
             }
         }
 
+        public func isAllowed(_ identifier: String) async throws -> Bool {
+            #if os(macOS)
+                // Only what the system hands out knows this.
+                try await NSFileProviderManager.domains()
+                    .first { $0.identifier.rawValue == identifier }?.userEnabled ?? true
+            #else
+                // The Files app asks for itself when the place is opened.
+                true
+            #endif
+        }
+
         private static func domain(_ identifier: String, name: String = "") -> NSFileProviderDomain {
             NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier(identifier), displayName: name)
         }

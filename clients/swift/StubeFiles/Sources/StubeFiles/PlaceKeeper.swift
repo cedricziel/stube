@@ -37,6 +37,8 @@ public struct PlaceOwner: Sendable, Equatable {
 public enum PlaceState: Sendable, Equatable {
     case off
     case on(PlaceOwner)
+    /// The Mac shows the place only once the person allows it in System Settings.
+    case disabled(PlaceOwner)
     /// The place is still there, but nobody is signed in to it.
     case ended(PlaceOwner)
 }
@@ -49,6 +51,8 @@ public protocol SystemPlaces: Sendable {
     func remove(_ identifier: String) async throws
     /// Whether an edit waits there that the server does not have.
     func hasDrafts(_ identifier: String) async throws -> Bool
+    /// Whether the person let the system show it.
+    func isAllowed(_ identifier: String) async throws -> Bool
 }
 
 /// Adds Stube to the system's files and takes it out again.
@@ -95,7 +99,9 @@ public actor PlaceKeeper {
         var state = PlaceState.off
         for identifier in try await places.identifiers() {
             guard let owner = PlaceOwner(identifier: identifier) else { continue }
-            if try await signIn(identifier).isSignedIn() { return .on(owner) }
+            if try await signIn(identifier).isSignedIn() {
+                return try await places.isAllowed(identifier) ? .on(owner) : .disabled(owner)
+            }
             state = .ended(owner)
         }
         return state
