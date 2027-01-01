@@ -90,6 +90,11 @@ version SHALL be kept first.
 - **WHEN** a member restores the version that Thunderbird replaced
 - **THEN** the screen says that the current version is kept, that version is a row, and the earlier one is live
 
+#### Scenario: An earlier version of a deleted contact
+
+- **WHEN** a member restores an earlier version of a contact that changed again and was then deleted
+- **THEN** search finds the restored one, and the version that was deleted last is listed as an earlier version
+
 #### Scenario: An assistant
 
 - **WHEN** an assistant restores, also when the person lets it write without asking

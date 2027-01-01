@@ -3256,6 +3256,67 @@
         ],
         "type": "object"
       },
+      "ContactDeletion": {
+        "properties": {
+          "id": {
+            "description": "The deletion ID that brings it back.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kept_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name that the list shows.",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/ContactDeletionReason"
+          },
+          "restorable_until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "reason",
+          "kept_at",
+          "restorable_until"
+        ],
+        "type": "object"
+      },
+      "ContactDeletionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContactDeletion"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "ContactDeletionReason": {
+        "description": "deleted when the contact was removed, replaced for an earlier version.",
+        "enum": [
+          "deleted",
+          "replaced"
+        ],
+        "type": "string"
+      },
       "ContactEntry": {
         "description": "A phone number or an email address.",
         "properties": {
@@ -15034,6 +15095,195 @@
         ]
       }
     },
+    "/api/contacts/v1/books/{id}/deletions": {
+      "get": {
+        "operationId": "listContactDeletions",
+        "parameters": [
+          {
+            "description": "The address book's module-local UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactDeletionPage"
+                }
+              }
+            },
+            "description": "What was deleted or replaced in the address book in the last 30 days, the newest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "The caller cannot change what is in the address book"
+          },
+          "404": {
+            "description": "Unknown, deleted or hidden address book"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
+    "/api/contacts/v1/books/{id}/deletions/{deletion}/restore": {
+      "post": {
+        "description": "Bring back a contact or an earlier version deleted from this address book in the last 30 days. When a contact with the same UID is there, its current version is kept as a replaced version first. The answer is the contact, as after a change",
+        "operationId": "restoreContact",
+        "parameters": [
+          {
+            "description": "The address book's module-local UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The deletion's UUID from the list of deletions",
+            "in": "path",
+            "name": "deletion",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactCard"
+                }
+              }
+            },
+            "description": "The restored contact. The quoted ETag is its new revision",
+            "headers": {
+              "ETag": {
+                "description": "The new revision",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "The caller cannot change what is in the address book"
+          },
+          "404": {
+            "description": "Unknown or hidden address book or deletion, or the 30 days are over"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "507": {
+            "description": "The address book is full"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write",
+              "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
     "/api/contacts/v1/books/{id}/export": {
       "get": {
         "description": "The whole address book as one .vcf file, with every contact as stored. The download breaks off when the caller loses access",
@@ -15889,6 +16139,7 @@
     },
     "/api/contacts/v1/cards/{name}": {
       "delete": {
+        "description": "Delete a contact for everyone who sees its address book, and on their phones. It can be restored for 30 days",
         "operationId": "deleteContact",
         "parameters": [
           {

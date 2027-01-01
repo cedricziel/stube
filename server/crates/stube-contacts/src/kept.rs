@@ -34,8 +34,26 @@ pub(crate) const DELETIONS: Deletions = Deletions::new(
 const PURGE: &str = "contacts.purge-deleted";
 /// How many rows one purge transaction removes.
 const BATCH: u64 = 500;
-/// The reason of a contact that was deleted, not replaced.
-const DELETED: &str = "deleted";
+/// How many earlier versions of one contact a book keeps.
+const MOST_REPLACED: i64 = 20;
+
+/// Why a contact is in the kept table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reason {
+    /// The contact was removed from the book.
+    Deleted,
+    /// A write or restore replaced this earlier version.
+    Replaced,
+}
+
+impl Reason {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Deleted => "deleted",
+            Self::Replaced => "replaced",
+        }
+    }
+}
 
 /// The contact as it was before it was removed, with the revision of the removal.
 pub(crate) struct DeletedCard {
@@ -47,16 +65,16 @@ pub(crate) struct DeletedCard {
     pub(crate) revision: i64,
 }
 
-/// Keeps a deleted contact beside its book and leaves the oldest rows out once the book holds
-/// [`MOST_CARDS`] of them. Returns the contact's ID and the revision of the deletion for
-/// search.
+/// Keeps a deleted contact or a replaced version beside its book and leaves the oldest rows
+/// out once a limit is reached. Returns the contact's ID and the revision for search.
 ///
 /// # Errors
-/// Propagates database and authorization failures, which roll the deletion back.
+/// Propagates database and authorization failures, which roll the change back.
 pub(crate) async fn keep(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     place: Place,
+    reason: Reason,
     card: DeletedCard,
 ) -> Result<(Option<Uuid>, i64), Problem> {
     let seen_by = DELETIONS.seen_by(ctx, tx, place.column()).await?;
@@ -76,12 +94,15 @@ pub(crate) async fn keep(
     .bind(&card.payload)
     .bind(&card.summary)
     .bind(revision)
-    .bind(DELETED)
+    .bind(reason.as_str())
     .bind(seen_by)
     .execute(tx.conn())
     .await
     .map_err(database_error)?;
-    limit(tx, place).await?;
+    limit_book(tx, place).await?;
+    if reason == Reason::Replaced {
+        limit_replaced(tx, place, &card.uid).await?;
+    }
     Ok((id, revision))
 }
 
@@ -90,7 +111,7 @@ pub(crate) async fn keep(
 /// `Deletions::hide` updates kept rows in no fixed order, so waiting for two of them could
 /// deadlock. `SKIP LOCKED` leaves a row that someone else holds to the next deletion. The rows
 /// that stay are counted without a lock, because `FOR UPDATE` also locks what `OFFSET` skips.
-async fn limit(tx: &mut HouseholdTx, place: Place) -> Result<(), Problem> {
+async fn limit_book(tx: &mut HouseholdTx, place: Place) -> Result<(), Problem> {
     let household = tx.household().uuid();
     sqlx::query(
         "DELETE FROM kept_cards
@@ -108,6 +129,36 @@ async fn limit(tx: &mut HouseholdTx, place: Place) -> Result<(), Problem> {
     .bind(household)
     .bind(place.column())
     .bind(MOST_CARDS)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
+/// Drops the oldest replaced versions above [`MOST_REPLACED`] for one contact in one book.
+/// The rows that stay are counted without a lock; candidates are locked with `SKIP LOCKED` for
+/// the same reason as [`limit_book`].
+async fn limit_replaced(tx: &mut HouseholdTx, place: Place, uid: &str) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query(
+        "DELETE FROM kept_cards
+         WHERE household_id=$1 AND reason='replaced' AND uid=$4 AND id IN (
+           SELECT id FROM kept_cards
+           WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2
+             AND reason='replaced' AND uid=$4 AND id <= (
+               SELECT id FROM kept_cards
+               WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2
+                 AND reason='replaced' AND uid=$4
+               ORDER BY id DESC
+               OFFSET $3 LIMIT 1
+             )
+           FOR UPDATE SKIP LOCKED
+         )",
+    )
+    .bind(household)
+    .bind(place.column())
+    .bind(MOST_REPLACED)
+    .bind(uid)
     .execute(tx.conn())
     .await
     .map_err(database_error)?;

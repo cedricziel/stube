@@ -3254,6 +3254,82 @@ class ContactCreate {
   };
 }
 
+class ContactDeletion {
+  const ContactDeletion({
+    required this.id,
+    required this.keptAt,
+    required this.name,
+    required this.reason,
+    required this.restorableUntil,
+  });
+
+  factory ContactDeletion.fromJson(Map<String, dynamic> json) =>
+      ContactDeletion(
+        id: json['id'] as String,
+        keptAt: DateTime.parse(json['kept_at'] as String),
+        name: json['name'] as String,
+        reason: ContactDeletionReason.fromJson(json['reason'] as String),
+        restorableUntil: DateTime.parse(json['restorable_until'] as String),
+      );
+
+  final String id;
+  final DateTime keptAt;
+  final String name;
+  final ContactDeletionReason reason;
+  final DateTime restorableUntil;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kept_at': keptAt.toUtc().toIso8601String(),
+    'name': name,
+    'reason': reason.toJson(),
+    'restorable_until': restorableUntil.toUtc().toIso8601String(),
+  };
+}
+
+class ContactDeletionPage {
+  const ContactDeletionPage({required this.items, required this.nextCursor});
+
+  factory ContactDeletionPage.fromJson(Map<String, dynamic> json) =>
+      ContactDeletionPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => ContactDeletion.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<ContactDeletion> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
+}
+
+/// deleted when the contact was removed, replaced for an earlier version.
+enum ContactDeletionReason {
+  deleted('deleted'),
+  replaced('replaced');
+
+  const ContactDeletionReason(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ContactDeletionReason fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () =>
+        throw FormatException('Unknown ContactDeletionReason: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// A phone number or an email address.
 class ContactEntry {
   const ContactEntry({

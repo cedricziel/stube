@@ -279,11 +279,11 @@ export const de: Texts = {
   },
   deleteContact: {
     title: (name) => `„${name}“ löschen?`,
-    you: "Der Kontakt wird in Stube und auf deinen Handys gelöscht. Nur du siehst ihn.",
+    you: "Der Kontakt wird in Stube und auf deinen Handys gelöscht. Nur du siehst ihn. Der Kontakt lässt sich 30 Tage lang zurückholen.",
     people:
-      "Der Kontakt wird für alle, die dieses Adressbuch sehen, und auf ihren Handys gelöscht.",
+      "Der Kontakt wird für alle, die dieses Adressbuch sehen, und auf ihren Handys gelöscht. Der Kontakt lässt sich 30 Tage lang zurückholen.",
     household:
-      "Der Kontakt wird für alle im Haushalt und auf ihren Handys gelöscht.",
+      "Der Kontakt wird für alle im Haushalt und auf ihren Handys gelöscht. Der Kontakt lässt sich 30 Tage lang zurückholen.",
     action: "Kontakt löschen",
     lost: lost("löschen", "gelöscht wurde", "Gelöscht wird nur einmal"),
   },

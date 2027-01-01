@@ -106,7 +106,9 @@ keep or remove, but not change here.
 
 To remove a contact, open it, choose the **⋯** button, then **Delete** and **Delete contact**. A
 **Household** contact disappears for everyone, and from their phones after their next
-refresh.
+refresh. A deleted contact stays on the server for 30 days. An assistant connected to Stube
+can list the deleted contacts of an address book and restore one. Stube has no page for that
+yet. After 30 days the contact is removed for good.
 
 ## Bring contacts from another address book
 
@@ -211,6 +213,8 @@ Stube cannot take back what someone copied or exported before.
 | Create a contact | `POST /api/contacts/v1/cards` | `contacts_create_card` |
 | Change any field | `PATCH /api/contacts/v1/cards/{name}` | `contacts_update_card` |
 | Delete a contact | `DELETE /api/contacts/v1/cards/{name}` | `contacts_delete_card` |
+| List recently deleted contacts | `GET /api/contacts/v1/books/{id}/deletions` | `contacts_list_deletions` |
+| Restore a deleted contact within 30 days | `POST /api/contacts/v1/books/{id}/deletions/{deletion}/restore` | `contacts_restore_card` |
 | Move a contact to another address book | `POST /api/contacts/v1/cards/{name}/move` | `contacts_move_card` |
 | Import a contacts file | `POST /api/contacts/v1/books/{id}/import` | `contacts_import_cards` |
 | Save an address book as a file | `GET /api/contacts/v1/books/{id}/export` | None |
@@ -220,8 +224,8 @@ Name the address book with its `id` from the list of your address books: in the 
 **Household**. A new contact needs `book` in the body, so nothing is shared by accident.
 To find contacts in every address book of yours, use `book=all`. A move takes the new
 address book as `to`, and its answer holds the contact's new name and revision.
-An assistant always asks you before it moves a contact, imports a file or deletes an address
-book.
+An assistant always asks you before it moves a contact, imports a file, deletes an address
+book or restores a deleted contact.
 
 You can add 20 address books. A deleted one counts until it is gone for good, 30 days later.
 `?deleted=true` lists those that you can still restore. Connected phones show an added address

@@ -88,7 +88,7 @@ export const deFormal: Texts = {
   },
   deleteContact: {
     ...de.deleteContact,
-    you: "Der Kontakt wird in Stube und auf Ihren Handys gelöscht. Nur Sie sehen ihn.",
+    you: "Der Kontakt wird in Stube und auf Ihren Handys gelöscht. Nur Sie sehen ihn. Der Kontakt lässt sich 30 Tage lang zurückholen.",
     lost: formal(de.deleteContact.lost),
   },
   move: {
