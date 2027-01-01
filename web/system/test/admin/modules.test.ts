@@ -369,7 +369,7 @@ describe("Admin: modules from releases", () => {
     expect(screen.getByText(/To keep 1.0.0, cancel and go back/)).toBeTruthy();
     await press(user, "Cancel");
     // Nothing is new in the version that was approved last, and nothing is deleted.
-    await press(user, "Start Inventory 1.1.0 again");
+    await press(user, "Start again: Inventory 1.1.0");
     expect(
       await screen.findByRole("button", { name: "Start again" }),
     ).toBeTruthy();

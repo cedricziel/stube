@@ -153,7 +153,7 @@ export const de: AdminTexts = {
     runsServer:
       "Betreibt diesen Server. Erstelle den Link auf dem Server selbst.",
     make: "Link erstellen",
-    makeOne: (person) => `Link zur Wiederherstellung für ${person} erstellen`,
+    makeOne: (person) => `Link erstellen: ${person}`,
     makeQuestion: (person) =>
       `Link zur Wiederherstellung für ${person} erstellen?`,
     makeEffect: (username) =>
@@ -177,7 +177,7 @@ export const de: AdminTexts = {
     copyFailed:
       "Der Link konnte nicht kopiert werden. Markiere ihn und kopiere ihn.",
     revoke: "Link widerrufen",
-    revokeOne: (person) => `Link für ${person} widerrufen`,
+    revokeOne: (person) => `Link widerrufen: ${person}`,
     revoked: (person) =>
       `Der Link zur Wiederherstellung für ${person} gilt nicht mehr.`,
   },
@@ -186,7 +186,7 @@ export const de: AdminTexts = {
       `${app} ist ${on ? "eingeschaltet" : "ausgeschaltet"}. Die Mitglieder sehen das, wenn sie Stube das nächste Mal laden.`,
     reads: (apps) => `Darf lesen: ${apps}`,
     deleteData: "Daten löschen",
-    deleteDataOf: (app) => `Daten von ${app} löschen`,
+    deleteDataOf: (app) => `Daten löschen: ${app}`,
     deleteQuestion: (app) => `Alle Daten von ${app} löschen?`,
     deleteEffect:
       "Alles, was der Haushalt in dieser App gespeichert hat, wird endgültig gelöscht. Exportiere vorher, was du behalten möchtest.",
@@ -223,7 +223,7 @@ export const de: AdminTexts = {
         : `Summe für ${String(accounts)} geladene Konten`,
     storageOf: (person) => `Speicher von ${person}`,
     change: "Limit ändern",
-    changeOf: (person) => `Limit von ${person} ändern`,
+    changeOf: (person) => `Limit ändern: ${person}`,
     quotaOf: (person) => `Limit von ${person}`,
     quotaAdvice:
       "Liegt das Limit unter dem belegten Speicher, werden nur neue Uploads abgelehnt.",
@@ -442,7 +442,7 @@ export const de: AdminTexts = {
     fixed: "In der Einstellungsdatei festgelegt",
     fixedHousehold: "In der Einstellungsdatei festgelegt.",
     choose: "Haushalte auswählen",
-    chooseFor: (folder) => `Haushalte für ${folder} auswählen`,
+    chooseFor: (folder) => `Haushalte auswählen: ${folder}`,
     question: (folder) => `Wer darf ${folder} verwenden?`,
     effect:
       "Ein Haushalt, den du abwählst, kann den Ordner nicht mehr verwenden. Die Dateien auf der Festplatte bleiben.",
