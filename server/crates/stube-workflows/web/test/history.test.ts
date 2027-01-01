@@ -40,6 +40,19 @@ const reads = (
   method = "GET",
 ) => fake.sent.filter((call) => call.method === method && call.path === path);
 
+/** Waits until the fake server has answered everything and the page has caught up. */
+async function answered(fake: ReturnType<typeof household>): Promise<void> {
+  await vi.advanceTimersByTimeAsync(0);
+  let quiet = 0;
+  await vi.waitFor(
+    () => {
+      quiet = fake.openRequests === 0 ? quiet + 1 : 0;
+      expect(quiet).toBeGreaterThanOrEqual(2);
+    },
+    { interval: 1 },
+  );
+}
+
 function need<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("missing value");
   return value;
@@ -612,7 +625,7 @@ test("web_history_follow_stops_at_30s_and_offers_refresh", async () => {
   vi.useFakeTimers();
   try {
     const { view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getByRole("heading", { name: "History" })).toBeTruthy();
     expect(view.getByText("Waiting.")).toBeTruthy();
     const count = () =>
@@ -621,7 +634,7 @@ test("web_history_follow_stops_at_30s_and_offers_refresh", async () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(count()).toBe(before + 1);
     await vi.advanceTimersByTimeAsync(28000);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     const atLimit = count();
     expect(atLimit).toBeGreaterThan(before + 1);
     expect(view.getByRole("button", { name: "Refresh" })).toBeTruthy();
@@ -646,7 +659,7 @@ test("web_history_follow_stops_when_hidden_and_on_unmount", async () => {
   vi.useFakeTimers();
   try {
     const { view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getByText("Waiting.")).toBeTruthy();
     const count = () =>
       reads(fake, `/api/workflows/v1/rules/${ruleId}/runs`).length;
@@ -662,7 +675,7 @@ test("web_history_follow_stops_when_hidden_and_on_unmount", async () => {
     hidden = false;
     delete (document as unknown as Record<string, unknown>)["hidden"];
     document.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     const afterVisible = count();
     expect(afterVisible).toBeGreaterThan(before);
     await closeAll();
@@ -976,7 +989,7 @@ test("web_history_fix_1_stale_read_after_retry", async () => {
   vi.useFakeTimers();
   try {
     const { view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     const oldFailed = structuredClone(need(fake.runs[0]));
     expect(
       view.getByText("Did not work because of a temporary problem."),
@@ -1000,14 +1013,24 @@ test("web_history_fix_1_stale_read_after_retry", async () => {
       return undefined;
     };
     fake.resync();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(held).toBe(true);
+    await vi.waitFor(
+      () => {
+        expect(held).toBe(true);
+      },
+      { interval: 1 },
+    );
     await fireEvent.click(view.getByRole("button", { name: "Try again" }));
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(
+      () => {
+        expect(view.getByText("Trying again.")).toBeTruthy();
+        expect(view.getByText("Waiting.")).toBeTruthy();
+      },
+      { interval: 1 },
+    );
     expect(view.getByText("Trying again.")).toBeTruthy();
     expect(view.getByText("Waiting.")).toBeTruthy();
     release();
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getByText("Waiting.")).toBeTruthy();
     expect(
       view.queryByText("Did not work because of a temporary problem."),
@@ -1023,7 +1046,7 @@ test("web_history_fix_1_stale_read_after_retry", async () => {
       },
     ];
     await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     await waitFor(() => {
       expect(
         within(view.getAllByRole("listitem")[0] ?? document.body).getByText(
@@ -1051,7 +1074,7 @@ test("web_history_fix_2_follow_waits_for_slow_answer", async () => {
   vi.useFakeTimers();
   try {
     const { view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getByText("Waiting.")).toBeTruthy();
     fake.runs = [
       {
@@ -1126,7 +1149,7 @@ test("web_history_fix_3_follow_and_load_more_merge", async () => {
   vi.useFakeTimers();
   try {
     const { view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     const older = structuredClone(need(fake.runs[1]));
     let heldMore = false;
     let releaseMore!: () => void;
@@ -1165,12 +1188,11 @@ test("web_history_fix_3_follow_and_load_more_merge", async () => {
     expect(view.getByText("Waiting.")).toBeTruthy();
     expect(view.getAllByRole("listitem")).toHaveLength(1);
     releaseMore();
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getAllByRole("listitem")).toHaveLength(2);
     expect(view.getByText("Added to the list.")).toBeTruthy();
     await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(followReads()).toBeGreaterThan(beforeFollow);
     expect(view.getByText("Adding now.")).toBeTruthy();
     expect(view.getAllByRole("listitem")).toHaveLength(2);
@@ -1201,7 +1223,7 @@ test("web_history_fix_4_follow_reads_only_rule_and_first_page", async () => {
   vi.useFakeTimers();
   try {
     const { view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getByText("Waiting.")).toBeTruthy();
     const count = (path: string) =>
       fake.sent.filter((call) => call.method === "GET" && call.path === path)
@@ -1243,9 +1265,9 @@ test("web_history_fix_5_follows_live_run_outside_first_page", async () => {
   vi.useFakeTimers();
   try {
     const { container, view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     await fireEvent.click(view.getByRole("button", { name: "Load more runs" }));
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     const older = () =>
       need(
         container.querySelector<HTMLElement>(`[data-run="${secondRunId}"]`) ??
@@ -1254,7 +1276,7 @@ test("web_history_fix_5_follows_live_run_outside_first_page", async () => {
     await fireEvent.click(
       within(older()).getByRole("button", { name: "Try again" }),
     );
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getByText("Trying again.")).toBeTruthy();
     expect(within(older()).getByText("Waiting.")).toBeTruthy();
     fake.runs = [
@@ -1372,9 +1394,9 @@ test("web_history_fix_6_lost_rule_access_during_follow_hides_older_pages", async
   vi.useFakeTimers();
   try {
     const { container, view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     await fireEvent.click(view.getByRole("button", { name: "Load more runs" }));
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getAllByRole("listitem")).toHaveLength(2);
     const older = need(
       container.querySelector<HTMLElement>(`[data-run="${secondRunId}"]`) ??
@@ -1399,7 +1421,7 @@ test("web_history_fix_6_lost_rule_access_during_follow_hides_older_pages", async
       },
     ];
     await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(
       within(older).getByText(
         "Stopped because access ended or the rule was turned off.",
@@ -1429,14 +1451,14 @@ test("web_history_fix_7_follow_failures_wait_for_30s_without_toast", async () =>
   vi.useFakeTimers();
   try {
     const { ctx, view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getByText("Waiting.")).toBeTruthy();
     fake.before = ({ method, path }) =>
       method === "GET" && [rulePath(), runsPath()].includes(path)
         ? problem(500, "urn:stube:problem:internal", "Server down")
         : undefined;
     await vi.advanceTimersByTimeAsync(30000);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(ctx.calls.toast).toEqual([]);
     expect(view.getByRole("button", { name: "Refresh" })).toBeTruthy();
     expect(view.getByText("The state could not be read.")).toBeTruthy();
@@ -1462,7 +1484,7 @@ test("web_history_fix_7_follow_denials_act_at_once", async () => {
     vi.useFakeTimers();
     try {
       const { container, view } = await openHistory(fake);
-      await vi.advanceTimersByTimeAsync(0);
+      await answered(fake);
       fake.before = ({ method, path }) =>
         method === "GET" && path === runsPath()
           ? problem(
@@ -1476,8 +1498,7 @@ test("web_history_fix_7_follow_denials_act_at_once", async () => {
             )
           : undefined;
       await vi.advanceTimersByTimeAsync(2000);
-      await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(0);
+      await answered(fake);
       if (status === 401) {
         expect(view.getByText("Session ended")).toBeTruthy();
         expect(container.textContent).not.toContain("Secret milk");
@@ -1518,9 +1539,9 @@ test("web_history_fix_8_retry_after_30s_follows_again", async () => {
   vi.useFakeTimers();
   try {
     const { view } = await openHistory(fake);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     await vi.advanceTimersByTimeAsync(30000);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.getByRole("button", { name: "Refresh" })).toBeTruthy();
     const followReads = () =>
       fake.sent.filter(
@@ -1531,10 +1552,10 @@ test("web_history_fix_8_retry_after_30s_follows_again", async () => {
       ).length;
     const before = followReads();
     await fireEvent.click(view.getByRole("button", { name: "Try again" }));
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(view.queryByRole("button", { name: "Refresh" })).toBeNull();
     await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(0);
+    await answered(fake);
     expect(followReads()).toBeGreaterThan(before);
   } finally {
     vi.useRealTimers();

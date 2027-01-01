@@ -260,6 +260,12 @@ export class Fake {
   private eventListeners = new Set<(event: CollectionEvent) => void>();
   private windowObject: WindowHandle | undefined;
   private focused = true;
+  private inFlight = 0;
+
+  /** How many fetches this fake has not answered yet. */
+  get openRequests(): number {
+    return this.inFlight;
+  }
 
   static json(body: unknown, status = 200, headers?: HeadersInit) {
     return Response.json(body, {
@@ -609,42 +615,47 @@ export class Fake {
   }
 
   fetch = async (input: string, init?: RequestInit): Promise<Response> => {
-    await Promise.resolve();
-    const url = new URL(input, "https://stube.example");
-    const method = (init?.method ?? "GET").toUpperCase();
-    const headers = new Headers(init?.headers);
-    const text = typeof init?.body === "string" ? init.body : "";
-    const body = text === "" ? undefined : (JSON.parse(text) as unknown);
-    const call: Call = {
-      method,
-      path: url.pathname,
-      search: url.searchParams,
-      headers,
-      body,
-      text,
-    };
-    this.sent.push(call);
-    if (this.before !== undefined) {
-      const answer = await this.before(call);
-      if (answer === "drop") throw new TypeError("Failed to fetch");
-      if (answer !== undefined) return answer;
+    this.inFlight++;
+    try {
+      await Promise.resolve();
+      const url = new URL(input, "https://stube.example");
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = new Headers(init?.headers);
+      const text = typeof init?.body === "string" ? init.body : "";
+      const body = text === "" ? undefined : (JSON.parse(text) as unknown);
+      const call: Call = {
+        method,
+        path: url.pathname,
+        search: url.searchParams,
+        headers,
+        body,
+        text,
+      };
+      this.sent.push(call);
+      if (this.before !== undefined) {
+        const answer = await this.before(call);
+        if (answer === "drop") throw new TypeError("Failed to fetch");
+        if (answer !== undefined) return answer;
+      }
+      const key =
+        method === "GET"
+          ? undefined
+          : (headers.get("Idempotency-Key") ?? undefined);
+      let response: Response;
+      if (key !== undefined) {
+        const replay = this.replay(key, call);
+        if (replay !== undefined) response = replay;
+        else response = await this.remember(key, call, this.route(call));
+      } else response = this.route(call);
+      if (this.after !== undefined) {
+        const answer = await this.after(call);
+        if (answer === "drop") throw new TypeError("Failed to fetch");
+        if (answer !== undefined) return answer;
+      }
+      return response;
+    } finally {
+      this.inFlight--;
     }
-    const key =
-      method === "GET"
-        ? undefined
-        : (headers.get("Idempotency-Key") ?? undefined);
-    let response: Response;
-    if (key !== undefined) {
-      const replay = this.replay(key, call);
-      if (replay !== undefined) response = replay;
-      else response = await this.remember(key, call, this.route(call));
-    } else response = this.route(call);
-    if (this.after !== undefined) {
-      const answer = await this.after(call);
-      if (answer === "drop") throw new TypeError("Failed to fetch");
-      if (answer !== undefined) return answer;
-    }
-    return response;
   };
 
   /** Tells subscribers to read everything again, as the shell's reset does. */
