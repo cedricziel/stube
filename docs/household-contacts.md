@@ -365,7 +365,8 @@ downloaded stays until the profile is removed.
 > **Thunderbird on a computer:** contacts that you add, change or delete in Thunderbird arrive
 > in Stube. If somebody changed the same contact in the meantime, the version from Thunderbird
 > counts. The other one stays under
-> [**Recently deleted**](#bring-back-a-deleted-contact) for 30 days.
+> [**Recently deleted**](#bring-back-a-deleted-contact) for 30 days. If the connection breaks
+> while Thunderbird saves, check that the change arrived in Stube; it has been seen once.
 
 ### Which address book to use
 
