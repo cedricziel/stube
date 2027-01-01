@@ -476,6 +476,13 @@ describe("host page", () => {
     expect(scale()).toBe("1.5");
     run.host.theme({ textScale: "x" });
     expect(scale()).toBe("");
+
+    // The phone's value wins over the font size of its browser.
+    document.documentElement.style.fontSize = "32px";
+    run.host.theme({ textScale: 1.2 });
+    window.dispatchEvent(new Event("focus"));
+    expect(scale()).toBe("1.2");
+    document.documentElement.style.fontSize = "";
   });
 
   it("writes_survive_a_second_hosted_module_handoff", async () => {
