@@ -12,7 +12,8 @@ use crate::fixture::{wait_until, wait_until_blocked};
 async fn old_attempt_cannot_finish_or_write_after_a_repeat() {
     let case = Case::without_worker().await;
     let admin = case.f.admin_pool().await;
-    let job = case.enqueue("{}").await;
+    // Slow kind: its 120s lease keeps the old attempt's heartbeat from aborting it while it waits.
+    let job = case.enqueue(r#"{"slow":true}"#).await;
     case.release(job).await;
     case.worked(async {
         let (mut guard, guard_pid) = case.stop_before_write().await;
