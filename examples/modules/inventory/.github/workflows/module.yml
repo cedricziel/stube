@@ -1,0 +1,26 @@
+# Checks every change, and publishes the module when you push a tag such as v0.1.0. Turn on
+# immutable releases in the repository's settings first.
+name: Module
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cedricziel/stube/actions/module@main
+        with:
+          package: package/inventory
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: cedricziel/stube/actions/module-publish@main

@@ -89,6 +89,16 @@ The ID may also have been used from the operator's folder, where no publisher is
 
 Texts stay factual: "This module can delete records" and not a risk score. The page repeats the guide's rule to install only from authors you trust.
 
+### D7. The actions for authors
+
+`actions/module` in this repository is a composite action. It installs the pinned tools, runs the author's build command, and then runs `stube module check` from the server image on the two files. That command is the check of D4 without a database, so an author learns before publishing what a server would answer. For a tag `v<version>` it also keeps both files for `actions/module-publish`, which publishes them as a release. That one deletes the release again if GitHub says that it is not locked. Without a clear answer it keeps the release, because a locked tag can never be used again.
+
+They are two, so that they run in two jobs. The author's build and its dependencies run with a token that only reads; only the second job can change the repository, and it runs nothing of the author's.
+
+Authors refer to them by `@main`. A fix then reaches everybody, and a change that would break their workflows needs a folder of its own. The price is trust: who can push to `main` can change what authors publish. An author who does not want that pins a commit. Servers do not trust the actions: they check every version themselves.
+
+The module's own code runs during the check, in a container without network, without capabilities and with nothing to write to.
+
 ## Data
 
 Schema `core`, one new table, `core.module_packages`: id, repository name and ID, version, module ID and name, state, failure code, both files and the SHA-256 over them, actions as JSON, who asked and approved, and times. It has no `household_id` and uses `core.enable_instance_scope`. No other table changes. No CloudEvents are emitted or consumed.

@@ -189,3 +189,22 @@ The administrator SHALL be able to return to the version approved before, or sto
 #### Scenario: Start again
 - **WHEN** the administrator approves the stopped version again and restarts
 - **THEN** the households that had it on can use and export their records
+
+### Requirement: Authors check and publish with Stube's actions
+Stube SHALL offer authors GitHub actions that decide with the check of the server whether a module can run, and that publish only what a server accepts. The author's build SHALL NOT need a token that can change the repository.
+
+#### Scenario: Module that cannot run
+- **WHEN** the actions run for a module that the current server would refuse
+- **THEN** the workflow fails with the server's reason, and nothing is published
+
+#### Scenario: Version tag
+- **WHEN** they run for the tag `v` with the version in `module.toml`, in a repository with immutable releases
+- **THEN** they publish both files under the names that a server fetches
+
+#### Scenario: Releases that can change
+- **WHEN** the repository does not have immutable releases
+- **THEN** they delete the release again and say which setting to turn on
+
+#### Scenario: No answer about the release
+- **WHEN** GitHub does not say whether the release is locked
+- **THEN** the release stays, the workflow fails, and it says what to check
