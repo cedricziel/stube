@@ -1386,6 +1386,7 @@
     padding: var(--space-4) var(--space-4) 0;
     font: var(--type-display);
     letter-spacing: var(--type-display-tracking);
+    hyphens: auto;
     overflow-wrap: anywhere;
   }
   .name.gone {

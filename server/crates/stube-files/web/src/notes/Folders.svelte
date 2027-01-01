@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Icon } from "@stube/ui";
+  import { Icon, LineHeights } from "@stube/ui";
   import type { Row } from "./tree.ts";
 
   /** The folders and notes of a notebook as a tree. Only the rows in view are in the page. */
@@ -21,7 +21,9 @@
   const id = $props.id();
   const OVERSCAN = 8;
   /** One height for every row, so that a row's place is known before it is drawn. */
-  const height = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+  const least = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+  let line = $state(0);
+  const height = $derived(Math.max(least, line + 10));
   let viewport: HTMLElement | undefined = $state();
   let room = $state(0);
   let top = $state(0);
@@ -90,6 +92,7 @@
   }
 </script>
 
+<LineHeights bind:body={line} />
 <div
   class="tree"
   role="tree"
