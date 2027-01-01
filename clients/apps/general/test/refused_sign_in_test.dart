@@ -45,6 +45,9 @@ typedef _Page = ({
   bool early,
 });
 
+/// How long no request may arrive before the answers count as all in.
+const _still = Duration(seconds: 2);
+
 void main() {
   late Phone phone;
   late HouseholdServer households;
@@ -104,15 +107,18 @@ void main() {
   }
 
   /// Waits for the answers still on their way: each refused read refreshes the token once, over
-  /// real files, and asks once more, which a busy machine draws out. Something that keeps asking
-  /// never falls quiet and fails here.
+  /// real files, and asks once more, which a busy machine draws out. A few rounds without a
+  /// request can fit inside one such gap, so it takes [_still] of real time without one.
+  /// Something that keeps asking never falls quiet and fails here.
   Future<void> quiet(WidgetTester tester) async {
-    var still = 0;
-    for (var round = 0; still < 3; round++) {
-      expect(round, lessThan(20), reason: 'the requests never stop');
+    final still = Stopwatch()..start();
+    for (var more = 0; still.elapsed < _still;) {
       final before = server.asked.length;
       await answered(tester);
-      still = server.asked.length == before ? still + 1 : 0;
+      if (server.asked.length != before) {
+        expect(++more, lessThan(20), reason: 'the requests never stop');
+        still.reset();
+      }
     }
   }
 
