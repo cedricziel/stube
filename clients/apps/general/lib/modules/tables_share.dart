@@ -494,16 +494,18 @@ class _SharePanelState extends State<_SharePanel> {
           spacing: tokens.space2,
           runSpacing: tokens.space2,
           children: [
+            // While the list is stale, only who was picked stays.
             for (final member in candidates)
-              ChoiceChip(
-                label: ChipLabel(_labelOf(member, roster)),
-                selected: _picked == member.id,
-                onSelected: _busy || _stale
-                    ? null
-                    : (_) => setState(() {
-                        _picked = _picked == member.id ? null : member.id;
-                      }),
-              ),
+              if (!_stale || _picked == member.id)
+                ChoiceChip(
+                  label: ChipLabel(_labelOf(member, roster)),
+                  selected: _picked == member.id,
+                  onSelected: _busy || _stale
+                      ? null
+                      : (_) => setState(() {
+                          _picked = _picked == member.id ? null : member.id;
+                        }),
+                ),
           ],
         ),
         SizedBox(height: tokens.space2),

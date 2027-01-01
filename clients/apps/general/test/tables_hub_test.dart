@@ -1020,10 +1020,19 @@ void main() {
   });
 
   testWidgets('hub_share_keeps_the_pick_while_sharing_is_off', (tester) async {
+    households.roster.add(
+      rosterMember(
+        'stube:core:account:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6',
+        'jo',
+        'Jo Park',
+        'member',
+      ),
+    );
     final seed = await _seedInventory(server);
     await openHub(tester);
     await openGrid(tester, seed);
     await openSharePanel(tester);
+    expect(find.widgetWithText(ChoiceChip, 'Jo Park'), findsOneWidget);
     await tapText(tester, 'Sam Reed');
 
     server.memberReadStatus = 503;
@@ -1051,6 +1060,16 @@ void main() {
           .onPressed,
       isNull,
     );
+    expect(find.widgetWithText(ChoiceChip, 'Jo Park'), findsNothing);
+
+    server.memberReadStatus = null;
+    await tapText(tester, 'Retry', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Jo Park').evaluate().isNotEmpty,
+      what: 'every candidate again',
+    );
+    expect(find.widgetWithText(ChoiceChip, 'Sam Reed'), findsOneWidget);
   });
 
   for (final (name, status, ended) in [
