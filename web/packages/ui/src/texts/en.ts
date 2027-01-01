@@ -69,6 +69,8 @@ export const en = {
     upload: "Upload request",
     until: (day: string | undefined, password: boolean) =>
       `${day === undefined ? "Never expires" : `Expires ${day}`}${password ? " · Password" : ""}`,
+    /** Before `until`, on the link whose address the panel still shows. */
+    justMade: "Just made",
     revoke: "Revoke link",
     end: "End link",
     existing:

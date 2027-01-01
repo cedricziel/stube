@@ -41326,6 +41326,16 @@
             },
             "description": "Your own workflow rules"
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid cursor or limit"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -42430,6 +42440,332 @@
           {
             "oidc": [
               "workflows:write"
+            ]
+          }
+        ],
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/v1/rules/{id}/runs": {
+      "get": {
+        "description": "List the runs of one of your own rules, newest first. Each run shows its status, a safe reason when it did not report success, and whether the item may already be on the list. After access to the source or list the run came from ends, only IDs, availability and the generic stopped status remain.",
+        "operationId": "listRuleRuns",
+        "parameters": [
+          {
+            "description": "Rule UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "available": {
+                            "description": "Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, created_at and updated_at are omitted.",
+                            "type": "boolean"
+                          },
+                          "created_at": {
+                            "description": "When the run was created. Omitted when available is false.",
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "Global run ID in the form stube:workflows:run:<UUID>",
+                            "type": "string"
+                          },
+                          "reason": {
+                            "description": "Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; not_accepted when the action did not accept the request. Null while waiting or after success. Omitted when available is false.",
+                            "enum": [
+                              "rule_changed",
+                              "access_ended",
+                              "temporary_failure",
+                              "not_accepted",
+                              null
+                            ],
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "rule_id": {
+                            "description": "Global rule ID in the form stube:workflows:rule:<UUID>",
+                            "type": "string"
+                          },
+                          "status": {
+                            "description": "The run's state. When available is false this is always stopped.",
+                            "enum": [
+                              "pending",
+                              "running",
+                              "succeeded",
+                              "failed",
+                              "cancelled",
+                              "stopped"
+                            ],
+                            "type": "string"
+                          },
+                          "uncertain": {
+                            "description": "True means the item may already be on the list. False on a succeeded run means it was added; on any other run it was not added. Omitted when available is false.",
+                            "type": "boolean"
+                          },
+                          "updated_at": {
+                            "description": "When the run last changed. Omitted when available is false.",
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "rule_id",
+                          "available",
+                          "status"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Your own rule's runs, newest first"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid cursor or limit"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unknown, hidden or another member's rule"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "workflows:read"
+            ]
+          }
+        ],
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/v1/runs/{id}": {
+      "get": {
+        "description": "Read one of your own runs. Each run shows its status, a safe reason when it did not report success, and whether the item may already be on the list. After access to the source or list the run came from ends, only its ID, rule ID, availability and generic stopped status remain.",
+        "operationId": "getRun",
+        "parameters": [
+          {
+            "description": "Run UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "available": {
+                      "description": "Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, created_at and updated_at are omitted.",
+                      "type": "boolean"
+                    },
+                    "created_at": {
+                      "description": "When the run was created. Omitted when available is false.",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "id": {
+                      "description": "Global run ID in the form stube:workflows:run:<UUID>",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; not_accepted when the action did not accept the request. Null while waiting or after success. Omitted when available is false.",
+                      "enum": [
+                        "rule_changed",
+                        "access_ended",
+                        "temporary_failure",
+                        "not_accepted",
+                        null
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "rule_id": {
+                      "description": "Global rule ID in the form stube:workflows:rule:<UUID>",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "The run's state. When available is false this is always stopped.",
+                      "enum": [
+                        "pending",
+                        "running",
+                        "succeeded",
+                        "failed",
+                        "cancelled",
+                        "stopped"
+                      ],
+                      "type": "string"
+                    },
+                    "uncertain": {
+                      "description": "True means the item may already be on the list. False on a succeeded run means it was added; on any other run it was not added. Omitted when available is false.",
+                      "type": "boolean"
+                    },
+                    "updated_at": {
+                      "description": "When the run last changed. Omitted when available is false.",
+                      "format": "date-time",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "rule_id",
+                    "available",
+                    "status"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One of your own runs"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unknown, hidden or another member's run"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "workflows:read"
             ]
           }
         ],

@@ -563,7 +563,8 @@ class FastlaneConfigTest(unittest.TestCase):
     def test_files_extension_is_signed_and_checked(self):
         fastfile = FASTFILE.read_text()
         self.assertIn('files_id: "dev.stube.general.files"', fastfile)
-        self.assertEqual(3, fastfile.count(":files_id"))
+        self.assertEqual(4, fastfile.count(":files_id"))
+        self.assertEqual(3, fastfile.count("files_extension?"))
         self.assertIn("SignedEntitlements.files_problems", fastfile)
         ios = ROOT / "clients/apps/general/ios"
         self.assertIn("dev.stube.general.files\n", (ios / "FilesExtension/FilesExtension.xcconfig").read_text())
@@ -577,6 +578,38 @@ class FastlaneConfigTest(unittest.TestCase):
         )["keychain-access-groups"]
         self.assertEqual("$(AppIdentifierPrefix)dev.stube.general", hub[0])
         self.assertEqual(hub[1:], files)
+
+    def test_hub_on_ios_leaves_the_files_extension_out(self):
+        ios = ROOT / "clients/apps/general/ios"
+        self.assertIn("STUBE_FILES_EXTENSION = NO\n", (ios / "FilesExtension/Switch.xcconfig").read_text())
+        for name in ("Debug", "Release"):
+            self.assertIn('#include "../FilesExtension/LeftOut.xcconfig"', (ios / f"Flutter/{name}.xcconfig").read_text())
+        # Signing it would need its profile.
+        self.assertIn(
+            "CODE_SIGNING_ALLOWED = $(STUBE_FILES_EXTENSION)\n",
+            (ios / "FilesExtension/FilesExtension.xcconfig").read_text(),
+        )
+        # Without the channel Hub hides the setting, also for somebody who had turned it on.
+        self.assertIn("if FilesPlaceHandler.isIncluded", (ios / "Runner/AppDelegate.swift").read_text())
+
+    def test_files_extension_switch_decides_what_is_signed(self):
+        script = (
+            "data = JSON.parse($stdin.read); "
+            "print JSON.generate([SignedEntitlements.files_extension?(data['switch']), "
+            "SignedEntitlements.files_presence(data['there'], data['on'])])"
+        )
+        switch = (ROOT / "clients/apps/general/ios/FilesExtension/Switch.xcconfig").read_text()
+
+        def run(there, on, text=switch):
+            return run_helper(script, json.dumps({"switch": text, "there": there, "on": on}))
+
+        self.assertEqual([False, []], run(False, False))
+        self.assertEqual([True, []], run(True, True, "// a note\nSTUBE_FILES_EXTENSION = YES\n"))
+        self.assertTrue(run(False, True)[1])
+        self.assertTrue(run(True, False)[1])
+        for broken in ("", "STUBE_FILES_EXTENSION = maybe\n"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                run(True, True, broken)
 
     def test_mac_files_extension_stays_out_of_hubs_own_sign_in(self):
         mac = ROOT / "clients/apps/general/macos"

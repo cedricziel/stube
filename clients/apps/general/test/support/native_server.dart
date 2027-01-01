@@ -51,6 +51,7 @@ class NativeServer extends http.BaseClient {
   String infoId = photosAsset;
   int lostCreates = 0;
   List<String> libraryIds = [photosAsset];
+  String libraryMonth = '2026-07';
 
   /// Raised by a test that changes [libraryIds], so that the month is read again.
   var libraryVersion = 0;
@@ -608,7 +609,7 @@ class NativeServer extends http.BaseClient {
             {
               'count': libraryIds.length,
               'etag': 'july-$household-$libraryVersion',
-              'key': '2026-07',
+              'key': libraryMonth,
             },
           ],
         }, request);
@@ -626,7 +627,7 @@ class NativeServer extends http.BaseClient {
               'has_motion': motionPhoto,
               'id': id,
               'kind': assetKind,
-              'taken_local': '2026-07-05T10:00:00',
+              'taken_local': '$libraryMonth-05T10:00:00',
               'thumb_v': 'v1',
             },
         ],

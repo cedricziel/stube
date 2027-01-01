@@ -76,6 +76,7 @@ export const de: UiTexts = {
     upload: "Link zum Hochladen",
     until: (day, password) =>
       `${day === undefined ? "Läuft nicht ab" : `Gültig bis ${day}`}${password ? " · Passwort" : ""}`,
+    justMade: "Gerade erstellt",
     revoke: "Link beenden",
     end: "Link beenden",
     existing:

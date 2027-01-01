@@ -47,6 +47,23 @@ class WorkflowsApi {
     decode: (json) => json as Object,
   );
 
+  /// getRun
+  Future<Object> getRun({required String id}) => _client.get<Object>(
+    '/api/workflows/v1/runs/${id}',
+    decode: (json) => json as Object,
+  );
+
+  /// listRuleRuns
+  Future<Object> listRuleRuns({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<Object>(
+    '/api/workflows/v1/rules/${id}/runs',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) => json as Object,
+  );
+
   /// listRules
   Future<Object> listRules({String? cursor, int? limit}) => _client.get<Object>(
     '/api/workflows/v1/rules',

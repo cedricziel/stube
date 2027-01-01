@@ -1,4 +1,6 @@
 #include "../Flutter/Generated.xcconfig"
+#include "Switch.xcconfig"
+CODE_SIGNING_ALLOWED = $(STUBE_FILES_EXTENSION)
 SWIFT_VERSION = 5.0
 SKIP_INSTALL = YES
 PRODUCT_BUNDLE_IDENTIFIER = dev.stube.general.files

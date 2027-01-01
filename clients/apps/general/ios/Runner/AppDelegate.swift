@@ -21,7 +21,9 @@ import WatchConnectivity
       messenger: engineBridge.applicationRegistrar.messenger()
     )
     PrivateLinkInbox.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
-    filesPlace = FilesPlaceHandler(messenger: engineBridge.applicationRegistrar.messenger())
+    if FilesPlaceHandler.isIncluded {
+      filesPlace = FilesPlaceHandler(messenger: engineBridge.applicationRegistrar.messenger())
+    }
     PageHandoff.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
     if WCSession.isSupported() {
       watch = WatchHandler()

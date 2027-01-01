@@ -1,0 +1,4 @@
+// For Hub itself: leaves the extension out unless the switch is on.
+#include "Switch.xcconfig"
+FILES_EXTENSION_LEFT_OUT_NO = FilesExtension.appex
+EXCLUDED_SOURCE_FILE_NAMES = $(FILES_EXTENSION_LEFT_OUT_$(STUBE_FILES_EXTENSION))

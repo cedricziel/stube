@@ -207,7 +207,7 @@ describe("Sharing", () => {
     expect(Math.round(days)).toBe(7);
     // The list shows the link with its expiry, and it can be revoked.
     await waitFor(() => {
-      expect(sharing.textContent).toMatch(/View link\s*Expires/);
+      expect(sharing.textContent).toMatch(/View link\s*Just made · Expires/);
     });
     expect(button(sharing, "Revoke link")).toBeDefined();
 

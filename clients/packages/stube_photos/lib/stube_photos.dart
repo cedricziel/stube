@@ -34,6 +34,7 @@ export 'src/photos_link_sheet.dart' show PhotosLinkSharer, SharePlusLinkSharer;
 export 'src/photos_native_module.dart';
 export 'src/photos_new_album_action.dart';
 export 'src/photos_new_albums.dart';
+export 'src/photos_row_as_bar.dart';
 export 'src/photos_search_albums_controller.dart';
 export 'src/photos_search_albums_group.dart';
 export 'src/photos_search_albums_host.dart';

@@ -1,6 +1,7 @@
 //! Owner-only personal workflow rules for household actions.
 
 mod rules;
+mod runs;
 
 use std::sync::{Arc, OnceLock};
 
@@ -96,6 +97,11 @@ impl Module for Workflows {
                 name: "rule_sources",
                 sql: include_str!("../migrations/0004_rule_sources.sql"),
             },
+            Migration {
+                version: 5,
+                name: "run_sources",
+                sql: include_str!("../migrations/0005_run_sources.sql"),
+            },
         ]
     }
 
@@ -110,7 +116,10 @@ impl Module for Workflows {
                 .0
                 .get()
                 .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal))?;
-            rules::call(ctx, call, action, args).await
+            match action {
+                "list_runs" | "get_run" => runs::call(ctx, call, action, args).await,
+                _ => rules::call(ctx, call, action, args).await,
+            }
         })
     }
 
@@ -152,6 +161,7 @@ impl Module for Workflows {
         });
         out.add(SettingsSchema::new(empty.clone(), empty));
         rules::contribute(out)?;
+        runs::contribute(out)?;
         Ok(())
     }
 }
@@ -200,8 +210,8 @@ impl EventHandler for Pantry {
             let ctx = self.0.get().ok_or_else(|| code("unavailable"))?;
             let jobs = ctx.jobs().map_err(|_| code("jobs-unavailable"))?;
             for matched in matches {
-                let rule: Option<Uuid> = sqlx::query_scalar(
-                    "SELECT id FROM m_workflows.rules \
+                let rule: Option<(Uuid, Option<String>, String)> = sqlx::query_as(
+                    "SELECT id, collection_id, list_id FROM m_workflows.rules \
                      WHERE household_id = $1 AND binding_id = $2 \
                        AND generation = $3 AND enabled FOR SHARE",
                 )
@@ -211,14 +221,19 @@ impl EventHandler for Pantry {
                 .fetch_optional(delivery.conn())
                 .await
                 .map_err(|_| code("handoff-failed"))?;
-                let Some(rule_id) = rule else {
+                let Some((rule_id, collection, list)) = rule else {
                     continue;
+                };
+                let (collection_id, list_id) = match collection {
+                    Some(collection) => (Some(collection), Some(list)),
+                    None => (None, None),
                 };
                 let run_id = Uuid::now_v7();
                 let inserted: Option<Uuid> = sqlx::query_scalar(
                     "INSERT INTO m_workflows.runs \
-                     (household_id, id, rule_id, generation, row_id, revision, action) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                     (household_id, id, rule_id, generation, row_id, revision, action, \
+                      collection_id, list_id) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
                      ON CONFLICT (household_id, rule_id, generation, row_id, revision, action) \
                      DO NOTHING RETURNING id",
                 )
@@ -229,6 +244,8 @@ impl EventHandler for Pantry {
                 .bind(matched.row().uuid())
                 .bind(matched.revision())
                 .bind(ACTION)
+                .bind(collection_id)
+                .bind(list_id)
                 .fetch_optional(delivery.conn())
                 .await
                 .map_err(|_| code("handoff-failed"))?;

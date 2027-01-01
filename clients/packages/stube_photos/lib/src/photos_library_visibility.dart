@@ -68,6 +68,10 @@ class PhotosLibraryMonthName extends _HostValue<String?> {
   /// Starts without a month.
   PhotosLibraryMonthName() : super(null);
 
+  /// The same month in fewer letters, shortest last, for a bar without room
+  /// for [value]. Set before [value] changes.
+  List<String> shorter = const [];
+
   /// Opens **Go to month**; null while the Library shows no list.
   final ValueNotifier<VoidCallback?> goToMonth = _HostValue(null);
 
