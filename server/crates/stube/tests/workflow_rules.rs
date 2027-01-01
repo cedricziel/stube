@@ -54,6 +54,8 @@ mod inprocess;
 mod listing;
 #[path = "common/net.rs"]
 mod net;
+#[path = "workflow_rules/pantry_crossing_end_to_end.rs"]
+mod pantry_crossing_end_to_end;
 #[path = "parity/mod.rs"]
 mod parity;
 #[path = "workflow_rules/purge.rs"]
@@ -86,6 +88,8 @@ mod stale_change;
 mod stale_edit_conflicts;
 #[path = "workflow_rules/turn_off.rs"]
 mod turn_off;
+#[path = "common/workflow.rs"]
+mod workflow;
 
 use activation_support::*;
 use harness::*;

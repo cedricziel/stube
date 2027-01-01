@@ -18,9 +18,7 @@ use uuid::Uuid;
 
 pub(crate) use crate::fixture::begin as begin_core;
 use crate::fixture::{self, PantryStock, Row};
-pub(crate) use crate::fixture::{
-    PATIENCE, Receipt, pid, principal, wait_until, wait_until_blocked,
-};
+pub(crate) use crate::fixture::{Receipt, pid, principal, wait_until, wait_until_blocked};
 use crate::parity::Fixture;
 
 pub(crate) const LABEL: &str = "Buy pantry rice";
