@@ -6,6 +6,7 @@ import { phonesDe } from "./phones-de.ts";
 import { uploadDe } from "./upload-de.ts";
 import { importDe } from "./import-de.ts";
 import { albumPageDe } from "./album-de.ts";
+import { peopleDe } from "./people-de.ts";
 import { albumsDe } from "./albums-de.ts";
 import type { PhotosTexts } from "./index.ts";
 
@@ -28,12 +29,15 @@ export const de: PhotosTexts = {
     "The photos could not be loaded": "Die Fotos konnten nicht geladen werden",
     "The photos could not be added": "Die Fotos konnten nicht hinzugefügt werden",
     "The photos could not be removed": "Die Fotos konnten nicht entfernt werden",
+    "The people could not be loaded": "Die Personen konnten nicht geladen werden",
+    "The person could not be loaded": "Die Person konnte nicht geladen werden",
+    "The name could not be saved": "Der Name konnte nicht gespeichert werden",
     "The details could not be loaded": "Die Fotoinfos wurden nicht geladen",
     "The download could not be made": "Das Herunterladen konnte nicht vorbereitet werden",
     "The original could not be downloaded": "Das Original konnte nicht heruntergeladen werden",
     "The motion clip could not be downloaded": "Der Bewegungsclip konnte nicht heruntergeladen werden",
   },
-  nav: { sections: "Bereiche in Fotos", timeline: "Mediathek", albums: "Alben" },
+  nav: { sections: "Bereiche in Fotos", timeline: "Mediathek", albums: "Alben", people: "Personen" },
   sidebar: {
     favourites: "Favoriten",
     archive: "Archiv",
@@ -51,6 +55,7 @@ export const de: PhotosTexts = {
   },
   albumMenu: { open: "Öffnen", actionsFor: (title) => `Aktionen für „${title}“` },
   albums: albumsDe,
+  people: peopleDe,
   albumPhotos: albumPhotosDe,
   phones: phonesDe,
   imports: importDe,
@@ -213,6 +218,7 @@ export const de: PhotosTexts = {
     back: "Zurück zur Mediathek",
   },
   empty: {
+    person: { title: "Diese Person gibt es hier nicht", description: "Zurzeit siehst du kein Foto von ihr." },
     timeline: (kind) => ({
       title: `Noch keine ${things(kind)}`,
       description: `Hier erscheinen die ${things(kind)} aus der Mediathek des Haushalts.`,

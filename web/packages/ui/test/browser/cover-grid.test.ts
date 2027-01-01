@@ -38,6 +38,25 @@ describe("CoverGrid", () => {
     expect(await axeViolations(container)).toEqual([]);
   });
 
+  it("shows_people_round_with_only_their_name", async () => {
+    const { container } = render(CoverGrid, {
+      items: [{ key: "anna", title: "Anna", cover: picture }],
+      icon: "people",
+      shape: "round",
+      onopen: vi.fn(),
+    });
+
+    const tile = screen.getByRole("button", { name: "Anna" });
+    expect(tile.children).toHaveLength(2);
+    const cover = tile.children[0];
+    if (!cover) throw new Error("no cover");
+    const { width } = cover.getBoundingClientRect();
+    expect(
+      Number.parseFloat(getComputedStyle(cover).borderTopLeftRadius),
+    ).toBeGreaterThanOrEqual(width / 2);
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
   it("opens_the_tile_that_was_pressed", async () => {
     const { onopen } = show();
 

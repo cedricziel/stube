@@ -14,5 +14,6 @@ export interface EmptyText {
 export function emptyState(view: string, kind: MediaKind, texts: PhotosTexts = en): EmptyText {
   if (view === "archive") return { icon: "archive", ...texts.empty.archive(kind) };
   if (view === "favourites") return { icon: "photos", ...texts.empty.favourites(kind) };
+  if (view === "person") return { icon: "photos", ...texts.empty.person };
   return { icon: "photos", ...texts.empty.timeline(kind) };
 }

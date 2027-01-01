@@ -632,6 +632,30 @@ The viewer SHALL show the preview first and the original when zoomed to actual s
 - **WHEN** the shell's opening rejects
 - **THEN** the panel shows the status "Files couldn't open this file", focus stays on the button, no retry runs, and navigating clears the status; a file the shell cannot find is reported by the shell itself
 
+### Requirement: People screen
+
+Photos SHALL offer members, never guests or link visitors, a People screen at `/photos/people` while the household recognises faces. It SHALL show the people of `GET /api/photos/v1/persons` with a face and their name, or "Who is this?" without one. A person SHALL open at `/photos/person/{id}` as the timeline with `person=`, where a member can name them; the page SHALL say who sees the name.
+
+#### Scenario: Name somebody
+
+- **WHEN** a member opens "Who is this?" and saves the name "Anna"
+- **THEN** the page and the People screen show "Anna" over the same photos
+
+#### Scenario: Two people name somebody at once
+
+- **WHEN** the person was changed after the member opened them
+- **THEN** nothing is overwritten, the dialog keeps what the member typed and says so, and saving again applies it
+
+#### Scenario: Faces are not recognised
+
+- **WHEN** a member opens `/photos/people` while face recognition is off
+- **THEN** the screen says that an admin can turn it on, and the navigation has no People entry
+
+#### Scenario: A guest opens a person's address
+
+- **WHEN** a guest opens `/photos/people` or `/photos/person/{id}`
+- **THEN** the timeline is shown and no person is requested
+
 ### Requirement: Albums, map, people and search views
 
 The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` or `files/file` objects), a map, people on photo-intelligence's `/api/photos/v1/persons` API (rename, hide, merge with confirmation, "Not this person"; hidden for guests and without photo-intelligence) and search views. With face recognition off the people view SHALL explain that an admin can turn it on.

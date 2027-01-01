@@ -12,8 +12,10 @@
     signal,
     current,
     albums,
+    people,
     changes,
     onview,
+    onpeople,
     onallalbums,
     onalbum,
     onnew,
@@ -22,13 +24,16 @@
   }: {
     api: ApiAccess;
     signal: AbortSignal;
-    /** "timeline", "favourites", "archive", "albums" or the open album's id. */
+    /** "timeline", "favourites", "archive", "people", "albums" or the open album's id. */
     current: string;
     /** Whether the session may use albums. */
     albums: boolean;
+    /** Whether the People screen is offered. */
+    people: boolean;
     /** Counts what may have changed the lists; they are read again when it moves. */
     changes: number;
     onview: (view: "timeline" | "favourites" | "archive") => void;
+    onpeople: () => void;
     onallalbums: () => void;
     onalbum: (id: string) => void;
     onnew: () => void;
@@ -86,7 +91,7 @@
 
   /** An open album with no row here is marked at "All albums". */
   const unlisted = $derived(
-    !["timeline", "favourites", "archive", "albums"].includes(current) &&
+    !["timeline", "favourites", "archive", "people", "albums"].includes(current) &&
       !own.some((item) => item.id === current) &&
       !sharedShown.some((item) => item.id === current),
   );
@@ -145,6 +150,7 @@
         onview(view.id);
       })}
     {/each}
+    {#if people}{@render place("people", texts.nav.people, "people", onpeople)}{/if}
     {#if albums}
       <div class="albums-head">
         <h2>{texts.nav.albums}</h2>
