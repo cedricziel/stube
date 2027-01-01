@@ -650,6 +650,8 @@ mod run_tests {
     async fn logged(script: &str, quiet: bool) -> (Result<Vec<u8>, Failure>, String) {
         let log = Log::default();
         let subscriber = tracing_subscriber::fmt()
+            // The digits of a time can match the ones a test looks for.
+            .without_time()
             .with_writer(log.clone())
             .with_ansi(false)
             .finish();
