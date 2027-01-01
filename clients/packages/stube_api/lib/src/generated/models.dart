@@ -4659,6 +4659,7 @@ class FilesNode {
     required this.size,
     required this.space,
     required this.version,
+    this.wholeSpace,
     this.etag,
   });
 
@@ -4689,6 +4690,9 @@ class FilesNode {
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
     version: json['version'] as int,
+    wholeSpace: json['whole_space'] == null
+        ? null
+        : json['whole_space'] as bool,
     etag: json['etag'] == null ? null : json['etag'] as String,
   );
 
@@ -4710,6 +4714,7 @@ class FilesNode {
   final int? size;
   final String space;
   final int version;
+  final bool? wholeSpace;
   final String? etag;
   Map<String, dynamic> toJson() => {
     'available': available,
@@ -4730,6 +4735,7 @@ class FilesNode {
     'size': size,
     'space': space,
     'version': version,
+    if (wholeSpace != null) 'whole_space': wholeSpace!,
   };
 }
 
@@ -4853,18 +4859,28 @@ class FilesPathItem {
     required this.id,
     required this.kind,
     required this.name,
+    this.wholeSpace,
   });
 
   factory FilesPathItem.fromJson(Map<String, dynamic> json) => FilesPathItem(
     id: json['id'] as String,
     kind: json['kind'] as String,
     name: json['name'] as String,
+    wholeSpace: json['whole_space'] == null
+        ? null
+        : json['whole_space'] as bool,
   );
 
   final String id;
   final String kind;
   final String name;
-  Map<String, dynamic> toJson() => {'id': id, 'kind': kind, 'name': name};
+  final bool? wholeSpace;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind,
+    'name': name,
+    if (wholeSpace != null) 'whole_space': wholeSpace!,
+  };
 }
 
 class FilesPlacedChild {
@@ -4887,6 +4903,7 @@ class FilesPlacedChild {
     required this.size,
     required this.space,
     required this.version,
+    this.wholeSpace,
     this.previous,
   });
 
@@ -4919,6 +4936,9 @@ class FilesPlacedChild {
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
     version: json['version'] as int,
+    wholeSpace: json['whole_space'] == null
+        ? null
+        : json['whole_space'] as bool,
     previous: json['previous'] == null ? null : json['previous'] as String,
   );
 
@@ -4940,6 +4960,7 @@ class FilesPlacedChild {
   final int? size;
   final String space;
   final int version;
+  final bool? wholeSpace;
   final String? previous;
   Map<String, dynamic> toJson() => {
     'available': available,
@@ -4960,6 +4981,7 @@ class FilesPlacedChild {
     'size': size,
     'space': space,
     'version': version,
+    if (wholeSpace != null) 'whole_space': wholeSpace!,
     if (previous != null) 'previous': previous!,
   };
 }
@@ -5285,6 +5307,7 @@ class FilesTrashItem {
     required this.size,
     required this.space,
     required this.version,
+    this.wholeSpace,
     this.originalAncestorIds,
     required this.originalPath,
     required this.purgeAt,
@@ -5319,6 +5342,9 @@ class FilesTrashItem {
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
     version: json['version'] as int,
+    wholeSpace: json['whole_space'] == null
+        ? null
+        : json['whole_space'] as bool,
     originalAncestorIds: json['original_ancestor_ids'] == null
         ? null
         : (json['original_ancestor_ids'] as List<dynamic>)
@@ -5348,6 +5374,7 @@ class FilesTrashItem {
   final int? size;
   final String space;
   final int version;
+  final bool? wholeSpace;
   final List<String>? originalAncestorIds;
   final String originalPath;
   final DateTime purgeAt;
@@ -5372,6 +5399,7 @@ class FilesTrashItem {
     'size': size,
     'space': space,
     'version': version,
+    if (wholeSpace != null) 'whole_space': wholeSpace!,
     if (originalAncestorIds != null)
       'original_ancestor_ids': originalAncestorIds!
           .map((item) => item)

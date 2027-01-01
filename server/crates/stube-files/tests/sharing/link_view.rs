@@ -273,6 +273,92 @@ async fn a_folder_link_reaches_nothing_above_or_beside_the_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_link_says_whether_a_whole_space_was_shared_and_not_whose() {
+    let v = view().await;
+    let mut tx = begin(v.db.db(), v.home).await;
+    let root: Uuid = sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes WHERE space_id = $1 AND parent_id IS NULL",
+    )
+    .bind(v.space)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (_, whole) = v.open("folder", root).await;
+    let (_, part) = v.open("folder", v.shared).await;
+
+    // A folder below the top is told apart for neither link, nor is anything in a listing.
+    for (token, id) in [(&whole, v.secret), (&part, v.shared)] {
+        let (_, item) = v.get(token, &format!("nodes/{id}")).await;
+        assert_eq!(item.get("whole_space"), None, "{item}");
+    }
+    let (_, path) = v.get(&part, &format!("nodes/{}/path", v.inside)).await;
+    let flags = |path: &serde_json::Value| -> Vec<bool> {
+        let items = path["items"].as_array().unwrap();
+        items.iter().map(|i| i["whole_space"] == true).collect()
+    };
+    assert_eq!(flags(&path), [false, false], "{path}");
+    let (_, listing) = v.get(&whole, &format!("folders/{root}/children")).await;
+    assert!(!listing.to_string().contains("whole_space"), "{listing}");
+
+    let (_, item) = v.get(&whole, &format!("nodes/{root}")).await;
+    assert_eq!(item["whole_space"], true, "{item}");
+    assert_eq!(item["space"], Uuid::nil().to_string(), "{item}");
+    assert_eq!(item["modified_by"], serde_json::Value::Null, "{item}");
+    let (_, path) = v.get(&whole, &format!("nodes/{}/path", v.secret)).await;
+    assert_eq!(flags(&path), [true, false], "{path}");
+
+    // Its owner is not told: to them it is their own.
+    let owner = app(&v.db, v.ctx.clone(), v.alice.clone(), "owner");
+    for at in ["", "/path"] {
+        let at = format!("/api/files/v1/nodes/{root}{at}");
+        let (status, body) = call(owner.clone(), Method::GET, &at, "owner", None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.to_string().contains("whole_space"), "{body}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_zip_of_a_whole_space_is_not_called_home() {
+    let v = view().await;
+    let mut tx = begin(v.db.db(), v.home).await;
+    let root: Uuid = sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes WHERE space_id = $1 AND parent_id IS NULL",
+    )
+    .bind(v.space)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (_, whole) = v.open("folder", root).await;
+    let (_, part) = v.open("folder", v.shared).await;
+
+    for (token, id, language, name) in [
+        (
+            &whole,
+            root,
+            "de-DE,de;q=0.9,en;q=0.5",
+            "Geteilte Dateien.zip",
+        ),
+        (&whole, root, "fr", "Shared files.zip"),
+        (&part, v.shared, "de", "Shared.zip"),
+    ] {
+        let (status, headers, _) = common::send(
+            v.web.clone(),
+            Method::GET,
+            &format!("/api/files/v1/folders/{id}/archive"),
+            token,
+            &[("accept-language", language)],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let said = headers["content-disposition"].to_str().unwrap();
+        assert!(said.contains(name), "{language}: {said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_file_link_reaches_only_its_file() {
     let v = view().await;
     let (_, token) = v.open("file", v.inside).await;

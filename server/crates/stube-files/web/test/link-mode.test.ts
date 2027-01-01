@@ -178,12 +178,11 @@ describe("Link mode", () => {
       (b) => b.textContent.trim() === name,
     );
 
-  // The server answers a link's visitor 403 there, and a whole space and a folder called "Home"
-  // look the same to them.
+  // The server answers a link's visitor 403 there; it says itself that this is a whole space.
   it("a_guest_is_never_asked_for_or_told_whose_space_it_is", async () => {
     const el = document.createElement("div");
     document.body.append(el);
-    const space = node(folderId(8), "Home", { parent: null });
+    const space = node(folderId(8), "Home", { parent: null, whole_space: true });
     const asked = vi.fn(() => new Response(null, { status: 403 }));
     const ctx = filesContext({
       route: `/folder/${DAY.id}`,
@@ -198,17 +197,27 @@ describe("Link mode", () => {
     const handle = mount(el, ctx);
     cleanup.push(() => handle.unmount());
     await waitFor(() => {
-      expect(crumbs(el)).toEqual(["Home", "Day 1"]);
+      expect(crumbs(el)).toEqual(["Shared files", "Day 1"]);
     });
     expect(rows(el)).toEqual([BEACH.id]);
     const up = el.querySelector("nav[aria-label=Breadcrumb] a");
     if (!up) throw new Error("no way up");
     fireEvent.click(up);
     await waitFor(() => {
-      expect(ctx.calls.window).toContainEqual(["setTitle", "Home"]);
+      expect(ctx.calls.window).toContainEqual(["setTitle", "Shared files"]);
     });
     expect(rows(el)).toEqual([DAY.id]);
+    expect(el.textContent).not.toContain("Home");
     expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("a_shared_folder_that_is_called_home_keeps_its_name_for_a_guest", async () => {
+    const own = node(folderId(8), "Home", { parent: null });
+    const { el, ctx } = open(own, folder(own, [BEACH]));
+    await waitFor(() => {
+      expect(crumbs(el)).toEqual(["Home"]);
+    });
+    expect(ctx.calls.window).toContainEqual(["setTitle", "Home"]);
   });
 
   it("names a mounted file and says the ZIP leaves it out", async () => {

@@ -65,6 +65,13 @@ export async function withOwner(
   return owner ? [{ ...first, shared_space: owner }, ...below] : path;
 }
 
+/** What a visitor of a link calls a folder: a whole space has the name of everybody's own. */
+export const visitorLabel = (
+  node: Pick<FileNode, "name" | "whole_space">,
+  sharedFiles: string,
+): string =>
+  node.whole_space && node.name === ROOT ? sharedFiles : node.name;
+
 /** What each folder of a path is called: above others, somebody's space goes by their name alone. */
 export const pathLabels = (
   path: readonly FileNode[],

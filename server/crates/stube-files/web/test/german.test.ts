@@ -176,6 +176,27 @@ it("opens_files_in_german", async () => {
   expect(await axeViolations(el)).toEqual([]);
 });
 
+it("a_guest_of_a_whole_space_reads_geteilte_dateien", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const space = node(HOME, "Home", { parent: null, whole_space: true });
+  const ctx = filesContext({
+    session: { kind: "link", locale: "de" },
+    intent: { kind: "open", objects: [{ id: space.id, type: "files/folder" }] },
+    api: folder(space, []),
+  });
+  const handle = await mountWindow(el, ctx);
+  windows.push(
+    () => handle.unmount(),
+    () => {
+      el.remove();
+    },
+  );
+  await within(el).findAllByText("Geteilte Dateien");
+  expect(ctx.calls.window).toContainEqual(["setTitle", "Geteilte Dateien"]);
+  expect(el.textContent).not.toContain("Home");
+});
+
 it("a_note_without_an_answer_is_told_in_german", async () => {
   const server = filled();
   const { api } = server;

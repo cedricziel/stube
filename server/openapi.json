@@ -4757,6 +4757,10 @@
             "description": "The row version (metadata `ETag`).",
             "format": "int64",
             "type": "integer"
+          },
+          "whole_space": {
+            "description": "Whether this is the top of a whole space; only a share link is told, and only when it is.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4897,6 +4901,10 @@
           "name": {
             "description": "The name.",
             "type": "string"
+          },
+          "whole_space": {
+            "description": "Whether this is the top of a whole space; only a share link is told, and only when it is.",
+            "type": "boolean"
           }
         },
         "required": [
