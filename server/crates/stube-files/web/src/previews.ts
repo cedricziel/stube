@@ -14,11 +14,15 @@ const WAIT = 3;
 const RETRY_WAIT = 30;
 /** The most failed requests for a picture while it stays in view. */
 const TRIES = 3;
-/** The types the server makes previews of. */
-const TYPES = new Set([
-  ...["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map(
+/** The types of photos, the only ones a share link gets previews of. */
+export const PHOTOS: ReadonlySet<string> = new Set(
+  ["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map(
     (type) => `image/${type}`,
   ),
+);
+/** The types the server makes previews of. */
+const TYPES: ReadonlySet<string> = new Set([
+  ...PHOTOS,
   "application/pdf",
   ...["mp4", "quicktime", "x-m4v", "3gpp", "webm", "x-matroska"].map(
     (type) => `video/${type}`,
@@ -47,10 +51,10 @@ interface Entry {
 const keyOf = (item: FileNode): string =>
   `${item.id}@${item.blake3 ?? String(item.version)}`;
 
-const previewed = (item: FileNode): boolean =>
+const previewed = (item: FileNode, types: ReadonlySet<string>): boolean =>
   item.kind === "file" &&
   item.origin === "managed" &&
-  TYPES.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
+  types.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
 
 /** A new version of a file is another address, so a cached picture is never an old one. */
 const pathOf = (
@@ -110,7 +114,7 @@ const pause = (wait: number, signal: AbortSignal): Promise<void> =>
     );
   });
 
-export function createPreviews(api: ApiAccess) {
+export function createPreviews(api: ApiAccess, types = TYPES) {
   const urls = new SvelteMap<string, string>();
   const entries = new Map<string, Entry>();
   /** Pictures that answered there is nothing to show, or no room to make it. */
@@ -255,7 +259,7 @@ export function createPreviews(api: ApiAccess) {
     watch:
       (item: FileNode) =>
       (el: Element): (() => void) | undefined => {
-        if (!previewed(item)) return undefined;
+        if (!previewed(item, types)) return undefined;
         const found = {
           key: keyOf(item),
           path: pathOf(item),
