@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
 use stube_ical::{Point, Resource};
 use stube_sdk::{
-    BoxFuture, Contributions, ModuleCtx, Problem, TxScope,
+    BoxFuture, Contributions, Language, ModuleCtx, Problem, TxScope,
     collections::added::{DeletionTable, Deletions},
     db::sqlx::{self, types::Json},
     jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
@@ -66,6 +66,21 @@ pub(crate) struct Summary {
     pub(crate) unreadable: bool,
 }
 
+impl Summary {
+    /// With the stand-in for an unreadable event in this language. The titles stay.
+    pub(crate) fn said_in(mut self, language: Language) -> Self {
+        if self.unreadable {
+            let name = if language.is_german() {
+                "Nicht lesbarer Termin"
+            } else {
+                "Unreadable event"
+            };
+            name.clone_into(&mut self.name);
+        }
+        self
+    }
+}
+
 const UNREADABLE: &str = "Unreadable event";
 
 fn point_text(point: &Point) -> String {
@@ -96,6 +111,15 @@ pub(crate) fn unreadable() -> Json<Summary> {
         starts_at: None,
         unreadable: true,
     })
+}
+
+/// The summary of a kept row: the stored one, else read from the payload when it was never
+/// stored, else the stand-in for an event that cannot be read.
+pub(crate) fn shown_summary(summary: Option<Json<Summary>>, payload: Option<&str>) -> Summary {
+    summary
+        .map(|Json(summary)| summary)
+        .or_else(|| payload.map(|payload| summary_of(payload).0))
+        .unwrap_or_else(|| unreadable().0)
 }
 
 /// The event as it was before it was removed, with the revision of the removal.

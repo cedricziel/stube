@@ -22,7 +22,7 @@ pub(crate) async fn target(
         let event = match action {
             "create_event" => added(args).await,
             "put_event" if args["if_match"].as_str().is_none() => new_event(args).await,
-            _ => existing(ctx, principal, args, false).await,
+            _ => existing(ctx, principal, args, false, false).await,
         };
         return Some(format!("{rings}: {event}"));
     }
@@ -35,18 +35,18 @@ pub(crate) async fn target(
                 to.as_deref().unwrap_or("Unknown calendar")
             ))
         }
-        "put_event" | "update_event" | "delete_event" => {
-            Some(existing(ctx, principal, args, true).await)
-        }
+        "delete_event" => Some(existing(ctx, principal, args, true, true).await),
+        "put_event" | "update_event" => Some(existing(ctx, principal, args, true, false).await),
         "move_event" => {
             let to = calendar(ctx, principal, args).await;
-            let event = existing(ctx, principal, args, false).await;
+            let event = existing(ctx, principal, args, false, false).await;
             let to = to.as_deref().unwrap_or("another calendar");
             Some(format!("To {to}: {event}"))
         }
         "delete_calendar" => Some(deleted::question(ctx, principal, args).await),
         "take_over_calendar" => Some(crate::take_over::question(ctx, principal, args).await),
         "update_calendar" => Some(manage::changed_calendar(ctx, principal, args).await),
+        "restore_event" => crate::deletions::question(ctx, principal, args).await,
         "core_share" | "core_update_share" => Some(gained(ctx, principal, args).await),
         _ => None,
     }
@@ -109,7 +109,7 @@ async fn added(args: &Value) -> String {
     });
     let found = read(move || {
         let source = create("new", Timestamp::now(), &fields.ok()?, &[]).ok()?;
-        describe(&source, &Days::All, "Repeats from", "")
+        describe(&source, &Days::All, "Repeats from", "", false)
     });
     found.await.unwrap_or_else(|| "A new event".to_owned())
 }
@@ -120,23 +120,30 @@ async fn new_event(args: &Value) -> String {
     let found = read(move || {
         // The limits that every stored event has passed.
         Resource::parse(&source)?;
-        describe(&source, &Days::All, "Repeats from", "")
+        describe(&source, &Days::All, "Repeats from", "", false)
     });
     found.await.unwrap_or_else(|| "A new event".to_owned())
 }
 
 /// The event that the arguments name, and with `placed` the calendar that it is in.
-async fn existing(ctx: &ModuleCtx, principal: &Principal, args: &Value, placed: bool) -> String {
+async fn existing(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    args: &Value,
+    placed: bool,
+    restorable: bool,
+) -> String {
     // A call that names no day for the following ones is refused.
     let days = Days::of(args).unwrap_or(Days::All);
-    let said = unread(&days);
-    let found = known(ctx, principal, args, days, placed).await;
+    let said = unread(&days, restorable);
+    let found = known(ctx, principal, args, days, placed, restorable).await;
     found.unwrap_or_else(|| said.to_owned())
 }
 
 /// Which days, when nobody may say more.
-fn unread(days: &Days) -> &'static str {
+fn unread(days: &Days, restorable: bool) -> &'static str {
     match days {
+        Days::All if restorable => "The whole event, restorable for 30 days",
         Days::All => "The whole event",
         Days::Only(_) => "Only one day",
         Days::From(_) => "One day and all following ones",
@@ -149,6 +156,7 @@ async fn known(
     args: &Value,
     days: Days,
     placed: bool,
+    restorable: bool,
 ) -> Option<String> {
     let id = named(args).ok()?;
     let mut store = Store::open(ctx, principal, false).await.ok()?;
@@ -160,7 +168,16 @@ async fn known(
         String::new()
     };
     store.commit().await.ok()?;
-    read(move || describe(&event.payload, &days, "The whole series, first on", &place)).await
+    read(move || {
+        describe(
+            &event.payload,
+            &days,
+            "The whole series, first on",
+            &place,
+            restorable,
+        )
+    })
+    .await
 }
 
 /// The text comes from outside, so it is not read on a thread that answers requests.
@@ -169,7 +186,18 @@ async fn read(work: impl FnOnce() -> Option<String> + Send + 'static) -> Option<
 }
 
 /// The days, with `series` before the first of several, then `place` and the title.
-fn describe(source: &str, days: &Days, series: &str, place: &str) -> Option<String> {
+fn describe(
+    source: &str,
+    days: &Days,
+    series: &str,
+    place: &str,
+    restorable: bool,
+) -> Option<String> {
+    let place = if restorable && matches!(days, Days::All) {
+        format!("{place}, restorable for 30 days")
+    } else {
+        place.to_owned()
+    };
     let whole = details(source, None).map(|found| found.fields);
     let (days, title) = match (days, whole) {
         (Days::Only(_) | Days::From(_), whole) => match days.details(source) {
@@ -181,7 +209,7 @@ fn describe(source: &str, days: &Days, series: &str, place: &str) -> Option<Stri
                 };
                 (said, found.fields.title)
             }
-            Err(_) => (unread(days).to_owned(), whole.ok()?.title),
+            Err(_) => (unread(days, false).to_owned(), whole.ok()?.title),
         },
         (Days::All, Ok(event)) if event.repeat == Repeat::Never => {
             (event.start.words(), event.title)
