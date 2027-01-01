@@ -3907,7 +3907,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Retry a failed run of one of your own workflow rules. An item already on the list is not added twice. Only a run shown as failed for a temporary failure or interrupted can be retried while its rule is on and unchanged since the run and the run is still kept. If access to the source was removed and given back, retry can be refused until you turn the rule off and on again. */
+        /** @description Retry a failed run of one of your own workflow rules. An item already on the list is not added twice. Only a run shown as failed for a temporary failure or interrupted can be retried while its rule is on and unchanged since the run and the run is still kept. If access to the source was removed and given back, retry can be refused. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. */
         post: operations["retryRun"];
         delete?: never;
         options?: never;
@@ -29580,7 +29580,7 @@ export interface operations {
                         items: {
                             /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
                             available: boolean;
-                            /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back; turning the rule off and on again restores retrying. Omitted when available is false. */
+                            /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
                             can_retry?: boolean;
                             /**
                              * Format: date-time
@@ -29681,7 +29681,7 @@ export interface operations {
                     "application/json": {
                         /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
                         available: boolean;
-                        /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back; turning the rule off and on again restores retrying. Omitted when available is false. */
+                        /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
                         can_retry?: boolean;
                         /**
                          * Format: date-time
@@ -29774,7 +29774,7 @@ export interface operations {
                     "application/json": {
                         /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
                         available: boolean;
-                        /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back; turning the rule off and on again restores retrying. Omitted when available is false. */
+                        /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
                         can_retry?: boolean;
                         /**
                          * Format: date-time
@@ -29814,7 +29814,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Missing workflow scope, the source or list of the run is not available, or access to the source was removed and given back, which ended the run's permission; turn the rule off and on again */
+            /** @description Missing workflow scope, the source or list of the run is not available, or access to the source was removed and given back, which ended the run's permission. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only */
             403: {
                 headers: {
                     [name: string]: unknown;

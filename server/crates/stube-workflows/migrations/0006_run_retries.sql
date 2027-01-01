@@ -1,7 +1,8 @@
 -- Rollback: disable Workflows subscriptions and drain workers, then run the
 -- rollback SQL in one transaction. The previous binary refuses to start while
--- version 6 is recorded. Restore the pre-upgrade backup first if the Job IDs,
--- retry counts or refused marks must be retained.
+-- version 6 is recorded. The rollback drops these values; to keep the Job IDs,
+-- retry counts or refused marks, take a backup after disabling and draining and
+-- before the rollback SQL.
 -- ROLLBACK SQL BEGIN
 -- ALTER TABLE m_workflows.runs DROP CONSTRAINT runs_retries_check;
 -- ALTER TABLE m_workflows.runs DROP COLUMN retries;

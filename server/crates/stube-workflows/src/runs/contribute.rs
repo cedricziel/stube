@@ -85,7 +85,7 @@ fn run_schema() -> Value {
                 "description": "Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; interrupted when its work ended before the run could report a result, for example because the work was cancelled or the worker stopped; not_accepted when the action did not accept the request or refused it. Null while waiting or after success. Omitted when available is false."
             },
             "uncertain": {"type": "boolean", "description": "True means the item may already be on the list. False on a succeeded run means it was added; on any other run it was not added. Omitted when available is false."},
-            "can_retry": {"type": "boolean", "description": "True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back; turning the rule off and on again restores retrying. Omitted when available is false."},
+            "can_retry": {"type": "boolean", "description": "True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false."},
             "created_at": {"type": "string", "format": "date-time", "description": "When the run was created. Omitted when available is false."},
             "updated_at": {"type": "string", "format": "date-time", "description": "When the run last changed. Omitted when available is false."}
         }
@@ -173,13 +173,13 @@ fn add_routes(out: &mut Contributions, run: &Value, page: &Value) -> Result<(), 
     let retry_op = operation(json!({
         "operationId": "retryRun",
         "tags": ["workflows"],
-        "description": "Retry a failed run of one of your own workflow rules. An item already on the list is not added twice. Only a run shown as failed for a temporary failure or interrupted can be retried while its rule is on and unchanged since the run and the run is still kept. If access to the source was removed and given back, retry can be refused until you turn the rule off and on again.",
+        "description": "Retry a failed run of one of your own workflow rules. An item already on the list is not added twice. Only a run shown as failed for a temporary failure or interrupted can be retried while its rule is on and unchanged since the run and the run is still kept. If access to the source was removed and given back, retry can be refused. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only.",
         "parameters": [
             {"in": "path", "required": true, "name": "id", "description": "Run UUID, the last part of its global ID", "schema": {"type": "string", "format": "uuid"}}
         ],
         "responses": {
             "200": {"description": "The run, now waiting for a new attempt", "content": {"application/json": {"schema": run.clone()}}},
-            "403": problem("Missing workflow scope, the source or list of the run is not available, or access to the source was removed and given back, which ended the run's permission; turn the rule off and on again"),
+            "403": problem("Missing workflow scope, the source or list of the run is not available, or access to the source was removed and given back, which ended the run's permission. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only"),
             "404": problem("Unknown, hidden or another member's run"),
             "409": problem("The rule is off or changed since the run, the run cannot be retried, or it is no longer kept")
         }
@@ -237,7 +237,7 @@ fn add_tools(
         ToolSpec::builder(
             "retry_run",
             "Retry workflow run",
-            "Retry one of your own workflow runs by its local UUID. An item already on the list is not added twice. Only a run shown as failed for a temporary failure or interrupted can be retried while its rule is on and unchanged since the run and the run is still kept; other states conflict with 409. If access to the source was removed and given back, retry can be refused until you turn the rule off and on again.",
+            "Retry one of your own workflow runs by its local UUID. An item already on the list is not added twice. Only a run shown as failed for a temporary failure or interrupted can be retried while its rule is on and unchanged since the run and the run is still kept; other states conflict with 409. If access to the source was removed and given back, retry can be refused. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only.",
         )
         .title_in("de", "Eigenen Lauf erneut versuchen")
         .input_schema(get_input)
