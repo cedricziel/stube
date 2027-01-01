@@ -220,10 +220,13 @@ pub fn jpeg_with_exif(tiff: &[u8]) -> Vec<u8> {
 /// A HEIF file whose Exif item carries `tiff`.
 #[must_use]
 pub fn heic_with_exif(tiff: &[u8]) -> Vec<u8> {
-    let mut payload = vec![0, 0, 0, 0];
-    payload.extend_from_slice(b"Exif\0\0");
-    payload.extend_from_slice(tiff);
+    heic_with_exif_item(&[&[0, 0, 0, 6], &b"Exif\0\0"[..], tiff].concat())
+}
 
+/// A HEIF file whose Exif item is `payload` as it stands: four bytes that say how far after
+/// them the TIFF header is, then the data.
+#[must_use]
+pub fn heic_with_exif_item(payload: &[u8]) -> Vec<u8> {
     let mut infe = Vec::from([2_u8, 0, 0, 0]);
     infe.extend_from_slice(&1_u16.to_be_bytes());
     infe.extend_from_slice(&0_u16.to_be_bytes());
@@ -254,7 +257,7 @@ pub fn heic_with_exif(tiff: &[u8]) -> Vec<u8> {
 
     let mut file = ftyp;
     file.extend_from_slice(&bbox(*b"meta", &meta));
-    file.extend_from_slice(&bbox(*b"mdat", &payload));
+    file.extend_from_slice(&bbox(*b"mdat", payload));
     file
 }
 
@@ -420,7 +423,7 @@ mod tests {
         assert_eq!(&blob[4..8], b"ftyp");
         assert_eq!(&blob[24..28], b"meta");
         // The Exif payload is the four-byte TIFF offset followed by the TIFF blob.
-        let mut marked = vec![0_u8; 4];
+        let mut marked = vec![0_u8, 0, 0, 6];
         marked.extend_from_slice(b"Exif\0\0");
         marked.extend_from_slice(&tiff);
         let at = blob
