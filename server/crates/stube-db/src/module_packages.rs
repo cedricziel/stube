@@ -50,6 +50,8 @@ pub struct Checked<'a> {
     pub manifest: &'a [u8],
     /// `module.wasm`.
     pub component: &'a [u8],
+    /// [`digest`] of both.
+    pub sha256: [u8; 32],
     /// What the module's actions do, for the review.
     pub actions: Value,
 }
@@ -165,7 +167,7 @@ pub async fn ready(db: &Db, id: Uuid, checked: &Checked<'_>) -> Result<bool, DbE
     .bind(checked.module_name)
     .bind(checked.manifest)
     .bind(checked.component)
-    .bind(digest(checked.manifest, checked.component).as_slice())
+    .bind(checked.sha256.as_slice())
     .bind(&checked.actions)
     .execute(tx.conn())
     .await?;

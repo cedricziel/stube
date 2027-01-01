@@ -83,6 +83,11 @@ async fn main() -> ExitCode {
         tracing::warn!(%error, "OTLP exporter unavailable; traces are not exported");
     }
 
+    let beside = stube::module_packages::Beside {
+        claimed: outside.claimed(),
+        modules: Box::new(move || outside.beside(modules())),
+    };
+    let loaded = loaded.installing(std::sync::Arc::new(beside));
     let exit = match server::serve(loaded, axum::Router::new(), stube::shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

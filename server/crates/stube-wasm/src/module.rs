@@ -1,4 +1,4 @@
-//! Makes a package from the operator's folder a module like any other (design D3 and D7).
+//! Makes a package a module like any other (design D3 and D7).
 
 use std::fmt::Write as _;
 use std::io::Read as _;
@@ -11,7 +11,7 @@ use axum::http::Method;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use nix::fcntl::OFlag;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use stube_sdk::http::{HouseholdPrincipal, Json};
@@ -77,6 +77,35 @@ struct Described {
     contract: String,
 }
 
+impl Described {
+    fn read(manifest: &[u8]) -> Result<Self, PackageError> {
+        let described: Self = toml::from_slice(manifest)?;
+        let length = described.name.chars().count();
+        if !(1..=40).contains(&length)
+            || described.name.trim() != described.name
+            || described.name.chars().any(char::is_control)
+        {
+            return Err(PackageError::Name);
+        }
+        Ok(described)
+    }
+}
+
+/// What an action can do, for the person who decides whether to install its module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Offer<'a> {
+    /// The action's name.
+    pub action: &'a str,
+    /// Its title in English.
+    pub title: &'a str,
+    /// What assistants are told about it.
+    pub description: &'a str,
+    /// What it does to records.
+    pub effect: Rights,
+    /// Whether an assistant asks the member before every call.
+    pub asks: bool,
+}
+
 struct Action {
     spec: ToolSpec,
     input: ObjectSchema,
@@ -119,13 +148,14 @@ impl std::fmt::Debug for Package {
     }
 }
 
-/// The contract wants names that live as long as the server. Packages are read once, at startup.
+/// The contract wants names that live as long as the server. Packages are read at startup and
+/// when an administrator asks for a version, so this stays small.
 fn keep(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
-/// Bytes of `module.toml`.
-const MANIFEST: usize = 64 << 10;
+/// Most bytes of `module.toml`.
+pub const MANIFEST: usize = 64 << 10;
 
 /// The bytes of one file. A device or a pipe could keep the server from starting, so only a
 /// regular file is read, and never more than `limit` of it. Opening never waits, and the open
@@ -174,19 +204,30 @@ impl Package {
     ///
     /// See [`PackageError`].
     pub async fn read(host: &Host, folder: &Path) -> Result<Self, PackageError> {
-        let described: Described = toml::from_slice(&read(folder, "module.toml", MANIFEST).await?)?;
+        let described = Described::read(&read(folder, "module.toml", MANIFEST).await?)?;
         if folder.file_name() != Some(described.id.as_ref()) {
             return Err(PackageError::Folder(described.id));
         }
-        let length = described.name.chars().count();
-        if !(1..=40).contains(&length)
-            || described.name.trim() != described.name
-            || described.name.chars().any(char::is_control)
-        {
-            return Err(PackageError::Name);
-        }
-        let bytes = read(folder, "module.wasm", host.limits.component).await?;
-        let component = host.load(&bytes)?;
+        let component = read(folder, "module.wasm", host.limits.component).await?;
+        Self::build(host, described, &component).await
+    }
+
+    /// The package made of the bytes of `module.toml` and `module.wasm`. Nothing says yet
+    /// whether its ID is a valid one.
+    ///
+    /// # Errors
+    ///
+    /// See [`PackageError`].
+    pub async fn from_files(
+        host: &Host,
+        manifest: &[u8],
+        component: &[u8],
+    ) -> Result<Self, PackageError> {
+        Self::build(host, Described::read(manifest)?, component).await
+    }
+
+    async fn build(host: &Host, described: Described, bytes: &[u8]) -> Result<Self, PackageError> {
+        let component = host.load(bytes)?;
         let actions = component.tools().await.map_err(PackageError::Tools)?;
         let actions = actions.into_iter().map(action).collect::<Result<_, _>>()?;
         Ok(Self {
@@ -195,7 +236,7 @@ impl Package {
                 name: keep(described.name),
                 version: keep(described.version),
                 contract: keep(described.contract),
-                digest: Sha256::digest(&bytes)
+                digest: Sha256::digest(bytes)
                     .iter()
                     .fold(String::new(), |mut hex, byte| {
                         let _ = write!(hex, "{byte:02x}");
@@ -212,6 +253,23 @@ impl Package {
     #[must_use]
     pub fn id(&self) -> &'static str {
         self.inner.id
+    }
+
+    /// The module's name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.inner.name
+    }
+
+    /// What its actions can do, in the order of the component.
+    pub fn offers(&self) -> impl Iterator<Item = Offer<'_>> {
+        self.inner.actions.iter().map(|action| Offer {
+            action: &action.spec.action,
+            title: &action.spec.title,
+            description: &action.spec.description,
+            effect: action.rights,
+            asks: action.spec.always_confirm,
+        })
     }
 
     /// The module's version.
@@ -237,6 +295,11 @@ fn action(tool: Tool) -> Result<Action, PackageError> {
     let slug = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_';
     if name.is_empty() || !name.bytes().all(slug) {
         return Err(refuse("may only have a-z, 0-9 and _ in its name".into()));
+    }
+    let stored = |text: &str| !text.contains(|c: char| c.is_control() && !"\n\r\t".contains(c));
+    let mut titles = tool.title_in.iter().map(|(_, title)| title);
+    if !(stored(&tool.title) && stored(&tool.description) && titles.all(|title| stored(title))) {
+        return Err(refuse("has control characters in its texts".into()));
     }
     if !tool.extra_scopes.is_empty() {
         return Err(refuse("asks for scopes of its own".into()));
@@ -582,9 +645,8 @@ mod tests {
         assert_eq!(status(true), 500);
     }
 
-    #[test]
-    fn translated_title_reaches_the_consent_page() {
-        let tool = Tool {
+    fn add_item() -> Tool {
+        Tool {
             always_confirm: false,
             may_always_confirm: None,
             transactional_replay: false,
@@ -605,8 +667,41 @@ mod tests {
             exposure: wit::Exposure::Internal,
             output_trust: wit::OutputTrust::Trusted,
             rest_counterpart: None,
-        };
-        let action = action(tool).unwrap_or_else(|error| panic!("{error}"));
+        }
+    }
+
+    #[test]
+    fn text_that_cannot_be_stored_is_refused() {
+        let german = vec![("de".into(), "Artikel\0".into())];
+        for tool in [
+            Tool {
+                title: "Add\0".into(),
+                ..add_item()
+            },
+            Tool {
+                description: "Adds.\u{1b}[2J".into(),
+                ..add_item()
+            },
+            Tool {
+                title_in: german,
+                ..add_item()
+            },
+        ] {
+            assert!(matches!(action(tool), Err(PackageError::Action { .. })));
+        }
+        let lines = "Adds an item.\n\tAsks for its name.".into();
+        assert!(
+            action(Tool {
+                description: lines,
+                ..add_item()
+            })
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn translated_title_reaches_the_consent_page() {
+        let action = action(add_item()).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(action.spec.title_in["de"], "Artikel hinzufügen");
     }
 }

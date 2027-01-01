@@ -47,6 +47,20 @@ impl Found {
         &self.left_out
     }
 
+    /// The IDs that the left-out packages give, and the names of their folders, because a
+    /// broken package may not tell its ID.
+    #[must_use]
+    pub fn claimed(&self) -> Vec<String> {
+        let folders = self.left_out.iter();
+        folders
+            .flat_map(|(folder, _)| {
+                let name = folder.file_name().and_then(|name| name.to_str());
+                [Package::claimed_id(folder), name.map(str::to_owned)]
+            })
+            .flatten()
+            .collect()
+    }
+
     /// Logs what was found. Packages are read before logging is set up, because they can have
     /// a configuration section of their own.
     pub fn report(&self) {

@@ -536,6 +536,7 @@ pub(crate) mod tests {
                 &stube_thumbnails::ThumbnailsHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
                 &crate::household_jobs::InstanceApiHandle::default(),
+                &crate::module_packages::ApiHandle::default(),
                 &crate::module_purge::ApiHandle::default(),
                 &crate::settings::ApiHandle::default(),
                 &crate::exports::ApiHandle::default(),

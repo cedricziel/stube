@@ -18,6 +18,7 @@ mod instance_audit;
 pub mod instance_settings;
 mod mcp_dispatch;
 pub mod metrics;
+pub mod module_packages;
 pub mod module_purge;
 pub mod objects;
 mod scratch;
