@@ -201,7 +201,7 @@ A view link SHALL hand out the small preview of a JPEG, PNG, WebP, GIF, AVIF, HE
 #### Scenario: A file outside the folder
 
 - **WHEN** a guest asks for the small preview of a file outside the link and of one that does not exist
-- **THEN** both answers are the same `404` `urn:stube:problem:not-found`, given before the file's type or content is looked at
+- **THEN** both answers are the same `404` `urn:stube:problem:not-found`, given before the file's type or content is looked at and after the same time
 
 #### Scenario: A long list and an opened photo
 

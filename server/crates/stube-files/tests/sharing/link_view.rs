@@ -560,6 +560,12 @@ async fn a_guest_gets_no_picture_outside_the_link() {
     }
     let nowhere = v.small(&token, Uuid::now_v7()).await;
     assert_eq!(v.small(&token, beside).await, nowhere);
+    // Nor does the time tell: checking the access to a file that is there takes longer.
+    for id in [beside, above, Uuid::now_v7()] {
+        let asked = std::time::Instant::now();
+        v.small(&token, id).await;
+        assert!(asked.elapsed() >= std::time::Duration::from_millis(50));
+    }
     assert_eq!(v.thumbnails.asked().len(), 0);
 }
 
