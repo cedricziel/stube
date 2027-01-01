@@ -1,6 +1,6 @@
 <script lang="ts">
   import { keepFresh, LIST_MS } from "./fresh.ts";
-  import { FACES, type FacesHere } from "./faces.ts";
+  import { FACES, facesAreOn, type FacesHere } from "./faces.ts";
   import { onMount, setContext, tick, untrack } from "svelte";
   import {
     SvelteMap,
@@ -77,16 +77,13 @@
     MAP_PATH,
     parseAreaRoute,
     parseAssetRoute,
+    parsePersonRoute,
+    PEOPLE_PATH,
+    personPath,
     type Section,
   } from "./routes.ts";
   import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
-  import {
-    facesAreOn,
-    parsePersonRoute,
-    PEOPLE_PATH,
-    personPath,
-  } from "./people.ts";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
   import { photosTexts, translated } from "./texts/index.ts";

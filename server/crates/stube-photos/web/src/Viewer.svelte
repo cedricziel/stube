@@ -22,7 +22,7 @@
   } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { clientOf } from "./client.ts";
-  import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
+  import { fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
     motionUrl,
@@ -151,7 +151,11 @@
   const panelId = $props.id();
   let infoOpen = $state(false);
   /** The read for one asset; the panel shows it only while `id` is the asset on screen. */
-  let details = $state<{ id: string; value: AssetDetails } | null>(null);
+  let details = $state.raw<{
+    id: string;
+    value: AssetDetails;
+    words: typeof import("./asset-rows.ts");
+  } | null>(null);
   let problem = $state<{ id: string; error: unknown } | null>(null);
   const index = $derived(items.findIndex((item) => item.id === assetId));
   const asset = $derived(items[index]);
@@ -538,10 +542,13 @@
     }
     if (!id) return;
     const controller = new AbortController();
-    fetchAsset(api, { id }, controller.signal, texts.details.failed).then(
-      (value) => {
+    Promise.all([
+      fetchAsset(api, { id }, controller.signal, texts.details.failed),
+      import("./asset-rows.ts"),
+    ]).then(
+      ([value, words]) => {
         if (controller.signal.aborted) return;
-        details = { id, value };
+        details = { id, value, words };
         problem = null;
       },
       (error: unknown) => {
@@ -1190,9 +1197,9 @@
             <Spinner label={texts.details.loading} />
           {:else if shownProblem}
             <p class="problem">{unavailable}</p>
-          {:else if shownDetails}
+          {:else if details && shownDetails}
             <dl>
-              {#each detailRows(shownDetails, locale, texts) as [term, value] (term)}
+              {#each details.words.detailRows(shownDetails, locale, texts) as [term, value] (term)}
                 <dt>{term}</dt>
                 <dd>{value}</dd>
               {/each}

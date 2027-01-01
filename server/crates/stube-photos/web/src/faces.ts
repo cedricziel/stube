@@ -22,6 +22,15 @@ export interface FacesHere {
 export const facesHere = (): FacesHere | undefined =>
   getContext<FacesHere | undefined>(FACES);
 
+/** Whether the household lets Stube recognise faces; an older server never does. */
+export async function facesAreOn(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const { data } = await clientOf(api).GET("/api/photos/v1/status", { signal });
+  return data.intelligence?.faces?.enabled ?? false;
+}
+
 /** The faces in a photo, from left to right. */
 export async function readFaces(
   api: ApiAccess,
