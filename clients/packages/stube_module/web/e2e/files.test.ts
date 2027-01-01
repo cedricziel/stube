@@ -427,12 +427,19 @@ describe("the real Files bundle in the host page", () => {
   });
 
   it("follows the app's theme", async () => {
+    const transition = () =>
+      page.evaluate(() => {
+        const button = document.getElementById("module")!.shadowRoot!.querySelector("button.button")!;
+        return getComputedStyle(button).transitionDuration;
+      });
+    expect(await transition()).not.toBe("0s");
     await page.evaluate(() =>
       (window as any).__stubeBridgePush("theme", { scheme: "dark", contrast: "more", reducedMotion: true }),
     );
     await expect
       .poll(() => page.evaluate(() => ({ ...document.documentElement.dataset })))
       .toMatchObject({ theme: "dark", contrast: "more", motion: "reduce" });
+    expect(await transition()).toBe("0s");
   });
 
   it("gives the module and the app no token", async () => {

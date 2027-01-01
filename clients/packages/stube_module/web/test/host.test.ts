@@ -445,6 +445,17 @@ describe("host page", () => {
     expect(schemes).toEqual(["dark"]);
   });
 
+  it("reduced_motion_reaches_the_styles_of_the_module", async () => {
+    const run = await mountFiles({ config: { theme: { ...CONFIG.theme, reducedMotion: true } } });
+    const container = document.getElementById("module")!.shadowRoot!.querySelector<HTMLElement>(".module")!;
+    expect({ ...container.dataset }).toEqual({ motion: "reduce" });
+
+    run.host.theme({ reducedMotion: false });
+    expect(container.dataset.motion).toBe("normal");
+    run.host.theme({ reducedMotion: true });
+    expect(container.dataset.motion).toBe("reduce");
+  });
+
   it("text_follows_the_text_size_of_the_phone", async () => {
     const scale = () => document.documentElement.style.getPropertyValue("--text-scale");
     const run = await mountFiles({ config: { theme: { ...CONFIG.theme, textScale: 1.5 } } });

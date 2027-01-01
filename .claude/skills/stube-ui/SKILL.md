@@ -193,7 +193,7 @@ Check each of these before a component or view is done:
 - [ ] Status never relies on colour alone: an icon and a word go with every status colour.
 - [ ] Text and controls meet contrast (4.5:1 for text, 3:1 for focus rings and control borders) in Day, Evening and high contrast; using token roles keeps you there.
 - [ ] Targets are at least `--target-min` (24 px), and `--touch-target` (44 px) in compact mode.
-- [ ] Under reduced motion, window, popover and menu movement becomes a fade of at most `--duration-fast`; busy indicators may keep a slow pulse. Select on `:global([data-motion="reduce"])`, not the media query: the shell sets the attribute from the system setting or the person's preference, on the page and inside every module's shadow root.
+- [ ] Under reduced motion, window, popover and menu movement becomes a fade of at most `--duration-fast`; busy indicators may keep a slow pulse. Select on `:global([data-motion="reduce"])`, not the media query: the shell sets the attribute from the system setting or the person's preference, on the page and inside every module's shadow root. Hub's page does the same in `host.js`. In Flutter, ask `reducedMotionOf`.
 - [ ] Changes that happen out of sight (selection counts, saved, failed) are announced in a live region.
 - [ ] Tests cover the states (empty, loading, error, populated), the keyboard behaviour and an axe check (`axeViolations` in `web/packages/ui/test/axe.ts`).
 

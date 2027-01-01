@@ -313,7 +313,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     final near = position.minScrollExtent + position.viewportDimension;
     if (position.pixels > near) _controller.jumpTo(near);
     final motion = Theme.of(context).extension<StubeTokens>()!.motion;
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (reducedMotionOf(context)) {
       _controller.jumpTo(position.minScrollExtent);
     } else {
       unawaited(

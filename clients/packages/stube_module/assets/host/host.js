@@ -596,6 +596,13 @@ export async function startHost(env) {
     const container = document.createElement("div");
     container.className = "module";
     container.style.blockSize = "100%";
+    // Styles in the shadow root cannot select on the page's attributes, so motion is repeated
+    // here. Theme and contrast reach them as inherited token values.
+    const reflectMotion = () => {
+      container.dataset.motion = root.dataset.motion;
+    };
+    reflectMotion();
+    theme.state.onChange(reflectMotion);
     for (const href of styles) document.head.append(stylesheet(href));
     const links = [...styles, ...bundle.css].map(stylesheet);
     const loaded = links.map(
