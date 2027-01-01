@@ -40,7 +40,7 @@ private final class FakeServer: URLProtocol {
 }
 
 /// The example that Hub's `watch_shopping_test.dart` reads too.
-private struct Example {
+struct Example {
   let fields: [String: Any]
   let answers: [String: Data]
 
@@ -72,17 +72,22 @@ private struct Example {
     _ store: WatchMemory = WatchMemory(), _ tokens: WatchTokens = WatchTokens(["r0"]),
     _ change: @escaping @Sendable (URLRequest) throws -> (Int, Data)? = { _ in nil }
   ) throws -> DirectLists {
-    let server = FakeServer.start { [answers] request in
+    let answer: FakeServer.Answer = { [answers] request in
       if let other = try change(request) { return other }
       return answers[Self.asked(request)].map { (200, $0) } ?? (404, Data())
     }
+    let server = FakeServer.start(answer)
     try store.save(
       StoredWatchSignIn(
         server: server, household: "home", name: "Home", account: "me", refreshToken: "r0"))
     return DirectLists(
       signIn: WatchSignIn(
         store: store, session: FakeServer.session, now: { tokens.now },
-        send: { try await tokens.send($0) }))
+        send: { [answer] in
+          guard $0.url!.path.hasPrefix("/api") else { return try await tokens.send($0) }
+          let (status, data) = try answer($0)
+          return (data, status)
+        }))
   }
 }
 
@@ -109,7 +114,7 @@ struct DirectListsTests {
     #expect(member["server"]?.hasPrefix("https://") == true)
     #expect(page as NSDictionary == example.page)
 
-    // The phone stays away: the list stays, and nothing can be changed.
+    // The phone stays away: the list stays, and nothing goes through the phone.
     let item = try #require(reader.page?.remaining.first)
     reader.losePhone()
     #expect(reader.page?.name == "Market")
@@ -235,18 +240,19 @@ struct WatchWayTests {
     #expect(way(reader, "today", false, false) == .phone)
     #expect(way(reader, "assigned", false, false) == .meeting)
     #expect(way(reader, "l", false, true) == .meeting)
-    #expect(way(reader, "l", true, false) == .meeting)
+    #expect(way(reader, "l", true, true) == .meeting)
+    #expect(way(reader, "l", true, false) == .server)
     read(&reader, response, direct: true)
     #expect(way(reader, nil, false, true) == .meeting)
     let met = reader.meet(response)
     #expect(met)
-    #expect(way(reader, "l", true, false) == .phone)
+    #expect(way(reader, "l", true, true) == .phone)
     #expect(way(reader, "assigned", false, false) == .phone)
     let refused = reader.meet(["status": "signedOut"])
     #expect(!refused)
   }
 
-  @Test func aTapOnAServerPageGoesThroughThePhone() throws {
+  @Test func thePhoneTakesATapOnAServerPage() throws {
     var reader = Shopping()
     read(&reader, response, direct: true)
     _ = reader.meet(response)
@@ -272,16 +278,16 @@ struct WatchWayTests {
       "items": [], "lists": [], "zone": "Europe/Berlin", "calendarAvailable": true, "chores": [],
     ]
     read(&reader, day, direct: false)
-    #expect(!reader.readOnly)
+    #expect(!reader.phoneAway)
     reader.interrupt(holding: true)
     reader.losePhone()
     #expect(reader.page == nil)
     #expect(reader.pageForList("today") == nil)
     #expect(reader.pageForList("l") != nil)
-    #expect(reader.readOnly && !reader.holding && !reader.interrupted)
+    #expect(reader.phoneAway && !reader.holding && !reader.interrupted)
     #expect(reader.begin().list == nil)
     reader.findPhone()
-    #expect(!reader.readOnly)
+    #expect(!reader.phoneAway)
   }
 
   @Test func aReadFromTheServerOutlivesThePhone() {
