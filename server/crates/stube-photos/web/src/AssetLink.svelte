@@ -7,7 +7,7 @@
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
   import Viewer from "./Viewer.svelte";
-  import { fetchAsset, fileDate, type AssetDetails } from "./asset.ts";
+  import { fetchAsset, noCaptureDate, type AssetDetails } from "./asset.ts";
   import type { TimelineAsset } from "./timeline.ts";
   import { photosTexts } from "./texts/index.ts";
 
@@ -62,7 +62,7 @@
     return {
       id: wanted,
       taken_local: details.taken_local,
-      ...(fileDate(details) !== undefined && { no_capture_date: true }),
+      ...(noCaptureDate(details) && { no_capture_date: true }),
       w: details.width ?? null,
       h: details.height ?? null,
       kind: details.kind,

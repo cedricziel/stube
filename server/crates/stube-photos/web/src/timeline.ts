@@ -163,7 +163,7 @@ export function takenText(
 }
 
 /** The day `taken` names, which is the same for every viewer, in words; the text itself when it is no time. */
-function dayText(taken: string, locale?: string): string {
+export function dayText(taken: string, locale?: string): string {
   const day = new Date(`${taken.slice(0, 10)}T00:00:00Z`);
   return Number.isNaN(day.getTime())
     ? taken

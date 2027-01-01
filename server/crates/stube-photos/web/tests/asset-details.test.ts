@@ -44,11 +44,17 @@ describe("the Date row", () => {
     expect(dateRow({}, "de")).toBe("12. Juli 2026 um 10:00:00 (time zone unknown)");
   });
 
-  it("says that a photo without a capture date shows the date of its file", () => {
-    const undated = { taken_at: "2026-07-12T10:00:00Z", sources: { taken: "file-time" } };
-    expect(dateRow(undated, "en-GB")).toMatch(
-      /^12 July 2026(,| at) \d\d:00:00 \(no capture date; this is when the file was added or last changed\)$/,
-    );
+  it("names_only_the_day_a_photo_without_a_capture_date_is_listed_under", () => {
+    for (const time of ["00:05:00", "23:55:00"]) {
+      const undated = {
+        taken_local: `2026-07-12 ${time}`,
+        taken_at: `2026-07-12T${time}Z`,
+        sources: { taken: "file-time" },
+      };
+      expect(dateRow(undated, "en-GB")).toBe(
+        "12 July 2026 (no capture date; this is the day the file was added or last changed)",
+      );
+    }
   });
 
   it("says that the date was read from the file name", () => {
