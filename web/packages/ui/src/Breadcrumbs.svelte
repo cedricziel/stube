@@ -78,6 +78,8 @@
     align-items: center;
     gap: var(--space-1);
     color: var(--ink-muted);
+    /* A word wider than the path breaks; it would push the page wider. */
+    overflow-wrap: anywhere;
   }
   a {
     border-radius: var(--radius-xs);

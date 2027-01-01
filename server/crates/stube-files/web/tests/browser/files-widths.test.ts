@@ -243,6 +243,35 @@ describe("A larger font in the browser", () => {
   );
 });
 
+describe("A long word in the path", () => {
+  // The fallback font differs between computers; wide letters stand in for a wide one.
+  it.each([0, 0.1, 0.25])(
+    "breaks_instead_of_widening_the_window_with_letters_%f_em_apart",
+    async (apart) => {
+      const root = document.documentElement.style;
+      root.fontSize = "32px";
+      root.setProperty("--text-scale", "2");
+      const sheet = document.createElement("style");
+      sheet.textContent = `.trail * { letter-spacing: ${String(apart)}em }`;
+      document.head.append(sheet);
+      cleanup.push(() => {
+        sheet.remove();
+      });
+      const el = await open(320);
+      await fits(el);
+      const names = [...el.querySelectorAll(".trail li > :last-child")];
+      expect(names.length).toBeGreaterThan(1);
+      for (const name of names)
+        expect(
+          name.getBoundingClientRect().right,
+          name.textContent,
+        ).toBeLessThanOrEqual(
+          el.querySelector(".trail")?.getBoundingClientRect().right ?? 0,
+        );
+    },
+  );
+});
+
 describe("Details as a page of their own", () => {
   const MANY = Array.from({ length: 60 }, (_, i) =>
     node(fileId(100 + i), `page ${String(i).padStart(2, "0")}.pdf`, {
