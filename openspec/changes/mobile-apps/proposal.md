@@ -35,7 +35,7 @@ REST endpoints and MCP tools: this change adds none. It consumes the core endpoi
 
 - Push notifications through APNs or FCM: they would route household data through Apple or Google. The apps sync on open and in background windows, and backup does not need push.
 - "Free up space" (deleting backed-up originals from the phone), shared-library backup, and background backup of the iCloud Shared Library or other people's shared albums.
-- A map view in the Photos app: map tiles need a tile source, and choosing one (self-hosted or third-party, with location leakage) belongs to the photos module and client-architecture. The map stays available in the web desktop and in the General app's photos webview if the photos web bundle offers it.
+- Streets on the map of the Photos app and Hub. The map itself, with the world that ships in the server and no tile source, is group 25 of the photos change (its SA-14).
 - Dedicated native Files or Music clients are separate changes. General hosts their web bundles and keeps the Music player alive during foreground use. OpenSubsonic apps cover mobile music listening outside General.
 - An iOS share extension, other than the Photos app's for photos and videos (change `photos-share-import`); Android share intents only.
 - Offline edits: mutations need a connection, except the backup queue, which is inherently deferred.
