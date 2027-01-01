@@ -346,11 +346,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   FilesPlace? _place;
 
-  /// Reads whether the Files app shows this household. A place of another one goes.
+  /// Reads whether the Files app or Finder shows this household. A place of another one goes.
   void _readPlace() {
     final session = widget.session;
     final home = session.tokens.household;
-    if (!_ios || home == null) return;
+    if (!(_ios || _mac) || home == null) return;
     final account = session.record.accountKey;
     var place = _place;
     if (place == null || place.household != home || place.account != account) {
@@ -375,7 +375,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     unawaited(place.read());
   }
 
-  /// The setting, where the Files app can show this household.
+  /// The setting, where the Files app or Finder can show this household.
   Widget _placeTile(List<ModuleItem> items) {
     final place = _place;
     if (place == null) return const SizedBox.shrink();
@@ -388,7 +388,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         FilesPlaceStatus.off when !offered => const SizedBox.shrink(),
         final status => StubeValueTile(
           icon: 'folder',
-          title: says.filesPlace,
+          title: says.filesPlace(finder: place.inFinder),
           value: says.filesPlaceState(status),
           onTap: () => _openAccountPage(place: place),
         ),

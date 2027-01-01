@@ -7,7 +7,7 @@ import 'files_place.dart';
 import 'texts/devices_texts.dart';
 import 'texts/hub_texts.dart';
 
-/// Shows Stube in the Files app, or takes it out.
+/// Shows Stube in the Files app or Finder, or takes it out.
 class FilesPlacePage extends StatelessWidget {
   /// Creates the page for [place].
   const FilesPlacePage({required this.place, super.key});
@@ -18,8 +18,14 @@ class FilesPlacePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final says = HubTexts.of(context).devices;
+    final finder = place.inFinder;
     return Scaffold(
-      appBar: AppBar(title: StubeBarTitle(title: says.filesPlace, whole: true)),
+      appBar: AppBar(
+        title: StubeBarTitle(
+          title: says.filesPlace(finder: finder),
+          whole: true,
+        ),
+      ),
       body: ListenableBuilder(
         listenable: place,
         builder: (context, _) => StubeActionPage(
@@ -30,7 +36,7 @@ class FilesPlacePage extends StatelessWidget {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  says.filesPlaceMeaning(place.status),
+                  says.filesPlaceMeaning(place.status, finder: finder),
                   style: Theme.of(context).textTheme.bodyLarge,
                 ),
               ),
@@ -38,7 +44,7 @@ class FilesPlacePage extends StatelessWidget {
                 Semantics(
                   liveRegion: true,
                   child: StubeMessageBlock.error(
-                    message: says.filesPlaceFailed(failure),
+                    message: says.filesPlaceFailed(failure, finder: finder),
                   ),
                 ),
               if (place.status != FilesPlaceStatus.ended)
@@ -55,7 +61,7 @@ class FilesPlacePage extends StatelessWidget {
   }
 
   List<Widget> _actions(DevicesTexts says) => switch (place.status) {
-    FilesPlaceStatus.on => [
+    FilesPlaceStatus.on || FilesPlaceStatus.disabled => [
       TextButton(
         onPressed: () => unawaited(place.turnOff()),
         child: Text(says.turnOff),

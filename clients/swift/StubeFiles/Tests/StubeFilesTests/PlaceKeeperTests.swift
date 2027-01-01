@@ -10,6 +10,7 @@ private actor System: SystemPlaces {
     private var notices: Int?
     private var stuck = false
     private var refuses = false
+    private var allowed = true
     private var overtaken = false
     private var whileAsked: (@Sendable () async throws -> Void)?
 
@@ -35,6 +36,8 @@ private actor System: SystemPlaces {
     func holdDraft(_ value: Bool) { drafts = value }
     func noticeDraft(after questions: Int) { notices = questions }
     func refuse() { refuses = true }
+    func isAllowed(_ identifier: String) -> Bool { allowed }
+    func allow(_ value: Bool) { allowed = value }
 }
 
 private struct Rig {
@@ -82,6 +85,23 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     #expect(try await rig.keeper.state() == .on(flat))
     #expect(await rig.system.names == [flat.identifier: "Flat"])
     #expect(rig.token(flat) == "r1")
+}
+
+@Test func aPlaceCanBeTurnedOffInTheSettings() async throws {
+    let rig = Rig()
+    await rig.system.allow(false)
+    try await turnOn(rig)
+    #expect(try await rig.keeper.state() == .disabled(flat))
+    await rig.system.allow(true)
+    #expect(try await rig.keeper.state() == .on(flat))
+}
+
+@Test func anEndedSignInMattersMoreThanTheSettings() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    await rig.system.allow(false)
+    try rig.lose(flat)
+    #expect(try await rig.keeper.state() == .ended(flat))
 }
 
 @Test func anIdentifierHasOnlyWhatTheSystemTakes() {

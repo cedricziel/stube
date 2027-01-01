@@ -36,7 +36,8 @@ final class FilesPlaceHandler {
             try await keeper.turnOn(
               code: code, server: server, name: name,
               owner: PlaceOwner(account: account, household: household))
-            result(nil)
+            // The place is there, also when its state cannot be read now.
+            result((try? await keeper.state()).map(Self.answer))
           case "turnOff":
             try await keeper.turnOff()
             result(nil)
@@ -56,6 +57,8 @@ final class FilesPlaceHandler {
     case .off: ["status": "off"]
     case .on(let owner):
       ["status": "on", "household": owner.household, "account": owner.account]
+    case .disabled(let owner):
+      ["status": "disabled", "household": owner.household, "account": owner.account]
     case .ended(let owner):
       ["status": "ended", "household": owner.household, "account": owner.account]
     }

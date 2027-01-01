@@ -192,20 +192,20 @@ abstract class DevicesTexts {
   /// Goes on, and [replaces] a connection.
   String goOn({required bool replaces});
 
-  /// Shows Stube in the system's Files app.
-  String get filesPlace;
+  /// Shows Stube in the system's Files app, or in [finder] on a Mac.
+  String filesPlace({required bool finder});
 
   /// How that stands, in a word.
   String filesPlaceState(FilesPlaceStatus status);
 
   /// What it gives, or what became of it.
-  String filesPlaceMeaning(FilesPlaceStatus status);
+  String filesPlaceMeaning(FilesPlaceStatus status, {required bool finder});
 
   /// What ends it.
   String get filesPlaceEnds;
 
   /// Why it did not work.
-  String filesPlaceFailed(FilesPlaceFailure failure);
+  String filesPlaceFailed(FilesPlaceFailure failure, {required bool finder});
 
   /// Adds it.
   String get turnOn;
@@ -454,33 +454,43 @@ class EnglishDevicesTexts extends DevicesTexts {
   String goOn({required bool replaces}) =>
       replaces ? 'Replace and continue' : 'Continue';
   @override
-  String get filesPlace => 'Show in Files';
+  String filesPlace({required bool finder}) =>
+      finder ? 'Show in Finder' : 'Show in Files';
   @override
   String filesPlaceState(FilesPlaceStatus status) => switch (status) {
     FilesPlaceStatus.on => 'On',
+    FilesPlaceStatus.disabled => 'Turned off by your Mac',
     FilesPlaceStatus.ended => 'Signed out',
     FilesPlaceStatus.busy => connecting,
     FilesPlaceStatus.off || FilesPlaceStatus.unknown => 'Off',
   };
   @override
-  String filesPlaceMeaning(FilesPlaceStatus status) => switch (status) {
-    FilesPlaceStatus.on => 'Stube is in the Files app. Other apps find your files there too, for example to attach one to a mail.',
+  String filesPlaceMeaning(
+    FilesPlaceStatus status, {
+    required bool finder,
+  }) => switch (status) {
+    FilesPlaceStatus.on =>
+      'Stube is in ${_place(finder)}. Other apps find your files there too, for example to attach one to a mail.',
+    FilesPlaceStatus.disabled => 'Stube is turned off in the settings of your Mac. Open System Settings, search for “Extensions” and turn on Stube Hub there.',
     FilesPlaceStatus.ended =>
-      'The sign-in for the Files app ended, so it no longer shows your files.',
+      'The sign-in for ${_place(finder)} ended, so it no longer shows your files.',
+    _ when finder => 'See your files and shared folders in Finder, and open or attach them in other apps without opening Hub.',
     _ => "See your files and shared folders in this device's Files app, and attach them to a mail or a message without opening Hub.",
   };
+  static String _place(bool finder) => finder ? 'Finder' : 'the Files app';
   @override
   String get filesPlaceEnds =>
       'Signing out of Hub or switching the household turns it off.';
   @override
-  String filesPlaceFailed(FilesPlaceFailure failure) => switch (failure) {
-    FilesPlaceFailure.outdated =>
-      'Your server needs an update before it can do this.',
-    FilesPlaceFailure.server =>
-      'The server did not allow it or did not answer. Try again.',
-    FilesPlaceFailure.device =>
-      'Could not change this in the Files app. Try again.',
-  };
+  String filesPlaceFailed(FilesPlaceFailure failure, {required bool finder}) =>
+      switch (failure) {
+        FilesPlaceFailure.outdated =>
+          'Your server needs an update before it can do this.',
+        FilesPlaceFailure.server =>
+          'The server did not allow it or did not answer. Try again.',
+        FilesPlaceFailure.device =>
+          'Could not change this in ${_place(finder)}. Try again.',
+      };
   @override
   String get turnOn => 'Turn on';
   @override
