@@ -26,8 +26,8 @@ afterEach(async () => {
   await page.viewport(360, 740);
 });
 
-const keptAt = "2027-01-02T13:05:00Z";
-const until = "2027-02-01T13:05:00Z";
+const keptAt = "2027-03-15T13:05:00Z";
+const until = "2027-04-14T13:05:00Z";
 const id = "0190aa00-0000-7000-8000-000000000010";
 
 function keep(
@@ -187,12 +187,12 @@ test("says which version a row is", async () => {
   });
   const { view, dialog } = await openRecent(fake, { zone: "Europe/Berlin" });
   await dialog.findByText(
-    "Event on 15 March. Deleted on 2 January. Until 1 February.",
+    "Event on 15 March. Deleted on 15 March. Until 14 April.",
   );
   await dialog.findByText(
-    "Event on 16 March. Version before the change on 2 January, 14:05. Until 1 February.",
+    "Event on 16 March. Version before the change on 15 March, 14:05. Until 14 April.",
   );
-  await dialog.findByText("Deleted on 2 January. Until 1 February.");
+  await dialog.findByText("Deleted on 15 March. Until 14 April.");
   await sound(view.container);
 });
 
@@ -461,8 +461,8 @@ test("says the year of an event that is not in this one", async () => {
     starts_at: "2027-12-31T23:30:00Z",
   });
   const { dialog } = await openRecent(fake, { zone: "Europe/Berlin" });
-  await dialog.findByText(/^Event on 15 March 2026\. Deleted on 2 January\./);
-  await dialog.findByText(/^Event on 1 January 2028\. Deleted on 2 January\./);
+  await dialog.findByText(/^Event on 15 March 2026\. Deleted on 15 March\./);
+  await dialog.findByText(/^Event on 1 January 2028\. Deleted on 15 March\./);
 });
 
 test("an all-day event keeps its day in every time zone", async () => {
@@ -524,7 +524,7 @@ test("opens at 360 pixels, passes axe and returns focus after closing", async ()
   });
   const { view, dialog } = await openRecent(fake, { zone: "Europe/Berlin" });
   await dialog.findByText(
-    "Event on 15 March. Deleted on 2 January. Until 1 February.",
+    "Event on 15 March. Deleted on 15 March. Until 14 April.",
   );
   await sound(view.container);
   await userEvent.click(dialog.getByRole("button", { name: "Close" }));
@@ -563,17 +563,17 @@ test("says the menu and rows in German", async () => {
     zone: "Europe/Berlin",
   });
   await dialog.findByText(
-    "Termin am 15. März. Gelöscht am 2. Januar. Bis 1. Februar.",
+    "Termin am 15. März. Gelöscht am 15. März. Bis 14. April.",
   );
   await dialog.findByText(
-    "Termin am 16. März. Fassung vor der Änderung am 2. Januar, 14:05. Bis 1. Februar.",
+    "Termin am 16. März. Fassung vor der Änderung am 15. März, 14:05. Bis 14. April.",
   );
   await sound(view.container);
 });
 
 test("speaks formally in German", () => {
-  expect(deFormal.recent.deleted("2. Januar", "15. März", "1. Februar")).toBe(
-    de.recent.deleted("2. Januar", "15. März", "1. Februar"),
+  expect(deFormal.recent.deleted("15. März", "15. März", "14. April")).toBe(
+    de.recent.deleted("15. März", "15. März", "14. April"),
   );
   expect(deFormal.recent.full("Haushalt")).toBe(
     "In Haushalt ist kein Platz mehr. Löschen Sie dort einen Termin, bevor Sie einen wiederherstellen.",

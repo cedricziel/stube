@@ -539,7 +539,7 @@ A deleted event can come back for 30 days. After that it is removed for good.
 2. Choose **Restore** beside the event. It is in the calendar again and on connected phones
    after their next refresh. If the calendar was hidden, it is shown again.
 
-![Recently deleted for Household: Choir practice was deleted on 2 January, and for Dentist there is the version before a change, each with the event day, the last day and Restore](recently-deleted.png)
+![Recently deleted for Household: Choir practice was deleted on 15 March, and for Dentist there is the version before a change, each with the event day, the last day and Restore](recently-deleted.png)
 
 ![The same window on a phone](recently-deleted-phone.png)
 

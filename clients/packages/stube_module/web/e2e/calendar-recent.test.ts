@@ -54,8 +54,8 @@ function calendarAsset(path: string) {
   };
 }
 
-const keptAt = "2027-01-02T13:05:00Z";
-const restorableUntil = "2027-02-01T13:05:00Z";
+const keptAt = "2027-03-15T13:05:00Z";
+const restorableUntil = "2027-04-14T13:05:00Z";
 const deletions = [
   {
     id: "0190aa00-0000-7000-8000-000000000011",
@@ -291,8 +291,8 @@ test.skipIf(!built || !(deletedShots || shots))(
                   await dialog
                     .getByText(
                       german
-                        ? "Termin am 16. März. Fassung vor der Änderung am 2. Januar, 14:05. Bis 1. Februar."
-                        : "Event on 16 March. Version before the change on 2 January, 14:05. Until 1 February.",
+                        ? "Termin am 16. März. Fassung vor der Änderung am 15. März, 14:05. Bis 14. April."
+                        : "Event on 16 March. Version before the change on 15 March, 14:05. Until 14 April.",
                     )
                     .waitFor();
                   if (state === "question") {

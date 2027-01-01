@@ -69,7 +69,7 @@ clients:
     results: [U, U, U, U, U, U, U]
   - app: Thunderbird
     workflow: CalDAV events
-    results: [Verified, Verified, Verified, Verified, Failed, Verified, Verified]
+    results: [Verified, Verified, Verified, Verified, Failed, Partial, Verified]
     evidence:
       build: 776e06da1970e1e481260b62ca119843c634e53c
       version: Thunderbird 153.9.0esr build 20261207181813
