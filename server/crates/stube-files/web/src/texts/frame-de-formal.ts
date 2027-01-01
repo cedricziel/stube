@@ -42,8 +42,8 @@ export const frame: FrameTexts = {
       "Sie sind abgemeldet. Melden Sie sich wieder an, um den Ordner herunterzuladen.",
     gone: "Der Ordner wurde entfernt, oder Sie haben keinen Zugriff mehr darauf.",
     busy: "Das waren zu viele Anfragen auf einmal. Versuchen Sie es gleich noch einmal.",
-    started: "Ihr Browser lädt diese Datei herunter.",
-    startedFolder: "Ihr Browser lädt den Ordner als ZIP herunter.",
+    started: "Ihr Browser kümmert sich um den Download.",
+    startedFolder: "Ihr Browser kümmert sich um den Download. Der Ordner kommt als ZIP.",
   },
   cut: (name, count) =>
     de

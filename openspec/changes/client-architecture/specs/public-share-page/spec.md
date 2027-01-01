@@ -257,7 +257,7 @@ The server SHALL offer a link's file and folder downloads as form posts that tak
 #### Scenario: Press Download on the page
 
 - **WHEN** a guest presses Download on a shared file or folder
-- **THEN** the page submits the form, keeps the token in no field afterwards, reads none of the file and says the browser is downloading it, and a second press within five seconds starts nothing
+- **THEN** the page submits the form, keeps the token in no field afterwards, reads none of the file and says the browser takes care of the download, which stays true while the browser still asks the guest or shows the file instead, and a second press within five seconds starts nothing
 
 #### Scenario: Ended link or missing file
 
