@@ -144,8 +144,8 @@ abstract class ViewerWords {
   /// Below a date that the file's name gave.
   String get takenFromFileName;
 
-  /// Below the file's own time, shown when there is no capture date.
-  String get takenFromFileTime;
+  /// Below the day of the file, shown when there is no capture date.
+  String get takenFromFileDay;
 
   /// While they are read.
   String get loadingInfo;
@@ -457,8 +457,8 @@ class EnglishViewerWords extends ViewerWords {
   @override
   String get takenFromFileName => 'Taken from the file name; time zone unknown';
   @override
-  String get takenFromFileTime =>
-      'No capture date; this is when the file was added or last changed';
+  String get takenFromFileDay =>
+      'No capture date; this is the day the file was added or last changed';
   @override
   String get loadingInfo => 'Loading photo info';
   @override

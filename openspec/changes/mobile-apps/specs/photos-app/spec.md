@@ -470,7 +470,7 @@ The viewer SHALL page horizontally through the current list, zoom by pinch and d
 - **WHEN** a member opens Photo info on a loaded Library still in Hub or Photos
 - **THEN** the viewer reads only that asset through the active session and shows, in this order, the capture date and time where the photo was taken, the place, the camera, and the file name with its dimensions and size, without fetching the original
 - **AND** a detail the server did not send is left out, so a person who was not told the place or given the file sees neither
-- **AND** a date from the file name or from the file's own time says so below it, and the file's own time is on the phone's clock
+- **AND** a date from the file name says so below it; without a capture date the sheet shows only the day the photo is listed under, no time, and says below it that the capture date is missing
 - **AND** date and time follow the phone's language and its 12 or 24 hour setting
 - **AND** closing returns to the same preview without reloading it, with focus on the info button
 
@@ -1094,6 +1094,7 @@ The app SHALL open one still selected from album contents in the Library's full-
 
 - **WHEN** an album photo opens in Hub or Photos
 - **THEN** the title shows the local capture date and time from the album entry without converting time zones or requesting photo details, and changes with the photo
+- **AND** a photo whose capture date is not known shows only the day it is listed under, never a time, in the title and in the spoken label of its album tile, also when a link opens it
 
 #### Scenario: The photo date with large text
 

@@ -1,28 +1,39 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'texts/viewer_words.dart';
 
 /// Names an open photo by when it was taken: the date, with the time below it. Screen readers
-/// also get the day of the week. A photo without a date is named "Photo".
+/// also get the day of the week. A photo without a date is named "Photo", and one whose
+/// capture date is not known by the day it is listed under, without a time.
 class PhotoTakenTitle extends StatelessWidget {
-  /// Creates the title for a photo taken at [takenLocal].
-  const PhotoTakenTitle(this.takenLocal, {super.key});
+  /// Creates the title for [photo].
+  const PhotoTakenTitle(this.photo, {super.key});
 
-  /// The clock where the photo was taken, as the server sends it.
-  final String takenLocal;
+  /// The photo, as a list of the server names it.
+  final PhotosTimelineBucketItem photo;
 
   @override
   Widget build(BuildContext context) {
-    final clock = photoCaptureTime(takenLocal);
+    final clock = photoCaptureTime(photo.takenLocal);
     final taken = clock == null ? null : DateTime.tryParse(clock);
     if (taken == null) {
       return StubeBarTitle(title: ViewerWords.of(context).photo);
     }
     final words = MaterialLocalizations.of(context);
+    final day = words.formatShortDate(taken);
+    final spokenDay = words.formatFullDate(taken);
+    if (photo.noCaptureDate ?? false) {
+      // As large as the day above a time, so it stays the same from photo to photo.
+      return DefaultTextStyle.merge(
+        style: Theme.of(context).textTheme.titleMedium,
+        child: StubeBarTitle(title: day, titleLabel: spokenDay, whole: true),
+      );
+    }
     return StubeBarTitle(
-      title: words.formatShortDate(taken),
-      titleLabel: words.formatFullDate(taken),
+      title: day,
+      titleLabel: spokenDay,
       subtitle: words.formatTimeOfDay(
         TimeOfDay.fromDateTime(taken),
         alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
@@ -33,11 +44,17 @@ class PhotoTakenTitle extends StatelessWidget {
 }
 
 /// The day and the clock where a photo was taken, in the language of the screen; null without one.
-String? photoTakenWords(BuildContext context, String takenLocal) {
+/// With [dayOnly] it is the day alone, for a photo whose capture date is not known.
+String? photoTakenWords(
+  BuildContext context,
+  String takenLocal, {
+  bool dayOnly = false,
+}) {
   final clock = photoCaptureTime(takenLocal);
   final at = clock == null ? null : DateTime.tryParse(clock);
   if (at == null) return null;
   final words = MaterialLocalizations.of(context);
+  if (dayOnly) return words.formatFullDate(at);
   final time = words.formatTimeOfDay(
     TimeOfDay.fromDateTime(at),
     alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
