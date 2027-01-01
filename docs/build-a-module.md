@@ -91,7 +91,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cedricziel/stube/actions/module@main
@@ -112,6 +112,8 @@ jobs:
 The check runs for every change and shows what an administrator would see: the actions, what each can do, and the SHA-256 of the files. It asks the newest development build of Stube. If that would refuse the module, the run fails with the reason. An older server can still refuse a module that needs a newer `contract`.
 
 `@main` gives you every improvement of the actions. It also means that you trust Stube's repository with your releases. To decide about updates yourself, write a commit's full SHA instead of `main`.
+
+`actions/checkout` is not from Stube. The long number fixes it to one commit, so nobody can later change what it does to your build. Keep it that way when you update it.
 
 To publish a version:
 

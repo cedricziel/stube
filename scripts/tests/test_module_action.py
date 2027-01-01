@@ -148,12 +148,11 @@ class ModuleActionTest(unittest.TestCase):
                 self.assertNotIn("${{", "".join(script))
 
     def test_the_guide_shows_the_workflow_of_the_example(self):
-        uses = r"(uses: [^@\n]+)@.*"
         shown = (ROOT / "docs" / "build-a-module.md").read_text()
         shown = shown.split("```yaml\nname: Module\n")[1].split("```")[0]
         real = (EXAMPLE / ".github" / "workflows" / "module.yml").read_text()
         real = real.split("name: Module\n")[1]
-        self.assertEqual(re.sub(uses, r"\1", shown), re.sub(uses, r"\1", real))
+        self.assertEqual(shown, real)
 
     def test_actions_of_others_are_pinned(self):
         for path in (ACTION / "action.yml", PUBLISH / "action.yml", EXAMPLE / ".github" / "workflows" / "module.yml"):
