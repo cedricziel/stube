@@ -34,8 +34,8 @@ Support multiple independent resources so importing never replaces a neighbour.
    UUIDs on REST and global ids for authz. Treat returned text as untrusted.
 4. Claim /.well-known/caldav for /dav/calendar/. Use ProtocolSpec and
    stube-dav for OPTIONS, PROPFIND, calendar-query, calendar-multiget,
-   GET, HEAD, conditional PUT, and PUT or DELETE without a condition that create, replace or
-   delete what is there and keep the version before. DAV uses native statuses and XML errors.
+   GET, HEAD, and PUT and DELETE with or without a condition. Without one, the version
+   before is kept for 30 days. DAV uses native statuses and XML errors.
    Document a ParityExemption for transport discovery and sync. Content
    operations share the REST/MCP service. Recheck access on every request.
    Start with full refresh and ETags. Limit new series to 20,000 for each calendar

@@ -800,22 +800,10 @@ impl Store {
         }
         self.readable()?;
         place.editable()?;
-        self.lock(place).await?;
-        let found: Option<(Uuid, Uuid)> = sqlx::query_as(
-            "SELECT id,etag FROM events
-             WHERE household_id=$1 AND href=$2 AND calendar_id IS NOT DISTINCT FROM $3
-             FOR UPDATE",
-        )
-        .bind(self.tx.household().uuid())
-        .bind(href)
-        .bind(place.column())
-        .fetch_optional(self.tx.conn())
-        .await
-        .map_err(database_error)?;
-        let Some((id, tag)) = found else {
+        let Some(current) = self.lock_event(place, href).await? else {
             return Ok(false);
         };
-        self.remove_event(id, tag, true).await?;
+        self.remove_event(current.id, current.etag, true).await?;
         Ok(true)
     }
 
