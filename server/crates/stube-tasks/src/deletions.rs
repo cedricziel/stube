@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use serde::Serialize;
 use stube_sdk::{
     BoxFuture, Contributions, CoreProblem, ModuleCtx, Problem, TxScope,
-    collections::added::Deletions,
+    collections::added::{DeletionTable, Deletions},
     db::sqlx,
     jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
 };
@@ -19,17 +19,22 @@ use crate::store::{ADDED, Store, failed};
 const PURGE: &str = "tasks.purge-deleted";
 
 /// Who saw a deletion in an added list, kept in the tasks' tables.
-pub(super) const DELETIONS: Deletions = Deletions::new(
+const DELETIONS: Deletions = Deletions::new(
     "tasks.deletions",
     ADDED,
     &[
-        (
-            "shopping_items",
-            "list_id",
-            "deleted_at",
-            "deletion_seen_by",
-        ),
-        ("chores", "list_id", "deleted_at", "deletion_seen_by"),
+        DeletionTable {
+            table: "shopping_items",
+            collection: "list_id",
+            time: "deleted_at",
+            people: "deletion_seen_by",
+        },
+        DeletionTable {
+            table: "chores",
+            collection: "list_id",
+            time: "deleted_at",
+            people: "deletion_seen_by",
+        },
     ],
 );
 
