@@ -108,7 +108,7 @@ The change adds no schema, table, migration or CloudEvent. Records stores the da
 - **An escape from the sandbox** would run as the server. Wasmtime is the mitigation, and its advisories are covered by `cargo deny`. The feature is off until an operator names a folder.
 - **Compiling has no time limit.** It happens at startup, before the server listens, and a large component delays the start. The operator chose the file and can remove it.
 - **Tool descriptions can mislead an assistant.** D6 bounds what a call can do. It does not judge the text. The operator must trust the author.
-- **Larger image and longer builds.** Cranelift adds code to every server. Group 4 links the host into the server and records the difference in binary size and build time. If it is out of proportion, the host becomes a separate process, as `stube-ml` is.
+- **Larger image and longer builds.** Cranelift adds code to every server. The compressed image grew by about 5 MB (1.5%) and a release compile by 2 to 5 minutes; `tasks.md` has the numbers. That is in proportion, so the host stays in the server. If it grows out of proportion, it becomes a separate process, as `stube-ml` is.
 - **The contract moves quickly.** It went through about twenty minor versions in the last days of 2026. D2's test keeps published components working.
 
 ## Migration and rollback
