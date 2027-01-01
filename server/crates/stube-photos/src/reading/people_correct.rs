@@ -73,19 +73,37 @@ pub(super) struct PhotosAssignFace {
     #[serde(deserialize_with = "Option::deserialize")]
     #[schema(required = true)]
     person: Option<String>,
+    /// With `person` as `null`: it is somebody new, called so. 1 to 100 characters, trimmed.
+    name: Option<String>,
+}
+
+/// What somebody says about a face.
+pub(super) enum Whose {
+    Person(Uuid),
+    /// Somebody new with this name.
+    New(String),
+    /// Not the person it was given to.
+    Nobody,
 }
 
 impl PhotosAssignFace {
-    pub(super) fn parse(body: &[u8]) -> Result<Option<Uuid>, Problem> {
+    pub(super) fn parse(body: &[u8]) -> Result<Whose, Problem> {
         let fault = |pointer, what: String| Problem::validation([FieldError::new(pointer, what)]);
         let body: Self =
             serde_json::from_slice(body).map_err(|error| fault("", error.to_string()))?;
         let Some(person) = body.person else {
-            return Ok(None);
+            return match body.name.as_deref().map(trimmed) {
+                None => Ok(Whose::Nobody),
+                Some(Some(name)) => Ok(Whose::New(name)),
+                Some(None) => Err(fault("/name", NAME_FAULT.to_owned())),
+            };
         };
+        if body.name.is_some() {
+            return Err(fault("/name", "only somebody new gets a name".to_owned()));
+        }
         let what = "a person is `stube:photos:person:<uuid>`";
         let person = uuid_of(&person, "person").ok_or_else(|| fault("/person", what.to_owned()))?;
-        Ok(Some(person))
+        Ok(Whose::Person(person))
     }
 }
 
@@ -184,21 +202,8 @@ pub(super) async fn split(
         return Err(Problem::validation(faults));
     }
 
-    let new = Uuid::now_v7();
-    sqlx::query("INSERT INTO m_photos.ml_persons (household_id, id, name) VALUES ($1, $2, $3)")
-        .bind(tx.household())
-        .bind(new)
-        .bind(name)
-        .execute(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    give(&mut tx, &faces, new).await?;
+    let new = somebody_new(ctx, &mut tx, &faces, name).await?;
     let row = row_of(&mut tx, &seen, new).await?;
-    let created = people::state(row.revision, row.hidden);
-    people::publish(ctx, &mut tx, CREATED, new, &created).await?;
-    if name.is_some() {
-        people_search::follow(ctx, &mut tx, &[new]).await?;
-    }
     people::lost_faces(ctx, &mut tx, person, (*revision, *hidden)).await?;
     let new = row.into_person()?;
     if let Some(completion) = completion {
@@ -207,6 +212,32 @@ pub(super) async fn split(
             .await?;
     }
     tx.commit().await?;
+    Ok(new)
+}
+
+/// Makes somebody new, called `name`, of `faces`.
+async fn somebody_new(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    faces: &[Uuid],
+    name: Option<&str>,
+) -> Result<Uuid, Problem> {
+    let new = Uuid::now_v7();
+    let (revision, hidden) = sqlx::query_as(
+        "INSERT INTO m_photos.ml_persons (household_id, id, name) VALUES ($1, $2, $3) \
+         RETURNING revision, hidden",
+    )
+    .bind(tx.household())
+    .bind(new)
+    .bind(name)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    give(tx, faces, new).await?;
+    people::publish(ctx, tx, CREATED, new, &people::state(revision, hidden)).await?;
+    if name.is_some() {
+        people_search::follow(ctx, tx, &[new]).await?;
+    }
     Ok(new)
 }
 
@@ -267,13 +298,13 @@ pub(super) async fn take(
     Ok(())
 }
 
-/// Says that `id` is `person`'s face, or with `None` that it is not whose it was.
+/// Says whose face `id` is.
 pub(super) async fn assign(
     store: &PhotosStore,
     scope: &TxScope,
     principal: &Principal,
     id: Uuid,
-    person: Option<Uuid>,
+    whose: &Whose,
     completion: Option<&IdempotencyCompletion>,
 ) -> Result<PhotosAssetFace, Problem> {
     let ctx = store.ctx()?;
@@ -283,6 +314,10 @@ pub(super) async fn assign(
     if !is_on {
         return Err(faces_disabled());
     }
+    let person = match whose {
+        Whose::Person(person) => Some(*person),
+        Whose::New(_) | Whose::Nobody => None,
+    };
     let faces = hold(&mut tx, &[id]).await?;
     let before = faces.first().and_then(|face| face.person_id);
     let involved: Vec<Uuid> = before.into_iter().chain(person).collect();
@@ -296,26 +331,33 @@ pub(super) async fn assign(
         people::all_seen(&mut tx, &photos, &[person]).await?;
     }
 
-    match (before, person) {
-        (_, Some(person)) if before != Some(person) || held.assignment != "manual" => {
-            give(&mut tx, &[id], person).await?;
-            if let Some((_, revision, hidden)) = people.get(&person) {
-                let data = people::state(*revision, *hidden);
-                people::publish(ctx, &mut tx, UPDATED, person, &data).await?;
-            }
+    let owner = match (whose, before) {
+        (Whose::New(name), _) => {
+            let new = somebody_new(ctx, &mut tx, &[id], Some(name)).await?;
+            Some((new, Some(name.clone())))
         }
-        (Some(before), None) => take(&mut tx, &[id], before).await?,
-        _ => {}
-    }
+        (Whose::Person(person), _) => {
+            let state = people.get(person);
+            if before != Some(*person) || held.assignment != "manual" {
+                give(&mut tx, &[id], *person).await?;
+                if let Some((_, revision, hidden)) = state {
+                    let data = people::state(*revision, *hidden);
+                    people::publish(ctx, &mut tx, UPDATED, *person, &data).await?;
+                }
+            }
+            Some((*person, state.and_then(|(name, ..)| name.clone())))
+        }
+        (Whose::Nobody, Some(before)) => {
+            take(&mut tx, &[id], before).await?;
+            None
+        }
+        (Whose::Nobody, None) => None,
+    };
     if let Some(before) = before.filter(|before| Some(*before) != person)
         && let Some((_, revision, hidden)) = people.get(&before)
     {
         people::lost_faces(ctx, &mut tx, before, (*revision, *hidden)).await?;
     }
-    let owner = person.map(|person| {
-        let name = people.get(&person).and_then(|(name, ..)| name.clone());
-        (person, name)
-    });
     let answer = face(id, &held.place, owner)?;
     if let Some(completion) = completion {
         let body = serde_json::to_vec(&answer).map_err(|error| Problem::internal(&error))?;
@@ -407,10 +449,10 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                 still_assigned(&store, &scope, &principal, id, named).await?;
                 return again(stored, None);
             }
-            let person = PhotosAssignFace::parse(&body)?;
+            let whose = PhotosAssignFace::parse(&body)?;
             let completion = completion.map(|Extension(completion)| completion);
             let completion = completion.as_ref();
-            let face = assign(&store, &scope, &principal, id, person, completion).await?;
+            let face = assign(&store, &scope, &principal, id, &whose, completion).await?;
             Ok::<_, Problem>(Json(face).into_response())
         }
     };
@@ -478,8 +520,8 @@ fn assign_operation() -> Operation {
         .operation_id(Some("assignFace"))
         .description(Some(
             "Says whose face it is, for the whole household. With `null` it is not the person \
-             it was given to, and Stube never gives it to them again. A person without a name \
-             who has no face left is gone.",
+             it was given to, and Stube never gives it to them again; with a `name` as well, it \
+             is somebody new, called so. A person without a name who has no face left is gone.",
         ))
         .parameter(id_parameter("The local UUID of the face"))
         .request_body(Some(json_body("PhotosAssignFace")))

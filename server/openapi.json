@@ -8863,6 +8863,13 @@
         "additionalProperties": false,
         "description": "Whose face it is.",
         "properties": {
+          "name": {
+            "description": "With `person` as `null`: it is somebody new, called so. 1 to 100 characters, trimmed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "person": {
             "description": "The global id, `stube:photos:person:<uuid>`; `null` when it is not the person it was\ngiven to, nor anybody the caller could name.",
             "type": [
@@ -25601,7 +25608,7 @@
     },
     "/api/photos/v1/faces/{id}/person": {
       "put": {
-        "description": "Says whose face it is, for the whole household. With `null` it is not the person it was given to, and Stube never gives it to them again. A person without a name who has no face left is gone.",
+        "description": "Says whose face it is, for the whole household. With `null` it is not the person it was given to, and Stube never gives it to them again; with a `name` as well, it is somebody new, called so. A person without a name who has no face left is gone.",
         "operationId": "assignFace",
         "parameters": [
           {

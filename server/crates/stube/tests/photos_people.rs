@@ -631,6 +631,25 @@ fn others_are_refused(f: &Fixture, [bob, guest]: [AccountId; 2], anna: &str, fac
     }
 }
 
+/// Makes somebody new of `id` through an assistant and through the API, and leaves it nobody's.
+fn somebody_new_either_way(f: &Fixture, app: &str, id: &str) {
+    let yes = json!({"action": "accept", "content": {"confirm": true}});
+    let args = json!({"face": id, "person": null, "name": "Lena", "idempotency_key": "new"});
+    let before = people(f, f.account).len();
+    let [lena, again] = [(); 2].map(|()| told(f, f.account, "assign_face", &args, &yes));
+    assert_eq!(lena.structured(), again.structured(), "{}", again.text);
+    let lena = &lena.structured()["person"];
+    assert_eq!(lena["name"], "Lena");
+    assert_eq!(people(f, f.account).len(), before + 1);
+    let local = id.rsplit(':').next().unwrap();
+    let path = format!("/api/photos/v1/faces/{local}/person");
+    let put = |body: Value| f.rest(app, "PUT", &path, Some(body)).body["person"].clone();
+    let other = put(json!({"person": null, "name": "Lena"}));
+    assert_eq!(other["name"], "Lena");
+    assert_ne!(other["id"], lena["id"]);
+    assert_eq!(put(json!({"person": null})), json!(null));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn assistants_correct_people_as_their_member_may() {
     let fake = fake_worker().await;
@@ -725,6 +744,7 @@ async fn assistants_correct_people_as_their_member_may() {
     assert_eq!(people(&f, f.account), [anna.as_str()]);
     let nobodys = twice("assign_face", json!({"face": moved, "person": null}));
     assert_eq!(nobodys["person"], json!(null));
+    somebody_new_either_way(&f, &app, moved.as_str().unwrap());
     let left = photos(&f, f.account, &anna);
     assert_eq!(left.len(), 2);
     let off = json!({"person": anna, "assets": [left[0]]});

@@ -433,7 +433,7 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 
 ### Requirement: Splitting a person and reassigning faces
 
-`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL make them a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach and reject it. Both support `Idempotency-Key` and SHALL require `edit` on, and the visible-face rule for, everybody involved (else 404) and `view` on the assets.
+`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL make them a `manual` person (201). `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null, "name"?}` and MCP `photos_assign_face` SHALL assign a face; `null` detaches and rejects it, and with a `name` makes somebody new. Both take `Idempotency-Key` and SHALL require `edit` on, and the visible-face rule for, everybody involved (else 404) and `view` on the assets.
 
 #### Scenario: Split
 
@@ -464,6 +464,21 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 
 - **WHEN** Alice puts `{"person": null}` for a face wrongly in "Anna"
 - **THEN** the face has no person, a rejection for "Anna" is stored, and later clustering never puts it back into "Anna"
+
+#### Scenario: Somebody new from one face
+
+- **WHEN** Alice puts `{"person": null, "name": "Lena"}` for a face that belongs to nobody yet
+- **THEN** a new person "Lena" holds that face as `manual`, the answer names her, `created` was published without the name, and repeating the request with the same `Idempotency-Key` adds nobody
+
+#### Scenario: A name beside a person
+
+- **WHEN** Alice puts `{"person": <Anna>, "name": "Lena"}` for a face
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` and pointer `/name`, and the face is unchanged
+
+#### Scenario: Somebody new from a face the caller cannot see
+
+- **WHEN** Bob puts `{"person": null, "name": "Lena"}` for a face on an asset he may not view
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and nobody is added
 
 #### Scenario: Guest denied
 
