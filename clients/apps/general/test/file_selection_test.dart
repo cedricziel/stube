@@ -315,30 +315,7 @@ void main() {
       String name, {
       required String icon,
       required String route,
-    }) {
-      only(id, name);
-      server.extraManifestModules.add({
-        'id': id,
-        'version': '0.1.0',
-        'authorized': true,
-        'surface': {
-          'nav': {'name': name, 'icon': icon},
-          'routes': [route],
-          'open_with': <Object>[],
-          'share_targets': <Object>[],
-        },
-        'bundle': {
-          'entry': '/ui/modules/$id/index.js',
-          'css': <String>[],
-          'contract': '^1',
-          'runtime': 'shared',
-          'windows': {'multi': false},
-          'backgrounds': <Object>[],
-          'accepts': <String>[],
-        },
-        'content_reads': <String>[],
-      });
-    }
+    }) => bundledModule(server, id, name, icon: icon, routes: [route]);
 
     setUp(() async {
       platform = AndroidHostPlatform();

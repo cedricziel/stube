@@ -45,6 +45,8 @@ Map<String, Object?> navModule(
   List<String> routes = const [],
 }) => {
   'id': id,
+  'name': name,
+  if (german != null) 'names': {'de': german},
   'version': '0.1.0',
   'protocols': <String>[],
   'enabled': true,
@@ -59,6 +61,57 @@ Map<String, Object?> navModule(
     'share_targets': <Object>[],
   },
 };
+
+/// Turns [id] on with a web bundle in every household and adds the manifest entry the server
+/// declares for it. Returns the manifest entry so a test can revoke or hide it later.
+Map<String, Object?> bundledModule(
+  HouseholdServer server,
+  String id,
+  String name, {
+  required String icon,
+  required List<String> routes,
+  String? german,
+  bool authorized = true,
+  String contract = '^1',
+}) {
+  final module = navModule(
+    id,
+    name,
+    icon: icon,
+    german: german,
+    routes: routes,
+  );
+  for (final household in [homeId, cabinId]) {
+    server.modules[household] = [module];
+  }
+  final entry = <String, Object?>{
+    'id': id,
+    'version': '0.1.0',
+    'authorized': authorized,
+    'surface': {
+      'nav': {
+        'name': name,
+        'icon': icon,
+        if (german != null) 'names': {'de': german},
+      },
+      'routes': routes,
+      'open_with': <Object>[],
+      'share_targets': <Object>[],
+    },
+    'bundle': {
+      'entry': '/ui/modules/$id/index.js',
+      'css': <String>[],
+      'contract': contract,
+      'runtime': 'shared',
+      'windows': {'multi': false},
+      'backgrounds': <Object>[],
+      'accepts': <String>[],
+    },
+    'content_reads': <String>[],
+  };
+  server.extraManifestModules.add(entry);
+  return entry;
+}
 
 /// Notes as the `apps` of the Files surface names it.
 const notesApp = <String, Object?>{

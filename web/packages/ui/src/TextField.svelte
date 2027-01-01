@@ -127,6 +127,7 @@
   /* Safari zooms in on a field with smaller letters, and the page jumps. */
   @media (pointer: coarse) {
     .input {
+      min-height: var(--touch-target);
       font: var(--type-body-touch);
       letter-spacing: var(--type-body-touch-tracking);
     }

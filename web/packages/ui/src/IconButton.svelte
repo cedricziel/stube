@@ -101,6 +101,12 @@
     background: var(--accent-soft);
     color: var(--accent-ink);
   }
+  @media (pointer: coarse) {
+    .icon-button:not(.captioned) {
+      width: var(--touch-target);
+      height: var(--touch-target);
+    }
+  }
   :global([data-motion="reduce"]) .icon-button {
     transition: none;
   }

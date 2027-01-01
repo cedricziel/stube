@@ -183,6 +183,11 @@ describe("the desktop in German", () => {
       document.documentElement.style.setProperty("--text-scale", String(scale));
       await expect.poll(rows).toBe(1);
       if (scale === 2) await expect.poll(named).toEqual(["Apps"]);
+      await expect
+        .poll(() =>
+          Math.max(...controls().map((b) => b.getBoundingClientRect().right)),
+        )
+        .toBeLessThanOrEqual(width);
       const boxes = controls().map((b) => b.getBoundingClientRect());
       for (const [i, box] of boxes.entries()) {
         expect(box.left).toBeGreaterThanOrEqual(0);

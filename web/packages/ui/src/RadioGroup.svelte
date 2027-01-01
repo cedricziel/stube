@@ -174,4 +174,24 @@
   .chips .radio:focus-visible + .text label {
     box-shadow: var(--focus-ring);
   }
+  @media (pointer: coarse) {
+    .group:not(.chips) .row {
+      min-block-size: var(--touch-target);
+    }
+    .group:not(.chips) .text {
+      flex: 1;
+      min-width: 0;
+    }
+    .group:not(.chips) label {
+      padding-block: var(--space-3);
+    }
+    .group:not(.chips) .radio {
+      margin-block-start: calc(
+        var(--space-3) + max(0px, calc((1lh - var(--space-5)) / 2 - 1px))
+      );
+    }
+    .chips label {
+      min-block-size: var(--touch-target);
+    }
+  }
 </style>

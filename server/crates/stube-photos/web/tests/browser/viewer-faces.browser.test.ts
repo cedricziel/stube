@@ -283,7 +283,7 @@ describe("Frames in the viewer", () => {
     await waitFor(() => {
       expectOnFaces(dialog);
     });
-    await userEvent.click(screen.getByRole("button", { name: "More" }));
+    await userEvent.click(await screen.findByRole("button", { name: "More" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Info" }));
     await waitFor(() => {
       expectOnFaces(dialog);
