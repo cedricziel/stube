@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
-  import type { Calendar, Outcome } from "./api.ts";
+  import { subscribed, type Calendar, type Outcome } from "./api.ts";
   import { clientOf, local, type Key } from "./client.ts";
   import Confirm from "./Confirm.svelte";
   import { texts } from "./texts/index.ts";
@@ -21,7 +21,11 @@
 
 <Confirm
   title={t.takeOver.title(calendar.name)}
-  description={t.takeOver.description(calendar.can_change)}
+  description={
+    subscribed(calendar)
+      ? t.takeOver.subscription
+      : t.takeOver.description(calendar.can_change)
+  }
   action={t.menu.takeOver}
   ask={(header: Key) =>
     clientOf(ctx).POST("/api/calendar/v1/calendars/{id}/take-over", {

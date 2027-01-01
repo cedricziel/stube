@@ -52,6 +52,9 @@ export function people({ people, named = [] }: Calendar) {
 /** A calendar that follows a published feed. Nobody may change its events. */
 export const subscribed = (place: Calendar | undefined) =>
   place?.subscription != null;
+/** Whether this person may change events in the calendar. */
+export const canChange = (place: Calendar) =>
+  place.can_change && !subscribed(place);
 /** Someone else added it and is still its owner. */
 export const ofOther = ({ owner, mine }: Calendar) =>
   Boolean(owner) && !mine;

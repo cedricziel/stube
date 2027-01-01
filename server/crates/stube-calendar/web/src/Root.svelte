@@ -20,6 +20,7 @@
   import {
     asked,
     calendars,
+    canChange,
     FORM,
     linked,
     lost,
@@ -148,7 +149,7 @@
   /** The shares that name this person, by calendar. */
   let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
   const places = $derived(listed?.map((one) => withPeople(one, names, shares)));
-  const writable = $derived(places?.some(({ can_change }) => can_change));
+  const writable = $derived(places?.some(canChange));
   /** A guest has no part in the household, and adds no calendar. */
   const member = $derived(places?.some(({ kind }) => kind === "shared"));
   // svelte-ignore state_referenced_locally
@@ -181,7 +182,7 @@
   /** The calendar of the open event, when they can only see it. */
   const readOnly = $derived(
     places?.find(
-      ({ id, can_change }) => !can_change && id === form?.opened?.calendar,
+      (place) => !canChange(place) && place.id === form?.opened?.calendar,
     ),
   );
   /** Asked again after a wait, in which it may have opened. */
@@ -1229,7 +1230,7 @@
   {#if form?.importing}
     <Import
       {ctx}
-      places={(places ?? []).filter(({ can_change }) => can_change)}
+      places={(places ?? []).filter(canChange)}
       done={(result: Result, denied?: ProblemError, calendar?: string) =>
         void closed(result, denied, calendar)}
     />

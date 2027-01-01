@@ -1,5 +1,5 @@
 import type { MenuItem } from "@stube/ui";
-import { subscribed, type Calendar, type Days } from "./api.ts";
+import { canChange, subscribed, type Calendar, type Days } from "./api.ts";
 import type { Occurrence } from "./month.ts";
 import { texts } from "./texts/index.ts";
 
@@ -26,7 +26,7 @@ export interface EventSteps {
 
 /** This person can change an event there. */
 const changeable = (row: Occurrence, places: readonly Calendar[]) =>
-  places.some(({ id, can_change }) => can_change && id === row.calendar);
+  places.some((place) => canChange(place) && place.id === row.calendar);
 
 /**
  * Whether this and all following days are something else than all days, for a person who can
@@ -52,7 +52,7 @@ export function eventActions(
   const whole = row.too_often ? "all" : "one";
   const following = continues(row, places);
   const others = places.filter(
-    ({ id, can_change }) => can_change && id !== row.calendar,
+    (place) => canChange(place) && place.id !== row.calendar,
   );
   const changes = changeable(row, places);
   // A day without its series cannot move alone.
@@ -293,7 +293,7 @@ export function calendarActions(
     file,
     {
       id: "delete",
-      label: t.deleteCalendar,
+      label: feed ? t.unsubscribe : t.deleteCalendar,
       danger: true,
       onselect: () => {
         remove(calendar);

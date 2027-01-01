@@ -299,6 +299,7 @@ byte question on the server. A 409 with `changed_days` asks before days are lost
 What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close the form. The form has its
 own route (`/form`), so Back in Hub and on a phone returns to the month, and `mayLeave` asks before anything typed is dropped.
 To close such a view, call `ctx.navigate` with the route behind it and `replace: true`: the compact shell and Hub take that as a step back, so nothing is left for Back to stop at. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar`.
+`subscription.ts` and `follow.ts` show a subscribed calendar's state with a warning icon, follow each calendar independently every two seconds for up to 30 seconds without stopping when the phone panel closes, and show `Refreshing…`, a notice while the read is followed, and the result as the page's notice. Only its owner sees why a read failed, the servers and the counts. `AddressField.svelte` is the one address field with the page's own refusal text, and `NewAddress.svelte` clears it on close and success and keeps one `Idempotency-Key` per attempt across a lost connection. A subscription offers only "can see" when shared, offers no choice for writing events, opens read-only details, and asks before Unsubscribe with the same facts as Delete.
 
 ## Household contacts
 

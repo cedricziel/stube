@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
-  import { count, type Calendar, type Outcome } from "./api.ts";
+  import { count, subscribed, type Calendar, type Outcome } from "./api.ts";
   import { clientOf, local, type Key } from "./client.ts";
   import Confirm from "./Confirm.svelte";
   import { texts } from "./texts/index.ts";
@@ -18,15 +18,20 @@
   let busy = $state(false);
   /** Who else has it now. A share does not come back with the calendar. */
   const shared = $derived(calendar.seen_by !== "you");
+  const feed = $derived(subscribed(calendar));
   const what = $derived(
     calendar.events ? count(calendar, ctx.session.locale) : undefined,
   );
 </script>
 
 <Confirm
-  title={t.deleteCalendar.title(calendar.name)}
-  description={t.deleteCalendar.description(what, shared)}
-  action={t.menu.deleteCalendar}
+  title={feed
+    ? t.unsubscribe.title(calendar.name)
+    : t.deleteCalendar.title(calendar.name)}
+  description={feed
+    ? t.unsubscribe.description(calendar.events || undefined, what, shared)
+    : t.deleteCalendar.description(what, shared)}
+  action={feed ? t.menu.unsubscribe : t.menu.deleteCalendar}
   danger
   ask={(header: Key) =>
     clientOf(ctx).DELETE("/api/calendar/v1/calendars/{id}", {
