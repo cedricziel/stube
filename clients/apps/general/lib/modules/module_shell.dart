@@ -1,9 +1,13 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsActionEvent;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show GestureBinding;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
-import 'package:flutter/services.dart' show MethodCall, MethodChannel;
+import 'package:flutter/semantics.dart' show SemanticsBinding;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyEvent, MethodCall, MethodChannel;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart' show DesktopFolder;
@@ -465,6 +469,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _copyLifetime?.stop();
       _stopChecks();
       _ended = false;
+      _refused = false;
+      _offerClosed = false;
       WidgetsBinding.instance.addPostFrameCallback((_) => _dropSignInOffer());
       _paired = null;
       _modulesFresh = false;
@@ -477,6 +483,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_personActed);
+    HardwareKeyboard.instance.addHandler(_keyPressed);
+    SemanticsBinding.instance.addSemanticsActionListener(_assistiveActed);
     if (_ios) watchChannel.setMethodCallHandler(_watchRequest);
     _readPlace();
     if (_mac) {
@@ -678,6 +687,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     if (_mac) _network.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_personActed);
+    HardwareKeyboard.instance.removeHandler(_keyPressed);
+    SemanticsBinding.instance.removeSemanticsActionListener(_assistiveActed);
     widget.incomingLinks?.removeListener(_linksChanged);
     _modules.removeListener(_linksChanged);
     widget.sharedLinks?.removeListener(_takeShared);
@@ -2238,6 +2250,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _offerClosed = false;
       // The system may have stopped offering the page while Hub was away.
       if (_offered case final page?) unawaited(widget.offerPage(page));
       // The greeting and the ages on Home follow the clock, whatever the reads below say.
@@ -2263,6 +2276,25 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// notices the ended sign-in first, the person reads why.
   String? _leftNotice;
   VoidCallback? _withdrawSignInOffer;
+
+  /// The server refused this sign-in although it has not ended. Pages then leave signing in to
+  /// the banner.
+  var _refused = false;
+
+  /// "Close" keeps the banner away until the person does something again, so that no read of
+  /// Hub's own brings it back.
+  var _offerClosed = false;
+
+  void _personActed(PointerEvent event) {
+    if (event is PointerDownEvent) _offerClosed = false;
+  }
+
+  void _assistiveActed(SemanticsActionEvent event) => _offerClosed = false;
+
+  bool _keyPressed(KeyEvent event) {
+    _offerClosed = false;
+    return false;
+  }
 
   Future<void> _leftHousehold(AccountSession session, String household) {
     _leftNotice = HubTexts.signedOutOf(context).leftHousehold(household);
@@ -2298,6 +2330,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// One banner over whichever page is showing, so none needs its own way to sign in again.
   void _offerSignIn(AccountSession session) {
     if (!mounted || !identical(session, widget.session)) return;
+    if (!_refused) setState(() => _refused = true);
+    // Without an app list the page itself offers it.
+    if (_modules.value == null || _offerClosed) return;
     if (_withdrawSignInOffer != null) return;
     final says = HubTexts.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -2313,7 +2348,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             child: Text(says.signInOnceMore),
           ),
           TextButton(
-            onPressed: messenger.hideCurrentMaterialBanner,
+            onPressed: () {
+              _offerClosed = true;
+              messenger.hideCurrentMaterialBanner();
+            },
             child: Text(says.transfers.close),
           ),
         ],
@@ -2512,13 +2550,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void _failed(StubeProblem problem) {
     _modulesFresh = false;
     _dropDynamicApps();
-    final keep = _modules.value != null && !_mustSignInAgain(problem);
-    if (keep) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(HubTexts.of(context).appsNotRefreshed)),
-      );
+    // A sign-in that ended never gets here: it signs out first. So a 401 is a refusal, which the
+    // banner says, and takes nothing away.
+    final refused = problem.status == 401;
+    if (_modules.value != null && (refused || !_mustSignInAgain(problem))) {
+      if (!refused) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(HubTexts.of(context).appsNotRefreshed)),
+        );
+      }
       return;
     }
+    _dropSignInOffer();
     // Only the paired folder opens over this screen, and it needs no server.
     if (_problem == null || _mustSignInAgain(problem)) _closeModules();
     _retireMounts(notify: false);
@@ -2713,6 +2756,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         switchTo: _switchHousehold,
         openMembers: (household) => _openAccountPage(household: household),
         onSignInAgain: widget.onSignInAgain,
+        refused: _refused,
         onAuthenticationFailure: _endSession,
       ),
       extra: Column(
@@ -2810,6 +2854,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         switchTo: _switchHousehold,
         openMembers: (household) => _openAccountPage(household: household),
         onSignInAgain: widget.onSignInAgain,
+        refused: _refused,
         onAuthenticationFailure: _endSession,
       ),
       actions: [
@@ -2894,6 +2939,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                           serverOrigin: widget.session.server.origin,
                           openInBrowser: _openModuleInBrowser,
                           onSignInAgain: widget.onSignInAgain,
+                          refused: _refused,
                         ),
                       )
               : hosted(module)
@@ -2909,6 +2955,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                         holdsReadScope: () =>
                             widget.session.tokens.hasScope('${module.id}:read'),
                         onSignInAgain: widget.onSignInAgain,
+                        refused: _refused,
                       )
               : ModuleBrowserLanding(
                   key: ValueKey<String>(module.id),

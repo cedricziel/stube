@@ -1,9 +1,11 @@
 // A server that refuses even a fresh token has not ended the sign-in: Hub says so where the person
 // is and keeps them signed in. A sign-in the server ended, or a phone without its token, signs out.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_modules.dart';
@@ -37,6 +39,9 @@ class _Refusing extends http.BaseClient {
   /// The server ended the sign-in: a refresh answers `invalid_grant`.
   var ended = false;
 
+  /// Paths the server no longer lets this person read.
+  bool Function(String path) forbids = (_) => false;
+
   /// Runs before each refusal.
   void Function()? onRefused;
 
@@ -56,6 +61,13 @@ class _Refusing extends http.BaseClient {
               'refresh_token': 'refresh-SECRET-2',
               'expires_in': 3600,
             });
+    }
+    if (forbids(path)) {
+      return _json(403, {
+        'type': 'urn:stube:problem:forbidden',
+        'title': 'Forbidden',
+        'status': 403,
+      }, 'application/problem+json');
     }
     if (refuses(path)) {
       onRefused?.call();
@@ -159,7 +171,8 @@ void main() {
     }
   }
 
-  Future<void> start(WidgetTester tester) async {
+  /// Starts Hub and waits for the shell, or for [until] where there is no shell to come.
+  Future<void> start(WidgetTester tester, {Finder? until}) async {
     tester.view
       ..physicalSize = const Size(390, 844)
       ..devicePixelRatio = 1;
@@ -200,7 +213,8 @@ void main() {
     await settleOrFail(
       tester,
       done: () =>
-          signedOut > 0 || find.byType(NavigationBar).evaluate().isNotEmpty,
+          signedOut > 0 ||
+          (until ?? find.byType(NavigationBar)).evaluate().isNotEmpty,
       what: 'the signed-in shell',
     );
     await answered(tester);
@@ -291,21 +305,127 @@ void main() {
     ),
   ];
 
+  /// Every button that leads to the sign-in page, whichever kind draws it.
+  final signInButtons = find.ancestor(
+    of: find.text(_signIn),
+    matching: find.bySubtype<ButtonStyleButton>(),
+  );
+
+  final tryAgain = find.ancestor(
+    of: find.text('Try again'),
+    matching: find.bySubtype<ButtonStyleButton>(),
+  );
+
+  Future<void> refuse(
+    WidgetTester tester,
+    bool Function(String) refuses,
+  ) async {
+    server.refuses = refuses;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.byType(MaterialBanner).evaluate().isNotEmpty,
+      what: 'the banner',
+    );
+    await quiet(tester);
+  }
+
+  testWidgets('a refused app list keeps the tabs and the open page', (
+    tester,
+  ) async {
+    await start(tester);
+    await destination(tester, 'Tables');
+    await refuse(tester, (path) => path == '/api/v1/household/modules');
+
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('Tables'), findsWidgets);
+    expect(find.byType(MaterialBanner), findsOneWidget);
+    expect(signInButtons, findsOneWidget);
+  });
+
+  testWidgets('without an app list the page offers it, without a banner', (
+    tester,
+  ) async {
+    server.refuses = (path) => path == '/api/v1/household/modules';
+    await start(tester, until: find.byType(FilledButton));
+    await quiet(tester);
+
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(MaterialBanner), findsNothing);
+    expect(find.widgetWithText(FilledButton, _signIn), findsOneWidget);
+    expect(signInButtons, findsOneWidget);
+  });
+
+  testWidgets('a tab that never loaded has Try again under the banner', (
+    tester,
+  ) async {
+    await start(tester);
+    server.refuses = (path) => path == '/api/v1/ui/manifest';
+    await destination(tester, 'Tables');
+    await quiet(tester);
+
+    expect(find.byType(MaterialBanner), findsOneWidget);
+    expect(signInButtons, findsOneWidget);
+    expect(tryAgain, findsOneWidget);
+
+    server.refuses = (_) => false;
+    await tester.tap(tryAgain);
+    await quiet(tester);
+    expect(tryAgain, findsNothing);
+    expect(signedOut, 0);
+  });
+
+  testWidgets(
+    'after Close the banner returns only once the person does something',
+    (tester) async {
+      await start(tester);
+      await refuse(tester, (path) => path.startsWith('/api/'));
+      await tester.tap(find.widgetWithText(TextButton, 'Close'));
+      await quiet(tester);
+      expect(find.byType(MaterialBanner), findsNothing);
+
+      // A read nobody asked for, as the watch makes it.
+      final before = server.asked.length;
+      unawaited(
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dev.stube.general/watch',
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('shopping', {'list': 'today'}),
+          ),
+          (_) {},
+        ),
+      );
+      await quiet(tester);
+      expect(server.asked.length, greaterThan(before));
+      expect(find.byType(MaterialBanner), findsNothing);
+
+      await destination(tester, 'Tables');
+      await quiet(tester);
+      expect(find.byType(MaterialBanner), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets('a forbidden app list still takes the pages away', (
+    tester,
+  ) async {
+    await start(tester);
+    await destination(tester, 'Tables');
+    server.forbids = (path) => path == '/api/v1/household/modules';
+    await backgroundAndBack(tester);
+    await quiet(tester);
+
+    expect(find.byType(NavigationBar), findsNothing);
+  });
+
   testWidgets('the refused app list says why in German', (tester) async {
     tester.platformDispatcher
       ..localeTestValue = const Locale('de')
       ..localesTestValue = const [Locale('de')];
     addTearDown(tester.platformDispatcher.clearAllTestValues);
-    await start(tester);
-    final page = pages.first;
-    server.refuses = page.reads;
-    await page.open(tester);
-    await settleOrFail(
-      tester,
-      done: () => find.byType(MaterialBanner).evaluate().isNotEmpty,
-      what: 'the offer to sign in again',
-    );
-    await answered(tester);
+    server.refuses = pages.first.reads;
+    await start(tester, until: find.byType(FilledButton));
+    await quiet(tester);
 
     expect(find.text('Melde dich noch einmal an'), findsOneWidget);
     expect(
@@ -336,11 +456,7 @@ void main() {
       expect(find.byType(StubeLoading), findsNothing);
       expect(find.textContaining('Unauthenticated'), findsNothing);
       expect(find.textContaining('no longer signed in'), findsNothing);
-      if (const [
-        'the app list',
-        'Tables',
-        'notifications',
-      ].contains(page.name)) {
+      if (const ['Tables', 'notifications'].contains(page.name)) {
         expect(find.textContaining(_refusal), findsOneWidget);
       }
       expect(button, findsOneWidget);

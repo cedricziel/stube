@@ -274,6 +274,9 @@ class FakeServer {
   int modulesStatus = 200;
   Future<void>? modulesDelay;
 
+  /// The server ended the sign-in: a refresh answers `invalid_grant`.
+  var signInEnded = false;
+
   /// The `Authorization` header of every module-list request, in order.
   final moduleAuthorizations = <String?>[];
 
@@ -307,6 +310,10 @@ class FakeServer {
         return _json({
           'keys': [key.toJson()],
         });
+      case '/oauth/token'
+          when signInEnded &&
+              request.bodyFields['grant_type'] == 'refresh_token':
+        return http.Response('{"error":"invalid_grant"}', 400);
       case '/oauth/token':
         return _json(_tokens());
       case '/api/v1/me' when request.method == 'PATCH':
@@ -353,12 +360,15 @@ class FakeServer {
         moduleAuthorizations.add(request.headers['authorization']);
         if (modulesDelay != null) await modulesDelay;
         if (modulesStatus != 200) {
-          final forbidden = modulesStatus == 403;
+          final (type, title) = switch (modulesStatus) {
+            401 => ('unauthenticated', 'Unauthenticated'),
+            403 => ('forbidden', 'Forbidden'),
+            _ => ('unavailable', 'Unavailable'),
+          };
           return http.Response(
             jsonEncode({
-              'type':
-                  'urn:stube:problem:${forbidden ? 'forbidden' : 'unavailable'}',
-              'title': forbidden ? 'Forbidden' : 'Unavailable',
+              'type': 'urn:stube:problem:$type',
+              'title': title,
               'status': modulesStatus,
             }),
             modulesStatus,
