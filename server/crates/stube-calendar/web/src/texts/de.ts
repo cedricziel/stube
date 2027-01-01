@@ -410,9 +410,9 @@ export const de: Texts = {
     description: (calendar) =>
       `In ${calendar} gelöschte oder ersetzte Termine lassen sich 30 Tage lang wiederherstellen.`,
     deleted: (day, event, until) =>
-      `Gelöscht am ${day}.${event ? ` Termin am ${event}.` : ""} Bis ${until}.`,
+      `${event ? `Termin am ${event}. ` : ""}Gelöscht am ${day}. Bis ${until}.`,
     replaced: (day, time, event, until) =>
-      `Fassung vor der Änderung am ${day}, ${time}.${event ? ` Termin am ${event}.` : ""} Bis ${until}.`,
+      `${event ? `Termin am ${event}. ` : ""}Fassung vor der Änderung am ${day}, ${time}. Bis ${until}.`,
     none: "In den letzten 30 Tagen wurde aus diesem Kalender nichts gelöscht oder ersetzt.",
     loadFailed: "Die gelöschten Termine konnten nicht geladen werden.",
     question: (name) => `Frühere Fassung von „${name}“ wiederherstellen?`,

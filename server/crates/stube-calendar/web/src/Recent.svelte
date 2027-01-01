@@ -3,6 +3,7 @@
   import { RecentlyDeleted } from "@stube/ui";
   import type { Calendar, RecentOutcome } from "./api.ts";
   import { clientOf, local, type Schemas } from "./client.ts";
+  import { today } from "./month.ts";
   import { texts } from "./texts/index.ts";
 
   type Deletion = Schemas["EventDeletion"];
@@ -30,27 +31,26 @@
       timeZone: zone,
     }),
   );
-  const wholeDay = $derived(
-    new Intl.DateTimeFormat(locale, {
-      day: "numeric",
-      month: "long",
-      timeZone: "UTC",
-    }),
-  );
   const clock = $derived(
     new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: zone }),
   );
 
-  /** The day of an event; a date-only value keeps its day in every time zone. */
+  /** The day of an event, which is the same in every time zone when it has no time. */
   function dayOf(startsAt: string | null) {
     if (!startsAt) return null;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(startsAt)) {
-      const [year, month, date] = startsAt.split("-").map(Number);
-      if (!year || !month || !date) return null;
-      return wholeDay.format(new Date(Date.UTC(year, month - 1, date)));
-    }
     const at = new Date(startsAt);
-    return Number.isNaN(at.getTime()) ? null : day.format(at);
+    if (Number.isNaN(at.getTime())) return null;
+    const timeZone = startsAt.includes("T") ? zone : "UTC";
+    const year = new Intl.DateTimeFormat("en", {
+      year: "numeric",
+      timeZone,
+    }).format(at);
+    return new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "long",
+      ...(year === today(zone).slice(0, 4) ? {} : { year: "numeric" }),
+      timeZone,
+    }).format(at);
   }
 
   function about(row: Deletion) {

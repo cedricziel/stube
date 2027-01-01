@@ -187,10 +187,10 @@ test("says which version a row is", async () => {
   });
   const { view, dialog } = await openRecent(fake, { zone: "Europe/Berlin" });
   await dialog.findByText(
-    "Deleted on 2 January. Event on 15 March. Until 1 February.",
+    "Event on 15 March. Deleted on 2 January. Until 1 February.",
   );
   await dialog.findByText(
-    "Version before the change on 2 January, 14:05. Event on 16 March. Until 1 February.",
+    "Event on 16 March. Version before the change on 2 January, 14:05. Until 1 February.",
   );
   await dialog.findByText("Deleted on 2 January. Until 1 February.");
   await sound(view.container);
@@ -446,6 +446,25 @@ test("does not call an event unreadable while the first try still runs", async (
   expect(new Set(keys).size).toBe(1);
 });
 
+test("says the year of an event that is not in this one", async () => {
+  const fake = new Fake();
+  keep(fake, household, {
+    id: "d1",
+    name: "Choir",
+    reason: "deleted",
+    starts_at: "2026-03-15",
+  });
+  keep(fake, household, {
+    id: "d2",
+    name: "Dentist",
+    reason: "deleted",
+    starts_at: "2027-12-31T23:30:00Z",
+  });
+  const { dialog } = await openRecent(fake, { zone: "Europe/Berlin" });
+  await dialog.findByText(/^Event on 15 March 2026\. Deleted on 2 January\./);
+  await dialog.findByText(/^Event on 1 January 2028\. Deleted on 2 January\./);
+});
+
 test("an all-day event keeps its day in every time zone", async () => {
   for (const zone of [
     "Pacific/Kiritimati",
@@ -461,7 +480,7 @@ test("an all-day event keeps its day in every time zone", async () => {
       starts_at: "2027-03-15",
     });
     const { dialog } = await openRecent(fake, { zone });
-    await dialog.findByText(/Deleted on .* Event on 15 March\. Until .*/);
+    await dialog.findByText(/^Event on 15 March\. Deleted on .* Until .*/);
     cleanup();
   }
 });
@@ -505,7 +524,7 @@ test("opens at 360 pixels, passes axe and returns focus after closing", async ()
   });
   const { view, dialog } = await openRecent(fake, { zone: "Europe/Berlin" });
   await dialog.findByText(
-    "Deleted on 2 January. Event on 15 March. Until 1 February.",
+    "Event on 15 March. Deleted on 2 January. Until 1 February.",
   );
   await sound(view.container);
   await userEvent.click(dialog.getByRole("button", { name: "Close" }));
@@ -544,10 +563,10 @@ test("says the menu and rows in German", async () => {
     zone: "Europe/Berlin",
   });
   await dialog.findByText(
-    "Gelöscht am 2. Januar. Termin am 15. März. Bis 1. Februar.",
+    "Termin am 15. März. Gelöscht am 2. Januar. Bis 1. Februar.",
   );
   await dialog.findByText(
-    "Fassung vor der Änderung am 2. Januar, 14:05. Termin am 16. März. Bis 1. Februar.",
+    "Termin am 16. März. Fassung vor der Änderung am 2. Januar, 14:05. Bis 1. Februar.",
   );
   await sound(view.container);
 });

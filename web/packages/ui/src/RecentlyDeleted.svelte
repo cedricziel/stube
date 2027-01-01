@@ -48,6 +48,20 @@
     (error.status === 401 ||
       error.type === "urn:stube:problem:web:csrf-failed");
 
+  /** Whether reading the list again is no use. It then says why. */
+  function ended(error: unknown) {
+    if (signal.aborted) return true;
+    if (signedOut(error)) {
+      failed = texts.signedOut;
+      return true;
+    }
+    if (!(error instanceof ProblemError)) return false;
+    if (error.status === 403) done({ result: "denied", problem: error });
+    else if (error.status === 404) done({ result: "gone" });
+    else return false;
+    return true;
+  }
+
   async function loadRows() {
     failed = undefined;
     moreFailed = false;
@@ -56,20 +70,7 @@
       rows = page.items;
       next = page.next_cursor;
     } catch (error) {
-      if (signal.aborted) return;
-      if (signedOut(error)) {
-        failed = texts.signedOut;
-        return;
-      }
-      if (error instanceof ProblemError && error.status === 403) {
-        done({ result: "denied", problem: error });
-        return;
-      }
-      if (error instanceof ProblemError && error.status === 404) {
-        done({ result: "gone" });
-        return;
-      }
-      failed = texts.loadFailed;
+      if (!ended(error)) failed = texts.loadFailed;
     }
   }
 
@@ -82,20 +83,7 @@
       rows = [...(rows ?? []), ...page.items];
       next = page.next_cursor;
     } catch (error) {
-      if (signal.aborted) return;
-      if (signedOut(error)) {
-        failed = texts.signedOut;
-        return;
-      }
-      if (error instanceof ProblemError && error.status === 403) {
-        done({ result: "denied", problem: error });
-        return;
-      }
-      if (error instanceof ProblemError && error.status === 404) {
-        done({ result: "gone" });
-        return;
-      }
-      moreFailed = true;
+      if (!ended(error)) moreFailed = true;
     } finally {
       loadingMore = false;
     }

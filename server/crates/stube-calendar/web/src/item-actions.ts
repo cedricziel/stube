@@ -213,8 +213,7 @@ export function calendarActions(
             },
           },
         ];
-  // Only turning the calendar back to the server's colour is offered here; the events change
-  // in their contact.
+  // It has no events to save, and each changes in its contact.
   if (calendar.birthdays) return colour;
   const deleted: MenuItem[] = canChange(calendar)
     ? [

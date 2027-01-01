@@ -291,8 +291,8 @@ test.skipIf(!built || !(deletedShots || shots))(
                   await dialog
                     .getByText(
                       german
-                        ? "Fassung vor der Änderung am 2. Januar, 14:05. Termin am 16. März. Bis 1. Februar."
-                        : "Version before the change on 2 January, 14:05. Event on 16 March. Until 1 February.",
+                        ? "Termin am 16. März. Fassung vor der Änderung am 2. Januar, 14:05. Bis 1. Februar."
+                        : "Event on 16 March. Version before the change on 2 January, 14:05. Until 1 February.",
                     )
                     .waitFor();
                   if (state === "question") {

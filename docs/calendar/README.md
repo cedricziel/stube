@@ -561,10 +561,6 @@ run `make web`, then this from the repository root, and copy `recently-deleted.p
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-recent.test.ts
 ```
 
-<!-- /contributors -->
-
-<!-- contributors -->
-
 ### Check the same pickup in Hub
 
 Open **Calendar** in Hub. If you signed in before Calendar became available,

@@ -414,14 +414,14 @@ export const en = {
     description: (calendar: string) =>
       `Events deleted or replaced in ${calendar} can be restored for 30 days.`,
     deleted: (day: string, event: string | null, until: string) =>
-      `Deleted on ${day}.${event ? ` Event on ${event}.` : ""} Until ${until}.`,
+      `${event ? `Event on ${event}. ` : ""}Deleted on ${day}. Until ${until}.`,
     replaced: (
       day: string,
       time: string,
       event: string | null,
       until: string,
     ) =>
-      `Version before the change on ${day}, ${time}.${event ? ` Event on ${event}.` : ""} Until ${until}.`,
+      `${event ? `Event on ${event}. ` : ""}Version before the change on ${day}, ${time}. Until ${until}.`,
     none: "Nothing was deleted or replaced in this calendar in the last 30 days.",
     loadFailed: "Could not load what was deleted from this calendar.",
     question: (name: string) => `Restore the earlier version of “${name}”?`,
