@@ -8779,6 +8779,15 @@
         ],
         "type": "object"
       },
+      "PhotosFaceData": {
+        "description": "What is stored about faces, also while it is switched off.",
+        "enum": [
+          "none",
+          "stored",
+          "deleting"
+        ],
+        "type": "string"
+      },
       "PhotosFaceInPhoto": {
         "description": "A face and where it is.",
         "properties": {
@@ -8821,6 +8830,23 @@
         ],
         "type": "object"
       },
+      "PhotosFaces": {
+        "description": "Finding the people in photos.",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PhotosFaceData",
+            "description": "Only for people who manage the household."
+          },
+          "enabled": {
+            "description": "Whether the household has it switched on.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
       "PhotosFacesDeletion": {
         "description": "The deletion that was asked for.",
         "properties": {
@@ -8837,6 +8863,10 @@
       "PhotosIntelligence": {
         "description": "What reads the photos, so that they are found by what they show.",
         "properties": {
+          "faces": {
+            "$ref": "#/components/schemas/PhotosFaces",
+            "description": "Finding the people in photos. A server from before leaves it out."
+          },
           "semantic": {
             "$ref": "#/components/schemas/PhotosSemantic",
             "description": "Finding photos by what they show."

@@ -314,6 +314,17 @@ async fn the_owner_deletes_all_faces(f: &Fixture, bob: AccountId, admin: &sqlx::
         assert_eq!(refused.status, 403, "{}", refused.text);
     }
     let owner = f.token("user", &scopes, "/api", f.home);
+    let faces = |account| {
+        let reader = f.token_for(account, "user", SCOPES, "/api");
+        let status = f.rest(&reader, "GET", "/api/photos/v1/status", None);
+        status.body["intelligence"]["faces"].clone()
+    };
+    assert_eq!(
+        faces(f.account),
+        json!({"enabled": false, "data": "stored"})
+    );
+    // Bob does not learn that there are faces.
+    assert_eq!(faces(bob), json!({"enabled": false}));
     let key = [("Idempotency-Key", "\"all\"".to_owned())];
     let first = f.rest_with_headers(&owner, "DELETE", path, &key, None);
     assert_eq!(first.status, 202, "{}", first.text);
@@ -321,6 +332,7 @@ async fn the_owner_deletes_all_faces(f: &Fixture, bob: AccountId, admin: &sqlx::
                   AND NOT EXISTS (SELECT FROM m_photos.ml_persons) \
                   AND NOT EXISTS (SELECT FROM m_photos.ml_face_household_state)";
     wait_for(admin, gone).await;
+    assert_eq!(faces(f.account)["data"], "none");
     let again = f.rest_with_headers(&owner, "DELETE", path, &key, None);
     assert_eq!((again.status, &again.body), (202, &first.body));
     assert_eq!(again.headers["idempotency-replayed"], "true");

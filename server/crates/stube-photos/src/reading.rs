@@ -53,7 +53,9 @@ use crate::PhotosConfig;
 use crate::extract::{permanent, retry};
 use crate::intelligence::{AssetRef, PersonPhotos, PhotoIntelligence, PhotosStore, Wants};
 use crate::ml::{Worker, WorkerState};
-use crate::status::{PhotosIntelligence, PhotosSemantic, PhotosWorker, PhotosWorkerState};
+use crate::status::{
+    PhotosFaces, PhotosIntelligence, PhotosSemantic, PhotosWorker, PhotosWorkerState,
+};
 use crate::timeline::AssetKind;
 
 const KICK: &str = "photos.ml-kick";
@@ -500,7 +502,8 @@ impl PhotoIntelligence for Reading {
     ) -> BoxFuture<'a, Result<PhotosIntelligence, Problem>> {
         Box::pin(async move {
             let ctx = self.store.ctx()?;
-            let enabled = crate::settings::wants(ctx, scope).await?.embedding;
+            let wants = crate::settings::wants(ctx, scope).await?;
+            let enabled = wants.embedding;
             let worker = self
                 .workers
                 .get()
@@ -515,6 +518,11 @@ impl PhotoIntelligence for Reading {
             .fetch_one(tx.conn())
             .await
             .map_err(|error| Problem::internal(&error))?;
+            let data = if manages {
+                Some(people_purge::what_is_stored(&mut tx).await?)
+            } else {
+                None
+            };
             tx.commit().await?;
             let state = match worker {
                 _ if !manages => None,
@@ -530,6 +538,10 @@ impl PhotoIntelligence for Reading {
                     enabled,
                     reading: enabled && worker.is_some() && !is_read,
                 },
+                faces: Some(PhotosFaces {
+                    enabled: wants.faces,
+                    data,
+                }),
                 worker: state.map(|state| PhotosWorker { state }),
             })
         })

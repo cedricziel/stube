@@ -6934,6 +6934,11 @@ export interface components {
             /** Format: float */
             y: number;
         };
+        /**
+         * @description What is stored about faces, also while it is switched off.
+         * @enum {string}
+         */
+        PhotosFaceData: "none" | "stored" | "deleting";
         /** @description A face and where it is. */
         PhotosFaceInPhoto: {
             /** @description The global id of the photo, `stube:photos:asset:<uuid>`. */
@@ -6949,6 +6954,13 @@ export interface components {
             /** @description `null` until somebody names them. */
             name?: string | null;
         };
+        /** @description Finding the people in photos. */
+        PhotosFaces: {
+            /** @description Only for people who manage the household. */
+            data?: components["schemas"]["PhotosFaceData"];
+            /** @description Whether the household has it switched on. */
+            enabled: boolean;
+        };
         /** @description The deletion that was asked for. */
         PhotosFacesDeletion: {
             /** @description The global id of the job that deletes, `stube:core:job:<uuid>`. */
@@ -6956,6 +6968,8 @@ export interface components {
         };
         /** @description What reads the photos, so that they are found by what they show. */
         PhotosIntelligence: {
+            /** @description Finding the people in photos. A server from before leaves it out. */
+            faces?: components["schemas"]["PhotosFaces"];
             /** @description Finding photos by what they show. */
             semantic: components["schemas"]["PhotosSemantic"];
             /** @description Only for people who manage the household. */
