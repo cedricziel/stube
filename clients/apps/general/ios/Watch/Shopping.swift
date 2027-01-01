@@ -161,7 +161,9 @@ struct Shopping {
   /// The phone went out of reach and the Watch has not called itself offline yet.
   private(set) var interrupted = false
   /// A read may be replaced by a tap. A change may not.
-  var writing: Bool { pending?.writing == true }
+  var writing: Bool { pending?.writing == true || holding }
+  /// A tap waits for the phone. Another one must not take its place.
+  private(set) var holding = false
   /// The page that names the household's lists. Today does not.
   var directory: Page? {
     if let page, page.selected != Self.todayRoute { return page }
@@ -198,12 +200,16 @@ struct Shopping {
     return true
   }
 
+  /// The waiting tap is about to be sent or is given up.
+  mutating func release() { holding = false }
+
   /// The day or the time zone of a kept Today may be wrong now.
   mutating func clockChanged() { kept[Self.todayRoute] = nil }
 
   /// Gives up waiting for a reply without calling the Watch offline yet.
-  mutating func interrupt() {
+  mutating func interrupt(holding: Bool = false) {
     pending = nil
+    self.holding = holding
     interrupted = true
   }
 
@@ -214,6 +220,7 @@ struct Shopping {
     let request = Request(context: context, list: list ?? previous)
     pending = (request.id, writing, false)
     interrupted = false
+    holding = false
     return request
   }
 
@@ -261,6 +268,7 @@ struct Shopping {
     addition = nil
     pending = nil
     interrupted = false
+    holding = false
     kept = [:]
     page = nil
     updated = nil
@@ -270,6 +278,7 @@ struct Shopping {
   mutating func disconnect(at now: Date) {
     pending = nil
     interrupted = false
+    holding = false
     kept = [:]
     face = nil
     draft = nil
@@ -325,10 +334,12 @@ struct Shopping {
         clear("List unavailable.")
         return false
       }
+      var completed = request.completion != nil
       if incoming.selected != Self.todayRoute, let intent = completion,
         incoming.chores?.contains(where: intent.matches) != true
       {
         completion = nil
+        completed = true
       }
       if incoming.selected != Self.todayRoute, let change = unconfirmed,
         !incoming.items.contains(where: change.matches)
@@ -345,7 +356,7 @@ struct Shopping {
       selection = incoming.selected
       page = incoming
       updated = now
-      keep(incoming, completed: request.completion != nil, at: now)
+      keep(incoming, completed: completed, at: now)
       face = incoming.name.map { _ in
         FaceCount(
           count: incoming.remaining.count, deadline: now.addingTimeInterval(FaceCount.lifetime))

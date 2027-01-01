@@ -12,6 +12,7 @@ void main() {
   var home = 'home';
   var status = 200;
   var itemReads = 0;
+  var listsOffline = false;
   var checked = false;
   var writeStatus = 200;
   final writes = <http.Request>[];
@@ -32,6 +33,7 @@ void main() {
             'household': {'id': home, 'name': 'Home'},
           });
         case '/api/tasks/v1/lists':
+          if (listsOffline) throw http.ClientException('offline');
           return json(
             query['cursor'] == null
                 ? {
@@ -134,6 +136,7 @@ void main() {
     name = 'Groceries';
     home = 'home';
     itemReads = 0;
+    listsOffline = false;
     checked = false;
     writeStatus = 200;
     writes.clear();
@@ -240,6 +243,13 @@ void main() {
     home = 'different';
     expect(await watch.read({}), {'status': 'reset'});
     expect(itemReads, 0);
+  });
+
+  test('another household is found even if its lists cannot be read', () async {
+    listsOffline = true;
+    expect(await watch.read({}), {'status': 'offline'});
+    home = 'different';
+    expect(await watch.read({}), {'status': 'reset'});
   });
 
   test('only transport errors allow stale shopping data', () async {

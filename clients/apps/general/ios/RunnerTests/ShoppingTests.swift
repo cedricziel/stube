@@ -584,6 +584,43 @@ extension ShoppingTests {
     #expect(check.arguments["checked"] == "true")
   }
 
+  @Test func waitingTapBlocksAnother() throws {
+    var reader = visited()
+    #expect(reader.page?.name == "Bakery")
+    let back = reader.reopen("l", at: now)
+    #expect(back)
+    let item = try #require(reader.page?.items.first)
+    reader.interrupt(holding: true)
+    #expect(reader.writing)
+    let other = reader.toggle(item, list: "l")
+    #expect(other == nil)
+    reader.release()
+    let sent = reader.toggle(item, list: "l")
+    #expect(sent?.change?.item == "i")
+    #expect(!reader.holding)
+  }
+
+  @Test func lostCompletionForgetsOtherPages() throws {
+    var reader = Shopping()
+    var list = response
+    list["today"] = "2027-01-03"
+    list["items"] = []
+    list["chores"] = [["id": "c", "title": "Bins", "due_on": "2026-12-25", "list": "l"]]
+    var assigned = list
+    assigned["selected"] = "assigned"
+    reader.receive(assigned, for: reader.begin(list: "assigned"), at: now)
+    reader.receive(list, for: reader.begin(list: "l"), at: now)
+    let row = try #require(reader.page?.weekly.first)
+    let sent = reader.complete(row, list: "l")
+    #expect(sent != nil)
+    reader.interrupt()
+    list["chores"] = [["id": "c", "title": "Bins", "due_on": "2027-01-08"]]
+    reader.receive(list, for: reader.begin(), at: now)
+    #expect(reader.completion == nil)
+    #expect(reader.pageForList("assigned") == nil)
+    #expect(reader.pageForList("l") != nil)
+  }
+
   @Test func shortInterruptionKeepsTheRows() {
     var reader = visited()
     let lost = reader.begin()

@@ -81,6 +81,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     guard active else { return }
     stopWaiting()
     shopping.expire(at: .now)
+    let tapped = adding || chore != nil || item != nil
     // Nothing was sent yet, so the same tap can go out when the phone is back.
     let again = {
       let here = list == nil || self.path.last == list
@@ -90,7 +91,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     }
     guard session.activationState == .activated else {
       if session.activationState == .notActivated && canRetry { session.activate() }
-      disconnected(canRetry: canRetry, retrying: again)
+      disconnected(canRetry: canRetry, holding: tapped, retrying: again)
       return
     }
     guard session.isCompanionAppInstalled else {
@@ -98,7 +99,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       return
     }
     guard session.isReachable else {
-      disconnected(canRetry: canRetry, retrying: again)
+      disconnected(canRetry: canRetry, holding: tapped, retrying: again)
       return
     }
     var edit: Shopping.Request?
@@ -112,7 +113,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       }
     }
     // A tap that is no longer possible after an interruption still needs fresh rows.
-    if edit == nil, adding || chore != nil || item != nil, !shopping.interrupted { return }
+    if edit == nil, tapped, !shopping.interrupted { return }
     let request = edit ?? shopping.begin(list: list ?? path.last)
     session.sendMessage(request.arguments) { response in
       DispatchQueue.main.async {
@@ -131,14 +132,16 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   }
 
   /// The phone is often out of reach for a moment while the Watch wakes up or the wrist is down.
-  private func disconnected(canRetry: Bool = true, retrying: @escaping () -> Void) {
+  private func disconnected(
+    canRetry: Bool = true, holding: Bool = false, retrying: @escaping () -> Void
+  ) {
+    stopWaiting()
     guard canRetry, phase != .background else {
       shopping.disconnect(at: .now)
       return
     }
-    shopping.interrupt()
+    shopping.interrupt(holding: holding)
     guard active else { return }
-    stopWaiting()
     waiting = retrying
     retry = Task { @MainActor in
       try? await Task.sleep(for: .seconds(1))
@@ -150,6 +153,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   private func stopWaiting() {
     retry?.cancel()
     waiting = nil
+    if shopping.holding { shopping.release() }
   }
 
   private func reconnect() {
@@ -178,7 +182,9 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     DispatchQueue.main.async {
       if !session.isReachable {
         // A tap may already be waiting for the phone.
-        self.disconnected(retrying: self.waiting ?? { self.refresh(canRetry: false) })
+        self.disconnected(
+          holding: self.shopping.holding,
+          retrying: self.waiting ?? { self.refresh(canRetry: false) })
       } else {
         self.reconnect()
       }
@@ -378,7 +384,7 @@ private struct WatchControls: ViewModifier {
             ProgressView()
           } else {
             Button("Refresh", systemImage: "arrow.clockwise") { phone.refresh(list: list) }
-              .disabled(phone.shopping.loading)
+              .disabled(phone.shopping.loading || phone.shopping.writing)
           }
         }
       }

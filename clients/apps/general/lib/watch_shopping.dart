@@ -76,9 +76,15 @@ final class WatchShopping {
         '/api/v1/ui/manifest',
         decode: (value) => value! as Map<String, dynamic>,
       );
+      // A failed read must not hide that the household changed.
+      Future<(Map<String, dynamic>, T)?> inHousehold<T>(Future<T> read) async {
+        read.ignore();
+        final home = (await manifest)['household'] as Map<String, dynamic>;
+        return home['id'] == household ? (home, await read) : null;
+      }
+
       if (todayRequest) {
-        final (found, summary) = await _both(
-          manifest,
+        final found = await inHousehold(
           watchToday(
             api,
             accountId,
@@ -87,8 +93,8 @@ final class WatchShopping {
             calendarEnabled: calendarEnabled,
           ),
         );
-        final home = found['household'] as Map<String, dynamic>;
-        if (stale() || home['id'] != household) return {'status': 'reset'};
+        if (stale() || found == null) return {'status': 'reset'};
+        final (home, summary) = found;
         return {
           'status': 'ok',
           'context': _context,
@@ -97,12 +103,11 @@ final class WatchShopping {
         };
       }
       final tasks = TasksApi(api);
-      final (found, lists) = await _both(
-        manifest,
+      final found = await inHousehold(
         tasks.listTaskListsAll().where((row) => row.kind == 'shared').toList(),
       );
-      final home = found['household'] as Map<String, dynamic>;
-      if (stale() || home['id'] != household) return {'status': 'reset'};
+      if (stale() || found == null) return {'status': 'reset'};
+      final (home, lists) = found;
       final today = now().toIso8601String().substring(0, 10);
       final directory = {
         'status': 'ok',
