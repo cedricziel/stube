@@ -98,5 +98,9 @@ Hub SHALL drop a held row when its table, the app link it was opened by or the l
 #### Scenario: The held form is no longer allowed
 - **WHEN** the app link the form was opened by, or the list of tables, is refused, or the list no longer has its table
 - **THEN** the form is gone, also after the table opens again
+- **WHEN** the table answers before the list that no longer has it
+- **THEN** the restored form closes
+- **WHEN** the row of a restored form is gone, and the person signs in again
+- **THEN** the form still offers no save or delete, whatever is answered later
 - **WHEN** the sign-in ends or is signed out before the form was shown again
 - **THEN** no later sign-in brings it back

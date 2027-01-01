@@ -1,5 +1,6 @@
 // What is typed into an open row form survives signing in again. Runs the real app, as only
 // it can sign in again.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +47,30 @@ class _Faults extends http.BaseClient {
   /// The list of tables no longer has [appTable].
   var unlisted = false;
 
+  /// Kinds of request that wait for [release]: `list`, `table`, `app`, `row` (reading one
+  /// row), `save` and `delete`.
+  final hold = <String>{};
+  final waiting = <String, List<Completer<int?>>>{};
+
+  /// Every request of a row that was changed or deleted.
+  final writes = <String>[];
+
+  /// Answers the oldest waiting [kind]: as the server would, with [status], or, for 0, not
+  /// at all.
+  void release(String kind, [int? status]) =>
+      waiting[kind]!.removeAt(0).complete(status);
+
+  static String? _kind(String method, List<String> tail) =>
+      switch ((method, tail)) {
+        ('GET', ['tables']) => 'list',
+        ('GET', ['tables', _]) => 'table',
+        ('GET', ['apps', _]) => 'app',
+        ('GET', ['tables', _, 'rows', _]) => 'row',
+        ('PATCH', ['tables', _, 'rows', _]) => 'save',
+        ('DELETE', ['tables', _, 'rows', _]) => 'delete',
+        _ => null,
+      };
+
   static http.StreamedResponse _json(int status, Object body) =>
       http.StreamedResponse(
         Stream.value(utf8.encode(jsonEncode(body))),
@@ -58,7 +83,11 @@ class _Faults extends http.BaseClient {
       );
 
   static http.StreamedResponse _refused(int status) {
-    final type = status == 403 ? 'forbidden' : 'not-found';
+    final type = switch (status) {
+      403 => 'forbidden',
+      404 => 'not-found',
+      _ => 'conflict',
+    };
     return _json(status, {
       'type': 'urn:stube:problem:$type',
       'title': type,
@@ -71,6 +100,15 @@ class _Faults extends http.BaseClient {
     final path = request.url.pathSegments;
     if (path.length < 4 || path[1] != 'tables') return server.send(request);
     final tail = path.skip(3).toList();
+    final kind = _kind(request.method, tail);
+    if (kind == 'save' || kind == 'delete') writes.add(kind!);
+    if (kind != null && hold.contains(kind)) {
+      final gate = Completer<int?>();
+      (waiting[kind] ??= []).add(gate);
+      final status = await gate.future;
+      if (status == 0) throw http.ClientException('connection lost');
+      if (status != null) return _refused(status);
+    }
     if (tail.first == 'apps') {
       if (tail.length == 1) return _json(200, {'items': <Object>[]});
       if (appStatus case final status?) return _refused(status);
@@ -793,5 +831,281 @@ void main() {
     await until(t, find.text('Inventory'), 'the table list');
     expect(find.text('Hammer drill'), findsNothing);
     expect(name(), findsNothing);
+  });
+
+  /// Waits until a request of [kind] is held, then lets the page settle.
+  Future<void> asked(WidgetTester t, String kind) => settleOrFail(
+    t,
+    done: () => faults.waiting[kind]?.isNotEmpty ?? false,
+    what: 'the held $kind',
+  );
+
+  Future<void> answer(WidgetTester t, String kind, [int? status]) async {
+    await asked(t, kind);
+    faults.release(kind, status);
+    for (var round = 0; round < 8; round++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// No form and none of the typed text, now or after signing in again.
+  void closed() {
+    expect(name(), findsNothing);
+    expect(find.text('Hammer drill'), findsNothing);
+  }
+
+  /// The typed text stays, the row is said to be gone and nothing can be sent.
+  void gone(WidgetTester t) {
+    expect(find.text('Hammer drill'), findsOneWidget);
+    expect(find.text('not-found'), findsOneWidget);
+    expect(t.widget<FilledButton>(save()).onPressed, isNull);
+    expect(find.text('Delete row'), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Delete'), findsNothing);
+    expect(find.text('Reload latest'), findsNothing);
+  }
+
+  /// A new page, as after signing in again, with the held form.
+  Future<HubNativeContext> back(
+    WidgetTester t,
+    Set<String> hold, [
+    String path = '/',
+  ]) async {
+    faults.hold.addAll(hold);
+    return mount(t, path);
+  }
+
+  Future<void> formShows(WidgetTester t) =>
+      until(t, find.text('Hammer drill'), 'the row form');
+
+  Future<void> confirmDelete(WidgetTester t) async {
+    await press(t, find.text('Delete row'));
+    await press(t, find.widgetWithText(FilledButton, 'Delete'));
+  }
+
+  /// Comes back to the app, which reads the open table again.
+  Future<void> resume(WidgetTester t) async {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(state);
+    }
+    await t.pump();
+  }
+
+  // Each pair of requests that can be on their way together, answered in both orders.
+  for (final tableFirst in [true, false]) {
+    final order = tableFirst ? 'before' : 'after';
+
+    testWidgets('a_table_answering_$order the_list_without_it', (t) async {
+      await leave(t);
+      faults.unlisted = true;
+      await back(t, {'table', 'list'});
+      await answer(t, tableFirst ? 'table' : 'list');
+      await answer(t, tableFirst ? 'list' : 'table');
+      closed();
+    });
+
+    testWidgets('a_table_answering_$order a_refused_list', (t) async {
+      await leave(t);
+      await back(t, {'table', 'list'});
+      if (tableFirst) await answer(t, 'table');
+      await answer(t, 'list', 403);
+      if (!tableFirst) await answer(t, 'table');
+      closed();
+    });
+
+    testWidgets('a_refused_table_answering_$order the_list', (t) async {
+      await leave(t);
+      await back(t, {'table', 'list'});
+      if (tableFirst) await answer(t, 'table', 404);
+      await answer(t, 'list');
+      if (!tableFirst) await answer(t, 'table', 404);
+      closed();
+    });
+
+    testWidgets('an_app_link_answering_$order the_list_without_its_table', (
+      t,
+    ) async {
+      await leaveApp(t);
+      faults.unlisted = true;
+      await back(t, {'app', 'list'});
+      await answer(t, tableFirst ? 'app' : 'list');
+      await answer(t, tableFirst ? 'list' : 'app');
+      closed();
+    });
+
+    testWidgets('a_refused_app_link_answering_$order the_list', (t) async {
+      await leaveApp(t);
+      await back(t, {'app', 'list'});
+      if (tableFirst) await answer(t, 'app', 404);
+      await answer(t, 'list');
+      if (!tableFirst) await answer(t, 'app', 404);
+      closed();
+    });
+  }
+
+  for (final first in [true, false]) {
+    final order = first ? 'before' : 'after';
+
+    testWidgets('a_gone_row_check_answering_$order a_save_conflict', (t) async {
+      await leave(t);
+      await back(t, {'row', 'save'});
+      await formShows(t);
+      await press(t, save());
+      if (first) await answer(t, 'row', 404);
+      await answer(t, 'save', 412);
+      if (!first) await answer(t, 'row', 404);
+      gone(t);
+    });
+
+    testWidgets('a_gone_row_check_answering_$order a_failed_save', (t) async {
+      await leave(t);
+      await back(t, {'row', 'save'});
+      await formShows(t);
+      await press(t, save());
+      if (first) await answer(t, 'row', 404);
+      await answer(t, 'save', 503);
+      if (!first) await answer(t, 'row', 404);
+      gone(t);
+    });
+
+    testWidgets('a_gone_row_check_answering_$order a_save_that_went_through', (
+      t,
+    ) async {
+      await leave(t);
+      await back(t, {'row', 'save'});
+      await formShows(t);
+      await press(t, save());
+      if (first) await answer(t, 'row', 404);
+      await answer(t, 'save');
+      if (!first) await answer(t, 'row', 404);
+      expect(name(), findsNothing);
+    });
+
+    testWidgets('a_gone_row_check_answering_$order a_delete_conflict', (
+      t,
+    ) async {
+      await leave(t);
+      await back(t, {'row', 'delete'});
+      await formShows(t);
+      await confirmDelete(t);
+      if (first) await answer(t, 'row', 404);
+      await answer(t, 'delete', 412);
+      if (!first) await answer(t, 'row', 404);
+      gone(t);
+    });
+
+    testWidgets('a_gone_row_check_answering_$order a_reload', (t) async {
+      await conflicted(t);
+      held.keep();
+      await back(t, {'row'});
+      await formShows(t);
+      await press(t, find.text('Reload latest'));
+      // The check was asked first, the reload second.
+      if (first) {
+        await answer(t, 'row', 404);
+        await answer(t, 'row');
+        gone(t);
+      } else {
+        final check = faults.waiting['row']!.removeAt(0);
+        await answer(t, 'row');
+        check.complete(404);
+        await until(t, find.text('not-found'), 'that the row is gone');
+        expect(t.widget<FilledButton>(save()).onPressed, isNull);
+      }
+    });
+
+    for (final (what, send) in <(String, Future<void> Function(WidgetTester))>[
+      ('row', (t) async {}),
+      ('save', (t) => press(t, save())),
+      ('delete', confirmDelete),
+    ]) {
+      testWidgets('a_list_without_the_table_answering_$order the_$what', (
+        t,
+      ) async {
+        await leave(t);
+        faults.unlisted = true;
+        await back(t, {'list', what});
+        await formShows(t);
+        await send(t);
+        if (first) await answer(t, 'list');
+        await answer(t, what);
+        if (!first) await answer(t, 'list');
+        // A save answered first has closed the form itself, and the grid shows it.
+        if (what == 'save' && !first) {
+          expect(name(), findsNothing);
+        } else {
+          closed();
+        }
+      });
+
+      testWidgets('a_refused_table_refresh_answering_$order the_$what', (
+        t,
+      ) async {
+        await leave(t);
+        await back(t, {what});
+        await formShows(t);
+        await send(t);
+        faults.hold.add('table');
+        await resume(t);
+        if (first) await answer(t, 'table', 404);
+        await answer(t, what);
+        if (!first) await answer(t, 'table', 404);
+        closed();
+      });
+    }
+
+    for (final (what, send) in <(String, Future<void> Function(WidgetTester))>[
+      ('row', (t) async {}),
+      ('save', (t) => press(t, save())),
+      ('delete', confirmDelete),
+    ]) {
+      testWidgets('a_refused_app_link_refresh_answering_$order the_$what', (
+        t,
+      ) async {
+        await leaveApp(t);
+        await back(t, {what});
+        await formShows(t);
+        await send(t);
+        faults.hold.add('app');
+        await resume(t);
+        if (first) await answer(t, 'app', 404);
+        await answer(t, what);
+        if (!first) await answer(t, 'app', 404);
+        closed();
+      });
+    }
+  }
+
+  testWidgets('a_row_said_gone_stays_so_when_the_next_check_fails', (t) async {
+    await leave(t);
+    faults.rowGone = true;
+    await mount(t);
+    await until(t, find.text('not-found'), 'that the row is gone');
+    held.keep();
+    faults.rowGone = false;
+    await back(t, {'row'});
+    await formShows(t);
+    if (faults.waiting['row'] case final asked? when asked.isNotEmpty) {
+      await answer(t, 'row', 0);
+    }
+    gone(t);
+  });
+
+  testWidgets('a_delete_confirmation_closes_when_the_row_is_gone', (t) async {
+    await leave(t);
+    await back(t, {'row'});
+    await formShows(t);
+    await press(t, find.text('Delete row'));
+    expect(find.widgetWithText(FilledButton, 'Delete'), findsOneWidget);
+    await answer(t, 'row', 404);
+    gone(t);
+    expect(faults.writes, isEmpty);
   });
 }

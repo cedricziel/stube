@@ -72,6 +72,7 @@ typedef _RowDraft = ({
   Map<String, String> texts,
   Map<String, bool?> booleans,
   bool conflict,
+  StubeProblem? gone,
   _DraftWrite create,
 });
 
@@ -774,10 +775,15 @@ class _TablesState extends State<_Tables> {
     try {
       final page = await _api.listTables();
       if (!_alive() || run != _listRun || route != _routeGeneration) return;
-      // The list is complete, so a table it lacks is deleted or no longer shared.
-      if (_pending case final left?
-          when !page.items.any((t) => _localId(t.id) == left.tableId)) {
+      // The list is complete, so a table it lacks is deleted or no longer shared. A restored
+      // form of it closes too, if the table answered first.
+      final listed = {for (final table in page.items) _localId(table.id)};
+      if (_pending case final left? when !listed.contains(left.tableId)) {
         _pending = null;
+      }
+      if (_editing?.restore != null && !listed.contains(_routeTableId)) {
+        _lose(_notFoundProblem);
+        return;
       }
       setState(() {
         _tables = page.items;
@@ -2844,8 +2850,9 @@ class _RowEditorState extends State<_RowEditor> {
   final _booleans = <String, bool?>{};
   late final _createDraft = widget.target.restore?.create ?? _DraftWrite();
 
-  /// The row of the open form was deleted meanwhile.
-  bool _gone = false;
+  /// The answer that said the row of the open form was deleted meanwhile.
+  StubeProblem? _goneProblem;
+  bool get _gone => _goneProblem != null;
   bool _busy = false;
   bool _removing = false;
   bool _reloading = false;
@@ -2878,7 +2885,13 @@ class _RowEditorState extends State<_RowEditor> {
       _conflict = true;
       _failedKind = _TablesText.changedRow;
     }
-    if (left.row case final row?) unawaited(_checkStillThere(row));
+    if (left.gone case final gone?) {
+      _goneProblem = gone;
+      _failedKind = null;
+      _failedServer = gone;
+    } else if (left.row case final row?) {
+      unawaited(_checkStillThere(row));
+    }
   }
 
   _RowDraft _draft() => (
@@ -2889,6 +2902,7 @@ class _RowEditorState extends State<_RowEditor> {
     },
     booleans: Map.of(_booleans),
     conflict: _conflict,
+    gone: _goneProblem,
     create: _createDraft,
   );
 
@@ -3101,6 +3115,8 @@ class _RowEditorState extends State<_RowEditor> {
         widget.onLost(e);
         return;
       }
+      // Nothing said later takes back that the row is gone.
+      if (_gone) return;
       if (e.status == 412) {
         setState(() {
           _conflict = true;
@@ -3115,7 +3131,7 @@ class _RowEditorState extends State<_RowEditor> {
         _failedServer = e;
       });
     } on Object {
-      if (!mounted || !widget.isCurrent()) return;
+      if (!mounted || !widget.isCurrent() || _gone) return;
       setState(() {
         _failedKind = _TablesText.couldNotSave;
         _failedServer = null;
@@ -3139,23 +3155,26 @@ class _RowEditorState extends State<_RowEditor> {
         widget.onLost(e);
         return;
       }
+      if (_gone) return;
       setState(() {
         _failedKind = unknown;
         _failedServer = null;
       });
       return;
     }
-    if (!mounted || !widget.isCurrent()) return;
+    if (!mounted || !widget.isCurrent() || _gone) return;
     setState(() {
-      _gone = true;
+      _goneProblem = gone;
+      _confirmingDelete = false;
       _failedKind = null;
       _failedServer = gone;
+      _refused = null;
     });
   }
 
   Future<void> _reload() async {
     final base = _base;
-    if (base == null || _reloading || _busy || _removing) return;
+    if (base == null || _gone || _reloading || _busy || _removing) return;
     setState(() {
       _reloading = true;
       _failedKind = null;
@@ -3167,7 +3186,7 @@ class _RowEditorState extends State<_RowEditor> {
         id: _localId(widget.table.id),
         row: _localId(base.id),
       );
-      if (!mounted || !widget.isCurrent()) return;
+      if (!mounted || !widget.isCurrent() || _gone) return;
       _ensureFields();
       setState(() {
         _base = fresh;
@@ -3201,12 +3220,13 @@ class _RowEditorState extends State<_RowEditor> {
         widget.onLost(e);
         return;
       }
+      if (_gone) return;
       setState(() {
         _failedKind = _TablesText.couldNotReloadRow;
         _failedServer = null;
       });
     } on Object {
-      if (!mounted || !widget.isCurrent()) return;
+      if (!mounted || !widget.isCurrent() || _gone) return;
       setState(() {
         _failedKind = _TablesText.couldNotReloadRow;
         _failedServer = null;
@@ -3218,7 +3238,14 @@ class _RowEditorState extends State<_RowEditor> {
 
   Future<void> _delete() async {
     final base = _base;
-    if (base == null || _busy || _removing || _reloading || _conflict) return;
+    if (base == null ||
+        _gone ||
+        _busy ||
+        _removing ||
+        _reloading ||
+        _conflict) {
+      return;
+    }
     setState(() {
       _removing = true;
       _failedKind = null;
@@ -3244,6 +3271,7 @@ class _RowEditorState extends State<_RowEditor> {
         widget.onLost(e);
         return;
       }
+      if (_gone) return;
       if (e.status == 412) {
         setState(() {
           _conflict = true;
@@ -3257,7 +3285,7 @@ class _RowEditorState extends State<_RowEditor> {
         _failedServer = e;
       });
     } on Object {
-      if (!mounted || !widget.isCurrent()) return;
+      if (!mounted || !widget.isCurrent() || _gone) return;
       setState(() {
         _failedKind = _TablesText.couldNotDelete;
         _failedServer = null;
