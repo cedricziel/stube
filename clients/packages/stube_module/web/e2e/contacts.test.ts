@@ -333,12 +333,13 @@ test.skipIf(!contactsBuilt)(
 );
 
 const deletedShots = process.env["CONTACTS_DELETED_SHOTS"];
+/** The folder with the pictures of the contacts guide. */
+const shots = process.env["CONTACTS_SHOTS"];
 
-test.skipIf(!contactsBuilt || !deletedShots)(
+test.skipIf(!contactsBuilt || !(deletedShots || shots))(
   "draws the recently deleted screens for review",
   async () => {
-    const dir = deletedShots ?? "";
-    mkdirSync(dir, { recursive: true });
+    if (deletedShots) mkdirSync(deletedShots, { recursive: true });
     const browser = await chromium.launch();
     try {
       for (const locale of ["en-GB", "de"] as const) {
@@ -422,13 +423,23 @@ test.skipIf(!contactsBuilt || !deletedShots)(
                     .waitFor();
                 }
               }
-              await page.screenshot({
-                path: join(
-                  dir,
-                  `${state}-${width === 360 ? "360" : "desktop"}-${german ? "de" : "en"}.png`,
-                ),
-                animations: "disabled",
-              });
+              const phone = width === 360;
+              if (deletedShots)
+                await page.screenshot({
+                  path: join(
+                    deletedShots,
+                    `${state}-${phone ? "360" : "desktop"}-${german ? "de" : "en"}.png`,
+                  ),
+                  animations: "disabled",
+                });
+              if (shots && state === "list" && !german)
+                await page.screenshot({
+                  path: join(
+                    shots,
+                    phone ? "recently-deleted-phone.png" : "recently-deleted.png",
+                  ),
+                  animations: "disabled",
+                });
               expect(errors).toEqual([]);
             } finally {
               await backend.close();
@@ -536,7 +547,6 @@ test.skipIf(!contactsBuilt)("imports a file inside Hub, also after a lost answer
 });
 
 /** Set to a folder, it renders the pictures of the guide. */
-const shots = process.env["CONTACTS_SHOTS"];
 test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async () => {
   const people = ["Ada Example", "Alma Beispiel", "Ben Muster", "Bo Sample", "Clara Probe", "David Test", "Elif Sample"];
   const items = people.map((name, at) => ({ ...row, book: at % 3 === 1 ? own : shared, href: `${String(at)}.vcf`, name, sort_name: name, phone: `+1 202 555 010${String(at)}`, company: null }));

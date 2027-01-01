@@ -106,9 +106,28 @@ keep or remove, but not change here.
 
 To remove a contact, open it, choose the **⋯** button, then **Delete** and **Delete contact**. A
 **Household** contact disappears for everyone, and from their phones after their next
-refresh. A deleted contact stays on the server for 30 days. An assistant connected to Stube
-can list the deleted contacts of an address book and restore one. Stube has no page for that
-yet. After 30 days the contact is removed for good.
+refresh.
+
+### Bring back a deleted contact
+
+A deleted contact can come back for 30 days. After that it is removed for good.
+
+1. Choose the **⋯** button above the list, then **Recently deleted in Household** or
+   **Recently deleted in Private**. With more than two address books, choose the button with
+   their number instead, then the menu beside the name and **Recently deleted**.
+2. Choose **Restore** beside the contact. It is on every connected phone again after the
+   phone's next refresh.
+
+![Recently deleted for the address book Sailing club: Corner shop was deleted on 2 January, and for Ada Example there is the version before a change, each with the last day and Restore](contacts/recently-deleted.png)
+
+![The same window on a phone](contacts/recently-deleted-phone.png)
+
+**Version before the change** is how a contact was before another program, such as
+Thunderbird, replaced it. Stube asks before it restores one. If the contact is still there,
+its current version is then kept in the same list.
+
+Everyone who can change an address book finds there what was deleted while they could see
+it. Who can only see the address book does not find the list.
 
 ## Bring contacts from another address book
 
@@ -343,9 +362,10 @@ downloaded stays until the profile is removed.
 4. Enter the server address, username and app password. Select **Private** and
    **Household**. Stop if the client asks to merge or upload all local contacts.
 
-> **Thunderbird on a computer:** a contact that you add in Thunderbird arrives in Stube.
-> Do not change or delete contacts there yet: that does not reach Stube, and Thunderbird
-> does not always say so. Use Stube for both until this is fixed.
+> **Thunderbird on a computer:** contacts that you add, change or delete in Thunderbird arrive
+> in Stube. If somebody changed the same contact in the meantime, the version from Thunderbird
+> counts. The other one stays under
+> [**Recently deleted**](#bring-back-a-deleted-contact) for 30 days.
 
 ### Which address book to use
 
@@ -416,15 +436,16 @@ No device combination has been verified yet.
 
 This experimental profile uses vCard 3.0 with UID, FN and N. Each resource
 holds one card up to 1 MiB, including an embedded photo. A book holds up to
-10,000 cards. Clients must name the version that they change or delete, and use
-simple resource names and full ETag listings. A new card without `If-None-Match` may be
-vCard 4.0 and is stored as 3.0. Addressbook-multiget accepts up to 100 absolute paths and
+10,000 cards. A client that names a version changes or deletes only that one. Without
+`If-Match` and `If-None-Match`, the write counts and Stube keeps the version before for 30
+days. Such a card may be vCard 4.0 and is stored as 3.0. Clients must use simple resource
+names and full ETag listings. Addressbook-multiget accepts up to 100 absolute paths and
 returns up to 16 MiB of whole cards per request, answering 507 for each card
 beyond that so it can be asked for again. Clients requiring addressbook-query, incremental sync or vCard 4.0
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with
-`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export --test contacts_added`. It exercises
+`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export --test contacts_added --test contacts_kept --test contacts_restore --test contacts_overwrite`. It exercises
 two accounts, private address books and membership removal. The phone steps above remain a separate check.
 
 The pictures are the real page with synthetic contacts. To render them again, run
