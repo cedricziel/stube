@@ -109,10 +109,6 @@ fn item_place(body: &[u8], item: u32) -> Option<(usize, usize)> {
     let width = |shift: u32| usize::try_from((sizes >> shift) & 0xf).ok();
     let (offset_size, length_size, base_size) = (width(12)?, width(8)?, width(4)?);
     let index_size = if version == 0 { 0 } else { width(0)? };
-    // Pieces that take no bytes say nothing, and a file could claim any number of them.
-    if length_size == 0 {
-        return None;
-    }
     let id_size = if wide { 4 } else { 2 };
     for _ in 0..rest.number(id_size)? {
         let id = rest.number(id_size)?;
@@ -124,16 +120,18 @@ fn item_place(body: &[u8], item: u32) -> Option<(usize, usize)> {
         let source = rest.number(2)?;
         let base = rest.number(base_size)?;
         let pieces = rest.number(2)?;
-        let mut place = None;
-        for _ in 0..pieces {
-            rest.number(index_size)?;
-            let offset = rest.number(offset_size)?;
-            place = Some((base.checked_add(offset), rest.number(length_size)?));
-        }
         if id == u64::from(item) {
-            let (start, length) = place.filter(|_| (method, source, pieces) == (0, 0, 1))?;
-            return Some((usize::try_from(start?).ok()?, usize::try_from(length).ok()?));
+            if (method, source, pieces) != (0, 0, 1) {
+                return None;
+            }
+            rest.number(index_size)?;
+            let start = base.checked_add(rest.number(offset_size)?)?;
+            let length = rest.number(length_size)?;
+            return Some((usize::try_from(start).ok()?, usize::try_from(length).ok()?));
         }
+        // In one step: pieces may take no bytes, and a file can claim 65 535 of them per item.
+        let pieces = usize::try_from(pieces).ok()?;
+        rest.skip(pieces.checked_mul(index_size + offset_size + length_size)?)?;
     }
     None
 }
@@ -142,6 +140,12 @@ fn item_place(body: &[u8], item: u32) -> Option<(usize, usize)> {
 struct Fields<'a>(&'a [u8]);
 
 impl Fields<'_> {
+    /// Steps over `size` bytes.
+    fn skip(&mut self, size: usize) -> Option<()> {
+        self.0 = self.0.get(size..)?;
+        Some(())
+    }
+
     /// The next number of `size` bytes, at most eight; one of no bytes is zero.
     fn number(&mut self, size: usize) -> Option<u64> {
         let (number, rest) = self.0.split_at_checked(size).filter(|_| size <= 8)?;
