@@ -4,11 +4,16 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/main.dart';
+import 'package:general/modules/held_form.dart';
+import 'package:general/modules/native_module_context.dart';
+import 'package:general/modules/tables.dart';
 import 'package:http/http.dart' as http;
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart' hide TableRow, TableCell;
 import 'package:stube_core/tables.dart';
+import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_module/stube_module.dart' show StubeClient;
+import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
@@ -296,5 +301,196 @@ void main() {
     await failToLoad(t);
     await press(t, find.text('Retry'));
     await until(t, find.text('Hammer drill'), 'the row form');
+  });
+
+  // Below, the module is mounted by itself, so a test can take it to any table.
+  HubNativeContext context([String path = '/']) => HubNativeContext(
+    path: path,
+    module: const host.ModuleInfo(id: 'tables', version: '0.1.0'),
+    session: const host.SessionInfo(
+      kind: host.SessionKind.user,
+      accountId: subject,
+      householdId: homeId,
+      role: 'owner',
+      displayName: 'Alex',
+      locale: 'en',
+      timeZone: 'UTC',
+      scopes: ['tables:read', 'tables:write'],
+    ),
+    api: StubeClient(
+      baseUrl: Uri.parse(home),
+      httpClient: server,
+      bearerToken: () => accessFor(homeId),
+    ),
+    resolve: (_) async => const [],
+    showToast: (_, _) {},
+    progressSink: null,
+    theme: const host.ThemeState(
+      scheme: host.ThemeScheme.light,
+      contrast: host.ThemeContrast.normal,
+      reducedMotion: false,
+    ),
+  );
+
+  late HeldForm held;
+  setUp(() => held = HeldForm());
+
+  Future<HubNativeContext> mount(WidgetTester t, [String path = '/']) async {
+    // A page of its own each time, as after signing in again.
+    await t.pumpWidget(const SizedBox.shrink());
+    final ctx = context(path);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.english,
+          chosen: StubeLanguage.english,
+          child: Scaffold(
+            body: Builder(
+              builder: (context) =>
+                  TablesModule(held: held, account: 'alex').build(context, ctx),
+            ),
+          ),
+        ),
+      ),
+    );
+    return ctx;
+  }
+
+  Future<void> edit(WidgetTester t, String from, String to) async {
+    await press(t, find.text(from));
+    await until(t, find.text('Row details'), 'the row');
+    if (find.widgetWithText(FilledButton, 'Edit').evaluate().isNotEmpty) {
+      await press(t, find.widgetWithText(FilledButton, 'Edit'));
+    }
+    await until(t, name(), 'the row form');
+    await t.enterText(name(), to);
+  }
+
+  Future<String> garage(WidgetTester t) async {
+    return (await t.runAsync(() async {
+      final made = await api.createTable(
+        body: const TableTitle(title: 'Garage'),
+      );
+      final named = await api.addTableField(
+        id: made.id,
+        ifMatch: made.etag,
+        body: const NewTableField(kind: TableFieldKind.text, name: 'Name'),
+      );
+      await api.addTableRow(
+        id: made.id,
+        body: NewTableRow(
+          cells: {named.fields.single.id: const TableCellText(value: 'Spade')},
+        ),
+      );
+      return made.id.split(':').last;
+    }))!;
+  }
+
+  /// Types into Inventory's row and leaves it to sign in again.
+  Future<void> leave(WidgetTester t) async {
+    await mount(t, '/table/${table.split(':').last}');
+    await edit(t, 'Drill', 'Hammer drill');
+    held.keep();
+  }
+
+  Future<void> openInventory(WidgetTester t, HubNativeContext ctx) async {
+    ctx.openRoute('/');
+    await t.pump();
+    await until(t, find.text('Inventory'), 'the table list');
+    await press(t, find.text('Inventory'));
+  }
+
+  testWidgets('a_form_waits_while_another_table_opens', (t) async {
+    final other = await garage(t);
+    await leave(t);
+
+    final ctx = await mount(t, '/table/$other');
+    await until(t, find.text('Spade'), 'the other table');
+    expect(name(), findsNothing);
+    await openInventory(t, ctx);
+
+    await until(t, find.text('Hammer drill'), 'the row form');
+  });
+
+  testWidgets('a_form_waits_after_going_back_from_a_failed_load', (t) async {
+    await leave(t);
+    server.failNextTableReadTransport = true;
+    final ctx = await mount(t);
+    await until(t, find.text('Could not load the table.'), 'the load problem');
+
+    await openInventory(t, ctx);
+
+    await until(t, find.text('Hammer drill'), 'the row form');
+  });
+
+  testWidgets('a_refused_table_drops_the_waiting_form', (t) async {
+    await leave(t);
+    server.failNextTableReadStatus = 403;
+    final ctx = await mount(t);
+    await until(t, find.text('forbidden'), 'the refusal');
+
+    await openInventory(t, ctx);
+
+    await until(t, find.text('Drill'), 'the rows');
+    expect(name(), findsNothing);
+  });
+
+  testWidgets('an_open_form_wins_over_a_waiting_one', (t) async {
+    final other = await garage(t);
+    await leave(t);
+    await mount(t, '/table/$other');
+    await edit(t, 'Spade', 'Rake');
+    held.keep();
+
+    await mount(t);
+
+    await until(t, find.text('Rake'), 'the form that was open last');
+  });
+
+  Finder save() => find.widgetWithText(FilledButton, 'Save');
+
+  Future<void> deleteMeanwhile(WidgetTester t) async {
+    await t.runAsync(() async {
+      final current = await api.getTableRow(id: table, row: row);
+      await api.deleteTableRow(id: table, row: row, ifMatch: current.etag);
+    });
+  }
+
+  testWidgets('saving_a_deleted_row_keeps_what_was_typed', (t) async {
+    await leave(t);
+    await deleteMeanwhile(t);
+
+    await press(t, save());
+    await until(t, find.text('not-found'), 'that the row is gone');
+
+    expect(find.text('Hammer drill'), findsOneWidget);
+    expect(t.widget<FilledButton>(save()).onPressed, isNull);
+    expect(find.text('Delete row'), findsNothing);
+  });
+
+  testWidgets('saving_into_a_gone_table_keeps_nothing', (t) async {
+    await leave(t);
+    await deleteMeanwhile(t);
+    server.failNextTableReadStatus = 404;
+
+    await press(t, save());
+    await until(t, find.text('Retry'), 'the problem page');
+
+    expect(find.text('Hammer drill'), findsNothing);
+  });
+
+  testWidgets('a_deleted_row_with_no_answer_can_be_saved_again', (t) async {
+    await leave(t);
+    await deleteMeanwhile(t);
+    server.failNextTableReadTransport = true;
+
+    await press(t, save());
+    await until(t, find.textContaining('Could not save'), 'the failure');
+    expect(find.text('Hammer drill'), findsOneWidget);
+
+    await press(t, save());
+    await until(t, find.text('not-found'), 'that the row is gone');
+    expect(find.text('Hammer drill'), findsOneWidget);
   });
 }

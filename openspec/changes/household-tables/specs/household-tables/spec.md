@@ -63,13 +63,24 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 - **THEN** the original result is returned without duplicate objects, revision increments or grant changes
 
 ### Requirement: Keep an open row across signing in again
-Hub SHALL keep an open row form and what is typed in it while the same account signs in again, and SHALL show it again when Tables is next opened. It SHALL send nothing by itself, SHALL NOT read over typed values, and SHALL keep a retried add from adding twice. Another account or household SHALL NOT see it. It is kept in memory only.
+Hub SHALL keep an open row form and what is typed in it while the same account signs in again, and SHALL show it when its table next opens, also after another table or a failed load. A refusal of that table drops it. Hub SHALL send nothing by itself, SHALL NOT read over typed values, and SHALL keep a retried add from adding twice. Another account or household SHALL NOT see it. It is kept in memory only.
 
 #### Scenario: The sign-in ends while a row is open
 - **WHEN** saving a row is refused and the person signs in again and opens Tables
 - **THEN** that table is open with the form and the typed values, and nothing was written
 
-#### Scenario: The row or table is gone meanwhile
+#### Scenario: Something else opens first
+- **WHEN** another table opens first, or the table's load fails and the person goes back to it
+- **THEN** the form appears when its own table opens
+- **AND** a form that is open when the sign-in ends again replaces the waiting one
+
+#### Scenario: A row is deleted while its form is open
+- **WHEN** saving the row answers that it is not found and the table can still be read
+- **THEN** the form says so, keeps the typed values and offers no save
+- **WHEN** the table cannot be read
+- **THEN** the form keeps the typed values and says saving failed
+
+#### Scenario: The row or table is gone after signing in
 - **WHEN** the row was deleted while the person was signing in
 - **THEN** Tables says it is not found, keeps the typed values on screen and offers no save
 - **WHEN** the table cannot be opened because it is gone or no longer shared
@@ -78,4 +89,3 @@ Hub SHALL keep an open row form and what is typed in it while the same account s
 #### Scenario: Another account signs in
 - **WHEN** another account signs in on the same device
 - **THEN** it sees none of the typed values
-

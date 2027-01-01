@@ -51,4 +51,5 @@ Requires: structured-records group 6 ("Portable snapshot"); household-tables gro
 ## 9. Keep an open row across signing in again
 
 - [x] 9.1 Fail `a_typed_row_comes_back_with_its_table`, `a_retried_add_keeps_its_key`, `a_row_deleted_meanwhile_keeps_what_was_typed`, `a_table_gone_meanwhile_says_so` and `a_retried_load_still_opens_the_form` before keeping Hub's open row form, guarded by `a_typed_row_is_shown_to_no_other_account`.
+- [x] 9.2 Fail `a_form_waits_while_another_table_opens`, `a_form_waits_after_going_back_from_a_failed_load`, `saving_a_deleted_row_keeps_what_was_typed` and `a_deleted_row_with_no_answer_can_be_saved_again` before keeping the waiting form and the typed text of a deleted row, guarded by `a_refused_table_drops_the_waiting_form`, `an_open_form_wins_over_a_waiting_one` and `saving_into_a_gone_table_keeps_nothing`.
 

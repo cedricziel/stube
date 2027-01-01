@@ -404,15 +404,15 @@ class _TablesState extends State<_Tables> {
   bool _columnsOpen = false;
   _EditTarget? _editing;
 
-  /// A form left to sign in again, until its table is open.
+  /// A form left to sign in again, until its own table opens or is refused.
   _LeftRow? _pending;
 
   /// What is left to the next page if the person signs in again now.
   Object? _left() {
-    if (_pending case final left?) return left;
     final draft = _editing?.draft;
     final tableId = _routeTableId;
-    if (draft == null || tableId == null) return null;
+    // What is open now is newer than what still waits.
+    if (draft == null || tableId == null) return _pending;
     return (tableId: tableId, appId: _routeAppId, draft: draft);
   }
 
@@ -653,7 +653,6 @@ class _TablesState extends State<_Tables> {
   }
 
   void _closeTable() {
-    _pending = null;
     _routeGeneration++;
     _tableRun++;
     _rowsRun++;
@@ -708,7 +707,6 @@ class _TablesState extends State<_Tables> {
     _openRowRun++;
     _publicationRun++;
     _closeDialogs();
-    _pending = null;
     setState(() {
       _problem = problem;
       _problemKind = null;
@@ -883,8 +881,8 @@ class _TablesState extends State<_Tables> {
         }
       });
     }
+    var tableId = id;
     try {
-      var tableId = id;
       if (appId != null) {
         if (!_isAppId(appId)) {
           _routeAppId = null;
@@ -941,12 +939,9 @@ class _TablesState extends State<_Tables> {
           }
           _tables = next;
         }
-        // The first table that opens takes it: any other one drops it.
-        if (_pending case final left?) {
+        if (_pending case final left? when left.tableId == local) {
           _pending = null;
-          if (left.tableId == local) {
-            _editing = _EditTarget(left.draft.row, restore: left.draft);
-          }
+          _editing = _EditTarget(left.draft.row, restore: left.draft);
         }
       });
       if (table.role == TableRole.owner) {
@@ -959,6 +954,10 @@ class _TablesState extends State<_Tables> {
     } on StubeProblem catch (e) {
       if (!_alive() || run != _tableRun) return;
       if (_isDenied(e)) {
+        final refused = tableId;
+        if (refused != null && _pending?.tableId == _localId(refused)) {
+          _pending = null;
+        }
         _lose(e);
         return;
       }
@@ -2832,7 +2831,7 @@ class _RowEditorState extends State<_RowEditor> {
   final _booleans = <String, bool?>{};
   late final _createDraft = widget.target.restore?.create ?? _DraftWrite();
 
-  /// The row of a restored form was deleted meanwhile.
+  /// The row of the open form was deleted meanwhile.
   bool _gone = false;
   bool _busy = false;
   bool _removing = false;
@@ -3083,6 +3082,11 @@ class _RowEditorState extends State<_RowEditor> {
       widget.onSaved(saved);
     } on StubeProblem catch (e) {
       if (!mounted || !widget.isCurrent()) return;
+      // Only the row may be gone, and then what is typed stays.
+      if (e.status == 404 && base != null) {
+        await _rowNotFound(e);
+        return;
+      }
       if (_isDenied(e)) {
         widget.onLost(e);
         return;
@@ -3109,6 +3113,30 @@ class _RowEditorState extends State<_RowEditor> {
     } finally {
       if (mounted && widget.isCurrent()) setState(() => _busy = false);
     }
+  }
+
+  /// Reads the table once, to tell a deleted row from a table that is gone or no longer shared.
+  Future<void> _rowNotFound(StubeProblem gone) async {
+    try {
+      await widget.api.getTable(id: _localId(widget.table.id));
+    } on Object catch (e) {
+      if (!mounted || !widget.isCurrent()) return;
+      if (e is StubeProblem && _isDenied(e)) {
+        widget.onLost(e);
+        return;
+      }
+      setState(() {
+        _failedKind = _TablesText.couldNotSave;
+        _failedServer = null;
+      });
+      return;
+    }
+    if (!mounted || !widget.isCurrent()) return;
+    setState(() {
+      _gone = true;
+      _failedKind = null;
+      _failedServer = gone;
+    });
   }
 
   Future<void> _reload() async {
