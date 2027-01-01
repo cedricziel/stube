@@ -1005,7 +1005,7 @@ async function touchTarget(page: Page): Promise<number> {
 }
 
 async function shortControls(page: Page, minimum: number): Promise<string[]> {
-  return page.evaluate((min: number) => {
+  return page.evaluate(async (min: number) => {
     const root = document.querySelector<HTMLElement>("#module")?.shadowRoot;
     if (!root) return ["module not mounted"];
     const selector = [
@@ -1019,10 +1019,32 @@ async function shortControls(page: Page, minimum: number): Promise<string[]> {
       "select",
       "a[href]",
     ].join(",");
+    const elements = [...root.querySelectorAll<HTMLElement>(selector)].filter(
+      (element) => {
+        const style = getComputedStyle(element);
+        return style.visibility !== "hidden" && style.display !== "none";
+      },
+    );
+    const animations = new Set<Animation>();
+    for (const element of elements) {
+      for (let node: Element | null = element; node !== null; ) {
+        const found = node.getAnimations({ subtree: node === element });
+        for (const animation of found)
+          if (animation.effect?.getComputedTiming().iterations !== Infinity)
+            animations.add(animation);
+        const rootNode = node.getRootNode();
+        node =
+          node.parentElement ??
+          (rootNode instanceof ShadowRoot ? rootNode.host : null);
+      }
+    }
+    await Promise.all(
+      [...animations].map((animation) =>
+        animation.finished.catch(() => undefined),
+      ),
+    );
     const bad: string[] = [];
-    for (const element of root.querySelectorAll<HTMLElement>(selector)) {
-      const style = getComputedStyle(element);
-      if (style.visibility === "hidden" || style.display === "none") continue;
+    for (const element of elements) {
       const target = element.matches('input[type="radio"]')
         ? (element.parentElement ?? element)
         : element;
