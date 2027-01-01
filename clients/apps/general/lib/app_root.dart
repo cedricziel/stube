@@ -17,6 +17,7 @@ import 'guest_page.dart';
 import 'incoming_links.dart';
 import 'modules/module_shell.dart';
 import 'modules/native_modules.dart';
+import 'modules/tasks_hold.dart';
 import 'modules_index.dart';
 import 'shared_link.dart';
 import 'sharing/share_upload.dart' show UploadFile;
@@ -171,6 +172,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   late final SharedTextSource _shared =
       widget.sharedText ?? PlatformSharedText();
   final SharedLinkInbox _inbox = SharedLinkInbox();
+
+  // Outlives the signed-in shell, which signing in again replaces.
+  final _heldTasks = HeldTaskChange();
   late final SharedFilesSource _files =
       widget.sharedFiles ?? PlatformSharedFiles();
   late final SharedFilesInbox _filesInbox = SharedFilesInbox(
@@ -398,6 +402,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     busy: _keeping,
     onUseAnotherAddress: useAnotherAddress,
     onSignedIn: (session) {
+      _heldTasks.signedIn(session.record.accountKey);
       if (mounted) _show(_SignedIn(session));
     },
   );
@@ -458,6 +463,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     nativeModules: hubModulesFor(
       _services!.registry,
       saveDialog: widget.saveDialog,
+      heldTasks: _heldTasks,
     ),
     key: ValueKey(session.record.accountKey),
     session: session,
@@ -487,9 +493,12 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     sharedUploads: widget.sharedUploads,
     shareUpload: widget.shareUpload,
     saveDialog: widget.saveDialog,
-    onSignInAgain: () =>
-        _show(_SignIn(session.server, notice: _says.signInAgainForApps)),
+    onSignInAgain: () {
+      _heldTasks.keep();
+      _show(_SignIn(session.server, notice: _says.signInAgainForApps));
+    },
     onSignedOut: (server, notice) {
+      _heldTasks.drop();
       _holdsAccount = false;
       _show(_SignIn(server, notice: _webSession.withNotice(notice, _says)));
     },
