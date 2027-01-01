@@ -42,7 +42,8 @@ Only the signed-in web session of a person, on the web or in Hub, SHALL be able 
 or to enter a new address. Every other authenticated caller SHALL get 403 before anything is
 read or changed. No MCP tool SHALL take an address. This exemption from parity is deliberate:
 an address is a secret, and a chosen one makes Stube send a request. An assistant SHALL name the
-form at `/calendar/subscribe` and nothing more. No link SHALL fill in the form.
+form at `/app/calendar/subscribe` on the person's own Stube server and nothing more. No link SHALL
+fill in the form.
 
 #### Scenario: Web and Hub
 
@@ -64,13 +65,13 @@ form at `/calendar/subscribe` and nothing more. No link SHALL fill in the form.
 #### Scenario: Ask an assistant
 
 - **WHEN** a member asks an assistant to subscribe to a calendar or to change an address
-- **THEN** no tool in `tools/list` takes an address, and the descriptions of the calendar tools tell the assistant to send the person to `/calendar/subscribe`, or to the menu of the calendar in Calendar for a new address, without a name, an address or a query
+- **THEN** no tool in `tools/list` takes an address, and the descriptions of the calendar tools tell the assistant to send the person to `/app/calendar/subscribe` on their own Stube server, or to the menu of the calendar in Calendar for a new address, without a name, an address or a query
 - **AND** the assistant can still list the calendar with its state, refresh, rename, recolour, hide, share, unsubscribe and restore it
 
 #### Scenario: A link with an address
 
-- **WHEN** a person opens `/calendar/subscribe` with an address, a name or a colour in the query or the fragment
-- **THEN** the form is empty, nothing is sent, and the address bar shows `/calendar/subscribe` alone
+- **WHEN** a person opens `/app/calendar/subscribe` with an address, a name or a colour in the query or the fragment
+- **THEN** the form is empty, nothing is sent, and the address bar shows `/app/calendar/subscribe` alone
 
 ### Requirement: Limit what one person can cause
 

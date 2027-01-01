@@ -399,7 +399,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
         ToolSpec::builder(
             "create_calendar",
             "Add a calendar",
-            "Add a calendar with a name, for events that belong together. Only the person sees it and what is in it. Without a colour it gets one that the person does not use yet. Each person can add 20. To subscribe to a published calendar, do not create one here: send the person to /calendar/subscribe with no name, address or query, and do not ask for the address. For a new address, send them to the menu of the subscribed calendar in Calendar.",
+            "Add a calendar with a name, for events that belong together. Only the person sees it and what is in it. Without a colour it gets one that the person does not use yet. Each person can add 20. To subscribe to a published calendar, do not create one here: send the person to /app/calendar/subscribe on their own Stube server with no name, address or query, and do not ask for the address. For a new address, send them to the menu of the subscribed calendar in Calendar.",
         ).title_in("de", "Kalender anlegen")
         .input_schema(json!({"type":"object","properties":{"name":name,"colour":colour},"required":["name"],"additionalProperties":false}))
         .output_schema(output.clone())
