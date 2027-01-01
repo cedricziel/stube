@@ -176,11 +176,12 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 16.1 Fail `web_run_detail_retry_and_denial` before showing safe run reasons, progress and retry controls.
 
-## 17. Configure in Hub
+## 17. Use Workflows in Hub
 
-- [ ] 17.1 Fail `hub_launcher_to_pantry_rule_compact_and_wide` and `hub_household_switch_clears_rule` before adding the in-app editor and launcher. Update UI inventories and check large text.
+- [ ] 17.1 Fail `hub_launcher_to_pantry_rule_compact_and_wide` and `hub_household_switch_clears_rule` in Hub before changing what they show is missing. Hub hosts the web bundle, so no second editor is built. Check the launcher entry and its icon, Back from every page, large text and touch targets.
+- [ ] 17.2 Fail `hub_retry_reflects_web_run_and_revocation` in Hub's host page before changing what it shows is missing.
 
-## 18. Recover in Hub and demonstrate
+## 18. Explain and demonstrate
 
-- [ ] 18.1 Fail `hub_retry_reflects_web_run_and_revocation` before adding run inspection and safe retry. Document the guide and record authorized, denied and retry evidence across all four surfaces in #2849.
+- [ ] 18.1 Write the user guide and record authorized, denied and retry evidence across all four surfaces in #2849.
 - [ ] 18.2 Run `pantry_crossing_end_to_end`, focused checks, make check, verify and every applicable required CI check. Propose scheduled triggers separately only after this demonstration passes.
