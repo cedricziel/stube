@@ -204,6 +204,11 @@ The upload page SHALL say what a guest can do, send several chosen files one aft
 - **WHEN** a submission is refused for space
 - **THEN** the page says there is no space left and to tell the person who sent the link
 
+#### Scenario: Too large before sending
+
+- **WHEN** a guest chooses a file over 100 MiB beside others
+- **THEN** the page says that it won't be sent, sends the others, and says afterwards that it was not sent
+
 #### Scenario: Busy link
 
 - **WHEN** a submission answers 429 or 409

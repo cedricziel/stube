@@ -87,6 +87,9 @@ it("a shared photo's frame is German for a German browser", async () => {
     await says("Jemand hat das mit dir geteilt.", "de");
     await says("mounted", "de");
     expect(words(target)).not.toMatch(/shared|Opening|download/i);
+    expect(target.querySelector("section[aria-live]")?.ariaLabel).toBe(
+      "Hinweise",
+    );
   });
 });
 

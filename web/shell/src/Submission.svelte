@@ -47,8 +47,10 @@
   let input = $state<HTMLInputElement>();
   /** Chosen and not yet delivered; a retry sends the same `File` objects. */
   let queue = $state.raw<readonly File[]>([]);
-  /** Files that will not be sent, each with what to do about it. */
-  let refused = $state.raw<readonly string[]>([]);
+  /** Files that will not be sent: too large for a link, or not taken by the server. */
+  let refused = $state.raw<
+    readonly { readonly name: string; readonly large: boolean }[]
+  >([]);
   let sent = $state(0);
   /** Of this send: bytes chosen, delivered, and of the file on the way. */
   let total = $state(0);
@@ -72,10 +74,9 @@
     });
   let message = $state("");
 
-  // Before the link is known the page follows the browser. What a request for files says
-  // once it is open is English only, and so is its frame.
-  const browser = browserLanguage();
-  const w = words(browser);
+  const language = browserLanguage();
+  const w = words(language);
+  const t = w.upload;
   const uploading = $derived(
     phase === "ready" ||
       phase === "sending" ||
@@ -83,11 +84,11 @@
       phase === "full",
   );
   $effect(() => {
-    document.documentElement.lang = uploading ? "en" : browser;
+    document.documentElement.lang = language;
   });
   const title = $derived(
     uploading
-      ? "Add files"
+      ? t.title
       : {
           checking: w.openingTitle,
           password: w.passwordTitle,
@@ -97,8 +98,6 @@
           busy: w.busyTitle,
         }[phase as "checking"],
   );
-  const count = (files: number) =>
-    files === 1 ? "1 file" : `${String(files)} files`;
 
   /** Keeps the minutes left until another try up to date. */
   function countDown(seconds: number | undefined) {
@@ -153,10 +152,7 @@
     queue = chosen.filter((file) => file.size <= LIMIT);
     refused = chosen
       .filter((file) => file.size > LIMIT)
-      .map(
-        (file) =>
-          `${file.name} is larger than 100 MB. Choose a smaller copy of it.`,
-      );
+      .map(({ name }) => ({ name, large: true }));
     message = "";
   }
 
@@ -187,17 +183,14 @@
         if (error instanceof ClosedRequest) phase = "closed";
         else if (error instanceof FullRequest) phase = "full";
         else if (error instanceof RejectedFile)
-          refused = [
-            ...refused,
-            `${file.name} was not accepted. Rename it or choose another file.`,
-          ];
+          refused = [...refused, { name: file.name, large: false }];
         else {
           message =
             error instanceof BusyRequest
-              ? "It is busy right now. Wait a minute, then press Send again."
+              ? t.busy
               : error instanceof AwayRequest
-                ? "Storage is not available right now. Try again later."
-                : "The connection was lost. Check it, then press Send again.";
+                ? t.away
+                : t.lost;
           phase = "ready";
         }
         if (!(error instanceof RejectedFile)) return;
@@ -229,7 +222,7 @@
       <span class="mark"><Mark /></span>
       <h1 id="heading">{title}</h1>
       {#if phase === "ready" || phase === "sending"}
-        <p>You can add photos and files here.</p>
+        <p>{t.about}</p>
       {/if}
     </header>
     {#if phase === "closed"}
@@ -238,10 +231,9 @@
       <p role="status">{w.reopen}</p>
     {:else if phase === "full"}
       <p role="status" tabindex="-1" use:land>
-        There is no space left for this upload. Tell the person who sent you the
-        link.
+        {t.full}
       </p>
-      {#if sent > 0}<p>{count(sent)} arrived before that.</p>{/if}
+      {#if sent > 0}<p>{t.sentBefore(sent)}</p>{/if}
     {:else if phase === "checking"}
       <p role="status">{w.checking}</p>
     {:else if phase === "failed"}
@@ -284,17 +276,17 @@
       </form>
     {:else if phase === "sent"}
       <p role="status" tabindex="-1" use:land>
-        Done, thank you. {count(sent)} arrived.
+        {t.sent(sent)}
       </p>
-      <Button variant="primary" onclick={addMore}>Add more</Button>
+      <Button variant="primary" onclick={addMore}>{t.addMore}</Button>
     {:else if phase === "sending"}
       <div class="progress" tabindex="-1" use:land>
         <p role="status">
-          Sending {sent + 1} of {sent + queue.length}…
-          {#if waiting}Continuing in a moment…{/if}
+          {t.sending(sent + 1, sent + queue.length)}
+          {#if waiting}{t.waiting}{/if}
         </p>
         <ProgressBar
-          label="Sending files"
+          label={t.progress}
           value={total ? (delivered + loaded) / total : 0}
         />
       </div>
@@ -314,24 +306,29 @@
           {#each queue as file, index (index)}<li>{file.name}</li>{/each}
         </ul>
         <Button variant="primary" onclick={() => void send()}>
-          Send {count(queue.length)}
+          {t.send(queue.length)}
         </Button>
       {/if}
       <Button
         variant={queue.length > 0 ? "secondary" : "primary"}
         onclick={() => input?.click()}
       >
-        {queue.length > 0 ? "Choose others" : "Choose photos or files"}
+        {queue.length > 0 ? t.chooseOthers : t.choose}
       </Button>
       <p class="note">
-        Each file can be up to 100 MB. Only people with access to the
-        destination folder can see what you send.
+        {t.note}
       </p>
     {/if}
     {#if refused.length > 0 && phase !== "closed"}
       <div role="alert">
         <ul>
-          {#each refused as words, index (index)}<li>{words}</li>{/each}
+          {#each refused as { name, large }, index (index)}
+            <li>
+              {large
+                ? t.tooLarge(name, phase === "sent" || phase === "full")
+                : t.rejected(name)}
+            </li>
+          {/each}
         </ul>
       </div>
     {/if}
