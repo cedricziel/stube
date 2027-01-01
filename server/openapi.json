@@ -8821,6 +8821,19 @@
         ],
         "type": "object"
       },
+      "PhotosFacesDeletion": {
+        "description": "The deletion that was asked for.",
+        "properties": {
+          "job": {
+            "description": "The global id of the job that deletes, `stube:core:job:<uuid>`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
       "PhotosIntelligence": {
         "description": "What reads the photos, so that they are found by what they show.",
         "properties": {
@@ -24793,6 +24806,96 @@
           {
             "oidc": [
               "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/faces": {
+      "delete": {
+        "description": "Deletes all faces, people and names of the household, also those that the caller does not see. The photos stay. This cannot be undone. Face recognition must be off. It can be switched on again at any time, but no photo is looked at before the deletion has ended. Only who manages the household may do it.",
+        "operationId": "deleteAllFaces",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosFacesDeletion"
+                }
+              }
+            },
+            "description": "The deletion is queued"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: the caller does not manage the household"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`faces-enabled`: face recognition is on"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write",
+              "core:admin"
             ]
           }
         ],

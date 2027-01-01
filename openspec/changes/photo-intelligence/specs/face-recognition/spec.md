@@ -66,7 +66,12 @@ When `face_recognition` becomes `false`, photo-intelligence SHALL stop sending t
 #### Scenario: Retried request
 
 - **WHEN** Alice repeats the delete with the same `Idempotency-Key`
-- **THEN** the first 202 with the same job is replayed and only one purge runs
+- **THEN** the first 202 with the same job is replayed
+
+#### Scenario: Switched on again too early
+
+- **WHEN** Alice turns face recognition on again while the deletion still runs
+- **THEN** the deletion goes on, and photos are looked at again only after it has ended
 
 #### Scenario: Not an MCP tool
 

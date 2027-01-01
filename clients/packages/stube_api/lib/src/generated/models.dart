@@ -8850,6 +8850,17 @@ class PhotosFaceOwner {
   Map<String, dynamic> toJson() => {'id': id, if (name != null) 'name': name!};
 }
 
+/// The deletion that was asked for.
+class PhotosFacesDeletion {
+  const PhotosFacesDeletion({required this.job});
+
+  factory PhotosFacesDeletion.fromJson(Map<String, dynamic> json) =>
+      PhotosFacesDeletion(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
 /// What reads the photos, so that they are found by what they show.
 class PhotosIntelligence {
   const PhotosIntelligence({required this.semantic, this.worker});

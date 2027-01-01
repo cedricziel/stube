@@ -27,6 +27,7 @@ mod people_delete;
 mod people_edit;
 mod people_mcp;
 mod people_merge;
+mod people_purge;
 mod query;
 mod seed;
 mod work;
@@ -153,6 +154,9 @@ async fn follow(
     work: Work,
     on: bool,
 ) -> Result<bool, JobOutcome> {
+    if work == Work::Faces && people_purge::goes_on(ctx, tx).await? {
+        return Ok(false);
+    }
     let was_on: Option<bool> =
         sqlx::query_scalar(work.sql("SELECT is_on FROM {households} WHERE household_id = $1"))
             .bind(tx.household())
@@ -217,7 +221,7 @@ async fn forget_search(
 async fn switch_faces(tx: &mut HouseholdTx, on: bool) -> Result<(), JobOutcome> {
     let statement = if on {
         "UPDATE {households} SET is_on = true, library_after = NULL, library_read_at = NULL, \
-           updated_at = now() WHERE household_id = $1"
+           updated_at = now() WHERE household_id = $1 AND NOT purging"
     } else {
         "UPDATE {households} SET is_on = false, updated_at = now() \
          WHERE household_id = $1 AND is_on"
@@ -338,6 +342,15 @@ impl PhotoIntelligence for Reading {
             );
         }
         cluster::contribute(contributions, self);
+        contributions.add(
+            JobKind::new(
+                people_purge::PURGE,
+                Arc::new(people_purge::Handler(self.clone())),
+            )
+            .household_visible()
+            .lease(Duration::from_secs(300))
+            .max_attempts(20),
+        );
         let read = people_mcp::tools().map_err(|error| ModuleError(error.to_string()))?;
         let correct =
             people_correct_mcp::tools().map_err(|error| ModuleError(error.to_string()))?;
