@@ -52,6 +52,7 @@ public protocol SystemPlaces: Sendable {
 }
 
 /// Adds Stube to the system's files and takes it out again.
+@available(macOS 14, *)
 public actor PlaceKeeper {
     private let places: any SystemPlaces
     /// Each place has a sign-in of its own, so that one never shows the files of another.

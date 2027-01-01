@@ -3,6 +3,7 @@
 
     /// Stube's place in the Files app and Finder. Each extension subclasses it and says where
     /// Hub leaves the sign-in.
+    @available(macOS 14, *)
     open class FilesProvider: NSObject, NSFileProviderReplicatedExtension {
         private let domain: NSFileProviderDomain
         let place: FilesPlace

@@ -2,6 +2,7 @@ import Foundation
 import StubeAPI
 
 /// Folders, names and the trash. Each function may be repeated after any error.
+@available(macOS 14, *)
 extension FilesPlace {
     /// Adds a folder. When something has the name, the answer has a number in its name, or with
     /// `adopting` is the folder that has it. `id` names the request.

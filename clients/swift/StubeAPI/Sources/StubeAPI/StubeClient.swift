@@ -36,12 +36,20 @@ public struct StubeClient: Sendable {
     }
 
     private static func checked(_ origin: String) throws -> String {
-        guard let url = URL(string: origin, encodingInvalidCharacters: false),
+        guard let url = strictURL(origin),
             url.scheme == "https", let host = url.host, !host.isEmpty,
             url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
             ["", "/"].contains(url.path)
         else { throw StubeClientError.origin }
         return origin.hasSuffix("/") ? String(origin.dropLast()) : origin
+    }
+
+    private static func strictURL(_ text: String) -> URL? {
+        #if os(macOS)
+            // Before macOS 14 this initializer refuses invalid characters itself.
+            guard #available(macOS 14, *) else { return URL(string: text) }
+        #endif
+        return URL(string: text, encodingInvalidCharacters: false)
     }
 
     func request(_ path: [String], query: [(String, String?)]) throws -> URLRequest {

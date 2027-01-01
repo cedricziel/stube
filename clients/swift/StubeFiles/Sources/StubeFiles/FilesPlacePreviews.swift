@@ -1,6 +1,7 @@
 import Foundation
 import StubeAPI
 
+@available(macOS 14, *)
 extension FilesPlace {
     /// Tells for each file a picture of what it shows, with at least `pixels` on the longer side
     /// where the server has that many. Nil for a file that gets none, which the system remembers.

@@ -15,6 +15,7 @@ public struct SavedFile: Sendable, Equatable {
 
 /// Saving. Each function may be repeated after any error, also in a new process, and then changes
 /// nothing twice. A draft reaches the server or the function throws: the caller keeps it then.
+@available(macOS 14, *)
 extension FilesPlace {
     /// Adds `draft` to a folder. A file of that name with the same bytes is the answer as it is.
     /// Beside one with others, the answer has a number in its name. `id` names the draft.

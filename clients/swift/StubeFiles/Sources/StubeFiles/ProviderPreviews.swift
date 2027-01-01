@@ -1,6 +1,7 @@
 #if canImport(FileProvider)
     import FileProvider
 
+    @available(macOS 14, *)
     extension FilesProvider: NSFileProviderThumbnailing {
         public func fetchThumbnails(
             for itemIdentifiers: [NSFileProviderItemIdentifier], requestedSize size: CGSize,
