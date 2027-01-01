@@ -186,6 +186,8 @@
   // The People screen and the title of a person's page come when they are first wanted.
   const loadPeople = (): Promise<typeof import("./People.svelte")> => import("./People.svelte");
   const loadPersonHead = (): Promise<typeof import("./PersonHead.svelte")> => import("./PersonHead.svelte");
+  /** Whether People shows the hidden ones too, also after one of them was open. */
+  let hiddenPeople = $state(false);
   /** Whether the household lets Stube recognise faces; `null` until that is known. */
   let faces: boolean | null = $state(null);
   /** Whether that was answered, or could not be. */
@@ -1867,8 +1869,12 @@
           signal={ctx.signal}
           off={faces === null && !facesAsked ? null : faces === false}
           from={lastPerson}
+          bind:hidden={hiddenPeople}
           onopen={(id: string) => {
             ctx.navigate(personPath(id));
+          }}
+          onsaid={(message: string) => {
+            ctx.toast(message);
           }}
           tabs={compact ? peopleTabs : undefined}
         />
@@ -1910,6 +1916,9 @@
                 ctx.navigate(PEOPLE_PATH);
               }}
               onmerged={() => void revalidate()}
+              onsaid={(message: string) => {
+                ctx.toast(message);
+              }}
             />
           {/snippet}
         </Lazy>

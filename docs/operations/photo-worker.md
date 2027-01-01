@@ -212,6 +212,7 @@ Stube is sometimes wrong. You can correct that on the page of the person, on the
 
 - **Somebody else is in a photo.** Choose **Select**, then the photos, then **Not this person**. In the apps, press and hold a photo to start.
 - **Somebody is there twice.** Open **More actions → Same person as…**, choose the other one and confirm. This cannot be undone.
+- **You do not want to see somebody in the list.** Choose **More actions → Hide person** on the web. To find them again, open **People** and choose **More actions → Show hidden people**. To bring them back, open their page and choose **More actions → Show in People again**.
 
 Every change is for the whole household.
 

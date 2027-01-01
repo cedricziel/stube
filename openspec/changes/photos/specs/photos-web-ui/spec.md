@@ -680,9 +680,23 @@ On a person's page a member SHALL take chosen photos off it with "Not this perso
 - **WHEN** a member opens "Who is this?", chooses "Same person as…", then Anna, and confirms
 - **THEN** the page shows the photos of both as Anna, and People shows her once
 
+### Requirement: Hiding people on the web
+
+On a person's page a member SHALL hide that person, or show a hidden one again. Both SHALL ask first and say that it is for everyone in the household. The People screen SHALL leave hidden people out until the member asks for them, and SHALL then mark each of them as hidden in words. A hidden person's page SHALL NOT offer "Same person as…", because the joined person would be hidden too.
+
+#### Scenario: A stranger leaves the screen
+
+- **WHEN** a member opens somebody, chooses "Hide person" and confirms
+- **THEN** the People screen shows the others without them, and the photos stay in the library
+
+#### Scenario: Back again
+
+- **WHEN** the member chooses "Show hidden people", opens the person marked "Hidden" and shows them again
+- **THEN** the People screen has them without the mark, also when hidden people are left out
+
 ### Requirement: Albums, map, people and search views
 
-The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` or `files/file` objects), a map, people on photo-intelligence's `/api/photos/v1/persons` API (rename, hide, and the corrections of "Correcting people on the web"; hidden for guests and without photo-intelligence) and search views. With face recognition off the people view SHALL explain that an admin can turn it on.
+The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` or `files/file` objects), a map, people on photo-intelligence's `/api/photos/v1/persons` API (rename, "Hiding people on the web", and the corrections of "Correcting people on the web"; hidden for guests and without photo-intelligence) and search views. With face recognition off the people view SHALL explain that an admin can turn it on.
 
 #### Scenario: Drag photos into an album window
 
