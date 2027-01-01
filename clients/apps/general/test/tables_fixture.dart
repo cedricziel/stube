@@ -75,6 +75,12 @@ class TablesServer extends NativeServer {
   /// Fails row-list GETs with this HTTP status until cleared.
   int? rowListStatus;
 
+  /// Refuses every Tables request with this HTTP status until cleared.
+  int? tablesStatus;
+
+  /// Rows per page of a row list; null sends them all.
+  int? rowPageSize;
+
   /// Holds the next table-detail response after its snapshot was taken.
   Completer<void>? holdTableRead;
 
@@ -152,6 +158,8 @@ class TablesServer extends NativeServer {
     exportCancelled = false;
     holdRowList = null;
     rowListStatus = null;
+    tablesStatus = null;
+    rowPageSize = null;
     holdRowPatch = null;
     holdTablePatch = null;
     holdTableRead = null;
@@ -250,6 +258,18 @@ class TablesServer extends NativeServer {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path;
     final account = _accountOf(request);
+    // A refused read refreshes the token first, which works until the sign-in has ended.
+    if (path == '/oauth/token' &&
+        (tablesStatus == 401 || rowListStatus == 401) &&
+        !revoked &&
+        request is http.Request &&
+        request.bodyFields['grant_type'] == 'refresh_token') {
+      return _json(200, {
+        'access_token': accessFor(homeId),
+        'refresh_token': 'refresh-again',
+        'expires_in': 3600,
+      });
+    }
     if (path == '/api/v1/me/session' && account != null) {
       return _json(200, {
         'account_id': account,
@@ -277,6 +297,10 @@ class TablesServer extends NativeServer {
     ));
     if (request.method != 'GET' && key == null) {
       return _problem(400, 'validation');
+    }
+
+    if (tablesStatus case final status?) {
+      return _problem(status, status == 401 ? 'unauthenticated' : 'forbidden');
     }
 
     final tail = request.url.pathSegments.skip(4).toList();
@@ -461,12 +485,14 @@ class TablesServer extends NativeServer {
             return '${cell?['value']}' == filterValue;
           }).toList();
         }
+        final from = int.parse(q['cursor'] ?? '0');
+        final to = from + (rowPageSize ?? rows.length);
         final page = {
           'items': [
-            for (final row in rows)
+            for (final row in rows.skip(from).take(to - from))
               jsonDecode(jsonEncode(row)) as Map<String, dynamic>,
           ],
-          'next_cursor': null,
+          'next_cursor': to < rows.length ? '$to' : null,
         };
         if (rowListStatus case final status?) {
           return _problem(status, 'unavailable');

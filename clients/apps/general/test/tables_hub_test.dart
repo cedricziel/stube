@@ -1573,6 +1573,142 @@ void main() {
     });
   }
 
+  testWidgets('hub_tables_stay_while_a_refused_sign_in_has_not_ended', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+
+    server.tablesStatus = 401;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () => find.byType(MaterialBanner).evaluate().isNotEmpty,
+      what: 'the sign-in offer',
+    );
+    expect(find.text('Drill'), findsOneWidget);
+
+    await tapText(tester, 'Drill');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Could not open the row.').evaluate().isNotEmpty,
+      what: 'the refused row',
+    );
+    expect(find.text('Drill'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('All tables'));
+    await settle(tester);
+    expect(find.text('Inventory'), findsOneWidget);
+    expect(find.byType(StubeProblemView), findsNothing);
+  });
+
+  testWidgets('hub_rows_stay_when_reading_them_answers_401', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+
+    server.rowListStatus = 401;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () => find.text(old).evaluate().isNotEmpty,
+      what: 'the stale notice',
+    );
+    expect(find.text('Drill'), findsOneWidget);
+  });
+
+  testWidgets('hub_tables_go_when_the_sign_in_has_ended', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+
+    server.tablesStatus = 401;
+    server.revoked = true;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isEmpty,
+      what: 'the ended sign-in',
+    );
+    expect(find.text('Inventory'), findsNothing);
+  });
+
+  testWidgets('hub_a_refused_delete_keeps_the_row_and_what_was_typed', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Name'), 'Hammer drill');
+
+    server.tablesStatus = 401;
+    await tapText(tester, 'Delete row');
+    await tapText(tester, 'Delete');
+    await settleOrFail(
+      tester,
+      done: () => find.byType(MaterialBanner).evaluate().isNotEmpty,
+      what: 'the sign-in offer',
+    );
+
+    expect(find.text('Hammer drill'), findsOneWidget);
+    expect(find.byType(StubeProblemView), findsNothing);
+  });
+
+  testWidgets('hub_the_next_rows_stay_reachable_after_two_failed_reads', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    server.rowPageSize = 1;
+    await openHub(tester);
+    await openGrid(tester, seed);
+    expect(find.text('Load more'), findsOneWidget);
+
+    server.rowListStatus = 500;
+    await tapText(tester, 'Filter');
+    await tapText(tester, 'Location');
+    await tester.enterText(find.byType(TextField).last, 'Loft');
+    await tapText(tester, 'Apply');
+    await settle(tester);
+    expect(find.text('Drill'), findsNothing);
+    await tapText(tester, 'Clear filter');
+    await settle(tester);
+    expect(find.text('Drill'), findsOneWidget);
+    expect(find.text('Load more'), findsOneWidget);
+
+    server.rowListStatus = null;
+    await tapText(tester, 'Load more');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Saw').evaluate().isNotEmpty,
+      what: 'the second page',
+    );
+  });
+
+  testWidgets('hub_the_next_rows_stay_reachable_when_a_reload_is_replaced', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    server.rowPageSize = 1;
+    await openHub(tester);
+    await openGrid(tester, seed);
+
+    final hold = server.holdRowList = Completer<void>();
+    await tapText(tester, 'Refresh');
+    server.rowListStatus = 500;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () => find.text(old).evaluate().isNotEmpty,
+      what: 'the stale notice',
+    );
+    hold.complete();
+    await settle(tester);
+
+    expect(find.text('Load more'), findsOneWidget);
+  });
+
   testWidgets('hub_mount_end_cancels_held_export_and_cleans_scratch', (
     tester,
   ) async {

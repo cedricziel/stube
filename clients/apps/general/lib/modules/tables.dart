@@ -88,8 +88,10 @@ class _DraftWrite {
   }
 }
 
+/// Whether access is gone. A 401 is not: a sign-in that has not ended keeps everything under
+/// Hub's banner, and an ended one closes the module.
 bool _isDenied(StubeProblem problem) =>
-    const {401, 403, 404}.contains(problem.status);
+    problem.status == 403 || problem.status == 404;
 
 enum _TablesText {
   couldNotLoadTable,
@@ -348,6 +350,8 @@ class _TablesState extends State<_Tables> {
   StubeProblem? _rowsProblem;
   // The table, filter and sort the shown rows were read with.
   Object? _rowsQuery;
+  // Where the next of those rows begin. [_nextCursor] is null while a reload runs.
+  String? _rowsCursor;
   // Whether they stay under a failure: only for the same query.
   bool _rowsKept = false;
   _TablesText? _rowsProblemKind;
@@ -925,7 +929,6 @@ class _TablesState extends State<_Tables> {
     if (!_alive() || table == null) return;
     final run = reset ? ++_rowsRun : _rowsRun;
     if (!reset && (_nextCursor == null || _loadingMore)) return;
-    final cursor = _nextCursor;
     if (reset) {
       setState(() {
         _rowsLoading = true;
@@ -966,7 +969,7 @@ class _TablesState extends State<_Tables> {
       _rowsProblem = problem;
       _rowsProblemKind = kind;
       _rowsKept = _rows != null && _rowsQuery == query;
-      if (_rowsKept) _nextCursor = cursor;
+      if (_rowsKept) _nextCursor = _rowsCursor;
     });
     try {
       final page = await _api.listTableRows(
@@ -995,7 +998,7 @@ class _TablesState extends State<_Tables> {
           ];
           _loadingMore = false;
         }
-        _nextCursor = page.nextCursor;
+        _nextCursor = _rowsCursor = page.nextCursor;
       });
     } on StubeProblem catch (e) {
       if (!_alive() || run != _rowsRun || _table?.id != table.id) return;
