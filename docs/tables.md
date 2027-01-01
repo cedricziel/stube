@@ -42,6 +42,8 @@ If sharing fails to refresh, the dialog hides stale grants and Hub says who has 
 
 After someone loses access, the table disappears for them on their next **Refresh** or when they return to the window. A save from an open row is refused and clears the open table. A saved ZIP stays on their device. If a member becomes a **Reader**, **New row** and owner controls disappear on refresh.
 
+To watch a stock column and add a shopping item when it runs low, see [Add to the shopping list when stock runs low](workflows.md).
+
 ## Filter and sort rows
 
 On the web choose a column under **Filter column**, enter **Filter value** and wait briefly for the grid to update. Select **Clear filter** to show all rows again. A **Boolean** filter takes true or false. A **Date** field uses the date control.
@@ -68,6 +70,8 @@ If the web cannot confirm a change, the dialog offers **Try again** and repeats 
 Select **Export** on any table you can see. The **Export “Household inventory”** dialog says the whole table is included, even rows hidden by a filter, and saved copies stay on the device after access is revoked. Select **Save ZIP** on the web to save `Household inventory.zip`. In Hub select **More actions**, then **Export**, then **Export** again in the dialog and choose where to save the ZIP.
 
 The ZIP has two files, `schema.json` and `rows.jsonl`. `schema.json` holds the format version, the table details and the ordered columns with stable IDs, names and types. `rows.jsonl` holds one JSON object per line with each row's ID, revision and cells keyed by column ID. Values keep their type. Decimals keep the written digits, dates use ISO text, Boolean is true or false and blank cells are left out. The archive is one consistent snapshot of all rows, not only the filtered page. Make a new export after later changes.
+
+To take all tables that you own at once, open **Settings → My data** on the web and select **Export my data**. The archive has the same two files for each of them, in the folder `tables`.
 
 An approved assistant with the `tables_read` tool gets a `stube:tables:collection:<uuid>` link for the same ZIP. MCP `resources/read` returns it as an `application/zip` blob up to 4 MiB. For a larger table use **Export** in web or Hub, which streams from the server.
 

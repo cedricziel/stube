@@ -44,6 +44,7 @@ export const groups = [
       "household-contacts.md",
       "household-tasks.md",
       "tables.md",
+      "workflows.md",
       "settings/storage.md",
     ],
   },

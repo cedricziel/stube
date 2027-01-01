@@ -9,6 +9,7 @@ import "../../../../../../web/packages/tokens/dist/typography.css";
 const mounted: (() => void)[] = [];
 
 afterEach(async () => {
+  document.documentElement.style.removeProperty("--text-scale");
   for (const cleanup of mounted.splice(0)) cleanup();
   document.body.replaceChildren();
   await page.viewport(414, 896);
@@ -27,6 +28,43 @@ const items = (key: string) =>
     thumbhash: null,
     thumb_v: "v1",
   }));
+
+/** German photos of the longest day and month there are. */
+function september() {
+  const element = document.createElement("div");
+  element.style.height = "100vh";
+  document.body.append(element);
+  const module = { id: "photos", version: "0.1.0" };
+  const base = createTestContext({ module });
+  const ctx = createTestContext({
+    module,
+    session: { ...base.session, locale: "de" },
+  });
+  const key = "2026-09";
+  const photos = items(key).map((item) => ({
+    ...item,
+    taken_local: `${key}-30T10:00:00`,
+  }));
+  ctx.api.fetch = (path) =>
+    Promise.resolve(
+      Response.json(
+        /buckets(\?|$)/.test(path)
+          ? { buckets: [{ key, count: 30, etag: '"b"' }] }
+          : { items: photos },
+        { headers: { etag: '"1"' } },
+      ),
+    );
+  const handle = mount(element, ctx);
+  mounted.push(() => void handle.unmount());
+  return {
+    element,
+    title: () => {
+      const title = element.querySelector<HTMLElement>(".month-head h2");
+      if (!title) throw new Error("no month yet");
+      return title;
+    },
+  };
+}
 
 describe("The rows of the timeline", () => {
   it("stays_on_a_month_it_jumped_to_once_its_rows_are_known", async () => {
@@ -94,4 +132,68 @@ describe("The rows of the timeline", () => {
     expect(Math.abs(off())).toBeLessThanOrEqual(20);
     expect(slider.value).toBe("3");
   });
+
+  it.each([
+    [320, 1, 32],
+    [320, 1.5, 41],
+    [320, 2, 53],
+    [1280, 2, 53],
+  ])(
+    "the_headings_have_room_at_%i_px_with_text_%f",
+    async (width, scale, height) => {
+      await page.viewport(width, 640);
+      document.documentElement.style.setProperty("--text-scale", String(scale));
+      const { element } = september();
+
+      await waitFor(() => {
+        const day = element.querySelector<HTMLElement>(".day h3");
+        const month = element.querySelector<HTMLElement>(".month-head");
+        const title = month?.querySelector("h2");
+        const photo = element.querySelector(".tile-canvas [role=option]");
+        if (!day || !month || !title || !photo) throw new Error("no rows yet");
+        const text = document.createRange();
+        text.selectNodeContents(day);
+        const words = text.getBoundingClientRect();
+        expect(day.offsetHeight).toBe(height);
+        expect(month.offsetHeight).toBe(height);
+        expect(title.offsetHeight).toBeLessThanOrEqual(height);
+        // The whole of it, and the year, whatever the font.
+        expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
+        expect(title.textContent).toMatch(/^\s*Sept(ember|\.) 2026\s*$/);
+        // The month's line, the day's line, then the photos; no text reaches into the next.
+        expect(words.top).toBeGreaterThanOrEqual(
+          month.getBoundingClientRect().bottom,
+        );
+        expect(words.bottom).toBeLessThanOrEqual(
+          photo.getBoundingClientRect().top,
+        );
+      });
+    },
+  );
+
+  it.each([
+    ["narrow", "-0.05em", "September 2026", null],
+    ["wide", "0.2em", "Sept. 2026", "September 2026"],
+  ])(
+    "a_month_keeps_one_line_and_its_year_with_%s_letters",
+    async (_, spacing, words, said) => {
+      await page.viewport(320, 640);
+      document.documentElement.style.setProperty("--text-scale", "2");
+      const sheet = document.createElement("style");
+      sheet.textContent = `* { letter-spacing: ${spacing} !important; }`;
+      document.head.append(sheet);
+      mounted.push(() => {
+        sheet.remove();
+      });
+      const { title } = september();
+      await waitFor(() => {
+        expect(title().textContent.trim()).toBe(words);
+        expect(title().getAttribute("aria-label")).toBe(said);
+        expect(title().scrollWidth).toBeLessThanOrEqual(title().clientWidth);
+        expect(title().offsetHeight).toBeLessThanOrEqual(53);
+      });
+      const { scrollWidth, clientWidth } = document.documentElement;
+      expect(scrollWidth).toBe(clientWidth);
+    },
+  );
 });

@@ -136,7 +136,7 @@
     display: grid;
     flex: 1;
     /* A phone number stays whole beside the long name of an address book. */
-    min-inline-size: 7rem;
+    min-inline-size: min(7rem, 50%);
     margin-inline-start: var(--space-3);
   }
   bdi {

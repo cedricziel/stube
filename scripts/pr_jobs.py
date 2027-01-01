@@ -101,6 +101,9 @@ def jobs_for(path: str) -> set[str]:
     if path == "docs/sign-in-providers.md":
         # Its guide test checks the deny guidance and the shipped Compose pass-through.
         return {"architecture"}
+    if path == "docs/build-a-module.md":
+        # A test compares its workflow with the one of the example.
+        return {"architecture"}
     if path == ".claude/skills/verify/SKILL.md":
         return {"architecture"}
     if path.endswith(".md") and not path.startswith(("web/", "server/")):

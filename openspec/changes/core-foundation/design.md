@@ -516,6 +516,8 @@ pub trait ExportSink: Send { fn file<'a>(&'a mut self, path: &'a str) -> BoxFutu
 pub trait Importer: Send + Sync { /* formats(); import(ctx, scope, reader) — no endpoint in this change */ }
 ```
 
+A module that declares `Capability::Records` and contributes no exporter is exported by the core: the collections that the account owns in an account export, and a fixed note in a household export. An exporter replaces that.
+
 ```sql
 CREATE TABLE core.exports (
   household_id uuid NOT NULL, id uuid NOT NULL, account_id uuid NOT NULL,

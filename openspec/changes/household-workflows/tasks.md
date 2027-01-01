@@ -183,5 +183,5 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 18. Explain and demonstrate
 
-- [ ] 18.1 Write the user guide and record authorized, denied and retry evidence across all four surfaces in #2849.
-- [ ] 18.2 Run `pantry_crossing_end_to_end`, focused checks, make check, verify and every applicable required CI check. Propose scheduled triggers separately only after this demonstration passes.
+- [x] 18.1 Write the user guide and record authorized, denied and retry evidence across all four surfaces in #2849.
+- [x] 18.2 Run `pantry_crossing_end_to_end`, focused checks, make check, verify and every applicable required CI check. Propose scheduled triggers separately only after this demonstration passes.

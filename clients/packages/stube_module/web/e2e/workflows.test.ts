@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { SHELL_DIST, startBackend } from "./backend.ts";
 import { openFilesHost } from "./files-host.ts";
 import { hostScript, renderHostPage } from "./render-host-page.ts";
+import { workflowsBundle, workflowsHost } from "./workflows-host.ts";
 
 const shots = process.env["WORKFLOWS_SHOTS"];
 const root = new URL("../../../../../", import.meta.url).pathname;
@@ -946,55 +947,6 @@ test.skipIf(!built)(
   },
 );
 
-type WorkflowsBundle = {
-  entry: string;
-  css: string[];
-  contract: string;
-  files: string[];
-};
-
-function workflowsBundle(): WorkflowsBundle {
-  return JSON.parse(readFileSync(manifest, "utf8")) as WorkflowsBundle;
-}
-
-function workflowsHost(
-  bundle: WorkflowsBundle,
-  options: {
-    scheme?: "light" | "dark";
-    route?: string;
-    textScale?: number;
-  } = {},
-): string {
-  const at = (name: string) => "/ui/modules/workflows/" + name;
-  const importMap = (
-    JSON.parse(readFileSync(join(SHELL_DIST, "importmap.json"), "utf8")) as {
-      imports: Record<string, string>;
-    }
-  ).imports;
-  return renderHostPage({
-    bridge: hostScript(),
-    importMap,
-    config: {
-      contractVersion: "1.5.0",
-      module: { id: "workflows", version: "0.1.0" },
-      bundle: {
-        entry: at(bundle.entry),
-        css: bundle.css.map(at),
-        contract: bundle.contract,
-      },
-      route: options.route ?? "/",
-      theme: {
-        scheme: options.scheme ?? "light",
-        contrast: "normal",
-        reducedMotion: true,
-        ...(options.textScale === undefined
-          ? {}
-          : { textScale: options.textScale }),
-      },
-    },
-  }).html;
-}
-
 async function touchTarget(page: Page): Promise<number> {
   return page.evaluate(() => {
     const value = getComputedStyle(document.documentElement)
@@ -1005,7 +957,7 @@ async function touchTarget(page: Page): Promise<number> {
 }
 
 async function shortControls(page: Page, minimum: number): Promise<string[]> {
-  return page.evaluate((min: number) => {
+  return page.evaluate(async (min: number) => {
     const root = document.querySelector<HTMLElement>("#module")?.shadowRoot;
     if (!root) return ["module not mounted"];
     const selector = [
@@ -1019,10 +971,32 @@ async function shortControls(page: Page, minimum: number): Promise<string[]> {
       "select",
       "a[href]",
     ].join(",");
+    const elements = [...root.querySelectorAll<HTMLElement>(selector)].filter(
+      (element) => {
+        const style = getComputedStyle(element);
+        return style.visibility !== "hidden" && style.display !== "none";
+      },
+    );
+    const animations = new Set<Animation>();
+    for (const element of elements) {
+      for (let node: Element | null = element; node !== null; ) {
+        const found = node.getAnimations({ subtree: node === element });
+        for (const animation of found)
+          if (animation.effect?.getComputedTiming().iterations !== Infinity)
+            animations.add(animation);
+        const rootNode = node.getRootNode();
+        node =
+          node.parentElement ??
+          (rootNode instanceof ShadowRoot ? rootNode.host : null);
+      }
+    }
+    await Promise.all(
+      [...animations].map((animation) =>
+        animation.finished.catch(() => undefined),
+      ),
+    );
     const bad: string[] = [];
-    for (const element of root.querySelectorAll<HTMLElement>(selector)) {
-      const style = getComputedStyle(element);
-      if (style.visibility === "hidden" || style.display === "none") continue;
+    for (const element of elements) {
       const target = element.matches('input[type="radio"]')
         ? (element.parentElement ?? element)
         : element;
@@ -1236,7 +1210,7 @@ test.skipIf(!built)(
     let runs: Record<string, unknown>[] = [elsewhere, toRetry];
     let revoked = false;
     let dropNextRetry = 1;
-    const hostPage = workflowsHost(bundle, {
+    const hostPage = workflowsHost({
       route: `/rule/${uuid(50)}/history`,
     });
     const backend = await startBackend({
@@ -1427,7 +1401,7 @@ for (const [name, textScale, fits] of [
 ] as const) {
   test.skipIf(!built)(name, async () => {
     const bundle = workflowsBundle();
-    const hostPage = workflowsHost(bundle, {
+    const hostPage = workflowsHost({
       ...(textScale === undefined ? {} : { textScale }),
     });
     const rules = [offRule, onRule];

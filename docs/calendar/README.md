@@ -900,13 +900,17 @@ Each XML request is limited to 64 KiB, multiget to 200 paths and reports to
 A CalDAV client creates a resource such as `/dav/calendar/household/pickup.ics`
 with `PUT`, `Content-Type: text/calendar` and `If-None-Match: *`. For an edit,
 send the whole series with the same UID and the latest quoted ETag in
-`If-Match`. After a 412, fetch the current series and reconcile changes
-before saving. A 428 means a required condition is missing or unsupported.
+`If-Match`. A `PUT` without `If-Match` and `If-None-Match` creates the event or
+replaces what is there and keeps the version before for 30 days. After a 412,
+fetch the current series and reconcile changes before saving. A 428 means a
+condition is a wildcard, repeated, unreadable or not accepted for that request.
 At 20,000 events a calendar can still edit and refresh existing entries,
 but a new event returns 507.
 
-`DELETE` with the latest quoted ETag in `If-Match` removes the event for everyone.
-A 412 means that someone changed it since. A 404 means that it is already gone.
+`DELETE` with the latest quoted ETag in `If-Match` removes the event for everyone
+and keeps it for 30 days. A `DELETE` without `If-Match` and `If-None-Match`
+does the same. A 412 means that someone changed it since. A 404 means that it
+is already gone.
 
 Run `cargo test -p stube --test calendar` with the test database configured.
 Two synthetic members use different app passwords. The test rejects a file

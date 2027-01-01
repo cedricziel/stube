@@ -43,6 +43,12 @@ beside the list's name.
 - **WHEN** a member opens a list without tasks
 - **THEN** the page says in its middle that the list is empty, and a screen reader is told
 
+#### Scenario: Large text on a narrow phone
+
+- **WHEN** a member whose text is twice the usual size opens a list in a window 320 px wide
+- **THEN** it says who sees the list in the few words of its group, such as "Shared with the household"
+- **AND** a screen reader still reads the whole sentence
+
 ### Requirement: German names for the first lists
 
 With German texts the web and the Tasks screen of the Hub phone app SHALL show German names for

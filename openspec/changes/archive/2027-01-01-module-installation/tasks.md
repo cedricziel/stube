@@ -32,6 +32,7 @@ Ends with an administrator who installs, updates, goes back and stops without th
 Ends with the outcome in the proposal.
 
 - [x] 4.1 Fail `fitting_module_is_described_without_a_server` and `module_that_a_server_refuses_ends_with_the_reason` before adding `stube module check`. Fail `scripts/tests/test_module_action.py` before adding `actions/module`, which builds and checks, and `actions/module-publish`, which refuses a repository without immutable releases. Use both in the inventory example.
-- [ ] 4.2 Describe publishing in the guide. Change steps 2 to 5 of `docs/apps.md` from plan to fact, and say there that author signatures were left out and why.
-- [ ] 4.3 Publish two versions from a repository outside Stube and run the proposal's sequence on a real server. The owner allowed `cedricziel/stube-inventory` on 2027-01-01.
-- [ ] 4.4 Run the focused checks and `verify`, and record the evidence, including denied access, a restart without internet and a restore.
+- [x] 4.2 Describe publishing in the guide. Change steps 2 to 5 of `docs/apps.md` from plan to fact, and say there that author signatures were left out and why.
+- [x] 4.3 Publish two versions from a repository outside Stube and run the proposal's sequence on a real server. The owner allowed `cedricziel/stube-inventory` on 2027-01-01.
+- [x] 4.4 Run the focused checks and `verify`, and record the evidence, including denied access, a restart without internet and a restore.
+- [x] 4.5 Fail `account_export_has_the_records_it_owns`, `household_export_has_no_records_of_members` and `records_of_someone_who_left_stay_out` before the core exports the records of modules without an exporter. The sequence of 4.3 showed that the household could not take its inventory out.

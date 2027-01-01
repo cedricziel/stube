@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { afterAll, beforeAll, describe, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Api, type Backend, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 import { letterPhotos } from "./letter-photos.ts";
@@ -262,6 +262,87 @@ const tasks: Api = ({ path }) => {
   if (pathname.endsWith("/chores"))
     return page_([{ id: "d", title: "Water the plants", due_on: "2027-01-05", assignee: GRACE, revision: 1 }]);
   return tasksApp.asset(path);
+};
+
+const workflowsApp = moduleHost("workflows");
+const workflowFields = { item: uuid(120), stock: uuid(121), minimum: uuid(122) };
+const workflowTable = {
+  id: uuid(123),
+  title: "Pantry",
+  revision: 1,
+  role: "owner",
+  fields: [
+    { id: workflowFields.item, name: "Item", kind: "text" },
+    { id: workflowFields.stock, name: "Stock", kind: "decimal" },
+    { id: workflowFields.minimum, name: "Minimum", kind: "decimal" },
+  ],
+};
+const workflowRow = {
+  id: uuid(124),
+  revision: 1,
+  cells: {
+    [workflowFields.item]: { kind: "text", value: "Milk" },
+    [workflowFields.stock]: { kind: "decimal", value: "5" },
+    [workflowFields.minimum]: { kind: "decimal", value: "2" },
+  },
+};
+const workflowList = {
+  id: uuid(125),
+  name: "Shopping",
+  revision: 1,
+  legacy: null,
+  kind: "shared",
+  can_change: true,
+  seen_by: "household",
+  tasks: 0,
+};
+const workflowRule = {
+  id: `stube:workflows:rule:${uuid(126)}`,
+  revision: 2,
+  enabled: true,
+  available: true,
+  label: "Milk",
+  collection_id: `stube:tables:collection:${workflowTable.id}`,
+  row_id: `stube:tables:record:${workflowRow.id}`,
+  stock_field_id: `stube:tables:field:${workflowFields.stock}`,
+  minimum_field_id: `stube:tables:field:${workflowFields.minimum}`,
+  list_id: `stube:tasks:list:${workflowList.id}`,
+};
+const workflowRuns = [
+  {
+    id: `stube:workflows:run:${uuid(127)}`,
+    rule_id: workflowRule.id,
+    available: true,
+    status: "failed",
+    reason: "temporary_failure",
+    uncertain: true,
+    can_retry: true,
+    created_at: "2027-01-01T10:05:00Z",
+    updated_at: "2027-01-01T10:05:10Z",
+  },
+  {
+    id: `stube:workflows:run:${uuid(128)}`,
+    rule_id: workflowRule.id,
+    available: true,
+    status: "succeeded",
+    reason: null,
+    uncertain: false,
+    can_retry: false,
+    created_at: "2027-01-01T09:20:00Z",
+    updated_at: "2027-01-01T09:20:05Z",
+  },
+];
+const workflows: Api = ({ path }) => {
+  const { pathname } = new URL(path, "http://stube.test");
+  if (pathname === "/api/tables/v1/tables") return { body: { items: [workflowTable] } };
+  if (pathname === `/api/tables/v1/tables/${workflowTable.id}/rows`)
+    return { body: { items: [workflowRow], next_cursor: null } };
+  if (pathname === "/api/tasks/v1/lists") return { body: { items: [workflowList], next_cursor: null } };
+  if (pathname === "/api/workflows/v1/rules") return { body: { items: [workflowRule], next_cursor: null } };
+  if (pathname === `/api/workflows/v1/rules/${uuid(126)}`) return { body: workflowRule };
+  if (pathname === `/api/workflows/v1/rules/${uuid(126)}/runs`)
+    return { body: { items: workflowRuns, next_cursor: null } };
+  return workflowsApp.asset(path) ?? (pathname.startsWith("/api/") ? page_([]) : undefined);
 };
 
 /** Photos of two summer months, newest first. */
@@ -620,7 +701,9 @@ describe("the screens the guides show", () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
     await toolbar(page, "Details");
-    await page.getByRole("button", { name: /^Show/ }).first().scrollIntoViewIfNeeded();
+    const show = page.getByRole("button", { name: /^Show/ }).first();
+    // Details draws its rows again when more about the file arrives, and scrolling to a row that is gone fails.
+    await expect.poll(() => show.scrollIntoViewIfNeeded().then(() => true, () => false)).toBe(true);
     await save(page, "files/versions.png");
   });
 
@@ -714,6 +797,43 @@ describe("the screens the guides show", () => {
       await page.getByRole("option", { name: "Summer trip" }).click();
       await page.getByText("Water the plants").waitFor();
       await save(page, "tasks/list-phone.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("workflows.md: the editor's review", async () => {
+    const { page, close } = await openModule(workflowsApp.page, workflows, { ...WIDE, height: 780 });
+    try {
+      await page.getByRole("button", { name: "New rule" }).click();
+      await page.getByRole("heading", { name: "Set up a rule" }).waitFor();
+      await page.getByRole("radio", { name: "Pantry" }).check();
+      await page.getByRole("combobox", { name: "Row" }).click();
+      await page.getByRole("option", { name: "Milk", exact: true }).click();
+      await page.getByRole("combobox", { name: "Stock field" }).click();
+      await page.getByRole("option", { name: "Stock", exact: true }).click();
+      await page.getByRole("combobox", { name: "Minimum field" }).click();
+      await page.getByRole("option", { name: "Minimum", exact: true }).click();
+      await page.getByRole("radio", { name: "Shopping" }).check();
+      await page.getByText("When Stock of Milk falls below Minimum (now 5, minimum 2)").waitFor();
+      await page.getByText("Milk is added to Shopping.").waitFor();
+      await page.getByText("Nothing is added now.").waitFor();
+      await save(page, "workflows/editor.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("workflows.md: the run history", async () => {
+    const { page, close } = await openModule(workflowsApp.page, workflows, { ...WIDE, height: 460 });
+    try {
+      await page.getByRole("button", { name: "More actions for Milk" }).click();
+      await page.getByRole("menuitem", { name: "History" }).click();
+      await page.getByRole("heading", { name: "History" }).waitFor();
+      await page.getByText("Did not work because of a temporary problem.").waitFor();
+      await page.getByText("Added to the list.").waitFor();
+      await page.getByRole("button", { name: "Try again" }).waitFor();
+      await save(page, "workflows/history.png");
     } finally {
       await close();
     }

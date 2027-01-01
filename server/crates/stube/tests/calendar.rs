@@ -219,11 +219,9 @@ async fn phone_put_moves_one_occurrence() {
     assert_ne!(changed.headers["etag"], before.headers["etag"]);
     assert_eq!(a.send("PUT", path, &edit, MOVED).status, 412);
     assert_eq!(b.send("PUT", path, &edit, PICKUP).status, 412);
-    assert_eq!(
-        a.send("PUT", path, &[("Content-Type", "text/calendar")], PICKUP)
-            .status,
-        428
-    );
+    let same = a.send("PUT", path, &[("Content-Type", "text/calendar")], MOVED);
+    assert_eq!(same.status, 204, "{}", same.text);
+    assert_eq!(same.headers["etag"], changed.headers["etag"]);
     assert_refreshed(&b, path);
     let export = b.send(
         "GET",
@@ -423,7 +421,6 @@ async fn stale_or_denied_delete_keeps_the_event() {
             &[("If-Match", old.as_str())][..],
             412,
         ),
-        (&phone, &path, &[], 428),
         (&phone, &path, &[("If-Match", "*")], 428),
         (&phone, COLLECTION, &current, 403),
         (&reader, &path, &current, 403),

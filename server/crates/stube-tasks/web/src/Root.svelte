@@ -1249,34 +1249,40 @@
             />
           </div>
         </header>
-        <p>
-          {#if editing === "new"}
-            <!-- The form asks who sees it. -->
-          {:else if mine}
-            <Icon name="lock" size="sm" /> {t.audience.you(!looks)}
-          {:else if selected?.kind === "added"}
+        <!-- A new list has a form that asks who sees it. -->
+        {#if editing !== "new" && selected}
+          <p>
             <Icon
-              name={isChosen(selected) ? "people" : "household"}
+              name={mine ? "lock" : isChosen(selected) ? "people" : "household"}
               size="sm"
             />
-            {isChosen(selected)
-              ? t.audience.chosen(peopleOf(selected))
-              : t.audience.everyone}
-            {#if ownerless(selected)}
-              <!-- Said below. -->
-            {:else if looks}
-              {t.audience.onlyLook(ownerOf(selected))}
-            {:else if ofOther(selected)}
-              {t.audience.more(ownerOf(selected))}
-            {/if}
-          {:else if selected}
-            <Icon name="household" size="sm" />
-            {t.audience.edit(!!(own.length || chosen.length))}
-          {/if}
-          {#if editing !== "new" && ownerless(selected)}
-            {t.audience.ownerless(looks && !mine, !!selected?.can_take_over)}
-          {/if}
-        </p>
+            <span>
+              <span class="sentence">
+                {#if mine}
+                  {t.audience.you(!looks)}
+                {:else if isChosen(selected)}
+                  {t.audience.chosen(peopleOf(selected))}
+                {:else if selected.kind === "added"}
+                  {t.audience.everyone}
+                {:else}
+                  {t.audience.edit(!!(own.length || chosen.length))}
+                {/if}
+              </span>
+              <span class="short" aria-hidden="true">
+                {t.groups[
+                  mine ? "you" : isChosen(selected) ? "people" : "household"
+                ]}
+              </span>
+              {#if ownerless(selected)}
+                {t.audience.ownerless(looks && !mine, !!selected.can_take_over)}
+              {:else if !mine && ofOther(selected)}
+                {looks
+                  ? t.audience.onlyLook(ownerOf(selected))
+                  : t.audience.more(ownerOf(selected))}
+              {/if}
+            </span>
+          </p>
+        {/if}
         {#if editing}
           {#if changed}<p role="alert">{changed}</p>{/if}
           <form
@@ -1899,6 +1905,9 @@
   b {
     font-weight: inherit;
   }
+  .short {
+    display: none;
+  }
   .completed {
     display: flex;
     flex-wrap: wrap;
@@ -1964,6 +1973,21 @@
       flex-basis: 100%;
       /* Up into the room that the buttons take below the title. */
       margin-block: calc(-1 * var(--space-2)) 0;
+    }
+  }
+  /* Measured in the text's own size: large text on a phone, where the sentence fills the
+     screen. The groups' words say it instead, and a screen reader still gets the sentence. */
+  @container (max-width: 17em) {
+    .sentence {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .short {
+      display: inline;
     }
   }
 </style>

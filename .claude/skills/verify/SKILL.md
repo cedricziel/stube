@@ -965,3 +965,14 @@ server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
   python3 ../../../scripts/live-server.py "$server" -- \
   flutter test test/household_apps_live_test.dart)
 ```
+
+## Verify pantry rules on web, Hub, REST and MCP
+
+This two-member workflow runs only against a disposable server with Tables, Tasks, Workflows and a worker (`STUBE_LIVE_WORKFLOWS=1`). One member sets up a pantry rule in the real web editor; the second owns the table and shares it. Lowering stock in the real Tables page makes the worker add the item, which shows in Tasks and the rule history. Hub's host page loads the real bundle at 390 px, shows the same rule and run, and turns the rule off; the web then shows Off. REST and MCP agree on the rule and run. The second member sees no rule, a rule link shows nothing of it, and ending table access leaves only the stopped sentence without label or names. `WORKFLOWS_LIVE_SHOTS=<dir>` saves the screens. The Hub half uses Hub's host page with the real bundle in Chromium, not a physical device. It injects no database fault, so retry after a failed run stays in the Rust `pantry_crossing_end_to_end` test. CI skips it.
+
+```bash
+make web && cargo build -p stube
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 STUBE_LIVE_WORKFLOWS=1 \
+  python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/workflows-live.test.ts
+```

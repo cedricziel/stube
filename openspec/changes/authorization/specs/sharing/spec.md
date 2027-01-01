@@ -307,7 +307,7 @@ The system SHALL let the token verifier look up a link by ID and return its hous
 
 ### Requirement: Password-protected links
 
-A link with a password SHALL redeem only with the correct password; a redemption without a password SHALL NOT count as an attempt; opening a link that has no password SHALL NOT count as an attempt; attempts SHALL be counted before verification, and after 5 attempts within 15 minutes the link SHALL refuse further attempts for the rest of the window, even when attempts arrive concurrently.
+A link with a password SHALL redeem only with the correct password. Only a password sent to such a link SHALL count as an attempt. At most 5 wrong passwords SHALL be verified within 15 minutes, even when they arrive at once, unless a correct one clears them; after that the link SHALL refuse further attempts for the rest of the window. While only running verifications stand in the way, an attempt SHALL wait for them up to 5 seconds.
 
 #### Scenario: Many people open a link without a password
 
@@ -334,6 +334,16 @@ A link with a password SHALL redeem only with the correct password; a redemption
 
 - **WHEN** 20 wrong-password redeem requests for one link arrive at the same time
 - **THEN** at most 5 are verified and the rest receive 429 with problem type `urn:stube:problem:rate-limited` and a `Retry-After` header
+
+#### Scenario: Many people open a link with its password
+
+- **WHEN** 10 redeem requests with the correct password arrive for one link at the same time
+- **THEN** all of them redeem
+
+#### Scenario: A visitor leaves during the check
+
+- **WHEN** a client with the correct password disconnects before the answer
+- **THEN** its attempt no longer counts
 
 ### Requirement: Link access stays on its object
 

@@ -936,6 +936,36 @@ fn export_errors(member: &Member<'_>, id: &str) -> Value {
     hidden_problem(&(rest, tool))
 }
 
+async fn account_export(f: &Fixture, account: stube_sdk::AccountId) -> Vec<u8> {
+    let token = f.token_for(account, "user", "core:read core:write", "/api");
+    let path = "/api/v1/exports";
+    let started = f.rest(&token, "POST", path, Some(json!({"scope":"account"})));
+    assert_eq!(started.status, 202, "{}", started.text);
+    let path = format!("{path}/{}", started.body["id"].as_str().unwrap());
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let status = f.rest(&token, "GET", &path, None);
+        if let Some(download) = status.body["download"].as_str() {
+            return f.rest(&token, "GET", download, None).bytes;
+        }
+        assert_ne!(status.body["status"], "failed", "{}", status.text);
+        assert!(tokio::time::Instant::now() < deadline, "{}", status.text);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+fn zip_files(bytes: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    (0..zip.len())
+        .map(|index| {
+            let mut file = zip.by_index(index).unwrap();
+            let mut content = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut content).unwrap();
+            (file.name().unwrap().into_owned(), content)
+        })
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn export_archive_parity() {
     let f = setup().await;
@@ -1000,6 +1030,14 @@ async fn export_archive_parity() {
     let (mirror_schema, mirror_rows) = read_archive(&resource_archive(&f, &reader.agent, &link));
     assert_eq!(mirror_schema, schema);
     assert_eq!(mirror_rows, rows);
+
+    let table = zip_files(&rest_archive(&rest));
+    let own = zip_files(&account_export(&f, f.account).await);
+    for file in ["schema.json", "rows.jsonl"] {
+        assert_eq!(own.get(&format!("tables/{id}/{file}")), table.get(file));
+    }
+    let shared = zip_files(&account_export(&f, account).await);
+    assert!(!shared.keys().any(|path| path.starts_with("tables/")));
     f.stop().await;
 }
 
