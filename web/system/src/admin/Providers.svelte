@@ -331,7 +331,7 @@
   </form>
   {#snippet actions()}
     {#if editing}
-      {@const provider = editing}
+      {const provider = $derived(editing)}
       <Button
         variant="danger"
         disabled={busy}

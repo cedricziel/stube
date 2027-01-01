@@ -16,9 +16,7 @@
       .join("")
       .toLocaleUpperCase();
   };
-  const listed = $derived(
-    t.with(sharing?.people.map((who) => who.name) ?? []),
-  );
+  const listed = $derived(t.with(sharing?.people.map((who) => who.name) ?? []));
   const more = $derived((sharing?.people.length ?? 0) - SHOWN);
 </script>
 

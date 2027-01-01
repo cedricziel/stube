@@ -253,6 +253,41 @@ async fn removal_waits_for_the_members_yes() {
     shelf.f.stop().await;
 }
 
+/// The fixture lets the assistant change things without asking.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deletion_asks_although_changes_are_allowed() {
+    let shelf = Shelf::on().await;
+    let me = shelf.f.account;
+    let other = shelf.member().await;
+    let made = shelf.mcp(me, "new_list", &json!({"title": "Pantry"}));
+    let list = json!({"id": made.structured()["id"]});
+    let grant = json!({"id": list["id"], "account": other, "role": "reader"});
+    let shared = shelf.mcp(me, "share_list", &grant);
+    assert_eq!(shared.structured(), &json!({}), "{}", shared.text);
+
+    let input = json!({"id": list["id"], "account": other, "idempotency_key": Uuid::now_v7()});
+    let unasked = shelf.mcp(me, "unshare_list", &input);
+    assert_eq!(
+        unasked.tool_problem()["type"],
+        "urn:stube:problem:mcp:confirmation-required",
+        "{}",
+        unasked.text
+    );
+    let token = shelf.f.token_for(me, "agent", SCOPES, "/mcp");
+    let no = json!({"action": "decline"});
+    let declined = shelf
+        .f
+        .mcp_answered(&token, "shelf_unshare_list", &input, &no);
+    assert_eq!(
+        declined.tool_problem()["type"],
+        "urn:stube:problem:mcp:confirmation-declined",
+        "{}",
+        declined.text
+    );
+    assert_eq!(shelf.rest(other, "list_items", &list).status, 200);
+    shelf.f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn missing_scope_hides_the_tool_and_forbids_the_route() {
     let shelf = Shelf::on().await;
@@ -458,6 +493,10 @@ async fn faulty_package_is_left_out_and_the_rest_starts() {
             "broken", "core", "dangling", "empty", "endless", "future", "other", "silent", "tables"
         ]
     );
+    // The second one's manifest cannot be read, so only its folder names it.
+    for id in ["renamed", "silent"] {
+        assert!(found.claimed().contains(&id.to_owned()), "{id}");
+    }
     server::load(&sources, found.beside(built_in())).unwrap();
 }
 

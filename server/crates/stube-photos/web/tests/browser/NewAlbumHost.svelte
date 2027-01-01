@@ -24,6 +24,8 @@
   type="button"
   onclick={() => {
     open = true;
-  }}>New album</button
+  }}
 >
+  New album
+</button>
 <NewAlbumDialog bind:open {api} {signal} {oncreated} {onfocus} {onfailed} />

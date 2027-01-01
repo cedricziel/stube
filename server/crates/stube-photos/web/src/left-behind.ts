@@ -14,7 +14,9 @@ interface Page<T> {
 }
 
 /** Every item of a list, over every page. */
-async function readAll<T>(read: (query: { cursor?: string }) => Promise<Page<T>>): Promise<T[]> {
+async function readAll<T>(
+  read: (query: { cursor?: string }) => Promise<Page<T>>,
+): Promise<T[]> {
   const items: T[] = [];
   let cursor: string | null = null;
   do {
@@ -26,13 +28,19 @@ async function readAll<T>(read: (query: { cursor?: string }) => Promise<Page<T>>
 }
 
 /** All of them. Anyone but a household owner is refused. */
-export const listLeftBehind = (api: ApiAccess, signal: AbortSignal): Promise<LeftBehindAlbum[]> =>
+export const listLeftBehind = (
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<LeftBehindAlbum[]> =>
   readAll(async (query) => {
-    const { data } = await clientOf(api).GET("/api/photos/v1/albums/left-behind", {
-      params: { query },
-      signal,
-      failure: said(LOAD_FAILED),
-    });
+    const { data } = await clientOf(api).GET(
+      "/api/photos/v1/albums/left-behind",
+      {
+        params: { query },
+        signal,
+        failure: said(LOAD_FAILED),
+      },
+    );
     return data;
   });
 
@@ -43,8 +51,13 @@ export async function formerNames(
 ): Promise<ReadonlyMap<string, string>> {
   try {
     // This list is never paged.
-    const { data } = await clientOf(api).GET("/api/v1/household/former-members", { signal });
-    return new Map(data.items.map((member) => [member.id, member.display_name]));
+    const { data } = await clientOf(api).GET(
+      "/api/v1/household/former-members",
+      { signal },
+    );
+    return new Map(
+      data.items.map((member) => [member.id, member.display_name]),
+    );
   } catch {
     return new Map();
   }

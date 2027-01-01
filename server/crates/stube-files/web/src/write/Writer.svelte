@@ -10,12 +10,21 @@
     Prec,
     type StateCommand,
   } from "@codemirror/state";
-  import { dropCursor, EditorView, keymap, placeholder as hint } from "@codemirror/view";
+  import {
+    dropCursor,
+    EditorView,
+    keymap,
+    placeholder as hint,
+  } from "@codemirror/view";
   import { Icon, IconButton } from "@stube/ui";
   import { onMount, untrack } from "svelte";
   import type { PathLink } from "../address.ts";
   import type { NoteLink } from "../note-marks.ts";
-  import { type Adding, type Coming, insertion } from "../notes/adding.svelte.ts";
+  import {
+    type Adding,
+    type Coming,
+    insertion,
+  } from "../notes/adding.svelte.ts";
   import type { Offer } from "../notes/tree.ts";
   import { placeOf, sourceOf, stateOf, towards } from "./bytes.ts";
   import { markdown } from "./grammar.ts";
@@ -128,7 +137,12 @@
   /** Where the person closed the list, so that it stays closed there. */
   let closed = -1;
   let at = $state(0);
-  let place = $state.raw<{ x: number; room: number; top?: number; bottom?: number }>({
+  let place = $state.raw<{
+    x: number;
+    room: number;
+    top?: number;
+    bottom?: number;
+  }>({
     x: 0,
     room: Infinity,
   });
@@ -143,16 +157,20 @@
     if (asked.what === "picture")
       return [
         ...(findPicture?.(asked.words) ?? []).map(named),
-        ...(onpictures ? [{ key: "choose", title: t.fromDevice, take: chosen }] : []),
+        ...(onpictures
+          ? [{ key: "choose", title: t.fromDevice, take: chosen }]
+          : []),
       ];
-    return menuFor(asked.words, find !== undefined, t).map(({ title, says, command }) => ({
-      key: title,
-      title,
-      where: says,
-      take: () => {
-        run(command);
-      },
-    }));
+    return menuFor(asked.words, find !== undefined, t).map(
+      ({ title, says, command }) => ({
+        key: title,
+        title,
+        where: says,
+        take: () => {
+          run(command);
+        },
+      }),
+    );
   });
   /** Where the bar for a selection stands. */
   let over = $state.raw<{ x: number; y: number }>();
@@ -212,14 +230,24 @@
     const { state } = view;
     const at = seatOf(state, coming.at);
     const line = state.doc.lineAt(at);
-    const insert = insertion(link, coming.own, state.sliceDoc(line.from, at), state.sliceDoc(at));
+    const insert = insertion(
+      link,
+      coming.own,
+      state.sliceDoc(line.from, at),
+      state.sliceDoc(at),
+    );
     const { main } = state.selection;
     view.dispatch({
       changes: { from: at, insert },
-      ...(main.empty && main.head === at && { selection: { anchor: at + insert.length } }),
+      ...(main.empty &&
+        main.head === at && { selection: { anchor: at + insert.length } }),
       userEvent: "input.picture",
     });
-    adding?.moved(coming, placeOf(view.state, at + insert.length) - coming.at, true);
+    adding?.moved(
+      coming,
+      placeOf(view.state, at + insert.length) - coming.at,
+      true,
+    );
   }
 
   /** Adds `files` at the place `at` in the editor, or where the person writes. */
@@ -227,7 +255,11 @@
     if (!view || !files.length) return;
     const at = Math.min(to, view.state.doc.length);
     const { doc } = view.state;
-    onpictures?.(files, placeOf(view.state, at), !doc.sliceString(at, doc.lineAt(at).to).trim());
+    onpictures?.(
+      files,
+      placeOf(view.state, at),
+      !doc.sliceString(at, doc.lineAt(at).to).trim(),
+    );
   }
 
   /** Lets the person choose pictures of this device. */
@@ -236,7 +268,8 @@
   }
 
   /** Where the person writes, or the end of a note nobody wrote in yet. */
-  const here = (): number => (placed ? view?.state.selection.main.head : view?.state.doc.length) ?? 0;
+  const here = (): number =>
+    (placed ? view?.state.selection.main.head : view?.state.doc.length) ?? 0;
 
   /** Takes what was typed to ask for a picture away, and lets the person choose one. */
   function chosen(): void {
@@ -299,7 +332,8 @@
         return true;
       },
       dragover(event) {
-        if (onpictures && event.dataTransfer?.types.includes("Files")) event.preventDefault();
+        if (onpictures && event.dataTransfer?.types.includes("Files"))
+          event.preventDefault();
         return false;
       },
       drop(event, view) {
@@ -371,7 +405,8 @@
     if (touch && frame?.parentElement) room.observe(frame.parentElement);
     // The list moves with the text, and so does the room it has.
     const moved = (event?: Event): void => {
-      const list = event?.target instanceof Element && event.target.closest(".layer");
+      const list =
+        event?.target instanceof Element && event.target.closest(".layer");
       if (asked && !list) gaze();
     };
     const root = frame?.getRootNode();
@@ -429,14 +464,18 @@
       el.setAttribute("aria-controls", `${id}-list`);
       el.setAttribute("aria-activedescendant", `${id}-${String(at)}`);
       // Where the list is shorter than its entries, it follows the chosen one.
-      const chosen = frame?.querySelector<HTMLElement>(`#${CSS.escape(id)}-${String(at)}`);
+      const chosen = frame?.querySelector<HTMLElement>(
+        `#${CSS.escape(id)}-${String(at)}`,
+      );
       const layer = chosen?.closest(".layer");
       if (chosen && layer) {
         // Not `scrollIntoView`, which moves the note as well.
         const row = chosen.getBoundingClientRect();
         const box = layer.getBoundingClientRect();
-        if (row.bottom > box.bottom - GAP) layer.scrollTop += row.bottom - box.bottom + 2 * GAP;
-        else if (row.top < box.top + GAP) layer.scrollTop += row.top - box.top - 2 * GAP;
+        if (row.bottom > box.bottom - GAP)
+          layer.scrollTop += row.bottom - box.bottom + 2 * GAP;
+        else if (row.top < box.top + GAP)
+          layer.scrollTop += row.top - box.top - 2 * GAP;
       }
     } else {
       el.removeAttribute("aria-controls");
@@ -615,11 +654,10 @@
   }
 </script>
 
-<div class="writer" class:source bind:this={frame}>
+<div class={["writer", { source }]} bind:this={frame}>
   {#if choices.length > 0 || target !== undefined || pictures}
     <div
-      class="layer"
-      class:list={asked !== undefined}
+      class={["layer", { list: asked !== undefined }]}
       style:left="{place.x}px"
       style:top={place.top === undefined ? undefined : `${String(place.top)}px`}
       style:bottom={place.bottom === undefined
@@ -658,7 +696,7 @@
           {t.noPicture}
         </p>
       {:else if target}
-        {@const to = target}
+        {const to = $derived(target)}
         <button
           type="button"
           class="open"
@@ -685,8 +723,7 @@
   {/if}
   {#if over !== undefined || (touch && focusedNow && !source)}
     <div
-      class="bar"
-      class:over={over !== undefined}
+      class={["bar", { over: over !== undefined }]}
       role="toolbar"
       aria-label={t.format}
       tabindex="-1"
@@ -697,10 +734,22 @@
       }}
     >
       {#if !over}
-        <IconButton {size} label={t.heading} icon="file-text" onclick={does(block("heading"))}>
-          {#snippet face()}<span class="letter">{t.signs.heading}</span>{/snippet}
+        <IconButton
+          {size}
+          label={t.heading}
+          icon="file-text"
+          onclick={does(block("heading"))}
+        >
+          {#snippet face()}<span class="letter">
+              {t.signs.heading}
+            </span>{/snippet}
         </IconButton>
-        <IconButton {size} label={t.list} icon="list" onclick={does(block("list"))} />
+        <IconButton
+          {size}
+          label={t.list}
+          icon="list"
+          onclick={does(block("list"))}
+        />
         <IconButton
           {size}
           label={t.checkbox}
@@ -719,11 +768,14 @@
       </IconButton>
       <IconButton
         {size}
-        label={t.italic} icon="file-text"
+        label={t.italic}
+        icon="file-text"
         tip={t.tip(t.italic, "I")}
         onclick={does(toggle("Emphasis"))}
       >
-        {#snippet face()}<span class="letter slant">{t.signs.italic}</span>{/snippet}
+        {#snippet face()}<span class="letter slant">
+            {t.signs.italic}
+          </span>{/snippet}
       </IconButton>
       <IconButton
         {size}
@@ -733,7 +785,12 @@
         onclick={does(link)}
       />
       {#if !over && onpictures}
-        <IconButton {size} label={t.picture} icon="photos" onclick={choosePictures} />
+        <IconButton
+          {size}
+          label={t.picture}
+          icon="photos"
+          onclick={choosePictures}
+        />
       {/if}
     </div>
   {/if}

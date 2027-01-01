@@ -155,8 +155,8 @@ class AlbumPickerPage extends StatelessWidget {
       if (!didPop && !back.close()) Navigator.of(context).pop();
     },
     child: Scaffold(
-      appBar: AppBar(
-        title: Text(AlbumWords.of(context).addCount(count, video: video)),
+      appBar: StubeAppBar(
+        title: AlbumWords.of(context).addCount(count, video: video),
       ),
       body: SafeArea(child: SingleChildScrollView(child: child)),
     ),

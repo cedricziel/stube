@@ -176,6 +176,12 @@ public struct StubeResponseError: Error {
     public let status: Int
     /// Absent when the body is no problem document.
     public let problem: StubeProblem?
+
+    /// For a caller that sends a `…Request` itself.
+    public init(status: Int, problem: StubeProblem? = nil) {
+        self.status = status
+        self.problem = problem
+    }
 }
 
 /// An RFC 9457 problem document.

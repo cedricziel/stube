@@ -65,8 +65,7 @@
       heading?.focus();
     } catch (error) {
       if (left()) return;
-      notice =
-        error instanceof ProblemError ? error.title : texts.failed;
+      notice = error instanceof ProblemError ? error.title : texts.failed;
     } finally {
       deleting = false;
     }
@@ -91,14 +90,21 @@
       <li class="row">
         <div class="words">
           <span class="title">{album.title}</span>
-          <span class="note">{names.get(album.left_by) ?? texts.someone} · {texts.seenBy(album.people ?? 0, album.everyone_in_household)}</span>
+          <span class="note">
+            {names.get(album.left_by) ?? texts.someone} · {texts.seenBy(
+              album.people ?? 0,
+              album.everyone_in_household,
+            )}
+          </span>
         </div>
         <Button
           aria-label={texts.deleteOf(album.title)}
           onclick={() => {
             ask(album);
-          }}>{texts.delete}</Button
+          }}
         >
+          {texts.delete}
+        </Button>
       </li>
     {/each}
   </ul>
@@ -109,15 +115,21 @@
   title={texts.dialog}
   description={chosen ? texts.question(chosen.title) : undefined}
 >
-  <div role="alert">{#if notice}<p class="problem">{notice}</p>{/if}</div>
+  <div role="alert">
+    {#if notice}<p class="problem">{notice}</p>{/if}
+  </div>
   {#snippet actions()}
     <Button
       disabled={deleting}
       onclick={() => {
         open = false;
-      }}>{texts.cancel}</Button
+      }}
     >
-    <Button variant="danger" loading={deleting} onclick={confirm}>{texts.confirm}</Button>
+      {texts.cancel}
+    </Button>
+    <Button variant="danger" loading={deleting} onclick={confirm}>
+      {texts.confirm}
+    </Button>
   {/snippet}
 </Dialog>
 

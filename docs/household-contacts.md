@@ -339,6 +339,10 @@ downloaded stays until the profile is removed.
 4. Enter the server address, username and app password. Select **Private** and
    **Household**. Stop if the client asks to merge or upload all local contacts.
 
+> **Thunderbird on a computer:** a contact that you add in Thunderbird arrives in Stube.
+> Do not change or delete contacts there yet: that does not reach Stube, and Thunderbird
+> does not always say so. Use Stube for both until this is fixed.
+
 ### Which address book to use
 
 Your device shows two address books. Contacts in **Private** are only for you. Everyone in
@@ -408,8 +412,9 @@ No device combination has been verified yet.
 
 This experimental profile uses vCard 3.0 with UID, FN and N. Each resource
 holds one card up to 1 MiB, including an embedded photo. A book holds up to
-10,000 cards. Clients must use conditional writes, simple resource names and
-full ETag listings. Addressbook-multiget accepts up to 100 absolute paths and
+10,000 cards. Clients must name the version that they change or delete, and use
+simple resource names and full ETag listings. A new card without `If-None-Match` may be
+vCard 4.0 and is stored as 3.0. Addressbook-multiget accepts up to 100 absolute paths and
 returns up to 16 MiB of whole cards per request, answering 507 for each card
 beyond that so it can be asked for again. Clients requiring addressbook-query, incremental sync or vCard 4.0
 may fail. Keep the source contacts until you have checked the export.

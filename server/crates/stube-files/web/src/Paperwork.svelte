@@ -125,7 +125,8 @@
     try {
       // Someone may have changed them since they were read here.
       // Not `signal`: closing the details must not keep them.
-      const last = (await readPaperwork(ctx.api, id, ctx.signal))?.paperwork ?? known;
+      const last =
+        (await readPaperwork(ctx.api, id, ctx.signal))?.paperwork ?? known;
       await removePaperwork(ctx.api, id);
       if (file) file = { ...file, paperwork: null };
       close(t.details.removed);
@@ -147,13 +148,7 @@
       const back = sameValues(now?.paperwork, removed);
       if (now) file = now;
       removed = undefined;
-      close(
-        !now
-          ? t.details.gone
-          : back
-            ? t.details.undone
-            : t.details.kept,
-      );
+      close(!now ? t.details.gone : back ? t.details.undone : t.details.kept);
       onchange();
     } catch (error) {
       if (!signal.aborted) said = refusal(error, locale, t.refused);
@@ -176,7 +171,12 @@
         <PaperworkFields bind:draft {suggested} {locale} disabled={busy} />
         {#if notice}<p class="failure" role="alert">{notice}</p>{/if}
         <div class="actions">
-          <Button type="submit" variant="primary" loading={busy} disabled={!values || (!known && isEmpty(values))}>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={busy}
+            disabled={!values || (!known && isEmpty(values))}
+          >
             {t.details.save}
           </Button>
           <Button
@@ -189,7 +189,11 @@
             {t.cancel}
           </Button>
           {#if known}
-            <Button variant="quiet" disabled={busy} onclick={() => void remove()}>
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onclick={() => void remove()}
+            >
               {t.details.remove}
             </Button>
           {/if}
@@ -220,7 +224,9 @@
     {/if}
     <p class="said" role="status">{said}</p>
     {#if removed && !known && !draft}
-      <Button variant="quiet" loading={busy} onclick={() => void undo()}>{t.details.undo}</Button>
+      <Button variant="quiet" loading={busy} onclick={() => void undo()}>
+        {t.details.undo}
+      </Button>
     {/if}
   </section>
 {:else if failed}

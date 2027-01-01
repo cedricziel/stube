@@ -108,8 +108,7 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
       <div
         id="{id}-{at}"
-        class="row"
-        class:active={at === active}
+        class={["row", { active: at === active }]}
         role="treeitem"
         aria-level={row.level}
         aria-posinset={row.place}

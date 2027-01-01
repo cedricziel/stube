@@ -85,10 +85,26 @@ test("splits an event at midnight", () => {
     "2027-03-19T02:00:00+01:00",
   );
   expect(blocks([night], "2027-03-18", 4).blocks).toEqual([
-    { event: night, top: 1320, height: 120, lane: 0, lanes: 1, before: false, after: true },
+    {
+      event: night,
+      top: 1320,
+      height: 120,
+      lane: 0,
+      lanes: 1,
+      before: false,
+      after: true,
+    },
   ]);
   expect(blocks([night], "2027-03-19", 4).blocks).toEqual([
-    { event: night, top: 0, height: 120, lane: 0, lanes: 1, before: true, after: false },
+    {
+      event: night,
+      top: 0,
+      height: 120,
+      lane: 0,
+      lanes: 1,
+      before: true,
+      after: false,
+    },
   ]);
   // One that ends at midnight goes on nowhere, and a late one stays inside the day.
   const evening = event(
@@ -168,15 +184,29 @@ test("an event that repeats too often is above the hours", () => {
 
 test("places both hours of the autumn change", () => {
   const day = "2027-10-31";
-  const first = event("First", `${day}T02:30:00+02:00`, `${day}T02:45:00+02:00`);
-  const second = event("Second", `${day}T02:30:00+01:00`, `${day}T02:45:00+01:00`);
+  const first = event(
+    "First",
+    `${day}T02:30:00+02:00`,
+    `${day}T02:45:00+02:00`,
+  );
+  const second = event(
+    "Second",
+    `${day}T02:30:00+01:00`,
+    `${day}T02:45:00+01:00`,
+  );
   // By the clock it ends before it starts.
-  const across = event("Across", `${day}T02:50:00+02:00`, `${day}T02:10:00+01:00`);
+  const across = event(
+    "Across",
+    `${day}T02:50:00+02:00`,
+    `${day}T02:10:00+01:00`,
+  );
   const found = blocks([first, second], day, 4).blocks;
-  expect(found.map(({ event, top, lane }) => [event.title, top, lane])).toEqual([
-    ["First", 150, 0],
-    ["Second", 150, 1],
-  ]);
+  expect(found.map(({ event, top, lane }) => [event.title, top, lane])).toEqual(
+    [
+      ["First", 150, 0],
+      ["Second", 150, 1],
+    ],
+  );
   expect(blocks([across], day, 4).blocks[0]).toMatchObject({
     top: 170,
     height: 30,
@@ -205,7 +235,11 @@ test("leaves the missing hour of spring empty", () => {
     [180, 60, 1],
   ]);
   // From midnight to midnight is a whole day by the clock, also when it had 23 hours.
-  const whole = event("Whole", `${day}T00:00:00+01:00`, "2027-03-29T00:00:00+02:00");
+  const whole = event(
+    "Whole",
+    `${day}T00:00:00+01:00`,
+    "2027-03-29T00:00:00+02:00",
+  );
   expect(bars(new Map([[day, [whole]]]), [day], 3).lines).toBe(1);
 });
 

@@ -3,7 +3,14 @@
   import { SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
-  import { Button, IconButton, MenuButton, ProblemView, Spinner, type MenuItem } from "@stube/ui";
+  import {
+    Button,
+    IconButton,
+    MenuButton,
+    ProblemView,
+    Spinner,
+    type MenuItem,
+  } from "@stube/ui";
   import Download from "./Download.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
@@ -123,13 +130,18 @@
   /** The household's names, once read, for an album more than one person has to do with. */
   let names: ReadonlyMap<string, string> | null = $state.raw(null);
   const ownerName = $derived.by(() =>
-    album && album.role !== "owner" && album.owner ? (names?.get(album.owner) ?? null) : null,
+    album && album.role !== "owner" && album.owner
+      ? (names?.get(album.owner) ?? null)
+      : null,
   );
   const me = callerId();
   /** Who else can see the album, by name; told only to whom the server tells it. */
   const people = $derived.by(() => {
     if (!album?.audience || album.audience.everyone) return [];
-    const others = new SvelteSet([...(album.owner ? [album.owner] : []), ...album.audience.accounts]);
+    const others = new SvelteSet([
+      ...(album.owner ? [album.owner] : []),
+      ...album.audience.accounts,
+    ]);
     if (me !== null) others.delete(me);
     return [...others].flatMap((other) => names?.get(other) ?? []);
   });
@@ -137,7 +149,8 @@
   /** A drop only stages: the dialog says who will see the photos before anything is sent. */
   function drop(event: DragEvent): void {
     const files = [...(event.dataTransfer?.files ?? [])];
-    if (files.length === 0 || !canUpload() || !album || !offersAdding(album)) return;
+    if (files.length === 0 || !canUpload() || !album || !offersAdding(album))
+      return;
     event.preventDefault();
     staged = [...staged, ...files];
     adding = true;
@@ -150,11 +163,18 @@
   const landed = new SvelteSet<string>();
   $effect(() => {
     // What landed before this screen opened is in what it reads anyway.
-    for (const item of uploads.items) if (item.state === "done") landed.add(item.id);
+    for (const item of uploads.items)
+      if (item.state === "done") landed.add(item.id);
     return uploads.subscribe(() => {
-      const mine = uploads.items.filter((item) => item.album !== null && item.album === album?.id);
-      const busy = mine.some((item) => ["queued", "uploading", "adding"].includes(item.state));
-      const fresh = mine.filter((item) => item.state === "done" && !landed.has(item.id));
+      const mine = uploads.items.filter(
+        (item) => item.album !== null && item.album === album?.id,
+      );
+      const busy = mine.some((item) =>
+        ["queued", "uploading", "adding"].includes(item.state),
+      );
+      const fresh = mine.filter(
+        (item) => item.state === "done" && !landed.has(item.id),
+      );
       if (busy || fresh.length === 0 || !album) return;
       for (const item of fresh) landed.add(item.id);
       onadded?.(album.id);
@@ -167,16 +187,22 @@
   /** Whether a photo is in the member's library; without a name to it, it is the album owner's. */
   const isOwn = (asset: TimelineAsset): boolean =>
     asset.added_by ? asset.added_by === me : album?.role === "owner";
-  const mayRemove = (asset: TimelineAsset): boolean => album?.role === "owner" || isOwn(asset);
+  const mayRemove = (asset: TimelineAsset): boolean =>
+    album?.role === "owner" || isOwn(asset);
   /** The owner's own photos go without a word, so an album nobody adds to reads as it always did. */
   function addedBy(asset: TimelineAsset): string | null {
     if (!asset.added_by) return null;
-    if (asset.added_by === me) return album?.role === "owner" ? null : texts.you;
+    if (asset.added_by === me)
+      return album?.role === "owner" ? null : texts.you;
     if (!names?.size) return null;
     return names.get(asset.added_by) ?? texts.someone;
   }
   const emptyText = $derived.by(() =>
-    album?.role === "owner" ? texts.empty.owner : album && mayContribute(album) ? texts.empty.contributor : texts.empty.viewer,
+    album?.role === "owner"
+      ? texts.empty.owner
+      : album && mayContribute(album)
+        ? texts.empty.contributor
+        : texts.empty.viewer,
   );
 
   /** The read that counts: an answer for any other album, or one after a retry, is dropped. */
@@ -218,14 +244,22 @@
     const own = new AbortController();
     controller = own;
     try {
-      const found = await getAlbum(api, wanted, AbortSignal.any([signal, own.signal]), texts.loadFailed);
+      const found = await getAlbum(
+        api,
+        wanted,
+        AbortSignal.any([signal, own.signal]),
+        texts.loadFailed,
+      );
       if (mine !== current) return;
       album = found;
       status = "ready";
       if (found.role !== "owner" || found.audience) void readNames(mine);
     } catch (error) {
       if (mine !== current || signal.aborted || own.signal.aborted) return;
-      if (error instanceof ProblemError && (error.status === 404 || error.status === 403)) {
+      if (
+        error instanceof ProblemError &&
+        (error.status === 404 || error.status === 403)
+      ) {
         status = "unavailable";
       } else {
         problem = asProblem(error);
@@ -250,7 +284,7 @@
   /** Below the compact breakpoint there is room for Add photos and Share; the rest goes into a menu. */
   let width = $state(0);
   const narrow = $derived(width > 0 && width < 496);
-  function measured(node: HTMLElement): { destroy: () => void } | undefined {
+  function measured(node: HTMLElement): (() => void) | undefined {
     if (typeof ResizeObserver === "undefined") return;
     const measure = (): void => {
       width = node.clientWidth;
@@ -260,30 +294,31 @@
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    return {
-      destroy: () => {
-        observer.disconnect();
-      },
+    return () => {
+      observer.disconnect();
     };
   }
   let download: { start: () => void } | undefined = $state();
   const menuButton = (): HTMLElement | null | undefined =>
-    section?.querySelector<HTMLElement>("[data-album-actions] [aria-haspopup=menu]");
+    section?.querySelector<HTMLElement>(
+      "[data-album-actions] [aria-haspopup=menu]",
+    );
   const more = $derived(
     offered
-      .filter((action) => action === "edit" || action === "download" || action === "leave")
-      .map(
-        (action): MenuItem => ({
-          id: action,
-          label: labels[action],
-          danger: action === "leave",
-          onselect: () => {
-            if (action === "download") download?.start();
-            else if (action === "edit") editing = true;
-            else void leaving?.ask();
-          },
-        }),
-      ),
+      .filter(
+        (action) =>
+          action === "edit" || action === "download" || action === "leave",
+      )
+      .map((action): MenuItem => ({
+        id: action,
+        label: labels[action],
+        danger: action === "leave",
+        onselect: () => {
+          if (action === "download") download?.start();
+          else if (action === "edit") editing = true;
+          else void leaving?.ask();
+        },
+      })),
   );
 
   $effect(() => {
@@ -299,7 +334,13 @@
   async function take(action: AlbumStep["action"]): Promise<void> {
     const mine = current;
     await settle(mine);
-    if (mine !== current || signal.aborted || !album || !offered.includes(action)) return;
+    if (
+      mine !== current ||
+      signal.aborted ||
+      !album ||
+      !offered.includes(action)
+    )
+      return;
     if (action === "edit") editing = true;
     else if (action === "add") adding = offersAdding(album);
     else if (action === "share") sharing?.show();
@@ -364,7 +405,8 @@
       : new ProblemError(
           {
             type: "urn:stube:problem:internal",
-            title: error instanceof ProblemError ? error.title : texts.loadFailed,
+            title:
+              error instanceof ProblemError ? error.title : texts.loadFailed,
             status: error instanceof ProblemError ? error.status : 500,
           },
           new Response(null, { status: 500 }),
@@ -378,7 +420,8 @@
   async function settle(mine: number): Promise<void> {
     await tick();
     if (mine !== current || signal.aborted) return;
-    if (focusLost() || section?.contains(document.activeElement)) heading?.focus();
+    if (focusLost() || section?.contains(document.activeElement))
+      heading?.focus();
   }
 
   /**
@@ -403,7 +446,8 @@
       album?.id !== wanted;
     const fresh = await reread();
     if (left()) return "left";
-    if (fresh === null || before === undefined || fresh.sort === before) return "same";
+    if (fresh === null || before === undefined || fresh.sort === before)
+      return "same";
     onannounce(texts.reordered);
     await tick();
     if (!left() && focusLost()) heading?.focus();
@@ -418,11 +462,13 @@
   aria-busy={status === "loading" || undefined}
   data-album-detail
   ondrop={drop}
-  use:measured
+  {@attach measured}
 >
-  <div class="head" class:narrow data-album-actions>
+  <div class={["head", { narrow }]} data-album-actions>
     {#if narrow}
-      <span><IconButton label={texts.back} icon="chevron-left" onclick={onback} /></span>
+      <span>
+        <IconButton label={texts.back} icon="chevron-left" onclick={onback} />
+      </span>
     {:else}
       <Button variant="quiet" onclick={onback}>{texts.back}</Button>
     {/if}
@@ -430,8 +476,10 @@
       <Button
         onclick={() => {
           adding = true;
-        }}>{labels.add}</Button
+        }}
       >
+        {labels.add}
+      </Button>
     {/if}
     {#if album && offered.includes("edit")}
       {#if !narrow}
@@ -477,7 +525,9 @@
       />
     {/if}
     {#if narrow && album && more.length > 0}
-      <span><MenuButton label={texts.moreActions} icon="more" items={more} /></span>
+      <span>
+        <MenuButton label={texts.moreActions} icon="more" items={more} />
+      </span>
     {/if}
     <!-- Last, so that it moves none of the buttons when the photos arrive. On a phone the menu starts
          it, and only what comes of it shows here. -->
@@ -501,7 +551,9 @@
       title={album.title}
       cover={album.cover ?? null}
       contents={withNews(
-        whole ? contentsLine(listed, ctx.session.locale, texts) : totalsLine(totals, ctx.session.locale, texts),
+        whole
+          ? contentsLine(listed, ctx.session.locale, texts)
+          : totalsLine(totals, ctx.session.locale, texts),
         totals,
         windowTexts,
       )}
@@ -509,9 +561,11 @@
       everyone={album.audience?.everyone === true}
       bind:heading
     />
-    {#if album.role !== "owner" && ownerName}<p class="owner">{texts.sharedBy(ownerName)}</p>{/if}
+    {#if album.role !== "owner" && ownerName}<p class="owner">
+        {texts.sharedBy(ownerName)}
+      </p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
-    {@const opened = album}
+    {const opened = $derived(album)}
     <Lazy
       load={() => import("./EditAlbumDialog.svelte")}
       wanted={editing}
@@ -532,8 +586,8 @@
       {/snippet}
     </Lazy>
     {#if offersAdding(album)}
-      {@const target = album.id}
-      {@const name = album.title}
+      {const target = $derived(album.id)}
+      {const name = $derived(album.title)}
       <Lazy
         load={() => import("./AddPhotos.svelte")}
         wanted={adding}
@@ -580,7 +634,11 @@
         }}
         onshown={shown}
         {visit}
-        oncount={(items: readonly TimelineAsset[], all: boolean, said: AlbumTotals | null) => {
+        oncount={(
+          items: readonly TimelineAsset[],
+          all: boolean,
+          said: AlbumTotals | null,
+        ) => {
           listed = items;
           whole = all;
           totals = said;
@@ -611,7 +669,9 @@
       </h1>
     </div>
   {:else if status === "error" && problem}
-    <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{texts.title}</h1>
+    <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>
+      {texts.title}
+    </h1>
     <div class="state">
       <ProblemView
         {problem}

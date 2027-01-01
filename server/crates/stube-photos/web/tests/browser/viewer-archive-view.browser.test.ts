@@ -39,7 +39,9 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** A library whose lists follow the view, as the server's do, and whose writes change what they list. */
 function start(items: Tile[]) {
@@ -54,15 +56,21 @@ function start(items: Tile[]) {
         ? items.filter((item) => item.archived)
         : items.filter((item) => !item.archived);
     if (url.pathname === "/api/photos/v1/assets/state") {
-      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      const body = JSON.parse(
+        typeof init?.body === "string" ? init.body : "{}",
+      ) as {
         assets: string[];
         archived?: boolean;
       };
       for (const item of items)
-        if (body.assets.includes(item.id) && body.archived !== undefined) item.archived = body.archived;
+        if (body.assets.includes(item.id) && body.archived !== undefined)
+          item.archived = body.archived;
       version += 1;
       return Promise.resolve(
-        json({ results: body.assets.map((id) => ({ id, status: "updated" })) }, '"s"'),
+        json(
+          { results: body.assets.map((id) => ({ id, status: "updated" })) },
+          '"s"',
+        ),
       );
     }
     if (url.pathname === "/api/photos/v1/timeline/buckets") {
@@ -71,7 +79,13 @@ function start(items: Tile[]) {
         json(
           {
             buckets: list.length
-              ? [{ key: "2026-07", count: list.length, etag: `"b${String(version)}"` }]
+              ? [
+                  {
+                    key: "2026-07",
+                    count: list.length,
+                    etag: `"b${String(version)}"`,
+                  },
+                ]
               : [],
           },
           `"l${String(version)}"`,
@@ -113,12 +127,18 @@ describe("Photos Archive view in a real browser", () => {
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Archive" }).getAttribute("aria-current")).toBe("page");
+      expect(
+        screen
+          .getByRole("button", { name: "Archive" })
+          .getAttribute("aria-current"),
+      ).toBe("page");
     });
     await waitFor(() => {
       expect(options()).toHaveLength(1);
     });
-    expect(options()[0]?.id).toBe(`asset-${tile(2, true).id.split(":").at(-1) ?? ""}`);
+    expect(options()[0]?.id).toBe(
+      `asset-${tile(2, true).id.split(":").at(-1) ?? ""}`,
+    );
 
     const listbox = screen.getByRole("listbox", { name: "Photo timeline" });
     listbox.focus();
@@ -137,7 +157,9 @@ describe("Photos Archive view in a real browser", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Archive" }));
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Archive" }),
+      );
     });
     await waitFor(() => {
       expect(pageStatus().textContent).toBe("Unarchived");

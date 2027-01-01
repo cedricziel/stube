@@ -93,9 +93,7 @@
     withPrivate = false;
     different = "keep";
     if (picked.size > MAX_BYTES) {
-      fail(
-        w.tooLarge,
-      );
+      fail(w.tooLarge);
       return;
     }
     try {
@@ -160,10 +158,7 @@
     if (ctx.signal.aborted) return;
     const problem = error instanceof ProblemError ? error : undefined;
     const status = problem?.status ?? 0;
-    if (signedOut(error))
-      fail(
-        w.signedOut,
-      );
+    if (signedOut(error)) fail(w.signedOut);
     else if (problem && [401, 403, 404].includes(status))
       done("denied", problem);
     else if (problem && [400, 413, 429, 507].includes(status)) {
@@ -172,15 +167,8 @@
       fail(text, true);
     } else if (stored) {
       unconfirmed = true;
-      fail(
-        w.unknown,
-        true,
-      );
-    } else
-      fail(
-        w.checkFailed,
-        true,
-      );
+      fail(w.unknown, true);
+    } else fail(w.checkFailed, true);
   }
 </script>
 
@@ -195,8 +183,10 @@
     <div class="group">
       <h3>{w.leftOut}</h3>
       {#each groups as group (group.reason)}
-        {@const { what, why } = leftOut(group, numbers.format(group.count))}
-        {@const more = group.count - group.parts.length}
+        {const { what, why } = $derived(
+          leftOut(group, numbers.format(group.count)),
+        )}
+        {const more = $derived(group.count - group.parts.length)}
         <details>
           <summary>{what}</summary>
           <p class="about">{why}</p>

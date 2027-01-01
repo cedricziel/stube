@@ -221,11 +221,13 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                               opacity: bar,
                               child: Semantics(
                                 header: true,
-                                child: Text(
-                                  header.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleLarge,
+                                // Two lines when it needs them, as in any bar.
+                                child: MediaQuery.withClampedTextScaling(
+                                  maxScaleFactor: StubeBarTitle.maxTextScale,
+                                  child: DefaultTextStyle.merge(
+                                    style: theme.textTheme.titleLarge,
+                                    child: StubeBarTitle(title: header.title),
+                                  ),
                                 ),
                               ),
                             )

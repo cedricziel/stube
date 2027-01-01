@@ -1,14 +1,30 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { afterEach, expect, test } from "vitest";
 import { keepHidden, lastHidden } from "../src/hiding.ts";
-import { ada, added, Fake, own, person, problem, shared, shop, show, sound } from "./fake.ts";
+import {
+  ada,
+  added,
+  Fake,
+  own,
+  person,
+  problem,
+  shared,
+  shop,
+  show,
+  sound,
+} from "./fake.ts";
 
 afterEach(() => {
   cleanup();
   document.body.replaceChildren();
 });
 
-const club = () => ({ id: added, kind: "added" as const, name: "Sailing club", contacts: 2 });
+const club = () => ({
+  id: added,
+  kind: "added" as const,
+  name: "Sailing club",
+  contacts: 2,
+});
 
 /** Ada is in the club's book, the shop in the household's, and Zoe in the private one. */
 async function start(width = 360, books = [club()]) {
@@ -27,16 +43,24 @@ const labels = (found: HTMLElement[]) =>
     (radio as HTMLInputElement).labels?.[0]?.textContent.trim(),
   );
 const rows = (view: ReturnType<typeof show>["view"]) =>
-  view.queryAllByRole("option").map((row) => row.textContent.replace(/\s+/g, " ").trim());
+  view
+    .queryAllByRole("option")
+    .map((row) => row.textContent.replace(/\s+/g, " ").trim());
 
 test("adds a book that only you see", async () => {
-  const { fake, container, view, menu, press, type, dialog } = await start(360, []);
+  const { fake, container, view, menu, press, type, dialog } = await start(
+    360,
+    [],
+  );
   await menu("New address book");
   const asked = await dialog();
   asked.getByText(/^Only you see this address book and the contacts in it/);
   await sound(container);
-  const detail = "Private and Household are the names of the address books that everyone has.";
-  fake.next.push(() => problem(400, "No", { errors: [{ pointer: "/name", detail }] }));
+  const detail =
+    "Private and Household are the names of the address books that everyone has.";
+  fake.next.push(() =>
+    problem(400, "No", { errors: [{ pointer: "/name", detail }] }),
+  );
   await type("Name", " household ");
   await press("Add address book");
   await asked.findByText(detail);
@@ -86,7 +110,9 @@ test("offers every book in the form, the import and the move", async () => {
   const all = ["Private", "Sailing club", "Household"];
   await press("New contact");
   expect(labels(await view.findAllByRole("radio"))).toEqual(all);
-  expect(view.getByRole<HTMLInputElement>("radio", { name: "Private" }).checked).toBe(true);
+  expect(
+    view.getByRole<HTMLInputElement>("radio", { name: "Private" }).checked,
+  ).toBe(true);
   await fireEvent.click(view.getByRole("radio", { name: "Sailing club" }));
   await view.findByText(/^Only you see this contact/);
   await sound(container);
@@ -109,7 +135,9 @@ test("offers every book in the form, the import and the move", async () => {
   asked = await dialog();
   await fireEvent.click(asked.getByRole("radio", { name: "Household" }));
   await press("Continue");
-  await (await dialog()).findByText(/^Everyone in your household except guests will see/);
+  await (
+    await dialog()
+  ).findByText(/^Everyone in your household except guests will see/);
   await press("Move to Household");
   await waitFor(() => {
     expect(fake.sent("POST")[0]?.body).toEqual({ to: shared });
@@ -128,7 +156,11 @@ test("a link leads to a contact in an added book", async () => {
 });
 
 test("many books make a list that opens", async () => {
-  const more = [1, 2, 3].map((n) => ({ ...club(), id: `${added}${String(n)}`, name: `Club ${String(n)}` }));
+  const more = [1, 2, 3].map((n) => ({
+    ...club(),
+    id: `${added}${String(n)}`,
+    name: `Club ${String(n)}`,
+  }));
   const { view, press } = await start(360, [club(), ...more]);
   await press("New contact");
   const list = await view.findByRole("combobox", { name: "Address book" });
@@ -168,7 +200,9 @@ test("keeps a hidden book hidden after a reload", async () => {
   expect(again.view.queryByRole("option", { name: /Ada/ })).toBeNull();
   // What a person puts into it is not hidden from them.
   await again.press("New contact");
-  await fireEvent.click(await again.view.findByRole("radio", { name: "Sailing club" }));
+  await fireEvent.click(
+    await again.view.findByRole("radio", { name: "Sailing club" }),
+  );
   await again.type("First name", "Grace");
   await again.press("Save");
   await again.view.findByRole("button", { name: "All 3 address books" });
@@ -182,7 +216,9 @@ test("hidden contacts do not end the list", async () => {
   const { view, press, dialog } = show2(fake);
   await view.findByRole("option", { name: /Club 0/ });
   await press("All 3 address books");
-  await fireEvent.click((await dialog()).getByRole("checkbox", { name: "Sailing club" }));
+  await fireEvent.click(
+    (await dialog()).getByRole("checkbox", { name: "Sailing club" }),
+  );
   await press("Done");
   await view.findByRole("option", { name: /Zz Example/ });
   expect(rows(view)).toHaveLength(1);
@@ -215,7 +251,9 @@ test("a new search stops the reading for the old one", async () => {
   answer();
   await view.findByRole("option", { name: /Zz Example/ });
   await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(fake.sent("GET").filter(({ url }) => url.includes("cursor"))).toEqual([]);
+  expect(fake.sent("GET").filter(({ url }) => url.includes("cursor"))).toEqual(
+    [],
+  );
 });
 
 test("reads no contacts when every book is hidden", async () => {
@@ -260,7 +298,11 @@ test("says how many contacts go and that they can come back, and restores a book
   await waitFor(() => {
     expect(rows(view)).toHaveLength(3);
   });
-  expect(fake.requests.filter(({ method }) => method !== "GET").map(({ method, url }) => `${method} ${url}`)).toEqual([
+  expect(
+    fake.requests
+      .filter(({ method }) => method !== "GET")
+      .map(({ method, url }) => `${method} ${url}`),
+  ).toEqual([
     "DELETE /api/contacts/v1/books/2222",
     "POST /api/contacts/v1/books/2222/restore",
   ]);
@@ -286,7 +328,9 @@ test("renames a book, but not the two that everyone has", async () => {
   await press("More for Private");
   await view.findByRole("menuitem", { name: "Save Private as a file" });
   expect(view.queryByRole("menuitem", { name: /Rename|Delete/ })).toBeNull();
-  await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
   await press("More for Sailing club");
   await fireEvent.click(await view.findByRole("menuitem", { name: "Rename" }));
   await type("Name", "Rowing club");

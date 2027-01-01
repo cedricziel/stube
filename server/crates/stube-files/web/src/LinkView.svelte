@@ -31,8 +31,9 @@
   import { type Listed, Listing } from "./listing.ts";
   import FolderDownload from "./FolderDownload.svelte";
   import { mounted } from "./open.ts";
+  import { PHOTOS, createPreviews } from "./previews.ts";
   import { visitorLabel } from "./shared-space.ts";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
 
   /**
@@ -72,6 +73,11 @@
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
   );
+
+  const previews = untrack(() => createPreviews(ctx.api, PHOTOS));
+  onDestroy(() => {
+    previews.destroy();
+  });
 
   type Shown =
     | { readonly kind: "loading" }
@@ -174,7 +180,10 @@
     const leave = new AbortController();
     const signal = AbortSignal.any([ctx.signal, leave.signal]);
     const waiting = first.filter(holding);
-    let unsure = moreFolders(first, untrack(() => listing?.listed.more === undefined));
+    let unsure = moreFolders(
+      first,
+      untrack(() => listing?.listed.more === undefined),
+    );
     void (async () => {
       for (let looked = 0; looked < LOOK; looked += 1) {
         const next = waiting.shift();
@@ -209,10 +218,8 @@
   /** Files on a mounted folder stay out of reach of a link, and out of its ZIP. */
   const zipNotice = $derived.by(() => {
     if (shown.kind !== "folder") return undefined;
-    if (mounted(shown.self))
-      return t.none;
-    if (below === "mounted" || shown.items.some(mounted))
-      return t.some;
+    if (mounted(shown.self)) return t.none;
+    if (below === "mounted" || shown.items.some(mounted)) return t.some;
     return below === "unsure" || (below === "looking" && started)
       ? t.unsure
       : undefined;
@@ -257,7 +264,6 @@
   /** Below it the list has one column, as `Items.svelte` says, and names the active sort alone. */
   const NARROW = 560;
   let width = $state(0);
-
 </script>
 
 <div class="link" bind:clientWidth={width}>
@@ -294,7 +300,11 @@
         }}
       />
       {#if width > 0 && width < NARROW}
-        <MenuButton label={w.tools.more} icon="more" items={sortItems(sort, descending, onsort, sorts)} />
+        <MenuButton
+          label={w.tools.more}
+          icon="more"
+          items={sortItems(sort, descending, onsort, sorts)}
+        />
       {/if}
     </Toolbar>
   </header>
@@ -314,6 +324,7 @@
     {:else}
       <Items
         {items}
+        {previews}
         label={labelOf(shown.self)}
         view={mode}
         bind:selected
@@ -324,7 +335,8 @@
         tapToOpen={touch.current}
         emptyHint={t.empty}
         note={(item: FileNode) =>
-          item.kind === "file" && mounted(item) ? w.download.notFromLink
+          item.kind === "file" && mounted(item)
+            ? w.download.notFromLink
             : undefined}
         {formats}
         {came}

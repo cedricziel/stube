@@ -78,6 +78,7 @@ describe("window context", () => {
             signal,
           }),
         onclose: vi.fn(),
+        words: { failed: "", unfit: "", tryAgain: "" },
       },
     });
     flushSync();

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSExtension</key>
+  <dict>
+    <!-- The App Store refuses an extension without this key (error 90360). Nothing uses the
+         group: the system keeps the copies. -->
+    <key>NSExtensionFileProviderDocumentGroup</key>
+    <string>group.dev.stube.general.files</string>
+    <key>NSExtensionFileProviderActions</key>
+    <array>
+      <dict>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>fileproviderItems.@count == 1 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.opensInHub == YES).@count == 1</string>
+        <key>NSExtensionFileProviderActionIdentifier</key>
+        <string>dev.stube.general.files.open-in-hub</string>
+        <key>NSExtensionFileProviderActionName</key>
+        <string>Open in Hub</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.canKeep == YES).@count == fileproviderItems.@count</string>
+        <key>NSExtensionFileProviderActionIdentifier</key>
+        <string>dev.stube.general.files.keep-downloaded</string>
+        <key>NSExtensionFileProviderActionName</key>
+        <string>Keep Downloaded</string>
+      </dict>
+      <dict>
+        <key>NSExtensionFileProviderActionActivationRule</key>
+        <string>fileproviderItems.@count &gt; 0 AND SUBQUERY(fileproviderItems, $item, $item.userInfo.isKept == YES).@count == fileproviderItems.@count</string>
+        <key>NSExtensionFileProviderActionIdentifier</key>
+        <string>dev.stube.general.files.stop-keeping-downloaded</string>
+        <key>NSExtensionFileProviderActionName</key>
+        <string>Stop Keeping Downloaded</string>
+      </dict>
+    </array>
+    <key>NSExtensionFileProviderSupportsEnumeration</key>
+    <true/>
+    <key>NSExtensionPointIdentifier</key>
+    <string>com.apple.fileprovider-nonui</string>
+    <key>NSExtensionPrincipalClass</key>
+    <string>$(PRODUCT_MODULE_NAME).FilesExtension</string>
+  </dict>
+  <key>StubeKeychainGroup</key>
+  <string>$(AppIdentifierPrefix)dev.stube.general.files-sign-in</string>
+</dict>
+</plist>

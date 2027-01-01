@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ProblemError } from "@stube/sdk";
-import { coverEdit, createEditKeyHolder, updateAlbum, type AlbumEdit } from "../src/albums.ts";
+import {
+  coverEdit,
+  createEditKeyHolder,
+  updateAlbum,
+  type AlbumEdit,
+} from "../src/albums.ts";
 import { coverFailure } from "../src/album-photo-text.ts";
 import { albumPhotosEn } from "../src/texts/album-photos-en.ts";
 import { A, id } from "./album-cover-helpers.ts";
@@ -20,7 +25,9 @@ describe("coverEdit", () => {
   });
 
   it("words_a_conflict_as_a_choice_the_member_makes_again", () => {
-    expect(albumPhotosEn.coverConflict).toBe("The album was changed elsewhere. Choose the cover again.");
+    expect(albumPhotosEn.coverConflict).toBe(
+      "The album was changed elsewhere. Choose the cover again.",
+    );
   });
 });
 
@@ -34,7 +41,11 @@ function storedAlbum(chosen: string | null, newest: string) {
   const api = {
     fetch: (url: string, init?: RequestInit) => {
       const body = typeof init?.body === "string" ? init.body : "";
-      sent.push({ url, ifMatch: new Headers(init?.headers).get("if-match"), body });
+      sent.push({
+        url,
+        ifMatch: new Headers(init?.headers).get("if-match"),
+        body,
+      });
       const wanted = (JSON.parse(body) as { cover?: string | null }).cover;
       if (wanted !== undefined && wanted !== state.chosen) {
         state.chosen = wanted;
@@ -73,7 +84,13 @@ describe("choosing the cover is always sent", () => {
   it("choosing_the_chosen_cover_again_is_sent_and_the_server_answers_the_same_revision", async () => {
     const album = storedAlbum(id(2), id(3));
 
-    const answer = await updateAlbum(album.api as never, A, 1, coverEdit(id(2)), "k1");
+    const answer = await updateAlbum(
+      album.api as never,
+      A,
+      1,
+      coverEdit(id(2)),
+      "k1",
+    );
 
     expect(album.sent).toHaveLength(1);
     expect(album.sent[0]?.body).toBe(JSON.stringify({ cover: id(2) }));
@@ -90,8 +107,15 @@ describe("coverFailure", () => {
     });
     expect(coverFailure(refused(403)).kind).toBe("failed");
     expect(
-      coverFailure(refused(400, [{ pointer: "/cover", detail: "a cover is a photo you see" }])),
-    ).toEqual({ kind: "failed", message: "That photo can't be the album cover" });
+      coverFailure(
+        refused(400, [
+          { pointer: "/cover", detail: "a cover is a photo you see" },
+        ]),
+      ),
+    ).toEqual({
+      kind: "failed",
+      message: "That photo can't be the album cover",
+    });
     expect(coverFailure(new TypeError("offline"))).toEqual({
       kind: "failed",
       message: "The cover couldn't be set. Try again.",
@@ -119,7 +143,9 @@ describe("updateAlbum with a cover", () => {
 
     expect(sent[0]?.init?.method).toBe("PATCH");
     expect(new Headers(sent[0]?.init?.headers).get("if-match")).toBe('"3"');
-    expect(new Headers(sent[0]?.init?.headers).get("idempotency-key")).toBe('"k1"');
+    expect(new Headers(sent[0]?.init?.headers).get("idempotency-key")).toBe(
+      '"k1"',
+    );
     expect(sent[0]?.init?.body).toBe(JSON.stringify({ cover: id(2) }));
     expect(sent[1]?.init?.body).toBe('{"cover":null}');
   });

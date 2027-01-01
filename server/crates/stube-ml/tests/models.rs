@@ -102,6 +102,7 @@ fn tiny_models_load_and_verify() {
     catalog.validate().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
     let verified = models::verify(&root, &entries(&catalog));
+    let environment = ort::init().build().unwrap();
 
     for model in &catalog.models {
         assert_eq!(
@@ -121,7 +122,7 @@ fn tiny_models_load_and_verify() {
                 .extension()
                 .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("onnx"))
             {
-                ort::session::Session::builder()
+                ort::session::Session::builder(&environment)
                     .unwrap()
                     .commit_from_file(path)
                     .unwrap();

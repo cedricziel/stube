@@ -47,7 +47,8 @@ const waitFor = <T>(look: () => T): Promise<T> =>
       return look();
     }),
   );
-const axeViolations = (el: Element): Promise<string[]> => own(() => violations(el));
+const axeViolations = (el: Element): Promise<string[]> =>
+  own(() => violations(el));
 
 const cleanup: (() => unknown)[] = [];
 // The first dialog and the first look of axe cost a multiple of the next ones. On a busy machine that
@@ -82,22 +83,36 @@ type May = (permission: string, object: string) => boolean;
 
 function files(
   api: Record<string, unknown> = {},
-  { may = () => true, server = fakeServer() }: { may?: May; server?: FakeServer } = {},
+  {
+    may = () => true,
+    server = fakeServer(),
+  }: { may?: May; server?: FakeServer } = {},
 ) {
   const el = document.createElement("div");
   document.body.append(el);
   const base = filesContext({
     route: `/folder/${HOME}`,
-    api: { ...SPACES, ...folder(node(HOME, ""), []), ...folder(node(FAMILY, ""), []), ...api },
+    api: {
+      ...SPACES,
+      ...folder(node(HOME, ""), []),
+      ...folder(node(FAMILY, ""), []),
+      ...api,
+    },
   });
   const access: ApiAccess = {
     ...base.api,
     fetch: async (path, init) => {
       if (path === "/api/v1/authz/check") {
-        const asked = JSON.parse(init?.body as string) as { permission: string; object: string };
+        const asked = JSON.parse(init?.body as string) as {
+          permission: string;
+          object: string;
+        };
         return Response.json({ allowed: may(asked.permission, asked.object) });
       }
-      if (/^\/api\/v1\/(shares|share-links)\?/.test(path) && !(`GET ${path}` in api))
+      if (
+        /^\/api\/v1\/(shares|share-links)\?/.test(path) &&
+        !(`GET ${path}` in api)
+      )
         return Response.json({ items: [], next_cursor: null });
       return path.startsWith("/api/v1/uploads") ||
         path.endsWith("/paperwork") ||
@@ -112,8 +127,12 @@ function files(
 }
 
 const named = (label: string): HTMLElement => {
-  const found = [...document.body.querySelectorAll<HTMLElement>("button, [role=menuitem]")].find(
-    (candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent).trim() === label,
+  const found = [
+    ...document.body.querySelectorAll<HTMLElement>("button, [role=menuitem]"),
+  ].find(
+    (candidate) =>
+      (candidate.getAttribute("aria-label") ?? candidate.textContent).trim() ===
+      label,
   );
   if (!found) throw new Error(`no ${label}`);
   return found;
@@ -130,15 +149,17 @@ const click = async (label: string): Promise<void> => {
 const enter = async (name: string): Promise<void> => {
   await click("Up");
   const space = await waitFor(() => {
-    const found = [...dialog().querySelectorAll("[data-dest]")].find((row) => row.textContent.trim() === name);
+    const found = [...dialog().querySelectorAll("[data-dest]")].find(
+      (row) => row.textContent.trim() === name,
+    );
     if (!found) throw new Error(`no ${name}`);
     return found;
   });
   fireEvent.click(space);
 };
 const dialog = (): HTMLElement => {
-  const found = [...document.body.querySelectorAll<HTMLElement>("dialog")].find((candidate) =>
-    candidate.textContent.includes("Add paperwork"),
+  const found = [...document.body.querySelectorAll<HTMLElement>("dialog")].find(
+    (candidate) => candidate.textContent.includes("Add paperwork"),
   );
   if (!found) throw new Error("no dialog");
   return found;
@@ -148,7 +169,9 @@ const says = (text: string): Promise<void> =>
     expect(dialog().textContent.replace(/\s+/g, " ")).toContain(text);
   });
 const pagesShown = (): (string | null)[] =>
-  [...dialog().querySelectorAll("li img")].map((img) => img.getAttribute("src"));
+  [...dialog().querySelectorAll("li img")].map((img) =>
+    img.getAttribute("src"),
+  );
 
 async function openDialog(): Promise<void> {
   await click("Upload");
@@ -162,7 +185,11 @@ function choose(...chosen: File[]): void {
   fireEvent.change(input);
 }
 async function addPages(count: number): Promise<void> {
-  choose(...Array.from({ length: count }, (_, i) => picture(`IMG_${String(i)}.jpg`, jpeg())));
+  choose(
+    ...Array.from({ length: count }, (_, i) =>
+      picture(`IMG_${String(i)}.jpg`, jpeg()),
+    ),
+  );
   await waitFor(() => {
     expect(pagesShown()).toHaveLength(count);
   });
@@ -170,7 +197,9 @@ async function addPages(count: number): Promise<void> {
 const uploaded = (server: FakeServer): string =>
   [...server.uploads.values()]
     .flatMap((upload) => upload.bytes)
-    .map((bytes) => Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
+    .map((bytes) =>
+      Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""),
+    )
     .join("");
 
 it("the_first_letter_makes_the_folder_in_home", async () => {
@@ -206,12 +235,16 @@ it("a_lost_connection_is_not_told_as_an_answer_of_the_server", async () => {
   const server = fakeServer();
   const send = server.api.fetch.bind(server.api);
   server.api.fetch = (path, init) =>
-    path === "/api/files/v1/folders" ? Promise.reject(new TypeError("Failed to fetch")) : send(path, init);
+    path === "/api/files/v1/folders"
+      ? Promise.reject(new TypeError("Failed to fetch"))
+      : send(path, init);
   files({}, { server });
   await openDialog();
   await addPages(1);
   await click("Add letter");
-  await says("The folder Paperwork could not be made. The connection was lost.");
+  await says(
+    "The folder Paperwork could not be made. The connection was lost.",
+  );
 });
 
 it("pages_can_be_moved_and_removed", async () => {
@@ -241,7 +274,10 @@ it("pages_can_be_moved_and_removed", async () => {
 });
 
 it("a_folder_without_edit_cannot_be_chosen", async () => {
-  const { server } = files({}, { may: (permission, object) => permission !== "edit" || object !== FAMILY });
+  const { server } = files(
+    {},
+    { may: (permission, object) => permission !== "edit" || object !== FAMILY },
+  );
   await openDialog();
   await addPages(1);
   await click("Choose another folder");
@@ -266,7 +302,14 @@ it("a_shared_folder_says_who_sees_it", async () => {
     [SPACES_PATH]: {
       items: [
         { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
-        { id: "sp_family", kind: "shared", name: "Family", root: FAMILY, state: "s1", audience: "members" },
+        {
+          id: "sp_family",
+          kind: "shared",
+          name: "Family",
+          root: FAMILY,
+          state: "s1",
+          audience: "members",
+        },
       ],
     },
     [nodePath(FAMILY)]: node(FAMILY, ""),
@@ -328,15 +371,22 @@ it("it_says_that_the_photos_stay_and_place_data_goes", async () => {
 it("a_picture_that_cannot_be_read_is_named", async () => {
   files();
   await openDialog();
-  choose(picture("page 1.heic", new Uint8Array([1])), picture("page 2.jpg", jpeg()));
-  await says("page 1.heic is not a picture this device can show, so it was left out.");
+  choose(
+    picture("page 1.heic", new Uint8Array([1])),
+    picture("page 2.jpg", jpeg()),
+  );
+  await says(
+    "page 1.heic is not a picture this device can show, so it was left out.",
+  );
   expect(pagesShown()).toHaveLength(1);
 });
 
 it("a_pdf_goes_as_it_is", async () => {
   const { server } = files();
   await openDialog();
-  choose(new File(["%PDF-1.7 my scan"], "Scan 12.pdf", { type: "application/pdf" }));
+  choose(
+    new File(["%PDF-1.7 my scan"], "Scan 12.pdf", { type: "application/pdf" }),
+  );
   await says("Scan 12.pdf");
   await click("Add letter");
   await waitFor(() => {
@@ -352,11 +402,16 @@ it("a_retry_after_a_lost_answer_makes_one_file", async () => {
   const { api } = server;
   const send: ApiAccess["fetch"] = (path, init) => api.fetch(path, init);
   const lost: ApiAccess["fetch"] = async (path, init) => {
-    if (path.endsWith("/paperwork")) return Response.json({ paperwork: null, etag: '"2"', can_edit: true });
+    if (path.endsWith("/paperwork"))
+      return Response.json({ paperwork: null, etag: '"2"', can_edit: true });
     if (path !== "/api/files/v1/files") return send(path, init);
     const key = new Headers(init?.headers).get("idempotency-key");
     keys.push(key);
-    if (keys.length > 1) return Response.json({ id: "x", name: `Letter ${TODAY}.pdf` }, { status: 201 });
+    if (keys.length > 1)
+      return Response.json(
+        { id: "x", name: `Letter ${TODAY}.pdf` },
+        { status: 201 },
+      );
     await send(path, init);
     throw new TypeError("connection lost");
   };
@@ -375,17 +430,26 @@ it("a_retry_after_a_lost_answer_makes_one_file", async () => {
 });
 
 /** Answers the paperwork route of the uploaded letter with `status`. */
-function noting(server: FakeServer, status = 200): { etag: string | null; body: unknown }[] {
+function noting(
+  server: FakeServer,
+  status = 200,
+): { etag: string | null; body: unknown }[] {
   const noted: { etag: string | null; body: unknown }[] = [];
   const fetch = server.api.fetch.bind(server.api);
   server.api.fetch = async (path, init) => {
     if (path === "/api/files/v1/files" && init?.method === "POST") {
       const made = await fetch(path, init);
       const body = (await made.json()) as object;
-      return Response.json({ ...body, id: LETTER, version: 7 }, { status: made.status });
+      return Response.json(
+        { ...body, id: LETTER, version: 7 },
+        { status: made.status },
+      );
     }
     if (!path.endsWith("/paperwork")) return fetch(path, init);
-    noted.push({ etag: new Headers(init?.headers).get("if-match"), body: JSON.parse(init?.body as string) });
+    noted.push({
+      etag: new Headers(init?.headers).get("if-match"),
+      body: JSON.parse(init?.body as string),
+    });
     return status === 200
       ? Response.json({ paperwork: null, etag: '"8"', can_edit: true })
       : problem(status, "urn:stube:problem:forbidden");
@@ -393,7 +457,9 @@ function noting(server: FakeServer, status = 200): { etag: string | null; body: 
   return noted;
 }
 const fill = (label: string, value: string): void => {
-  const field = [...dialog().querySelectorAll("label")].find((l) => l.textContent.trim() === label);
+  const field = [...dialog().querySelectorAll("label")].find(
+    (l) => l.textContent.trim() === label,
+  );
   const input = dialog().querySelector(`#${CSS.escape(field?.htmlFor ?? "")}`);
   if (!input) throw new Error(`no ${label}`);
   fireEvent.input(input, { target: { value } });
@@ -418,7 +484,12 @@ it("a_letter_is_added_with_its_sender_date_and_amount", async () => {
     expect(noted).toEqual([
       {
         etag: '"7"',
-        body: { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8420, currency: "EUR" },
+        body: {
+          supplier: "Stadtwerke",
+          document_date: "2026-11-03",
+          amount_minor: 8420,
+          currency: "EUR",
+        },
       },
     ]);
   });
@@ -433,13 +504,23 @@ it("a_letter_without_values_is_paperwork_too", async () => {
   await click("Add letter");
   await waitFor(() => {
     expect(noted.map(({ body }) => body)).toEqual([
-      { supplier: null, document_date: null, amount_minor: null, currency: null },
+      {
+        supplier: null,
+        document_date: null,
+        amount_minor: null,
+        currency: null,
+      },
     ]);
   });
 });
 
 const saved = `Letter ${TODAY}.pdf is saved, but`;
-const typed = { supplier: "Stadtwerke", document_date: null, amount_minor: null, currency: null };
+const typed = {
+  supplier: "Stadtwerke",
+  document_date: null,
+  amount_minor: null,
+  currency: null,
+};
 
 /** The server refuses the values of a letter once; `now` is what it holds after that. */
 async function refusedOnce(sender: string, now: () => Response) {
@@ -458,19 +539,30 @@ async function refusedOnce(sender: string, now: () => Response) {
   server.api.fetch = async (path, init) => {
     if (!path.endsWith("/paperwork")) return fetch(path, init);
     if ((init?.method ?? "GET") === "GET") return now();
-    noted.push({ etag: new Headers(init?.headers).get("if-match"), body: JSON.parse(init?.body as string) });
+    noted.push({
+      etag: new Headers(init?.headers).get("if-match"),
+      body: JSON.parse(init?.body as string),
+    });
     return Response.json({ paperwork: null, etag: '"10"', can_edit: true });
   };
   noted.length = 0;
   const [first] = asked();
   expect(first?.opts?.action?.label).toBe("Try again");
-  return { ctx, noted, message: first?.message, again: () => first?.opts?.action?.run() };
+  return {
+    ctx,
+    noted,
+    message: first?.message,
+    again: () => first?.opts?.action?.run(),
+  };
 }
-const holding = (paperwork: unknown) => () => Response.json({ paperwork, etag: '"9"', can_edit: true });
+const holding = (paperwork: unknown) => () =>
+  Response.json({ paperwork, etag: '"9"', can_edit: true });
 
 it("a_letter_that_was_not_marked_says_so_and_can_be_tried_again", async () => {
   const { ctx, noted, message, again } = await refusedOnce("", holding(null));
-  expect(message).toBe(`${saved} not marked as paperwork yet. Add a sender, date or amount in Details.`);
+  expect(message).toBe(
+    `${saved} not marked as paperwork yet. Add a sender, date or amount in Details.`,
+  );
   again();
   await waitFor(() => {
     expect(ctx.calls.toast).toContainEqual({
@@ -495,7 +587,10 @@ it("the_values_can_be_tried_again", async () => {
 });
 
 it("trying_again_overwrites_nobody", async () => {
-  const { ctx, noted, again } = await refusedOnce("Stadtwerke", holding({ ...typed, supplier: "Waterworks" }));
+  const { ctx, noted, again } = await refusedOnce(
+    "Stadtwerke",
+    holding({ ...typed, supplier: "Waterworks" }),
+  );
   again();
   await waitFor(() => {
     expect(ctx.calls.toast).toContainEqual({
@@ -510,13 +605,17 @@ it("trying again after a lost answer finds the values there", async () => {
   const { ctx, noted, again } = await refusedOnce("Stadtwerke", holding(typed));
   again();
   await waitFor(() => {
-    expect(ctx.calls.toast).toContainEqual(expect.objectContaining({ opts: { kind: "success" } }));
+    expect(ctx.calls.toast).toContainEqual(
+      expect.objectContaining({ opts: { kind: "success" } }),
+    );
   });
   expect(noted).toEqual([]);
 });
 
 it("a letter that is gone is not tried again", async () => {
-  const { ctx, again } = await refusedOnce("Stadtwerke", () => problem(404, "urn:stube:problem:not-found"));
+  const { ctx, again } = await refusedOnce("Stadtwerke", () =>
+    problem(404, "urn:stube:problem:not-found"),
+  );
   again();
   await waitFor(() => {
     expect(ctx.calls.toast.at(-1)).toEqual({
@@ -537,7 +636,10 @@ it("a_letter_is_kept_when_its_values_are_not_saved", async () => {
   await waitFor(() => {
     expect(ctx.calls.toast).toContainEqual({
       message: `${saved} not its sender, date and amount. Add them in Details.`,
-      opts: { kind: "error", action: { label: "Try again", run: expect.any(Function) as () => void } },
+      opts: {
+        kind: "error",
+        action: { label: "Try again", run: expect.any(Function) as () => void },
+      },
     });
   });
   expect(server.files).toHaveLength(1);

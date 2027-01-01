@@ -64,7 +64,11 @@ describe("an empty folder", () => {
   });
 
   it.each([
-    ["a folder on a disk of the server", true, { ...DOCS, origin: "external" as const }],
+    [
+      "a folder on a disk of the server",
+      true,
+      { ...DOCS, origin: "external" as const },
+    ],
     ["a folder that may only be viewed", false, DOCS],
   ])("lists no offline note in %s", async (_, mayEdit, docs) => {
     const el = open(mayEdit, docs);

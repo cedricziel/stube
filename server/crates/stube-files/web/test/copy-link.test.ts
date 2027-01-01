@@ -25,7 +25,9 @@ afterEach(async () => {
 });
 
 /** A browser clipboard whose writes are answered by `write`; nothing may be read. */
-function clipboard(write: (text: string) => Promise<void> = () => Promise.resolve()) {
+function clipboard(
+  write: (text: string) => Promise<void> = () => Promise.resolve(),
+) {
   const writeText = vi.fn(write);
   const readText = vi.fn(() => Promise.resolve(""));
   const read = vi.fn(() => Promise.resolve([]));
@@ -64,9 +66,7 @@ async function select(el: HTMLElement, id: string): Promise<void> {
 }
 
 function showDetails(el: HTMLElement): void {
-  const details = el.querySelector<HTMLElement>(
-    'button[aria-label="Details"]',
-  );
+  const details = el.querySelector<HTMLElement>('button[aria-label="Details"]');
   if (!details) throw new Error("no Details button");
   if (details.getAttribute("aria-pressed") !== "true") fireEvent.click(details);
 }
@@ -193,7 +193,8 @@ describe("Copy a signed-in link", () => {
     // The sharing panel's permission check is a POST that reads; nothing is created.
     expect(
       ctx.calls.api.filter(
-        (call) => !call.startsWith("GET ") && call !== "POST /api/v1/authz/check",
+        (call) =>
+          !call.startsWith("GET ") && call !== "POST /api/v1/authz/check",
       ),
     ).toEqual([]);
   });
@@ -214,9 +215,7 @@ describe("Copy a signed-in link", () => {
     });
     expect(field.value).toBe(`${ORIGIN}/app/files/file/${REPORT.id}`);
     expect(field.readOnly).toBe(true);
-    expect(section.querySelector("label")?.textContent).toContain(
-      "report.pdf",
-    );
+    expect(section.querySelector("label")?.textContent).toContain("report.pdf");
     expect(section.textContent).toContain("could not be copied");
     expect(section.textContent).not.toContain("Link copied.");
     const selectAll = vi.spyOn(field, "select");

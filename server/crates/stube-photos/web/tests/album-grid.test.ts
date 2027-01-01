@@ -20,7 +20,10 @@ describe("The album's grid", () => {
     const [wide, tall] = screen.getAllByRole("option");
 
     expect(tall?.style.top).toBe(wide?.style.top);
-    expect(Number.parseFloat(wide?.style.width ?? "")).toBeCloseTo(4 * Number.parseFloat(tall?.style.width ?? ""), 3);
+    expect(Number.parseFloat(wide?.style.width ?? "")).toBeCloseTo(
+      4 * Number.parseFloat(tall?.style.width ?? ""),
+      3,
+    );
     // The tiles space themselves, so each says which corners it rounds.
     expect(wide?.classList.contains("flush")).toBe(true);
   });

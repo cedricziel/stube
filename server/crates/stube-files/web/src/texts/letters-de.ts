@@ -34,7 +34,8 @@ export const letters: LettersTexts = {
   restFailed: "Der Rest konnte nicht geladen werden.",
   notSaved:
     "Die Liste konnte nicht bis zum Ende gelesen werden. Deshalb wurde keine Datei gespeichert. Versuche es noch einmal.",
-  couldNotSave: "Die Liste konnte nicht gespeichert werden. Versuche es noch einmal.",
+  couldNotSave:
+    "Die Liste konnte nicht gespeichert werden. Versuche es noch einmal.",
   tooLarge: (year) =>
     year
       ? "Die Liste ist zu groß, um sie hier zu speichern. Öffne „Dateien“ im Browser, um sie herunterzuladen."

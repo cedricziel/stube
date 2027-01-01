@@ -10,11 +10,7 @@ import {
   type UploadClaim,
   ProblemError,
 } from "@stube/sdk";
-import {
-  appendAll,
-  INSUFFICIENT_STORAGE,
-  transient,
-} from "@stube/upload";
+import { appendAll, INSUFFICIENT_STORAGE, transient } from "@stube/upload";
 import {
   addFile,
   createFile,
@@ -453,8 +449,18 @@ export class UploadQueue {
         ...(ofFolder(request) ? { skip_same: true } : {}),
         modified_at: new Date(file.lastModified).toISOString(),
       };
-      if (blake3 && ofFolder(request) && !item.location && !this.#fresh.has(parent)) {
-        const known = await this.#known(api, { ...body, blob: blake3 }, texts, signal);
+      if (
+        blake3 &&
+        ofFolder(request) &&
+        !item.location &&
+        !this.#fresh.has(parent)
+      ) {
+        const known = await this.#known(
+          api,
+          { ...body, blob: blake3 },
+          texts,
+          signal,
+        );
         if (known) {
           this.#sent(item, file.size);
           this.#done(item, parent, known);
@@ -464,7 +470,12 @@ export class UploadQueue {
       item.location ??= await createUpload(api, file.size, item.blake3, signal);
       const blob = await this.#append(api, item, file, item.location, signal);
       signal.throwIfAborted();
-      const saved = await addFile(api, { ...body, blob }, signal, item.key).catch((error: unknown) => {
+      const saved = await addFile(
+        api,
+        { ...body, blob },
+        signal,
+        item.key,
+      ).catch((error: unknown) => {
         throw refusal(error, texts.name, file.name);
       });
       this.#done(item, parent, saved);
@@ -509,21 +520,30 @@ export class UploadQueue {
     try {
       return await addFile(api, body, signal);
     } catch (error) {
-      if (error instanceof ProblemError && error.status === 404) return undefined;
+      if (error instanceof ProblemError && error.status === 404)
+        return undefined;
       throw refusal(error, texts.name, body.name);
     }
   }
 
   /** A cancel that came too late to stop the creation stays a cancel. */
-  #done(item: Item, parent: string, answer?: Awaited<ReturnType<typeof addFile>>): void {
+  #done(
+    item: Item,
+    parent: string,
+    answer?: Awaited<ReturnType<typeof addFile>>,
+  ): void {
     if (item.state !== "uploading") return;
     item.state = "done";
     this.#outcome[answer?.there ? "there" : "added"] += 1;
     const saved = answer?.file;
     if (saved) item.completed?.(saved);
     if (!claimed(item.request) && item.request.quiet) return;
-    const renamedTo = answer?.there || saved?.name === nameOf(item.request) ? undefined : saved?.name;
-    if (item.source && this.#windows.get(item.source)?.(parent, renamedTo)) return;
+    const renamedTo =
+      answer?.there || saved?.name === nameOf(item.request)
+        ? undefined
+        : saved?.name;
+    if (item.source && this.#windows.get(item.source)?.(parent, renamedTo))
+      return;
     for (const [source, notify] of this.#windows) {
       if (source !== item.source && notify(parent, renamedTo)) break;
     }

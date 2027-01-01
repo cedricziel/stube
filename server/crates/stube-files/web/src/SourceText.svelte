@@ -5,11 +5,15 @@
   const LINES = 200;
   // Each piece ends with its line break, so together they are the text itself.
   const pieces = $derived(
-    text.match(new RegExp(`(?:[^\\n]*\\n){1,${String(LINES)}}|[^\\n]+$`, "g")) ?? [],
+    text.match(
+      new RegExp(`(?:[^\\n]*\\n){1,${String(LINES)}}|[^\\n]+$`, "g"),
+    ) ?? [],
   );
 </script>
 
-<pre>{#each pieces as piece, at (at)}<span style:--lines={at < pieces.length - 1 ? LINES : 1}>{piece}</span>{/each}</pre>
+<pre>{#each pieces as piece, at (at)}<span
+      style:--lines={at < pieces.length - 1 ? LINES : 1}>{piece}</span
+    >{/each}</pre>
 
 <style>
   pre {

@@ -10,8 +10,7 @@ export const id = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
 export const calendar = "stube:calendar:calendar:" + id;
 export const own =
   "stube:calendar:calendar:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b11";
-export const club =
-  "stube:calendar:added:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b12";
+export const club = "stube:calendar:added:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b12";
 export const place = (
   id: string,
   kind: Calendar["kind"],
@@ -87,7 +86,11 @@ export async function action(
     const found =
       view.queryByRole("button", { name }) ??
       view.queryByRole("menuitem", { name, hidden: true });
-    if (!found || (found as HTMLButtonElement).disabled || found.ariaDisabled === "true")
+    if (
+      !found ||
+      (found as HTMLButtonElement).disabled ||
+      found.ariaDisabled === "true"
+    )
       throw new Error("Still loading");
     return found;
   });
@@ -123,8 +126,8 @@ export class Fake {
   core: (path: string, init?: RequestInit) => Response | undefined = () =>
     undefined;
   /** Answers `GET /calendars` itself, to show what changes between reads. */
-  calendarList: (path: string, init?: RequestInit) => Response | undefined = () =>
-    undefined;
+  calendarList: (path: string, init?: RequestInit) => Response | undefined =
+    () => undefined;
   /** Answers an event itself, and every change. `undefined` answers 404. */
   event: (path: string, init?: RequestInit) => Response | undefined = () =>
     undefined;
@@ -171,7 +174,9 @@ export class Fake {
           ? { ...rest, colour: theirs }
           : { ...rest, colour, calendar_colour: theirs };
       });
-      return Response.json(this.calendars.find(({ id }) => id.endsWith(chosen)));
+      return Response.json(
+        this.calendars.find(({ id }) => id.endsWith(chosen)),
+      );
     }
     if (url.pathname === "/api/v1/household/members")
       return Response.json({ items: this.members, next_cursor: null });

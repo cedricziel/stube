@@ -2,7 +2,15 @@
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ProblemError } from "@stube/sdk";
-  import { Button, Dialog, EmptyState, focusedElement, Icon, ProblemView, Spinner } from "@stube/ui";
+  import {
+    Button,
+    Dialog,
+    EmptyState,
+    focusedElement,
+    Icon,
+    ProblemView,
+    Spinner,
+  } from "@stube/ui";
   import {
     addOutcome,
     addSummary,
@@ -19,7 +27,14 @@
   import { uploads } from "./uploads.ts";
   import { addAlbumTexts } from "./texts/add-en.ts";
   import { photosTexts } from "./texts/index.ts";
-  import { empty, extend, SELECTION_CAP, toggle, type Change, type Selection } from "./selection.ts";
+  import {
+    empty,
+    extend,
+    SELECTION_CAP,
+    toggle,
+    type Change,
+    type Selection,
+  } from "./selection.ts";
   import {
     fetchBucketContents,
     fetchBuckets,
@@ -136,7 +151,14 @@
     while (read < months.length && items.length < wanted) {
       const month = months[read];
       if (!month) break;
-      const found = await fetchBucketContents(api, month, "timeline", null, null, own);
+      const found = await fetchBucketContents(
+        api,
+        month,
+        "timeline",
+        null,
+        null,
+        own,
+      );
       if (own.aborted) return false;
       items = [...items, ...(found.value ?? [])];
       read += 1;
@@ -202,7 +224,11 @@
     if (!asset) return;
     box?.focus();
     active = index;
-    choose(event.shiftKey ? extend(selection, ordered(), asset.id) : toggle(selection, asset.id));
+    choose(
+      event.shiftKey
+        ? extend(selection, ordered(), asset.id)
+        : toggle(selection, asset.id),
+    );
   }
 
   function onkeydown(event: KeyboardEvent): void {
@@ -228,10 +254,13 @@
     const reached = items[active];
     if (!reached) return;
     if (event.shiftKey)
-      choose(extend(selection, ordered(), reached.id, selection.anchor ?? at.id));
+      choose(
+        extend(selection, ordered(), reached.id, selection.anchor ?? at.id),
+      );
     const node = document.getElementById(tileId(reached));
     // A test document cannot scroll.
-    if (node && "scrollIntoView" in node) node.scrollIntoView({ block: "nearest" });
+    if (node && "scrollIntoView" in node)
+      node.scrollIntoView({ block: "nearest" });
   }
 
   async function add(): Promise<void> {
@@ -264,7 +293,9 @@
     <AudienceNote {api} {signal} {id} bind:ready={known} />
     {#if canUpload()}
       <div class="computer">
-        <Button onclick={() => picker?.click()}>{words.photos.fromComputer}</Button>
+        <Button onclick={() => picker?.click()}>
+          {words.photos.fromComputer}
+        </Button>
         <input
           bind:this={picker}
           type="file"
@@ -277,15 +308,21 @@
           }}
         />
         {#if staged.length > 0}
-          <Button variant="primary" disabled={!known || refused} onclick={upload}
-            >{words.photos.upload(staged.length)}</Button
+          <Button
+            variant="primary"
+            disabled={!known || refused}
+            onclick={upload}
           >
+            {words.photos.upload(staged.length)}
+          </Button>
           <Button
             variant="quiet"
             onclick={() => {
               staged = [];
-            }}>{words.photos.clear}</Button
+            }}
           >
+            {words.photos.clear}
+          </Button>
           <ul aria-label={words.photos.files}>
             {#each staged as file, index (index)}
               <li>{file.name}</li>
@@ -295,75 +332,84 @@
       </div>
     {/if}
     <div class="photos">
-    {#if status === "loading"}
-      <div class="state"><Spinner label={words.photos.loading} /></div>
-    {:else if status === "error" && problem}
-      <div class="state"><ProblemView {problem} onretry={load} /></div>
-    {:else if items.length === 0}
-      <div class="state">
-        <EmptyState
-          icon="photos"
-          title={words.photos.none}
-          description={words.photos.noneMeaning}
-        />
-      </div>
-    {:else}
-      <div
-        bind:this={box}
-        class="grid"
-        role="listbox"
-        aria-label={words.photos.grid}
-        aria-multiselectable="true"
-        aria-activedescendant={activeAsset ? tileId(activeAsset) : undefined}
-        tabindex="0"
-        style:height="{Math.ceil(items.length / geometry.columns) * geometry.rowHeight}px"
-        {onclick}
-        {onkeydown}
-      >
-        {#each items as asset, index (asset.id)}
-          <PhotoTile
-            {asset}
-            {api}
-            {locale}
-            {failed}
-            top={Math.floor(index / geometry.columns) * geometry.rowHeight}
-            left={((index % geometry.columns) * 100) / geometry.columns}
-            width={100 / geometry.columns}
-            height={geometry.rowHeight}
-            active={index === active}
-            picked={selection.ids.has(asset.id)}
-            selecting
+      {#if status === "loading"}
+        <div class="state"><Spinner label={words.photos.loading} /></div>
+      {:else if status === "error" && problem}
+        <div class="state"><ProblemView {problem} onretry={load} /></div>
+      {:else if items.length === 0}
+        <div class="state">
+          <EmptyState
+            icon="photos"
+            title={words.photos.none}
+            description={words.photos.noneMeaning}
           />
-        {/each}
-      </div>
-      {#if read < months.length}
-        <MorePhotos
-          bind:area={moreArea}
-          now={more}
-          problem={words.photos.moreFailed}
-          says
-          after={read}
-          onmore={showMore}
-        />
+        </div>
+      {:else}
+        <div
+          bind:this={box}
+          class="grid"
+          role="listbox"
+          aria-label={words.photos.grid}
+          aria-multiselectable="true"
+          aria-activedescendant={activeAsset ? tileId(activeAsset) : undefined}
+          tabindex="0"
+          style:height="{Math.ceil(items.length / geometry.columns) *
+            geometry.rowHeight}px"
+          {onclick}
+          {onkeydown}
+        >
+          {#each items as asset, index (asset.id)}
+            <PhotoTile
+              {asset}
+              {api}
+              {locale}
+              {failed}
+              top={Math.floor(index / geometry.columns) * geometry.rowHeight}
+              left={((index % geometry.columns) * 100) / geometry.columns}
+              width={100 / geometry.columns}
+              height={geometry.rowHeight}
+              active={index === active}
+              picked={selection.ids.has(asset.id)}
+              selecting
+            />
+          {/each}
+        </div>
+        {#if read < months.length}
+          <MorePhotos
+            bind:area={moreArea}
+            now={more}
+            problem={words.photos.moreFailed}
+            says
+            after={read}
+            onmore={showMore}
+          />
+        {/if}
       {/if}
-    {/if}
     </div>
     <div class="bar">
-      <p class="meta" role="status">{words.photos.selected(selection.ids.size)}</p>
+      <p class="meta" role="status">
+        {words.photos.selected(selection.ids.size)}
+      </p>
       <div role="alert">
-        {#if message}<p class="message"><Icon name="error" size="sm" />{message}</p>{/if}
+        {#if message}<p class="message">
+            <Icon name="error" size="sm" />{message}
+          </p>{/if}
       </div>
       <Button
         onclick={() => {
           open = false;
-        }}>{words.cancel}</Button
+        }}
       >
+        {words.cancel}
+      </Button>
       <Button
         variant="primary"
         disabled={!known || refused || selection.ids.size === 0}
         loading={sending}
-        onclick={() => void add()}>{retrying ? words.retry : words.add}</Button
+        onclick={() => void add()}
       >
+        {retrying ? words.retry : words.add}
+      </Button>
     </div>
   </div>
 </Dialog>

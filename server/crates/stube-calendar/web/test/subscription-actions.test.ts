@@ -25,11 +25,7 @@ function household(...more: Calendar[]) {
   return fake;
 }
 
-const school = (
-  more: Partial<Calendar> = {},
-  id = club,
-  name = "School",
-) =>
+const school = (more: Partial<Calendar> = {}, id = club, name = "School") =>
   place(id, "added", name, "pink", {
     can_change: false,
     subscription: sub({ server: "example.org" }),
@@ -312,15 +308,11 @@ test("reloads events while another dialog is open", async () => {
   await fireEvent.click(
     view.getByRole("menuitem", { name: "Rename or change colour" }),
   );
-  expect(
-    view.getByRole("dialog", { name: "Change “School”" }),
-  ).toBeTruthy();
+  expect(view.getByRole("dialog", { name: "Change “School”" })).toBeTruthy();
   await flush(2_000);
   await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
   await flush();
-  expect(
-    view.getByRole("button", { name: /School trip/ }),
-  ).toBeTruthy();
+  expect(view.getByRole("button", { name: /School trip/ })).toBeTruthy();
 });
 
 test("keeps following after a failed poll", async () => {
@@ -582,9 +574,9 @@ test("keeps the old one when the new one is wrong", async () => {
     ),
   ).toBeTruthy();
   expect(dialog.textContent).not.toContain(sent);
-  expect(
-    within(dialog).getByLabelText<HTMLInputElement>("Address").value,
-  ).toBe(sent);
+  expect(within(dialog).getByLabelText<HTMLInputElement>("Address").value).toBe(
+    sent,
+  );
   expect(await axeViolations(view.container)).toEqual([]);
   await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   panel = await list(view);
@@ -648,9 +640,9 @@ test("forgets the address when it closes", async () => {
     }
 
   dialog = await open();
-  expect(
-    within(dialog).getByLabelText<HTMLInputElement>("Address").value,
-  ).toBe("");
+  expect(within(dialog).getByLabelText<HTMLInputElement>("Address").value).toBe(
+    "",
+  );
 });
 
 test("keeps the address when the limit is reached", async () => {
@@ -914,9 +906,9 @@ test("shows what a new address read stored", async () => {
   );
   await fireEvent.click(view.getByRole("menuitem", { name: "New address" }));
   const again = await view.findByRole("dialog");
-  expect(
-    within(again).getByLabelText<HTMLInputElement>("Address").value,
-  ).toBe("");
+  expect(within(again).getByLabelText<HTMLInputElement>("Address").value).toBe(
+    "",
+  );
 });
 
 test("says a refused address in the page's language", async () => {
@@ -951,9 +943,7 @@ test("says a refused address in the page's language", async () => {
         ? Response.json(
             {
               title: "Check the entry",
-              errors: [
-                { pointer: "/address", detail: `Refused ${sent}` },
-              ],
+              errors: [{ pointer: "/address", detail: `Refused ${sent}` }],
             },
             {
               status: 400,
@@ -962,10 +952,11 @@ test("says a refused address in the page's language", async () => {
           )
         : undefined;
     const view = fake.open(locale);
-    const panel = await list(view, locale.startsWith("de") ? "Kalender" : "Calendars");
-    const more = locale.startsWith("de")
-      ? "Mehr zu School"
-      : "More for School";
+    const panel = await list(
+      view,
+      locale.startsWith("de") ? "Kalender" : "Calendars",
+    );
+    const more = locale.startsWith("de") ? "Mehr zu School" : "More for School";
     await fireEvent.click(panel.getByRole("button", { name: more }));
     await fireEvent.click(
       view.getByRole("menuitem", {
@@ -997,8 +988,8 @@ test("says a refused address in the page's language", async () => {
 });
 
 class Gate extends Fake {
-  gate: (path: string, init?: RequestInit) => Promise<unknown> | undefined = () =>
-    undefined;
+  gate: (path: string, init?: RequestInit) => Promise<unknown> | undefined =
+    () => undefined;
   override host(locale: string, route = "/") {
     const ctx = super.host(locale, route);
     const inner = ctx.api.fetch.bind(ctx.api);
@@ -1177,9 +1168,7 @@ test("says when to ask again when restoring hits the limit", async () => {
     place(calendar, "shared", "Household", "blue"),
     place(club.replace(/2$/, "3"), "added", "School", "pink"),
   );
-  fake.deleted = [
-    school({ restorable_until: "2027-04-01T00:00:00Z" }),
-  ];
+  fake.deleted = [school({ restorable_until: "2027-04-01T00:00:00Z" })];
   fake.event = (path) =>
     path.endsWith("/restore")
       ? Response.json(
@@ -1206,9 +1195,7 @@ test("says when to ask again when restoring hits the limit", async () => {
   );
   await fireEvent.click(await view.findByRole("button", { name: /Restore/ }));
   await waitFor(() => {
-    const shown = view
-      .getAllByRole("alert")
-      .map((alert) => alert.textContent);
+    const shown = view.getAllByRole("alert").map((alert) => alert.textContent);
     expect(shown[0]).not.toContain("did not answer");
     expect(shown[0]).toContain("You can ask again in 10 minutes.");
   });
@@ -1226,16 +1213,16 @@ test("follows two calendars at once", async () => {
   stored(fake, id2);
   await flush(2_000);
   await flush();
-  expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-    "“Club” was updated.",
-  );
+  expect(
+    view.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toContain("“Club” was updated.");
   expect(view.container.textContent.match(/Refreshing…/g)?.length).toBe(1);
   stored(fake, club);
   await flush(2_000);
   await flush();
-  expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-    "“School” was updated.",
-  );
+  expect(
+    view.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toContain("“School” was updated.");
   expect(view.container.textContent).not.toContain("Refreshing…");
 });
 
@@ -1281,9 +1268,7 @@ test("shows the notice for a new address on the phone", async () => {
       ? Response.json(fake.calendars[1])
       : base(path, init);
   const view = fake.open();
-  await fireEvent.click(
-    await view.findByRole("button", { name: "Calendars" }),
-  );
+  await fireEvent.click(await view.findByRole("button", { name: "Calendars" }));
   await view.findByRole("dialog");
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout"],
@@ -1296,9 +1281,9 @@ test("shows the notice for a new address on the phone", async () => {
   });
   await fireEvent.click(view.getByRole("button", { name: "Change address" }));
   await flush();
-  expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-    "The address was changed. Stube is reading “School”.",
-  );
+  expect(
+    view.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toContain("The address was changed. Stube is reading “School”.");
   expect(view.queryByRole("dialog")).toBeNull();
 });
 
@@ -1308,9 +1293,9 @@ test("says a refresh of a missing calendar is gone", async () => {
   const view = await startWide(fake);
   await pressItem(view, "Refresh now");
   await flush();
-  expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-    "“School” is not there any more.",
-  );
+  expect(
+    view.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toContain("“School” is not there any more.");
 });
 
 test.each([401, 403])(
@@ -1410,9 +1395,9 @@ test("keeps the address form when signed out", async () => {
   );
   await within(dialog).findByText(/You are signed out/);
   expect(view.getByRole("dialog")).toBeTruthy();
-  expect(
-    within(dialog).getByLabelText<HTMLInputElement>("Address").value,
-  ).toBe("https://a.example/x");
+  expect(within(dialog).getByLabelText<HTMLInputElement>("Address").value).toBe(
+    "https://a.example/x",
+  );
 });
 
 test("closes the address form when the calendar is gone", async () => {
@@ -1438,9 +1423,9 @@ test("closes the address form when the calendar is gone", async () => {
   );
   await waitFor(() => {
     expect(view.queryByRole("dialog")).toBeNull();
-    expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-      "“School” is not there any more.",
-    );
+    expect(
+      view.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toContain("“School” is not there any more.");
   });
 });
 
@@ -1472,7 +1457,6 @@ test("leaves an open address form alone during a background refresh", async () =
   expect(view.getByRole("dialog")).toBeTruthy();
 });
 
-
 test("says a failed read could not be updated", async () => {
   const fake = gated(school());
   const view = await startWide(fake);
@@ -1488,13 +1472,11 @@ test("says a failed read could not be updated", async () => {
   });
   fake.calendarList = () =>
     Response.json({
-      items: [place(own, "private", "Private", "teal"), failed].map(
-        (one) => ({
-          ...(one.kind === "added" ? { owner: fake.accountId } : {}),
-          ...one,
-          hidden: false,
-        }),
-      ),
+      items: [place(own, "private", "Private", "teal"), failed].map((one) => ({
+        ...(one.kind === "added" ? { owner: fake.accountId } : {}),
+        ...one,
+        hidden: false,
+      })),
     });
   await flush(2_000);
   await flush();
@@ -1524,9 +1506,9 @@ test("says a followed calendar that left the list is gone", async () => {
   fake.days = [];
   await flush(2_000);
   await flush();
-  expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-    "“School” is not there any more.",
-  );
+  expect(
+    view.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toContain("“School” is not there any more.");
   expect(view.container.textContent).not.toContain("Refreshing…");
   expect(view.queryByRole("button", { name: /School trip/ })).toBeNull();
 });
@@ -1590,9 +1572,9 @@ test("replaces the follow of the same calendar", async () => {
   );
   await flush();
   for (let n = 0; n < 5 && lists === beforeReplace; n++) await flush();
-  expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-    "The address was changed. Stube is reading “School”.",
-  );
+  expect(
+    view.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toContain("The address was changed. Stube is reading “School”.");
   expect(lists).toBeGreaterThan(beforeReplace);
   const steady = lists;
   await flush(2_000);
@@ -1658,9 +1640,9 @@ test("keeps the old events until the first good read of a new address", async ()
     within(dialog).getByRole("button", { name: "Change address" }),
   );
   await flush();
-  expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-    "The address was changed. Stube is reading “School”.",
-  );
+  expect(
+    view.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toContain("The address was changed. Stube is reading “School”.");
   expect(view.container.textContent).toContain("Old trip");
   stage = 2;
   fake.days = [
@@ -1671,9 +1653,9 @@ test("keeps the old events until the first good read of a new address", async ()
   ];
   await flush(2_000);
   await flush();
-  expect(view.getAllByRole("alert").map((alert) => alert.textContent)).toContain(
-    "“School” was updated.",
-  );
+  expect(
+    view.getAllByRole("alert").map((alert) => alert.textContent),
+  ).toContain("“School” was updated.");
   expect(view.container.textContent).toContain("New trip");
   expect(view.container.textContent).not.toContain("Old trip");
 });
@@ -1757,4 +1739,3 @@ test("fits a new address form on a phone with large text", async () => {
   expect(address.scrollWidth).toBeLessThanOrEqual(address.clientWidth);
   document.documentElement.style.removeProperty("--text-scale");
 });
-

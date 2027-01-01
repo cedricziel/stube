@@ -20,7 +20,8 @@ export const albumsEn = {
   none: "No albums yet",
   noneMeaning: "Albums you create show up here.",
   nothingShared: "Nothing shared with you yet",
-  nothingSharedMeaning: "Albums people in your household share with you will appear here.",
+  nothingSharedMeaning:
+    "Albums people in your household share with you will appear here.",
   countUnavailable: "Count unavailable",
   countUpdating: "Updating count…",
   more: "Show more albums",
@@ -29,7 +30,8 @@ export const albumsEn = {
   created: "Album created",
   items,
   shared: (held: string): string => `${held} · Shared`,
-  sharedBy: (name: string, held: string): string => `Shared by ${name} · ${held}`,
+  sharedBy: (name: string, held: string): string =>
+    `Shared by ${name} · ${held}`,
   leftBehind: {
     entry: (count: number): string => `Albums left behind (${String(count)})`,
     title: "Albums left behind",
@@ -64,14 +66,17 @@ export const albumsEn = {
     pending: "Still creating this album. Try again in a moment.",
     notAllowed: "You can't create albums",
     failed: "The album could not be created. Try again.",
-    offline: "The album could not be created. Check your connection and try again.",
+    offline:
+      "The album could not be created. Check your connection and try again.",
     gone: "The album couldn't be created",
     createFailed: "The album could not be created",
   },
   draft: {
     titleMissing: "Enter a title",
-    titleLong: (max: number): string => `A title is at most ${String(max)} characters`,
-    descriptionLong: (max: number): string => `A description is at most ${String(max)} characters`,
+    titleLong: (max: number): string =>
+      `A title is at most ${String(max)} characters`,
+    descriptionLong: (max: number): string =>
+      `A description is at most ${String(max)} characters`,
   },
 };
 

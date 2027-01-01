@@ -130,7 +130,9 @@
     reading = true;
     try {
       const found =
-        (item.size ?? 0) > NOTE_LIMIT ? null : await readNote(ctx.api, item.id, signal);
+        (item.size ?? 0) > NOTE_LIMIT
+          ? null
+          : await readNote(ctx.api, item.id, signal);
       if (!found) {
         error = says.refused.tooLong;
         return;
@@ -185,13 +187,15 @@
       const sent = text;
       if (!unsaved()) return;
       notice = error = "";
-      const refused = !sent
-        ? says.refused.empty
-        : says.refused.alone;
+      const refused = !sent ? says.refused.empty : says.refused.alone;
       saving = true;
       const report =
         from && sent
-          ? await saveNote(ctx.api, { base: from, parent: folder, name, text: sent }, t)
+          ? await saveNote(
+              ctx.api,
+              { base: from, parent: folder, name, text: sent },
+              t,
+            )
           : { message: refused };
       finish(report, sent, quiet);
     }));
@@ -202,7 +206,10 @@
       const sent = text;
       saving = true;
       notice = error = "";
-      finish(await saveCopy(ctx.api, { parent: folder, name, text: sent }, t), sent);
+      finish(
+        await saveCopy(ctx.api, { parent: folder, name, text: sent }, t),
+        sent,
+      );
     }));
   }
 
@@ -214,7 +221,12 @@
   }
 
   async function leave(): Promise<boolean> {
-    const yes = await asking.leave({ name, unsaved, save: () => save(true), why: () => error });
+    const yes = await asking.leave({
+      name,
+      unsaved,
+      save: () => save(true),
+      why: () => error,
+    });
     if (yes) settled = text;
     else if (unsaved()) open = true;
     return yes;
@@ -229,7 +241,11 @@
   );
 
   /** With `quiet`, a failure is told by whoever asked for the save. */
-  function finish({ message, written, alone }: Report, sent: string, quiet = false): void {
+  function finish(
+    { message, written, alone }: Report,
+    sent: string,
+    quiet = false,
+  ): void {
     saving = false;
     if (alone) folder = null;
     if (written?.parent) folder = written.parent;
@@ -390,20 +406,37 @@
     {#if parent && open && !reading && (!source || name)}
       {#await recovery then module}
         {#if module}
-          {@const DraftCopy = module.default}
-          <DraftCopy {ctx} {parent} {name} {text} {base} bind:busy bind:snapshot restore={(note: Note) => {
-            name = note.name;
-            text = note.text;
-            base = note.base;
-            error = "";
-          }} />
+          {const DraftCopy = $derived(module.default)}
+          <DraftCopy
+            {ctx}
+            {parent}
+            {name}
+            {text}
+            {base}
+            bind:busy
+            bind:snapshot
+            restore={(note: Note) => {
+              name = note.name;
+              text = note.text;
+              base = note.base;
+              error = "";
+            }}
+          />
         {:else}
           <p>{says.device.offline}</p>
-          <Button onclick={() => { recovery = loadRecovery(); }}>{says.device.again}</Button>
+          <Button
+            onclick={() => {
+              recovery = loadRecovery();
+            }}
+          >
+            {says.device.again}
+          </Button>
         {/if}
       {/await}
     {/if}
-    {#if inFolder !== undefined && pending === undefined && !saving}<p role="status">
+    {#if inFolder !== undefined && pending === undefined && !saving}<p
+        role="status"
+      >
         {text === inFolder
           ? says.created(name, label)
           : says.createdEarlier(name, label)}
@@ -458,7 +491,10 @@
       {says.close}
     </Button>
     {#if base}
-      <Button disabled={busy || saving || !text || pending !== undefined} onclick={upload}>
+      <Button
+        disabled={busy || saving || !text || pending !== undefined}
+        onclick={upload}
+      >
         {folder ? says.copy : says.copyHome}
       </Button>
       <Button
@@ -471,7 +507,12 @@
     {:else}
       <Button
         variant="primary"
-        disabled={busy || saving || !name || !text || text === inFolder || pending !== undefined}
+        disabled={busy ||
+          saving ||
+          !name ||
+          !text ||
+          text === inFolder ||
+          pending !== undefined}
         onclick={upload}
       >
         {created ? says.create : says.upload}

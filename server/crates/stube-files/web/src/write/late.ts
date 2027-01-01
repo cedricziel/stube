@@ -35,7 +35,10 @@ export function once(): Extension {
       (event) => {
         const { key } = event;
         // The editor marks the keys it makes. A real one begins anew, so that none is ever lost.
-        const made = "synthetic" in event && Object.values(KEYS).includes(key) && told !== key;
+        const made =
+          "synthetic" in event &&
+          Object.values(KEYS).includes(key) &&
+          told !== key;
         owed = made ? { key, at: performance.now() } : undefined;
         told = undefined;
       },
@@ -45,7 +48,10 @@ export function once(): Extension {
       "beforeinput",
       (event) => {
         const key = KEYS[event.inputType];
-        const late = key !== undefined && owed?.key === key && performance.now() - owed.at < LATE_MS;
+        const late =
+          key !== undefined &&
+          owed?.key === key &&
+          performance.now() - owed.at < LATE_MS;
         if (late) event.preventDefault();
         else told = key;
         owed = undefined;

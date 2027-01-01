@@ -139,16 +139,10 @@
         label={t.passphrase}
         bind:value={phrase}
         disabled={busy}
-        description={saved && !keeping
-          ? t.unlockAbout
-          : t.lockAbout}
+        description={saved && !keeping ? t.unlockAbout : t.lockAbout}
       />
       <Button disabled={busy || !phrase.trim()} onclick={change}>
-        {saved
-          ? keeping
-            ? t.replace
-            : t.unlock
-          : t.lock}
+        {saved ? (keeping ? t.replace : t.unlock) : t.lock}
       </Button>
     {:else if name}
       <Button
@@ -187,9 +181,7 @@
 {#if removed}<p role="status">{t.removed}</p>{/if}
 {#if !error && draft && snapshot !== undefined}
   <p role="status">
-    {text === snapshot.text
-      ? t.saved
-      : t.later}
+    {text === snapshot.text ? t.saved : t.later}
   </p>
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}

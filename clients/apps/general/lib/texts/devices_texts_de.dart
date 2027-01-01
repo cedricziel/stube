@@ -1,6 +1,7 @@
 import 'package:stube_core/stube_core.dart' show StepUpProblem;
 
 import '../files_place.dart' show FilesPlaceFailure, FilesPlaceStatus;
+import '../watch_direct.dart' show WatchDirectFailure, WatchDirectStatus;
 import 'devices_texts.dart';
 import 'members_texts_de.dart';
 
@@ -309,6 +310,37 @@ class GermanDevicesTexts extends DevicesTexts {
       'Der Server hat es nicht erlaubt oder nicht geantwortet. $_again',
     FilesPlaceFailure.device =>
       'Das ließ sich ${_in(finder)} nicht ändern. $_again',
+  };
+  @override
+  String get watchDirect => 'Watch ohne iPhone nutzen';
+  @override
+  String watchDirectState(WatchDirectStatus status) => switch (status) {
+    WatchDirectStatus.on => 'Verbunden',
+    WatchDirectStatus.connecting => connecting,
+    _ => 'Aus',
+  };
+  @override
+  String watchDirectMeaning(WatchDirectStatus status) => switch (status) {
+    WatchDirectStatus.on || WatchDirectStatus.ending =>
+      '${_say('Deine', 'Ihre')} Watch ist mit ${_say('deinem', 'Ihrem')} Server verbunden. Sie zeigt geteilte Listen auch bei ausgeschaltetem iPhone. Für Änderungen, fällige Aufgaben und „Heute“ muss das iPhone in der Nähe sein.',
+    _ =>
+      '${_say('Sieh', 'Sehen Sie')} geteilte Listen auf der Apple Watch, während das iPhone zu Hause liegt oder ausgeschaltet ist. Zum Einschalten ${_say('öffne', 'öffnen Sie')} Hub auf der Watch und ${_say('halte', 'halten Sie')} sie in die Nähe des iPhone.',
+  };
+  @override
+  String get watchDirectEnds =>
+      'Die Watch bekommt eine eigene Anmeldung, nur für Aufgaben und Kalender. Eine Abmeldung von Hub oder ein Wechsel des Haushalts beendet sie. ${_say('Du kannst', 'Sie können')} auch „Stube on Apple Watch“ unter „$sessions“ beenden.';
+  @override
+  String watchDirectFailed(WatchDirectFailure failure) => switch (failure) {
+    WatchDirectFailure.outdated =>
+      '${_say('Dein', 'Ihr')} Server braucht dafür zuerst eine Aktualisierung. Bis dahin nutzt die Watch weiter das iPhone.',
+    WatchDirectFailure.watch =>
+      'Das iPhone erreicht die Watch nicht. ${_say('Öffne', 'Öffnen Sie')} Hub auf der Watch und ${_say('halte', 'halten Sie')} sie in die Nähe. $_again',
+    WatchDirectFailure.address =>
+      'Die Watch erreicht ${_say('deinen', 'Ihren')} Server nicht unter seiner öffentlichen Adresse. ${_say('Prüfe', 'Prüfen Sie')}, ob die Adresse auch unterwegs funktioniert und mit https beginnt. $_again',
+    WatchDirectFailure.later =>
+      'Das iPhone erreicht die Watch nicht. Sie schaltet das aus, sobald Hub dort wieder in der Nähe des iPhone geöffnet ist. Um den Zugriff sofort zu beenden, ${_say('beende', 'beenden Sie')} „Stube on Apple Watch“ unter „$sessions“.',
+    WatchDirectFailure.refused =>
+      '${_say('Dein', 'Ihr')} Server oder die Watch hat es nicht erlaubt. $_again',
   };
   @override
   String get turnOn => 'Einschalten';

@@ -26,10 +26,17 @@ public struct PlaceItem: Sendable, Equatable {
     /// Changes with the name, the folder and everything else about the item.
     public let version: Int64
     let blake3: String?
+    /// Whether the member wants it on this device at all times. What a kept folder holds doesn't
+    /// say so itself.
+    var isKept = false
 
     /// Tells the system whether to show the item anew. Short, because the system takes at most
     /// 128 bytes, and the same after a restart. Also holds what `init(id:…)` reads back.
-    public var metadataVersion: String {
+    public var metadataVersion: String { serverVersion + (isKept ? Self.keptMark : "") }
+
+    private static let keptMark = "_keep"
+
+    private var serverVersion: String {
         guard isSpace else {
             let times = [created, modified].map {
                 $0.map { String(Int64(($0.timeIntervalSince1970 * 1000).rounded())) } ?? ""
@@ -53,6 +60,8 @@ public struct PlaceItem: Sendable, Equatable {
     /// The item as the device knows it, without asking the server: all but its media type is in
     /// the versions. Nil when they are not from here.
     init?(id: String, parent: String?, name: String, contentVersion: String, metadataVersion: String) {
+        isKept = metadataVersion.hasSuffix(Self.keptMark)
+        let metadataVersion = isKept ? String(metadataVersion.dropLast(Self.keptMark.count)) : metadataVersion
         let parts = metadataVersion.split(separator: "_", omittingEmptySubsequences: false).map(String.init)
         guard let content = Int64(contentVersion), [2, 5, 6].contains(parts.count) else { return nil }
         isSpace = parts.count == 2

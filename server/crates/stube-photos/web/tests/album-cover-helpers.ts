@@ -1,6 +1,14 @@
 import { fireEvent, screen, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
-import { album, asset, detailOf, json, open, pageOf, problem } from "./albums-helpers.ts";
+import {
+  album,
+  asset,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  problem,
+} from "./albums-helpers.ts";
 import { A, UUID, day, grid, label, settle } from "./album-remove-helpers.ts";
 
 export { A, UUID, day, grid, label, settle };
@@ -13,7 +21,10 @@ export interface Sent {
   readonly raw: string;
 }
 
-export type Scripted = (sent: Sent, count: number) => Response | Promise<Response> | undefined;
+export type Scripted = (
+  sent: Sent,
+  count: number,
+) => Response | Promise<Response> | undefined;
 
 /** The photo `n`'s global id, as the cover is chosen by. */
 export const id = asset;
@@ -71,14 +82,24 @@ export function server(
     });
   const app = open(albumPath(A), {
     albums: () =>
-      pageOf([album(1, { title: state.title, cover: state.cover, role: options.role ?? "owner" })]),
+      pageOf([
+        album(1, {
+          title: state.title,
+          cover: state.cover,
+          role: options.role ?? "owner",
+        }),
+      ]),
     detail: () => {
       reads += 1;
       return options.read?.(reads) ?? json(read());
     },
-    assets: () => pageOf(Array.from({ length: state.photos }, (_, index) => day(index + 1))),
+    assets: () =>
+      pageOf(
+        Array.from({ length: state.photos }, (_, index) => day(index + 1)),
+      ),
     other: (url, init) => {
-      if (init?.method !== "PATCH" || !url.pathname.endsWith(UUID)) return undefined;
+      if (init?.method !== "PATCH" || !url.pathname.endsWith(UUID))
+        return undefined;
       const headers = new Headers(init.headers);
       const sent: Sent = {
         ifMatch: headers.get("if-match"),
@@ -89,8 +110,15 @@ export function server(
       const scripted = options.script?.(sent, patches.length);
       if (scripted) return scripted;
       if (sent.ifMatch !== `"${String(state.revision)}"`)
-        return problem("Precondition failed", 412, "urn:stube:problem:precondition-failed");
-      const body = JSON.parse(sent.raw) as { cover?: string | null; title?: string };
+        return problem(
+          "Precondition failed",
+          412,
+          "urn:stube:problem:precondition-failed",
+        );
+      const body = JSON.parse(sent.raw) as {
+        cover?: string | null;
+        title?: string;
+      };
       write(body);
       return json(read());
     },
@@ -131,4 +159,7 @@ export const coverButton = (view: HTMLElement) =>
 
 /** The `src` of the first list entry's cover image. */
 export const listCover = (): string | null =>
-  screen.getAllByRole("listitem")[0]?.querySelector("img")?.getAttribute("src") ?? null;
+  screen
+    .getAllByRole("listitem")[0]
+    ?.querySelector("img")
+    ?.getAttribute("src") ?? null;

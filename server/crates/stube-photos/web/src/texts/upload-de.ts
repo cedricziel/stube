@@ -2,17 +2,27 @@
 import type { UploadTexts } from "./upload-en.ts";
 
 function words(polite: boolean): UploadTexts {
-  const say = (informal: string, formal: string): string => (polite ? formal : informal);
+  const say = (informal: string, formal: string): string =>
+    polite ? formal : informal;
   /** As the phone app words asking the household's admin. */
-  const ask = say("bitte einen Admin des Haushalts", "bitten Sie einen Admin des Haushalts");
-  const Ask = say("Bitte einen Admin des Haushalts", "Bitten Sie einen Admin des Haushalts");
+  const ask = say(
+    "bitte einen Admin des Haushalts",
+    "bitten Sie einen Admin des Haushalts",
+  );
+  const Ask = say(
+    "Bitte einen Admin des Haushalts",
+    "Bitten Sie einen Admin des Haushalts",
+  );
   return {
     sharedHome: `Andere können ${say("deinen", "Ihren")} eigenen Bereich sehen, deshalb sehen sie auch diese Uploads.`,
     anyway: "Trotzdem hochladen",
     cancel: "Uploads abbrechen",
     held: `Wartet auf ${say("deine", "Ihre")} Entscheidung`,
     adding: "Wird zum Album hinzugefügt",
-    uploading: (count) => (count === 1 ? "1 Foto wird hochgeladen" : `${String(count)} Fotos werden hochgeladen`),
+    uploading: (count) =>
+      count === 1
+        ? "1 Foto wird hochgeladen"
+        : `${String(count)} Fotos werden hochgeladen`,
     notes: {
       unsupported: "Die App „Fotos“ kann diese Datei nicht anzeigen",
       empty: "Diese Datei ist leer",

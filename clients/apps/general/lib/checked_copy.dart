@@ -234,7 +234,7 @@ class _CheckedCopyPageState extends State<CheckedCopyPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(HubTexts.of(context).checkedCopy)),
+    appBar: StubeAppBar(title: HubTexts.of(context).checkedCopy),
     body: FutureBuilder(
       future: _folders,
       builder: (context, snapshot) {

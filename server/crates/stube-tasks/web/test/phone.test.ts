@@ -1,8 +1,18 @@
 import { createTestContext } from "@stube/sdk/testing";
-import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/svelte";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
-import { arrow, iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
+import {
+  arrow,
+  iPhone,
+  touchScreen,
+} from "../../../../../web/packages/ui/test/iphone.ts";
 import Root from "../src/Root.svelte";
 import { lists } from "./fixtures.ts";
 
@@ -17,7 +27,12 @@ afterEach(async () => {
 const box = (element: Element) => element.getBoundingClientRect();
 
 /** The task `name` of a long list, being edited with the keyboard open. */
-async function editing(name: string, width: number, height: number, list = "shopping") {
+async function editing(
+  name: string,
+  width: number,
+  height: number,
+  list = "shopping",
+) {
   await page.viewport(width, height);
   document.body.style.margin = "0";
   touchScreen();
@@ -41,7 +56,9 @@ async function editing(name: string, width: number, height: number, list = "shop
             next_cursor: null,
           }),
     );
-  const { container } = render(Root, { ctx: { ...ctx, api: { ...ctx.api, fetch } } });
+  const { container } = render(Root, {
+    ctx: { ...ctx, api: { ...ctx.api, fetch } },
+  });
   const { keyboard } = await iPhone(container);
   const view = within(container);
   const edit = await view.findByRole("button", { name: `Edit ${name}` });
@@ -54,14 +71,17 @@ async function editing(name: string, width: number, height: number, list = "shop
   return { field, save, keyboard };
 }
 
-test.each([0, 180, 330])("a_keyboard_leaves_the_task_and_save_in_view: moved by %s", async (moved) => {
-  const { field, save, keyboard } = await editing("Task 18", 390, 635);
-  keyboard(384, moved);
-  await waitFor(() => {
-    expect(box(field).top).toBeGreaterThanOrEqual(0);
-    expect(box(save).bottom).toBeLessThanOrEqual(384);
-  });
-});
+test.each([0, 180, 330])(
+  "a_keyboard_leaves_the_task_and_save_in_view: moved by %s",
+  async (moved) => {
+    const { field, save, keyboard } = await editing("Task 18", 390, 635);
+    keyboard(384, moved);
+    await waitFor(() => {
+      expect(box(field).top).toBeGreaterThanOrEqual(0);
+      expect(box(save).bottom).toBeLessThanOrEqual(384);
+    });
+  },
+);
 
 test("the_task_is_in_view_on_a_phone_held_sideways", async () => {
   const { field, keyboard } = await editing("Task 18", 750, 219);
@@ -75,30 +95,50 @@ test("the_task_is_in_view_on_a_phone_held_sideways", async () => {
 test.each([
   ["both panes", 750, 219, 50, 119],
   ["one pane", 500, 146, 33, 107],
-])("safaris_arrow_goes_from_the_name_to_the_date: %s", async (_, width, height, left, moved) => {
-  const { field, keyboard } = await editing("Task 18", width, height, "chores");
-  keyboard(left, moved);
-  const date = field.closest("form")?.querySelector("[type=date]");
-  expect(date).toBeTruthy();
-  await waitFor(() => {
-    expect(box(field).top).toBeLessThan(left);
-    expect(arrow(field)).toBe(date);
-  });
-});
+])(
+  "safaris_arrow_goes_from_the_name_to_the_date: %s",
+  async (_, width, height, left, moved) => {
+    const { field, keyboard } = await editing(
+      "Task 18",
+      width,
+      height,
+      "chores",
+    );
+    keyboard(left, moved);
+    const date = field.closest("form")?.querySelector("[type=date]");
+    expect(date).toBeTruthy();
+    await waitFor(() => {
+      expect(box(field).top).toBeLessThan(left);
+      expect(arrow(field)).toBe(date);
+    });
+  },
+);
 
 test.each([
   ["upright", 390, 635, 384, 0],
   ["upright at 150 percent", 268, 397, 256, 0],
   ["sideways", 750, 219, 50, 119],
   ["sideways at 150 percent", 500, 146, 36, 107],
-])("save_of_the_last_task_can_be_scrolled_above_the_keyboard: %s", async (_, width, height, left, moved) => {
-  const { save, keyboard } = await editing("Task 20", width, height, "chores");
-  keyboard(left, moved);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  // As far as a finger can scroll.
-  const area = save.closest("section");
-  for (let at = save.parentElement; at && area?.contains(at); at = at.parentElement)
-    at.scrollTop = at.scrollHeight;
-  expect(box(save).bottom).toBeLessThanOrEqual(left);
-  expect(box(save).bottom).toBeGreaterThan(0);
-});
+])(
+  "save_of_the_last_task_can_be_scrolled_above_the_keyboard: %s",
+  async (_, width, height, left, moved) => {
+    const { save, keyboard } = await editing(
+      "Task 20",
+      width,
+      height,
+      "chores",
+    );
+    keyboard(left, moved);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // As far as a finger can scroll.
+    const area = save.closest("section");
+    for (
+      let at = save.parentElement;
+      at && area?.contains(at);
+      at = at.parentElement
+    )
+      at.scrollTop = at.scrollHeight;
+    expect(box(save).bottom).toBeLessThanOrEqual(left);
+    expect(box(save).bottom).toBeGreaterThan(0);
+  },
+);

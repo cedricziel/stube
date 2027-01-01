@@ -1,6 +1,17 @@
 /** Shows the pictures on their way into a note where they will stand. The text knows nothing of them. */
-import { type EditorState, type Extension, StateEffect } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
+import {
+  type EditorState,
+  type Extension,
+  StateEffect,
+} from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+  WidgetType,
+} from "@codemirror/view";
 import { mount, unmount } from "svelte";
 import type { Adding, Coming } from "../notes/adding.svelte.ts";
 import { placeOf } from "./bytes.ts";
@@ -73,10 +84,25 @@ export const comingTo = (adding: Adding): Extension =>
       constructor({ state }: EditorView) {
         this.drawn = draw(state, adding);
       }
-      update({ docChanged, changes, startState, state, transactions }: ViewUpdate): void {
+      update({
+        docChanged,
+        changes,
+        startState,
+        state,
+        transactions,
+      }: ViewUpdate): void {
         if (docChanged)
-          for (const one of adding.items) one.at = placeOf(state, changes.mapPos(seatOf(startState, one.at), -1));
-        if (docChanged || transactions.some(({ effects }) => effects.some((effect) => effect.is(other))))
+          for (const one of adding.items)
+            one.at = placeOf(
+              state,
+              changes.mapPos(seatOf(startState, one.at), -1),
+            );
+        if (
+          docChanged ||
+          transactions.some(({ effects }) =>
+            effects.some((effect) => effect.is(other)),
+          )
+        )
           this.drawn = draw(state, adding);
       }
     },
@@ -85,7 +111,11 @@ export const comingTo = (adding: Adding): Extension =>
 
 const draw = (state: EditorState, adding: Adding): DecorationSet =>
   Decoration.set(
-    adding.items.map((one) => Decoration.widget({ widget: new Line(one, adding), side: -1 }).range(seatOf(state, one.at))),
+    adding.items.map((one) =>
+      Decoration.widget({ widget: new Line(one, adding), side: -1 }).range(
+        seatOf(state, one.at),
+      ),
+    ),
     true,
   );
 

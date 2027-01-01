@@ -995,6 +995,10 @@ pub async fn redeem(
         stube_sdk::principal::Jti::new("redeem"),
         scopes.clone(),
     );
+    // Signed first: the issuer takes a connection of its own.
+    let token = issuer
+        .issue(reservation.household_id, &link_id, &scopes)
+        .await?;
     let scope = TxScope::from_principal(&principal)?;
     let mut tx = ctx.begin(&scope).await?;
     sqlx::query(
@@ -1021,9 +1025,6 @@ pub async fn redeem(
         },
     )
     .await?;
-    let token = issuer
-        .issue(reservation.household_id, &link_id, &scopes)
-        .await?;
     tx.commit().await?;
     let submission_url = reservation
         .object_type
@@ -2085,6 +2086,62 @@ mod tests {
                 ))
             })
         }
+    }
+
+    /// Issues as the server does: it reads the signing key on a connection of its own.
+    struct ReadingIssuer(stube_db::Db);
+
+    impl LinkTokenIssuer for ReadingIssuer {
+        fn issue<'a>(
+            &'a self,
+            _: HouseholdId,
+            _: &'a GlobalId,
+            _: &'a Scopes,
+        ) -> BoxFuture<'a, Result<IssuedToken, Problem>> {
+            Box::pin(async move {
+                let tx = self.0.instance_tx().await;
+                tx.map_err(|error| Problem::internal(&error))?
+                    .commit()
+                    .await
+                    .map_err(|error| Problem::internal(&error))?;
+                let until = OffsetDateTime::now_utc() + Duration::minutes(10);
+                Ok(IssuedToken::new("token".to_owned(), until))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn more_visitors_than_connections_open_a_link_at_once() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(ReadingIssuer(fx.db().clone()));
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let request = link_request(&f, "viewer");
+        let created = create(&ctx, api.get().unwrap(), &owner, &request)
+            .await
+            .unwrap();
+        let visit = redeem_request(&created.token);
+
+        // Two of the test pool's five connections are left, for as many visits as a
+        // link without a password takes at once.
+        let _busy = [
+            fx.db().instance_tx().await.unwrap(),
+            fx.db().instance_tx().await.unwrap(),
+            fx.db().instance_tx().await.unwrap(),
+        ];
+        let visits =
+            (0..crate::links::MAX_ATTEMPTS).map(|_| redeem(&ctx, api.get().unwrap(), &visit));
+        let all = futures_util::future::join_all(visits);
+        let opened = tokio::time::timeout(std::time::Duration::from_secs(30), all).await;
+        assert!(
+            opened.is_ok(),
+            "the visits wait for each other's connections"
+        );
+
+        assert!(opened.unwrap().iter().all(Result::is_ok));
     }
 
     fn redeem_handle(

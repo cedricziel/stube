@@ -21,7 +21,9 @@
   } = $props();
 
   const t = versionsTexts();
-  const formats = untrack(() => new Formats(ctx.session.locale, ctx.session.timeZone));
+  const formats = untrack(
+    () => new Formats(ctx.session.locale, ctx.session.timeZone),
+  );
 </script>
 
 <Dialog bind:open title={t.title} description={titleOf(note.name)}>

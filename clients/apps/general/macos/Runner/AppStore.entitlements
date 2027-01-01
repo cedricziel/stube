@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
 	<!-- Release.entitlements plus the sign-in domain, which macOS needs before it hands an
-	     https callback back. It needs a provisioning profile, so only the signed
-	     TestFlight lane uses this file. -->
+	     https callback back, and the Keychain groups. Both need a provisioning profile, so only
+	     the signed TestFlight lane uses this file. -->
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>webcredentials:$(APP_LINK_DOMAIN)</string>
@@ -15,5 +15,12 @@
 	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- Hub's own group stays first, because its tokens are stored in the first one. The second
+	     is shared with the Finder extension, which must never see them. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)dev.stube.general</string>
+		<string>$(AppIdentifierPrefix)dev.stube.general.files-sign-in</string>
+	</array>
 </dict>
 </plist>

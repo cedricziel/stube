@@ -93,7 +93,7 @@
 </script>
 
 <div class="frame-container" bind:this={container}>
-  <div class="frame" class:drill class:compact={narrow && !drill} class:single>
+  <div class={["frame", { drill, compact: narrow && !drill, single }]}>
     {#if !sectionPage}
       <nav aria-label={label}>
         {#if listPage}
@@ -113,7 +113,7 @@
                 <a
                   href={ctx.basePath + section.path}
                   data-path={section.path}
-                  class:with-icon={section.icon}
+                  class={{ "with-icon": section.icon }}
                   aria-current={section === current && !listPage
                     ? "page"
                     : undefined}

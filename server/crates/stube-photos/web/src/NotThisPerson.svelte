@@ -59,7 +59,12 @@
   }
 </script>
 
-<Dialog bind:open title={texts.title(assets.length)} description={texts.about(assets.length)} locked={saving}>
+<Dialog
+  bind:open
+  title={texts.title(assets.length)}
+  description={texts.about(assets.length)}
+  locked={saving}
+>
   <div role="alert">
     {#if message}<p><Icon name="error" size="sm" />{message}</p>{/if}
   </div>
@@ -68,9 +73,13 @@
       disabled={saving}
       onclick={() => {
         open = false;
-      }}>{texts.cancel}</Button
+      }}
     >
-    <Button variant="primary" loading={saving} onclick={confirm}>{message ? texts.again : texts.confirm}</Button>
+      {texts.cancel}
+    </Button>
+    <Button variant="primary" loading={saving} onclick={confirm}>
+      {message ? texts.again : texts.confirm}
+    </Button>
   {/snippet}
 </Dialog>
 

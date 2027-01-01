@@ -7,7 +7,9 @@
 </script>
 
 {#if count > 0}
-  <span class="new">{count}<span class="spoken">{` ${texts.news.spoken}`}</span></span>
+  <span class="new">
+    {count}<span class="spoken">{` ${texts.news.spoken}`}</span>
+  </span>
 {/if}
 
 <style>

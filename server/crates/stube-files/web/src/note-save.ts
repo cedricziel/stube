@@ -4,8 +4,21 @@
  * Loaded apart from the Files window, which only needs {@link Base}.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import { appendUpload, createUpload, INSUFFICIENT_STORAGE, transient } from "@stube/upload";
-import { createFile, ensureFolder, fileContent, listSpaces, newKey, pathId, type FileNode } from "./api.ts";
+import {
+  appendUpload,
+  createUpload,
+  INSUFFICIENT_STORAGE,
+  transient,
+} from "@stube/upload";
+import {
+  createFile,
+  ensureFolder,
+  fileContent,
+  listSpaces,
+  newKey,
+  pathId,
+  type FileNode,
+} from "./api.ts";
 import { clientOf } from "./client.ts";
 import type { NoteTexts } from "./texts/note.ts";
 import { tooOldToRepeat } from "@stube/ui";
@@ -48,7 +61,9 @@ export async function readNote(
 export function exact(bytes: BufferSource): string | undefined {
   try {
     // A byte order mark stays in the text, so a save keeps it.
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
   } catch {
     return undefined;
   }
@@ -64,7 +79,8 @@ export async function holding(
   const current = await readNote(api, file, signal);
   if (!current?.etag) return undefined;
   const sent = new TextEncoder().encode(text);
-  return current.bytes.length === sent.length && current.bytes.every((byte, i) => byte === sent[i])
+  return current.bytes.length === sent.length &&
+    current.bytes.every((byte, i) => byte === sent[i])
     ? { file, etag: current.etag, text }
     : undefined;
 }
@@ -76,7 +92,13 @@ export interface Request {
   readonly name: string;
   readonly text: string;
   /** Joins two texts that began as `base`; undefined when both have to be kept. */
-  readonly join?: ((base: string, mine: string, theirs: string) => Promise<string | undefined>) | undefined;
+  readonly join?:
+    | ((
+        base: string,
+        mine: string,
+        theirs: string,
+      ) => Promise<string | undefined>)
+    | undefined;
   /** The version is unknown: update, join or keep both from `base.text` and the file as it is now. */
   readonly reconcile?: true;
 }
@@ -131,34 +153,51 @@ export interface Keys {
 /** The keys of saves the server has not answered definitively, by base version and text. */
 const unanswered = new Map<string, Keys>();
 
-const attemptOf = ({ base, text, reconcile }: Pick<Request, "base" | "text"> & { reconcile?: true | undefined }) =>
+const attemptOf = ({
+  base,
+  text,
+  reconcile,
+}: Pick<Request, "base" | "text"> & { reconcile?: true | undefined }) =>
   `${base.file} ${base.etag} ${text}${reconcile ? " reconcile" : ""}`;
 
 /** The keys {@link save} sends `request` with: those of its last try, or `known` from before a reload. */
 export function keysOf(
-  request: Pick<Request, "base" | "text"> & { readonly reconcile?: true | undefined },
+  request: Pick<Request, "base" | "text"> & {
+    readonly reconcile?: true | undefined;
+  },
   known?: Keys,
 ): Keys {
   const attempt = attemptOf(request);
-  const keys = unanswered.get(attempt) ?? known ?? { key: newKey(), copyKey: newKey() };
+  const keys = unanswered.get(attempt) ??
+    known ?? { key: newKey(), copyKey: newKey() };
   unanswered.set(attempt, keys);
   return keys;
 }
 
 /** What a new note is made from. */
-type New = Omit<Request, "base" | "reconcile" | "join"> & { readonly within?: string | undefined };
+type New = Omit<Request, "base" | "reconcile" | "join"> & {
+  readonly within?: string | undefined;
+};
 
 /** The same for {@link saveCopy}. `renew` gives up a key that is too old to repeat. */
-export function newKeysOf({ parent, within, name, text }: New, known?: Keys, renew = false): Keys {
+export function newKeysOf(
+  { parent, within, name, text }: New,
+  known?: Keys,
+  renew = false,
+): Keys {
   const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
   const last = unanswered.get(attempt) ?? known;
-  const keys = last && !(renew && tooOld(last)) ? last : { key: newKey(), copyKey: newKey(), at: Date.now() };
+  const keys =
+    last && !(renew && tooOld(last))
+      ? last
+      : { key: newKey(), copyKey: newKey(), at: Date.now() };
   unanswered.set(attempt, keys);
   return keys;
 }
 
 /** Whether sending a new note again under `keys` could make a second one. */
-export const tooOld = ({ at }: Keys): boolean => at !== undefined && tooOldToRepeat(at);
+export const tooOld = ({ at }: Keys): boolean =>
+  at !== undefined && tooOldToRepeat(at);
 
 /** How often a text is joined again because the note moved on meanwhile. */
 const JOINS = 3;
@@ -166,7 +205,9 @@ const JOINS = 3;
 const CONFLICT = "urn:stube:problem:conflict";
 
 const conflictInFlight = (error: unknown): boolean =>
-  error instanceof ProblemError && error.status === 409 && error.type === CONFLICT;
+  error instanceof ProblemError &&
+  error.status === 409 &&
+  error.type === CONFLICT;
 
 /** A broken transport or a proxy's own answer, after a keyed request may have reached the server. */
 const ambiguous = (error: unknown): boolean => {
@@ -197,7 +238,11 @@ function watched(api: ApiAccess): { api: ApiAccess; sent: () => boolean } {
   };
 }
 
-export async function save(api: ApiAccess, request: Request, texts: NoteTexts): Promise<Report> {
+export async function save(
+  api: ApiAccess,
+  request: Request,
+  texts: NoteTexts,
+): Promise<Report> {
   const attempt = attemptOf(request);
   const keys = keysOf(request);
   // No window's signal: closing one must not stop a save the person asked for.
@@ -208,7 +253,8 @@ export async function save(api: ApiAccess, request: Request, texts: NoteTexts): 
     unanswered.delete(attempt);
     return report;
   } catch (error) {
-    if (!(transient(error) || conflictInFlight(error))) unanswered.delete(attempt);
+    if (!(transient(error) || conflictInFlight(error)))
+      unanswered.delete(attempt);
     return refusal(error, link.sent(), texts.save);
   }
 }
@@ -232,30 +278,51 @@ export async function saveCopy(
     for (const part of within?.split("/") ?? [])
       folder = await ensureFolder(link.api, folder, part, signal);
     const blob = await uploadText(link.api, text, signal);
-    const written = await beside(link.api, { parent: folder, name, text }, blob, keys.copyKey, signal);
+    const written = await beside(
+      link.api,
+      { parent: folder, name, text },
+      blob,
+      keys.copyKey,
+      signal,
+    );
     unanswered.delete(attempt);
     return {
-      message: texts.save.copied(written.name, !parent, written.base !== undefined),
+      message: texts.save.copied(
+        written.name,
+        !parent,
+        written.base !== undefined,
+      ),
       written,
     };
   } catch (error) {
-    if (!(transient(error) || conflictInFlight(error))) unanswered.delete(attempt);
+    if (!(transient(error) || conflictInFlight(error)))
+      unanswered.delete(attempt);
     return refused(error)
       ? { message: texts.save.noFolder, alone: true }
       : refusal(error, link.sent(), texts.save);
   }
 }
 
-async function notesFolder(api: ApiAccess, signal: AbortSignal): Promise<string> {
-  const home = (await listSpaces(api, signal)).find((space) => space.kind === "home");
+async function notesFolder(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<string> {
+  const home = (await listSpaces(api, signal)).find(
+    (space) => space.kind === "home",
+  );
   if (!home) throw new Error("No Home");
   return ensureFolder(api, home.root, "Notes", signal);
 }
 
 const refused = (error: unknown): boolean =>
-  error instanceof ProblemError && (error.status === 403 || error.status === 404);
+  error instanceof ProblemError &&
+  (error.status === 403 || error.status === 404);
 
-async function uploadText(api: ApiAccess, text: string, signal: AbortSignal): Promise<string> {
+async function uploadText(
+  api: ApiAccess,
+  text: string,
+  signal: AbortSignal,
+): Promise<string> {
   const content = new Blob([text], { type: "text/markdown" });
   const location = await createUpload(api, content.size, null, signal);
   const uploaded = await appendUpload(api, location, 0, content, true, signal);
@@ -266,7 +333,11 @@ async function uploadText(api: ApiAccess, text: string, signal: AbortSignal): Pr
 /** A new file; a taken name gets a number. */
 async function beside(
   api: ApiAccess,
-  { parent, name, text }: { readonly parent: string; readonly name: string; readonly text: string },
+  {
+    parent,
+    name,
+    text,
+  }: { readonly parent: string; readonly name: string; readonly text: string },
   blob: string,
   key: string,
   signal: AbortSignal,
@@ -297,11 +368,17 @@ async function put(
   key: string,
   signal: AbortSignal,
 ): Promise<{ item: FileNode; etag: string | null }> {
-  const { data, response } = await clientOf(api).PUT("/api/files/v1/files/{id}/content", {
-    params: { path: { id: pathId(file) }, header: { "If-Match": etag, "Idempotency-Key": key } },
-    body: { blob, media_type: "text/markdown" },
-    signal,
-  });
+  const { data, response } = await clientOf(api).PUT(
+    "/api/files/v1/files/{id}/content",
+    {
+      params: {
+        path: { id: pathId(file) },
+        header: { "If-Match": etag, "Idempotency-Key": key },
+      },
+      body: { blob, media_type: "text/markdown" },
+      signal,
+    },
+  );
   return { item: data as FileNode, etag: response.headers.get("etag") };
 }
 
@@ -328,7 +405,14 @@ async function write(
   });
   if (!reconcile && base.etag) {
     try {
-      const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
+      const { item, etag } = await put(
+        api,
+        base.file,
+        base.etag,
+        blob,
+        keys.key,
+        signal,
+      );
       return saved(
         etag ? { file: base.file, etag, text } : undefined,
         item.name,
@@ -343,7 +427,11 @@ async function write(
   const current = await holding(api, base.file, text, signal);
   if (current) return saved(current, name, false);
   if (join && base.text !== undefined) {
-    const next = await together(api, { base, text, common: base.text, join }, signal);
+    const next = await together(
+      api,
+      { base, text, common: base.text, join },
+      signal,
+    );
     if (next) return saved(next, name, false);
   }
   const alone: Report = {
@@ -352,7 +440,13 @@ async function write(
   };
   if (parent === null) return alone;
   try {
-    const written = await beside(api, { parent, name, text }, blob, keys.copyKey, signal);
+    const written = await beside(
+      api,
+      { parent, name, text },
+      blob,
+      keys.copyKey,
+      signal,
+    );
     return {
       message: t.changedCopied(name, written.name, written.base !== undefined),
       written,
@@ -380,14 +474,26 @@ async function together(
   for (let tries = 0; tries < JOINS; tries++) {
     const found = await readNote(api, base.file, signal);
     const theirs = found && exact(found.bytes);
-    if (!found?.etag || theirs === undefined || theirs === null) return undefined;
+    if (!found?.etag || theirs === undefined || theirs === null)
+      return undefined;
     const both = await join(common, text, theirs);
-    if (both === undefined || new Blob([both]).size > NOTE_LIMIT) return undefined;
+    if (both === undefined || new Blob([both]).size > NOTE_LIMIT)
+      return undefined;
     // An answer that was lost: the text is there already.
-    if (both === theirs) return { file: base.file, etag: found.etag, text: both };
+    if (both === theirs)
+      return { file: base.file, etag: found.etag, text: both };
     try {
-      const next = await put(api, base.file, found.etag, await uploadText(api, both, signal), newKey(), signal);
-      return next.etag ? { file: base.file, etag: next.etag, text: both } : await holding(api, base.file, both, signal);
+      const next = await put(
+        api,
+        base.file,
+        found.etag,
+        await uploadText(api, both, signal),
+        newKey(),
+        signal,
+      );
+      return next.etag
+        ? { file: base.file, etag: next.etag, text: both }
+        : await holding(api, base.file, both, signal);
     } catch (error) {
       if (!(error instanceof ProblemError) || error.status !== 412) throw error;
     }

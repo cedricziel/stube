@@ -74,17 +74,20 @@ describe("a shared photo", () => {
   it.each([
     ["en", "This is a smaller copy of the photo."],
     ["de", "Das ist eine kleinere Kopie des Fotos."],
-  ])("says in %s that the download is a smaller copy", async (locale, words) => {
-    open({ [ASSET]: ready, [PREVIEW]: picture }, locale);
+  ])(
+    "says in %s that the download is a smaller copy",
+    async (locale, words) => {
+      open({ [ASSET]: ready, [PREVIEW]: picture }, locale);
 
-    const note = await screen.findByText(words);
+      const note = await screen.findByText(words);
 
-    const button = screen.getByRole("button");
-    expect(
-      button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(button.getAttribute("aria-describedby")).toBe(note.id);
-  });
+      const button = screen.getByRole("button");
+      expect(
+        button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(button.getAttribute("aria-describedby")).toBe(note.id);
+    },
+  );
 
   it("does not speak of a copy when there is none", async () => {
     open({ [ASSET]: { ...ready, state: "pending" } });

@@ -1,7 +1,17 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test } from "vitest";
 import { callOf, initials, mailOf } from "../src/words.ts";
-import { ada, Fake, own, person, route, shared, shop, show, sound } from "./fake.ts";
+import {
+  ada,
+  Fake,
+  own,
+  person,
+  route,
+  shared,
+  shop,
+  show,
+  sound,
+} from "./fake.ts";
 
 afterEach(() => {
   cleanup();
@@ -83,10 +93,7 @@ test("a_link_to_a_foreign_and_to_a_deleted_contact_say_the_same", async () => {
 });
 
 test("shows the list beside the contact in a wide window", async () => {
-  const fake = new Fake(
-    { "ada.vcf": ada, "shop.vcf": shop },
-    route("ada.vcf"),
-  );
+  const fake = new Fake({ "ada.vcf": ada, "shop.vcf": shop }, route("ada.vcf"));
   const { container, view, choose } = show(fake, 900);
   await view.findByText("Ski hut");
   const option = await view.findByRole("option", { name: /Ada/ });

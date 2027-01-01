@@ -3293,10 +3293,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               if (didPop) routeDismissed = true;
             },
             child: Scaffold(
-              appBar: AppBar(
-                title: Text(
-                  title ?? PhotosTexts.of(dialogContext).signInAgainForLibrary,
-                ),
+              appBar: StubeAppBar(
+                title:
+                    title ??
+                    PhotosTexts.of(dialogContext).signInAgainForLibrary,
                 leading: IconButton(
                   tooltip: PhotosTexts.of(dialogContext).cancelSignIn,
                   onPressed: routeIsCurrent()

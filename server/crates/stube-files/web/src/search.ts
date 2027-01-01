@@ -115,8 +115,15 @@ async function searchFiles(
   cursor: string | null,
   signal: AbortSignal,
 ): Promise<Schemas["FilesSearchResponse"]> {
-  const query = { q: text, ...(folder !== null && { folder }), ...(cursor !== null && { cursor }) };
-  const { data } = await clientOf(api).GET("/api/files/v1/search", { params: { query }, signal });
+  const query = {
+    q: text,
+    ...(folder !== null && { folder }),
+    ...(cursor !== null && { cursor }),
+  };
+  const { data } = await clientOf(api).GET("/api/files/v1/search", {
+    params: { query },
+    signal,
+  });
   return data;
 }
 
@@ -132,9 +139,16 @@ function wordsOf(text: string): string[] {
 
 /** The highlight marks of the server's snippet removed; what is left is shown as text. */
 const plain = (snippet: string): string =>
-  snippet.replace(/<\/?b>/gi, "").replace(/\s+/g, " ").trim();
+  snippet
+    .replace(/<\/?b>/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
-function rowOf(hit: Hit, words: readonly string[], place: Place | undefined): Row {
+function rowOf(
+  hit: Hit,
+  words: readonly string[],
+  place: Place | undefined,
+): Row {
   const name = hit.title.toLowerCase();
   const named = words.every((word) => name.includes(word));
   return {
@@ -237,7 +251,11 @@ export class FileSearch {
     const chars = Array.from(trimmed).length;
     if (chars < MIN_CHARS) {
       this.#state = IDLE;
-      this.#set({ phase: chars === 0 ? "idle" : "short", text: trimmed, folder });
+      this.#set({
+        phase: chars === 0 ? "idle" : "short",
+        text: trimmed,
+        folder,
+      });
       return;
     }
     this.#set({
@@ -268,9 +286,16 @@ export class FileSearch {
   more(): void {
     const state = this.#state;
     const run = this.#run;
-    if (state.phase !== "done" || !state.more || state.loadingMore || !run) return;
+    if (state.phase !== "done" || !state.more || state.loadingMore || !run)
+      return;
     this.#set({ loadingMore: true, moreFailed: false });
-    searchFiles(this.#options.api, state.text, state.folder, this.#cursor, run.signal).then(
+    searchFiles(
+      this.#options.api,
+      state.text,
+      state.folder,
+      this.#cursor,
+      run.signal,
+    ).then(
       (page) => {
         if (run.signal.aborted) return;
         const seen = new Set(this.#state.rows.map((row) => row.id));
@@ -284,7 +309,8 @@ export class FileSearch {
         this.#locate(run, added);
       },
       () => {
-        if (!run.signal.aborted) this.#set({ loadingMore: false, moreFailed: true });
+        if (!run.signal.aborted)
+          this.#set({ loadingMore: false, moreFailed: true });
       },
     );
   }
@@ -306,7 +332,11 @@ export class FileSearch {
     this.#places.clear();
     const run = this.#run;
     if (!run || run.signal.aborted || this.#state.rows.length === 0) return;
-    const rows = this.#state.rows.map((row) => ({ ...row, location: null, parent: null }));
+    const rows = this.#state.rows.map((row) => ({
+      ...row,
+      location: null,
+      parent: null,
+    }));
     this.#set({ rows });
     this.#locate(run, rows);
   }
@@ -319,7 +349,13 @@ export class FileSearch {
     this.#run = run;
     this.#words = wordsOf(text);
     try {
-      const page = await searchFiles(this.#options.api, text, folder, null, run.signal);
+      const page = await searchFiles(
+        this.#options.api,
+        text,
+        folder,
+        null,
+        run.signal,
+      );
       if (run.signal.aborted) return;
       this.#cursor = page.next_cursor ?? null;
       const rows = this.#rows(page.items);
@@ -327,18 +363,25 @@ export class FileSearch {
         phase: "done",
         rows,
         more: this.#cursor !== null,
-        tryWholeWord: rows.length === 0 && Array.from(text).length === MIN_CHARS,
+        tryWholeWord:
+          rows.length === 0 && Array.from(text).length === MIN_CHARS,
       });
       this.#locate(run, rows);
     } catch (error) {
       if (run.signal.aborted) return;
-      this.#set({ phase: "failed", rows: [], problem: toProblem(error, this.#options.unread) });
+      this.#set({
+        phase: "failed",
+        rows: [],
+        problem: toProblem(error, this.#options.unread),
+      });
     }
   }
 
   /** Finds where each row is, four at a time; a place that cannot be found stays empty. */
   #locate(run: AbortController, rows: readonly Row[]): void {
-    const queue = rows.filter((row) => row.location === null).map((row) => row.id);
+    const queue = rows
+      .filter((row) => row.location === null)
+      .map((row) => row.id);
     const work = async (): Promise<void> => {
       for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
         try {
@@ -368,6 +411,7 @@ export class FileSearch {
         }
       }
     };
-    for (let i = 0; i < Math.min(LOCATIONS_AT_ONCE, queue.length); i += 1) void work();
+    for (let i = 0; i < Math.min(LOCATIONS_AT_ONCE, queue.length); i += 1)
+      void work();
   }
 }

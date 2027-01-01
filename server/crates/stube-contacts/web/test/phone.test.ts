@@ -1,10 +1,24 @@
 import { cleanup, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
-import { arrow, iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
+import {
+  arrow,
+  iPhone,
+  touchScreen,
+} from "../../../../../web/packages/ui/test/iphone.ts";
 import { largeText } from "../../../../../web/packages/ui/test/large-text.ts";
 import "../../../../../web/packages/tokens/dist/fonts.css";
-import { ada, entry, Fake, own, person, route, shop, show, sound } from "./fake.ts";
+import {
+  ada,
+  entry,
+  Fake,
+  own,
+  person,
+  route,
+  shop,
+  show,
+  sound,
+} from "./fake.ts";
 
 afterEach(async () => {
   cleanup();
@@ -19,19 +33,28 @@ afterEach(async () => {
 const box = (element: Element) => element.getBoundingClientRect();
 const people = () => {
   const fake = new Fake({ "ada.vcf": ada, "shop.vcf": shop });
-  fake.put("ben.vcf", person({ name: "Ben Sample", phones: [entry("+1 202 555 0120")] }), own);
+  fake.put(
+    "ben.vcf",
+    person({ name: "Ben Sample", phones: [entry("+1 202 555 0120")] }),
+    own,
+  );
   return fake;
 };
 /** The two halves of the birthday that are beside or below each other. */
 const apart = (a: DOMRect, b: DOMRect) =>
-  a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+  a.right <= b.left ||
+  b.right <= a.left ||
+  a.bottom <= b.top ||
+  b.bottom <= a.top;
 
 test("large_text_keeps_the_list_usable", async () => {
   largeText();
   const { container, view } = show(people(), 320);
   const option = await view.findByRole("option", { name: /Ben/ });
   for (const name of ["New contact", "More actions"])
-    expect(box(view.getByRole("button", { name })).right).toBeLessThanOrEqual(320);
+    expect(box(view.getByRole("button", { name })).right).toBeLessThanOrEqual(
+      320,
+    );
   // Both lines of a contact are inside its row, and the list shows some of them.
   const [name, about] = [...option.querySelectorAll("bdi")].map(box);
   expect(name?.top).toBeGreaterThanOrEqual(box(option).top);
@@ -50,12 +73,19 @@ test("large_text_keeps_the_list_usable", async () => {
 
 test("large_text_keeps_the_form_apart", async () => {
   largeText();
-  const { container, view, press } = show(new Fake({ "ada.vcf": ada }, route("ada.vcf")), 320);
+  const { container, view, press } = show(
+    new Fake({ "ada.vcf": ada }, route("ada.vcf")),
+    320,
+  );
   await press("Edit");
   const day = box(await view.findByLabelText("Day"));
   const month = box(view.getByRole("combobox", { name: "Month" }));
   const year = box(view.getByLabelText("Year"));
-  expect([apart(day, month), apart(month, year), apart(day, year)]).toEqual([true, true, true]);
+  expect([apart(day, month), apart(month, year), apart(day, year)]).toEqual([
+    true,
+    true,
+    true,
+  ]);
   await sound(container);
 });
 
@@ -64,8 +94,12 @@ test.each(['"Atkinson Hyperlegible Next"', 'Verdana, "DejaVu Sans"'])(
   "the_initials_stay_inside_their_circle in %s",
   async (font) => {
     document.documentElement.style.setProperty("--font-sans", font);
-    if (font.includes("Atkinson")) expect(await document.fonts.load(`550 14px ${font}`)).not.toEqual([]);
-    const fake = new Fake({ "max.vcf": person({ name: "Max Wood" }) }, route("max.vcf"));
+    if (font.includes("Atkinson"))
+      expect(await document.fonts.load(`550 14px ${font}`)).not.toEqual([]);
+    const fake = new Fake(
+      { "max.vcf": person({ name: "Max Wood" }) },
+      route("max.vcf"),
+    );
     const { container, view, press } = show(fake, 320);
     await view.findByRole("button", { name: "Edit" });
     const letters = () => {
@@ -112,7 +146,9 @@ test("the_line_with_save_leaves_room_above_a_keyboard", async () => {
   // Who sees the contact stands where the address book is chosen.
   const who = view.getByText(/Only you see this contact in Stube/);
   const first = view.getByLabelText("First name");
-  expect(who.compareDocumentPosition(first)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(who.compareDocumentPosition(first)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
   expect(box(first).bottom - box(container).top).toBeLessThanOrEqual(340);
   await sound(container);
 });
@@ -132,7 +168,9 @@ test("the_whole_row_of_a_number_calls", async () => {
     ] as const)
       expect(document.elementFromPoint(x, y)?.closest("a")).toBe(link);
   }
-  expect(box(await view.findByRole("button", { name: /^Move to/ })).height).toBe(36);
+  expect(
+    box(await view.findByRole("button", { name: /^Move to/ })).height,
+  ).toBe(36);
 });
 
 test("the_list_says_in_one_short_line_who_sees_it", async () => {
@@ -141,11 +179,19 @@ test("the_list_says_in_one_short_line_who_sees_it", async () => {
   cleanup();
   document.body.replaceChildren();
   const wide = show(people(), 900);
-  await wide.view.findByText(/Everyone in your household except guests sees the others/);
+  await wide.view.findByText(
+    /Everyone in your household except guests sees the others/,
+  );
 });
 
 /** A new contact, with the keyboard open for `name`, after Safari moved the page by `moved`. */
-async function typing(name: string, width: number, height: number, left: number, moved: number) {
+async function typing(
+  name: string,
+  width: number,
+  height: number,
+  left: number,
+  moved: number,
+) {
   await page.viewport(width, height);
   document.body.style.margin = "0";
   touchScreen();
@@ -166,14 +212,17 @@ test.each([
   // The page zoom of Safari at 150 percent.
   ["First name", 268, 397, 256, 0],
   ["Job title", 268, 397, 256, 186],
-])("a_keyboard_leaves_%s_and_save_in_view: %s by %s, %s left", async (name, width, height, left, moved) => {
-  const { field, save } = await typing(name, width, height, left, moved);
-  await waitFor(() => {
-    expect(box(save).bottom).toBeLessThanOrEqual(left);
-    expect(box(field).bottom).toBeLessThanOrEqual(box(save).top);
-    expect(box(field).top).toBeGreaterThanOrEqual(0);
-  });
-});
+])(
+  "a_keyboard_leaves_%s_and_save_in_view: %s by %s, %s left",
+  async (name, width, height, left, moved) => {
+    const { field, save } = await typing(name, width, height, left, moved);
+    await waitFor(() => {
+      expect(box(save).bottom).toBeLessThanOrEqual(left);
+      expect(box(field).bottom).toBeLessThanOrEqual(box(save).top);
+      expect(box(field).top).toBeGreaterThanOrEqual(0);
+    });
+  },
+);
 
 test("the_line_with_save_does_not_take_the_few_lines_of_a_phone_held_sideways", async () => {
   const { field } = await typing("Job title", 750, 219, 50, 119);
@@ -182,17 +231,22 @@ test("the_line_with_save_does_not_take_the_few_lines_of_a_phone_held_sideways", 
     expect(box(field).bottom).toBeLessThanOrEqual(50);
   });
   const { left, top, width, height } = box(field);
-  expect(document.elementFromPoint(left + width / 2, top + height / 2)).toBe(field);
+  expect(document.elementFromPoint(left + width / 2, top + height / 2)).toBe(
+    field,
+  );
 });
 
 test.each([
   ["First name", "Last name", 750, 219, 50, 119],
   ["Company", "Job title", 750, 219, 50, 119],
-])("safaris_arrow_goes_from_%s_to_%s", async (name, next, width, height, left, moved) => {
-  const { field } = await typing(name, width, height, left, moved);
-  await waitFor(() => {
-    expect(box(field).top).toBeLessThan(left);
-    const to = arrow(field) as HTMLInputElement | undefined;
-    expect(to?.labels?.[0]?.textContent).toBe(next);
-  });
-});
+])(
+  "safaris_arrow_goes_from_%s_to_%s",
+  async (name, next, width, height, left, moved) => {
+    const { field } = await typing(name, width, height, left, moved);
+    await waitFor(() => {
+      expect(box(field).top).toBeLessThan(left);
+      const to = arrow(field) as HTMLInputElement | undefined;
+      expect(to?.labels?.[0]?.textContent).toBe(next);
+    });
+  },
+);

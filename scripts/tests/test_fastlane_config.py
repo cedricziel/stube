@@ -344,6 +344,55 @@ class FastlaneConfigTest(unittest.TestCase):
         verify = mac.split("verify_mac.py", 1)[1].split("upload_to_testflight", 1)[0]
         self.assertIn("SignedEntitlements.app_link_domain", verify)
 
+    def test_mac_lane_signs_and_verifies_the_files_extension(self):
+        mac = FASTFILE.read_text().split("lane :hub_beta do", 1)[1]
+        self.assertIn("app_identifier: [bundle, files]", mac)
+        self.assertIn('"FilesExtension" => [files,', mac)
+        self.assertIn("STUBE_FILES_EXTENSION=YES", mac)
+        self.assertIn("provisioningProfiles: profiles", mac)
+        self.assertIn("bundle, files, TEAM_ID", mac.split("verify_mac.py", 1)[1])
+        folder = ROOT / "clients/apps/general/macos"
+        hub, extension = (
+            plistlib.loads((folder / path).read_bytes())
+            for path in ("Runner/AppStore.entitlements", "FilesExtension/FilesExtension.entitlements")
+        )
+        # An installed Hub keeps its tokens in the group named like the app, so it stays first.
+        self.assertEqual(
+            ["$(AppIdentifierPrefix)dev.stube.general", *extension["keychain-access-groups"]],
+            hub["keychain-access-groups"],
+        )
+        info = plistlib.loads((folder / "FilesExtension/Info.plist").read_bytes())
+        self.assertEqual(
+            [info["NSExtension"]["NSExtensionFileProviderDocumentGroup"]],
+            extension["com.apple.security.application-groups"],
+        )
+        self.assertNotIn("com.apple.security.application-groups", hub)
+
+    def test_finder_gets_its_own_menu_entries(self):
+        # An extension on iOS can neither open its app nor keep a file downloaded.
+        apps = ROOT / "clients/apps/general"
+        ios, mac = (
+            plistlib.loads((apps / f"{system}/FilesExtension/Info.plist").read_bytes()) for system in ("ios", "macos")
+        )
+        actions = mac["NSExtension"].pop("NSExtensionFileProviderActions")
+        self.assertEqual(ios, mac)
+        source = (ROOT / "clients/swift/StubeFiles/Sources/StubeFiles/ProviderActions.swift").read_text()
+        german = (apps / "ios/FilesExtension/de.lproj/Localizable.strings").read_text()
+        for action in actions:
+            self.assertIn(f'"{action["NSExtensionFileProviderActionIdentifier"]}"', source)
+            self.assertIn(f'"{action["NSExtensionFileProviderActionName"]}" = ', german)
+        self.assertEqual(
+            ["Open in Hub", "Keep Downloaded", "Stop Keeping Downloaded"],
+            [action["NSExtensionFileProviderActionName"] for action in actions],
+        )
+        self.assertIn(
+            "INFOPLIST_FILE = FilesExtension/Info.plist\n",
+            (apps / "macos/FilesExtension/FilesExtension.xcconfig").read_text(),
+        )
+        # Hub takes the link only if it claims the scheme.
+        [kind] = plistlib.loads((apps / "macos/Runner/Info.plist").read_bytes())["CFBundleURLTypes"]
+        self.assertEqual(["dev.stube.general"], kind["CFBundleURLSchemes"])
+
     def test_mac_testflight_dispatch(self):
         step = signing_step("Build and upload the selected internal TestFlight build")
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
@@ -574,7 +623,7 @@ class FastlaneConfigTest(unittest.TestCase):
     def test_files_extension_is_signed_and_checked(self):
         fastfile = FASTFILE.read_text()
         self.assertIn('files_id: "dev.stube.general.files"', fastfile)
-        self.assertEqual(4, fastfile.count(":files_id"))
+        self.assertEqual(5, fastfile.count(":files_id"))
         self.assertEqual(3, fastfile.count("files_extension?"))
         self.assertIn("SignedEntitlements.files_problems", fastfile)
         ios = ROOT / "clients/apps/general/ios"

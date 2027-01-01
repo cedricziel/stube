@@ -9,7 +9,14 @@ import type {
   ObjectRef,
 } from "@stube/sdk";
 import { ProblemError } from "@stube/sdk";
-import { type FileNode, allowed, copyNode, getNode, moveNode, newKey } from "./api.ts";
+import {
+  type FileNode,
+  allowed,
+  copyNode,
+  getNode,
+  moveNode,
+  newKey,
+} from "./api.ts";
 import type { FrameTexts } from "./texts/frame-en.ts";
 
 /** Object types a Files folder takes; refusing others with a hint is the shell's (design D13). */
@@ -51,11 +58,11 @@ export async function refusedToAdd(
       getNode(api, folder.id, signal),
       allowed(api, "edit", folder.id, signal),
     ]);
-    if (canReceive(fresh) && !may)
-      return texts.noAddingNow(label);
+    if (canReceive(fresh) && !may) return texts.noAddingNow(label);
     return cannotAdd(fresh, label, texts);
   } catch (error) {
-    if (error instanceof ProblemError && error.status === 404) return texts.gone(label);
+    if (error instanceof ProblemError && error.status === 404)
+      return texts.gone(label);
     if (error instanceof ProblemError && error.status === 403)
       return texts.noAccess(label);
     return texts.unchecked(label);
@@ -81,7 +88,10 @@ const pause = (signal: AbortSignal): Promise<void> =>
   });
 
 /** Sends again after a pause while the server answers that there are too many requests. */
-async function patiently(send: () => Promise<void>, signal: AbortSignal): Promise<void> {
+async function patiently(
+  send: () => Promise<void>,
+  signal: AbortSignal,
+): Promise<void> {
   for (let tries = 1; tries < TRIES && !signal.aborted; tries += 1) {
     try {
       await send();
@@ -127,7 +137,8 @@ export async function eachInParallel<T>(
 
 /** Whether the server says the item no longer exists, so trying it again cannot help. */
 export const isGone = (error: unknown): boolean =>
-  error instanceof ProblemError && (error.status === 404 || error.status === 410);
+  error instanceof ProblemError &&
+  (error.status === 404 || error.status === 410);
 
 /** What failed, as a sentence: the one item by name, or how many. */
 export function failureSentence(
@@ -193,7 +204,11 @@ export async function dropInto(
   );
   const { failures } = await transfer(api, folder, items, effect, signal);
   // A closed window aborts what is left; that is not a failure to report.
-  return failureSentence(failures, effect === "copy" ? "copied" : "moved", texts);
+  return failureSentence(
+    failures,
+    effect === "copy" ? "copied" : "moved",
+    texts,
+  );
 }
 
 /**
@@ -256,8 +271,7 @@ export function refusal(
   labelOf: (node: FileNode) => string,
   texts: FrameTexts["refused"],
 ): string | undefined {
-  if (!canReceive(destination))
-    return texts.external(labelOf(destination));
+  if (!canReceive(destination)) return texts.external(labelOf(destination));
   if (destination.id === from) return texts.already;
   const moving = new Set(items.map((item) => item.id));
   if (moving.has(destination.id) || above.some((node) => moving.has(node.id)))

@@ -53,14 +53,17 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function open(
-  { route = `/folder/${HOME}`, items = ALL, mayEdit = true, api = {} }: {
-    route?: string;
-    items?: typeof ALL;
-    mayEdit?: boolean;
-    api?: Record<string, unknown>;
-  } = {},
-) {
+async function open({
+  route = `/folder/${HOME}`,
+  items = ALL,
+  mayEdit = true,
+  api = {},
+}: {
+  route?: string;
+  items?: typeof ALL;
+  mayEdit?: boolean;
+  api?: Record<string, unknown>;
+} = {}) {
   await page.viewport(1280, 700);
   const el = document.createElement("div");
   el.style.height = "100vh";
@@ -112,15 +115,19 @@ function row(name: string): HTMLElement {
   return found;
 }
 const list = () => document.querySelector("[role=listbox]");
-const menu = () => document.querySelector<HTMLElement>("[role=menu]:popover-open");
+const menu = () =>
+  document.querySelector<HTMLElement>("[role=menu]:popover-open");
 const entries = () => [
   ...(menu()?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []),
 ];
 const offered = () =>
   entries().map((each) => each.textContent.replace(/\s+/g, " ").trim());
-const rightClick = (name: string) => userEvent.click(row(name), { button: "right" });
+const rightClick = (name: string) =>
+  userEvent.click(row(name), { button: "right" });
 async function choose(name: string): Promise<void> {
-  const found = entries().find((each) => each.textContent.trim().startsWith(name));
+  const found = entries().find((each) =>
+    each.textContent.trim().startsWith(name),
+  );
   if (!found) throw new Error(`${name} is not offered`);
   await userEvent.click(found);
 }
@@ -134,7 +141,8 @@ const picked = () =>
   ALL.map(({ name }) => name).filter((name) =>
     rows().some(
       (each) =>
-        each.textContent.includes(name) && each.getAttribute("aria-selected") === "true",
+        each.textContent.includes(name) &&
+        each.getAttribute("aria-selected") === "true",
     ),
   );
 const trashed = (calls: readonly string[]) =>
@@ -158,11 +166,19 @@ describe("The menu of an item in a folder", () => {
     expect(document.activeElement).toBe(list());
 
     await rightClick("plan.md");
-    expect(offered().slice(0, 3)).toEqual(["Open Enter", "Edit note", "Details"]);
+    expect(offered().slice(0, 3)).toEqual([
+      "Open Enter",
+      "Edit note",
+      "Details",
+    ]);
     await userEvent.keyboard("{Escape}");
 
     await rightClick("song.flac");
-    expect(offered().slice(0, 3)).toEqual(["Open Enter", "Open with Music", "Details"]);
+    expect(offered().slice(0, 3)).toEqual([
+      "Open Enter",
+      "Open with Music",
+      "Details",
+    ]);
   });
 
   it("acts_on_the_item_under_the_pointer_and_keeps_the_selection", async () => {
@@ -236,7 +252,9 @@ describe("The menu of an item in a folder", () => {
   it("changes_nothing_for_a_person_who_may_only_look", async () => {
     await open({ mayEdit: false });
     await waitFor(() => {
-      expect(document.querySelector(".bar")?.textContent).not.toContain("New folder");
+      expect(document.querySelector(".bar")?.textContent).not.toContain(
+        "New folder",
+      );
     });
 
     await rightClick("plan.md");
@@ -267,7 +285,9 @@ describe("The menu of an item in a folder", () => {
     expect(menu()).toBeNull();
     expect(picked()).toEqual(["letter.txt"]);
     expect(
-      [...sheet.querySelectorAll(".sheet button")].map((each) => each.textContent.trim()),
+      [...sheet.querySelectorAll(".sheet button")].map((each) =>
+        each.textContent.trim(),
+      ),
     ).toEqual(["Open", "Details", "Move to…", "Rename", "Move to trash"]);
   });
 });
@@ -580,7 +600,9 @@ describe("The menu of an item in a place", () => {
       );
       expect(
         [...document.querySelectorAll("[role=toolbar]")].some((toolbar) =>
-          toolbar.textContent.includes("Some selected items can’t be restored."),
+          toolbar.textContent.includes(
+            "Some selected items can’t be restored.",
+          ),
         ),
       ).toBe(true);
     });

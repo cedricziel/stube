@@ -1814,6 +1814,37 @@ void main() {
     await waitForStill(t);
   });
 
+  testWidgets('a_photo_without_a_capture_date_shows_only_its_day', (t) async {
+    final client = previewClient(
+      contents: (_) => page([
+        {...asset('one'), 'no_capture_date': true},
+        asset('two'),
+      ]),
+    );
+    addTearDown(client.close);
+    await startPreviewTest(t, client);
+    final undated = find.bySemanticsLabel('Photo 1, Thursday, January 1, 2026');
+    expect(undated, findsOneWidget);
+    expect(
+      find.bySemanticsLabel('Photo 2, Thursday, January 1, 2026 · 12:00 AM'),
+      findsOneWidget,
+    );
+
+    await tapAndSettle(t, undated);
+    await waitForStill(t);
+    expect(find.text('Jan 1, 2026'), findsOneWidget);
+    expect(find.text('12:00 AM'), findsNothing);
+    final day = t.getTopLeft(find.text('Jan 1, 2026'));
+    final size = t.getSize(find.text('Jan 1, 2026'));
+
+    // The next one has a capture date, and its day is no larger or smaller.
+    await tapAndSettle(t, find.byTooltip('Next photo'));
+    await waitForStill(t);
+    expect(find.text('12:00 AM'), findsOneWidget);
+    expect(t.getSize(find.text('Jan 1, 2026')), size);
+    expect(t.getTopLeft(find.text('Jan 1, 2026')).dx, day.dx);
+  });
+
   testWidgets('album_preview_more', (t) async {
     final requests = <http.Request>[];
     final client = previewClient(

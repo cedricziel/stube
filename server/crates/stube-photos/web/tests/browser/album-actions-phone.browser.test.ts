@@ -24,7 +24,8 @@ async function show(
 ) {
   await page.viewport(width, 844);
   open(albumPath(A), {
-    detail: () => json(detailOf(1, { role, audience: { everyone: false, accounts: [] } })),
+    detail: () =>
+      json(detailOf(1, { role, audience: { everyone: false, accounts: [] } })),
     assets: () => json({ items: [photo(1)], next_cursor: null }),
     // How a shared album reaches the member, which leaving asks first.
     other: (url) => (url.pathname === "/api/v1/shares" ? shares() : undefined),
@@ -47,7 +48,9 @@ const rows = () =>
       .map((b) => Math.round(b.getBoundingClientRect().top)),
   ).size;
 const menu = async () => {
-  await userEvent.click(page.getByRole("button", { name: "More album actions" }));
+  await userEvent.click(
+    page.getByRole("button", { name: "More album actions" }),
+  );
   await waitFor(() => {
     expect(document.querySelector('[role="menuitem"]')).not.toBeNull();
   });
@@ -57,17 +60,27 @@ const menu = async () => {
 };
 
 describe("An album's actions on a phone", () => {
-  it.each([390, 320])("are_one_row_of_back_add_share_and_more_at_%ipx", async (width) => {
-    await show(width, "owner");
+  it.each([390, 320])(
+    "are_one_row_of_back_add_share_and_more_at_%ipx",
+    async (width) => {
+      await show(width, "owner");
 
-    await waitFor(() => {
-      expect(buttons()).toEqual(["Back to Albums", "Add photos", "Share", "More album actions"]);
-    });
-    expect(rows()).toBe(1);
-    expect(await menu()).toEqual(["Edit album", "Download album"]);
-    await userEvent.click(page.getByRole("menuitem", { name: "Edit album" }));
-    await expect.element(page.getByRole("dialog", { name: "Edit album" })).toBeVisible();
-  });
+      await waitFor(() => {
+        expect(buttons()).toEqual([
+          "Back to Albums",
+          "Add photos",
+          "Share",
+          "More album actions",
+        ]);
+      });
+      expect(rows()).toBe(1);
+      expect(await menu()).toEqual(["Edit album", "Download album"]);
+      await userEvent.click(page.getByRole("menuitem", { name: "Edit album" }));
+      await expect
+        .element(page.getByRole("dialog", { name: "Edit album" }))
+        .toBeVisible();
+    },
+  );
 
   it("put_leaving_and_downloading_behind_more_for_a_viewer", async () => {
     await show(390, "viewer");
@@ -77,7 +90,9 @@ describe("An album's actions on a phone", () => {
     });
     expect(await menu()).toEqual(["Download album", "Leave album"]);
     await userEvent.click(page.getByRole("menuitem", { name: "Leave album" }));
-    await expect.element(page.getByRole("dialog", { name: "Leave album" })).toBeVisible();
+    await expect
+      .element(page.getByRole("dialog", { name: "Leave album" }))
+      .toBeVisible();
   });
 
   it("are_the_phone_layout_before_any_size_report", async () => {
@@ -96,7 +111,12 @@ describe("An album's actions on a phone", () => {
     try {
       await show(390, "owner");
 
-      expect(buttons()).toEqual(["Back to Albums", "Add photos", "Share", "More album actions"]);
+      expect(buttons()).toEqual([
+        "Back to Albums",
+        "Add photos",
+        "Share",
+        "More album actions",
+      ]);
     } finally {
       window.ResizeObserver = real;
     }
@@ -117,9 +137,13 @@ describe("An album's actions on a phone", () => {
 
     const dialog = page.getByRole("dialog", { name: "Leave album" });
     await expect.element(dialog.getByRole("progressbar")).toBeVisible();
-    await expect.element(dialog.getByRole("button", { name: "Leave" })).toBeDisabled();
+    await expect
+      .element(dialog.getByRole("button", { name: "Leave" }))
+      .toBeDisabled();
     answer(null);
-    await expect.element(dialog.getByRole("button", { name: "Leave" })).toBeEnabled();
+    await expect
+      .element(dialog.getByRole("button", { name: "Leave" }))
+      .toBeEnabled();
     expect(dialog.element().querySelector('[role="progressbar"]')).toBeNull();
   });
 
@@ -127,7 +151,13 @@ describe("An album's actions on a phone", () => {
     await show(1280, "owner");
 
     await waitFor(() => {
-      expect(buttons()).toEqual(["Back to Albums", "Add photos", "Edit album", "Share", "Download album"]);
+      expect(buttons()).toEqual([
+        "Back to Albums",
+        "Add photos",
+        "Edit album",
+        "Share",
+        "Download album",
+      ]);
     });
   });
 });

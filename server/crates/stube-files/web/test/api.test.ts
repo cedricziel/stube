@@ -16,7 +16,14 @@ import {
   trashNode,
   trashPage,
 } from "../src/api.ts";
-import { HOME, fileId, filesContext, folderId, longFolder, node } from "./fixtures.ts";
+import {
+  HOME,
+  fileId,
+  filesContext,
+  folderId,
+  longFolder,
+  node,
+} from "./fixtures.ts";
 
 const UUID = "0190aa00-0000-7000-8000-000000000001";
 const FOLDER = `stube:files:folder:${UUID}`;
@@ -47,8 +54,12 @@ describe("Parts of a folder", () => {
     const folders = Array.from({ length: 250 }, (_, i) =>
       node(folderId(100 + i), `f-${String(i).padStart(3, "0")}`),
     );
-    const files = Array.from({ length: 1000 }, (_, i) => node(fileId(1000 + i), `x-${String(i)}`));
-    const ctx = filesContext({ api: longFolder(node(HOME, ""), () => [...files, ...folders]) });
+    const files = Array.from({ length: 1000 }, (_, i) =>
+      node(fileId(1000 + i), `x-${String(i)}`),
+    );
+    const ctx = filesContext({
+      api: longFolder(node(HOME, ""), () => [...files, ...folders]),
+    });
 
     expect(await listFolders(ctx.api, HOME, signal)).toEqual(folders);
     expect(ctx.calls.api).toHaveLength(2);
@@ -84,7 +95,11 @@ describe("REST paths", () => {
 
   it("a_path_takes_a_bare_uuid_except_for_a_mount", async () => {
     const signal = new AbortController().signal;
-    const calls: readonly [string, (api: ApiAccess) => Promise<unknown>, string][] = [
+    const calls: readonly [
+      string,
+      (api: ApiAccess) => Promise<unknown>,
+      string,
+    ][] = [
       [
         "getNode",
         (api) => getNode(api, FOLDER, signal),

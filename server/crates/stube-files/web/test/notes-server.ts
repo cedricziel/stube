@@ -66,9 +66,17 @@ export function notesServer() {
     }[],
     /** Answers instead of the route. */
     fail: undefined as
-      ((method: string, path: string, init: RequestInit) => Response | undefined) | undefined,
+      | ((
+          method: string,
+          path: string,
+          init: RequestInit,
+        ) => Response | undefined)
+      | undefined,
     /** What the text search answers for its words: a note and the excerpt, and whether it saw all. */
-    texts: new Map<string, { items: { id: string; snippet: string }[]; truncated?: boolean }>(),
+    texts: new Map<
+      string,
+      { items: { id: string; snippet: string }[]; truncated?: boolean }
+    >(),
     /** Pages of the flat list hold this many. */
     page: 2000,
     /** Whether content answers carry their version as an entity tag. */
@@ -93,13 +101,15 @@ export function notesServer() {
       kind: "folder" as const,
       modified_at: "2026-12-01T10:00:00Z",
     })),
-    ...[...files].filter(([id]) => !server.hidden.has(id)).map(([id, { name, parent, version }]) => ({
-      id,
-      name,
-      parent,
-      kind: "file" as const,
-      modified_at: `2026-12-02T10:00:${String(version).padStart(2, "0")}Z`,
-    })),
+    ...[...files]
+      .filter(([id]) => !server.hidden.has(id))
+      .map(([id, { name, parent, version }]) => ({
+        id,
+        name,
+        parent,
+        kind: "file" as const,
+        modified_at: `2026-12-02T10:00:${String(version).padStart(2, "0")}Z`,
+      })),
   ];
   const within_ = (book: string): Entry[] => {
     const all = entries();
@@ -112,7 +122,10 @@ export function notesServer() {
   };
 
   const keep = (id: string, { text, version }: Stored): void => {
-    server.earlier.set(id, [{ text, version }, ...(server.earlier.get(id) ?? [])]);
+    server.earlier.set(id, [
+      { text, version },
+      ...(server.earlier.get(id) ?? []),
+    ]);
   };
 
   function route(method: string, path: string, init: RequestInit): Response {
@@ -143,8 +156,14 @@ export function notesServer() {
       return new Response(null, { status: 204 });
     }
     if (url.pathname === "/api/files/v1/search") {
-      const { items, truncated } = server.texts.get(url.searchParams.get("q") ?? "") ?? { items: [] };
-      return Response.json({ items, next_cursor: null, truncated: truncated ?? false });
+      const { items, truncated } = server.texts.get(
+        url.searchParams.get("q") ?? "",
+      ) ?? { items: [] };
+      return Response.json({
+        items,
+        next_cursor: null,
+        truncated: truncated ?? false,
+      });
     }
     if (url.pathname === "/api/v1/authz/check")
       return Response.json({ allowed: true });
@@ -174,20 +193,33 @@ export function notesServer() {
       const id = folderId(0).replace(/[\w-]+$/, node[1] ?? "");
       // The server names the root itself, and clients say what the space is called.
       if (id === HOME && !node[2])
-        return Response.json({ id, kind: "folder", name: "Home", parent: null });
+        return Response.json({
+          id,
+          kind: "folder",
+          name: "Home",
+          parent: null,
+        });
       const all = [...folders].map(([one, folder]) => ({
         id: one,
         kind: "folder",
         ...folder,
       }));
       if (node[2]) {
-        const items: { id: string; name: string; kind: string }[] = all.filter((one) => one.parent === id);
+        const items: { id: string; name: string; kind: string }[] = all.filter(
+          (one) => one.parent === id,
+        );
         const wanted = url.searchParams.get("name");
         if (wanted !== null) {
           for (const [one, { name, parent }] of files)
-            if (parent === id && !server.hidden.has(one)) items.push({ id: one, kind: "file", name });
-          const key = (name: string): string => name.normalize("NFC").toLowerCase();
-          return Response.json({ items: items.filter(({ name }) => key(name) === key(wanted)), next_cursor: null, state: "1" });
+            if (parent === id && !server.hidden.has(one))
+              items.push({ id: one, kind: "file", name });
+          const key = (name: string): string =>
+            name.normalize("NFC").toLowerCase();
+          return Response.json({
+            items: items.filter(({ name }) => key(name) === key(wanted)),
+            next_cursor: null,
+            state: "1",
+          });
         }
         return Response.json({ items, next_cursor: null, state: "1" });
       }
@@ -225,10 +257,17 @@ export function notesServer() {
       server.keys.push(headers.get("idempotency-key"));
       // Its folder may be gone and its name taken, as on the server.
       if (file.parent !== BOOK && !folders.has(file.parent)) file.parent = HOME;
-      const taken = [...files.values()].some((one) => one.name === file.name && one.parent === file.parent);
+      const taken = [...files.values()].some(
+        (one) => one.name === file.name && one.parent === file.parent,
+      );
       if (taken) file.name = file.name.replace(/(\.\w+)$/, " (1)$1");
       files.set(id, file);
-      return Response.json({ id, kind: "file", name: file.name, parent: file.parent });
+      return Response.json({
+        id,
+        kind: "file",
+        name: file.name,
+        parent: file.parent,
+      });
     }
     const tagged = /^\/api\/files\/v1\/notebooks\/([\w-]+)\/tags$/.exec(
       url.pathname,
@@ -337,15 +376,22 @@ export function notesServer() {
         too_many_links: false,
       });
     }
-    if (url.pathname.endsWith("/members")) return Response.json({ items: [], next_cursor: null });
+    if (url.pathname.endsWith("/members"))
+      return Response.json({ items: [], next_cursor: null });
     if (/\/files\/[\w-]+\/versions/.test(url.pathname)) {
       const file = files.get(id);
       if (!file || !server.history) return gone();
       const back = /\/versions\/(\d+)\/restore$/.exec(url.pathname);
       if (back) {
         if (headers.get("if-match") !== `"${String(file.version)}"`)
-          return problem(412, "urn:stube:problem:precondition-failed", "Precondition failed");
-        const found = server.earlier.get(id)?.find((one) => one.version === Number(back[1]));
+          return problem(
+            412,
+            "urn:stube:problem:precondition-failed",
+            "Precondition failed",
+          );
+        const found = server.earlier
+          .get(id)
+          ?.find((one) => one.version === Number(back[1]));
         if (!found) return gone();
         keep(id, file);
         file.text = found.text;
@@ -353,11 +399,16 @@ export function notesServer() {
       }
       const said = /\/versions\/(\d+)\/text$/.exec(url.pathname);
       if (said) {
-        const found = server.earlier.get(id)?.find((one) => one.version === Number(said[1]));
-        return found ? Response.json({ version: found.version, text: found.text }) : gone();
+        const found = server.earlier
+          .get(id)
+          ?.find((one) => one.version === Number(said[1]));
+        return found
+          ? Response.json({ version: found.version, text: found.text })
+          : gone();
       }
       // Each save is a day of its own.
-      const day = (version: number): string => `2026-12-${String(version).padStart(2, "0")}T10:00:00Z`;
+      const day = (version: number): string =>
+        `2026-12-${String(version).padStart(2, "0")}T10:00:00Z`;
       return Response.json({
         content_etag: `"${String(file.version)}"`,
         keeps_all: true,
@@ -385,7 +436,11 @@ export function notesServer() {
       const from = checked ? (server.linked.get(id) ?? []) : [];
       const many = from.length > server.most;
       if (many && !body.dry_run)
-        return problem(409, "urn:stube:problem:files:too-many-links", "Too many notes link to this note");
+        return problem(
+          409,
+          "urn:stube:problem:files:too-many-links",
+          "Too many notes link to this note",
+        );
       const stay = many ? from : from.filter((one) => server.kept.has(one));
       const changed = from.filter((one) => !stay.includes(one));
       if (!body.dry_run) {
@@ -402,7 +457,12 @@ export function notesServer() {
         changed: changed.length,
         not_changed: stay.length,
         kept: stay.map((one) => ({ id: one, name: files.get(one)?.name })),
-        changes: body.dry_run ? [] : changed.map((one) => ({ id: one, version: files.get(one)?.version })),
+        changes: body.dry_run
+          ? []
+          : changed.map((one) => ({
+              id: one,
+              version: files.get(one)?.version,
+            })),
         links_checked: checked,
         too_many_links: many,
       });
@@ -415,9 +475,9 @@ export function notesServer() {
       const file = files.get(id);
       if (!file) return gone();
       const etag = (): string => `"${String(file.version)}"`;
-      const tags = (): { etag?: string } => (server.etags ? { etag: etag() } : {});
-      if (method === "GET")
-        return new Response(file.text, { headers: tags() });
+      const tags = (): { etag?: string } =>
+        server.etags ? { etag: etag() } : {};
+      if (method === "GET") return new Response(file.text, { headers: tags() });
       if (headers.get("if-match") !== etag())
         return problem(
           412,
@@ -460,7 +520,13 @@ export function notesServer() {
         version: 1,
       });
       return Response.json(
-        { id, kind: "file", name, parent: body.parent, modified_at: "2026-12-02T10:00:01Z" },
+        {
+          id,
+          kind: "file",
+          name,
+          parent: body.parent,
+          modified_at: "2026-12-02T10:00:01Z",
+        },
         { status: 201 },
       );
     }
@@ -495,8 +561,10 @@ export function notesServer() {
   ): Promise<Response> {
     const url = new URL(path, "http://stube.test");
     const isContent =
-      method === "PUT" && /^\/api\/files\/v1\/files\/[\w-]+\/content$/.test(url.pathname);
-    const isCreate = method === "POST" && url.pathname === "/api/files/v1/files";
+      method === "PUT" &&
+      /^\/api\/files\/v1\/files\/[\w-]+\/content$/.test(url.pathname);
+    const isCreate =
+      method === "POST" && url.pathname === "/api/files/v1/files";
     if (!isContent && !isCreate) return route(method, path, init);
     const headers = new Headers(init.headers);
     const key = headers.get("idempotency-key");

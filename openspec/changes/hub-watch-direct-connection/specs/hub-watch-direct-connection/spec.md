@@ -25,6 +25,11 @@ A Watch with its own sign-in SHALL ask the server directly and SHALL ask the pai
 - **WHEN** the server answers 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
 - **THEN** the Watch removes the affected data and does not ask the iPhone for it.
 
+#### Scenario: Only the server is reachable
+
+- **WHEN** the Watch reaches the server but not the iPhone, and what the member wants still needs the iPhone
+- **THEN** shared lists with their weekly tasks stay readable, and the Watch turns off what needs the iPhone and says so.
+
 #### Scenario: Sign-in ended
 
 - **WHEN** renewing access returns `invalid_grant` or a request returns 401 `urn:stube:problem:unauthenticated` after a renewal
@@ -63,6 +68,12 @@ A Watch with its own sign-in SHALL keep the shared list opened last for four hou
 
 - **WHEN** four hours have passed since the last successful refresh
 - **THEN** the stored list is deleted and the Watch says that it is offline.
+- **AND** if the app was closed by then, the list is deleted when the app next runs, before anything is shown.
+
+#### Scenario: Phone in another household
+
+- **WHEN** the iPhone answers for another account or household than the Watch's own sign-in, or does not say for which
+- **THEN** the Watch does not store that list and deletes the one it stored.
 
 #### Scenario: Access ended while offline
 
@@ -84,9 +95,19 @@ Adding, ticking off, undoing and completing a chore SHALL work directly, with th
 - **THEN** the Watch shows the result as unconfirmed, and a retry with the same `Idempotency-Key` over the direct connection adds the item once.
 - **AND** the Watch does not send that action through the iPhone, where the key would count as a new request.
 
+#### Scenario: First request still running
+
+- **WHEN** a retry of a new item answers 409 `urn:stube:problem:conflict`, or adding, ticking off or undoing answers 5xx
+- **THEN** the result stays unconfirmed, and the next retry uses the same path and `Idempotency-Key`.
+
+#### Scenario: Nothing was sent
+
+- **WHEN** the connection fails before any of the change left the Watch
+- **THEN** the change may go through the iPhone, and then stays there.
+
 #### Scenario: Changed by somebody else
 
-- **WHEN** the server answers 409 `urn:stube:problem:conflict`
+- **WHEN** the server answers ticking off, undoing or completing with 409 `urn:stube:problem:conflict`
 - **THEN** the Watch refreshes the list and waits for a new decision.
 
 #### Scenario: Change denied

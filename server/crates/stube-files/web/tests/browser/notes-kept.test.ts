@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forget, placeOf, under, unsaved } from "@stube/kept";
-import { type Attempt, hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
+import {
+  type Attempt,
+  hashOf,
+  Kept,
+  type KeptText,
+} from "../../src/notes/kept.ts";
 
 const anna = { kind: "user", accountId: "anna", householdId: "home" } as const;
 const ben = { ...anna, accountId: "ben" };
@@ -103,7 +108,9 @@ it("the_text_returns_once_its_window_is_gone", async () => {
 });
 
 it("the_key_cannot_be_read_out_and_nothing_readable_lies_there", async () => {
-  await (await window()).put("one", text("SECRET-words", { attempt: attempt("SECRET-sent") }));
+  await (
+    await window()
+  ).put("one", text("SECRET-words", { attempt: attempt("SECRET-sent") }));
   const { keys, rows } = await stored();
   expect(keys).toHaveLength(1);
   for (const { key } of keys) {
@@ -113,7 +120,9 @@ it("the_key_cannot_be_read_out_and_nothing_readable_lies_there", async () => {
   const lies = rows.map((row) =>
     Object.values(row)
       .map((value) =>
-        typeof value === "string" ? value : new TextDecoder().decode(value as ArrayBuffer),
+        typeof value === "string"
+          ? value
+          : new TextDecoder().decode(value as ArrayBuffer),
       )
       .join(" "),
   );
@@ -165,7 +174,8 @@ it("a_change_right_after_a_write_is_kept_too", async () => {
   for (const letter of "Milk and eggs") {
     words += letter;
     void kept.put("one", text(words));
-    for (let turns = words.length * 3; turns > 0; turns--) await Promise.resolve();
+    for (let turns = words.length * 3; turns > 0; turns--)
+      await Promise.resolve();
   }
   await kept.close();
   expect(await texts(await window())).toEqual(["Milk and eggs"]);
@@ -173,7 +183,9 @@ it("a_change_right_after_a_write_is_kept_too", async () => {
 
 it("the_last_of_many_quick_changes_stays", async () => {
   const kept = await window();
-  const writes = ["M", "Mi", "Mil", "Milk"].map((words) => kept.put("one", text(words)));
+  const writes = ["M", "Mi", "Mil", "Milk"].map((words) =>
+    kept.put("one", text(words)),
+  );
   expect(await Promise.all(writes)).toEqual([true, true, true, true]);
   await kept.close();
   expect(await texts(await window())).toEqual(["Milk"]);
@@ -250,9 +262,11 @@ it("refused_storage_is_told", async () => {
   opening.mockRestore();
 
   const kept = await window();
-  const putting = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
-    throw new DOMException("SECRET", "QuotaExceededError");
-  });
+  const putting = vi
+    .spyOn(IDBObjectStore.prototype, "put")
+    .mockImplementation(() => {
+      throw new DOMException("SECRET", "QuotaExceededError");
+    });
   expect(await kept.put("one", text("Milk"))).toBe(false);
   putting.mockRestore();
   // It works again once there is space.

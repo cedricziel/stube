@@ -152,17 +152,16 @@ void main() {
     expect(tester.getTopLeft(said).dy, greaterThanOrEqualTo(date));
   });
 
-  testWidgets('without a capture date it shows the file’s own time, on the '
-      'phone’s clock, and says so', (tester) async {
+  testWidgets('without a capture date it shows only the day it is listed '
+      'under, and says so', (tester) async {
     await open(tester, taken: 'file-time', use24h: true);
     await openInfo(tester);
 
-    final at = DateTime.utc(2026, 7, 4, 10).toLocal();
-    final clock = '${at.hour}'.padLeft(2, '0');
-    expect(find.textContaining(' · $clock:00'), findsOneWidget);
+    expect(find.text('Saturday, July 4, 2026'), findsOneWidget);
+    expect(find.textContaining(' · 1'), findsNothing);
     expect(
       find.text(
-        'No capture date; this is when the file was added or last changed',
+        'No capture date; this is the day the file was added or last changed',
       ),
       findsOneWidget,
     );

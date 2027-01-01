@@ -16,7 +16,7 @@
   const letters = $derived(initials(name));
 </script>
 
-<span class="avatar" class:large aria-hidden="true">
+<span class={["avatar", { large }]} aria-hidden="true">
   {#if photo && photo !== failed}
     <img
       src={photo}
@@ -25,7 +25,9 @@
       draggable="false"
       onerror={() => (failed = photo)}
     />
-  {:else if letters}<span class="letters">{letters}</span>{:else}<Icon name="user" />{/if}
+  {:else if letters}<span class="letters">{letters}</span>{:else}<Icon
+      name="user"
+    />{/if}
 </span>
 
 <style>

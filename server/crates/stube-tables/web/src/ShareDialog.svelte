@@ -336,7 +336,7 @@
       {#if grants !== undefined && grants.length > 0}
         <ul class="grants" aria-label={t.share.people}>
           {#each grants as grant (grant.account_id)}
-            {@const who = nameOf(grant.account_id)}
+            {const who = $derived(nameOf(grant.account_id))}
             <li>
               <span class="who">{who}</span>
               <Select

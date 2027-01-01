@@ -37,7 +37,14 @@ describe.each([
         if (url.pathname.endsWith("/albums") && init?.method === "POST") {
           posts += 1;
           return Promise.resolve(
-            json({ ...album(9, { title: "Holiday" }), sort: "manual", revision: 1 }, { status: 201 }),
+            json(
+              {
+                ...album(9, { title: "Holiday" }),
+                sort: "manual",
+                revision: 1,
+              },
+              { status: 201 },
+            ),
           );
         }
         return Promise.resolve(pageOf([album(1), album(2)]));
@@ -71,7 +78,9 @@ describe.each([
     if (!opener) throw new Error("no opener");
     opener.focus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByRole("radio", { name: /Album 1/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("radio", { name: /Album 1/ }))
+      .toBeVisible();
 
     await page.getByRole("button", { name: "New album" }).click();
     await page.getByRole("textbox", { name: "Title" }).fill("Holiday");
@@ -90,7 +99,10 @@ describe.each([
     await waitFor(() => {
       expect(submits).toHaveLength(2);
     });
-    expect(submits.map((chosen) => chosen.id)).toEqual([album(9).id, album(9).id]);
+    expect(submits.map((chosen) => chosen.id)).toEqual([
+      album(9).id,
+      album(9).id,
+    ]);
     expect(posts).toBe(1);
   });
 });

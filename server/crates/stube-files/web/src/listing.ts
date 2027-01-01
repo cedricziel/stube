@@ -372,9 +372,7 @@ function merge(
   items: readonly FileNode[],
   asked: ReadonlySet<string>,
   placed: readonly PlacedNode[],
-):
-  | { items: readonly FileNode[]; unplaced: readonly string[] }
-  | undefined {
+): { items: readonly FileNode[]; unplaced: readonly string[] } | undefined {
   const after = new Map<string | null, FileNode>();
   for (const { previous, ...item } of placed) {
     if (previous === undefined || after.has(previous)) return undefined;

@@ -65,6 +65,12 @@ function show(
       return ctx;
     },
     onclose: vi.fn(),
+    words: {
+      failed: "This app stopped working",
+      unfit: "This app can't run in this version of Stube",
+      tryAgain: "Try again",
+      closeWindow: "Close window",
+    },
   };
   const view = mount(ModuleView, { target, props });
   views.push(view);

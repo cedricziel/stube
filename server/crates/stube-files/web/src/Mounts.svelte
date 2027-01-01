@@ -1,6 +1,14 @@
 <script lang="ts">
   import { type ModuleContext, ProblemError } from "@stube/sdk";
-  import { Button, Dialog, EmptyState, Icon, ProblemView, Spinner, Switch } from "@stube/ui";
+  import {
+    Button,
+    Dialog,
+    EmptyState,
+    Icon,
+    ProblemView,
+    Spinner,
+    Switch,
+  } from "@stube/ui";
   import { untrack } from "svelte";
   import AttachMount from "./AttachMount.svelte";
   import {
@@ -20,7 +28,14 @@
   } from "./api.ts";
   import { pathLabels, withOwner } from "./shared-space.ts";
   import type { Formats } from "./format.ts";
-  import { adviceOf, leftOut, nameOf, offerName, refusalOf, stateOf } from "./mounts.ts";
+  import {
+    adviceOf,
+    leftOut,
+    nameOf,
+    offerName,
+    refusalOf,
+    stateOf,
+  } from "./mounts.ts";
   import { dialogTexts } from "./texts/dialogs.ts";
   import { frameTexts } from "./texts/frame.ts";
   import { mountsTexts } from "./texts/mounts.ts";
@@ -59,19 +74,32 @@
   let problem = $state.raw<ProblemError | null>(null);
   /** The name and the ancestors of each mount folder; missing for one the person cannot open. */
   let found = $state.raw<
-    Readonly<Record<string, { readonly name: string; readonly above: readonly FileNode[] }>>
+    Readonly<
+      Record<
+        string,
+        { readonly name: string; readonly above: readonly FileNode[] }
+      >
+    >
   >({});
   /** Scans asked for that have not started yet: when, and the last scan before them. */
   let waiting = $state.raw<
-    Readonly<Record<string, { readonly at: number; readonly before: string | null }>>
+    Readonly<
+      Record<string, { readonly at: number; readonly before: string | null }>
+    >
   >({});
   let busy = $state<string | null>(null);
   let attaching = $state.raw<AvailableMount | null>(null);
   /** The question on screen, about one mount. */
-  let asking = $state.raw<{ readonly kind: "detach" | "empty"; readonly mount: Mount } | null>(null);
+  let asking = $state.raw<{
+    readonly kind: "detach" | "empty";
+    readonly mount: Mount;
+  } | null>(null);
   let answering = $state(false);
   /** The switch that is being saved, and what it was set to. */
-  let switching = $state.raw<{ readonly id: string; readonly on: boolean } | null>(null);
+  let switching = $state.raw<{
+    readonly id: string;
+    readonly on: boolean;
+  } | null>(null);
 
   const nameFor = (mount: Mount): string =>
     found[mount.folder]?.name ?? nameOf(mount.config_id);
@@ -119,7 +147,11 @@
       );
       for (const mount of all) {
         const was = before?.find((each) => each.id === mount.id)?.state;
-        if (was === "scanning" && mount.state === "ready" && mount.problem === null)
+        if (
+          was === "scanning" &&
+          mount.state === "ready" &&
+          mount.problem === null
+        )
           ctx.toast(t.upToDate(nameFor(mount)), { kind: "success" });
       }
     } catch (error) {
@@ -136,7 +168,9 @@
   const underWay = $derived(
     (mounts ?? []).some(
       (mount) =>
-        mount.state === "scanning" || mount.state === "detaching" || isWaiting(mount),
+        mount.state === "scanning" ||
+        mount.state === "detaching" ||
+        isWaiting(mount),
     ),
   );
   $effect(() => {
@@ -182,7 +216,9 @@
       await read();
     } catch (error) {
       if (!ctx.signal.aborted)
-        ctx.toast(t.readingKept(nameFor(mount), whyOf(error)), { kind: "error" });
+        ctx.toast(t.readingKept(nameFor(mount), whyOf(error)), {
+          kind: "error",
+        });
     } finally {
       switching = null;
     }
@@ -200,7 +236,9 @@
       }
     } catch (error) {
       if (!ctx.signal.aborted)
-        ctx.toast(t.detach.failed(nameFor(mount), whyOf(error)), { kind: "error" });
+        ctx.toast(t.detach.failed(nameFor(mount), whyOf(error)), {
+          kind: "error",
+        });
     } finally {
       answering = false;
       asking = null;
@@ -219,11 +257,7 @@
   {:else if mounts === null}
     <div class="center"><Spinner label={loading} /></div>
   {:else if mounts.length === 0 && offered.length === 0}
-    <EmptyState
-      icon="folder"
-      title={t.none.title}
-      description={t.none.about}
-    />
+    <EmptyState icon="folder" title={t.none.title} description={t.none.about} />
   {:else}
     <p class="intro">
       {t.intro}
@@ -231,10 +265,14 @@
     {#if mounts.length > 0}
       <ul aria-label={t.attached}>
         {#each mounts as mount (mount.id)}
-          {@const name = nameFor(mount)}
-          {@const place = found[mount.folder]}
-          {@const advice = isWaiting(mount) ? null : adviceOf(mount, locale, t.advice)}
-          {@const skipped = leftOut(mount.last_scan, formats, locale, t)}
+          {const name = $derived(nameFor(mount))}
+          {const place = $derived(found[mount.folder])}
+          {const advice = $derived(
+            isWaiting(mount) ? null : adviceOf(mount, locale, t.advice),
+          )}
+          {const skipped = $derived(
+            leftOut(mount.last_scan, formats, locale, t),
+          )}
           <li data-mount={mount.id}>
             <div class="head">
               <Icon name={advice ? "warning" : "folder"} />
@@ -245,13 +283,17 @@
                     class="name"
                     onclick={() => {
                       onopen(mount.folder);
-                    }}>{name}</button
+                    }}
                   >
+                    {name}
+                  </button>
                 {:else}
                   <span class="name">{name}</span>
                 {/if}
                 <span class="meta">
-                  {place ? t.in(pathLabels(place.above, labelOf).join(" / ")) : t.inLocked}
+                  {place
+                    ? t.in(pathLabels(place.above, labelOf).join(" / "))
+                    : t.inLocked}
                 </span>
                 <span class="meta" data-state>
                   {isWaiting(mount)
@@ -259,7 +301,9 @@
                     : stateOf(
                         mount,
                         locale,
-                        mount.last_scan_at ? formats.date(mount.last_scan_at) : null,
+                        mount.last_scan_at
+                          ? formats.date(mount.last_scan_at)
+                          : null,
                         t.state,
                       )}
                 </span>
@@ -273,7 +317,10 @@
                 description={t.readingAbout}
                 disabled={switching !== null}
                 bind:checked={
-                  () => (switching?.id === mount.id ? switching.on : mount.background_reading),
+                  () =>
+                    switching?.id === mount.id
+                      ? switching.on
+                      : mount.background_reading,
                   (on) => {
                     void setReading(mount, on);
                   }
@@ -281,15 +328,17 @@
               />
               <div class="actions">
                 {#if advice?.action}
-                  {@const action = advice.action}
+                  {const action = $derived(advice.action)}
                   <Button
                     size="sm"
                     loading={busy === mount.id}
                     aria-label={t.of(action.label, name)}
                     onclick={() => {
                       void scan(mount, action.body);
-                    }}>{action.label}</Button
+                    }}
                   >
+                    {action.label}
+                  </Button>
                 {/if}
                 {#if mount.state === "unavailable" && mount.problem === "empty"}
                   <Button
@@ -298,8 +347,10 @@
                     aria-label={t.of(t.empty.use, name)}
                     onclick={() => {
                       asking = { kind: "empty", mount };
-                    }}>{t.empty.open}</Button
+                    }}
                   >
+                    {t.empty.open}
+                  </Button>
                 {/if}
                 {#if mount.state === "ready" && !isWaiting(mount)}
                   <Button
@@ -308,8 +359,10 @@
                     aria-label={t.of(t.scan, name)}
                     onclick={() => {
                       void scan(mount, {});
-                    }}>{t.scan}</Button
+                    }}
                   >
+                    {t.scan}
+                  </Button>
                 {/if}
                 <Button
                   size="sm"
@@ -317,8 +370,10 @@
                   aria-label={t.of(t.detach.detach, name)}
                   onclick={() => {
                     asking = { kind: "detach", mount };
-                  }}>{t.detach.open}</Button
+                  }}
                 >
+                  {t.detach.open}
+                </Button>
               </div>
             {/if}
           </li>
@@ -334,12 +389,16 @@
             <span class="name">{offerName(offer)}</span>
             <Button
               size="sm"
-              variant={offered.length === 1 && mounts.length === 0 ? "primary" : "secondary"}
+              variant={offered.length === 1 && mounts.length === 0
+                ? "primary"
+                : "secondary"}
               aria-label={t.of(t.attach.attach, offerName(offer))}
               onclick={() => {
                 attaching = offer;
-              }}>{t.attach.open}</Button
+              }}
             >
+              {t.attach.open}
+            </Button>
           </li>
         {/each}
       </ul>
@@ -365,7 +424,7 @@
 {/if}
 
 {#if asking}
-  {@const { kind, mount } = asking}
+  {const { kind, mount } = $derived(asking)}
   <Dialog
     open
     locked={answering}
@@ -392,15 +451,19 @@
         disabled={answering}
         onclick={() => {
           asking = null;
-        }}>{cancel}</Button
+        }}
       >
+        {cancel}
+      </Button>
       <Button
         variant="danger"
         loading={answering}
         onclick={() => {
           void answer();
-        }}>{kind === "detach" ? t.detach.detach : t.empty.use}</Button
+        }}
       >
+        {kind === "detach" ? t.detach.detach : t.empty.use}
+      </Button>
     {/snippet}
   </Dialog>
 {/if}

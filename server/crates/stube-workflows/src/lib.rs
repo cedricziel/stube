@@ -15,6 +15,7 @@ use stube_sdk::{
     db::sqlx::{self, AssertSqlSafe},
     mcp::ToolCallCtx,
     settings::SettingsSchema,
+    surface::{ClientSurface, NavEntry},
 };
 use uuid::Uuid;
 
@@ -102,6 +103,11 @@ impl Module for Workflows {
                 name: "run_sources",
                 sql: include_str!("../migrations/0005_run_sources.sql"),
             },
+            Migration {
+                version: 6,
+                name: "run_retries",
+                sql: include_str!("../migrations/0006_run_retries.sql"),
+            },
         ]
     }
 
@@ -117,7 +123,7 @@ impl Module for Workflows {
                 .get()
                 .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
-                "list_runs" | "get_run" => runs::call(ctx, call, action, args).await,
+                "list_runs" | "get_run" | "retry_run" => runs::call(ctx, call, action, args).await,
                 _ => rules::call(ctx, call, action, args).await,
             }
         })
@@ -160,6 +166,14 @@ impl Module for Workflows {
             "additionalProperties": false,
         });
         out.add(SettingsSchema::new(empty.clone(), empty));
+        out.add(stube_web_embed::bundle!("web/dist"));
+        out.add(
+            ClientSurface::new()
+                .nav_entry(NavEntry::new("Workflows", "play").named("de", "Abläufe"))
+                .route("/workflows")
+                .route("/workflows/new")
+                .route("/workflows/rule/{id}/edit"),
+        );
         rules::contribute(out)?;
         runs::contribute(out)?;
         Ok(())
@@ -257,7 +271,18 @@ impl EventHandler for Pantry {
                     .enqueue_matched(delivery, &matched, EnqueueRequest::new(PURCHASE, payload))
                     .await
                 {
-                    Ok(_) => {}
+                    Ok(job) => {
+                        sqlx::query(
+                            "UPDATE m_workflows.runs SET job_id = $3 \
+                             WHERE household_id = $1 AND id = $2",
+                        )
+                        .bind(home)
+                        .bind(run_id)
+                        .bind(job.uuid())
+                        .execute(delivery.conn())
+                        .await
+                        .map_err(|_| code("handoff-failed"))?;
+                    }
                     Err(JobError::Forbidden) => {
                         sqlx::query(
                             "DELETE FROM m_workflows.runs \
@@ -350,27 +375,32 @@ async fn set_run(
     conn: &mut sqlx::PgConnection,
     household: HouseholdId,
     run_id: Uuid,
+    retries: i32,
     status: &'static str,
     uncertain: Option<bool>,
+    refused: Option<bool>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE m_workflows.runs SET status = $3, \
                 uncertain = CASE WHEN $4::boolean IS NULL THEN uncertain ELSE $4 END, \
+                refused = CASE WHEN $5::boolean IS NULL THEN refused ELSE $5 END, \
                 updated_at = now() \
-         WHERE household_id = $1 AND id = $2 \
+         WHERE household_id = $1 AND id = $2 AND retries = $6 \
            AND (status IN ('pending', 'running') OR $3 = 'succeeded')",
     )
     .bind(household)
     .bind(run_id)
     .bind(status)
     .bind(uncertain)
+    .bind(refused)
+    .bind(retries)
     .execute(conn)
     .await?;
     Ok(())
 }
 
 enum Opened {
-    Dispatch,
+    Dispatch { retries: i32 },
     Done(JobOutcome),
 }
 
@@ -397,8 +427,8 @@ async fn open_run(module: &ModuleCtx, scope: &TxScope, run_id: Uuid) -> Result<O
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let run: Option<(String, Uuid, i64)> = sqlx::query_as(
-        "SELECT status, rule_id, generation FROM m_workflows.runs \
+    let run: Option<(String, bool, i32, Uuid, i64)> = sqlx::query_as(
+        "SELECT status, uncertain, retries, rule_id, generation FROM m_workflows.runs \
          WHERE household_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(home)
@@ -406,7 +436,7 @@ async fn open_run(module: &ModuleCtx, scope: &TxScope, run_id: Uuid) -> Result<O
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((status, locked_rule_id, generation)) = run else {
+    let Some((status, stored_uncertain, retries, locked_rule_id, generation)) = run else {
         return Ok(Opened::Done(permanent("run-not-found")));
     };
     if status == "succeeded" {
@@ -421,34 +451,66 @@ async fn open_run(module: &ModuleCtx, scope: &TxScope, run_id: Uuid) -> Result<O
         return Ok(Opened::Done(permanent(slug)));
     }
     let prior_started = status == "running";
+    let kept_uncertain = stored_uncertain || prior_started;
     let cancelled = rule.is_none_or(|(enabled, rule_generation)| {
         !enabled || rule_generation != generation || locked_rule_id != rule_id
     });
     if cancelled {
-        set_run(tx.conn(), home, run_id, "cancelled", Some(prior_started))
-            .await
-            .map_err(|error| Problem::internal(&error))?;
+        set_run(
+            tx.conn(),
+            home,
+            run_id,
+            retries,
+            "cancelled",
+            Some(kept_uncertain),
+            None,
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
         tx.commit().await?;
         return Ok(Opened::Done(permanent("cancelled")));
     }
-    set_run(tx.conn(), home, run_id, "running", Some(prior_started))
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    // A retry can only start this Job after it ends, so a newer retry count
+    // cannot appear while this transaction holds the run row. The remaining gap
+    // is an attempt that stalled between its claim and this read: it sees the
+    // new number. The worst result is a run shown as failed that can be retried
+    // again, never a second item.
+    set_run(
+        tx.conn(),
+        home,
+        run_id,
+        retries,
+        "running",
+        Some(kept_uncertain),
+        None,
+    )
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
-    Ok(Opened::Dispatch)
+    Ok(Opened::Dispatch { retries })
 }
 
 async fn save_run(
     module: &ModuleCtx,
     scope: &TxScope,
     run_id: Uuid,
+    retries: i32,
     status: &'static str,
     uncertain: Option<bool>,
+    refused: Option<bool>,
 ) -> Result<(), Problem> {
     let mut tx = module.begin(scope).await?;
-    set_run(tx.conn(), scope.household(), run_id, status, uncertain)
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    set_run(
+        tx.conn(),
+        scope.household(),
+        run_id,
+        retries,
+        status,
+        uncertain,
+        refused,
+    )
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     tx.commit().await
 }
 
@@ -456,22 +518,23 @@ async fn settle(
     module: &ModuleCtx,
     scope: &TxScope,
     run_id: Uuid,
+    retries: i32,
     attempt: u32,
     answer: Result<(), ActionError>,
 ) -> Result<JobOutcome, Problem> {
-    let (status, uncertain, outcome) = match answer {
-        Ok(()) => ("succeeded", Some(false), JobOutcome::Done),
+    let (status, uncertain, refused, outcome) = match answer {
+        Ok(()) => ("succeeded", Some(false), Some(false), JobOutcome::Done),
         Err(ActionError::Unavailable) if attempt >= PURCHASE_ATTEMPTS => {
-            ("failed", Some(true), permanent("unavailable"))
+            ("failed", Some(true), Some(false), permanent("unavailable"))
         }
         Err(ActionError::Unavailable) => return Ok(unavailable()),
         Err(error @ (ActionError::Stopped | ActionError::Forbidden | ActionError::NotFound)) => {
-            ("stopped", None, permanent(error.code()))
+            ("stopped", None, Some(true), permanent(error.code()))
         }
-        Err(ActionError::InvalidInput) => ("failed", None, permanent("invalid-input")),
-        Err(_) => ("failed", None, permanent("failed")),
+        Err(ActionError::InvalidInput) => ("failed", None, Some(true), permanent("invalid-input")),
+        Err(_) => ("failed", None, Some(true), permanent("failed")),
     };
-    let saved = save_run(module, scope, run_id, status, uncertain).await;
+    let saved = save_run(module, scope, run_id, retries, status, uncertain, refused).await;
     match saved {
         Ok(()) => Ok(outcome),
         Err(error) if matches!(&outcome, JobOutcome::Permanent { .. }) => {
@@ -504,9 +567,9 @@ impl JobHandler for Purchase {
             };
             let outcome = match open_run(&module, &scope, run_id).await {
                 Ok(Opened::Done(outcome)) => Ok(outcome),
-                Ok(Opened::Dispatch) => {
+                Ok(Opened::Dispatch { retries }) => {
                     let answer = ctx.dispatch_action().await;
-                    settle(&module, &scope, run_id, ctx.attempt(), answer).await
+                    settle(&module, &scope, run_id, retries, ctx.attempt(), answer).await
                 }
                 Err(error) => Err(error),
             };
@@ -686,7 +749,15 @@ mod tests {
     -> Result<(), MissingService> {
         let ctx = failing_context()?;
         let scope = TxScope::for_job(HouseholdId::new(), "workflows.purchase");
-        let outcome = settle(&ctx, &scope, Uuid::now_v7(), 1, Err(ActionError::Stopped)).await;
+        let outcome = settle(
+            &ctx,
+            &scope,
+            Uuid::now_v7(),
+            0,
+            1,
+            Err(ActionError::Stopped),
+        )
+        .await;
         assert_eq!(outcome.ok(), Some(permanent("stopped")));
         Ok(())
     }

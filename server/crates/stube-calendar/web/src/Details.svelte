@@ -80,14 +80,14 @@
     {#if subscribed(place)}
       <p class="note">{t.event.subscribed}</p>
     {:else}
-    <p class="note">
-      {t.event.readOnly(place.name)}
-      {#if place.whose}
-        {t.event.ask(place.whose)}
-      {:else if ofOther(place)}
-        {t.event.askOwner}
-      {/if}
-    </p>
+      <p class="note">
+        {t.event.readOnly(place.name)}
+        {#if place.whose}
+          {t.event.ask(place.whose)}
+        {:else if ofOther(place)}
+          {t.event.askOwner}
+        {/if}
+      </p>
     {/if}
     <p class="note">{audience(place, "event")}</p>
     <div><Button onclick={done}>{t.close}</Button></div>

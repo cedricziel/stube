@@ -19,9 +19,9 @@ A module reaches Records and nothing else: no network, files or environment.
 
 ## Build it
 
-The [inventory example](../examples/modules/inventory) keeps track of things and where they are. Copy that folder into your own repository.
+The [inventory example](../examples/modules/inventory) keeps track of things and where they are. Copy that folder into your own repository. The example and its interface files are under the MIT license, so you can choose another license for your module. Keep the MIT notice with the parts you copy.
 
-Its `wit/` folder holds four files that describe what the server offers: `mcp.wit`, `records.wit`, `types.wit` and `wasm-module.wit`. Take them from `server/crates/stube-sdk/wit` at the release tag of your server. If your server runs a build without a release tag, take them from the commit it was built from.
+Its `wit/` folder holds four files that describe what the server offers: `mcp.wit`, `records.wit`, `types.wit` and `wasm-module.wit`. Take them from `server/crates/stube-sdk/wit` at the release tag of your server. If your server runs a build without a release tag, take them from the commit it was built from. The MIT license applies to copies that have the line `SPDX-License-Identifier: MIT`.
 
 You need Rust and [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools).
 
@@ -57,7 +57,7 @@ Each action declares what it does. The server holds it to that:
 | neither | also create and change |
 | `destructive` | also delete records and remove grants |
 
-An action cannot be both. Clearing a cell and lowering an editor to a reader are changes, not deletions. An assistant asks the member before it runs a destructive action.
+An action cannot be both. Clearing a cell and lowering an editor to a reader are changes, not deletions. An assistant asks the member before every call of a destructive action, also if the member lets it make changes without asking. An assistant that cannot ask cannot call these actions.
 
 Input and output schemas describe an object. The server checks the input against your schema before your code runs, and the result after it. A schema can have 16 KiB, at most 100 entries in `required` or `enum`, and these keywords:
 

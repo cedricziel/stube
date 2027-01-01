@@ -57,7 +57,10 @@ function reach(number: Element) {
     (circle.left + circle.right) / 2 - text.left,
   );
   // Digits are about 0.7 of the size high, in the middle of their line.
-  return Math.hypot(x / (circle.width / 2), (0.35 * size) / (circle.height / 2));
+  return Math.hypot(
+    x / (circle.width / 2),
+    (0.35 * size) / (circle.height / 2),
+  );
 }
 
 test.each([
@@ -82,18 +85,21 @@ test.each([
   );
 });
 
-test.each(["en", "de"])("an_hour_stays_beside_the_line in %s", async (locale) => {
-  const root = await open(390, locale === "de" ? "Tag" : "Day", locale);
-  const clock = find(root, ".clock");
-  expect(box(clock).width).toBe(56);
-  for (const scale of [1.3, 2]) {
-    largeText(scale);
-    for (const hour of clock.querySelectorAll(".day span")) {
-      expect(words(hour).right).toBeLessThanOrEqual(box(clock).right);
-      expect(words(hour).left).toBeGreaterThanOrEqual(box(clock).left);
+test.each(["en", "de"])(
+  "an_hour_stays_beside_the_line in %s",
+  async (locale) => {
+    const root = await open(390, locale === "de" ? "Tag" : "Day", locale);
+    const clock = find(root, ".clock");
+    expect(box(clock).width).toBe(56);
+    for (const scale of [1.3, 2]) {
+      largeText(scale);
+      for (const hour of clock.querySelectorAll(".day span")) {
+        expect(words(hour).right).toBeLessThanOrEqual(box(clock).right);
+        expect(words(hour).left).toBeGreaterThanOrEqual(box(clock).left);
+      }
     }
-  }
-});
+  },
+);
 
 test("a_date_and_its_time_do_not_touch", async () => {
   await page.viewport(390, 740);

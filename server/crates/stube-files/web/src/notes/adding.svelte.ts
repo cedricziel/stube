@@ -45,7 +45,15 @@ export function named(
   const ending = endingOf(file) ?? "png";
   const own = file.name.replace(/\.[a-z0-9]+$/i, "").trim();
   // The longest part that ends with a whole sign, so that the day still fits into a file name.
-  const from = /^.{0,60}/u.exec(title.replace(/[[\]|#^\\/:*?"<>]+/g, " ").replace(/\s+/g, " ").trim() || unnamed)?.[0].trim() ?? "";
+  const from =
+    /^.{0,60}/u
+      .exec(
+        title
+          .replace(/[[\]|#^\\/:*?"<>]+/g, " ")
+          .replace(/\s+/g, " ")
+          .trim() || unnamed,
+      )?.[0]
+      .trim() ?? "";
   const name = NAMELESS.test(own) ? `${from} ${day}` : own;
   return new File([file], `${name}.${ending}`, {
     type: TYPES[ending.toLowerCase()] ?? file.type,
@@ -56,7 +64,10 @@ export function named(
 /** What to write in a note to show the picture `name` of the same folder. */
 export function linkTo(name: string): string {
   if (!UNWRITABLE.test(name)) return `![[${name}]]`;
-  const words = name.replace(/\.\w+$/, "").replace(/[[\]\\`*_<>|#~&!\s]+/g, " ").trim();
+  const words = name
+    .replace(/\.\w+$/, "")
+    .replace(/[[\]\\`*_<>|#~&!\s]+/g, " ")
+    .trim();
   const address = encodeURIComponent(name).replace(
     /[()*_~'!]/g,
     (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -71,8 +82,15 @@ const BEGUN = /^\s*(?:>\s*)*(?:(?:[-*+]|\d{1,9}[.)])(?:\s+\[[ xX]\])?\s*)?$/;
  * What goes in to show a picture behind `before` and in front of `after`, the rest of the note.
  * A picture at the end of a line gets a line of its own, and one among words stands apart from them.
  */
-export function insertion(link: string, own: boolean, before: string, after: string, end = "\n"): string {
-  if (!own) return `${/\S$/.test(before) ? " " : ""}${link}${/^\S/.test(after) ? " " : ""}`;
+export function insertion(
+  link: string,
+  own: boolean,
+  before: string,
+  after: string,
+  end = "\n",
+): string {
+  if (!own)
+    return `${/\S$/.test(before) ? " " : ""}${link}${/^\S/.test(after) ? " " : ""}`;
   const line = before.slice(before.lastIndexOf("\n") + 1);
   if (BEGUN.test(line)) return link + end;
   return end + link + (after ? "" : end);
@@ -111,7 +129,10 @@ const ask = (event: BeforeUnloadEvent): void => {
 };
 /** The browser asks before the tab goes, also once the window of the note is closed. */
 function onWay(coming: Coming, is: boolean): void {
-  onTheWay = [...onTheWay.filter((one) => one !== coming), ...(is ? [coming] : [])];
+  onTheWay = [
+    ...onTheWay.filter((one) => one !== coming),
+    ...(is ? [coming] : []),
+  ];
   if (onTheWay.length) window.addEventListener("beforeunload", ask);
   else window.removeEventListener("beforeunload", ask);
 }
@@ -166,7 +187,8 @@ export class Adding {
 
   /** The note is open. A text that changed meanwhile has no place for the pictures but its end. */
   enter(page: Page, text: string): void {
-    if (this.#left && this.#left.text !== text) for (const one of this.items) one.at = text.length;
+    if (this.#left && this.#left.text !== text)
+      for (const one of this.items) one.at = text.length;
     this.#page = page;
   }
 
@@ -186,7 +208,15 @@ export class Adding {
     // Once for each, since the queue tells what it made but not from what.
     for (const one of coming)
       [one.upload = ""] = uploads.add(
-        [{ file: one.file, parent: note.parent, quiet: true, texts: this.texts.upload, ...(note.within && { path: note.within.split("/") }) }],
+        [
+          {
+            file: one.file,
+            parent: note.parent,
+            quiet: true,
+            texts: this.texts.upload,
+            ...(note.within && { path: note.within.split("/") }),
+          },
+        ],
         undefined,
         (file) => {
           this.#arrived(one, file);
@@ -225,7 +255,10 @@ export class Adding {
         continue;
       }
       one.percent = item.size ? Math.floor((100 * item.sent) / item.size) : 0;
-      const error = item.state === "failed" ? (item.error ?? this.texts.upload.failed).replace(/[^.!?]$/, "$&.") : undefined;
+      const error =
+        item.state === "failed"
+          ? (item.error ?? this.texts.upload.failed).replace(/[^.!?]$/, "$&.")
+          : undefined;
       if (error !== undefined && one.error === undefined) {
         this.said = this.texts.write.coming.missing(one.name, error);
         if (!this.#page) this.#say(`${title}: ${this.said}`);
@@ -255,7 +288,12 @@ export class Adding {
   moved(coming: Coming, by: number, open = false): void {
     const from = this.items.indexOf(coming);
     for (const [index, one] of this.items.entries())
-      if (one !== coming && ((!open && one.at > coming.at) || (one.at === coming.at && index > from))) one.at += by;
+      if (
+        one !== coming &&
+        ((!open && one.at > coming.at) ||
+          (one.at === coming.at && index > from))
+      )
+        one.at += by;
   }
 
   /** Puts the link into a note that nobody has open here any more. */
@@ -273,11 +311,20 @@ export class Adding {
       }
       const at = Math.min(coming.at, left.text.length);
       const [before, after] = [left.text.slice(0, at), left.text.slice(at)];
-      const put = insertion(link, coming.own, before, after, left.text.includes("\r\n") ? "\r\n" : "\n");
+      const put = insertion(
+        link,
+        coming.own,
+        before,
+        after,
+        left.text.includes("\r\n") ? "\r\n" : "\n",
+      );
       const mine = before + put + after;
       const theirs = now?.text ?? left.text;
       const text =
-        theirs === left.text ? mine : ((await join(left.text, mine, theirs)) ?? `${theirs.trimEnd()}\n\n${link}\n`);
+        theirs === left.text
+          ? mine
+          : ((await join(left.text, mine, theirs)) ??
+            `${theirs.trimEnd()}\n\n${link}\n`);
       const { written, why, message } = await this.#desk.save(this.#id, {
         ...(draft ?? note.draft),
         base: now?.base,
@@ -288,18 +335,24 @@ export class Adding {
       this.moved(coming, put.length);
       this.#left = { note, text: mine };
     } catch (error) {
-      const why = error instanceof ProblemError ? this.texts.upload.other(error.title) : (error as Error).message;
+      const why =
+        error instanceof ProblemError
+          ? this.texts.upload.other(error.title)
+          : (error as Error).message;
       this.#say(this.texts.write.coming.notLinked(file.name, note.title, why));
     }
     this.#drop(coming);
   }
 
-  async #read(file: string | undefined): Promise<{ text: string; base: Base } | undefined> {
+  async #read(
+    file: string | undefined,
+  ): Promise<{ text: string; base: Base } | undefined> {
     if (file === undefined) return undefined;
     // No window's signal: the note may be left by closing it.
     const read = await readNote(this.#api, file, new AbortController().signal);
     const text = read && exact(read.bytes);
-    if (!read?.etag || typeof text !== "string") throw new Error(this.texts.write.coming.noteUnread);
+    if (!read?.etag || typeof text !== "string")
+      throw new Error(this.texts.write.coming.noteUnread);
     return { text, base: { file, etag: read.etag, text } };
   }
 }

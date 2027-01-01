@@ -388,22 +388,19 @@ describe("UploadQueue", () => {
     expect(server.routes(ADDS)).toHaveLength(1);
   });
 
-  it.each([403, 404])(
-    "denied_add_keeps_the_photo (%i)",
-    async (status) => {
-      const server = fakeServer();
-      server.answer.on = (call) =>
-        call.route.startsWith(ADDS) ? server.problem(status) : null;
-      const { queue } = setup(server);
-      queue.add([photo()], { album: ALBUM });
-      await queue.idle();
-      expect(queue.items[0]).toMatchObject({
-        state: "failed",
-        note: "Uploaded, but you can’t add to this album",
-      });
-      expect(server.routes("DELETE ")).toEqual([]);
-    },
-  );
+  it.each([403, 404])("denied_add_keeps_the_photo (%i)", async (status) => {
+    const server = fakeServer();
+    server.answer.on = (call) =>
+      call.route.startsWith(ADDS) ? server.problem(status) : null;
+    const { queue } = setup(server);
+    queue.add([photo()], { album: ALBUM });
+    await queue.idle();
+    expect(queue.items[0]).toMatchObject({
+      state: "failed",
+      note: "Uploaded, but you can’t add to this album",
+    });
+    expect(server.routes("DELETE ")).toEqual([]);
+  });
 
   it("skipped_asset_is_a_failed_add", async () => {
     const server = fakeServer();
@@ -448,7 +445,8 @@ describe("after a batch", () => {
     const pauses: number[] = [];
     let clock = 0;
     const queue = new UploadQueue({
-      hash: (file) => Promise.resolve(hashes[file.name === "a.jpg" ? 0 : 1] ?? null),
+      hash: (file) =>
+        Promise.resolve(hashes[file.name === "a.jpg" ? 0 : 1] ?? null),
       now: () => clock,
       pause: (ms) => {
         clock += ms;
@@ -464,7 +462,15 @@ describe("after a batch", () => {
     const landed = vi.fn();
     queue.onLanded(landed);
     const lookups = () => server.routes("POST /api/photos/v1/assets/lookup");
-    return { server, queue, landed, pauses, lookups, hashes, clock: () => clock };
+    return {
+      server,
+      queue,
+      landed,
+      pauses,
+      lookups,
+      hashes,
+      clock: () => clock,
+    };
   }
 
   it("asks_for_the_whole_batch_in_one_lookup_until_the_assets_exist", async () => {

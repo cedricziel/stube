@@ -243,6 +243,12 @@
               {loader}
               context={(signal: AbortSignal) => shell.context(entry.id, signal)}
               onclose={() => void shell.windows.close(entry.id)}
+              words={{
+                failed: t.opening.stopped,
+                unfit: t.opening.unfit,
+                tryAgain: t.common.tryAgain,
+                closeWindow: t.common.closeWindow,
+              }}
             />
           {/if}
         {/snippet}
@@ -320,7 +326,7 @@
   fullscreen={compact.current}
 />
 <ShortcutOverview bind:open={overview} {apple} />
-<ToastRegion toasts={shell.toasts} />
+<ToastRegion toasts={shell.toasts} words={t.toasts} />
 <ReauthDialog request={reauth} />
 
 <style>

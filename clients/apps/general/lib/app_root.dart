@@ -24,6 +24,7 @@ import 'sharing/share_upload.dart' show UploadFile;
 import 'sharing/shared_files.dart';
 import 'sharing/shared_uploads_host.dart';
 import 'texts/hub_texts.dart';
+import 'watch_direct.dart' show endWatchDirect;
 import 'watch_shopping.dart';
 import 'web_session_cleanup.dart';
 
@@ -283,6 +284,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     if (page is _SignedIn) _holdsAccount = true;
     if ((page is _SignIn || page is _Connect) && !_holdsAccount) {
       unawaited(endFilesPlace());
+      unawaited(endWatchDirect());
     }
     _choice++;
     StubeLanguageHost.maybeOf(context)?.follow(

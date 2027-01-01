@@ -1,11 +1,25 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/svelte";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/svelte";
 import type { ApiAccess } from "@stube/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { albumPath } from "../src/albums.ts";
 import { comingText, sizeText } from "../src/download.ts";
 import DownloadButton from "../src/DownloadButton.svelte";
 import type { TimelineAsset } from "../src/timeline.ts";
-import { album, asset, detailOf, json, open, photo, problem } from "./albums-helpers.ts";
+import {
+  album,
+  asset,
+  detailOf,
+  json,
+  open,
+  photo,
+  problem,
+} from "./albums-helpers.ts";
 
 const made = (extra: Record<string, unknown> = {}) => ({
   download: "/api/photos/v1/downloads/tok-1",
@@ -22,9 +36,12 @@ let saved: string[];
 beforeEach(() => {
   links = [];
   saved = [];
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
     if (this.href.startsWith("blob:")) saved.push(this.download);
-    else links.push({ href: this.getAttribute("href"), download: this.download });
+    else
+      links.push({ href: this.getAttribute("href"), download: this.download });
   });
   URL.createObjectURL = () => "blob:photos-test";
   URL.revokeObjectURL = () => undefined;
@@ -49,7 +66,8 @@ interface Calls {
 /** An API that answers `POST /downloads` with `answers` in turn and files with their own bytes. */
 function fake(
   answers: Response[] = [json(made(), { status: 201 })],
-  clip: () => Response = () => new Response("clip", { headers: { "content-type": "video/quicktime" } }),
+  clip: () => Response = () =>
+    new Response("clip", { headers: { "content-type": "video/quicktime" } }),
 ): ApiAccess & Calls {
   const requests: Calls["requests"] = [];
   let post = 0;
@@ -61,23 +79,31 @@ function fake(
       requests.push({
         method,
         path,
-        body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+        body:
+          typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       });
       if (path === "/api/photos/v1/downloads") {
-        const next = answers[Math.min(post, answers.length - 1)] ?? json(made(), { status: 201 });
+        const next =
+          answers[Math.min(post, answers.length - 1)] ??
+          json(made(), { status: 201 });
         post += 1;
         return Promise.resolve(next.clone());
       }
       if (path.endsWith("/motion")) return Promise.resolve(clip());
       return Promise.resolve(
-        new Response("still", { headers: { "content-disposition": 'attachment; filename="IMG_1.heic"' } }),
+        new Response("still", {
+          headers: {
+            "content-disposition": 'attachment; filename="IMG_1.heic"',
+          },
+        }),
       );
     },
   };
 }
 
 const signal = new AbortController().signal;
-const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const press = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
 
 describe("Download", () => {
   it("downloads_a_selection_as_one_zip", async () => {
@@ -91,18 +117,26 @@ describe("Download", () => {
       expect(links).toEqual([{ href: made().download, download: made().name }]);
     });
     expect(api.requests).toEqual([
-      { method: "POST", path: "/api/photos/v1/downloads", body: { assets: [asset(1), asset(2)] } },
+      {
+        method: "POST",
+        path: "/api/photos/v1/downloads",
+        body: { assets: [asset(1), asset(2)] },
+      },
     ]);
   });
 
   it("downloads_an_album_as_one_zip", async () => {
     const api = fake([json(made({ name: "Summer.zip" }), { status: 201 })]);
-    render(DownloadButton, { props: { api, signal, target: { album: album(3).id } } });
+    render(DownloadButton, {
+      props: { api, signal, target: { album: album(3).id } },
+    });
 
     await press("Download");
 
     await waitFor(() => {
-      expect(links).toEqual([{ href: made().download, download: "Summer.zip" }]);
+      expect(links).toEqual([
+        { href: made().download, download: "Summer.zip" },
+      ]);
     });
     expect(api.requests[0]?.body).toEqual({ album: album(3).id });
   });
@@ -114,9 +148,15 @@ describe("Download", () => {
 
     await press("Download");
 
-    expect(await screen.findByText(/Downloading 223 items, about 1\.8 GB\./)).not.toBeNull();
-    expect(screen.getByText(/Downloading 223/).getAttribute("aria-live")).toBe("polite");
-    expect(screen.getByRole("button", { name: "Didn't start? Try again" })).not.toBeNull();
+    expect(
+      await screen.findByText(/Downloading 223 items, about 1\.8 GB\./),
+    ).not.toBeNull();
+    expect(screen.getByText(/Downloading 223/).getAttribute("aria-live")).toBe(
+      "polite",
+    );
+    expect(
+      screen.getByRole("button", { name: "Didn't start? Try again" }),
+    ).not.toBeNull();
     expect(comingText(1, 1_500, "en")).toBe("1 item, about 1.5\u00a0kB");
     expect(sizeText(999_960_000, "en")).toBe("1\u00a0GB");
   });
@@ -130,7 +170,9 @@ describe("Download", () => {
     await waitFor(() => {
       expect(saved).toEqual(["IMG_1.heic"]);
     });
-    expect(api.requests.map((request) => request.path)).toEqual([expect.stringMatching(/\/original\?/)]);
+    expect(api.requests.map((request) => request.path)).toEqual([
+      expect.stringMatching(/\/original\?/),
+    ]);
     expect(links).toEqual([]);
   });
 
@@ -190,7 +232,11 @@ describe("Download", () => {
       expect.stringMatching(/\/original\?/),
       expect.stringMatching(/\/motion$/),
     ]);
-    expect(api.requests.some((request) => request.path === "/api/photos/v1/downloads")).toBe(false);
+    expect(
+      api.requests.some(
+        (request) => request.path === "/api/photos/v1/downloads",
+      ),
+    ).toBe(false);
   });
 
   it("a_live_photo_whose_clip_is_gone_still_downloads", async () => {
@@ -207,11 +253,15 @@ describe("Download", () => {
 
   it("says_there_is_nothing_when_the_plan_is_empty", async () => {
     const api = fake([json(made({ items: 0, bytes: 0 }), { status: 201 })]);
-    render(DownloadButton, { props: { api, signal, target: { album: album(1).id } } });
+    render(DownloadButton, {
+      props: { api, signal, target: { album: album(1).id } },
+    });
 
     await press("Download");
 
-    expect(await screen.findByText("There is nothing to download.")).not.toBeNull();
+    expect(
+      await screen.findByText("There is nothing to download."),
+    ).not.toBeNull();
     expect(links).toEqual([]);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
@@ -219,7 +269,9 @@ describe("Download", () => {
   it("asks_again_when_the_address_is_gone", async () => {
     const api = fake([
       json(made(), { status: 201 }),
-      json(made({ download: "/api/photos/v1/downloads/tok-2" }), { status: 201 }),
+      json(made({ download: "/api/photos/v1/downloads/tok-2" }), {
+        status: 201,
+      }),
     ]);
     render(DownloadButton, {
       props: { api, signal, target: { assets: ids(2) } },
@@ -235,15 +287,24 @@ describe("Download", () => {
         "/api/photos/v1/downloads/tok-2",
       ]);
     });
-    expect(api.requests.filter((request) => request.method === "POST")).toHaveLength(2);
+    expect(
+      api.requests.filter((request) => request.method === "POST"),
+    ).toHaveLength(2);
   });
 
   it("says_try_again_when_it_could_not_be_made", async () => {
-    const api = fake([problem("Not found", 404, "urn:stube:problem:not-found"), json(made(), { status: 201 })]);
-    render(DownloadButton, { props: { api, signal, target: { album: album(1).id } } });
+    const api = fake([
+      problem("Not found", 404, "urn:stube:problem:not-found"),
+      json(made(), { status: 201 }),
+    ]);
+    render(DownloadButton, {
+      props: { api, signal, target: { album: album(1).id } },
+    });
 
     await press("Download");
-    expect(await screen.findByText("That is no longer available.")).not.toBeNull();
+    expect(
+      await screen.findByText("That is no longer available."),
+    ).not.toBeNull();
     expect(links).toEqual([]);
     await press("Try again");
 
@@ -263,7 +324,9 @@ describe("Download", () => {
 
     await press("Download");
 
-    expect(await screen.findByText("The download couldn't start.")).not.toBeNull();
+    expect(
+      await screen.findByText("The download couldn't start."),
+    ).not.toBeNull();
     expect(screen.getByRole("button", { name: "Try again" })).not.toBeNull();
   });
 
@@ -294,7 +357,10 @@ describe("Download on the album screen", () => {
       assets: photosIn(2),
       other: (url, init) => {
         if (url.pathname !== "/api/photos/v1/downloads") return undefined;
-        requests.push({ path: url.pathname, body: JSON.parse(typeof init?.body === "string" ? init.body : "null") });
+        requests.push({
+          path: url.pathname,
+          body: JSON.parse(typeof init?.body === "string" ? init.body : "null"),
+        });
         return json(made(), { status: 201 });
       },
     });
@@ -307,7 +373,9 @@ describe("Download on the album screen", () => {
     await waitFor(() => {
       expect(links).toHaveLength(1);
     });
-    expect(requests).toEqual([{ path: "/api/photos/v1/downloads", body: { album: album(1).id } }]);
+    expect(requests).toEqual([
+      { path: "/api/photos/v1/downloads", body: { album: album(1).id } },
+    ]);
   });
 
   it("a_shared_viewer_may_download_too", async () => {

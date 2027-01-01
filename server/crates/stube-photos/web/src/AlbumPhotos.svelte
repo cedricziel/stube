@@ -4,9 +4,25 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, EmptyState, focusedElement, itemMenu, Menu, ProblemView, Spinner, type Point } from "@stube/ui";
+  import {
+    Button,
+    EmptyState,
+    focusedElement,
+    itemMenu,
+    Menu,
+    ProblemView,
+    Spinner,
+    type Point,
+  } from "@stube/ui";
   import { bulkSummary, writeState } from "./bulk.ts";
-  import { allowedOf, asksToFavourite, menuLabel, menuOf, type DownloadControl, type ItemAction } from "./item-actions.ts";
+  import {
+    allowedOf,
+    asksToFavourite,
+    menuLabel,
+    menuOf,
+    type DownloadControl,
+    type ItemAction,
+  } from "./item-actions.ts";
   import {
     coverEdit,
     createEditKeyHolder,
@@ -23,7 +39,13 @@
     type AlbumDetail,
     type RemoveAnswer,
   } from "./albums.ts";
-  import { bulkRemoveFailure, coverFailure, removeAnswer, removeFailure, removeSummary } from "./album-photo-text.ts";
+  import {
+    bulkRemoveFailure,
+    coverFailure,
+    removeAnswer,
+    removeFailure,
+    removeSummary,
+  } from "./album-photo-text.ts";
   import { albumPhotosTexts } from "./texts/album-photos-en.ts";
   import { photosTexts } from "./texts/index.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
@@ -113,7 +135,8 @@
      * so the list's count is read again.
      */
     onremovalstart?: ((albumId: string) => void) | undefined;
-    onremovalsettled?: ((albumId: string, changed: boolean) => void) | undefined;
+    onremovalsettled?:
+      ((albumId: string, changed: boolean) => void) | undefined;
     /** A photo left the album: the album is read again for its revision and cover. */
     onremoved?: () => void;
     /** Whether the viewer offers "Set as album cover": the album is the member's own. */
@@ -131,7 +154,11 @@
     /** What this visit of the album counts as new from; it outlives this list of its photos. */
     visit: Visit;
     /** How many photos are listed, once the first page is in and whenever that changes. */
-    oncount?: (items: readonly TimelineAsset[], whole: boolean, totals: AlbumTotals | null) => void;
+    oncount?: (
+      items: readonly TimelineAsset[],
+      whole: boolean,
+      totals: AlbumTotals | null,
+    ) => void;
     /** The album's words changed by a cover change: `sentAt` is when the request was sent. */
     oncovered?: (album: AlbumDetail, sentAt: number) => void;
   } = $props();
@@ -172,7 +199,9 @@
    */
   const taken = new SvelteSet<string>();
   const untaken = (list: readonly TimelineAsset[]): readonly TimelineAsset[] =>
-    taken.size === 0 ? list : list.filter((asset) => !taken.has(asset.id) || !mayRemove(asset));
+    taken.size === 0
+      ? list
+      : list.filter((asset) => !taken.has(asset.id) || !mayRemove(asset));
   let width = $state(0);
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
@@ -181,7 +210,8 @@
   /** Reads the album again where nothing else is at work on it; false when the read failed. */
   async function refresh(returned: boolean): Promise<boolean> {
     if (status !== "ready") return true;
-    if (bulkBusy || recovering || pending.size > 0 || more === "loading") return true;
+    if (bulkBusy || recovering || pending.size > 0 || more === "loading")
+      return true;
     return revalidate(returned ? "all" : "start");
   }
 
@@ -192,7 +222,9 @@
   onMount(() => {
     signal.addEventListener("abort", stop);
     const token = (name: string): number | null => {
-      const value = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+      const value = Number.parseFloat(
+        getComputedStyle(document.documentElement).getPropertyValue(name),
+      );
       return Number.isFinite(value) && value > 0 ? value : null;
     };
     spaceUnit = token("--space-16") ?? 64;
@@ -212,7 +244,10 @@
       if (node.clientWidth > 0) width = node.clientWidth;
     };
     measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(measure);
     observer?.observe(node);
     return () => {
       observer?.disconnect();
@@ -244,7 +279,12 @@
       flat: true,
     }),
   );
-  const active = $derived(Math.max(0, items.findIndex((candidate) => candidate.id === activeId)));
+  const active = $derived(
+    Math.max(
+      0,
+      items.findIndex((candidate) => candidate.id === activeId),
+    ),
+  );
   const activeAsset = $derived(items[active]);
   const viewed = $derived(items.find((candidate) => candidate.id === viewerId));
   /** What the whole album holds, for a screen reader while not all of it is here. */
@@ -276,7 +316,8 @@
   );
   /** The reason's line is held open where one may appear, so that picking moves no photo. */
   const mayNeedReason = $derived(
-    wide && items.some((asset) => !mayRemove(asset) || (canAdd && !isOwn(asset))),
+    wide &&
+      items.some((asset) => !mayRemove(asset) || (canAdd && !isOwn(asset))),
   );
 
   /** A failure without a problem of its own is an internal one, which offers "Try again". */
@@ -363,7 +404,10 @@
       const holdsFocus = moreArea?.contains(focusedElement()) ?? false;
       // A page can repeat a photo that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
-      items = [...items, ...untaken(next.items).filter((item) => !shown.has(item.id))];
+      items = [
+        ...items,
+        ...untaken(next.items).filter((item) => !shown.has(item.id)),
+      ];
       nextCursor = next.nextCursor;
       pages += 1;
       refused = false;
@@ -393,11 +437,13 @@
     const asset = items[active];
     const node = asset ? document.getElementById(tileId(asset)) : null;
     // A scroller that cannot scroll a tile into view (a test document) has nothing to do.
-    if (node && "scrollIntoView" in node) node.scrollIntoView({ block: "nearest" });
+    if (node && "scrollIntoView" in node)
+      node.scrollIntoView({ block: "nearest" });
   }
 
   async function moveTo(index: number): Promise<void> {
-    activeId = items[Math.max(0, Math.min(items.length - 1, index))]?.id ?? null;
+    activeId =
+      items[Math.max(0, Math.min(items.length - 1, index))]?.id ?? null;
     await reveal();
   }
 
@@ -414,9 +460,13 @@
    */
   const pending = new SvelteSet<string>();
   /** One key per photo, kept while an answer may still be lost. */
-  const removeKeys = new SvelteMap<string, ReturnType<typeof createRemoveKeyHolder>>();
+  const removeKeys = new SvelteMap<
+    string,
+    ReturnType<typeof createRemoveKeyHolder>
+  >();
   /** What the viewer is told while it is open; each one is said once. */
-  let notice: { readonly message: string; readonly serial: number } | null = $state.raw(null);
+  let notice: { readonly message: string; readonly serial: number } | null =
+    $state.raw(null);
   let noticeSerial = 0;
 
   /**
@@ -488,7 +538,14 @@
     const key = coverKeys.keyFor(id, albumRevision, edit);
     const sentAt = stamp();
     try {
-      const saved = await updateAlbum(api, id, albumRevision, edit, key, controller.signal);
+      const saved = await updateAlbum(
+        api,
+        id,
+        albumRevision,
+        edit,
+        key,
+        controller.signal,
+      );
       coverKeys.release(key);
       if (left()) return;
       oncovered?.(saved, sentAt);
@@ -533,11 +590,15 @@
    * is. The grid's active photo moves to the nearest one that is not selected.
    */
   function drop(gone: ReadonlySet<string>): void {
-    const nearest = (from: number, avoid?: ReadonlySet<string>): TimelineAsset | undefined => {
+    const nearest = (
+      from: number,
+      avoid?: ReadonlySet<string>,
+    ): TimelineAsset | undefined => {
       const fits = (candidate: TimelineAsset): boolean =>
         !gone.has(candidate.id) && !avoid?.has(candidate.id);
       return (
-        items.slice(from + 1).find(fits) ?? items.slice(0, Math.max(0, from)).reverse().find(fits)
+        items.slice(from + 1).find(fits) ??
+        items.slice(0, Math.max(0, from)).reverse().find(fits)
       );
     };
     const at = (wanted: string | null): number =>
@@ -615,7 +676,9 @@
       return;
     }
     const key = bulkKeys.keyFor(id, covered);
-    const own = items.every((item) => !selection.ids.has(item.id) || isOwn(item));
+    const own = items.every(
+      (item) => !selection.ids.has(item.id) || isOwn(item),
+    );
     bulkBusy = true;
     unfinished = null;
     for (const asset of covered) pending.add(asset);
@@ -628,8 +691,16 @@
     try {
       const result = await removeFromAlbum(api, id, covered, key, signal);
       bulkKeys.release(key);
-      gone = new Set([...result.removed, ...result.skipped.map((skipped) => skipped.id)]);
-      message = removeSummary(result, chosen.length - covered.length, own, texts);
+      gone = new Set([
+        ...result.removed,
+        ...result.skipped.map((skipped) => skipped.id),
+      ]);
+      message = removeSummary(
+        result,
+        chosen.length - covered.length,
+        own,
+        texts,
+      );
       changed = result.removed.length > 0;
     } catch (error) {
       changed = retriesWithSameKey(error);
@@ -659,7 +730,8 @@
   let addingOne = false;
 
   /** Why an action on the choice did not work, shown while the choice is still the one it left. */
-  let unfinished: { readonly of: Selection; readonly message: string } | null = $state.raw(null);
+  let unfinished: { readonly of: Selection; readonly message: string } | null =
+    $state.raw(null);
 
   /** What could not be added stays picked. */
   function added(message: string, failed: readonly string[]): void {
@@ -676,7 +748,10 @@
   }
 
   /** What can be done with the selection, or with `one` photo by its menu. */
-  function actionsOn(assets: readonly TimelineAsset[], one?: string): ItemAction[] {
+  function actionsOn(
+    assets: readonly TimelineAsset[],
+    one?: string,
+  ): ItemAction[] {
     const others = assets.some((asset) => !mayRemove(asset));
     const notMine = assets.some((asset) => !isOwn(asset));
     const why = `${menuId}-reason`;
@@ -712,13 +787,18 @@
     const ends = new Set([asset.id, anchor]);
     const change = extend(
       selection,
-      items.filter((item) => wide || mayRemove(item) || ends.has(item.id)).map((item) => item.id),
+      items
+        .filter((item) => wide || mayRemove(item) || ends.has(item.id))
+        .map((item) => item.id),
       asset.id,
       anchor,
     );
     return {
       ...change,
-      selection: prune(change.selection, new Set(pickable.map((item) => item.id))),
+      selection: prune(
+        change.selection,
+        new Set(pickable.map((item) => item.id)),
+      ),
     };
   }
 
@@ -739,12 +819,17 @@
    * reads on only where the first page or the numbers of the whole album differ: far down a large
    * album all pages are too much to read every half minute.
    */
-  async function revalidate(quiet: false | "start" | "all" = false): Promise<boolean> {
+  async function revalidate(
+    quiet: false | "start" | "all" = false,
+  ): Promise<boolean> {
     const before = pages;
     const generation = ++revalidation;
     const mine = epoch;
     const old = (): boolean =>
-      controller.signal.aborted || pages !== before || generation !== revalidation || mine !== epoch;
+      controller.signal.aborted ||
+      pages !== before ||
+      generation !== revalidation ||
+      mine !== epoch;
     const had = new Set(items.map((asset) => asset.id));
     const end = items.at(-1)?.id;
     const fresh: TimelineAsset[] = [];
@@ -762,7 +847,7 @@
         first.items.every((asset, at) => asset.id === items[at]?.id)
       )
         return true;
-      for (let page: Pick<typeof first, "items" | "nextCursor"> = first; ; ) {
+      for (let page: Pick<typeof first, "items" | "nextCursor"> = first; ;) {
         for (const asset of page.items)
           if (!seen.has(asset.id)) {
             seen.add(asset.id);
@@ -770,7 +855,9 @@
           }
         last = page.nextCursor;
         // As many as are shown, up to the last of them, or past where it was if it is gone.
-        const past = (end !== undefined && seen.has(end)) || !page.items.some((asset) => had.has(asset.id));
+        const past =
+          (end !== undefined && seen.has(end)) ||
+          !page.items.some((asset) => had.has(asset.id));
         if (last === null || (fresh.length >= had.size && past)) break;
         page = await listAlbumAssets(api, id, last, controller.signal);
         if (old()) return true;
@@ -783,8 +870,14 @@
     }
     const next = untaken(fresh);
     // Photos that changed places: the album may have been sorted anew, which makes another screen.
-    const order = (list: readonly TimelineAsset[], other: ReadonlySet<string>): string =>
-      list.filter((asset) => other.has(asset.id)).map((asset) => asset.id).join();
+    const order = (
+      list: readonly TimelineAsset[],
+      other: ReadonlySet<string>,
+    ): string =>
+      list
+        .filter((asset) => other.has(asset.id))
+        .map((asset) => asset.id)
+        .join();
     if (order(next, had) !== order(items, seen)) {
       recovering = true;
       const outcome = await onstale();
@@ -795,7 +888,10 @@
     // Before the quiet way out: a page not loaded may have changed.
     totals = said;
     if (quiet) {
-      if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id))
+      if (
+        next.length === items.length &&
+        next.every((asset, at) => asset.id === items[at]?.id)
+      )
         return true;
       const arrived = next.some((asset) => !had.has(asset.id));
       // The album's cover and revision moved with its photos; what arrived is seen once read.
@@ -842,7 +938,8 @@
   function askMenu(tile: Element, at: Point): boolean {
     const asset = items.find((candidate) => tileId(candidate) === tile.id);
     if (!asset) return false;
-    if (selecting && selection.ids.has(asset.id) && selectionMenu.length === 0) return false;
+    if (selecting && selection.ids.has(asset.id) && selectionMenu.length === 0)
+      return false;
     box?.focus();
     activeId = asset.id;
     menu = { asset, at };
@@ -852,21 +949,38 @@
     if (favouriting) return;
     favouriting = true;
     const value = !asset.favourite;
-    const done = await writeState(api, [asset.id], "favourite", value, controller.signal, windowTexts);
+    const done = await writeState(
+      api,
+      [asset.id],
+      "favourite",
+      value,
+      controller.signal,
+      windowTexts,
+    );
     favouriting = false;
     if (left()) return;
     if ("failed" in done) {
       shout(done.failed);
       return;
     }
-    say(bulkSummary("favourite", value, done.updated, done.missing, windowTexts));
+    say(
+      bulkSummary("favourite", value, done.updated, done.missing, windowTexts),
+    );
     await revalidate();
   }
   let downloadButton: DownloadControl | undefined = $state();
-  const onSelection = $derived.by(() => menu !== null && selecting && selection.ids.has(menu.asset.id));
+  const onSelection = $derived.by(
+    () => menu !== null && selecting && selection.ids.has(menu.asset.id),
+  );
   const selectionMenu = $derived([
     ...(canDownload && downloadButton?.ready()
-      ? [{ id: "download", label: windowTexts.download.label, onselect: downloadButton.start }]
+      ? [
+          {
+            id: "download",
+            label: windowTexts.download.label,
+            onselect: downloadButton.start,
+          },
+        ]
       : []),
     ...menuOf(allowedOf(actions)),
   ]);
@@ -897,14 +1011,23 @@
           ]
         : []),
       ...(canSetCover
-        ? [{ id: "cover", label: windowTexts.viewer.setCover, onselect: () => void setCover(asset.id) }]
+        ? [
+            {
+              id: "cover",
+              label: windowTexts.viewer.setCover,
+              onselect: () => void setCover(asset.id),
+            },
+          ]
         : []),
       ...allowed.filter((action) => !action.danger),
       ...(isOwn(asset)
         ? [
             {
               id: "favourite",
-              label: windowTexts.selection.actions[asset.favourite ? "Unfavourite" : "Favourite"],
+              label:
+                windowTexts.selection.actions[
+                  asset.favourite ? "Unfavourite" : "Favourite"
+                ],
               hint: "F",
               onselect: () => void favouriteOne(asset),
             },
@@ -915,7 +1038,12 @@
   });
 
   function onKeydown(event: KeyboardEvent): void {
-    if (asksToFavourite(event) && !selecting && activeAsset && isOwn(activeAsset)) {
+    if (
+      asksToFavourite(event) &&
+      !selecting &&
+      activeAsset &&
+      isOwn(activeAsset)
+    ) {
       event.preventDefault();
       void favouriteOne(activeAsset);
     } else if (event.key === " " && selecting && activeAsset) {
@@ -937,7 +1065,13 @@
   // Esc leaves select mode wherever on this screen the focus is, unless the viewer is open: its Esc
   // is its own.
   function onPageKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || event.defaultPrevented || !selecting || viewerOpen) return;
+    if (
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      !selecting ||
+      viewerOpen
+    )
+      return;
     if ((event.target as Element).closest("dialog")) return;
     event.preventDefault();
     leaveSelecting();
@@ -957,7 +1091,11 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="photos" aria-busy={status === "loading" || undefined} onkeydown={onPageKeydown}>
+<div
+  class="photos"
+  aria-busy={status === "loading" || undefined}
+  onkeydown={onPageKeydown}
+>
   {#if status === "ready" && pickable.length > 0}
     <div class="select">
       <Button
@@ -965,8 +1103,10 @@
         onclick={() => {
           if (selecting) leaveSelecting();
           else selecting = true;
-        }}>{windowTexts.selection.select}</Button
+        }}
       >
+        {windowTexts.selection.select}
+      </Button>
     </div>
   {/if}
   {#if selecting && selection.ids.size > 0}
@@ -981,7 +1121,14 @@
         }}
       />
       {#if mayNeedReason}
-        <p class="reason" id="{menuId}-reason" aria-live="polite" data-selection-reason>{reason}</p>
+        <p
+          class="reason"
+          id="{menuId}-reason"
+          aria-live="polite"
+          data-selection-reason
+        >
+          {reason}
+        </p>
       {/if}
     </div>
   {/if}
@@ -991,11 +1138,7 @@
     <div class="state"><ProblemView {problem} onretry={load} /></div>
   {:else if items.length === 0}
     <div class="state">
-      <EmptyState
-        icon="photos"
-        title={texts.none}
-        description={empty}
-      />
+      <EmptyState icon="photos" title={texts.none} description={empty} />
     </div>
   {:else}
     <div
@@ -1008,11 +1151,11 @@
       tabindex="0"
       style:height="{laid.height}px"
       onkeydown={onKeydown}
-      use:itemMenu={{ items: "[role=option]", ask: askMenu }}
+      {@attach itemMenu({ items: "[role=option]", ask: askMenu })}
       onclick={onClick}
     >
       {#each items as asset, index (asset.id)}
-        {@const place = laid.boxes[index]}
+        {const place = $derived(laid.boxes[index])}
         {#if place}
           <PhotoTile
             {asset}

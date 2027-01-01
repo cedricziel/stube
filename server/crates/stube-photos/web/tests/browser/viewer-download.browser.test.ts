@@ -22,7 +22,10 @@ const tile = {
 const mounted: (() => void)[] = [];
 
 /** 64 KiB of a known, non-repeating-at-byte-level pattern, so a truncated or re-encoded copy differs. */
-const payload = Uint8Array.from({ length: 64 * 1024 }, (_, i) => (i * 31 + (i >> 8)) & 0xff);
+const payload = Uint8Array.from(
+  { length: 64 * 1024 },
+  (_, i) => (i * 31 + (i >> 8)) & 0xff,
+);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -31,14 +34,18 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 describe("Photos Download original in a real browser", () => {
   it("download_original_by_keyboard", async () => {
     const element = document.createElement("div");
     element.style.height = "100vh";
     document.body.append(element);
-    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const ctx = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
     const requests: string[] = [];
     ctx.api.fetch = (path) => {
       const { pathname } = new URL(path, location.origin);
@@ -55,7 +62,10 @@ describe("Photos Download original in a real browser", () => {
         );
       return Promise.resolve(
         pathname === "/api/photos/v1/timeline/buckets"
-          ? json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, '"list"')
+          ? json(
+              { buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] },
+              '"list"',
+            )
           : json({ items: [tile] }, '"c"'),
       );
     };
@@ -63,7 +73,9 @@ describe("Photos Download original in a real browser", () => {
     mounted.push(() => {
       void handle.unmount();
     });
-    const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+    const listbox = await screen.findByRole("listbox", {
+      name: "Photo timeline",
+    });
     await waitFor(() => {
       expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(1);
     });
@@ -72,7 +84,8 @@ describe("Photos Download original in a real browser", () => {
     const dialog = await screen.findByRole("dialog");
     const before = location.href;
     const button = screen.getByRole("button", { name: "Download original" });
-    const originals = () => requests.filter((path) => path.endsWith("/original"));
+    const originals = () =>
+      requests.filter((path) => path.endsWith("/original"));
 
     // The browser's save dialog is out of reach, so this watches what the page hands it.
     const saved: { name: string; href: string }[] = [];
@@ -106,7 +119,9 @@ describe("Photos Download original in a real browser", () => {
     expect(saved[0]?.name).toBe("Café €.heic");
     const blob = blobs.get(saved[0]?.href ?? "");
     expect(blob).toBeInstanceOf(Blob);
-    const bytes = new Uint8Array((await blob?.arrayBuffer()) ?? new ArrayBuffer(0));
+    const bytes = new Uint8Array(
+      (await blob?.arrayBuffer()) ?? new ArrayBuffer(0),
+    );
     expect(bytes.length).toBe(payload.length);
     expect(bytes.every((byte, i) => byte === payload[i])).toBe(true);
     expect(originals()).toEqual([`/api/photos/v1/assets/${id}/original`]);
@@ -121,7 +136,9 @@ describe("Photos Download original in a real browser", () => {
     const element = document.createElement("div");
     element.style.height = "100vh";
     document.body.append(element);
-    const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+    const ctx = createTestContext({
+      module: { id: "photos", version: "0.1.0" },
+    });
     let release: (() => void) | undefined;
     let signal: AbortSignal | undefined;
     ctx.api.fetch = (path, init) => {
@@ -132,7 +149,9 @@ describe("Photos Download original in a real browser", () => {
           release = () => {
             resolve(
               new Response(payload, {
-                headers: { "content-disposition": 'attachment; filename="late.heic"' },
+                headers: {
+                  "content-disposition": 'attachment; filename="late.heic"',
+                },
               }),
             );
           };
@@ -140,17 +159,24 @@ describe("Photos Download original in a real browser", () => {
       }
       return Promise.resolve(
         pathname === "/api/photos/v1/timeline/buckets"
-          ? json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, '"list"')
+          ? json(
+              { buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] },
+              '"list"',
+            )
           : json({ items: [tile] }, '"c"'),
       );
     };
     const created = vi.spyOn(URL, "createObjectURL");
-    const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const clicked = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
     const handle = mount(element, ctx);
     mounted.push(() => {
       void handle.unmount();
     });
-    const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+    const listbox = await screen.findByRole("listbox", {
+      name: "Photo timeline",
+    });
     await waitFor(() => {
       expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(1);
     });
@@ -178,6 +204,10 @@ describe("Photos Download original in a real browser", () => {
     await userEvent.keyboard("{Enter}");
     await screen.findByRole("dialog");
     expect(viewerStatusText()).toBe("");
-    expect(screen.getByRole("button", { name: "Download original" }).hasAttribute("aria-busy")).toBe(false);
+    expect(
+      screen
+        .getByRole("button", { name: "Download original" })
+        .hasAttribute("aria-busy"),
+    ).toBe(false);
   });
 });

@@ -1,0 +1,79 @@
+{
+  "about": "What the server answers, and the page the Watch shows, read directly (DirectListsTests.swift) or through Hub (watch_shopping_test.dart). Then changes, and what comes of them by either path. Only those with the status ok reach the server.",
+  "today": "2027-01-03",
+  "account": "me",
+  "answers": {
+    "/api/tasks/v1/lists": {
+      "items": [
+        { "id": "secret", "name": "Surprise", "revision": 1, "kind": "private" },
+        { "id": "club", "name": "Club", "revision": 1, "kind": "added" },
+        { "id": "unknown", "name": "Old", "revision": 1 },
+        { "id": "garden", "name": "Garden", "revision": 1, "kind": "shared" }
+      ],
+      "next_cursor": "more"
+    },
+    "/api/tasks/v1/lists?cursor=more": {
+      "items": [
+        { "id": "market", "name": "Market", "revision": 4, "kind": "shared", "legacy": "shopping" }
+      ]
+    },
+    "/api/tasks/v1/shopping?list_id=market": {
+      "items": [{ "id": "milk", "label": "Milk", "revision": 2, "checked": false }],
+      "next_cursor": "items"
+    },
+    "/api/tasks/v1/shopping?cursor=items&list_id=market": {
+      "items": [{ "id": "tea", "label": "Tea", "revision": 3, "checked": true }]
+    },
+    "/api/tasks/v1/chores?list_id=market": {
+      "items": [
+        { "id": "bins", "title": "Bins", "due_on": "2027-01-03", "assignee": "me", "revision": 1 },
+        { "id": "later", "title": "Windows", "due_on": "2027-01-04", "assignee": "me", "revision": 1 }
+      ],
+      "next_cursor": "weekly"
+    },
+    "/api/tasks/v1/chores?cursor=weekly&list_id=market": {
+      "items": [
+        { "id": "wash", "title": "Wash", "due_on": "2026-12-31", "assignee": "other", "revision": 1 },
+        {
+          "id": "plants",
+          "title": "Plants",
+          "due_on": "2027-01-02",
+          "assignee": "me",
+          "revision": 1,
+          "repeats_on_phone": true
+        }
+      ]
+    }
+  },
+  "page": {
+    "household": "Home",
+    "today": "2027-01-03",
+    "lists": [
+      { "id": "garden", "name": "Garden" },
+      { "id": "market", "name": "Market", "legacy": "shopping" }
+    ],
+    "selected": "market",
+    "items": [
+      { "id": "milk", "label": "Milk", "revision": 2, "checked": false },
+      { "id": "tea", "label": "Tea", "revision": 3, "checked": true }
+    ],
+    "chores": [
+      { "id": "bins", "title": "Bins", "due_on": "2027-01-03", "list": "market" },
+      { "id": "later", "title": "Windows", "due_on": "2027-01-04" },
+      { "id": "wash", "title": "Wash", "due_on": "2026-12-31" },
+      { "id": "plants", "title": "Plants", "due_on": "2027-01-02", "repeats_on_phone": true }
+    ]
+  },
+  "changes": [
+    { "list": "market", "item": "milk", "revision": 2, "checked": true, "status": "ok" },
+    { "list": "market", "label": "Bread", "status": "ok" },
+    { "list": "market", "item": "milk", "revision": 1, "checked": true, "status": "conflict" },
+    { "list": "market", "item": "milk", "revision": 2, "checked": false, "status": "conflict" },
+    { "list": "market", "item": "gone", "revision": 2, "checked": true, "status": "denied" },
+    { "list": "secret", "item": "milk", "revision": 2, "checked": true, "status": "denied" },
+    { "list": "secret", "label": "Bread", "status": "denied" },
+    { "list": "market", "label": " ", "status": "denied" },
+    { "list": "market", "label": "Bre\u0000ad", "status": "denied" },
+    { "list": "market", "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "denied" }
+  ]
+}

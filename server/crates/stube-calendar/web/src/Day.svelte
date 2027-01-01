@@ -39,14 +39,14 @@
 {#if events.length}
   <ol>
     {#each events as event, index (index)}
-      {@const title = event.title || t.untitled}
-      {@const place = places.find(({ id }) => id === event.calendar)}
-      <li class:chosen={keyOf(event) === chosen}>
+      {const title = $derived(event.title || t.untitled)}
+      {const place = $derived(places.find(({ id }) => id === event.calendar))}
+      <li class={{ chosen: keyOf(event) === chosen }}>
         <button
           type="button"
           data-event={keyOf(event)}
           aria-current={keyOf(event) === chosen ? "true" : undefined}
-          class:cancelled={event.cancelled}
+          class={{ cancelled: event.cancelled }}
           aria-label={event.cancelled ? `${title}, ${t.cancelled}` : undefined}
           onclick={() => {
             open(event);
@@ -76,11 +76,7 @@
   </ol>
 {:else}
   <p>
-    {incomplete
-      ? t.day.emptyMaybe
-      : hiding
-        ? t.day.emptyShown
-        : t.day.empty}
+    {incomplete ? t.day.emptyMaybe : hiding ? t.day.emptyShown : t.day.empty}
   </p>
 {/if}
 

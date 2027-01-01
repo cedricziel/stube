@@ -166,12 +166,20 @@ test("says why a list was not made", async () => {
   const detail = "Private and Household say who sees a list. Choose another.";
   const answers = [
     Response.json(
-      { type: "urn:stube:problem:validation", title: "No", status: 400,
-        errors: [{ pointer: "/name", detail }] },
+      {
+        type: "urn:stube:problem:validation",
+        title: "No",
+        status: 400,
+        errors: [{ pointer: "/name", detail }],
+      },
       { status: 400, headers: { "content-type": "application/problem+json" } },
     ),
     Response.json(
-      { type: "urn:stube:problem:insufficient-storage", title: "No", status: 507 },
+      {
+        type: "urn:stube:problem:insufficient-storage",
+        title: "No",
+        status: 507,
+      },
       { status: 507, headers: { "content-type": "application/problem+json" } },
     ),
   ];

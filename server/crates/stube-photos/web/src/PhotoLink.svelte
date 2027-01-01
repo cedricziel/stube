@@ -10,8 +10,10 @@
    * "Share link" for one photo: what the link gives, then the object's links. The dialog is here
    * at once, so focus has its place while the rest is fetched.
    */
-  let { open = $bindable(false), ...rest }: ComponentProps<typeof PhotoLinkBody> & { open?: boolean } =
-    $props();
+  let {
+    open = $bindable(false),
+    ...rest
+  }: ComponentProps<typeof PhotoLinkBody> & { open?: boolean } = $props();
 
   const title = photosTexts().viewer.shareLink;
   const words = linksTexts();
@@ -30,7 +32,9 @@
       variant="quiet"
       onclick={() => {
         open = false;
-      }}>{words.close}</Button
+      }}
     >
+      {words.close}
+    </Button>
   {/snippet}
 </Dialog>

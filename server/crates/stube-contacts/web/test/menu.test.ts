@@ -2,7 +2,17 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { pressAndHold } from "../../../../../web/packages/ui/test/browser/touch.ts";
-import { ada, Fake, own, person, problem, route, show, shop, sound } from "./fake.ts";
+import {
+  ada,
+  Fake,
+  own,
+  person,
+  problem,
+  route,
+  show,
+  shop,
+  sound,
+} from "./fake.ts";
 
 beforeEach(async () => {
   await page.viewport(1000, 740);
@@ -21,7 +31,8 @@ async function start(width = 360) {
   return { fake, adaRow, ...shown };
 }
 type Shown = Awaited<ReturnType<typeof start>>;
-const menu = () => document.querySelector<HTMLElement>("[role=menu]:popover-open");
+const menu = () =>
+  document.querySelector<HTMLElement>("[role=menu]:popover-open");
 const offered = () =>
   [...(menu()?.querySelectorAll("[role=menuitem]") ?? [])].map((item) =>
     item.textContent.replace(/\s+/g, " ").trim(),
@@ -35,13 +46,16 @@ async function choose(name: string) {
 }
 const rightClick = (element: Element) =>
   userEvent.click(element, { button: "right" });
-const list = ({ view }: Shown) => view.getByRole("listbox", { name: "Contacts" });
+const list = ({ view }: Shown) =>
+  view.getByRole("listbox", { name: "Contacts" });
 const ALL = ["Open Enter", "Edit", "Move to Private", "Delete"];
 
 test("a right click opens the actions of a person and not the person", async () => {
   const shown = await start();
   await rightClick(shown.adaRow);
-  expect(menu()?.getAttribute("aria-label")).toBe("Actions for Dr. Ada Example");
+  expect(menu()?.getAttribute("aria-label")).toBe(
+    "Actions for Dr. Ada Example",
+  );
   expect(offered()).toEqual(ALL);
   expect(shown.fake.ctx.route.path).toBe("/");
   await sound(shown.container);
@@ -53,14 +67,12 @@ test("a right click opens the actions of a person and not the person", async () 
 test("the page of a person offers the same actions", async () => {
   const { view, press, choose: open } = await start();
   await open(/Ada/);
-  for (const name of [
-    "Edit",
-    "Move to Private",
-    "Actions for Dr. Ada Example",
-  ])
+  for (const name of ["Edit", "Move to Private", "Actions for Dr. Ada Example"])
     expect(await view.findByRole("button", { name })).toBeTruthy();
   await press("Move to Private");
-  expect(view.getByRole("dialog").textContent).toMatch(/Move “Dr. Ada Example”/);
+  expect(view.getByRole("dialog").textContent).toMatch(
+    /Move “Dr. Ada Example”/,
+  );
 });
 
 test("the menu key opens the actions of the active person", async () => {

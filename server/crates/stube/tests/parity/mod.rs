@@ -114,6 +114,19 @@ impl Fixture {
         extra_env: &[(&str, &str)],
         egress: Option<Arc<dyn stube_sdk::HttpOutbound>>,
     ) -> Self {
+        Self::with_loaded(modules, extra_env, |loaded| match egress {
+            Some(egress) => loaded.with_egress(egress),
+            None => loaded,
+        })
+        .await
+    }
+
+    /// [`Self::with_modules_and_env`] with a server that `change` prepares further.
+    pub async fn with_loaded(
+        modules: Vec<Box<dyn stube_sdk::Module>>,
+        extra_env: &[(&str, &str)],
+        change: impl FnOnce(server::Loaded) -> server::Loaded,
+    ) -> Self {
         let db = TestDb::new().await.unwrap();
         let dir = TempDir::new().unwrap();
         let addr = format!("127.0.0.1:{}", net::closed_port());
@@ -126,11 +139,7 @@ impl Fixture {
                 .map(|(key, value)| (*key, (*value).to_owned())),
         );
         let loaded = server::load(&sources(&env, &dir), modules).unwrap();
-        let loaded = match egress {
-            Some(egress) => loaded.with_egress(egress),
-            None => loaded,
-        };
-        let running = serve(loaded, Router::new());
+        let running = serve(change(loaded), Router::new());
         running.wait_ready(&addr).await;
 
         let home = Households::new(db.db().clone())
@@ -675,13 +684,24 @@ impl Fixture {
 
     /// Stops the server and starts one with `modules` on the same data.
     pub async fn restart_with(&mut self, modules: Vec<Box<dyn stube_sdk::Module>>) {
-        if let Some(running) = self.running.take() {
-            running.shutdown().await.unwrap();
-        }
+        let loaded = server::load(&self.sources(&[]), modules).unwrap();
+        self.restart(loaded).await;
+    }
+
+    /// The configuration of this server, with `more`.
+    pub fn sources(&self, more: &[(&'static str, String)]) -> stube::config::Sources {
         let mut env = self.env();
         env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{}", self.addr)));
         env.push(("STUBE_MCP__ENABLED", "true".to_owned()));
-        let loaded = server::load(&sources(&env, &self.dir), modules).unwrap();
+        env.extend_from_slice(more);
+        sources(&env, &self.dir)
+    }
+
+    /// Stops the server and starts `loaded` in its place.
+    pub async fn restart(&mut self, loaded: server::Loaded) {
+        if let Some(running) = self.running.take() {
+            running.shutdown().await.unwrap();
+        }
         let running = serve(loaded, Router::new());
         running.wait_ready(&self.addr).await;
         self.running = Some(running);
@@ -896,6 +916,7 @@ impl Fixture {
                     "photos_remove_from_album".to_owned(),
                     "photos_get_asset".to_owned(),
                     "photos_lookup".to_owned(),
+                    "photos_map_clusters".to_owned(),
                     "photos_status".to_owned(),
                     "photos_list_persons".to_owned(),
                     "photos_get_person".to_owned(),
@@ -920,6 +941,7 @@ impl Fixture {
                     "workflows_enable".to_owned(),
                     "workflows_list_runs".to_owned(),
                     "workflows_get_run".to_owned(),
+                    "workflows_retry_run".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
         )

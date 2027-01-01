@@ -40,13 +40,18 @@ describe("Link mode", () => {
     document.body.append(el);
     const ctx = filesContext({
       session: { kind: "link" },
-      intent: { kind: "open", objects: [{id:TRIP.id,type:"files/folder"}] },
-      api: folder(TRIP,[BEACH]),
-      save: () => Promise.resolve({saved:true}),
+      intent: {
+        kind: "open",
+        objects: [{ id: TRIP.id, type: "files/folder" }],
+      },
+      api: folder(TRIP, [BEACH]),
+      save: () => Promise.resolve({ saved: true }),
     });
-    const handle = mount(el,ctx);
+    const handle = mount(el, ctx);
     cleanup.push(() => handle.unmount());
-    await waitFor(() => {expect(rows(el)).toEqual([BEACH.id]);});
+    await waitFor(() => {
+      expect(rows(el)).toEqual([BEACH.id]);
+    });
     expect(el.textContent).not.toContain("Download folder");
   });
 
@@ -99,7 +104,8 @@ describe("Link mode", () => {
     await waitFor(() => {
       expect(ctx.calls.toast).toEqual([
         {
-          message: "Your browser takes care of the download. The folder comes as a ZIP.",
+          message:
+            "Your browser takes care of the download. The folder comes as a ZIP.",
           opts: { kind: "success" },
         },
       ]);
@@ -162,9 +168,7 @@ describe("Link mode", () => {
       session: { kind: "link" },
       intent: {
         kind: "open",
-        objects: [
-          { id: root.id, type: `files/${root.kind}` },
-        ],
+        objects: [{ id: root.id, type: `files/${root.kind}` }],
       },
       api,
       ...(streamUrl ? { streamUrl } : {}),
@@ -185,12 +189,18 @@ describe("Link mode", () => {
   it("a_guest_is_never_asked_for_or_told_whose_space_it_is", async () => {
     const el = document.createElement("div");
     document.body.append(el);
-    const space = node(folderId(8), "Home", { parent: null, whole_space: true });
+    const space = node(folderId(8), "Home", {
+      parent: null,
+      whole_space: true,
+    });
     const asked = vi.fn(() => new Response(null, { status: 403 }));
     const ctx = filesContext({
       route: `/folder/${DAY.id}`,
       session: { kind: "link" },
-      intent: { kind: "open", objects: [{ id: space.id, type: "files/folder" }] },
+      intent: {
+        kind: "open",
+        objects: [{ id: space.id, type: "files/folder" }],
+      },
       api: {
         ...folder(space, [DAY]),
         ...folder(DAY, [BEACH], [space]),
@@ -284,20 +294,75 @@ describe("Link mode", () => {
     ]);
   });
 
+  it("a_guest_sees_small_pictures_of_the_photos_in_the_list", async () => {
+    const files = [
+      node(fileId(31), "beach.jpg", { media_type: "image/jpeg", version: 2 }),
+      node(fileId(32), "IMG_4012.HEIC", {
+        media_type: "image/heic",
+        version: 1,
+      }),
+      node(fileId(33), "invitation.pdf", { media_type: "application/pdf" }),
+      node(fileId(34), "waves.mp4", { media_type: "video/mp4" }),
+      node(fileId(35), "nas.jpg", {
+        media_type: "image/jpeg",
+        origin: "external",
+      }),
+    ];
+    const picture = (n: number, version: number): string =>
+      `GET /api/files/v1/files/${pathId(fileId(n))}/thumbnail?v=${String(version)}`;
+    const webp = () =>
+      new Response("webp", { headers: { "content-type": "image/webp" } });
+    let made = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(
+      () => `blob:${String(++made)}`,
+    );
+    const revoked = vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      session: { kind: "link" },
+      intent: {
+        kind: "open",
+        objects: [{ id: TRIP.id, type: "files/folder" }],
+      },
+      api: {
+        ...folder(TRIP, files),
+        [picture(31, 2)]: webp,
+        [picture(32, 1)]: webp,
+      },
+    });
+    const handle = mount(el, ctx);
+    await waitFor(() => {
+      expect(el.querySelectorAll("img")).toHaveLength(2);
+    });
+    // A guest gets no picture of a PDF, a video or a mounted file, so none is asked for.
+    expect(
+      ctx.calls.api.filter((call) => call.includes("/thumbnail")).sort(),
+    ).toEqual([picture(31, 2), picture(32, 1)].sort());
+    await handle.unmount();
+    expect(revoked).toHaveBeenCalledTimes(2);
+  });
+
   it("a_guest_opens_an_iphone_photo", async () => {
-    const photo = node(fileId(26), "IMG_4012.HEIC", { media_type: "image/heic", version: 3 });
+    const photo = node(fileId(26), "IMG_4012.HEIC", {
+      media_type: "image/heic",
+      version: 3,
+    });
     const picture = `GET /api/files/v1/files/${pathId(photo.id)}/thumbnail?v=3&size=large`;
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo");
     vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
     const { el, ctx } = open(photo, {
       ...folder(photo, []),
-      [picture]: () => new Response("webp", { headers: { "content-type": "image/webp" } }),
+      [picture]: () =>
+        new Response("webp", { headers: { "content-type": "image/webp" } }),
     });
     await waitFor(() => {
       expect(el.querySelector("img")?.getAttribute("src")).toBe("blob:photo");
     });
     expect(el.querySelector("img")?.alt).toBe(photo.name);
-    expect(ctx.calls.api.filter((call) => /content|thumbnail/.test(call))).toEqual([picture]);
+    expect(
+      ctx.calls.api.filter((call) => /content|thumbnail/.test(call)),
+    ).toEqual([picture]);
 
     // Download saves the original.
     const save = button(el, "Download");
@@ -309,28 +374,46 @@ describe("Link mode", () => {
   });
 
   it("a_guest_can_still_save_a_file_that_is_only_called_a_photo", async () => {
-    const film = node(fileId(28), "film.heic", { media_type: "image/heic", version: 1 });
+    const film = node(fileId(28), "film.heic", {
+      media_type: "image/heic",
+      version: 1,
+    });
     const { el } = open(film, {
       ...folder(film, []),
-      [`GET /api/files/v1/files/${pathId(film.id)}/thumbnail?v=1&size=large`]: () =>
-        new Response(JSON.stringify({ type: "urn:stube:problem:not-found", title: "Not found", status: 404 }), {
-          status: 404,
-          headers: { "content-type": "application/problem+json" },
-        }),
+      [`GET /api/files/v1/files/${pathId(film.id)}/thumbnail?v=1&size=large`]:
+        () =>
+          new Response(
+            JSON.stringify({
+              type: "urn:stube:problem:not-found",
+              title: "Not found",
+              status: 404,
+            }),
+            {
+              status: 404,
+              headers: { "content-type": "application/problem+json" },
+            },
+          ),
     });
     await waitFor(() => {
-      expect(el.textContent).toContain("This file can't be shown here. Download it to open it.");
+      expect(el.textContent).toContain(
+        "This file can't be shown here. Download it to open it.",
+      );
     });
     expect(button(el, "Download")).toBeDefined();
   });
 
   it("asks for no picture of an iPhone photo on a mounted folder", async () => {
-    const photo = node(fileId(27), "IMG_4013.HEIC", { media_type: "image/heic", origin: "external" });
+    const photo = node(fileId(27), "IMG_4013.HEIC", {
+      media_type: "image/heic",
+      origin: "external",
+    });
     const { el, ctx } = open(photo, folder(photo, []));
     await waitFor(() => {
       expect(el.textContent).toContain("Can't be downloaded from this link");
     });
-    expect(ctx.calls.api.filter((call) => call.includes("/thumbnail"))).toEqual([]);
+    expect(ctx.calls.api.filter((call) => call.includes("/thumbnail"))).toEqual(
+      [],
+    );
   });
 
   /** The share page allows no frames, so a framed preview would stay blank. */
@@ -344,9 +427,9 @@ describe("Link mode", () => {
     });
     expect(el.textContent).toContain("Download it to open it.");
     expect(el.querySelector("iframe")).toBeNull();
-    expect(ctx.calls.api.filter((call) => /content|thumbnail/.test(call))).toEqual(
-      [],
-    );
+    expect(
+      ctx.calls.api.filter((call) => /content|thumbnail/.test(call)),
+    ).toEqual([]);
   });
 
   it("says the ZIP leaves files out that lie deeper in the folder", async () => {
@@ -362,68 +445,74 @@ describe("Link mode", () => {
   it.each([
     ["video/mp4", "Download to watch", "video"],
     ["audio/mpeg", "Download to listen", "audio"],
-  ])("offers a large %s file to download, not a player", async (type, say, tag) => {
-    const film = node(fileId(26), "film", {
-      media_type: type,
-      size: 20 * 1024 * 1024,
-    });
-    const { el, ctx } = open(film, folder(film, []));
-    await waitFor(() => {
-      expect(button(el, say)).toBeDefined();
-    });
-    expect(el.querySelector(tag)).toBeNull();
-    expect(button(el, "Download")).toBeUndefined();
-    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
-      [],
-    );
-  });
+  ])(
+    "offers a large %s file to download, not a player",
+    async (type, say, tag) => {
+      const film = node(fileId(26), "film", {
+        media_type: type,
+        size: 20 * 1024 * 1024,
+      });
+      const { el, ctx } = open(film, folder(film, []));
+      await waitFor(() => {
+        expect(button(el, say)).toBeDefined();
+      });
+      expect(el.querySelector(tag)).toBeNull();
+      expect(button(el, "Download")).toBeUndefined();
+      expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
+        [],
+      );
+    },
+  );
 
   it.each([
     ["video/mp4", "video"],
     ["audio/mpeg", "audio"],
-  ])("plays a large %s file from a host's stream address", async (type, tag) => {
-    const film = node(fileId(26), "film", {
-      media_type: type,
-      size: 500 * 1024 * 1024,
-    });
-    const content = `/api/files/v1/files/${pathId(film.id)}/content`;
-    const asked: string[] = [];
-    const { el, ctx } = open(
-      film,
-      {
-        ...folder(film, []),
-        [`GET ${content}`]: () => new Response("bytes"),
-      },
-      (path) => {
-        asked.push(path);
-        return "https://stube.example/s/media/page/film";
-      },
-    );
-    // A video asks for its first picture, so that a phone does not show an empty area.
-    const start = tag === "video" ? "#t=0.001" : "";
-    await waitFor(() => {
-      expect(el.querySelector(tag)?.getAttribute("src")).toBe(
-        `https://stube.example/s/media/page/film${start}`,
+  ])(
+    "plays a large %s file from a host's stream address",
+    async (type, tag) => {
+      const film = node(fileId(26), "film", {
+        media_type: type,
+        size: 500 * 1024 * 1024,
+      });
+      const content = `/api/files/v1/files/${pathId(film.id)}/content`;
+      const asked: string[] = [];
+      const { el, ctx } = open(
+        film,
+        {
+          ...folder(film, []),
+          [`GET ${content}`]: () => new Response("bytes"),
+        },
+        (path) => {
+          asked.push(path);
+          return "https://stube.example/s/media/page/film";
+        },
       );
-    });
-    // On the page, not in a phone's full-screen player.
-    if (tag === "video")
-      expect(el.querySelector(tag)?.hasAttribute("playsinline")).toBe(true);
-    expect(asked).toEqual([`${content}?disposition=inline`]);
-    expect(el.textContent).not.toContain("Too large to play here");
-    // Nothing of it is read to play it.
-    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
-      [],
-    );
-    // Nor to download it: the host saves it.
-    const save = button(el, "Download");
-    if (!save) throw new Error("no Download");
-    fireEvent.click(save);
-    await waitFor(() => {
-      expect(ctx.calls.saves).toEqual([film.id]);
-    });
-    expect(ctx.calls.api).not.toContain(`GET ${content}`);
-  });
+      // A video asks for its first picture, so that a phone does not show an empty area.
+      const start = tag === "video" ? "#t=0.001" : "";
+      await waitFor(() => {
+        expect(el.querySelector(tag)?.getAttribute("src")).toBe(
+          `https://stube.example/s/media/page/film${start}`,
+        );
+      });
+      // On the page, not in a phone's full-screen player.
+      if (tag === "video")
+        expect(el.querySelector(tag)?.hasAttribute("playsinline")).toBe(true);
+      expect(asked).toEqual([`${content}?disposition=inline`]);
+      expect(el.textContent).not.toContain("Too large to play here");
+      // Nothing of it is read to play it.
+      expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
+        [],
+      );
+      // Nor to download it: the host saves it.
+      const save = button(el, "Download");
+      if (!save) throw new Error("no Download");
+      fireEvent.click(save);
+      await waitFor(() => {
+        expect(ctx.calls.saves).toEqual([film.id]);
+      });
+      expect(ctx.calls.api).not.toContain(`GET ${content}`);
+    },
+  );
 
   it("offers a download where the host has no stream address for it", async () => {
     const film = node(fileId(26), "film", {

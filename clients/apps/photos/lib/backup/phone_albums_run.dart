@@ -42,7 +42,8 @@ Future<Set<String>> appearPhoneAlbums({
 
   if (!await wanted()) return const {};
   final albums = <PhoneAlbumContents>[];
-  for (final album in await source.albums()) {
+  final own = await source.albums();
+  for (final album in own) {
     if (album.automatic ||
         album.count == 0 ||
         !(chosen?.contains(album.id) ?? true)) {
@@ -71,7 +72,12 @@ Future<Set<String>> appearPhoneAlbums({
       continue;
     }
     albums.add(
-      PhoneAlbumContents(id: album.id, name: album.name, assetIds: assetIds),
+      PhoneAlbumContents(
+        id: album.id,
+        name: album.name,
+        assetIds: assetIds,
+        shared: true,
+      ),
     );
   }
   return PhoneAlbumSync(
@@ -79,7 +85,14 @@ Future<Set<String>> appearPhoneAlbums({
     remote: remote,
     deviceName: deviceName,
     wanted: wanted,
-  ).sync(albums, await uploaded());
+  ).sync(
+    albums,
+    await uploaded(),
+    onPhone: {
+      for (final album in own) album.id,
+      for (final album in shared) album.id,
+    },
+  );
 }
 
 /// The albums of Stube that backup on this phone puts new photos into, by their ids. Another

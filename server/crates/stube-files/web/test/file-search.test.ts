@@ -351,7 +351,10 @@ describe("Files search locations", () => {
     });
     search.query("tax", null);
     await settle(200);
-    expect(search.state.rows[0]).toMatchObject({ name: "tax.pdf", location: null });
+    expect(search.state.rows[0]).toMatchObject({
+      name: "tax.pdf",
+      location: null,
+    });
     path.resolve(Response.json({ items: [ROOT, DOCS] }));
     await settle(0);
     expect(search.state.rows[0]?.location).toBe("Home / Docs");
@@ -399,7 +402,9 @@ describe("Files search locations", () => {
       await settle(0);
     }
     expect(most).toBe(4);
-    expect(search.state.rows.every((row) => row.location === "Home")).toBe(true);
+    expect(search.state.rows.every((row) => row.location === "Home")).toBe(
+      true,
+    );
   });
 
   it("asks_for_a_location_once_per_object", async () => {
@@ -442,7 +447,9 @@ describe("Files search locations", () => {
 
 describe("locationOf", () => {
   it("names_the_space_and_the_folders_below_it", () => {
-    expect(locationOf([ROOT, DOCS], SPACE_LIST, files.places)).toBe("Home / Docs");
+    expect(locationOf([ROOT, DOCS], SPACE_LIST, files.places)).toBe(
+      "Home / Docs",
+    );
     expect(locationOf([ROOT], SPACE_LIST, files.places)).toBe("Home");
     expect(locationOf([node(FAMILY, ""), DOCS], SPACE_LIST, files.places)).toBe(
       "Family / Docs",
@@ -451,9 +458,9 @@ describe("locationOf", () => {
 
   it("starts_at_shared_with_me_when_the_upper_folders_are_not_visible", () => {
     // The path starts at the highest folder the caller may view, not at a space root.
-    expect(locationOf([DOCS, node(folderId(4), "2026")], SPACE_LIST, files.places)).toBe(
-      "Shared with me / … / Docs / 2026",
-    );
+    expect(
+      locationOf([DOCS, node(folderId(4), "2026")], SPACE_LIST, files.places),
+    ).toBe("Shared with me / … / Docs / 2026");
     expect(locationOf([], SPACE_LIST, files.places)).toBe("Shared with me");
   });
 
@@ -490,7 +497,7 @@ describe("Files search route", () => {
     for (const text of [
       "a&b=c",
       "100% #1 + 2",
-      "Größe \"x y\" -z",
+      'Größe "x y" -z',
       "😀 ?q=1",
       "  spaced  ",
     ]) {

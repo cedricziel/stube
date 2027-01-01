@@ -1,9 +1,25 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { ALBUMS_PATH, albumPath } from "../src/albums.ts";
-import { album, detailOf, json, open, pageOf, problem } from "./albums-helpers.ts";
+import {
+  album,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  problem,
+} from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { A, UUID_A, album1, field, heading, openEdit, save, type } from "./album-edit-helpers.ts";
+import {
+  A,
+  UUID_A,
+  album1,
+  field,
+  heading,
+  openEdit,
+  save,
+  type,
+} from "./album-edit-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -22,14 +38,17 @@ const held = (): Held => {
   return { promise, resolve };
 };
 const settle = async (): Promise<void> => {
-  for (let turn = 0; turn < 5; turn += 1) await new Promise((done) => setTimeout(done, 0));
+  for (let turn = 0; turn < 5; turn += 1)
+    await new Promise((done) => setTimeout(done, 0));
 };
 const closed = () =>
   waitFor(() => {
     expect(screen.queryByRole("dialog", { name: "Edit album" })).toBeNull();
   });
 const tiles = (): string[] =>
-  screen.getAllByRole("listitem").map((tile) => tile.querySelector(".title")?.textContent ?? "");
+  screen
+    .getAllByRole("listitem")
+    .map((tile) => tile.querySelector(".title")?.textContent ?? "");
 /** What a field says about itself: its help text. */
 const noteOf = (input: HTMLElement) =>
   (input.getAttribute("aria-describedby") ?? "")
@@ -40,7 +59,12 @@ const noteOf = (input: HTMLElement) =>
 const SAVED = "Saved. Your newer changes aren't saved yet.";
 
 /** Album `n` as an answer carries it, at `revision`, stamped `at`. */
-const answer = (n: 1 | 2, revision: number, title: string, at = "2026-07-12T11:00:00Z"): Response =>
+const answer = (
+  n: 1 | 2,
+  revision: number,
+  title: string,
+  at = "2026-07-12T11:00:00Z",
+): Response =>
   json(detailOf(n, { title, description: "", revision, updated_at: at }));
 
 type Step = Response | Held;
@@ -55,7 +79,8 @@ interface Script {
  */
 function scripted(
   scripts: { 1: Script; 2?: Script },
-  lists: (count: number) => Response | Promise<Response> = () => pageOf([album(2), album(1)]),
+  lists: (count: number) => Response | Promise<Response> = () =>
+    pageOf([album(2), album(1)]),
 ) {
   const sent: { album: 1 | 2; ifMatch: string | null; raw: string }[] = [];
   const next = (queue: Step[]): Response | Promise<Response> => {
@@ -64,14 +89,20 @@ function scripted(
     return first instanceof Response ? first : first.promise;
   };
   const which = (url: URL): 1 | 2 | null =>
-    url.pathname.endsWith(UUID_A) ? 1 : url.pathname.endsWith(UUID_B) ? 2 : null;
+    url.pathname.endsWith(UUID_A)
+      ? 1
+      : url.pathname.endsWith(UUID_B)
+        ? 2
+        : null;
   return {
     sent,
     options: {
       albums: (_url: URL, count: number) => lists(count),
       detail: (url: URL) => {
         const n = which(url);
-        return n === null ? problem("Not found", 404) : next(scripts[n]?.reads ?? []);
+        return n === null
+          ? problem("Not found", 404)
+          : next(scripts[n]?.reads ?? []);
       },
       other: (url: URL, init?: RequestInit) => {
         const n = which(url);
@@ -107,14 +138,23 @@ describe("Edit album answers that arrive out of order", () => {
    * back and saves again, and only then does the first answer. Returns once it has, with album 1 at
    * revision 3 ("C") and, when `between`, album 2 edited after it ("X").
    */
-  async function outOfOrder(stamps: readonly [string, string], between = false) {
+  async function outOfOrder(
+    stamps: readonly [string, string],
+    between = false,
+  ) {
     const first = held();
     const scripts = {
       1: {
-        reads: [answer(1, 1, "Album 1", stamps[0]), answer(1, 2, "B", stamps[0])] as Step[],
+        reads: [
+          answer(1, 1, "Album 1", stamps[0]),
+          answer(1, 2, "B", stamps[0]),
+        ] as Step[],
         patches: [first, answer(1, 3, "C", stamps[1])] as Step[],
       },
-      2: { reads: [answer(2, 1, "Album 2")] as Step[], patches: [answer(2, 2, "X")] as Step[] },
+      2: {
+        reads: [answer(2, 1, "Album 2")] as Step[],
+        patches: [answer(2, 2, "X")] as Step[],
+      },
     };
     const server = scripted(scripts);
     const app = open(ALBUMS_PATH, server.options);
@@ -151,17 +191,24 @@ describe("Edit album answers that arrive out of order", () => {
   });
 
   it.each([
-    ["the_same_timestamp", "2026-07-12T11:00:00.000300Z", "2026-07-12T11:00:00.000300Z"],
+    [
+      "the_same_timestamp",
+      "2026-07-12T11:00:00.000300Z",
+      "2026-07-12T11:00:00.000300Z",
+    ],
     // The older revision began its transaction later, so its stamp is later: time cannot order them.
     [
       "a_later_timestamp_on_the_older_revision",
       "2026-07-12T11:00:00.000900Z",
       "2026-07-12T11:00:00.000100Z",
     ],
-  ])("a_late_older_save_answer_loses_to_the_newer_one_with_%s", async (_name, older, newer) => {
-    await outOfOrder([older, newer], true);
-    expect(tiles()).toEqual(["X", "C"]);
-  });
+  ])(
+    "a_late_older_save_answer_loses_to_the_newer_one_with_%s",
+    async (_name, older, newer) => {
+      await outOfOrder([older, newer], true);
+      expect(tiles()).toEqual(["X", "C"]);
+    },
+  );
 
   it("a_later_real_edit_after_the_out_of_order_pair_updates_the_words_and_takes_the_top", async () => {
     const { app, scripts } = await outOfOrder(ASCENDING, true);
@@ -183,9 +230,17 @@ describe("Edit album answers for a screen that has moved on", () => {
     const reread = held();
     const scripts = {
       1: {
-        reads: [answer(1, 1, "Album 1"), reread, answer(1, 3, "Gamma")] as Step[],
+        reads: [
+          answer(1, 1, "Album 1"),
+          reread,
+          answer(1, 3, "Gamma"),
+        ] as Step[],
         patches: [
-          problem("Precondition failed", 412, "urn:stube:problem:precondition-failed"),
+          problem(
+            "Precondition failed",
+            412,
+            "urn:stube:problem:precondition-failed",
+          ),
           answer(1, 4, "Delta"),
         ] as Step[],
       },
@@ -208,7 +263,9 @@ describe("Edit album answers for a screen that has moved on", () => {
     await settle();
 
     expect(await heading("Gamma")).not.toBeNull();
-    expect(screen.queryByRole("heading", { level: 1, name: "Beta" })).toBeNull();
+    expect(
+      screen.queryByRole("heading", { level: 1, name: "Beta" }),
+    ).toBeNull();
     const dialog = await openEdit();
     expect(field(dialog, "Title").value).toBe("Gamma");
     await type(dialog, "Title", "Delta");
@@ -227,7 +284,11 @@ describe("Edit album answers for a screen that has moved on", () => {
       1: {
         reads: [answer(1, 1, "Album 1"), reread, answer(1, 2, "Two")] as Step[],
         patches: [
-          problem("Precondition failed", 412, "urn:stube:problem:precondition-failed"),
+          problem(
+            "Precondition failed",
+            412,
+            "urn:stube:problem:precondition-failed",
+          ),
           own,
           answer(1, 5, "Next"),
         ] as Step[],
@@ -283,7 +344,9 @@ describe("Edit album answers for a screen that has moved on", () => {
           : pageOf([album(2), album(1)]),
     );
     const app = open(ALBUMS_PATH, server.options);
-    await fireEvent.click(await screen.findByRole("button", { name: /retry|try again/i }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /retry|try again/i }),
+    );
     app.ctx.navigate(albumPath(A));
     await heading("Album 1");
     return { app, server, reload, edit };
@@ -315,7 +378,10 @@ describe("Edit album answers for a screen that has moved on", () => {
 
 describe("Edit album typed into while the save is pending", () => {
   const stamp = "2026-07-12T11:00:00Z";
-  async function pending(submitted: readonly [string, string], typed: readonly [string, string]) {
+  async function pending(
+    submitted: readonly [string, string],
+    typed: readonly [string, string],
+  ) {
     const first = held();
     const server = album1((count) => (count === 1 ? first.promise : undefined));
     open(albumPath(A), server.options);
@@ -327,11 +393,15 @@ describe("Edit album typed into while the save is pending", () => {
       expect(server.patches).toHaveLength(1);
     });
     await type(dialog, typed[0], typed[1]);
-    Object.assign(server.state, { [submitted[0].toLowerCase()]: submitted[1].trim(), revision: 2 });
+    Object.assign(server.state, {
+      [submitted[0].toLowerCase()]: submitted[1].trim(),
+      revision: 2,
+    });
     first.resolve(json(detailOf(1, { ...server.state, updated_at: stamp })));
     return { server, dialog };
   }
-  const notice = (dialog: HTMLElement) => within(dialog).getByRole("status").textContent;
+  const notice = (dialog: HTMLElement) =>
+    within(dialog).getByRole("status").textContent;
 
   it("words_typed_into_the_same_field_keep_the_dialog_open_and_go_out_on_the_next_save", async () => {
     const { server, dialog } = await pending(["Title", "B"], ["Title", "C"]);
@@ -351,7 +421,10 @@ describe("Edit album typed into while the save is pending", () => {
   });
 
   it("a_description_typed_after_a_title_was_submitted_is_kept_and_sent_alone", async () => {
-    const { server, dialog } = await pending(["Title", "B"], ["Description", "At dusk"]);
+    const { server, dialog } = await pending(
+      ["Title", "B"],
+      ["Description", "At dusk"],
+    );
     await waitFor(() => {
       expect(notice(dialog)).toBe(SAVED);
     });
@@ -363,11 +436,18 @@ describe("Edit album typed into while the save is pending", () => {
     expect(server.patches[1]?.raw).toBe('{"description":"At dusk"}');
     expect(server.patches[1]?.ifMatch).toBe('"2"');
     expect(server.patches[1]?.key).not.toBe(server.patches[0]?.key);
-    expect(server.state).toMatchObject({ title: "B", description: "At dusk", revision: 3 });
+    expect(server.state).toMatchObject({
+      title: "B",
+      description: "At dusk",
+      revision: 3,
+    });
   });
 
   it("a_title_typed_after_a_description_was_submitted_is_kept_and_sent_alone", async () => {
-    const { server, dialog } = await pending(["Description", "On the beach"], ["Title", "Mine"]);
+    const { server, dialog } = await pending(
+      ["Description", "On the beach"],
+      ["Title", "Mine"],
+    );
     await waitFor(() => {
       expect(notice(dialog)).toBe(SAVED);
     });
@@ -379,7 +459,11 @@ describe("Edit album typed into while the save is pending", () => {
     expect(server.patches[1]?.raw).toBe('{"title":"Mine"}');
     expect(server.patches[1]?.ifMatch).toBe('"2"');
     expect(server.patches[1]?.key).not.toBe(server.patches[0]?.key);
-    expect(server.state).toMatchObject({ title: "Mine", description: "On the beach", revision: 3 });
+    expect(server.state).toMatchObject({
+      title: "Mine",
+      description: "On the beach",
+      revision: 3,
+    });
   });
 
   it("nothing_typed_while_pending_closes_the_dialog_on_success", async () => {
@@ -393,7 +477,9 @@ describe("Edit album typed into while the save is pending", () => {
     await waitFor(() => {
       expect(server.patches).toHaveLength(1);
     });
-    first.resolve(json(detailOf(1, { title: "B", description: "By the sea", revision: 2 })));
+    first.resolve(
+      json(detailOf(1, { title: "B", description: "By the sea", revision: 2 })),
+    );
 
     await closed();
     expect(await heading("B")).not.toBeNull();
@@ -408,7 +494,10 @@ describe("Edit album typed into while the save is pending", () => {
   });
 
   it("a_refusal_after_a_kept_dialog_rebases_from_what_was_saved_and_keeps_the_newer_words", async () => {
-    const { server, dialog } = await pending(["Title", "B"], ["Description", "D"]);
+    const { server, dialog } = await pending(
+      ["Title", "B"],
+      ["Description", "D"],
+    );
     await waitFor(() => {
       expect(notice(dialog)).toBe(SAVED);
     });
@@ -426,6 +515,10 @@ describe("Edit album typed into while the save is pending", () => {
 
     expect(server.patches[2]?.raw).toBe('{"description":"D"}');
     expect(server.patches[2]?.ifMatch).toBe('"3"');
-    expect(server.state).toMatchObject({ title: "Theirs", description: "D", revision: 4 });
+    expect(server.state).toMatchObject({
+      title: "Theirs",
+      description: "D",
+      revision: 4,
+    });
   });
 });

@@ -28,7 +28,8 @@ const sortedElsewhere = (state: { sort: string; revision: number }) => {
 };
 /** A cursor refusal on the second read, with the album's sort as it was. */
 const staleOnce = {
-  failRead: (_: unknown, count: number) => (count === 2 ? staleCursorProblem() : undefined),
+  failRead: (_: unknown, count: number) =>
+    count === 2 ? staleCursorProblem() : undefined,
 };
 
 async function onPageOne(server: ReturnType<typeof sortServer>, extra = {}) {
@@ -52,7 +53,12 @@ describe("Album photos after the sort changed on another device", () => {
     expect(app.detailRequests()).toHaveLength(2);
     more();
     await shownAs([3, 1, 4, 2]);
-    expect(cursors(server)).toEqual([null, "cur:taken_desc:2", null, "cur:added_desc:2"]);
+    expect(cursors(server)).toEqual([
+      null,
+      "cur:taken_desc:2",
+      null,
+      "cur:added_desc:2",
+    ]);
   });
 
   it("a_refused_cursor_with_the_same_sort_starts_over_from_the_first_page_once", async () => {
@@ -76,7 +82,8 @@ describe("Album photos after the sort changed on another device", () => {
     const server = sortServer({ pageSize: 2, ...staleOnce });
     let reads = 0;
     await onPageOne(server, {
-      detail: () => (++reads === 1 ? server.options.detail() : problem("Gone wrong", 500)),
+      detail: () =>
+        ++reads === 1 ? server.options.detail() : problem("Gone wrong", 500),
     });
 
     more();
@@ -91,13 +98,19 @@ describe("Album photos after the sort changed on another device", () => {
     const server = sortServer({
       pageSize: 2,
       failRead: (_, count) =>
-        count === 2 ? staleCursorProblem() : count === 3 ? problem("Photos broke", 500) : undefined,
+        count === 2
+          ? staleCursorProblem()
+          : count === 3
+            ? problem("Photos broke", 500)
+            : undefined,
     });
     await onPageOne(server);
 
     more();
 
-    expect(await screen.findByRole("button", { name: "Try again" })).not.toBeNull();
+    expect(
+      await screen.findByRole("button", { name: "Try again" }),
+    ).not.toBeNull();
     await settle();
     expect(cursors(server)).toEqual([null, "cur:taken_desc:2", null]);
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -114,7 +127,11 @@ describe("Album photos after the sort changed on another device", () => {
       const server = sortServer({
         pageSize: 2,
         failRead: (_, count) =>
-          count === 2 ? problem("Photos broke", 500) : count === 3 && !changed ? staleCursorProblem() : undefined,
+          count === 2
+            ? problem("Photos broke", 500)
+            : count === 3 && !changed
+              ? staleCursorProblem()
+              : undefined,
       });
       await onPageOne(server);
       more();
@@ -129,9 +146,13 @@ describe("Album photos after the sort changed on another device", () => {
         expect(cursors(server)).toHaveLength(4);
       });
       await shownAs(changed ? [3, 1] : [4, 3]);
-      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+      expect(document.activeElement).toBe(
+        screen.getByRole("heading", { level: 1 }),
+      );
       // Said once, and said for what happened: another sort, or the same one.
-      expect(said.stop().filter(Boolean)).toEqual([changed ? ORDER_CHANGED : FROM_START]);
+      expect(said.stop().filter(Boolean)).toEqual([
+        changed ? ORDER_CHANGED : FROM_START,
+      ]);
     },
   );
 });
@@ -144,10 +165,14 @@ describe("Album photos after a write meets a refused cursor", () => {
 
   /** Opens the first photo and archives it, which reads every page that is shown again. */
   async function archiveFirst(): Promise<void> {
-    const list = await screen.findByRole("listbox", { name: "Photos in this album" });
+    const list = await screen.findByRole("listbox", {
+      name: "Photos in this album",
+    });
     await fireEvent.keyDown(list, { key: "Enter" });
     const view = await screen.findByRole("dialog");
-    await fireEvent.click(within(view).getByRole("button", { name: "Archive" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Archive" }),
+    );
   }
 
   it("a_new_order_met_while_reading_the_shown_photos_again_starts_over_in_it", async () => {
@@ -163,14 +188,22 @@ describe("Album photos after a write meets a refused cursor", () => {
     await archiveFirst();
 
     await waitFor(() => {
-      expect(cursors(server)).toEqual([null, "cur:taken_desc:2", null, "cur:added_desc:2", null]);
+      expect(cursors(server)).toEqual([
+        null,
+        "cur:taken_desc:2",
+        null,
+        "cur:added_desc:2",
+        null,
+      ]);
     });
     await shownAs([3, 1]);
     await settle();
     expect(cursors(server)).toHaveLength(5);
     // The viewer went with the old listing, and the title has the focus it left behind.
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1 }),
+    );
     expect(said.stop()).toEqual([ORDER_CHANGED]);
   });
 
@@ -190,7 +223,13 @@ describe("Album photos after a write meets a refused cursor", () => {
     await archiveFirst();
 
     await waitFor(() => {
-      expect(cursors(server)).toEqual([null, "cur:taken_desc:2", null, "cur:taken_desc:2", null]);
+      expect(cursors(server)).toEqual([
+        null,
+        "cur:taken_desc:2",
+        null,
+        "cur:taken_desc:2",
+        null,
+      ]);
     });
     await settle();
     // Photo 4 is on the first page again: the viewer has no reason to close.
@@ -204,7 +243,8 @@ describe("Album photos after a write meets a refused cursor", () => {
     const held = gate();
     const server = sortServer({
       pageSize: 1,
-      hold: (read) => (read.cursor === "cur:taken_desc:2" ? held.promise : undefined),
+      hold: (read) =>
+        read.cursor === "cur:taken_desc:2" ? held.promise : undefined,
       // The fifth read is the shown pages read again, at the second page's cursor.
       failRead: (_, count) => (count === 5 ? staleCursorProblem() : undefined),
     });
@@ -217,7 +257,11 @@ describe("Album photos after a write meets a refused cursor", () => {
     await shownAs([4, 3]);
     more();
     await waitFor(() => {
-      expect(cursors(server)).toEqual([null, "cur:taken_desc:1", "cur:taken_desc:2"]);
+      expect(cursors(server)).toEqual([
+        null,
+        "cur:taken_desc:1",
+        "cur:taken_desc:2",
+      ]);
     });
 
     await archiveFirst();
@@ -257,7 +301,10 @@ describe("Album photos after a write meets a refused cursor", () => {
     await shownAs([4, 3]);
 
     // From the grid: a viewer would have asked for the photos ahead of it.
-    await fireEvent.keyDown(screen.getByRole("listbox", { name: "Photos in this album" }), { key: "f" });
+    await fireEvent.keyDown(
+      screen.getByRole("listbox", { name: "Photos in this album" }),
+      { key: "f" },
+    );
     await waitFor(() => {
       expect(cursors(server)).toHaveLength(4);
     });
@@ -267,7 +314,13 @@ describe("Album photos after a write meets a refused cursor", () => {
     reread.release();
 
     await waitFor(() => {
-      expect(cursors(server)).toEqual([null, "cur:taken_desc:1", null, "cur:taken_desc:1", null]);
+      expect(cursors(server)).toEqual([
+        null,
+        "cur:taken_desc:1",
+        null,
+        "cur:taken_desc:1",
+        null,
+      ]);
     });
     await shownAs([4]);
   });
@@ -299,7 +352,10 @@ describe("Album photos recovering after the member left the album", () => {
   }
 
   it.each([
-    ["another sort", () => json(detailOf(1, { sort: "added_desc", revision: 2 }))],
+    [
+      "another sort",
+      () => json(detailOf(1, { sort: "added_desc", revision: 2 })),
+    ],
     ["the same sort", () => json(detailOf(1))],
   ])(
     "an_answer_for_the_album_left_for_another_album_says_nothing_and_asks_for_nothing_for_%s",
@@ -316,14 +372,21 @@ describe("Album photos recovering after the member left the album", () => {
 
       expect(said.stop()).toEqual([]);
       expect(server.reads).toHaveLength(reads);
-      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Album 2");
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+        "Album 2",
+      );
       expect(document.activeElement).toBe(focused);
-      expect(app.detailRequests().filter((path) => path.endsWith(UUID_A))).toHaveLength(2);
+      expect(
+        app.detailRequests().filter((path) => path.endsWith(UUID_A)),
+      ).toHaveLength(2);
     },
   );
 
   it.each([
-    ["another sort", () => json(detailOf(1, { sort: "added_desc", revision: 2 }))],
+    [
+      "another sort",
+      () => json(detailOf(1, { sort: "added_desc", revision: 2 })),
+    ],
     ["the same sort", () => json(detailOf(1))],
   ])(
     "an_answer_for_the_album_left_for_the_list_says_nothing_and_takes_no_focus_for_%s",
@@ -331,7 +394,9 @@ describe("Album photos recovering after the member left the album", () => {
       const { app, server, said, release } = await holdReread(answer());
       app.ctx.navigate(ALBUMS_PATH);
       await waitFor(() => {
-        expect(screen.queryByRole("button", { name: "Back to Albums" })).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: "Back to Albums" }),
+        ).toBeNull();
       });
       await settle();
       const focused = document.activeElement;
@@ -358,7 +423,9 @@ describe("Album photos recovering while the member is somewhere else", () => {
         !url.pathname.endsWith(UUID_A)
           ? json(detailOf(2))
           : ++reads === 2
-            ? reread.promise.then(() => json(detailOf(1, { sort: "added_desc", revision: 2 })))
+            ? reread.promise.then(() =>
+                json(detailOf(1, { sort: "added_desc", revision: 2 })),
+              )
             : server.options.detail(),
     });
     await heading("Album 1");
@@ -410,26 +477,36 @@ describe("Album photos after a failure that is not a refused cursor", () => {
             status: 400,
             errors: [{ pointer: "/limit", detail: "too big" }],
           }),
-          { status: 400, headers: { "content-type": "application/problem+json" } },
+          {
+            status: 400,
+            headers: { "content-type": "application/problem+json" },
+          },
         ),
     ],
     ["a 5xx", () => problem("Photos broke", 500)],
-  ])("show_more_keeps_its_cursor_and_its_retry_after_%s", async (_name, failure) => {
-    const server = sortServer({
-      pageSize: 2,
-      failRead: (_, count) => (count === 2 ? failure() : undefined),
-    });
-    const app = await onPageOne(server);
+  ])(
+    "show_more_keeps_its_cursor_and_its_retry_after_%s",
+    async (_name, failure) => {
+      const server = sortServer({
+        pageSize: 2,
+        failRead: (_, count) => (count === 2 ? failure() : undefined),
+      });
+      const app = await onPageOne(server);
 
-    more();
+      more();
 
-    await waitFor(() => {
-      expect(pageStatus().textContent).toBe("Couldn't load more photos");
-    });
-    expect(shown()).toEqual([4, 3]);
-    await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await shownAs([4, 3, 2, 1]);
-    expect(cursors(server)).toEqual([null, "cur:taken_desc:2", "cur:taken_desc:2"]);
-    expect(app.detailRequests()).toHaveLength(1);
-  });
+      await waitFor(() => {
+        expect(pageStatus().textContent).toBe("Couldn't load more photos");
+      });
+      expect(shown()).toEqual([4, 3]);
+      await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await shownAs([4, 3, 2, 1]);
+      expect(cursors(server)).toEqual([
+        null,
+        "cur:taken_desc:2",
+        "cur:taken_desc:2",
+      ]);
+      expect(app.detailRequests()).toHaveLength(1);
+    },
+  );
 });

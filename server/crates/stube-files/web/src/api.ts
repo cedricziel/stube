@@ -18,7 +18,19 @@ type Node = Schemas["FilesNode"];
 
 /** A file or a folder, by its global ID. */
 export type FileNode = Readonly<
-  Pick<Node, "id" | "name" | "size" | "media_type" | "modified_at" | "modified_by" | "version" | "blake3" | "child_count" | "scan_text"> &
+  Pick<
+    Node,
+    | "id"
+    | "name"
+    | "size"
+    | "media_type"
+    | "modified_at"
+    | "modified_by"
+    | "version"
+    | "blake3"
+    | "child_count"
+    | "scan_text"
+  > &
     // `parent` is null when it cannot be seen, and `available` false in an unavailable mount.
     Partial<Pick<Node, "parent" | "available" | "whole_space">> & {
       kind: "file" | "folder";
@@ -64,7 +76,10 @@ const OWN = "about:blank";
 
 /** A problem raised in the client, without a server answer. */
 export const clientProblem = (title: string, detail: string): ProblemError =>
-  new ProblemError({ type: OWN, title, detail }, new Response(null, { status: 503 }));
+  new ProblemError(
+    { type: OWN, title, detail },
+    new Response(null, { status: 503 }),
+  );
 
 /** Whether the server refused with this type of problem. */
 export const refusedWith = (error: unknown, type: string): boolean =>
@@ -98,7 +113,10 @@ export async function getNode(
   signal: AbortSignal,
 ): Promise<FileNode> {
   const params = { path: { id: pathId(id) } };
-  const { data } = await clientOf(api).GET("/api/files/v1/nodes/{id}", { params, signal });
+  const { data } = await clientOf(api).GET("/api/files/v1/nodes/{id}", {
+    params,
+    signal,
+  });
   return asNode(data);
 }
 
@@ -117,13 +135,21 @@ export async function listPage(
   cursor: string | null,
   signal: AbortSignal,
 ): Promise<Page<FileNode>> {
-  const { data } = await clientOf(api).GET("/api/files/v1/folders/{id}/children", {
-    params: {
-      path: { id: pathId(folder) },
-      query: { sort, order: descending ? "desc" : "asc", ...(name !== undefined && { name }), ...from(cursor) },
+  const { data } = await clientOf(api).GET(
+    "/api/files/v1/folders/{id}/children",
+    {
+      params: {
+        path: { id: pathId(folder) },
+        query: {
+          sort,
+          order: descending ? "desc" : "asc",
+          ...(name !== undefined && { name }),
+          ...from(cursor),
+        },
+      },
+      signal,
     },
-    signal,
-  });
+  );
   return { ...data, items: data.items.map(asNode) };
 }
 
@@ -138,7 +164,10 @@ export async function placeChildren(
   api: ApiAccess,
   folder: string,
   ids: readonly string[],
-  { sort, descending }: { readonly sort: SortKey; readonly descending: boolean },
+  {
+    sort,
+    descending,
+  }: { readonly sort: SortKey; readonly descending: boolean },
   signal: AbortSignal,
 ): Promise<readonly PlacedNode[]> {
   const { data } = await clientOf(api).GET(
@@ -169,7 +198,13 @@ export async function listChildren(
 ): Promise<{ items: FileNode[]; state: string }> {
   let state: string | undefined;
   const items = await listAll(async (cursor) => {
-    const page = await listPage(api, folder, { sort: "name", descending: false }, cursor, signal);
+    const page = await listPage(
+      api,
+      folder,
+      { sort: "name", descending: false },
+      cursor,
+      signal,
+    );
     state ??= page.state;
     return page;
   });
@@ -209,7 +244,13 @@ export async function childrenNamed(
   name: string,
   signal: AbortSignal,
 ): Promise<readonly FileNode[]> {
-  const page = await listPage(api, folder, { sort: "name", descending: false, name }, null, signal);
+  const page = await listPage(
+    api,
+    folder,
+    { sort: "name", descending: false, name },
+    null,
+    signal,
+  );
   return page.items;
 }
 
@@ -222,8 +263,14 @@ export async function getChanges(
   since: string,
   signal: AbortSignal,
 ): Promise<Changes> {
-  const params = { path: { id: pathId(space) }, query: { since, max_changes: 500 } };
-  const { data } = await clientOf(api).GET("/api/files/v1/spaces/{id}/changes", { params, signal });
+  const params = {
+    path: { id: pathId(space) },
+    query: { since, max_changes: 500 },
+  };
+  const { data } = await clientOf(api).GET(
+    "/api/files/v1/spaces/{id}/changes",
+    { params, signal },
+  );
   return data;
 }
 
@@ -263,18 +310,28 @@ export async function listAvailableMounts(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<readonly AvailableMount[]> {
-  const { data } = await clientOf(api).GET("/api/files/v1/mounts/available", { signal });
+  const { data } = await clientOf(api).GET("/api/files/v1/mounts/available", {
+    signal,
+  });
   return data.items;
 }
 
 /** Shows a folder of the server as the folder `name` in `parent`. */
 export async function attachMount(
   api: ApiAccess,
-  body: { readonly config_id: string; readonly parent: string; readonly name: string },
+  body: {
+    readonly config_id: string;
+    readonly parent: string;
+    readonly name: string;
+  },
   key: string,
   signal: AbortSignal,
 ): Promise<void> {
-  await clientOf(api).POST("/api/files/v1/mounts", { params: { header: keyed(key) }, body, signal });
+  await clientOf(api).POST("/api/files/v1/mounts", {
+    params: { header: keyed(key) },
+    body,
+    signal,
+  });
 }
 
 /** What a scan request may decide: another disk in the folder's place, or held removals. */
@@ -291,7 +348,11 @@ export async function scanMount(
   signal: AbortSignal,
 ): Promise<void> {
   // Mounts are the one Files path that takes the global id; a bare UUID is answered with a 404.
-  await clientOf(api).POST("/api/files/v1/mounts/{id}/scan", { params: { path: { id: mount } }, body, signal });
+  await clientOf(api).POST("/api/files/v1/mounts/{id}/scan", {
+    params: { path: { id: mount } },
+    body,
+    signal,
+  });
 }
 
 /** Lets apps such as Music read the files of a mount in the background, or stops them. */
@@ -303,7 +364,11 @@ export async function setMountReading(
 ): Promise<void> {
   const params = { path: { id: mount } };
   const body = { background_reading: on };
-  await clientOf(api).PATCH("/api/files/v1/mounts/{id}", { params, body, signal });
+  await clientOf(api).PATCH("/api/files/v1/mounts/{id}", {
+    params,
+    body,
+    signal,
+  });
 }
 
 /** Takes a mount out of Files; the files on the disk stay. */
@@ -323,9 +388,15 @@ export async function getPath(
   signal: AbortSignal,
 ): Promise<readonly FileNode[]> {
   const params = { path: { id: pathId(id) } };
-  const { data } = await clientOf(api).GET("/api/files/v1/nodes/{id}/path", { params, signal });
+  const { data } = await clientOf(api).GET("/api/files/v1/nodes/{id}/path", {
+    params,
+    signal,
+  });
   // It holds only `id`, `kind`, `name` and, for a link, `whole_space`. Callers list it with the node itself and read no more.
-  return data.items.filter((node) => node.id !== id) as readonly Pick<FileNode, "id" | "kind" | "name" | "whole_space">[] as readonly FileNode[];
+  return data.items.filter((node) => node.id !== id) as readonly Pick<
+    FileNode,
+    "id" | "kind" | "name" | "whole_space"
+  >[] as readonly FileNode[];
 }
 
 /** The account's Files settings (files design D17). */
@@ -341,7 +412,10 @@ export const DEFAULT_SETTINGS: FilesSettings = {
   sort: "name",
 };
 
-async function settings(api: ApiAccess, signal: AbortSignal): Promise<Schemas["SettingsDocument"]> {
+async function settings(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<Schemas["SettingsDocument"]> {
   const { data } = await clientOf(api).GET("/api/v1/settings/{module}", {
     params: { path: { module: "files" } },
     signal,
@@ -364,7 +438,10 @@ export async function getSettings(
 }
 
 /** Whether the household's scanned PDFs are read for their printed words. */
-export async function getReadScans(api: ApiAccess, signal: AbortSignal): Promise<boolean> {
+export async function getReadScans(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<boolean> {
   const { household } = await settings(api, signal);
   return household["read_scans"] !== false;
 }
@@ -393,7 +470,9 @@ const from = (cursor: string | null): { limit: number; cursor?: string } => ({
 });
 
 /** Every page of a listing that pages by `next_cursor`. */
-async function listAll<T>(read: (cursor: string | null) => Promise<Paged<T>>): Promise<T[]> {
+async function listAll<T>(
+  read: (cursor: string | null) => Promise<Paged<T>>,
+): Promise<T[]> {
   const items: T[] = [];
   let cursor: string | null = null;
   do {
@@ -416,7 +495,16 @@ export function listSharedWithMe(
 
 /** A trashed node of a space (spec `files-trash`). */
 export type TrashedNode = FileNode &
-  Readonly<Pick<Schemas["FilesTrashItem"], "original_path" | "trashed_at" | "trashed_by" | "purge_at" | "original_ancestor_ids">>;
+  Readonly<
+    Pick<
+      Schemas["FilesTrashItem"],
+      | "original_path"
+      | "trashed_at"
+      | "trashed_by"
+      | "purge_at"
+      | "original_ancestor_ids"
+    >
+  >;
 
 /** One page of a space's trash, what was trashed last first. */
 export async function trashPage(
@@ -426,7 +514,10 @@ export async function trashPage(
   signal: AbortSignal,
 ): Promise<{ items: readonly TrashedNode[]; next_cursor: string | null }> {
   const params = { path: { id: pathId(space) }, query: from(cursor) };
-  const { data } = await clientOf(api).GET("/api/files/v1/spaces/{id}/trash", { params, signal });
+  const { data } = await clientOf(api).GET("/api/files/v1/spaces/{id}/trash", {
+    params,
+    signal,
+  });
   return { ...data, items: data.items as readonly TrashedNode[] };
 }
 
@@ -446,7 +537,10 @@ export async function recentActivity(
   signal: AbortSignal,
 ): Promise<readonly Activity[]> {
   const params = { query: { object, limit: 5 } };
-  const { data } = await clientOf(api).GET("/api/v1/activity", { params, signal });
+  const { data } = await clientOf(api).GET("/api/v1/activity", {
+    params,
+    signal,
+  });
   return data.orderedItems as readonly Activity[];
 }
 
@@ -468,7 +562,11 @@ export async function addFile(
   key?: string,
 ): Promise<{ readonly file: FileNode; readonly there: boolean }> {
   const params = { header: keyed(key) };
-  const { data, response } = await clientOf(api).POST("/api/files/v1/files", { params, body, signal });
+  const { data, response } = await clientOf(api).POST("/api/files/v1/files", {
+    params,
+    body,
+    signal,
+  });
   return { file: asNode(data), there: response.status === 200 };
 }
 
@@ -513,7 +611,8 @@ export function existingFolder(error: unknown): string | undefined {
     error instanceof ProblemError && error.type === NAME_CONFLICT
       ? error.extensions["existing"]
       : undefined;
-  return typeof existing === "string" && existing.startsWith("stube:files:folder:")
+  return typeof existing === "string" &&
+    existing.startsWith("stube:files:folder:")
     ? existing
     : undefined;
 }
@@ -537,7 +636,11 @@ export async function moveNode(
   key?: string,
 ): Promise<void> {
   const params = { path: { id: pathId(id) }, header: keyed(key) };
-  await clientOf(api).PATCH("/api/files/v1/nodes/{id}", { params, body: { parent }, signal });
+  await clientOf(api).PATCH("/api/files/v1/nodes/{id}", {
+    params,
+    body: { parent },
+    signal,
+  });
 }
 
 /** Renames a node in place. */
@@ -548,7 +651,11 @@ export async function renameNode(
   signal: AbortSignal,
 ): Promise<void> {
   const params = { path: { id: pathId(id) } };
-  await clientOf(api).PATCH("/api/files/v1/nodes/{id}", { params, body: { name }, signal });
+  await clientOf(api).PATCH("/api/files/v1/nodes/{id}", {
+    params,
+    body: { name },
+    signal,
+  });
 }
 
 /** Moves a node to its space's trash. */
@@ -570,7 +677,10 @@ export async function restoreNode(
   signal: AbortSignal,
 ): Promise<{ readonly name: string; readonly parent: string | null }> {
   const params = { path: { id: pathId(id) }, header: keyed(key) };
-  const { data } = await clientOf(api).POST("/api/files/v1/trash/{id}/restore", { params, body: {}, signal });
+  const { data } = await clientOf(api).POST(
+    "/api/files/v1/trash/{id}/restore",
+    { params, body: {}, signal },
+  );
   return { name: data.name, parent: data.parent ?? null };
 }
 
@@ -595,7 +705,10 @@ export async function fileContent(
   inline: boolean,
   signal: AbortSignal,
 ): Promise<Response> {
-  return send(api, fileContentPath(id, inline), { headers: { accept: "*/*" }, signal });
+  return send(api, fileContentPath(id, inline), {
+    headers: { accept: "*/*" },
+    signal,
+  });
 }
 
 /** The content route of a file, as `ctx.api` takes it. */
@@ -668,7 +781,9 @@ export type SavedVersion = Readonly<Schemas["SavedVersion"]>;
 type Versions = Schemas["FileVersions"];
 
 /** `items` starts with the newest. An older server leaves out all but the first two. */
-export type FileVersions = Readonly<Pick<Versions, "content_etag" | "previous"> & Partial<Versions>>;
+export type FileVersions = Readonly<
+  Pick<Versions, "content_etag" | "previous"> & Partial<Versions>
+>;
 
 export async function versions(
   api: ApiAccess,
@@ -677,7 +792,10 @@ export async function versions(
   cursor?: string,
 ): Promise<FileVersions> {
   const params = { path: { id: pathId(id) }, query: from(cursor ?? null) };
-  const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/versions", { params, signal });
+  const { data } = await clientOf(api).GET(
+    "/api/files/v1/files/{id}/versions",
+    { params, signal },
+  );
   return data;
 }
 
@@ -688,10 +806,13 @@ export async function versionText(
   version: number,
   signal: AbortSignal,
 ): Promise<string | null> {
-  const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/versions/{version}/text", {
-    params: { path: { id: pathId(id), version: String(version) } },
-    signal,
-  });
+  const { data } = await clientOf(api).GET(
+    "/api/files/v1/files/{id}/versions/{version}/text",
+    {
+      params: { path: { id: pathId(id), version: String(version) } },
+      signal,
+    },
+  );
   return data.text ?? null;
 }
 
@@ -703,10 +824,16 @@ export async function restoreVersion(
   key: string,
   signal: AbortSignal,
 ): Promise<FileVersions> {
-  const { data } = await clientOf(api).POST("/api/files/v1/files/{id}/versions/{version}/restore", {
-    params: { path: { id: pathId(id), version: String(version) }, header: { "If-Match": tag, "Idempotency-Key": key } },
-    signal,
-  });
+  const { data } = await clientOf(api).POST(
+    "/api/files/v1/files/{id}/versions/{version}/restore",
+    {
+      params: {
+        path: { id: pathId(id), version: String(version) },
+        header: { "If-Match": tag, "Idempotency-Key": key },
+      },
+      signal,
+    },
+  );
   return data;
 }
 
@@ -721,15 +848,26 @@ export async function syncReport(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
-): Promise<FolderSyncReport & {remaining:number}> {
+): Promise<FolderSyncReport & { remaining: number }> {
   const started = performance.now();
   const params = { path: { id: pathId(id) } };
-  const { data, response } = await clientOf(api).GET("/api/files/v1/folders/{id}/sync-report", { params, signal });
+  const { data, response } = await clientOf(api).GET(
+    "/api/files/v1/folders/{id}/sync-report",
+    { params, signal },
+  );
   const report = data as FolderSyncReport;
   // HTTP Date has second precision. Charge the full trip and round conservatively.
   const serverTime = Date.parse(response.headers.get("Date") ?? "");
-  const remaining = Date.parse(report.received_at ?? "") + 120000 - serverTime - 1000 - (performance.now()-started);
-  return {...report, remaining: Number.isFinite(remaining) ? Math.min(120000,remaining) : 0};
+  const remaining =
+    Date.parse(report.received_at ?? "") +
+    120000 -
+    serverTime -
+    1000 -
+    (performance.now() - started);
+  return {
+    ...report,
+    remaining: Number.isFinite(remaining) ? Math.min(120000, remaining) : 0,
+  };
 }
 
 export interface SyncPairing {
@@ -750,10 +888,16 @@ export async function syncPairings(
   signal: AbortSignal,
 ): Promise<readonly SyncPairing[]> {
   const params = { path: { id: pathId(folder) } };
-  const { data, response } = await clientOf(api).GET("/api/files/v1/folders/{id}/sync-pairings", { params, signal });
+  const { data, response } = await clientOf(api).GET(
+    "/api/files/v1/folders/{id}/sync-pairings",
+    { params, signal },
+  );
   const items = data.items as readonly Omit<SyncPairing, "age">[];
   const now = Date.parse(response.headers.get("Date") ?? "") || Date.now();
-  return items.map((item) => ({ ...item, age: Math.max(0, now - Date.parse(item.received_at)) }));
+  return items.map((item) => ({
+    ...item,
+    age: Math.max(0, now - Date.parse(item.received_at)),
+  }));
 }
 
 /** Asks one Mac to stop on its next check; answers the state the server holds. */
@@ -764,9 +908,15 @@ export async function stopSyncPairing(
   key: string,
   signal: AbortSignal,
 ): Promise<SyncPairing["state"]> {
-  const { data } = await clientOf(api).POST("/api/files/v1/folders/{id}/sync-pairings/{pairing}/stop", {
-    params: { path: { id: pathId(folder), pairing }, header: { "Idempotency-Key": key } },
-    signal,
-  });
+  const { data } = await clientOf(api).POST(
+    "/api/files/v1/folders/{id}/sync-pairings/{pairing}/stop",
+    {
+      params: {
+        path: { id: pathId(folder), pairing },
+        header: { "Idempotency-Key": key },
+      },
+      signal,
+    },
+  );
   return data.state as SyncPairing["state"];
 }

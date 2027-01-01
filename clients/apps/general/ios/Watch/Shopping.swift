@@ -64,6 +64,8 @@ struct Shopping {
     let today: String?
     var next: String?
     var chores: [Chore]?
+    /// An older Hub does not say so.
+    var member: Member?
     var isEmpty: Bool { items.isEmpty && (chores ?? []).isEmpty }
     var remaining: [Item] { items.filter { !$0.checked } }
     var completed: [Item] { items.filter(\.checked) }
@@ -76,6 +78,9 @@ struct Shopping {
     let revision: Int
     let checked: Bool
     let key = UUID().uuidString
+    /// Who may have got it. The key counts for each of them alone, so only the same one may get
+    /// it again.
+    var way: Way?
 
     func matches(_ row: Page.Item) -> Bool {
       item == row.id && revision == row.revision && checked != row.checked
@@ -85,6 +90,13 @@ struct Shopping {
   struct Addition {
     let label: String
     let key = UUID().uuidString
+    /// As in `Change`. By another way the item would be added twice.
+    var way: Way?
+
+    static func valid(_ label: String) -> Bool {
+      (1...200).contains(label.unicodeScalars.count) && !label.contains("\0")
+        && !label.allSatisfy(\.isWhitespace)
+    }
   }
 
   struct Completion {
@@ -99,6 +111,12 @@ struct Shopping {
   struct Request {
     let id = UUID()
     let context, list: String?
+    /// Goes to the server.
+    var direct = false
+    /// The server may have got this change before.
+    var repeated = false
+    /// The member looks at this list. Hub also reads one by itself.
+    var opened = false
     var change: Change?
     var addition: Addition?
     var completion: Completion?
@@ -128,34 +146,44 @@ struct Shopping {
   private(set) var addition: Addition?
   private(set) var completion: Completion?
   var reviewLabel: String { draft?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-  var validLabel: Bool {
-    (1...200).contains(reviewLabel.unicodeScalars.count) && !reviewLabel.contains("\0")
-  }
+  var validLabel: Bool { Addition.valid(reviewLabel) }
 
   /// A confirmed name that waits for the phone stays as it was confirmed.
   mutating func edit(_ label: String?) {
     if !holding { draft = label }
   }
 
-  mutating func confirmAdd(list: String) -> Request? {
-    guard !writing, message == nil, unconfirmed == nil, completion == nil,
+  mutating func confirmAdd(list: String, _ way: Way = .phone) -> Request? {
+    guard !writing, allows(way), message == nil, unconfirmed == nil, completion == nil,
       let page, page.selected == list, page.name != nil,
       addition != nil || validLabel
     else { return nil }
     conflict = false
     addition = addition ?? Addition(label: reviewLabel)
     draft = nil
-    var request = begin(list: list, writing: true)
+    var request = begin(list: list, writing: true, direct: way == .server)
+    request.repeated = sentBy == .server
+    addition?.way = way
     request.addition = addition
     return request
   }
 
   private(set) var unconfirmed: Change?
   private(set) var conflict = false
-  private var context, selection: String?
-  private var pending: (id: UUID, writing: Bool, suspended: Bool)?
+  /// The phone's handle. Pages from the server have none.
+  private var context: String?
+  private var selection: String?
+  private var pending: (id: UUID, writing: Bool, suspended: Bool, direct: Bool)?
+  /// Only the server answers. What needs the phone is turned off.
+  private(set) var phoneAway = false
+  /// The Watch had a sign-in of its own and lost it.
+  private(set) var accessEnded = false
   /// Pages read since the app opened, so that going back does not start from nothing.
   private var kept: [String: (page: Page, updated: Date)] = [:]
+  /// What outlives the app, on a Watch with a sign-in of its own.
+  private(set) var stored: StoredList?
+  /// The page comes from there.
+  private(set) var restored = false
   private(set) var face: FaceCount?
   private(set) var page: Page?
   private(set) var updated: Date?
@@ -163,6 +191,7 @@ struct Shopping {
   var weeklyUnavailable: Bool { message == nil && page?.selected != nil && page?.chores == nil }
   var showsEmpty: Bool { message == nil && !weeklyUnavailable && page?.isEmpty == true }
   var loading: Bool { pending != nil }
+  var offline: Bool { message == "Offline" }
   /// The phone went out of reach and the Watch has not called itself offline yet.
   private(set) var interrupted = false
   /// A read may be replaced by a tap. A change may not.
@@ -175,7 +204,19 @@ struct Shopping {
     return known(at: .now).values.filter { $0.page.selected != Self.todayRoute }
       .max { $0.updated < $1.updated }?.page
   }
-  var deadline: Date? { updated.map { Self.expiry(of: page, read: $0) } }
+  var deadline: Date? {
+    updated.map {
+      restored ? $0.addingTimeInterval(StoredList.lifetime) : Self.expiry(of: page, read: $0)
+    }
+  }
+
+  init(_ stored: StoredList? = nil) { self.stored = stored }
+
+  /// Says who is signed in on this Watch. Nobody else may see the stored list.
+  mutating func belongs(to member: Member?, at now: Date) {
+    stored?.member = member
+    if member == nil { stored?.delete() } else { _ = stored?.read(at: now) }
+  }
 
   private static func expiry(of page: Page?, read updated: Date) -> Date {
     let expiry = updated.addingTimeInterval(FaceCount.lifetime)
@@ -224,17 +265,94 @@ struct Shopping {
 
   func isPending(_ request: Request) -> Bool { pending?.id == request.id }
 
-  mutating func begin(list: String? = nil, writing: Bool = false) -> Request {
-    let previous = selection == Self.todayRoute ? nil : selection
-    let request = Request(context: context, list: list ?? previous)
-    pending = (request.id, writing, false)
+  enum Way {
+    case server, phone
+    /// The phone has to give its handle first.
+    case meeting
+  }
+
+  /// Weekly tasks are completed through the phone, which also reads Today and due tasks. The rest
+  /// goes there only when the server is gone. A change that was sent stays on its way.
+  func way(
+    to list: String?, tapped: Bool, completing: Bool = false, signedIn: Bool, serverGone: Bool
+  ) -> Way {
+    if tapped, !completing, let sentBy { return sentBy }
+    guard signedIn else { return .phone }
+    let list = target(list)
+    if !completing, !serverGone, !Self.onPhoneOnly(list) { return .server }
+    return context == nil && (tapped || list != nil && list != Self.todayRoute) ? .meeting : .phone
+  }
+
+  static func onPhoneOnly(_ list: String?) -> Bool { list == todayRoute || list == assigned }
+
+  private func target(_ list: String?) -> String? {
+    list ?? (selection == Self.todayRoute ? nil : selection)
+  }
+
+  /// Takes the phone's handle from a reply that is not shown. False if the phone refused.
+  mutating func meet(_ reply: [String: Any]) -> Bool {
+    guard reply["status"] as? String == "ok", let handle = reply["context"] as? String,
+      !handle.isEmpty
+    else { return false }
+    context = handle
+    return true
+  }
+
+  /// Something waits for the phone.
+  var needsPhone: Bool { holding || pending?.direct == false }
+
+  /// The server still answers, so shared lists stay. What only the phone reads goes.
+  mutating func losePhone() {
+    phoneAway = true
+    interrupted = false
+    holding = false
+    if pending?.direct == false { pending = nil }
+    kept = kept.filter { !Self.onPhoneOnly($0.key) }
+    if Self.onPhoneOnly(selection) {
+      page = nil
+      updated = nil
+      selection = nil
+    }
+  }
+
+  /// Who may have got the change that has no answer yet.
+  private var sentBy: Way? { unconfirmed?.way ?? addition?.way }
+
+  /// Only the phone can say what became of the last change.
+  var changeNeedsPhone: Bool { phoneAway && sentBy == .phone }
+
+  private func allows(_ way: Way) -> Bool {
+    (sentBy ?? way) == way && !(phoneAway && way == .phone)
+  }
+
+  /// The change did not leave the Watch, so the phone may take it.
+  mutating func unsent(_ request: Request) {
+    guard isPending(request) else { return }
+    pending = nil
+    if request.change != nil { unconfirmed?.way = nil }
+    if request.addition != nil { addition?.way = nil }
+  }
+
+  mutating func findPhone() { phoneAway = false }
+
+  /// The server no longer accepts the Watch. Only a member can turn it on again, in Hub.
+  mutating func endAccess() {
+    clear()
+    belongs(to: nil, at: .now)
+    accessEnded = true
+  }
+
+  mutating func begin(list: String? = nil, writing: Bool = false, direct: Bool = false) -> Request {
+    let request = Request(
+      context: context, list: target(list), direct: direct, opened: list != nil)
+    pending = (request.id, writing, false, direct)
     interrupted = false
     holding = false
     return request
   }
 
-  mutating func toggle(_ item: Page.Item, list: String) -> Request? {
-    guard !writing, completion == nil, message == nil, draft == nil, addition == nil,
+  mutating func toggle(_ item: Page.Item, list: String, _ way: Way = .phone) -> Request? {
+    guard !writing, allows(way), completion == nil, message == nil, draft == nil, addition == nil,
       let page, page.selected == list,
       page.items.contains(where: {
         $0.id == item.id && $0.revision == item.revision && $0.checked == item.checked
@@ -242,13 +360,15 @@ struct Shopping {
     else { return nil }
     conflict = false
     unconfirmed = unconfirmed ?? Change(item: item.id, revision: item.revision, checked: !item.checked)
-    var request = begin(list: list, writing: true)
+    var request = begin(list: list, writing: true, direct: way == .server)
+    request.repeated = sentBy == .server
+    unconfirmed?.way = way
     request.change = unconfirmed
     return request
   }
 
   mutating func complete(_ row: Page.Chore, list: String) -> Request? {
-    guard !writing, unconfirmed == nil, draft == nil, addition == nil,
+    guard !writing, !phoneAway, unconfirmed == nil, draft == nil, addition == nil,
       message == nil, let source = row.list,
       let page, page.selected == list, let today = page.today, row.dueOn <= today,
       source == list || list == Self.assigned,
@@ -264,7 +384,9 @@ struct Shopping {
   }
 
   mutating func clear(_ reason: String? = nil) {
-    self = Shopping()
+    let ended = accessEnded
+    self = Shopping(stored)
+    accessEnded = ended
     message = reason
   }
 
@@ -281,6 +403,7 @@ struct Shopping {
     kept = [:]
     page = nil
     updated = nil
+    restored = false
     message = nil
   }
 
@@ -299,23 +422,34 @@ struct Shopping {
       close()
       message = "Offline"
     }
+    if let list = stored?.read(at: now) {
+      (page, updated) = list
+      selection = list.page.selected
+      restored = true
+    }
   }
 
   mutating func expire(at now: Date) {
     if face?.value(at: now) == nil { face = nil }
     kept = known(at: now)
-    guard let deadline, now >= deadline else { return }
+    let list = stored?.read(at: now)
+    guard restored ? list == nil : now >= deadline ?? .distantFuture else { return }
     draft = nil
     addition = nil
     page = nil
     updated = nil
+    restored = false
   }
 
+  /// True if the page has to be read again.
   @discardableResult
   mutating func receive(_ result: [String: Any], for request: Request, at now: Date) -> Bool {
+    let status = result["status"] as? String
+    // A refusal counts even if the member left before it came.
+    if status == "denied" || status == "signedOut" { stored?.delete() }
     guard let pendingRequest = pending, pendingRequest.id == request.id else { return false }
     pending = nil
-    switch result["status"] as? String {
+    switch status {
     case "offline": disconnect(at: now)
     case "signedOut": clear("Sign in to Hub on iPhone.")
     case "reset":
@@ -328,12 +462,15 @@ struct Shopping {
       unconfirmed = nil
       conflict = true
       return true
+    case "unavailable" where sentBy == .server && page != nil && request.list == selection:
+      // The server may have made the change. Its row stays, so that it can be sent there again.
+      return request.change != nil || request.addition != nil
     case "ok":
       guard !pendingRequest.suspended else { return false }
       guard let data = try? JSONSerialization.data(withJSONObject: result),
         let incoming = try? JSONDecoder().decode(Page.self, from: data),
         !incoming.context.isEmpty,
-        context == nil || context == incoming.context,
+        request.direct || context == nil || context == incoming.context,
         request.list == nil || request.list == incoming.selected,
         (request.list == Self.todayRoute && incoming.selected == Self.todayRoute &&
           incoming.zone != nil && incoming.calendarAvailable != nil) ||
@@ -361,11 +498,16 @@ struct Shopping {
         addition = nil
       }
       if request.addition != nil { addition = nil }
-      context = incoming.context
+      if !request.direct {
+        context = incoming.context
+        phoneAway = false
+      }
       selection = incoming.selected
       page = incoming
       updated = now
+      restored = false
       keep(incoming, completed: completed, at: now)
+      store(incoming, opened: request.opened, at: now)
       face = incoming.name.map { _ in
         FaceCount(
           count: incoming.remaining.count, deadline: now.addingTimeInterval(FaceCount.lifetime))
@@ -390,6 +532,22 @@ struct Shopping {
       entry.page.lists.map(\.id) + (entry.page.chores ?? []).compactMap(\.list)
     }
     return !Set(known).isSubset(of: incoming.lists.map(\.id))
+  }
+
+  private func store(_ incoming: Page, opened: Bool, at now: Date) {
+    guard let stored, let member = stored.member else { return }
+    guard let owner = incoming.member, member.matches(owner) else {
+      stored.delete()
+      return
+    }
+    let last = stored.read(at: now)?.page.selected
+    if incoming.name != nil, opened || incoming.selected == last {
+      stored.save(incoming, at: now)
+    } else if incoming.selected != Self.todayRoute, let last,
+      !incoming.lists.contains(where: { $0.id == last })
+    {
+      stored.delete()
+    }
   }
 
   private mutating func keep(_ incoming: Page, completed: Bool, at now: Date) {

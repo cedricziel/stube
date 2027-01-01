@@ -54,7 +54,8 @@
 
   /** What stopping one share asks: it says who keeps the album, so it claims no more than happens. */
   function question(who: string, kept: AccessKept): string {
-    if (kept.throughEveryone) return texts.share.stopThroughEveryone(who, kept.losesAdding);
+    if (kept.throughEveryone)
+      return texts.share.stopThroughEveryone(who, kept.losesAdding);
     if (kept.household && kept.named) return texts.share.stopEveryone;
     return texts.share.stop(who);
   }
@@ -62,10 +63,25 @@
 
 <Button onclick={show}>{labels.share}</Button>
 
-<Dialog bind:open title={texts.share.title(title)} description={texts.share.intro(adding)}>
+<Dialog
+  bind:open
+  title={texts.share.title(title)}
+  description={texts.share.intro(adding)}
+>
   {#if open}
     {#key id}
-      <SharePanel {ctx} object={id} {formats} roles={shareRoles(adding, texts)} links={false} everyone changeRoles heading={false} confirmRemove={question} onchange={() => onchange?.(openedFor)} />
+      <SharePanel
+        {ctx}
+        object={id}
+        {formats}
+        roles={shareRoles(adding, texts)}
+        links={false}
+        everyone
+        changeRoles
+        heading={false}
+        confirmRemove={question}
+        onchange={() => onchange?.(openedFor)}
+      />
     {/key}
     <p class="backup">{texts.share.backup}</p>
     <div aria-live="polite">
@@ -77,8 +93,10 @@
       variant="primary"
       onclick={() => {
         open = false;
-      }}>{texts.share.done}</Button
+      }}
     >
+      {texts.share.done}
+    </Button>
   {/snippet}
 </Dialog>
 

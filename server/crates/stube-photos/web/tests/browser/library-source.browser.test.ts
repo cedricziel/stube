@@ -1,4 +1,9 @@
-import { BlobReader, BlobWriter, ZipWriter, type ZipWriterAddDataOptions } from "@zip.js/zip.js/index-native.js";
+import {
+  BlobReader,
+  BlobWriter,
+  ZipWriter,
+  type ZipWriterAddDataOptions,
+} from "@zip.js/zip.js/index-native.js";
 import { expect, it } from "vitest";
 import { readSelection } from "../../src/library-source.ts";
 
@@ -10,7 +15,8 @@ async function zip(
   options: ZipWriterAddDataOptions = {},
 ): Promise<File> {
   const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
-  for (const [path, text] of Object.entries(entries)) await writer.add(path, new BlobReader(new Blob([text])), options);
+  for (const [path, text] of Object.entries(entries))
+    await writer.add(path, new BlobReader(new Blob([text])), options);
   return new File([await writer.close()], name);
 }
 
@@ -23,7 +29,10 @@ it("merges_parts", async () => {
     signal,
   );
   expect(refused).toEqual([]);
-  expect(sources.map((s) => s.path)).toEqual(["Export/Holiday/a.jpg", "Export/Holiday/a.jpg.json"]);
+  expect(sources.map((s) => s.path)).toEqual([
+    "Export/Holiday/a.jpg",
+    "Export/Holiday/a.jpg.json",
+  ]);
   expect(sources.map((s) => s.part)).toEqual([1, 2]);
   expect(await (await sources[0]?.open(signal))?.text()).toBe("picture");
 });
@@ -69,7 +78,8 @@ it("stops_at_the_claimed_size", async () => {
   const view = new DataView(bytes.buffer);
   // The size in the central directory (signature PK\1\2, at 24) now says 10 bytes.
   for (let at = 0; at < bytes.length - 4; at += 1)
-    if (view.getUint32(at, true) === 0x02014b50) view.setUint32(at + 24, 10, true);
+    if (view.getUint32(at, true) === 0x02014b50)
+      view.setUint32(at + 24, 10, true);
   const { sources } = await readSelection([new File([bytes], "a.zip")], signal);
   expect(sources[0]?.size).toBe(10);
   await expect(sources[0]?.open(signal)).rejects.toThrow();
@@ -77,10 +87,15 @@ it("stops_at_the_claimed_size", async () => {
 
 it("names_a_broken_zip", async () => {
   const { sources, refused, unreadable } = await readSelection(
-    [new File(["no zip"], "part-2.zip"), await zip("a.zip", { "A/a.jpg": "x" })],
+    [
+      new File(["no zip"], "part-2.zip"),
+      await zip("a.zip", { "A/a.jpg": "x" }),
+    ],
     signal,
   );
   expect(sources).toHaveLength(1);
-  expect(refused).toEqual([{ path: "part-2.zip", reason: "This ZIP could not be read" }]);
+  expect(refused).toEqual([
+    { path: "part-2.zip", reason: "This ZIP could not be read" },
+  ]);
   expect(unreadable).toEqual(["part-2.zip"]);
 });

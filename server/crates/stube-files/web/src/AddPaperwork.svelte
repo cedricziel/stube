@@ -1,6 +1,13 @@
 <script lang="ts">
   import { type ModuleContext, ProblemError } from "@stube/sdk";
-  import { Button, Dialog, IconButton, ProblemView, Spinner, TextField } from "@stube/ui";
+  import {
+    Button,
+    Dialog,
+    IconButton,
+    ProblemView,
+    Spinner,
+    TextField,
+  } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import {
     type FileNode,
@@ -13,7 +20,13 @@
     toProblem,
   } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
-  import { BYTE_LIMIT, PAGE_LIMIT, type Page, letterPdf, readPages } from "./letter-pdf.ts";
+  import {
+    BYTE_LIMIT,
+    PAGE_LIMIT,
+    type Page,
+    letterPdf,
+    readPages,
+  } from "./letter-pdf.ts";
   import { cannotAdd, refusedToAdd } from "./moves.ts";
   import {
     type Paperwork,
@@ -27,7 +40,11 @@
   import PaperworkFields from "./PaperworkFields.svelte";
   import { frameTexts } from "./texts/frame.ts";
   import { paperworkTexts } from "./texts/paperwork.ts";
-  import { NOTHING_SHARED, SharedColumn, type SharedColumnState } from "./shared-column.ts";
+  import {
+    NOTHING_SHARED,
+    SharedColumn,
+    type SharedColumnState,
+  } from "./shared-column.ts";
   import { pathLabels } from "./shared-space.ts";
   import { uploads } from "./upload.ts";
 
@@ -72,7 +89,9 @@
   let name = $state(
     untrack(() => {
       // The day on the person's calendar, as 2026-12-28.
-      const day = new Intl.DateTimeFormat("sv-SE", { timeZone: ctx.session.timeZone });
+      const day = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: ctx.session.timeZone,
+      });
       return `${t.named(day.format(new Date()))}.pdf`;
     }),
   );
@@ -85,7 +104,9 @@
   let path = $state.raw<readonly FileNode[] | null>(null);
   /** The folder is still to be made in the last folder of `path`, at the first letter. */
   let create = $state(false);
-  let found = $state.raw<"loading" | "ready" | { readonly failed: ProblemError }>("loading");
+  let found = $state.raw<
+    "loading" | "ready" | { readonly failed: ProblemError }
+  >("loading");
   let picking = $state(false);
   let listingFailed = $state(false);
   let canAdd = $state<boolean | undefined>();
@@ -105,10 +126,13 @@
 
   const target = $derived(path?.at(-1));
   const label = $derived(create ? PAPERWORK : target ? labelOf(target) : "");
-  const where = $derived([...pathLabels(path ?? [], labelOf), ...(create ? [PAPERWORK] : [])].join(" / "));
+  const where = $derived(
+    [...pathLabels(path ?? [], labelOf), ...(create ? [PAPERWORK] : [])].join(
+      " / ",
+    ),
+  );
   const who = $derived(
-    sharing.line ||
-      (sharing.column ? t.onlyYou : t.whoUnknown),
+    sharing.line || (sharing.column ? t.onlyYou : t.whoUnknown),
   );
   $effect(() => {
     const trail = path;
@@ -119,7 +143,8 @@
   });
 
   const remembered = untrack(
-    () => `stube.files.paperwork.${JSON.stringify([ctx.session.accountId, ctx.session.householdId])}`,
+    () =>
+      `stube.files.paperwork.${JSON.stringify([ctx.session.accountId, ctx.session.householdId])}`,
   );
 
   /** The folder used last on this device, with the folders above it; null when it is gone. */
@@ -151,7 +176,9 @@
           getNode(ctx.api, home.root, signal),
           childrenNamed(ctx.api, home.root, PAPERWORK, signal),
         ]);
-        const folder = items.find((node) => node.kind === "folder" && node.name === PAPERWORK);
+        const folder = items.find(
+          (node) => node.kind === "folder" && node.name === PAPERWORK,
+        );
         path = folder ? [root, folder] : [root];
         create = !folder;
       } else picking = true;
@@ -162,7 +189,8 @@
   }
   onMount(() => void findFolder());
 
-  const isPdf = (file: File): boolean => file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  const isPdf = (file: File): boolean =>
+    file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 
   async function choose(files: readonly File[]): Promise<void> {
     notice = "";
@@ -181,7 +209,10 @@
     const { pages: read, unread } = await readPages(files.slice(0, room));
     reading = false;
     if (signal.aborted) return;
-    pages = [...pages, ...read.map((page) => ({ ...page, url: URL.createObjectURL(page.file) }))];
+    pages = [
+      ...pages,
+      ...read.map((page) => ({ ...page, url: URL.createObjectURL(page.file) })),
+    ];
     const problems = [
       ...unread.map(t.noPicture),
       ...(files.length > room ? [t.tooMany(PAGE_LIMIT)] : []),
@@ -195,7 +226,9 @@
     await tick();
     const row = list?.children[at];
     const button =
-      row?.querySelector<HTMLElement>(`[data-action="${action}"]:not(:disabled)`) ??
+      row?.querySelector<HTMLElement>(
+        `[data-action="${action}"]:not(:disabled)`,
+      ) ??
       row?.querySelector<HTMLElement>("button:not(:disabled)") ??
       input?.parentElement?.querySelector<HTMLElement>("button");
     button?.focus();
@@ -221,17 +254,18 @@
   }
 
   const nameError = $derived(
-    name.trim() === ""
-      ? t.noName
-      : /[/\\]/.test(name)
-        ? t.badName
-        : undefined,
+    name.trim() === "" ? t.noName : /[/\\]/.test(name) ? t.badName : undefined,
   );
   const bytes = $derived(pages.reduce((sum, page) => sum + page.jpeg.size, 0));
   const reason = $derived.by((): string | undefined => {
     if (!target) return t.noFolder;
     if (picking && listingFailed) return t.folderFailed(label);
-    return cannotAdd(target, labelOf(target), w.refused, picking ? canAdd : undefined);
+    return cannotAdd(
+      target,
+      labelOf(target),
+      w.refused,
+      picking ? canAdd : undefined,
+    );
   });
   const ready = $derived(
     (pdf !== undefined || pages.length > 0) &&
@@ -245,7 +279,13 @@
 
   /** The folder the letter goes to; undefined, with a notice, when the person has to look again. */
   async function folder(parent: FileNode): Promise<string | undefined> {
-    const refused = await refusedToAdd(ctx.api, parent, labelOf(parent), signal, w.refused);
+    const refused = await refusedToAdd(
+      ctx.api,
+      parent,
+      labelOf(parent),
+      signal,
+      w.refused,
+    );
     if (refused !== undefined) {
       notice = refused;
       return undefined;
@@ -258,7 +298,10 @@
     } catch (error) {
       const there = existingFolder(error);
       if (!there) {
-        notice = t.notMade(PAPERWORK, error instanceof ProblemError ? error.title : null);
+        notice = t.notMade(
+          PAPERWORK,
+          error instanceof ProblemError ? error.title : null,
+        );
         return undefined;
       }
       // Made meanwhile, and perhaps shared: who can see it has to be on the page first.
@@ -270,7 +313,11 @@
   }
 
   /** Marks the letter as paperwork, with what was typed. The letter is kept in any case. */
-  async function note(letter: FileNode, parent: string, noted: Paperwork): Promise<void> {
+  async function note(
+    letter: FileNode,
+    parent: string,
+    noted: Paperwork,
+  ): Promise<void> {
     try {
       await noteLetter(ctx.api, letter, noted);
       onfolder(parent);
@@ -279,17 +326,29 @@
     }
   }
 
-  function notNoted(error: unknown, letter: FileNode, parent: string, noted: Paperwork): void {
+  function notNoted(
+    error: unknown,
+    letter: FileNode,
+    parent: string,
+    noted: Paperwork,
+  ): void {
     if (ctx.signal.aborted) return;
     console.error(error);
     // The apps show no action with a message, so it names the other way too.
     ctx.toast(t.notNoted(letter.name, !isEmpty(noted)), {
       kind: "error",
-      action: { label: t.tryAgain, run: () => void noteAgain(letter, parent, noted) },
+      action: {
+        label: t.tryAgain,
+        run: () => void noteAgain(letter, parent, noted),
+      },
     });
   }
 
-  async function noteAgain(letter: FileNode, parent: string, noted: Paperwork): Promise<void> {
+  async function noteAgain(
+    letter: FileNode,
+    parent: string,
+    noted: Paperwork,
+  ): Promise<void> {
     const { name } = letter;
     try {
       const now = await fillPaperwork(ctx.api, letter.id, noted, ctx.signal);
@@ -300,8 +359,7 @@
       onfolder(parent);
       if (now.paperwork && !sameValues(now.paperwork, noted))
         ctx.toast(t.othersKept(name), { kind: "info" });
-      else
-        ctx.toast(t.noted(name, !isEmpty(noted)), { kind: "success" });
+      else ctx.toast(t.noted(name, !isEmpty(noted)), { kind: "success" });
     } catch (error) {
       notNoted(error, letter, parent, noted);
     }
@@ -316,10 +374,14 @@
       const parent = await folder(target);
       if (parent === undefined || signal.aborted) return;
       const typed = name.trim();
-      const file = new File([pdf ?? letterPdf(pages)], /\.pdf$/i.test(typed) ? typed : `${typed}.pdf`, {
-        type: "application/pdf",
-        ...(pdf ? { lastModified: pdf.lastModified } : {}),
-      });
+      const file = new File(
+        [pdf ?? letterPdf(pages)],
+        /\.pdf$/i.test(typed) ? typed : `${typed}.pdf`,
+        {
+          type: "application/pdf",
+          ...(pdf ? { lastModified: pdf.lastModified } : {}),
+        },
+      );
       const place = where;
       uploads.add([{ file, parent }], uploadSource, (saved) => {
         void note(saved, parent, noted);
@@ -330,7 +392,11 @@
       localStorage.setItem(remembered, parent);
       open = false;
     } catch (error) {
-      if (!signal.aborted) notice = error instanceof ProblemError ? words.refused.other(error.title) : w.unread.title;
+      if (!signal.aborted)
+        notice =
+          error instanceof ProblemError
+            ? words.refused.other(error.title)
+            : w.unread.title;
     } finally {
       busy = false;
     }
@@ -361,7 +427,7 @@
       {#if pages.length > 0}
         <ol class="pages" aria-label={t.pages} bind:this={list}>
           {#each pages as page, i (page)}
-            {@const n = i + 1}
+            {const n = $derived(i + 1)}
             <li>
               <img src={page.url} alt="" />
               <span class="name">{t.page(n)}</span>
@@ -425,7 +491,12 @@
       </p>
     {/if}
 
-    <TextField label={t.name} bind:value={name} error={nameError} disabled={busy} />
+    <TextField
+      label={t.name}
+      bind:value={name}
+      error={nameError}
+      disabled={busy}
+    />
     <fieldset>
       <legend>{t.optional}</legend>
       <PaperworkFields bind:draft locale={ctx.session.locale} disabled={busy} />
@@ -443,11 +514,14 @@
           {spaces}
           {labelOf}
           {showHidden}
-          bind:path={() => path, (next) => {
-            path = next;
-            create = false;
-            notice = "";
-          }}
+          bind:path={
+            () => path,
+            (next) => {
+              path = next;
+              create = false;
+              notice = "";
+            }
+          }
           bind:listingFailed
           bind:canAdd
           {busy}
@@ -485,7 +559,12 @@
     >
       {words.cancel}
     </Button>
-    <Button variant="primary" disabled={!ready} loading={busy} onclick={() => void add()}>
+    <Button
+      variant="primary"
+      disabled={!ready}
+      loading={busy}
+      onclick={() => void add()}
+    >
       {t.add}
     </Button>
   {/snippet}

@@ -143,7 +143,7 @@
 />
 
 {#if pending}
-  {@const action = pending}
+  {const action = $derived(pending)}
   <Dialog
     open
     title={t.account.question(action.label)}
@@ -174,7 +174,7 @@
 {/if}
 
 {#if losing}
-  {@const { here, elsewhere } = losing}
+  {const { here, elsewhere } = $derived(losing)}
   <Dialog
     open
     title={t.account.question(t.account.signOut)}

@@ -79,11 +79,7 @@
 <div class="pane" aria-busy={search.phase === "loading"}>
   <div class="status" role="status">{status}</div>
   {#if search.phase === "idle"}
-    <EmptyState
-      icon="search"
-      title={t.title}
-      description={t.about(scope)}
-    />
+    <EmptyState icon="search" title={t.title} description={t.about(scope)} />
   {:else if search.phase === "short"}
     <EmptyState
       icon="search"
@@ -91,7 +87,7 @@
       description={t.shortAbout(MIN_CHARS)}
     />
   {:else if search.phase === "failed" && search.problem}
-    <ProblemView problem={search.problem} onretry={onretry} />
+    <ProblemView problem={search.problem} {onretry} />
     {#if search.problem.type === "about:blank"}
       <div class="center"><Button onclick={onretry}>{t.tryAgain}</Button></div>
     {/if}
@@ -110,7 +106,11 @@
       />
     {/if}
   {:else}
-    <ul class="results" class:stale={search.phase === "loading"} bind:this={list} aria-label={t.results}>
+    <ul
+      class={["results", { stale: search.phase === "loading" }]}
+      bind:this={list}
+      aria-label={t.results}
+    >
       {#each search.rows as row (row.id)}
         <li class="result">
           <button
@@ -152,7 +152,11 @@
         {#if search.moreFailed}
           <p class="detail">{t.moreUnread}</p>
         {/if}
-        <Button variant="secondary" loading={search.loadingMore} onclick={onmore}>
+        <Button
+          variant="secondary"
+          loading={search.loadingMore}
+          onclick={onmore}
+        >
           {search.moreFailed ? t.tryAgain : t.more}
         </Button>
       </div>

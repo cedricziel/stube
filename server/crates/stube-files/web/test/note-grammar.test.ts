@@ -1,7 +1,12 @@
 import { type Profiler, Session } from "node:inspector";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type NoteLink, tagOf } from "../src/note-marks.ts";
-import { inLink, markdown, noteLinkOf, propertiesOf } from "../src/write/grammar.ts";
+import {
+  inLink,
+  markdown,
+  noteLinkOf,
+  propertiesOf,
+} from "../src/write/grammar.ts";
 import { posesAs } from "../src/write/live.ts";
 import cases from "./note-marks.json";
 
@@ -9,7 +14,10 @@ const session = new Session();
 beforeAll(() => {
   session.connect();
   session.post("Profiler.enable");
-  session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
+  session.post("Profiler.startPreciseCoverage", {
+    callCount: true,
+    detailed: true,
+  });
 });
 afterAll(() => {
   session.disconnect();
@@ -55,18 +63,35 @@ describe("Markdown while writing", () => {
 
   // Counts what the parser does instead of asking for a time, which depends on the computer. For a text
   // 8 times as long it is about 8 times as much, or about 64 times when each sign looks at all others.
-  it.each(["*_", "a**b ", "[", "[a](", "![[", "<", "`a ", "~~a ", "| ", "> ", "[a]: b\n", "a@"])(
-    "a_hostile_paragraph_does_not_hold_the_page_up: %j",
-    (piece) => {
-      const short = steps(piece.repeat((1 << 12) / piece.length));
-      const long = steps(piece.repeat((1 << 15) / piece.length));
-      expect(long / short).toBeLessThan(12);
-    },
-  );
+  it.each([
+    "*_",
+    "a**b ",
+    "[",
+    "[a](",
+    "![[",
+    "<",
+    "`a ",
+    "~~a ",
+    "| ",
+    "> ",
+    "[a]: b\n",
+    "a@",
+  ])("a_hostile_paragraph_does_not_hold_the_page_up: %j", (piece) => {
+    const short = steps(piece.repeat((1 << 12) / piece.length));
+    const long = steps(piece.repeat((1 << 15) / piece.length));
+    expect(long / short).toBeLessThan(12);
+  });
 
   it("a_link_poses_when_its_words_are_another_address", () => {
-    const same = ["our house", "example.org", "https://www.example.org/way?x=1", "EXAMPLE.org:443", "at 10.30"];
-    for (const words of same) expect(posesAs(words, "example.org"), words).toBe(false);
+    const same = [
+      "our house",
+      "example.org",
+      "https://www.example.org/way?x=1",
+      "EXAMPLE.org:443",
+      "at 10.30",
+    ];
+    for (const words of same)
+      expect(posesAs(words, "example.org"), words).toBe(false);
     const other = [
       "bank.example",
       "https://bank.example/in",
@@ -79,19 +104,27 @@ describe("Markdown while writing", () => {
       "example.org or bank.example",
       "kim@example.org",
     ];
-    for (const words of other) expect(posesAs(words, "example.org"), words).toBe(true);
+    for (const words of other)
+      expect(posesAs(words, "example.org"), words).toBe(true);
     expect(posesAs("kim@example.org", "kim@example.org")).toBe(false);
   });
 
   it("every_sign_that_looks_like_a_full_stop_counts_as_one", () => {
     // What confusables.txt of Unicode 18 folds to one full stop, and the ones browsers take for one.
     const dots = [
-      0x0660, 0x06f0, 0x0701, 0x0702, 0x2024, 0x3002, 0xa4f8, 0xa60e, 0xabec, 0xfe52, 0xff0e, 0xff61, 0x10a50, 0x1d16d, 0x1ecae,
+      0x0660, 0x06f0, 0x0701, 0x0702, 0x2024, 0x3002, 0xa4f8, 0xa60e, 0xabec,
+      0xfe52, 0xff0e, 0xff61, 0x10a50, 0x1d16d, 0x1ecae,
     ];
     for (const dot of dots) {
       const sign = String.fromCodePoint(dot);
-      expect(posesAs(`bank${sign}example`, "example.org"), dot.toString(16)).toBe(true);
-      expect(posesAs(`example${sign}org`, "example.org"), dot.toString(16)).toBe(false);
+      expect(
+        posesAs(`bank${sign}example`, "example.org"),
+        dot.toString(16),
+      ).toBe(true);
+      expect(
+        posesAs(`example${sign}org`, "example.org"),
+        dot.toString(16),
+      ).toBe(false);
     }
   });
 });

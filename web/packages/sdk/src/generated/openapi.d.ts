@@ -1678,7 +1678,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** @description Says whose face it is, for the whole household. With `null` it is not the person it was given to, and Stube never gives it to them again. A person without a name who has no face left is gone. */
+        /** @description Says whose face it is, for the whole household. With `null` alone it is not the person it was given to, and Stube never gives it to them again. With `null` and a `name` it is somebody new, called so. A person without a name who has no face left is gone. */
         put: operations["assignFace"];
         post?: never;
         delete?: never;
@@ -1696,6 +1696,38 @@ export interface paths {
         };
         /** @description The picture of one face in a photo the caller sees. The `ETag` changes with it. */
         get: operations["getFaceThumbnail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photos/v1/map/basemap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getMapBasemap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photos/v1/map/clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMapClusters"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2573,6 +2605,54 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["coreAdminRetryJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/module-packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["coreAdminListModulePackages"];
+        put?: never;
+        post: operations["coreAdminRequestModulePackage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/module-packages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["coreAdminDiscardModulePackage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/module-packages/{id}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["coreAdminApproveModulePackage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3892,6 +3972,23 @@ export interface paths {
         get: operations["getRun"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/v1/runs/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Retry a failed run of one of your own workflow rules. An item already on the list is not added twice. Only a run shown as failed for a temporary failure or interrupted can be retried while its rule is on and unchanged since the run and the run is still kept. If access to the source was removed and given back, retry can be refused. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. */
+        post: operations["retryRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6303,6 +6400,71 @@ export interface components {
             /** @description The module version. */
             version: string;
         };
+        /** @description One version of a module that somebody asked for. */
+        ModulePackage: {
+            /** @description What the module can do; empty until it was checked. */
+            actions: components["schemas"]["ModulePackageAction"][];
+            /** @description Why it failed. */
+            failure?: string | null;
+            /** @description What does not fit, for the module's author. */
+            failure_detail?: string | null;
+            /** @description The version's UUID on this server. */
+            id: string;
+            /** @description The module's ID, once it was checked. */
+            module_id?: string | null;
+            /** @description The module's name, once it was checked. */
+            module_name?: string | null;
+            /**
+             * @description Why an approved version does not run: `restart-needed`, `installing-off`, `disabled`,
+             *     `damaged`, `replaced-by-folder`, `folder-unreadable` or `cannot-run`.
+             */
+            not_running?: string | null;
+            /** @description The repository, as `owner/name`. */
+            repository: string;
+            /**
+             * Format: date-time
+             * @description When somebody asked for it.
+             */
+            requested_at: string;
+            /** @description Whether the server runs it now. */
+            running: boolean;
+            /** @description The SHA-256 over both files in hexadecimal, once they were checked. */
+            sha256?: string | null;
+            /** @description `fetching`, `checking`, `failed`, `ready`, `approved` or `retired`. */
+            state: string;
+            /** @description The version. */
+            version: string;
+        };
+        /** @description What one action of a module can do. */
+        ModulePackageAction: {
+            /** @description The action's name. */
+            action: string;
+            /** @description Whether an assistant asks the member before every call. */
+            asks: boolean;
+            /** @description What assistants are told about it. */
+            description: string;
+            /** @description What it does to records: `read`, `write` or `delete`. */
+            effect: string;
+            /** @description Its title. */
+            title: string;
+        };
+        /** @description Approves the version that was shown. */
+        ModulePackageApproval: {
+            /** @description The version's `sha256` as it was shown. */
+            sha256: string;
+        };
+        /** @description Asks for one version of a module. */
+        ModulePackageRequest: {
+            /** @description The public repository on GitHub, as `owner/name` or its address. */
+            repository: string;
+            /** @description The exact version, such as `1.2.0`. */
+            version: string;
+        };
+        /** @description The versions of modules on this server, newest first. */
+        ModulePackages: {
+            /** @description The versions. */
+            items: components["schemas"]["ModulePackage"][];
+        };
         /** @description The response of an accepted purge. */
         ModulePurgeAccepted: {
             /** @description The job that deletes the data. */
@@ -7070,6 +7232,8 @@ export interface components {
         };
         /** @description Whose face it is. */
         PhotosAssignFace: {
+            /** @description With `person` as `null`: it is somebody new, called so. 1 to 100 characters, trimmed. */
+            name?: string | null;
             /**
              * @description The global id, `stube:photos:person:<uuid>`; `null` when it is not the person it was
              *     given to, nor anybody the caller could name.
@@ -7217,6 +7381,38 @@ export interface components {
             own: {
                 [key: string]: string;
             };
+        };
+        /** @description Photos that were taken near each other. */
+        PhotosMapCluster: {
+            /**
+             * @description The smallest box around the photos, `west,south,east,north`, as `bbox` takes it. No photo
+             *     of another cluster lies in it.
+             */
+            area: string;
+            /** Format: int64 */
+            count: number;
+            cover: components["schemas"]["PhotosMapCover"];
+            /**
+             * Format: double
+             * @description The mean position of the photos.
+             */
+            latitude: number;
+            /** Format: double */
+            longitude: number;
+            /** @description The place that all the photos share: a city, or else only a region or a country. */
+            place?: components["schemas"]["PhotosAssetPlace"];
+        };
+        /** @description The photos in a box of the map, grouped by where they were taken. */
+        PhotosMapClusters: {
+            /** @description The biggest first. */
+            clusters: components["schemas"]["PhotosMapCluster"][];
+        };
+        /** @description The newest photo of a cluster. */
+        PhotosMapCover: {
+            /** @description The global asset id. */
+            id: string;
+            /** @description The `v` of its thumbnail's address. */
+            thumb_v: string;
         };
         /** @description Who is the same person. */
         PhotosMergePersons: {
@@ -17607,6 +17803,130 @@ export interface operations {
             };
         };
     };
+    getMapBasemap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A GeoJSON FeatureCollection with the features land, lakes, borders and places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/geo+json": string;
+                };
+            };
+            /** @description The map has not changed */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMapClusters: {
+        parameters: {
+            query: {
+                /** @description The box of the map in degrees: west,south,east,north. West is greater than east when it crosses the 180th meridian */
+                bbox: string;
+                /** @description 0 to 20. The world is 2^(zoom + 2) cells wide, and photos in one cell are one cluster. The cells are larger when the box holds more than 2000 of them */
+                zoom: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The photos of the caller's library in the box, by where they were taken */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosMapClusters"];
+                };
+            };
+            /** @description The box or the zoom is invalid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Share links cannot see where photos were taken */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The visible library exceeds the configured limit */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPersons: {
         parameters: {
             query?: {
@@ -18521,6 +18841,8 @@ export interface operations {
     listTimelineBuckets: {
         parameters: {
             query?: {
+                /** @description A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person */
+                bbox?: string;
                 /** @description photo or video */
                 kind?: string;
                 /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
@@ -18550,7 +18872,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The view, kind or person is invalid */
+            /** @description The view, kind, person or box is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -18601,6 +18923,8 @@ export interface operations {
     getTimelineBucket: {
         parameters: {
             query?: {
+                /** @description A box of the map in degrees, west,south,east,north: all photos of the caller's library taken in it, the archive included, instead of a view or a person */
+                bbox?: string;
                 /** @description photo or video */
                 kind?: string;
                 /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
@@ -18633,7 +18957,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The month, view, kind or person is invalid */
+            /** @description The month, view, kind, person or box is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -22865,6 +23189,293 @@ export interface operations {
                 };
             };
             /** @description Job cannot be retried */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminListModulePackages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModulePackages"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminRequestModulePackage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModulePackageRequest"];
+            };
+        };
+        responses: {
+            /** @description The version, which is fetched now */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModulePackage"];
+                };
+            };
+            /** @description Not an exact version on GitHub */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many versions wait, or installing is off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminDiscardModulePackage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The version's UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version and its files are gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version was approved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminApproveModulePackage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The version's UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModulePackageApproval"];
+            };
+        };
+        responses: {
+            /** @description The version, which runs after a restart */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModulePackage"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such version */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not the version that was shown, or its ID belongs to another module */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -29566,8 +30177,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: {
-                            /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, created_at and updated_at are omitted. */
+                            /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
                             available: boolean;
+                            /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
+                            can_retry?: boolean;
                             /**
                              * Format: date-time
                              * @description When the run was created. Omitted when available is false.
@@ -29576,10 +30189,10 @@ export interface operations {
                             /** @description Global run ID in the form stube:workflows:run:<UUID> */
                             id: string;
                             /**
-                             * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; not_accepted when the action did not accept the request. Null while waiting or after success. Omitted when available is false.
+                             * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; interrupted when its work ended before the run could report a result, for example because the work was cancelled or the worker stopped; not_accepted when the action did not accept the request or refused it. Null while waiting or after success. Omitted when available is false.
                              * @enum {string|null}
                              */
-                            reason?: "rule_changed" | "access_ended" | "temporary_failure" | "not_accepted" | null;
+                            reason?: "rule_changed" | "access_ended" | "temporary_failure" | "interrupted" | "not_accepted" | null;
                             /** @description Global rule ID in the form stube:workflows:rule:<UUID> */
                             rule_id: string;
                             /**
@@ -29665,8 +30278,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, created_at and updated_at are omitted. */
+                        /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
                         available: boolean;
+                        /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
+                        can_retry?: boolean;
                         /**
                          * Format: date-time
                          * @description When the run was created. Omitted when available is false.
@@ -29675,10 +30290,10 @@ export interface operations {
                         /** @description Global run ID in the form stube:workflows:run:<UUID> */
                         id: string;
                         /**
-                         * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; not_accepted when the action did not accept the request. Null while waiting or after success. Omitted when available is false.
+                         * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; interrupted when its work ended before the run could report a result, for example because the work was cancelled or the worker stopped; not_accepted when the action did not accept the request or refused it. Null while waiting or after success. Omitted when available is false.
                          * @enum {string|null}
                          */
-                        reason?: "rule_changed" | "access_ended" | "temporary_failure" | "not_accepted" | null;
+                        reason?: "rule_changed" | "access_ended" | "temporary_failure" | "interrupted" | "not_accepted" | null;
                         /** @description Global rule ID in the form stube:workflows:rule:<UUID> */
                         rule_id: string;
                         /**
@@ -29716,6 +30331,117 @@ export interface operations {
             };
             /** @description Unknown, hidden or another member's run */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    retryRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Run UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, now waiting for a new attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, can_retry, created_at and updated_at are omitted. */
+                        available: boolean;
+                        /** @description True when the run may be retried: it is shown as failed for temporary_failure or interrupted, it was started by a workflow rule, and that rule is on and unchanged since the run. A retry can still be refused, for example when the run is no longer kept or when access to the source was removed and given back. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only. Omitted when available is false. */
+                        can_retry?: boolean;
+                        /**
+                         * Format: date-time
+                         * @description When the run was created. Omitted when available is false.
+                         */
+                        created_at?: string;
+                        /** @description Global run ID in the form stube:workflows:run:<UUID> */
+                        id: string;
+                        /**
+                         * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; interrupted when its work ended before the run could report a result, for example because the work was cancelled or the worker stopped; not_accepted when the action did not accept the request or refused it. Null while waiting or after success. Omitted when available is false.
+                         * @enum {string|null}
+                         */
+                        reason?: "rule_changed" | "access_ended" | "temporary_failure" | "interrupted" | "not_accepted" | null;
+                        /** @description Global rule ID in the form stube:workflows:rule:<UUID> */
+                        rule_id: string;
+                        /**
+                         * @description The run's state. When available is false this is always stopped.
+                         * @enum {string}
+                         */
+                        status: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "stopped";
+                        /** @description True means the item may already be on the list. False on a succeeded run means it was added; on any other run it was not added. Omitted when available is false. */
+                        uncertain?: boolean;
+                        /**
+                         * Format: date-time
+                         * @description When the run last changed. Omitted when available is false.
+                         */
+                        updated_at?: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing workflow scope, the source or list of the run is not available, or access to the source was removed and given back, which ended the run's permission. After the rule is turned off and on again, this run can no longer be retried; the rule works for later additions only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown, hidden or another member's run */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The rule is off or changed since the run, the run cannot be retried, or it is no longer kept */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

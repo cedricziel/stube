@@ -3,7 +3,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
 import type { ApiAccess } from "@stube/sdk";
 import PhotoTile from "../src/PhotoTile.svelte";
-import { assetLabel, thumbnailUrl, type TimelineAsset } from "../src/timeline.ts";
+import {
+  assetLabel,
+  thumbnailUrl,
+  type TimelineAsset,
+} from "../src/timeline.ts";
 
 const asset: TimelineAsset = {
   id: "stube:photos:asset:00000000-0000-7000-8000-000000000007",
@@ -17,14 +21,22 @@ const asset: TimelineAsset = {
   thumbhash: null,
   thumb_v: "1",
 };
-const api = { fetch: () => Promise.reject(new Error("unused")), mediaUrl: (path: string) => path } as ApiAccess;
+const api = {
+  fetch: () => Promise.reject(new Error("unused")),
+  mediaUrl: (path: string) => path,
+} as ApiAccess;
 const place = { top: 120, left: 25, width: 25, height: 90 };
 
 const tile = () => screen.getByRole("option");
 
 describe("PhotoTile", () => {
   it("tile_is_an_option_with_the_asset_id_label_and_place", () => {
-    render(PhotoTile, { asset, api, failed: new SvelteSet<string>(), ...place });
+    render(PhotoTile, {
+      asset,
+      api,
+      failed: new SvelteSet<string>(),
+      ...place,
+    });
 
     expect(tile().id).toBe("asset-00000000-0000-7000-8000-000000000007");
     expect(tile().getAttribute("aria-label")).toBe(assetLabel(asset));
@@ -34,11 +46,18 @@ describe("PhotoTile", () => {
     expect(tile().style.left).toBe("25%");
     expect(tile().style.width).toBe("25%");
     expect(tile().style.height).toBe("90px");
-    expect(screen.getByRole("img").getAttribute("src")).toBe(thumbnailUrl(api, asset));
+    expect(screen.getByRole("img").getAttribute("src")).toBe(
+      thumbnailUrl(api, asset),
+    );
   });
 
   it("tile_shows_the_selection_mark_only_while_selecting", () => {
-    const view = render(PhotoTile, { asset, api, failed: new SvelteSet<string>(), ...place });
+    const view = render(PhotoTile, {
+      asset,
+      api,
+      failed: new SvelteSet<string>(),
+      ...place,
+    });
     expect(tile().querySelector(".mark")).toBeNull();
 
     void view.rerender({ selecting: true, picked: true });
@@ -49,7 +68,13 @@ describe("PhotoTile", () => {
   });
 
   it("tile_marks_the_active_photo", () => {
-    render(PhotoTile, { asset, api, failed: new SvelteSet<string>(), ...place, active: true });
+    render(PhotoTile, {
+      asset,
+      api,
+      failed: new SvelteSet<string>(),
+      ...place,
+      active: true,
+    });
 
     expect(tile().classList.contains("active")).toBe(true);
   });
@@ -64,7 +89,9 @@ describe("PhotoTile", () => {
       expect(tile().textContent).toContain("Preview unavailable");
     });
     expect(screen.queryByRole("img")).toBeNull();
-    expect(tile().getAttribute("aria-label")).toBe(`${assetLabel(asset)}, preview unavailable`);
+    expect(tile().getAttribute("aria-label")).toBe(
+      `${assetLabel(asset)}, preview unavailable`,
+    );
     first.unmount();
 
     render(PhotoTile, { asset, api, failed, ...place });
@@ -86,9 +113,10 @@ describe("PhotoTile", () => {
       ...place,
     });
 
-    expect(tile().querySelector(".badge.video")?.textContent.trim()).toBe("1:05");
+    expect(tile().querySelector(".badge.video")?.textContent.trim()).toBe(
+      "1:05",
+    );
     expect(tile().querySelector(".badge.favourite")).not.toBeNull();
     expect(tile().getAttribute("aria-label")).toContain(", 1:05, favourite");
   });
 });
-

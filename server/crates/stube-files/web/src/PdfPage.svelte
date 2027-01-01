@@ -2,7 +2,15 @@
   import { untrack } from "svelte";
   import type { HTMLButtonAttributes } from "svelte/elements";
   import { Popover, Spinner } from "@stube/ui";
-  import { type Paper, PdfError, type PdfLink, drawPage, freeCanvas, layText, linksOf } from "./pdf.ts";
+  import {
+    type Paper,
+    PdfError,
+    type PdfLink,
+    drawPage,
+    freeCanvas,
+    layText,
+    linksOf,
+  } from "./pdf.ts";
   import { paperTexts } from "./texts/paper.ts";
 
   /** One page of a PDF: its picture, its words over it and its links. It frees them when it leaves. */
@@ -131,14 +139,19 @@
           type="button"
           class="link"
           aria-label={t.linkTo(link.says)}
-          style="{props.style ?? ''};left:{link.left}%;top:{link.top}%;width:{link.width}%;height:{link.height}%"
+          style="{props.style ??
+            ''};left:{link.left}%;top:{link.top}%;width:{link.width}%;height:{link.height}%"
         ></button>
       {/snippet}
-      <a href={link.href} target="_blank" rel="noopener noreferrer">{t.open(link.says)}</a>
+      <a href={link.href} target="_blank" rel="noopener noreferrer">
+        {t.open(link.says)}
+      </a>
     </Popover>
   {/each}
   {#if phase === "waiting"}
-    <div class="over"><div class="says"><Spinner label={t.loadingPage(number)} /></div></div>
+    <div class="over">
+      <div class="says"><Spinner label={t.loadingPage(number)} /></div>
+    </div>
   {:else if phase === "failed"}
     <div class="over"><p class="says">{t.pageFailed}</p></div>
   {/if}
@@ -229,8 +242,11 @@
     --font-height: 0;
     --scale-x: 1;
     --rotate: 0deg;
-    font-size: calc(var(--total-scale-factor) * var(--min-font-size) * var(--font-height));
-    transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(calc(1 / var(--min-font-size)));
+    font-size: calc(
+      var(--total-scale-factor) * var(--min-font-size) * var(--font-height)
+    );
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+      scale(calc(1 / var(--min-font-size)));
   }
   .words :global(::selection) {
     color: transparent;

@@ -23,7 +23,7 @@ stube-jobs.workspace = true
 stube-sandbox.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 tracing = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio = { workspace = true, features = ["fs", "io-util", "sync", "time"] }
 uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]

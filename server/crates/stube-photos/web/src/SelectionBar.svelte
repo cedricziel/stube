@@ -56,7 +56,8 @@
       return;
     }
     // The action that had the focus is in "More" now: that is where it went.
-    if (held && !held.isConnected) row?.querySelector<HTMLElement>(".more button")?.focus();
+    if (held && !held.isConnected)
+      row?.querySelector<HTMLElement>(".more button")?.focus();
   }
 
   /** The actions in the order they give up their place. */
@@ -64,7 +65,9 @@
     ...actions.filter((action) => !action.keep).reverse(),
     ...actions.filter((action) => action.keep).reverse(),
   ]);
-  const gone = $derived(new Set(leaving.slice(0, over).map((action) => action.id)));
+  const gone = $derived(
+    new Set(leaving.slice(0, over).map((action) => action.id)),
+  );
   const shown = $derived(actions.filter((action) => !gone.has(action.id)));
   /** Download stands after the main actions. A button must not change sides, or it loses focus. */
   const main = $derived(shown.filter((action) => action.keep));
@@ -80,7 +83,9 @@
     return !!bar && bar.scrollWidth > bar.clientWidth;
   };
 
-  const words = $derived(`${String(count)} ${actions.map((action) => action.label).join()}`);
+  const words = $derived(
+    `${String(count)} ${actions.map((action) => action.label).join()}`,
+  );
   /** True once there is something to measure; reading it names what a new measure follows. */
   const changed = (): boolean => words !== "" && width >= 0;
   $effect.pre(() => {
@@ -103,7 +108,8 @@
       // What measuring itself takes out and puts back says nothing new.
       const news = records.some((record) =>
         [...record.addedNodes].some(
-          (node) => node instanceof Element && !node.hasAttribute("data-bar-action"),
+          (node) =>
+            node instanceof Element && !node.hasAttribute("data-bar-action"),
         ),
       );
       if (!news) return;
@@ -136,8 +142,10 @@
     disabled={action.disabled}
     aria-pressed={action.pressed}
     aria-describedby={action.describedby}
-    onclick={action.onselect}>{action.label}</Button
+    onclick={action.onselect}
   >
+    {action.label}
+  </Button>
 {/snippet}
 
 <div class="selection-bar" bind:this={row}>
@@ -161,7 +169,9 @@
     </span>
   </Toolbar>
   {@render extra?.()}
-  {#if note}<p class="note" aria-hidden="true" data-selection-note>{note}</p>{/if}
+  {#if note}<p class="note" aria-hidden="true" data-selection-note>
+      {note}
+    </p>{/if}
 </div>
 
 <style>

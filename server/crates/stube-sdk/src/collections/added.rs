@@ -610,6 +610,207 @@ impl Added {
     }
 }
 
+/// A table with the deleted rows of a module.
+#[derive(Debug, Clone, Copy)]
+pub struct DeletionTable {
+    /// The table's name.
+    pub table: &'static str,
+    /// The column with the ID of the collection that the row was in.
+    pub collection: &'static str,
+    /// The column with the time of the deletion.
+    pub time: &'static str,
+    /// The `uuid[]` column with the accounts that [`Deletions::seen_by`] named.
+    pub people: &'static str,
+}
+
+/// Who may still see what was deleted from an [`Added`] collection: those who saw the
+/// collection then, and since. The rows are the module's own.
+#[derive(Debug, Clone, Copy)]
+pub struct Deletions {
+    subscriber: &'static str,
+    added: Added,
+    tables: &'static [DeletionTable],
+}
+
+impl Deletions {
+    /// The deletions in the collections of `added`. `subscriber` names the event subscriber
+    /// and never changes, because its place among the events belongs to that name.
+    ///
+    /// # Panics
+    /// When a table or column is not a plain lower-case name.
+    #[must_use]
+    pub const fn new(
+        subscriber: &'static str,
+        added: Added,
+        tables: &'static [DeletionTable],
+    ) -> Self {
+        let mut at = 0;
+        while at < tables.len() {
+            let names = tables[at];
+            super::plain(names.table);
+            super::plain(names.collection);
+            super::plain(names.time);
+            super::plain(names.people);
+            at += 1;
+        }
+        Self {
+            subscriber,
+            added,
+            tables,
+        }
+    }
+
+    /// Everyone who sees the collection now, its owner included, to store with a row that is
+    /// deleted now. `None` for a private or household collection, where nobody comes later by
+    /// a share.
+    ///
+    /// # Errors
+    /// Refuses a collection that is unknown or deleted. Propagates database and authorization
+    /// failures.
+    pub async fn seen_by(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        collection: Option<Uuid>,
+    ) -> Result<Option<Vec<Uuid>>, Problem> {
+        let Some(id) = collection else {
+            return Ok(None);
+        };
+        let added: Option<bool> = sqlx::query_scalar(self.added.sql(
+            "SELECT added FROM {table} WHERE household_id=$1 AND id=$2 AND deleted_at IS NULL",
+        ))
+        .bind(tx.household().uuid())
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(failed)?;
+        if !added.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
+            return Ok(None);
+        }
+        Ok(Some(self.added.audience(ctx, tx, id).await?.accounts))
+    }
+
+    /// Adds the subscriber that hides older rows from people whose access ended, also when it
+    /// is given back, and from those who left the household. `ctx` is set when the module
+    /// starts.
+    pub fn contribute(self, c: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>) {
+        let types = [
+            "dev.stube.core.share.created",
+            "dev.stube.core.share.updated",
+            "dev.stube.core.share.deleted",
+            "dev.stube.core.share.left",
+            REMOVED,
+        ];
+        let handler = Arc::new(Shares {
+            deletions: self,
+            ctx,
+        });
+        c.add(EventSubscriber::new(self.subscriber, types, handler));
+    }
+
+    async fn hide(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        collection: Uuid,
+        gained: &[Uuid],
+        before: OffsetDateTime,
+    ) -> Result<(), Problem> {
+        let mut people = self.added.audience(ctx, tx, collection).await?.accounts;
+        people.retain(|person| !gained.contains(person));
+        for names in self.tables {
+            let sql = names.sql(
+                "UPDATE {table} SET {people}=ARRAY(
+                     SELECT person FROM unnest({people}) AS person WHERE person=ANY($2))
+                 WHERE {collection}=$1 AND {time}<$3 AND NOT {people}<@$2",
+            );
+            sqlx::query(sql)
+                .bind(collection)
+                .bind(&people)
+                .bind(before)
+                .execute(tx.conn())
+                .await
+                .map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// Someone who left finds nothing older when they come back.
+    async fn forget(
+        self,
+        tx: &mut HouseholdTx,
+        who: Uuid,
+        before: OffsetDateTime,
+    ) -> Result<(), Problem> {
+        for names in self.tables {
+            let sql = names.sql(
+                "UPDATE {table} SET {people}=array_remove({people},$1)
+                 WHERE $1=ANY({people}) AND {time}<$2",
+            );
+            sqlx::query(sql)
+                .bind(who)
+                .bind(before)
+                .execute(tx.conn())
+                .await
+                .map_err(failed)?;
+        }
+        Ok(())
+    }
+}
+
+impl DeletionTable {
+    fn sql(self, statement: &str) -> AssertSqlSafe<String> {
+        AssertSqlSafe(
+            statement
+                .replace("{table}", self.table)
+                .replace("{collection}", self.collection)
+                .replace("{time}", self.time)
+                .replace("{people}", self.people),
+        )
+    }
+}
+
+struct Shares {
+    deletions: Deletions,
+    ctx: Arc<OnceLock<ModuleCtx>>,
+}
+
+impl EventHandler for Shares {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let code = |code| ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED);
+            let named = |field| event.data[field].as_str()?.parse::<GlobalId>().ok();
+            let (deletions, added) = (self.deletions, self.deletions.added);
+            if event.type_ == REMOVED {
+                let account = named("account").ok_or_else(|| code("account"))?;
+                let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
+                let done = deletions.forget(tx, account.uuid(), event.time).await;
+                return done.map_err(|_| code("deletions"));
+            }
+            let Some(collection) = named("object")
+                .filter(|id| id.module() == added.module && id.type_name() == added.name)
+            else {
+                return Ok(());
+            };
+            let ctx = self.ctx.get().ok_or_else(|| code("not-ready"))?;
+            let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
+            // An expired share ends without an event, so a new one counts, too.
+            let gained = event.data["newly_viewing"].as_array().into_iter().flatten();
+            let gained: Vec<Uuid> = gained
+                .filter_map(|who| who.as_str()?.rsplit(':').next()?.parse().ok())
+                .collect();
+            deletions
+                .hide(ctx, tx, collection.uuid(), &gained, event.time)
+                .await
+                .map_err(|_| code("deletions"))
+        })
+    }
+}
+
 const REMOVED: &str = "dev.stube.core.membership.removed";
 const ACCOUNT_DELETED: &str = "dev.stube.core.account.deleted";
 

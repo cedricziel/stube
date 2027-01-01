@@ -42,14 +42,20 @@ function open(server = notes()) {
     api: {
       ...SPACES,
       "GET /api/v1/ui/manifest": { modules: [] },
-      ...folder(DOCS, [node(NOTE, "Route.MD"), node(fileId(9), "Other.md")], [node(HOME, "")]),
+      ...folder(
+        DOCS,
+        [node(NOTE, "Route.MD"), node(fileId(9), "Other.md")],
+        [node(HOME, "")],
+      ),
     },
   });
   const api: ApiAccess = {
     mediaUrl: (path) => `https://stube.test${path}`,
     fetch: async (path, init = {}) =>
       (await server.route(path, init)) ??
-      (path.startsWith("/api/v1/uploads") ? server.upload(path, init) : base.api.fetch(path, init)),
+      (path.startsWith("/api/v1/uploads")
+        ? server.upload(path, init)
+        : base.api.fetch(path, init)),
   };
   const handle = mount(el, { ...base, api });
   cleanup.push(() => handle.unmount());
@@ -64,11 +70,13 @@ async function edit(server = notes()) {
   const type = (value: string): void => {
     write(editor, value);
   };
-  const save = (): HTMLElement => win.ui.getByRole("button", { name: "Save note" });
+  const save = (): HTMLElement =>
+    win.ui.getByRole("button", { name: "Save note" });
   return { ...win, editor, type, save };
 }
 
-const note = (server: ReturnType<typeof notes>) => server.files.get(pathId(NOTE));
+const note = (server: ReturnType<typeof notes>) =>
+  server.files.get(pathId(NOTE));
 const texts = (server: ReturnType<typeof notes>) =>
   [...server.files.values()].map(({ name, text }) => [name, text]);
 
@@ -109,11 +117,17 @@ describe("Saving a note in place", () => {
         "Someone else changed Route.MD since you opened it, so nothing was overwritten. Your text is saved as Route (1).MD. Save note now updates Route (1).MD.",
       ),
     ).toBeTruthy();
-    expect(texts(server)).toEqual([["Route.MD", "# Theirs"], ["Route (1).MD", "# Mine"]]);
+    expect(texts(server)).toEqual([
+      ["Route.MD", "# Theirs"],
+      ["Route (1).MD", "# Mine"],
+    ]);
     type("# Mine, later");
     fireEvent.click(save());
     expect(await ui.findByText("Saved Route (1).MD.")).toBeTruthy();
-    expect(texts(server)).toEqual([["Route.MD", "# Theirs"], ["Route (1).MD", "# Mine, later"]]);
+    expect(texts(server)).toEqual([
+      ["Route.MD", "# Theirs"],
+      ["Route (1).MD", "# Mine, later"],
+    ]);
     // Everything is in the folder, so closing leaves no draft behind.
     fireEvent.click(ui.getByRole("button", { name: "Close" }));
     await waitFor(() => {
@@ -150,7 +164,9 @@ describe("Saving a note in place", () => {
     type("# There");
     fireEvent.click(save());
     expect(
-      await ui.findByText("Saved Way.md. It was renamed or moved since you opened it."),
+      await ui.findByText(
+        "Saved Way.md. It was renamed or moved since you opened it.",
+      ),
     ).toBeTruthy();
   });
 
@@ -158,19 +174,27 @@ describe("Saving a note in place", () => {
     [404, "not-found", "You can no longer open this note."],
     [403, "forbidden", "You can view this note but not change it."],
     [507, "insufficient-storage", "There isn't enough storage space."],
-  ] as const)("keeps_the_draft_when_refused with %i", async (status, type_, message) => {
-    const { ui, server, type, save } = await edit();
-    server.state.fail = () => problem(status, `urn:stube:problem:${type_}`, "Refused");
-    type("# Kept");
-    fireEvent.click(save());
-    expect(
-      await ui.findByText(`${message} Nothing was saved. Your text is still here.`),
-    ).toBeTruthy();
-    expect(texts(server)).toEqual([["Route.MD", "# Start"]]);
-    fireEvent.click(ui.getByRole("button", { name: "Close" }));
-    fireEvent.click(await ui.findByRole("button", { name: "Resume note" }));
-    expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Kept");
-  });
+  ] as const)(
+    "keeps_the_draft_when_refused with %i",
+    async (status, type_, message) => {
+      const { ui, server, type, save } = await edit();
+      server.state.fail = () =>
+        problem(status, `urn:stube:problem:${type_}`, "Refused");
+      type("# Kept");
+      fireEvent.click(save());
+      expect(
+        await ui.findByText(
+          `${message} Nothing was saved. Your text is still here.`,
+        ),
+      ).toBeTruthy();
+      expect(texts(server)).toEqual([["Route.MD", "# Start"]]);
+      fireEvent.click(ui.getByRole("button", { name: "Close" }));
+      fireEvent.click(await ui.findByRole("button", { name: "Resume note" }));
+      expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe(
+        "# Kept",
+      );
+    },
+  );
 
   it("saves_a_copy_on_purpose", async () => {
     const { ui, server, type } = await edit();
@@ -180,7 +204,10 @@ describe("Saving a note in place", () => {
       expect(server.creates).toEqual(["Route.MD"]);
     });
     await uploads.idle();
-    expect(texts(server)).toEqual([["Route.MD", "# Start"], ["Route (1).MD", "# Beside"]]);
+    expect(texts(server)).toEqual([
+      ["Route.MD", "# Start"],
+      ["Route (1).MD", "# Beside"],
+    ]);
     expect(server.puts).toEqual([]);
   });
 
@@ -197,7 +224,9 @@ describe("Saving a note in place", () => {
     fireEvent.click(ui.getByRole("button", { name: "Close" }));
     release();
     await waitFor(() => {
-      expect(ctx.calls.toast.at(-1)?.message).toContain("Your text is saved as Route (1).MD.");
+      expect(ctx.calls.toast.at(-1)?.message).toContain(
+        "Your text is saved as Route (1).MD.",
+      );
     });
   });
 
@@ -216,12 +245,17 @@ describe("Saving a note in place", () => {
     const again = await ui.findByRole("textbox", { name: /^Text of/ });
     uploads.resume();
     expect(
-      await ui.findByText("Shopping.md was created in Docs. Save note now updates it."),
+      await ui.findByText(
+        "Shopping.md was created in Docs. Save note now updates it.",
+      ),
     ).toBeTruthy();
     write(again, "Milk and eggs");
     fireEvent.click(ui.getByRole("button", { name: "Save note" }));
     expect(await ui.findByText("Saved Shopping.md.")).toBeTruthy();
-    expect(texts(server)).toEqual([["Route.MD", "# Start"], ["Shopping.md", "Milk and eggs"]]);
+    expect(texts(server)).toEqual([
+      ["Route.MD", "# Start"],
+      ["Shopping.md", "Milk and eggs"],
+    ]);
   });
 
   it("offers_only_a_copy_without_a_version", async () => {

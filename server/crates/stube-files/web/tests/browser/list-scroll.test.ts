@@ -42,7 +42,8 @@ async function open(width: number, height: number) {
   await page.viewport(width, height);
   // The window the shell gives a module: a box of a fixed height around the mount point.
   const box = document.createElement("div");
-  box.style.cssText = "display: grid; grid-template-rows: minmax(0, 1fr); height: 100vh";
+  box.style.cssText =
+    "display: grid; grid-template-rows: minmax(0, 1fr); height: 100vh";
   const el = document.createElement("div");
   box.append(el);
   document.body.replaceChildren(box);
@@ -81,7 +82,11 @@ const listed = (ctx: { calls: { api: string[] } }): string[] =>
   ctx.calls.api.filter((call) => call.startsWith(childrenPath(HOME)));
 
 /** Waits until `next` is there, below `height`, the list's height before it was asked for. */
-const grows = ({ ctx, list }: Opened, next: string, height: number): Promise<void> =>
+const grows = (
+  { ctx, list }: Opened,
+  next: string,
+  height: number,
+): Promise<void> =>
   waitFor(() => {
     expect(listed(ctx).at(-1)).toBe(next);
     // More than the one row that says that it is loading.
@@ -149,32 +154,46 @@ const SIZES = [
 ] as const;
 
 describe("A long folder", () => {
-  it.each(SIZES)("draws_every_row_it_is_scrolled_to_in_%s", async (_, width, height) => {
-    await scrollsThrough(await open(width, height));
-  });
+  it.each(SIZES)(
+    "draws_every_row_it_is_scrolled_to_in_%s",
+    async (_, width, height) => {
+      await scrollsThrough(await open(width, height));
+    },
+  );
 
-  it.each(SIZES)("draws_every_tile_in_the_grid_of_%s", async (_, width, height) => {
-    const opened = await open(width, height);
-    const { el, list } = opened;
-    // A narrow pane keeps the view switch in More.
-    const direct = el.querySelector<HTMLButtonElement>('button[aria-label="Show as grid"]');
-    if (direct) direct.click();
-    else {
-      await userEvent.click(page.getByRole("button", { name: "More" }));
-      await userEvent.click(page.getByRole("menuitem", { name: "Show as grid" }));
-    }
-    await waitFor(() => {
-      expect(list().querySelector(".tile")).not.toBeNull();
-      filled(list());
-    });
-    await scrollsThrough(opened);
-  });
+  it.each(SIZES)(
+    "draws_every_tile_in_the_grid_of_%s",
+    async (_, width, height) => {
+      const opened = await open(width, height);
+      const { el, list } = opened;
+      // A narrow pane keeps the view switch in More.
+      const direct = el.querySelector<HTMLButtonElement>(
+        'button[aria-label="Show as grid"]',
+      );
+      if (direct) direct.click();
+      else {
+        await userEvent.click(page.getByRole("button", { name: "More" }));
+        await userEvent.click(
+          page.getByRole("menuitem", { name: "Show as grid" }),
+        );
+      }
+      await waitFor(() => {
+        expect(list().querySelector(".tile")).not.toBeNull();
+        filled(list());
+      });
+      await scrollsThrough(opened);
+    },
+  );
 
   it("follows_end_page_down_and_home", async () => {
     const opened = await open(1000, 600);
     const { list } = opened;
     const selected = () =>
-      Number(list().querySelector("[aria-selected=true]")?.getAttribute("aria-posinset"));
+      Number(
+        list()
+          .querySelector("[aria-selected=true]")
+          ?.getAttribute("aria-posinset"),
+      );
     list().focus();
     // End goes as far as the rows are loaded and brings the next ones.
     for (const [position, next] of [
@@ -203,7 +222,9 @@ describe("A long folder", () => {
       const active = list().getAttribute("aria-activedescendant");
       const selected = list().querySelector("[aria-selected=true]");
       expect(selected?.id).toBe(active);
-      expect(Number(selected?.getAttribute("aria-posinset"))).toBeGreaterThan(25);
+      expect(Number(selected?.getAttribute("aria-posinset"))).toBeGreaterThan(
+        25,
+      );
     });
   });
 

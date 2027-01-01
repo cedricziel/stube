@@ -109,7 +109,8 @@
         path = [await getNode(ctx.api, home.root, ctx.signal)];
     } catch (error) {
       if (ctx.signal.aborted) return;
-      if (spaces.length === 0) spacesRead = { failed: toProblem(error, w.unread) };
+      if (spaces.length === 0)
+        spacesRead = { failed: toProblem(error, w.unread) };
       else spacesRead = "ready";
     }
   }
@@ -155,7 +156,13 @@
     const label = labelOf(target);
     busy = true;
     notice = undefined;
-    const refused = await refusedToAdd(ctx.api, target, label, ctx.signal, w.refused);
+    const refused = await refusedToAdd(
+      ctx.api,
+      target,
+      label,
+      ctx.signal,
+      w.refused,
+    );
     busy = false;
     if (closed || ctx.signal.aborted) return;
     if (refused !== undefined) {
@@ -198,10 +205,7 @@
   /** Back to the picker with the files the server refused; the others stay saved. */
   function another(): void {
     if (savedTo && saved.length > 0)
-      earlier = [
-        ...earlier,
-        t.saved(saved.length, labelOf(savedTo)),
-      ];
+      earlier = [...earlier, t.saved(saved.length, labelOf(savedTo))];
     const lost = failed.length - retryable.length;
     if (lost > 0) earlier = [...earlier, t.again(lost, "unsaved")];
     remaining = retryable.map((row) => row.item);
@@ -213,8 +217,7 @@
 
   const status = $derived.by((): string => {
     const where = savedTo ? labelOf(savedTo) : "";
-    if (inFlight.length > 0)
-      return t.saving(rows.length, where, saved.length);
+    if (inFlight.length > 0) return t.saving(rows.length, where, saved.length);
     if (failed.length > 0) return t.failed(failed.length, where);
     if (saved.length === 0) return t.noneSaved;
     return t.saved(saved.length, where);
@@ -224,11 +227,7 @@
 <main class="save">
   <h1>{t.title}</h1>
   {#if shared.items.length === 0 && skipped.length === 0}
-    <EmptyState
-      icon="folder"
-      title={t.nothing}
-      description={t.nothingAbout}
-    >
+    <EmptyState icon="folder" title={t.nothing} description={t.nothingAbout}>
       {#snippet actions()}
         <Button
           variant="primary"
@@ -283,10 +282,13 @@
         {spaces}
         {labelOf}
         {showHidden}
-        bind:path={() => path, (next) => {
-          path = next;
-          notice = undefined;
-        }}
+        bind:path={
+          () => path,
+          (next) => {
+            path = next;
+            notice = undefined;
+          }
+        }
         bind:listingFailed
         bind:canAdd
         {busy}
@@ -351,7 +353,9 @@
     </ul>
     <div class="actions">
       {#if inFlight.length > 0}
-        <Button variant="quiet" onclick={cancelRemaining}>{t.cancelRest}</Button>
+        <Button variant="quiet" onclick={cancelRemaining}>
+          {t.cancelRest}
+        </Button>
       {:else}
         {#if retryable.length > 0}
           <Button variant="quiet" onclick={another}>{t.another}</Button>

@@ -1,6 +1,12 @@
 import type { ApiAccess, ModuleContext } from "@stube/sdk";
 import { saveBlob, clipName, filenameFrom } from "./save.ts";
-import { localId, motionPath, originalPath, throwProblem, type TimelineAsset } from "./timeline.ts";
+import {
+  localId,
+  motionPath,
+  originalPath,
+  throwProblem,
+  type TimelineAsset,
+} from "./timeline.ts";
 
 /** Whether Photos offers Download here: not in a link session, and not in the Hub's web view. */
 export function offersDownload(
@@ -23,16 +29,28 @@ export async function saveOriginal(
   signal: AbortSignal,
 ): Promise<boolean> {
   const response = await api.fetch(originalPath(asset), { signal });
-  if (!response.ok) return await throwProblem(response, "The original could not be downloaded");
+  if (!response.ok)
+    return await throwProblem(response, "The original could not be downloaded");
   const blob = await response.blob();
-  const name = filenameFrom(response.headers.get("content-disposition"), localId(asset.id));
+  const name = filenameFrom(
+    response.headers.get("content-disposition"),
+    localId(asset.id),
+  );
   let clip: { blob: Blob; name: string } | undefined;
   let clipGone = false;
   if (asset.kind === "photo" && asset.has_motion === true) {
     const motion = await api.fetch(motionPath(asset), { signal });
     if (motion.status === 404 || motion.status === 403) clipGone = true;
-    else if (!motion.ok) return await throwProblem(motion, "The motion clip could not be downloaded");
-    else clip = { blob: await motion.blob(), name: clipName(name, motion.headers.get("content-type")) };
+    else if (!motion.ok)
+      return await throwProblem(
+        motion,
+        "The motion clip could not be downloaded",
+      );
+    else
+      clip = {
+        blob: await motion.blob(),
+        name: clipName(name, motion.headers.get("content-type")),
+      };
   }
   if (signal.aborted) return false;
   saveBlob(blob, name);

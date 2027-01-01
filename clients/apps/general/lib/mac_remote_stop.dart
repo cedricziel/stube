@@ -61,7 +61,7 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
     Widget header(String text) =>
         Semantics(header: true, child: Text(text, style: heading));
     final page = Scaffold(
-      appBar: AppBar(title: Text(says.remoteStop)),
+      appBar: StubeAppBar(title: says.remoteStop),
       body: StubeActionPage(
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

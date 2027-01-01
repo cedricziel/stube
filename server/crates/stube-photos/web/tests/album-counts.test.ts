@@ -1,7 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/svelte";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { album, asset, detailOf, json, pageOf, problem } from "./albums-helpers.ts";
+import {
+  album,
+  asset,
+  detailOf,
+  json,
+  pageOf,
+  problem,
+} from "./albums-helpers.ts";
 import { picked, removeSelected } from "./album-remove-selection-helpers.ts";
 import {
   albumId,
@@ -55,7 +62,12 @@ describe("The count of an album after photos were removed from it", () => {
 
   it("a_bulk_removal_with_a_photo_that_was_not_found_shows_the_servers_count", async () => {
     // Two were chosen, one was removed and one was no longer there: the count is not 5 - 2.
-    const s = server({ count: 5, countAfter: () => 7, photos: [1, 2], shown: [1, 2, 3] });
+    const s = server({
+      count: 5,
+      countAfter: () => 7,
+      photos: [1, 2],
+      shown: [1, 2, 3],
+    });
     await openFirstAlbum();
     await picked(2, 3);
     await fireEvent.click(removeSelected());
@@ -74,7 +86,9 @@ describe("The count of an album after photos were removed from it", () => {
   it("a_page_the_member_loaded_stays_and_show_more_continues_without_a_duplicate", async () => {
     const s = server({ albums: 5, pageSize: 2, order: [2, 3, 1, 4, 5] });
     await screen.findByRole("button", { name: "Show more albums" });
-    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show more albums" }),
+    );
     await waitFor(() => {
       expect(tileIds()).toHaveLength(4);
     });
@@ -87,7 +101,9 @@ describe("The count of an album after photos were removed from it", () => {
 
     // One read found it on the first page; the cursor is the one the loaded pages ended on.
     expect(s.lists).toEqual(["", "c2", ""]);
-    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show more albums" }),
+    );
     await waitFor(() => {
       expect(tileIds()).toHaveLength(5);
     });
@@ -116,7 +132,9 @@ describe("An older answer and the newer ones", () => {
 
     // The album's own answer comes first, with a new title; the list read, sent before it was
     // applied, still carries the old one and the count.
-    detail.resolve(json(detailOf(1, { revision: 2, title: "Renamed elsewhere" })));
+    detail.resolve(
+      json(detailOf(1, { revision: 2, title: "Renamed elsewhere" })),
+    );
     await waitFor(() => {
       expect(titlesShown()).toContain("Renamed elsewhere");
     });
@@ -180,7 +198,13 @@ describe("A count that cannot be had", () => {
 
   it("an_album_beyond_the_pages_a_read_may_walk_is_unavailable_and_found_on_the_next_return", async () => {
     // Only the first page is loaded, so a read walks two pages; the album landed on the third.
-    const s = server({ albums: 6, pageSize: 2, landsAt: 5, count: 3, countAfter: () => 8 });
+    const s = server({
+      albums: 6,
+      pageSize: 2,
+      landsAt: 5,
+      count: 3,
+      countAfter: () => 8,
+    });
     await openFirstAlbum();
     await removeInViewer(1, 1);
 
@@ -208,7 +232,9 @@ describe("A count that cannot be had", () => {
       countAfter: () => 8,
     });
     await screen.findByRole("button", { name: "Show more albums" });
-    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show more albums" }),
+    );
     await waitFor(() => {
       expect(tileIds()).toHaveLength(4);
     });
@@ -225,7 +251,9 @@ describe("A count that cannot be had", () => {
     // Nothing from the walk was inserted: the loaded albums are the four, the cursor is the old one.
     expect(tileIds()).toHaveLength(4);
     expect(tileIds().sort()).toEqual([1, 2, 3, 4].map(albumId).sort());
-    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show more albums" }),
+    );
     await waitFor(() => {
       expect(tileIds()).toHaveLength(6);
     });
@@ -248,7 +276,8 @@ describe("A return that has nothing to read", () => {
   it("a_removal_the_server_answered_with_nothing_removed_reads_no_count", async () => {
     const s = server({
       count: 5,
-      remove: () => json({ removed: [], skipped: [{ id: asset(2), reason: "not-found" }] }),
+      remove: () =>
+        json({ removed: [], skipped: [{ id: asset(2), reason: "not-found" }] }),
     });
     await openFirstAlbum();
     await removeInViewer(2, 2);

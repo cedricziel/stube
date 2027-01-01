@@ -60,8 +60,7 @@
   /** Why "Move here" is unavailable, or undefined. */
   const reason = $derived.by((): string | undefined => {
     if (!destination || !path) return w.move.choose;
-    if (listingFailed)
-      return w.unopened(labelOf(destination));
+    if (listingFailed) return w.unopened(labelOf(destination));
     const refused = refusal(
       destination,
       path.slice(0, -1),
@@ -71,10 +70,8 @@
       w.refused,
     );
     if (refused) return refused;
-    if (sourcesDenied)
-      return w.move.notItem(sourcesDenied.name);
-    if (canAdd === false)
-      return w.move.notInto(labelOf(destination));
+    if (sourcesDenied) return w.move.notItem(sourcesDenied.name);
+    if (canAdd === false) return w.move.notInto(labelOf(destination));
     return undefined;
   });
 
@@ -112,8 +109,7 @@
   async function submit(): Promise<void> {
     if (!destination || reason !== undefined || busy) return;
     const target = destination;
-    if (keys?.destination !== target.id)
-      keys = new MoveKeys(target.id);
+    if (keys?.destination !== target.id) keys = new MoveKeys(target.id);
     const mine = opening;
     busy = true;
     failure = undefined;

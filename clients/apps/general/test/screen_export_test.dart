@@ -4,9 +4,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/files_place.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:http/http.dart' as http;
@@ -19,10 +21,17 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'support/bundled_font.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
 
-const _screens = {'files-page', 'modules', 'search', 'upload-progress'};
+const _screens = {
+  'files-page',
+  'modules',
+  'search',
+  'show-in-files',
+  'upload-progress',
+};
 const _size = Size(393, 852);
 const _pixelRatio = 3.0;
 const _key = ValueKey('general-screen-capture');
@@ -51,9 +60,17 @@ void main() {
     addTearDown(() => real(tester, phone.dispose));
     final upload = screen == 'upload-progress';
     final search = screen == 'search';
-    final hosted = upload || search || screen == 'modules';
-    // Four results need no whole phone.
-    final size = search ? const Size(393, 472) : _size;
+    final place = screen == 'show-in-files';
+    final hosted = upload || search || place || screen == 'modules';
+    // Four results, or a few sentences and a button, need no whole phone.
+    final size = search || place ? const Size(393, 472) : _size;
+    if (place) {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        filesPlaceChannel,
+        (_) async => {'status': 'off', 'kept': <String>[]},
+      );
+    }
     // The upload capture runs the real Files host over a fake web view, so the tray shows the
     // rows the page's own `ctx.progress` messages put there.
     final platform = HostWebViewPlatform();
@@ -113,7 +130,7 @@ void main() {
       ),
     );
     // The search is Hub's own screen, so no page of an app has to be ready.
-    if (hosted && !search) {
+    if (hosted && !search && !place) {
       await settle(
         tester,
         done: () =>
@@ -162,6 +179,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Open in Hub'), findsOneWidget);
     }
+    if (place) {
+      await chooseSettings(tester);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Show in Files'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show in Files'));
+      await tester.pumpAndSettle();
+      expect(find.text('Turn on'), findsOneWidget);
+    }
     if (search) {
       await tester.ensureVisible(find.text('Search'));
       await tester.pumpAndSettle();
@@ -196,6 +222,7 @@ void main() {
               .writeAsBytes(data!.buffer.asUint8List()),
     );
     image.dispose();
+    debugDefaultTargetPlatformOverride = null;
   }, skip: output == null || screen.isEmpty);
 }
 

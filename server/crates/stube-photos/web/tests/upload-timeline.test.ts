@@ -177,9 +177,7 @@ describe("Upload on the timeline", () => {
       expect(scroller.scrollTop).toBe(100 + parseFloat(above.style.height));
     });
     expect(
-      element
-        .querySelector(`#${tile.id}`)
-        ?.getAttribute("aria-selected"),
+      element.querySelector(`#${tile.id}`)?.getAttribute("aria-selected"),
     ).toBe("true");
   }, 10_000);
 

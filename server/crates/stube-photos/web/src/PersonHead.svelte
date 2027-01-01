@@ -62,7 +62,10 @@
   onMount(() => {
     void read();
     // Not under the form: a save is held against the person as they were when it was opened.
-    const stop = keepFresh(async () => naming || merging || hiding || (await read()) !== "failed", LIST_MS);
+    const stop = keepFresh(
+      async () => naming || merging || hiding || (await read()) !== "failed",
+      LIST_MS,
+    );
     void tick().then(() => {
       const at = focusedElement();
       if (!at || at === document.body) heading?.focus();
@@ -71,46 +74,50 @@
   });
 </script>
 
-<div class="head" class:compact>
-<IconButton icon="chevron-left" label={texts.back} onclick={onback} />
-<h1 bind:this={heading} tabindex="-1" title={known?.name}>{known ? (known.name ?? texts.unnamed) : texts.person}</h1>
-{#if known}
-  <Button
-    variant={known.name ? "secondary" : "primary"}
-    onclick={() => {
-      // An answer still on its way would bring a revision that the form never showed.
-      reads += 1;
-      naming = true;
-    }}>{known.name ? texts.rename : texts.addName}</Button
-  >
-  <MenuButton
-    label={texts.more}
-    icon="menu"
-    items={[
-      // The joined person would be as hidden as this one, and nobody would find them in People.
-      ...(known.hidden
-        ? []
-        : [
-            {
-              id: "same",
-              label: texts.same.action,
-              onselect: () => {
-                reads += 1;
-                merging = true;
+<div class={["head", { compact }]}>
+  <IconButton icon="chevron-left" label={texts.back} onclick={onback} />
+  <h1 bind:this={heading} tabindex="-1" title={known?.name}>
+    {known ? (known.name ?? texts.unnamed) : texts.person}
+  </h1>
+  {#if known}
+    <Button
+      variant={known.name ? "secondary" : "primary"}
+      onclick={() => {
+        // An answer still on its way would bring a revision that the form never showed.
+        reads += 1;
+        naming = true;
+      }}
+    >
+      {known.name ? texts.rename : texts.addName}
+    </Button>
+    <MenuButton
+      label={texts.more}
+      icon="menu"
+      items={[
+        // The joined person would be as hidden as this one, and nobody would find them in People.
+        ...(known.hidden
+          ? []
+          : [
+              {
+                id: "same",
+                label: texts.same.action,
+                onselect: () => {
+                  reads += 1;
+                  merging = true;
+                },
               },
-            },
-          ]),
-      {
-        id: "hide",
-        label: known.hidden ? texts.show.action : texts.hide.action,
-        onselect: () => {
-          reads += 1;
-          hiding = true;
+            ]),
+        {
+          id: "hide",
+          label: known.hidden ? texts.show.action : texts.hide.action,
+          onselect: () => {
+            reads += 1;
+            hiding = true;
+          },
         },
-      },
-    ]}
-  />
-{/if}
+      ]}
+    />
+  {/if}
 </div>
 {#if person}
   <NamePerson

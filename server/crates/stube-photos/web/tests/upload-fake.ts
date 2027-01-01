@@ -42,8 +42,7 @@ export function fakeHome(state: {
     if (url.pathname === "/api/files/v1/spaces")
       return Promise.resolve(
         Response.json({
-          items:
-            state.home === false ? [] : [{ kind: "home", root: ROOT }],
+          items: state.home === false ? [] : [{ kind: "home", root: ROOT }],
         }),
       );
     if (url.pathname === "/api/files/v1/folders") {

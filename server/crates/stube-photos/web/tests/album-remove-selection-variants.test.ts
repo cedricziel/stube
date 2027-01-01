@@ -40,13 +40,17 @@ describe("Selecting photos of an album", () => {
 
     await waitFor(() => {
       expect(
-        options().filter((option) => option.getAttribute("aria-selected") === "true"),
+        options().filter(
+          (option) => option.getAttribute("aria-selected") === "true",
+        ),
       ).toHaveLength(3);
     });
     await fireEvent.keyDown(list, { key: "ArrowLeft", shiftKey: true });
     await waitFor(() => {
       expect(
-        options().filter((option) => option.getAttribute("aria-selected") === "true"),
+        options().filter(
+          (option) => option.getAttribute("aria-selected") === "true",
+        ),
       ).toHaveLength(2);
     });
     await fireEvent.keyDown(list, { key: "Escape" });
@@ -72,7 +76,10 @@ describe("Selecting photos of an album", () => {
     await fireEvent.keyDown(list, { key: "Enter" });
 
     const view = await screen.findByRole("dialog", { name: label(1) });
-    await fireEvent.keyDown(within(view).getByRole("button", { name: "Close" }), { key: "Escape" });
+    await fireEvent.keyDown(
+      within(view).getByRole("button", { name: "Close" }),
+      { key: "Escape" },
+    );
     expect(select().getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -89,7 +96,9 @@ describe("Selecting photos of an album", () => {
 
     expect(said(status)).toEqual(["You can select up to 500 photos"]);
     expect(
-      options().filter((option) => option.getAttribute("aria-selected") === "true"),
+      options().filter(
+        (option) => option.getAttribute("aria-selected") === "true",
+      ),
     ).toHaveLength(1);
   });
 });
@@ -107,11 +116,16 @@ describe("Removing the selection", () => {
     });
     await settle();
     expect(document.activeElement).toBe(screen.getByRole("listbox"));
-    expect(screen.getByRole("listbox").getAttribute("aria-activedescendant")).toBe(tile(3).id);
+    expect(
+      screen.getByRole("listbox").getAttribute("aria-activedescendant"),
+    ).toBe(tile(3).id);
   });
 
   it("a_refused_removal_ends_its_key", async () => {
-    const s = server([1, 2], [() => problem("No", 400, "urn:stube:problem:validation")]);
+    const s = server(
+      [1, 2],
+      [() => problem("No", 400, "urn:stube:problem:validation")],
+    );
     await picked(1);
 
     await fireEvent.click(removeSelected());
@@ -147,7 +161,9 @@ describe("Removing the selection", () => {
     expect(tile(3).getAttribute("aria-selected")).toBe("true");
     expect(select().getAttribute("aria-pressed")).toBe("true");
     expect(
-      within(screen.getByRole("toolbar", { name: "Selection" })).getByText("1 selected"),
+      within(screen.getByRole("toolbar", { name: "Selection" })).getByText(
+        "1 selected",
+      ),
     ).not.toBeNull();
   });
 
@@ -206,8 +222,12 @@ describe("Focus after the selection is removed", () => {
       expect(options()).toHaveLength(2);
     });
     await settle();
-    expect(JSON.parse(s.sent[1]?.raw ?? "{}")).toEqual({ assets: [asset(2), asset(4)] });
-    expect(screen.getByRole("listbox").getAttribute("aria-activedescendant")).toBe(tile(1).id);
+    expect(JSON.parse(s.sent[1]?.raw ?? "{}")).toEqual({
+      assets: [asset(2), asset(4)],
+    });
+    expect(
+      screen.getByRole("listbox").getAttribute("aria-activedescendant"),
+    ).toBe(tile(1).id);
     gate.resolve(new Response());
   });
 

@@ -34,7 +34,13 @@
     type Opened,
     type Outcome,
   } from "./api.ts";
-  import { clientOf, local, newKey, retryAfter, type Schemas } from "./client.ts";
+  import {
+    clientOf,
+    local,
+    newKey,
+    retryAfter,
+    type Schemas,
+  } from "./client.ts";
   import Day from "./Day.svelte";
   import DeleteCalendar from "./DeleteCalendar.svelte";
   import Deleted from "./Deleted.svelte";
@@ -82,9 +88,7 @@
   import { texts } from "./texts/index.ts";
   import { lastView, keepView, views, type View } from "./view.ts";
 
-  type Held =
-    | { message: string; refresh?: true }
-    | { problem: ProblemError };
+  type Held = { message: string; refresh?: true } | { problem: ProblemError };
 
   let {
     ctx,
@@ -130,7 +134,8 @@
       : shown === "month"
         ? weeks(selected, firstDay).flat()
         : week(selected, firstDay).filter(
-            (day) => shown === "week" || !weekend(locale).includes(weekday(day)),
+            (day) =>
+              shown === "week" || !weekend(locale).includes(weekday(day)),
           ),
   );
   const name = $derived(
@@ -196,10 +201,7 @@
   const routeOf = (path: string, query: URLSearchParams) =>
     path + (query.size ? "?" + query.toString() : "");
   /** The real page behind a form or the subscribe form. Never one of those. */
-  function rememberHome(
-    path = ctx.route.path,
-    query = ctx.route.query,
-  ) {
+  function rememberHome(path = ctx.route.path, query = ctx.route.query) {
     if (path === FORM || path === SUBSCRIBE) return;
     home = routeOf(path, query);
   }
@@ -274,15 +276,17 @@
 
   const dialogOpen = () =>
     Boolean(
-      naming ?? addressing ?? deleting ?? sharing ?? quitting ?? taking ?? restoring,
+      naming ??
+      addressing ??
+      deleting ??
+      sharing ??
+      quitting ??
+      taking ??
+      restoring,
     );
   /** Nothing typed or open hides the calendar page and its one alert. */
   const calendarPage = () =>
-    !form &&
-    !subscribing &&
-    !dialogOpen() &&
-    !listing &&
-    !choosing;
+    !form && !subscribing && !dialogOpen() && !listing && !choosing;
 
   /** Holds a message until no form or dialog is in front of the calendar page. */
   function tell(message: string, refresh = false) {
@@ -399,10 +403,9 @@
         ...(all ? {} : { shown: true }),
         ...(cursor ? { cursor } : {}),
       };
-      const { data } = await clientOf(ctx).GET(
-        "/api/calendar/v1/occurrences",
-        { params: { query } },
-      );
+      const { data } = await clientOf(ctx).GET("/api/calendar/v1/occurrences", {
+        params: { query },
+      });
       const answer: Schemas["CalendarOccurrences"] = data;
       items.push(...answer.items);
       missing ||= answer.incomplete;
@@ -482,11 +485,13 @@
 
   /** Brings what was just saved into view, or the button that counts it. The focus stays. */
   function reveal(id: string, recurrence: string | null | undefined) {
-    const rows = [`[data-hours="${selected}"] `, "[data-hours] "].flatMap((day) => [
-      ...(root?.querySelectorAll<HTMLElement>(
-        `${day}[data-event], ${day}[data-held]`,
-      ) ?? []),
-    ]);
+    const rows = [`[data-hours="${selected}"] `, "[data-hours] "].flatMap(
+      (day) => [
+        ...(root?.querySelectorAll<HTMLElement>(
+          `${day}[data-event], ${day}[data-held]`,
+        ) ?? []),
+      ],
+    );
     const row =
       rows.find((row) => keysOf(row).includes(`${id} ${recurrence ?? ""}`)) ??
       rows.find((row) => keysOf(row).some((key) => key.startsWith(id + " ")));
@@ -525,7 +530,9 @@
       const all = await sharesWithMe(ctx.api, ctx.signal);
       // Not after the page was cleared.
       if (!isListed()) return;
-      const mine = all.filter(({ subject }) => subject === ctx.session.accountId);
+      const mine = all.filter(
+        ({ subject }) => subject === ctx.session.accountId,
+      );
       shares = new Map(mine.map(({ id, object }) => [object.id, id]));
     } catch {
       // The next refresh asks again.
@@ -539,8 +546,7 @@
     // Only the weeks have a work week to widen or narrow.
     if (shown === "day" || shown === "month") return;
     untrack(() => {
-      if (view === "work" && askedRange && askedRange !== range)
-        void refresh();
+      if (view === "work" && askedRange && askedRange !== range) void refresh();
     });
   });
 
@@ -665,7 +671,8 @@
     if (!saved && !denied) return;
     await refresh();
     if (problem) return;
-    if (saved) ctx.toast(calendar ? t.done.calendarChanged : t.done.calendarAdded);
+    if (saved)
+      ctx.toast(calendar ? t.done.calendarChanged : t.done.calendarAdded);
     else if (calendar) notice = t.notices.calendarGone(calendar.name);
   }
 
@@ -758,7 +765,8 @@
         if (result === "gone") {
           const asked = generation;
           await reloadEvents();
-          if (!problem && asked === generation) notice = t.notices.calendarGone(name);
+          if (!problem && asked === generation)
+            notice = t.notices.calendarGone(name);
           return;
         }
         if (result === "unreachable") {
@@ -861,10 +869,7 @@
     if (refreshPage) holding = true;
     subscribing = false;
     try {
-      if (
-        navigate &&
-        (ctx.route.path === SUBSCRIBE || ctx.route.path === FORM)
-      )
+      if (navigate && (ctx.route.path === SUBSCRIBE || ctx.route.path === FORM))
         ctx.navigate(home, { replace: true });
       await tick();
       if (denied) {
@@ -921,10 +926,7 @@
     }
   }
 
-  async function subscribeOutcome(
-    outcome: SubscribeOutcome,
-    token: number,
-  ) {
+  async function subscribeOutcome(outcome: SubscribeOutcome, token: number) {
     const active = subscribing && token === subscribeToken;
     if (outcome.kind === "closed") {
       if (active) await closeSubscribe(true);
@@ -1004,10 +1006,11 @@
   });
   /** What asks something, or says something on the page, comes after the panel. */
   const panelSteps: CalendarSteps = $derived.by(() => {
-    const after = (step: (calendar: Calendar) => void) => (calendar: Calendar) =>
-      void closePanel().then(() => {
-        step(calendar);
-      });
+    const after =
+      (step: (calendar: Calendar) => void) => (calendar: Calendar) =>
+        void closePanel().then(() => {
+          step(calendar);
+        });
     return {
       saving,
       watching,
@@ -1146,7 +1149,8 @@
   let inPanel = $state<{ ask: (item: Element, at: Point) => boolean }>();
   const askInPanel = (item: Element, at: Point) =>
     inPanel?.ask(item, at) ?? false;
-  const askListed = (item: Element, at: Point) => inList?.ask(item, at) ?? false;
+  const askListed = (item: Element, at: Point) =>
+    inList?.ask(item, at) ?? false;
   function addOn(day: string, start?: string) {
     selected = day;
     openForm({ start });
@@ -1173,8 +1177,7 @@
       const one = await lost(ctx, from, to);
       if (one) {
         await refresh();
-        if (!problem)
-          notice = t.notices.cannotChange(one.name);
+        if (!problem) notice = t.notices.cannotChange(one.name);
         return;
       }
       clear();
@@ -1243,16 +1246,14 @@
 
   const refuse = (denied: ProblemError) => (problem = denied);
   const gone = ({ title, recurrence }: Pick<Opened, "title" | "recurrence">) =>
-    recurrence === null
-      ? t.notices.eventGone(title)
-      : t.notices.dayGone(title);
+    recurrence === null ? t.notices.eventGone(title) : t.notices.dayGone(title);
 
   /** Back to where the person came from: the event, New event, or the chosen day. */
   function focusOn(opened: Opened | undefined, importing = false) {
     // The list below a day or a week comes first, because an event was opened there.
-    const rows = ["[data-list] [data-event]", "[data-event]"].flatMap((rows) => [
-      ...(root?.querySelectorAll<HTMLElement>(rows) ?? []),
-    ]);
+    const rows = ["[data-list] [data-event]", "[data-event]"].flatMap(
+      (rows) => [...(root?.querySelectorAll<HTMLElement>(rows) ?? [])],
+    );
     const named = (row: HTMLElement) => row.dataset["event"] ?? "";
     const target = opened
       ? (rows.find(
@@ -1264,9 +1265,7 @@
         ) ??
         root?.querySelector<HTMLElement>('[role="region"]'))
       : root?.querySelector<HTMLElement>(
-          importing
-            ? "[data-more] button"
-            : "[data-new] button",
+          importing ? "[data-more] button" : "[data-new] button",
         );
     target?.focus();
   }
@@ -1483,7 +1482,7 @@
   bind:this={root}
   bind:offsetWidth={width}
   aria-label={t.calendar}
-  class:beside={beside && !form && !subscribing}
+  class={{ beside: beside && !form && !subscribing }}
 >
   {#if subscribing}
     {#if problem}
@@ -1544,7 +1543,7 @@
     />
   {:else}
     {#if beside}
-      <aside use:itemMenu={{ items: ITEMS, ask: askMenu }}>
+      <aside {@attach itemMenu({ items: ITEMS, ask: askMenu })}>
         {@render add()}
         <Calendars
           places={places ?? []}
@@ -1559,127 +1558,131 @@
       </aside>
     {/if}
     <div class="main">
-    <header class:narrow>
-      <h2 aria-live="polite">{narrow ? shortName : name}</h2>
-      {#if narrow && !problem}
-        {@render list()}
-        {@render more()}
-      {/if}
-      <div class="actions">
-        <IconButton
-          icon="chevron-left"
-          label={t.steps.previous[unit]}
-          onclick={() => {
-            choose(step(-1));
-          }}
-        />
-        <Button
-          onclick={() => {
-            void toToday();
-          }}
-        >
-          {t.steps.today}
-        </Button>
-        <IconButton
-          icon="chevron-right"
-          label={t.steps.next[unit]}
-          onclick={() => {
-            choose(step(1));
-          }}
-        />
-        {#if narrow && !problem}{@render add()}{/if}
-      </div>
-      <div class="actions second">
-        {#if problem}
-          <Button variant="quiet" onclick={() => void refresh()}>{t.refresh}</Button>
-        {:else}
-          <RadioGroup
-            legend={t.views.legend}
-            variant="chips"
-            options={views().filter(({ value }) => !narrow || value !== "work")}
-            value={shown}
-            onchange={show}
-          />
-        {/if}
-        {#if !narrow && !problem}
+      <header class={{ narrow }}>
+        <h2 aria-live="polite">{narrow ? shortName : name}</h2>
+        {#if narrow && !problem}
+          {@render list()}
           {@render more()}
-          {#if !beside}{@render add()}{/if}
         {/if}
-      </div>
-    </header>
-    {#if problem}
-      <ProblemView {problem} />
-    {:else}
-      {#if !narrow || zone !== zoneAtFirst}
-        <div class="about">
-          {#if !narrow}{@render list()}{/if}
-          <p>{t.page.localTime(zone)}</p>
-        </div>
-      {/if}
-      {#if notice}<p role="alert">{notice}</p>{/if}
-      {#if incomplete}
-        <p role="status">
-          {t.page.incomplete((places?.length ?? 0) > 1)}
-        </p>
-      {/if}
-      <div class="items" use:itemMenu={{ items: ITEMS, ask: askMenu }}>
-        {#if shown !== "month" && !strip}
-          {#if opening}<Spinner label={t.page.opening} />{/if}
-          {#if !events}<Spinner label={t.page.loading} />{/if}
-          <Hours
-            bind:this={hours}
-            {days}
-            {selected}
-            {today}
-            {locale}
-            {zone}
-            {events}
-            {incomplete}
-            places={places ?? []}
-            {chosen}
-            {choose}
-            enter={(day: string) => void enter(day)}
-            open={pick}
-            list={(day: string) => {
-              if (below) void point();
-              else listing = day;
+        <div class="actions">
+          <IconButton
+            icon="chevron-left"
+            label={t.steps.previous[unit]}
+            onclick={() => {
+              choose(step(-1));
             }}
-            add={writable ? addOn : undefined}
           />
-          {#if below && events}
-            <div class="list" data-list>
-              <h3>{fullDay(selected)}</h3>
-              {@render rows(selected)}
-            </div>
+          <Button
+            onclick={() => {
+              void toToday();
+            }}
+          >
+            {t.steps.today}
+          </Button>
+          <IconButton
+            icon="chevron-right"
+            label={t.steps.next[unit]}
+            onclick={() => {
+              choose(step(1));
+            }}
+          />
+          {#if narrow && !problem}{@render add()}{/if}
+        </div>
+        <div class="actions second">
+          {#if problem}
+            <Button variant="quiet" onclick={() => void refresh()}>
+              {t.refresh}
+            </Button>
+          {:else}
+            <RadioGroup
+              legend={t.views.legend}
+              variant="chips"
+              options={views().filter(
+                ({ value }) => !narrow || value !== "work",
+              )}
+              value={shown}
+              onchange={show}
+            />
           {/if}
-        {:else}
-          <div class="view" aria-busy={!events}>
-            <Month
-              {strip}
+          {#if !narrow && !problem}
+            {@render more()}
+            {#if !beside}{@render add()}{/if}
+          {/if}
+        </div>
+      </header>
+      {#if problem}
+        <ProblemView {problem} />
+      {:else}
+        {#if !narrow || zone !== zoneAtFirst}
+          <div class="about">
+            {#if !narrow}{@render list()}{/if}
+            <p>{t.page.localTime(zone)}</p>
+          </div>
+        {/if}
+        {#if notice}<p role="alert">{notice}</p>{/if}
+        {#if incomplete}
+          <p role="status">
+            {t.page.incomplete((places?.length ?? 0) > 1)}
+          </p>
+        {/if}
+        <div class="items" {@attach itemMenu({ items: ITEMS, ask: askMenu })}>
+          {#if shown !== "month" && !strip}
+            {#if opening}<Spinner label={t.page.opening} />{/if}
+            {#if !events}<Spinner label={t.page.loading} />{/if}
+            <Hours
+              bind:this={hours}
+              {days}
               {selected}
               {today}
-              {firstDay}
               {locale}
+              {zone}
               {events}
               {incomplete}
               places={places ?? []}
+              {chosen}
               {choose}
-              label={name}
+              enter={(day: string) => void enter(day)}
+              open={pick}
+              list={(day: string) => {
+                if (below) void point();
+                else listing = day;
+              }}
+              add={writable ? addOn : undefined}
             />
-            <div class="day">
-              <h3>{fullDay(selected)}</h3>
-              {#if opening}<Spinner label={t.page.opening} />{/if}
-              {#if !events}
-                <Spinner label={t.page.loading} />
-              {:else}
+            {#if below && events}
+              <div class="list" data-list>
+                <h3>{fullDay(selected)}</h3>
                 {@render rows(selected)}
-              {/if}
+              </div>
+            {/if}
+          {:else}
+            <div class="view" aria-busy={!events}>
+              <Month
+                {strip}
+                {selected}
+                {today}
+                {firstDay}
+                {locale}
+                {events}
+                {incomplete}
+                places={places ?? []}
+                {choose}
+                label={name}
+              />
+              <div class="day">
+                <h3>{fullDay(selected)}</h3>
+                {#if opening}<Spinner label={t.page.opening} />{/if}
+                {#if !events}
+                  <Spinner label={t.page.loading} />
+                {:else}
+                  {@render rows(selected)}
+                {/if}
+              </div>
             </div>
-          </div>
-        {/if}
-      </div>
-      <ItemMenus bind:this={menus} {...menuProps} />
-    {/if}
+          {/if}
+        </div>
+        <ItemMenus bind:this={menus} {...menuProps} />
+      {/if}
     </div>
     {#if !beside}
       <Dialog
@@ -1692,7 +1695,7 @@
         title={t.calendars}
       >
         {#if notice}<p role="alert">{notice}</p>{/if}
-        <div use:itemMenu={{ items: ITEMS, ask: askInPanel }}>
+        <div {@attach itemMenu({ items: ITEMS, ask: askInPanel })}>
           <Calendars
             places={places ?? []}
             {hidden}
@@ -1766,7 +1769,7 @@
     />
   {/if}
   {#if listing}
-    {@const day = listing}
+    {const day = $derived(listing)}
     <Dialog
       bind:open={
         () => true,
@@ -1776,7 +1779,7 @@
       }
       title={dateFormat(locale, { dateStyle: "full" })(day)}
     >
-      <div use:itemMenu={{ items: ITEMS, ask: askListed }}>
+      <div {@attach itemMenu({ items: ITEMS, ask: askListed })}>
         {@render rows(day)}
       </div>
       <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
@@ -1787,7 +1790,7 @@
     </Dialog>
   {/if}
   {#if choosing}
-    {@const event = choosing}
+    {const event = $derived(choosing)}
     <Dialog
       bind:open={
         () => true,

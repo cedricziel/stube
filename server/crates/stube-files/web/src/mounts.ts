@@ -11,17 +11,25 @@ export interface Advice {
 }
 
 /** What is wrong with `mount`, or null. */
-export function adviceOf(mount: Mount, locale: string, t: MountsTexts["advice"]): Advice | null {
+export function adviceOf(
+  mount: Mount,
+  locale: string,
+  t: MountsTexts["advice"],
+): Advice | null {
   const check = { label: t.check, body: {} };
   if (mount.state === "removal_held" && mount.held_removals !== null) {
     const count = mount.held_removals;
     const shown = count.toLocaleString(locale);
     return {
       text: t.held(count, shown),
-      action: { label: t.remove(count, shown), body: { confirm_removals: count } },
+      action: {
+        label: t.remove(count, shown),
+        body: { confirm_removals: count },
+      },
     };
   }
-  if (mount.state === "ready" && mount.problem === "scan_failed") return { text: t.unfinished };
+  if (mount.state === "ready" && mount.problem === "scan_failed")
+    return { text: t.unfinished };
   if (mount.state !== "unavailable") return null;
   switch (mount.problem) {
     case "not_allowed":
@@ -29,9 +37,15 @@ export function adviceOf(mount: Mount, locale: string, t: MountsTexts["advice"])
     case "server_folder":
       return { text: t.serverFolder };
     case "replaced":
-      return { text: t.replaced, action: { label: t.useNew, body: { accept_new_root: true } } };
+      return {
+        text: t.replaced,
+        action: { label: t.useNew, body: { accept_new_root: true } },
+      };
     case "empty":
-      return { text: t.empty(mount.entries, mount.entries.toLocaleString(locale)), action: check };
+      return {
+        text: t.empty(mount.entries, mount.entries.toLocaleString(locale)),
+        action: check,
+      };
     case "unreadable":
       return { text: t.unreadable, action: check };
     case "missing":
@@ -80,7 +94,10 @@ export function leftOut(
   ];
   const parts = counts
     .filter(([count]) => count > 0)
-    .map(([count, [one, many]]) => `${count.toLocaleString(locale)} ${(count === 1 ? one : many) ?? ""}`);
+    .map(
+      ([count, [one, many]]) =>
+        `${count.toLocaleString(locale)} ${(count === 1 ? one : many) ?? ""}`,
+    );
   return parts.length === 0 ? null : said(formats.list(parts));
 }
 
@@ -95,7 +112,11 @@ export const offerName = ({ config_id, label }: AvailableMount): string =>
   label === config_id ? nameOf(config_id) : label;
 
 /** What to say when a scan of `name` was refused. */
-export function refusalOf(error: unknown, name: string, t: MountsTexts): string {
+export function refusalOf(
+  error: unknown,
+  name: string,
+  t: MountsTexts,
+): string {
   if (!(error instanceof ProblemError)) return t.notScanned(name);
   return error.type === "urn:stube:problem:files:mount-not-ready"
     ? t.notReady(name)

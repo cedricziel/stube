@@ -29,11 +29,40 @@ updates:
     schedule:
       interval: daily
     assignees: [cedricziel]
+  # The pnpm workspace: the web shell, its packages and the web UI of every module.
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: daily
+    assignees: [cedricziel]
+    ignore:
+      # A new version changes the generated icon files, and `icons.json` must match it.
+      # Update it by hand.
+      - dependency-name: lucide-static
+      # typescript-eslint and svelte-check do not support TypeScript 7 yet.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Follows the Node version in `.nvmrc`.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    groups:
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
+      codemirror:
+        patterns: ["@codemirror/*", "@lezer/*"]
   - package-ecosystem: npm
     directory: "/website"
     schedule:
       interval: daily
     assignees: [cedricziel]
+    ignore:
+      # The `catalog` of `/pnpm-workspace.yaml`. Dependabot finds it above this folder, but can
+      # only update it from the root, and the job fails. The website uses none of these.
+      - dependency-name: "@sveltejs/vite-plugin-svelte"
+      - dependency-name: lucide-static
+      - dependency-name: svelte
+      - dependency-name: typescript
+      - dependency-name: vite
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
@@ -45,6 +74,8 @@ updates:
       interval: daily
     assignees: [cedricziel]
     registries: [pytorch-cpu]
+    # Refused by default beside a registry, to protect its credentials. This one is public.
+    insecure-external-code-execution: allow
     groups:
       pytorch-cpu:
         patterns: ["torch", "torchvision"]

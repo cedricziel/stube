@@ -21,7 +21,8 @@ beforeAll(polyfillDialog);
 const FAILED = "The photo couldn't be removed from the album";
 const said = (status: { stop: () => string[] }): string[] =>
   status.stop().filter((text) => text !== "");
-const answered = (...numbers: number[]) => json({ removed: numbers.map(asset), skipped: [] });
+const answered = (...numbers: number[]) =>
+  json({ removed: numbers.map(asset), skipped: [] });
 
 describe("A removal that is pending while the viewer changes", () => {
   it("moving_on_to_another_photo_gets_the_one_message_in_the_viewer_and_nothing_moves", async () => {
@@ -29,7 +30,9 @@ describe("A removal that is pending while the viewer changes", () => {
     const s = server([1, 2, 3], [() => gate.promise]);
     const view = await viewer(2, label(2));
     await fireEvent.click(removeButton(view));
-    await fireEvent.click(within(view).getByRole("button", { name: "Next photo" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Next photo" }),
+    );
     await screen.findByRole("dialog", { name: label(3) });
     const next = within(view).getByRole("button", { name: "Next photo" });
     next.focus();
@@ -126,7 +129,9 @@ describe("A removal that is pending while the viewer changes", () => {
     const s = server([1, 2, 3], [() => gate.promise]);
     const view = await viewer(2, label(2));
     await fireEvent.click(removeButton(view));
-    await fireEvent.click(within(view).getByRole("button", { name: "Next photo" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Next photo" }),
+    );
     await screen.findByRole("dialog", { name: label(3) });
     const page = recordStatus(pageStatus());
 
@@ -148,7 +153,9 @@ describe("A removal that is pending while the viewer changes", () => {
     await waitFor(() => {
       expect(viewerStatusText()).toBe(FAILED);
     });
-    await fireEvent.click(within(view).getByRole("button", { name: "Next photo" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Next photo" }),
+    );
     await screen.findByRole("dialog", { name: label(3) });
     await fireEvent.click(removeButton(view));
     await waitFor(() => {
@@ -204,7 +211,9 @@ describe("The viewer after a removal", () => {
       expect(dialog()).toBeNull();
     });
     await settle();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { level: 1 }),
+    );
     expect(said(page)).toEqual([albumPhotosEn.removed]);
   });
 
@@ -217,6 +226,8 @@ describe("The viewer after a removal", () => {
 
     expect(remove.textContent.trim()).toBe("Remove from album");
     expect(close.textContent.trim()).toBe("");
-    expect(within(view).getAllByRole("button", { name: /remove/i })).toHaveLength(1);
+    expect(
+      within(view).getAllByRole("button", { name: /remove/i }),
+    ).toHaveLength(1);
   });
 });

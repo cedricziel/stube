@@ -21,8 +21,12 @@ export function audienceNote(
   const named = [...others].flatMap((id) => names.get(id) ?? []);
   const unnamed = others.size - named.length;
   if (unnamed > 0) named.push(words.unnamed(unnamed, named.length > 0));
-  const who = audience.everyone ? words.everyone : new Intl.ListFormat(words.list).format(named);
+  const who = audience.everyone
+    ? words.everyone
+    : new Intl.ListFormat(words.list).format(named);
   const several = audience.everyone || others.size > 1;
-  const sharer = isOwner ? undefined : ((owner ? names.get(owner) : undefined) ?? null);
+  const sharer = isOwner
+    ? undefined
+    : ((owner ? names.get(owner) : undefined) ?? null);
   return words.note(who, several, sharer);
 }

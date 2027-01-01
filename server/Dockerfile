@@ -20,6 +20,19 @@ RUN npm install --global "pnpm@$(node -p 'require("./package.json").packageManag
       console.log([...new Set(lines)].sort().join("\n"));' > /src/npm-third-party.txt \
  && find . -name node_modules -prune -exec rm -rf {} +
 
+# The workspace with every source emptied. It changes only with a manifest, the lock file or a
+# crate's targets, so the layer of compiled dependencies below outlives a change to our code.
+FROM rust:1.100.1-trixie@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539 AS manifests
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY server server
+# `search_latency` stays because its manifest names it; cargo refuses a manifest without the file.
+RUN find server -type f ! -name Cargo.toml ! -path 'server/crates/*/build.rs' \
+      ! -path '*/src/lib.rs' ! -path '*/src/main.rs' ! -path '*/src/bin/*.rs' \
+      ! -path server/crates/stube/tests/search_latency.rs -delete \
+ && find server -type f -name '*.rs' -exec sh -c 'for f; do echo "fn main() { }" > "$f"; done' _ {} + \
+ && find server -type d -empty -delete
+
 FROM rust:1.100.1-trixie@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539 AS build
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG CARGO_AUDITABLE_VERSION=0.7.8
@@ -29,6 +42,11 @@ ENV RUSTUP_TOOLCHAIN=1.100.1 \
     STUBE_WEB_REQUIRED=1
 RUN cargo install cargo-auditable --locked --version "${CARGO_AUDITABLE_VERSION}"
 WORKDIR /src
+# The same packages as below, so that the dependencies get the same features. Our emptied crates
+# are cleaned out: cargo compares times and could take one for the real crate.
+COPY --from=manifests /src /src
+RUN cargo auditable build --release --locked -p stube -p stube-photos-sandbox -p stube-document-text \
+ && find server/crates -mindepth 1 -maxdepth 1 -printf '-p %f\n' | xargs cargo clean --release --locked
 COPY --from=web /src /src
 RUN cargo auditable build --release --locked -p stube -p stube-photos-sandbox -p stube-document-text \
  && install -D -m 0755 target/release/stube /out/stube \
@@ -42,7 +60,8 @@ RUN cargo auditable build --release --locked -p stube -p stube-photos-sandbox -p
         cargo tree --locked -p stube-document-text -e normal,build --prefix none --format '{p} {l}'; } \
         | grep -v ' (/src' | sed 's/ v\([0-9]\)/ \1/' | sort -u; \
       echo; echo "## npm packages"; \
-      cat npm-third-party.txt; } > /out/THIRD-PARTY.txt
+      cat npm-third-party.txt; } > /out/THIRD-PARTY.txt \
+ && rm -rf target
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 # Equals [database] major in deploy/image/versions.toml (checked by scripts/check-deploy.py).

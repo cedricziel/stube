@@ -36,10 +36,13 @@ const json = (body: unknown, init: ResponseInit = {}) =>
     ...init,
   });
 const problem = (title: string, status: number) =>
-  new Response(JSON.stringify({ type: "urn:stube:problem:internal", title, status }), {
-    status,
-    headers: { "content-type": "application/problem+json" },
-  });
+  new Response(
+    JSON.stringify({ type: "urn:stube:problem:internal", title, status }),
+    {
+      status,
+      headers: { "content-type": "application/problem+json" },
+    },
+  );
 
 /** What one `POST /albums/{id}/assets` carried, exactly as it went over the wire. */
 interface Sent {
@@ -59,7 +62,9 @@ afterEach(async () => {
 interface Options {
   readonly adds?: Answer;
   /** Answers `POST /assets/state`; `replace` serves other photos from then on. */
-  readonly state?: (replace: (next: ReturnType<typeof tile>[]) => void) => Response | Promise<Response>;
+  readonly state?: (
+    replace: (next: ReturnType<typeof tile>[]) => void,
+  ) => Response | Promise<Response>;
   readonly session?: { kind: "user" | "link"; role: string };
 }
 
@@ -81,11 +86,23 @@ async function start(width: number, { adds, session, state }: Options = {}) {
     requests.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
       return Promise.resolve(
-        json({ buckets: [{ key: "2026-07", count: shown.length, etag: `"b${String(etag)}"` }] }),
+        json({
+          buckets: [
+            { key: "2026-07", count: shown.length, etag: `"b${String(etag)}"` },
+          ],
+        }),
       );
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(
-        json({ items: shown }, { headers: { "content-type": "application/json", etag: `"c${String(etag)}"` } }),
+        json(
+          { items: shown },
+          {
+            headers: {
+              "content-type": "application/json",
+              etag: `"c${String(etag)}"`,
+            },
+          },
+        ),
       );
     if (url.pathname === "/api/photos/v1/assets/state" && state)
       return Promise.resolve(
@@ -94,26 +111,39 @@ async function start(width: number, { adds, session, state }: Options = {}) {
           etag += 1;
         }),
       );
-    if (/^\/api\/photos\/v1\/albums\/[^/]+\/assets$/.test(url.pathname) && init?.method === "POST") {
+    if (
+      /^\/api\/photos\/v1\/albums\/[^/]+\/assets$/.test(url.pathname) &&
+      init?.method === "POST"
+    ) {
       const one: Sent = {
         path: url.pathname,
         key: new Headers(init.headers).get("idempotency-key"),
         body: typeof init.body === "string" ? init.body : "",
       };
       sent.push(one);
-      return Promise.resolve((adds ?? (() => json({ added: [], skipped: [] })))(one, sent.length));
+      return Promise.resolve(
+        (adds ?? (() => json({ added: [], skipped: [] })))(one, sent.length),
+      );
     }
     if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST") {
       creates.push(typeof init.body === "string" ? init.body : "");
       return Promise.resolve(
         json(
-          { ...album(9), title: "Holiday", sort: "manual", revision: 1, created_at: "2026-07-12T10:00:00Z" },
+          {
+            ...album(9),
+            title: "Holiday",
+            sort: "manual",
+            revision: 1,
+            created_at: "2026-07-12T10:00:00Z",
+          },
           { status: 201 },
         ),
       );
     }
     if (url.pathname === "/api/photos/v1/albums")
-      return Promise.resolve(json({ items: [album(1), album(2)], next_cursor: null }));
+      return Promise.resolve(
+        json({ items: [album(1), album(2)], next_cursor: null }),
+      );
     return Promise.resolve(json({}));
   };
   const handle = mount(element, ctx);
@@ -138,12 +168,18 @@ const options = () => document.querySelectorAll<HTMLElement>('[role="option"]');
 const listbox = () => screen.getByRole("listbox", { name: "Photo timeline" });
 const addButton = () => screen.getByRole("button", { name: "Add to album" });
 const picker = () => screen.getByRole("dialog", { name: "Add to album" });
-const inPicker = (name: RegExp | string) => within(picker()).getByRole("button", { name });
+const inPicker = (name: RegExp | string) =>
+  within(picker()).getByRole("button", { name });
 const dialogsOpen = () => document.querySelectorAll("dialog[open]").length;
-const viewerDialog = () => document.querySelector<HTMLElement>("dialog[open].fullscreen, dialog.fullscreen[open]");
+const viewerDialog = () =>
+  document.querySelector<HTMLElement>(
+    "dialog[open].fullscreen, dialog.fullscreen[open]",
+  );
 /** What the viewer's own status region says. */
-const viewerSays = () => document.querySelector("dialog .state-notice")?.textContent ?? "";
-const albumsHeading = () => document.querySelector<HTMLElement>("[data-albums-heading]");
+const viewerSays = () =>
+  document.querySelector("dialog .state-notice")?.textContent ?? "";
+const albumsHeading = () =>
+  document.querySelector<HTMLElement>("[data-albums-heading]");
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 const QUOTED = /^"[^"]+"$/;
 const assetBody = (n: number) => JSON.stringify({ assets: [id("asset", n)] });
@@ -184,7 +220,9 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
     trigger.focus();
 
     await userEvent.keyboard("{Enter}");
-    await userEvent.click(await screen.findByRole("radio", { name: /Album 1/ }));
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Album 1/ }),
+    );
     await userEvent.click(inPicker("Add"));
 
     await waitFor(() => {
@@ -195,13 +233,19 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
     });
     expect(dialogsOpen()).toBe(1);
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.path).toBe(`/api/photos/v1/albums/${id("album", 1).split(":").pop() ?? ""}/assets`);
+    expect(sent[0]?.path).toBe(
+      `/api/photos/v1/albums/${id("album", 1).split(":").pop() ?? ""}/assets`,
+    );
     expect(sent[0]?.body).toBe(assetBody(2));
     expect(sent[0]?.key).toMatch(QUOTED);
-    expect(requests.filter((request) => request.includes("include_hidden"))).toEqual([]);
+    expect(
+      requests.filter((request) => request.includes("include_hidden")),
+    ).toEqual([]);
     // The viewer is still on the same photo.
     expect(viewerDialog()?.getAttribute("aria-describedby")).not.toBeNull();
-    expect(document.querySelector("dialog [id$=-description]")?.textContent).toContain("2 of 3");
+    expect(
+      document.querySelector("dialog [id$=-description]")?.textContent,
+    ).toContain("2 of 3");
   });
 
   it("cancel_and_escape_close_only_the_picker_and_give_focus_back_to_the_trigger", async () => {
@@ -222,18 +266,22 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
       expect(dialogsOpen()).toBe(1);
     });
     expect(document.activeElement).toBe(addButton());
-    expect(document.querySelector("dialog [id$=-description]")?.textContent).toContain("2 of 3");
+    expect(
+      document.querySelector("dialog [id$=-description]")?.textContent,
+    ).toContain("2 of 3");
   });
 
   it("arrow_keys_in_the_picker_do_not_move_the_viewer_to_another_photo", async () => {
     const { sent } = await start(width);
     await openPicker(2);
-    (screen.getByRole("radio", { name: /Album 1/ })).focus();
+    screen.getByRole("radio", { name: /Album 1/ }).focus();
 
     await userEvent.keyboard("{ArrowDown}{ArrowRight}{ArrowLeft}");
 
     await settle();
-    expect(document.querySelector("dialog [id$=-description]")?.textContent).toContain("2 of 3");
+    expect(
+      document.querySelector("dialog [id$=-description]")?.textContent,
+    ).toContain("2 of 3");
     expect(sent).toHaveLength(0);
     expect(dialogsOpen()).toBe(2);
   });
@@ -241,42 +289,54 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
   it.each([
     ["a_5xx", () => problem("Down", 503)],
     ["no_answer", () => Promise.reject(new TypeError("offline"))],
-  ])("a_failed_add_after_%s_keeps_focus_on_retry_and_the_retry_repeats_key_and_bytes", async (_name, failure) => {
-    const { sent } = await start(width, {
-      adds: (_, count) =>
-        count === 1 ? failure() : json({ added: [id("asset", 2)], skipped: [] }),
-    });
-    await openPicker(2);
+  ])(
+    "a_failed_add_after_%s_keeps_focus_on_retry_and_the_retry_repeats_key_and_bytes",
+    async (_name, failure) => {
+      const { sent } = await start(width, {
+        adds: (_, count) =>
+          count === 1
+            ? failure()
+            : json({ added: [id("asset", 2)], skipped: [] }),
+      });
+      await openPicker(2);
 
-    await userEvent.click(inPicker("Add"));
+      await userEvent.click(inPicker("Add"));
 
-    await within(picker()).findByText("The photos couldn't be added");
-    await waitFor(() => {
-      expect(document.activeElement).toBe(inPicker("Retry"));
-    });
-    await userEvent.click(inPicker("Retry"));
+      await within(picker()).findByText("The photos couldn't be added");
+      await waitFor(() => {
+        expect(document.activeElement).toBe(inPicker("Retry"));
+      });
+      await userEvent.click(inPicker("Retry"));
 
-    await waitFor(() => {
-      expect(viewerSays()).toBe("Added 1 photo.");
-    });
-    expect(sent).toHaveLength(2);
-    expect(sent[0]?.key).toMatch(QUOTED);
-    expect(sent[1]?.key).toBe(sent[0]?.key);
-    expect(sent[0]?.body).toBe(assetBody(2));
-    expect(sent[1]?.body).toBe(sent[0]?.body);
-  });
+      await waitFor(() => {
+        expect(viewerSays()).toBe("Added 1 photo.");
+      });
+      expect(sent).toHaveLength(2);
+      expect(sent[0]?.key).toMatch(QUOTED);
+      expect(sent[1]?.key).toBe(sent[0]?.key);
+      expect(sent[0]?.body).toBe(assetBody(2));
+      expect(sent[1]?.body).toBe(sent[0]?.body);
+    },
+  );
 
   it("create_then_add_posts_one_album_even_when_the_add_is_retried", async () => {
     const { sent, creates } = await start(width, {
       adds: (_, count) =>
-        count === 1 ? problem("Down", 503) : json({ added: [id("asset", 2)], skipped: [] }),
+        count === 1
+          ? problem("Down", 503)
+          : json({ added: [id("asset", 2)], skipped: [] }),
     });
     await openViewer(2);
     addButton().focus();
     await userEvent.keyboard("{Enter}");
     await screen.findByRole("dialog", { name: "Add to album" });
-    await userEvent.click(await within(picker()).findByRole("button", { name: "New album" }));
-    await userEvent.type(await screen.findByRole("textbox", { name: /Title/ }), "Holiday");
+    await userEvent.click(
+      await within(picker()).findByRole("button", { name: "New album" }),
+    );
+    await userEvent.type(
+      await screen.findByRole("textbox", { name: /Title/ }),
+      "Holiday",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Create album" }));
     await within(picker()).findByText("The photos couldn't be added");
 
@@ -326,10 +386,16 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
     });
     await openViewer(2);
     // Archiving the photo takes it out of this view; the write is still on its way.
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Archive" }));
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Archive",
+      }),
+    );
     addButton().focus();
     await userEvent.keyboard("{Enter}");
-    await userEvent.click(await screen.findByRole("radio", { name: /Album 1/ }));
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Album 1/ }),
+    );
 
     release(json({ results: [{ id: id("asset", 2), status: "updated" }] }));
 
@@ -338,7 +404,9 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
     });
     await settle();
     expect(dialogsOpen()).toBe(1);
-    expect(document.querySelector("dialog [id$=-description]")?.textContent).toContain("2 of 2");
+    expect(
+      document.querySelector("dialog [id$=-description]")?.textContent,
+    ).toContain("2 of 2");
     expect(viewerDialog()?.contains(document.activeElement)).toBe(true);
     expect(sent).toHaveLength(0);
   });
@@ -357,7 +425,9 @@ describe.each([1280, 414])("Add to album from the viewer at %i px", (width) => {
     expect(document.activeElement).toBe(first);
 
     await settle();
-    expect(document.querySelector("dialog [id$=-description]")?.textContent).toContain("2 of 3");
+    expect(
+      document.querySelector("dialog [id$=-description]")?.textContent,
+    ).toContain("2 of 3");
     expect(dialogsOpen()).toBe(2);
     expect(sent).toHaveLength(0);
   });
@@ -399,6 +469,8 @@ describe("Add to album is not offered without albums", () => {
     await openViewer(2);
 
     expect(screen.queryByRole("button", { name: "Add to album" })).toBeNull();
-    expect(requests.filter((request) => request.includes("/albums"))).toEqual([]);
+    expect(requests.filter((request) => request.includes("/albums"))).toEqual(
+      [],
+    );
   });
 });

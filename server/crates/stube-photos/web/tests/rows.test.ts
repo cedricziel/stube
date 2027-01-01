@@ -66,7 +66,10 @@ describe("The rows of a month", () => {
     expect(boxes[0]?.width).toBe(boxes[0]?.height);
     expect((boxes[1]?.width ?? 0) / (boxes[1]?.height ?? 1)).toBeCloseTo(3, 5);
     // A very tall screenshot keeps a width that can be seen and pressed; the picture is cropped.
-    const [tall] = layoutMonth([photo("2026-07-12", 1000, 9000)], options).boxes;
+    const [tall] = layoutMonth(
+      [photo("2026-07-12", 1000, 9000)],
+      options,
+    ).boxes;
     expect(tall?.width).toBe(88);
   });
 

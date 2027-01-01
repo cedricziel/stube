@@ -25,12 +25,16 @@ const isDone = (text: string, at: number): boolean => /x/i.test(text[at] ?? "");
 export function signed(text: string, signs: Signs): string {
   let next = text;
   for (const [at, done] of signs)
-    if (isDone(next, at) !== done) next = next.slice(0, at) + (done ? "x" : " ") + next.slice(at + 1);
+    if (isDone(next, at) !== done)
+      next = next.slice(0, at) + (done ? "x" : " ") + next.slice(at + 1);
   return next;
 }
 
 /** The places of the signs that can be changed. */
-export function spots(parts: readonly NotePart[], into = new Set<number>()): Set<number> {
+export function spots(
+  parts: readonly NotePart[],
+  into = new Set<number>(),
+): Set<number> {
   for (const part of parts) {
     if (part.is === "li" && part.at !== undefined) into.add(part.at);
     if ("parts" in part) spots(part.parts, into);
@@ -42,11 +46,17 @@ export function spots(parts: readonly NotePart[], into = new Set<number>()): Set
 function lineOf(text: string, at: number): string {
   const end = text.indexOf("\n", at);
   const start = text.lastIndexOf("\n", at) + 1;
-  return `${text.slice(start, at)} ${text.slice(at + 1, end < 0 ? undefined : end)}`.replace(/\r$/, "");
+  return `${text.slice(start, at)} ${text.slice(at + 1, end < 0 ? undefined : end)}`.replace(
+    /\r$/,
+    "",
+  );
 }
 
 /** The place of each line that holds a checkbox; null when there are several alike. */
-function linesOf(text: string, places: ReadonlySet<number>): Map<string, number | null> {
+function linesOf(
+  text: string,
+  places: ReadonlySet<number>,
+): Map<string, number | null> {
   const lines = new Map<string, number | null>();
   for (const at of places) {
     const line = lineOf(text, at);
@@ -86,7 +96,13 @@ export class Ticks {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #running = Promise.resolve<Failure | undefined>(undefined);
 
-  constructor(api: ApiAccess, name: string, base: Read, parts: readonly NotePart[] | undefined, page: Page) {
+  constructor(
+    api: ApiAccess,
+    name: string,
+    base: Read,
+    parts: readonly NotePart[] | undefined,
+    page: Page,
+  ) {
     this.#api = api;
     this.#name = name;
     this.#base = base;
@@ -128,7 +144,9 @@ export class Ticks {
   /** Saves what is ticked now. Resolves once that is saved, or with why it went back. */
   flush(): Promise<Failure | undefined> {
     clearTimeout(this.#timer);
-    const next = this.#running.then((last) => (this.waiting ? this.#save() : last));
+    const next = this.#running.then((last) =>
+      this.waiting ? this.#save() : last,
+    );
     this.#running = next;
     return next;
   }
@@ -164,7 +182,10 @@ export class Ticks {
         return failure;
       }
     }
-    const failure: Failure = { why: this.#texts.keepsChanging(this.#name), kind: "changed" };
+    const failure: Failure = {
+      why: this.#texts.keepsChanging(this.#name),
+      kind: "changed",
+    };
     this.#takeBack(this.#open, failure);
     return failure;
   }
@@ -217,7 +238,8 @@ export class Ticks {
 
   /** These are in the file. A checkbox that was changed again since is not. */
   #settle(sent: Signs): void {
-    for (const [at, done] of sent) if (this.#open.get(at) === done) this.#open.delete(at);
+    for (const [at, done] of sent)
+      if (this.#open.get(at) === done) this.#open.delete(at);
   }
 
   #takeBack(sent: Signs, failure: Failure): void {

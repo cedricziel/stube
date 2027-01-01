@@ -29,8 +29,8 @@ pub async fn run(args: Vec<OsString>, modules: fn() -> Vec<Box<dyn Module>>) -> 
     };
     let sources = Sources::with_config(config);
     // Without the outside modules, their configuration sections would be unknown.
-    let loaded = match crate::wasm_modules::find(&sources, modules).await {
-        Ok(found) => server::load(&sources, found.beside(modules())),
+    let loaded = match crate::wasm_modules::find_for_command(&sources, modules).await {
+        Ok(found) => server::load_with(&sources, &found, modules()),
         Err(error) => Err(error.into()),
     };
     let loaded = match loaded {

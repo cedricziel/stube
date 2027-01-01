@@ -40,13 +40,20 @@ it("restores_the_base_version", async () => {
   const ctx = filesContext();
   const draft = await deviceDraft(ctx, folderId(13), ctx.signal);
   const phrase = "synthetic unique passphrase";
-  const note = { name: "Trip.md", text: "# Detour", base: { file: fileId(8), etag: '"3"' } };
+  const note = {
+    name: "Trip.md",
+    text: "# Detour",
+    base: { file: fileId(8), etag: '"3"' },
+  };
   await draft.save(note, phrase);
   try {
     expect(await draft.unlock(phrase)).toEqual(note);
     // A copy locked before versions were kept still opens, without one.
     await draft.save({ name: note.name, text: note.text }, phrase, true);
-    expect(await draft.unlock(phrase)).toEqual({ name: note.name, text: note.text });
+    expect(await draft.unlock(phrase)).toEqual({
+      name: note.name,
+      text: note.text,
+    });
   } finally {
     await draft.remove();
   }

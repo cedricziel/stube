@@ -44,7 +44,9 @@
       names = found;
     });
   });
-  const loading = $derived(problem === null && (items === null || names === null));
+  const loading = $derived(
+    problem === null && (items === null || names === null),
+  );
 </script>
 
 <div class="shared" aria-busy={loading || undefined}>
@@ -61,8 +63,15 @@
       />
     </div>
   {:else}
-    {@const known = names}
-    <AlbumGrid {api} {items} {onopen} {marker} {onmenu} caption={(album: AlbumSummary) => sharedCaption(album, known, texts)} />
+    {const known = $derived(names)}
+    <AlbumGrid
+      {api}
+      {items}
+      {onopen}
+      {marker}
+      {onmenu}
+      caption={(album: AlbumSummary) => sharedCaption(album, known, texts)}
+    />
   {/if}
 </div>
 

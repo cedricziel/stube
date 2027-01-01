@@ -2,19 +2,31 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { nearEnd } from "./near-end.ts";
-import { asset, json, open, photo, problem, type Options } from "./albums-helpers.ts";
+import {
+  asset,
+  json,
+  open,
+  photo,
+  problem,
+  type Options,
+} from "./albums-helpers.ts";
 import { de } from "../src/texts/de.ts";
 import { peopleEn } from "../src/texts/people-en.ts";
 
 beforeAll(polyfillDialog);
 
-const uuid = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const uuid = (n: number) =>
+  `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const person = (n: number, name: string | null, revision = 1) => ({
   id: `stube:photos:person:${uuid(n)}`,
   name,
   hidden: false,
   revision,
-  cover: { face: `stube:photos:face:${uuid(n + 100)}`, asset: asset(n), box: { x: 0, y: 0, width: 1, height: 1 } },
+  cover: {
+    face: `stube:photos:face:${uuid(n + 100)}`,
+    asset: asset(n),
+    box: { x: 0, y: 0, width: 1, height: 1 },
+  },
 });
 const ANNA = person(1, "Anna");
 const STRANGER = person(2, null);
@@ -22,7 +34,12 @@ const pathOf = (who: { id: string }) => `/person/${encodeURIComponent(who.id)}`;
 const PERSONS = "/api/photos/v1/persons";
 
 const status = (enabled: boolean | null) =>
-  json({ intelligence: { semantic: { enabled: false, reading: false }, ...(enabled === null ? {} : { faces: { enabled } }) } });
+  json({
+    intelligence: {
+      semantic: { enabled: false, reading: false },
+      ...(enabled === null ? {} : { faces: { enabled } }),
+    },
+  });
 
 interface Server {
   /** `null` for an older server, which says nothing about faces. */
@@ -35,12 +52,20 @@ const server =
   ({ faces = true, people, one }: Server = {}): NonNullable<Options["other"]> =>
   (url, init) => {
     if (url.pathname === "/api/photos/v1/status") return status(faces);
-    if (url.pathname === PERSONS) return people?.(url) ?? json({ items: [ANNA, STRANGER], next_cursor: null });
-    if (url.pathname.startsWith(`${PERSONS}/`)) return one?.(init) ?? json(url.pathname.endsWith(uuid(2)) ? STRANGER : ANNA);
+    if (url.pathname === PERSONS)
+      return (
+        people?.(url) ?? json({ items: [ANNA, STRANGER], next_cursor: null })
+      );
+    if (url.pathname.startsWith(`${PERSONS}/`))
+      return (
+        one?.(init) ?? json(url.pathname.endsWith(uuid(2)) ? STRANGER : ANNA)
+      );
     return undefined;
   };
-const asked = (app: ReturnType<typeof open>, prefix: string) => app.requests.filter((request) => request.startsWith(prefix));
-const sections = () => screen.findByRole("navigation", { name: "Photos sections" });
+const asked = (app: ReturnType<typeof open>, prefix: string) =>
+  app.requests.filter((request) => request.startsWith(prefix));
+const sections = () =>
+  screen.findByRole("navigation", { name: "Photos sections" });
 
 describe("The People screen", () => {
   it("shows_the_people_and_opens_the_photos_of_one", async () => {
@@ -48,18 +73,26 @@ describe("The People screen", () => {
 
     const anna = await screen.findByRole("button", { name: "Anna" });
     expect(screen.getByRole("button", { name: "Who is this?" })).toBeTruthy();
-    expect(anna.querySelector("img")?.getAttribute("src")).toContain(`/faces/${uuid(101)}/thumbnail`);
+    expect(anna.querySelector("img")?.getAttribute("src")).toContain(
+      `/faces/${uuid(101)}/thumbnail`,
+    );
 
     await fireEvent.click(anna);
-    expect(app.ctx.calls.navigate).toEqual([{ path: pathOf(ANNA), replace: false }]);
+    expect(app.ctx.calls.navigate).toEqual([
+      { path: pathOf(ANNA), replace: false },
+    ]);
   });
 
   it("is_offered_where_faces_are_recognised", async () => {
     const app = open("/", { other: server() });
 
-    await fireEvent.click(await within(await sections()).findByRole("button", { name: "People" }));
+    await fireEvent.click(
+      await within(await sections()).findByRole("button", { name: "People" }),
+    );
 
-    expect(app.ctx.calls.navigate).toEqual([{ path: "/people", replace: false }]);
+    expect(app.ctx.calls.navigate).toEqual([
+      { path: "/people", replace: false },
+    ]);
   });
 
   it.each([
@@ -72,18 +105,29 @@ describe("The People screen", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(within(await sections()).queryByRole("button", { name: "People" })).toBeNull();
+    expect(
+      within(await sections()).queryByRole("button", { name: "People" }),
+    ).toBeNull();
   });
 
   it("faces_off_shows_explanation", async () => {
-    open("/people", { other: server({ faces: false, people: () => json({ items: [], next_cursor: null }) }) });
+    open("/people", {
+      other: server({
+        faces: false,
+        people: () => json({ items: [], next_cursor: null }),
+      }),
+    });
 
     expect(await screen.findByText("Face recognition is off")).toBeTruthy();
-    expect(screen.getByText(/An admin of the household can turn it on/)).toBeTruthy();
+    expect(
+      screen.getByText(/An admin of the household can turn it on/),
+    ).toBeTruthy();
   });
 
   it("says_that_nobody_was_found_yet", async () => {
-    open("/people", { other: server({ people: () => json({ items: [], next_cursor: null }) }) });
+    open("/people", {
+      other: server({ people: () => json({ items: [], next_cursor: null }) }),
+    });
 
     expect(await screen.findByText("No people yet")).toBeTruthy();
   });
@@ -92,7 +136,10 @@ describe("The People screen", () => {
     ["guest", "/people"],
     ["guest", pathOf(ANNA)],
   ])("hidden_for_%s_at_%s", async (role, path) => {
-    const app = open(path, { other: server(), session: { kind: "user", role } });
+    const app = open(path, {
+      other: server(),
+      session: { kind: "user", role },
+    });
 
     await screen.findByRole("listbox", { name: "Photo timeline" });
 
@@ -100,14 +147,21 @@ describe("The People screen", () => {
     expect(screen.queryByRole("button", { name: "People" })).toBeNull();
     expect(asked(app, "/api/photos/v1/status")).toEqual([]);
     expect(asked(app, PERSONS)).toEqual([]);
-    expect(app.requests.filter((request) => request.includes("person="))).toEqual([]);
+    expect(
+      app.requests.filter((request) => request.includes("person=")),
+    ).toEqual([]);
   });
 
   it("offers_another_try_when_the_people_could_not_be_read", async () => {
     let works = false;
-    const people = () => (works ? json({ items: [ANNA], next_cursor: null }) : problem("Broken", 500));
+    const people = () =>
+      works
+        ? json({ items: [ANNA], next_cursor: null })
+        : problem("Broken", 500);
     open("/people", { other: server({ people }) });
-    const retry = await screen.findByRole("button", { name: /Try again|Retry/ });
+    const retry = await screen.findByRole("button", {
+      name: /Try again|Retry/,
+    });
     works = true;
 
     await fireEvent.click(retry);
@@ -117,8 +171,12 @@ describe("The People screen", () => {
 
   it("gives_the_focus_back_to_the_person_who_was_open", async () => {
     const app = open(pathOf(STRANGER), { other: server() });
-    await fireEvent.click(await screen.findByRole("button", { name: "Back to People" }));
-    expect(app.ctx.calls.navigate).toEqual([{ path: "/people", replace: false }]);
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Back to People" }),
+    );
+    expect(app.ctx.calls.navigate).toEqual([
+      { path: "/people", replace: false },
+    ]);
 
     await waitFor(() => {
       expect(document.activeElement?.textContent).toContain("Who is this?");
@@ -127,7 +185,8 @@ describe("The People screen", () => {
 
   it("notices_that_faces_were_turned_on_meanwhile", async () => {
     let on = false;
-    const other: NonNullable<Options["other"]> = (url, init) => server({ faces: on })(url, init);
+    const other: NonNullable<Options["other"]> = (url, init) =>
+      server({ faces: on })(url, init);
     const app = open("/", { other });
     await waitFor(() => {
       expect(asked(app, "/api/photos/v1/status")).toHaveLength(1);
@@ -142,7 +201,9 @@ describe("The People screen", () => {
 
   it("does_not_say_that_nobody_was_found_before_it_knows_whether_faces_are_on", async () => {
     const waiting: ((response: Response) => void)[] = [];
-    const nobody = server({ people: () => json({ items: [], next_cursor: null }) });
+    const nobody = server({
+      people: () => json({ items: [], next_cursor: null }),
+    });
     const other: NonNullable<Options["other"]> = (url, init) =>
       url.pathname === "/api/photos/v1/status"
         ? new Promise<Response>((resolve) => {
@@ -164,8 +225,12 @@ describe("The People screen", () => {
   it("speaks_german", async () => {
     open("/people", { other: server(), texts: de });
 
-    expect(await screen.findByRole("heading", { name: "Personen" })).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Wer ist das?" })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Personen" }),
+    ).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Wer ist das?" }),
+    ).toBeTruthy();
   });
 });
 
@@ -173,7 +238,9 @@ describe("The photos of a person", () => {
   it("asks_for_the_photos_of_this_person_only", async () => {
     const app = open(pathOf(ANNA), { other: server() });
 
-    expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Anna", level: 1 }),
+    ).toBeTruthy();
     await screen.findByRole("option");
 
     const timeline = asked(app, "/api/photos/v1/timeline/");
@@ -190,22 +257,33 @@ describe("The photos of a person", () => {
     const timeline = (url: URL) => {
       if (!url.pathname.endsWith("/2026-07")) return undefined;
       const who = url.searchParams.get("person");
-      return json({ items: [photo(who === ANNA.id ? 11 : who === STRANGER.id ? 12 : 13)] });
+      return json({
+        items: [photo(who === ANNA.id ? 11 : who === STRANGER.id ? 12 : 13)],
+      });
     };
     const app = open(pathOf(ANNA), { other: server(), timeline });
     const shown = (n: number) =>
       waitFor(() => {
-        expect(app.element.querySelector("[role=option] img")?.getAttribute("src")).toContain(uuid(n));
+        expect(
+          app.element.querySelector("[role=option] img")?.getAttribute("src"),
+        ).toContain(uuid(n));
       });
     await shown(11);
 
     app.ctx.navigate(pathOf(STRANGER));
     await shown(12);
-    expect(await screen.findByRole("heading", { name: "Who is this?", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Who is this?", level: 1 }),
+    ).toBeTruthy();
 
-    await fireEvent.click(within(await sections()).getByRole("button", { name: "Timeline" }));
+    await fireEvent.click(
+      within(await sections()).getByRole("button", { name: "Timeline" }),
+    );
     await shown(13);
-    expect(app.ctx.calls.navigate.at(-1)).toEqual({ path: "/", replace: false });
+    expect(app.ctx.calls.navigate.at(-1)).toEqual({
+      path: "/",
+      replace: false,
+    });
   });
 
   it("says_that_a_person_is_gone", async () => {
@@ -214,21 +292,28 @@ describe("The photos of a person", () => {
 
     expect(await screen.findByText("This person isn't here")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-    expect(await screen.findByRole("button", { name: "Back to People" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Back to People" }),
+    ).toBeTruthy();
   });
 
   it("shows_no_photos_for_an_address_of_nobody", async () => {
     const app = open("/person/garbage", { other: server() });
 
     expect(await screen.findByText("This person isn't here")).toBeTruthy();
-    await fireEvent.click(await screen.findByRole("button", { name: "Back to People" }));
-    expect(app.ctx.calls.navigate).toEqual([{ path: "/people", replace: false }]);
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Back to People" }),
+    );
+    expect(app.ctx.calls.navigate).toEqual([
+      { path: "/people", replace: false },
+    ]);
     expect(asked(app, "/api/photos/v1/timeline/")).toEqual([]);
   });
 
   it("takes_everything_off_the_screen_when_the_person_goes_meanwhile", async () => {
     let gone = false;
-    const missing = () => problem("Not found", 404, "urn:stube:problem:not-found");
+    const missing = () =>
+      problem("Not found", 404, "urn:stube:problem:not-found");
     const app = open(pathOf(ANNA), {
       other: server({ one: () => (gone ? missing() : json(ANNA)) }),
       timeline: () => (gone ? missing() : undefined),
@@ -255,7 +340,10 @@ describe("The photos of a person", () => {
     app.ctx.navigate("/people");
     await fireEvent.click(await screen.findByRole("button", { name: "Anna" }));
 
-    const title = await screen.findByRole("heading", { name: "Annika", level: 1 });
+    const title = await screen.findByRole("heading", {
+      name: "Annika",
+      level: 1,
+    });
     await waitFor(() => {
       expect(document.activeElement).toBe(title);
     });
@@ -269,32 +357,55 @@ describe("Naming a person", () => {
     readonly key: string | null;
   }
   /** Opens the page of the stranger and its dialog; `answer` is what a save gets. */
-  async function naming(answer: (count: number) => Response | undefined, now = () => STRANGER, read?: () => Response | undefined) {
+  async function naming(
+    answer: (count: number) => Response | undefined,
+    now = () => STRANGER,
+    read?: () => Response | undefined,
+  ) {
     const sent: Sent[] = [];
     const one = (init?: RequestInit) => {
       if (init?.method !== "PATCH") return read?.() ?? json(now());
       const headers = new Headers(init.headers);
       const body = JSON.parse(init.body as string) as { name: string | null };
-      sent.push({ body, match: headers.get("if-match"), key: headers.get("idempotency-key") });
-      return answer(sent.length) ?? json({ ...now(), name: body.name, revision: now().revision + 1 });
+      sent.push({
+        body,
+        match: headers.get("if-match"),
+        key: headers.get("idempotency-key"),
+      });
+      return (
+        answer(sent.length) ??
+        json({ ...now(), name: body.name, revision: now().revision + 1 })
+      );
     };
     open(pathOf(STRANGER), { other: server({ one }) });
-    await fireEvent.click(await screen.findByRole("button", { name: "Add name" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Add name" }),
+    );
     const dialog = await screen.findByRole("dialog", { name: "Add name" });
     const save = async (name: string) => {
-      await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: name } });
-      await fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      await fireEvent.input(within(dialog).getByLabelText("Name"), {
+        target: { value: name },
+      });
+      await fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save" }),
+      );
     };
     return { sent, dialog, save };
   }
 
   it("names_somebody_and_shows_the_name", async () => {
     const { sent, save, dialog } = await naming(() => undefined);
-    expect(within(dialog).getByText(/Everyone in the household who sees a photo of this person/)).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        /Everyone in the household who sees a photo of this person/,
+      ),
+    ).toBeTruthy();
 
     await save("  Ben ");
 
-    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Ben", level: 1 }),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Rename" })).toBeTruthy();
     expect(sent).toMatchObject([{ body: { name: "Ben" }, match: '"1"' }]);
   });
@@ -312,13 +423,21 @@ describe("Naming a person", () => {
   });
 
   it("sends_the_same_request_again_after_a_lost_answer", async () => {
-    const { sent, save, dialog } = await naming((count) => (count === 1 ? problem("Broken", 500) : undefined));
+    const { sent, save, dialog } = await naming((count) =>
+      count === 1 ? problem("Broken", 500) : undefined,
+    );
     await save("Ben");
-    expect(await within(dialog).findByText("The name could not be saved. Try again.")).toBeTruthy();
+    expect(
+      await within(dialog).findByText(
+        "The name could not be saved. Try again.",
+      ),
+    ).toBeTruthy();
 
     await save("Ben");
 
-    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Ben", level: 1 }),
+    ).toBeTruthy();
     expect(sent[1]).toEqual(sent[0]);
     expect(sent[0]?.key).toBeTruthy();
   });
@@ -334,11 +453,17 @@ describe("Naming a person", () => {
       () => now,
     );
     await save("Ben");
-    expect(await within(dialog).findByText(/Somebody changed this person in the meantime/)).toBeTruthy();
+    expect(
+      await within(dialog).findByText(
+        /Somebody changed this person in the meantime/,
+      ),
+    ).toBeTruthy();
 
     await save("Ben");
 
-    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Ben", level: 1 }),
+    ).toBeTruthy();
     expect(sent.map(({ match }) => match)).toEqual(['"1"', '"5"']);
   });
 
@@ -353,21 +478,30 @@ describe("Naming a person", () => {
         now = person(2, name, 2);
         return problem("Broken", 500);
       }
-      if (sent.length === 2) return problem("Changed", 412, "urn:stube:problem:precondition-failed");
+      if (sent.length === 2)
+        return problem("Changed", 412, "urn:stube:problem:precondition-failed");
       return json(person(2, name, 3));
     };
     open(pathOf(STRANGER), { other: server({ one }) });
-    await fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Rename" }),
+    );
     const dialog = await screen.findByRole("dialog", { name: "Rename" });
     const save = async (name: string) => {
-      await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: name } });
-      await fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+      await fireEvent.input(within(dialog).getByLabelText("Name"), {
+        target: { value: name },
+      });
+      await fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save" }),
+      );
     };
     await save("Bob");
     await within(dialog).findByText("The name could not be saved. Try again.");
 
     await save("Ben");
-    expect(await within(dialog).findByText(/who is now called Bob/)).toBeTruthy();
+    expect(
+      await within(dialog).findByText(/who is now called Bob/),
+    ).toBeTruthy();
     await save("Ben");
 
     await waitFor(() => {
@@ -377,11 +511,16 @@ describe("Naming a person", () => {
         ["Ben", '"2"'],
       ]);
     });
-    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Ben", level: 1 }),
+    ).toBeTruthy();
   });
 
   it("takes_a_name_back_after_a_lost_answer", async () => {
-    const { sent, save, dialog } = await naming((count) => (count === 1 ? problem("Broken", 500) : undefined), () => STRANGER);
+    const { sent, save, dialog } = await naming(
+      (count) => (count === 1 ? problem("Broken", 500) : undefined),
+      () => STRANGER,
+    );
     await save("Bob");
     await within(dialog).findByText("The name could not be saved. Try again.");
 
@@ -404,7 +543,9 @@ describe("Naming a person", () => {
     );
     await save("Ben");
 
-    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Ben", level: 1 }),
+    ).toBeTruthy();
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
@@ -424,8 +565,14 @@ describe("Naming a person", () => {
 
     await save("Ben");
 
-    expect(await within(dialog).findByText("The name could not be saved. Try again.")).toBeTruthy();
-    expect(within(dialog).getByLabelText<HTMLInputElement>("Name").value).toBe("Ben");
+    expect(
+      await within(dialog).findByText(
+        "The name could not be saved. Try again.",
+      ),
+    ).toBeTruthy();
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Name").value).toBe(
+      "Ben",
+    );
   });
 
   it("is_held_against_the_person_that_the_form_showed", async () => {
@@ -457,7 +604,9 @@ describe("Naming a person", () => {
     held?.(json(person(2, "Benjamin", 2)));
     await new Promise((resolve) => setTimeout(resolve, 20));
     const dialog = await screen.findByRole("dialog", { name: "Add name" });
-    await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "Ben" } });
+    await fireEvent.input(within(dialog).getByLabelText("Name"), {
+      target: { value: "Ben" },
+    });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -466,11 +615,17 @@ describe("Naming a person", () => {
   });
 
   it("says_that_a_name_cannot_be_used", async () => {
-    const { save, dialog } = await naming(() => problem("Invalid", 400, "urn:stube:problem:validation-failed"));
+    const { save, dialog } = await naming(() =>
+      problem("Invalid", 400, "urn:stube:problem:validation-failed"),
+    );
 
     await save("B\u0000n");
 
-    expect(await within(dialog).findByText("This name cannot be used. Try another one.")).toBeTruthy();
+    expect(
+      await within(dialog).findByText(
+        "This name cannot be used. Try another one.",
+      ),
+    ).toBeTruthy();
   });
 });
 
@@ -482,11 +637,23 @@ describe("Correcting a person", () => {
     const base = server();
     const other: NonNullable<Options["other"]> = (url, init) => {
       if (url.pathname === "/api/photos/v1/timeline/buckets")
-        return json({ buckets: [{ key: "2026-07", count: items.length, etag: `w${String(items.length)}` }] });
-      if (url.pathname.startsWith("/api/photos/v1/timeline/buckets/")) return json({ items });
+        return json({
+          buckets: [
+            {
+              key: "2026-07",
+              count: items.length,
+              etag: `w${String(items.length)}`,
+            },
+          ],
+        });
+      if (url.pathname.startsWith("/api/photos/v1/timeline/buckets/"))
+        return json({ items });
       if (!url.pathname.endsWith("/assets/remove")) return base(url, init);
       expect(url.pathname).toBe(`${PERSONS}/${uuid(1)}/assets/remove`);
-      sent.push({ body: JSON.parse(init?.body as string), key: new Headers(init?.headers).get("idempotency-key") });
+      sent.push({
+        body: JSON.parse(init?.body as string),
+        key: new Headers(init?.headers).get("idempotency-key"),
+      });
       const refused = answer(sent.length);
       if (refused) return refused;
       items = items.filter(({ id }) => id !== asset(1));
@@ -496,11 +663,17 @@ describe("Correcting a person", () => {
     await waitFor(() => {
       expect(screen.getAllByRole("option")).toHaveLength(2);
     });
-    await fireEvent.click(await screen.findByRole("button", { name: "Select" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Select" }),
+    );
     const last = screen.getAllByRole("option")[1];
     if (last) await fireEvent.click(last);
-    await fireEvent.click(await screen.findByRole("button", { name: "Not this person" }));
-    const question = await screen.findByRole("dialog", { name: "Is this somebody else?" });
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Not this person" }),
+    );
+    const question = await screen.findByRole("dialog", {
+      name: "Is this somebody else?",
+    });
     return { app, sent, question };
   }
 
@@ -509,10 +682,14 @@ describe("Correcting a person", () => {
     expect(question.textContent).toContain("everyone in the household");
     expect(sent).toEqual([]);
 
-    await fireEvent.click(within(question).getByRole("button", { name: "Take off this page" }));
+    await fireEvent.click(
+      within(question).getByRole("button", { name: "Take off this page" }),
+    );
 
     await waitFor(() => {
-      expect(app.ctx.calls.toast.map(({ message }) => message)).toEqual(["1 photo taken off this person"]);
+      expect(app.ctx.calls.toast.map(({ message }) => message)).toEqual([
+        "1 photo taken off this person",
+      ]);
     });
     expect(sent).toMatchObject([{ body: { assets: [asset(1)] } }]);
     await waitFor(() => {
@@ -522,12 +699,20 @@ describe("Correcting a person", () => {
   });
 
   it("sends_the_same_correction_again_after_a_lost_answer", async () => {
-    const { app, sent, question } = await takingOff((count) => (count === 1 ? problem("Broken", 500) : undefined));
-    await fireEvent.click(within(question).getByRole("button", { name: "Take off this page" }));
-    expect(await within(question).findByText("That did not work. Try again.")).toBeTruthy();
+    const { app, sent, question } = await takingOff((count) =>
+      count === 1 ? problem("Broken", 500) : undefined,
+    );
+    await fireEvent.click(
+      within(question).getByRole("button", { name: "Take off this page" }),
+    );
+    expect(
+      await within(question).findByText("That did not work. Try again."),
+    ).toBeTruthy();
     expect(app.ctx.calls.toast).toEqual([]);
 
-    await fireEvent.click(within(question).getByRole("button", { name: "Try again" }));
+    await fireEvent.click(
+      within(question).getByRole("button", { name: "Try again" }),
+    );
 
     await waitFor(() => {
       expect(app.ctx.calls.toast).toHaveLength(1);
@@ -538,20 +723,30 @@ describe("Correcting a person", () => {
 
   it("does_not_say_that_photos_are_gone_when_the_person_is", async () => {
     const { app, question } = await takingOff(() => problem("Not found", 404));
-    await fireEvent.click(within(question).getByRole("button", { name: "Take off this page" }));
+    await fireEvent.click(
+      within(question).getByRole("button", { name: "Take off this page" }),
+    );
 
-    expect(await within(question).findByText("This person isn't here any more.")).toBeTruthy();
+    expect(
+      await within(question).findByText("This person isn't here any more."),
+    ).toBeTruthy();
     expect(app.ctx.calls.toast).toEqual([]);
   });
 
   it("offers_that_on_the_page_of_a_person_only", async () => {
     open("/", { other: server() });
     const tile = await screen.findByRole("option");
-    await fireEvent.click(await screen.findByRole("button", { name: "Select" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Select" }),
+    );
     await fireEvent.click(tile);
 
-    expect(await screen.findByRole("button", { name: "Add to album" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Not this person" })).toBeNull();
+    expect(
+      await screen.findByRole("button", { name: "Add to album" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Not this person" }),
+    ).toBeNull();
   });
 
   /** Opens the page of the stranger and chooses Anna as the same person. */
@@ -561,58 +756,104 @@ describe("Correcting a person", () => {
     const other: NonNullable<Options["other"]> = (url, init) => {
       if (!url.pathname.endsWith("/merge")) return base(url, init);
       expect(url.pathname).toBe(`${PERSONS}/${uuid(2)}/merge`);
-      sent.push({ body: JSON.parse(init?.body as string), key: new Headers(init?.headers).get("idempotency-key") });
-      return answer(sent.length) ?? json({ ...STRANGER, name: "Anna", revision: 2 });
+      sent.push({
+        body: JSON.parse(init?.body as string),
+        key: new Headers(init?.headers).get("idempotency-key"),
+      });
+      return (
+        answer(sent.length) ?? json({ ...STRANGER, name: "Anna", revision: 2 })
+      );
     };
     open(pathOf(STRANGER), { other });
-    await fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
-    await fireEvent.click(await screen.findByRole("menuitem", { name: "Same person as…", hidden: true }));
-    const choice = await screen.findByRole("dialog", { name: "Who is the same person?" });
-    expect(within(choice).queryByRole("button", { name: "Who is this?" })).toBeNull();
-    await fireEvent.click(await within(choice).findByRole("button", { name: "Anna" }));
-    const question = await screen.findByRole("dialog", { name: "Are they the same person?" });
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    await fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "Same person as…",
+        hidden: true,
+      }),
+    );
+    const choice = await screen.findByRole("dialog", {
+      name: "Who is the same person?",
+    });
+    expect(
+      within(choice).queryByRole("button", { name: "Who is this?" }),
+    ).toBeNull();
+    await fireEvent.click(
+      await within(choice).findByRole("button", { name: "Anna" }),
+    );
+    const question = await screen.findByRole("dialog", {
+      name: "Are they the same person?",
+    });
     return { sent, question };
   }
 
   it("makes_one_person_of_two_after_a_question", async () => {
     const { sent, question } = await merging(() => undefined);
-    expect(question.textContent).toContain("as Anna, for everyone in the household. This cannot be undone.");
+    expect(question.textContent).toContain(
+      "as Anna, for everyone in the household. This cannot be undone.",
+    );
     expect(sent).toEqual([]);
 
-    await fireEvent.click(within(question).getByRole("button", { name: "Make one person" }));
+    await fireEvent.click(
+      within(question).getByRole("button", { name: "Make one person" }),
+    );
 
-    expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Anna", level: 1 }),
+    ).toBeTruthy();
     expect(sent).toMatchObject([{ body: { sources: [ANNA.id] } }]);
   });
 
   it("sends_the_same_merge_again_after_a_lost_answer", async () => {
-    const { sent, question } = await merging((count) => (count === 1 ? problem("Broken", 500) : undefined));
-    const confirm = within(question).getByRole("button", { name: "Make one person" });
+    const { sent, question } = await merging((count) =>
+      count === 1 ? problem("Broken", 500) : undefined,
+    );
+    const confirm = within(question).getByRole("button", {
+      name: "Make one person",
+    });
     await fireEvent.click(confirm);
-    expect(await within(question).findByText("That did not work. Try again.")).toBeTruthy();
+    expect(
+      await within(question).findByText("That did not work. Try again."),
+    ).toBeTruthy();
 
     await fireEvent.click(confirm);
 
-    expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Anna", level: 1 }),
+    ).toBeTruthy();
     expect(sent[0]?.key).toBeTruthy();
     expect(sent[1]).toEqual(sent[0]);
   });
 
   it("sends_it_again_also_after_going_back", async () => {
-    const { sent, question } = await merging((count) => (count === 1 ? problem("Broken", 500) : undefined));
-    await fireEvent.click(within(question).getByRole("button", { name: "Make one person" }));
+    const { sent, question } = await merging((count) =>
+      count === 1 ? problem("Broken", 500) : undefined,
+    );
+    await fireEvent.click(
+      within(question).getByRole("button", { name: "Make one person" }),
+    );
     await within(question).findByText("That did not work. Try again.");
-    await fireEvent.click(within(question).getByRole("button", { name: "Back" }));
+    await fireEvent.click(
+      within(question).getByRole("button", { name: "Back" }),
+    );
     await fireEvent.click(await screen.findByRole("button", { name: "Anna" }));
-    await fireEvent.click(await screen.findByRole("button", { name: "Make one person" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Make one person" }),
+    );
 
-    expect(await screen.findByRole("heading", { name: "Anna", level: 1 })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Anna", level: 1 }),
+    ).toBeTruthy();
     expect(sent[1]).toEqual(sent[0]);
   });
 
   it("says_which_name_goes_away", () => {
     expect(peopleEn.same.detail("Anna", "Ann")).toContain("as Anna");
-    expect(peopleEn.same.detail("Anna", "Ann")).toContain("The name Ann goes away.");
+    expect(peopleEn.same.detail("Anna", "Ann")).toContain(
+      "The name Ann goes away.",
+    );
     expect(peopleEn.same.detail("Anna", "Anna")).not.toContain("goes away");
     expect(peopleEn.same.detail(null, null)).toContain("on one page");
   });
@@ -620,22 +861,40 @@ describe("Correcting a person", () => {
 
 describe("Hiding a person", () => {
   const menu = async (name: string) => {
-    await fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
-    await fireEvent.click(await screen.findByRole("menuitem", { name, hidden: true }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    await fireEvent.click(
+      await screen.findByRole("menuitem", { name, hidden: true }),
+    );
   };
 
   /** A household with Anna and somebody unknown; `answer` is what a change gets. */
-  function household(answer: (count: number) => Response | undefined = () => undefined, first = ANNA) {
+  function household(
+    answer: (count: number) => Response | undefined = () => undefined,
+    first = ANNA,
+  ) {
     let anna = first;
-    const sent: { body: unknown; match: string | null; key: string | null }[] = [];
+    const sent: { body: unknown; match: string | null; key: string | null }[] =
+      [];
     const other = server({
       people: (url) =>
-        json({ items: [anna, STRANGER].filter((one) => !one.hidden || url.searchParams.get("include_hidden") === "true"), next_cursor: null }),
+        json({
+          items: [anna, STRANGER].filter(
+            (one) =>
+              !one.hidden || url.searchParams.get("include_hidden") === "true",
+          ),
+          next_cursor: null,
+        }),
       one: (init) => {
         if (init?.method !== "PATCH") return json(anna);
         const headers = new Headers(init.headers);
         const body = JSON.parse(init.body as string) as { hidden: boolean };
-        sent.push({ body, match: headers.get("if-match"), key: headers.get("idempotency-key") });
+        sent.push({
+          body,
+          match: headers.get("if-match"),
+          key: headers.get("idempotency-key"),
+        });
         const refused = answer(sent.length);
         // Somebody else was faster.
         if (refused?.status === 412) anna = { ...anna, revision: 5 };
@@ -650,29 +909,43 @@ describe("Hiding a person", () => {
     const { other, sent } = household();
     open(pathOf(ANNA), { other });
     await menu("Hide person");
-    const question = await screen.findByRole("dialog", { name: "Hide this person?" });
+    const question = await screen.findByRole("dialog", {
+      name: "Hide this person?",
+    });
     expect(question.textContent).toContain("for everyone in the household");
     expect(sent).toEqual([]);
 
-    await fireEvent.click(within(question).getByRole("button", { name: "Hide" }));
-    expect(await screen.findByRole("button", { name: "Who is this?" })).toBeTruthy();
+    await fireEvent.click(
+      within(question).getByRole("button", { name: "Hide" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Who is this?" }),
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Anna/ })).toBeNull();
     expect(sent).toMatchObject([{ body: { hidden: true }, match: '"1"' }]);
 
     await menu("Show hidden people");
-    await fireEvent.click(await screen.findByRole("button", { name: "Anna Hidden" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Anna Hidden" }),
+    );
     await menu("Show in People again");
-    await fireEvent.click(await screen.findByRole("button", { name: "Show again" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Show again" }),
+    );
     await waitFor(() => {
       expect(sent[1]).toMatchObject({ body: { hidden: false }, match: '"2"' });
     });
 
-    await fireEvent.click(await screen.findByRole("button", { name: "Back to People" }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Back to People" }),
+    );
     expect(await screen.findByRole("button", { name: "Anna" })).toBeTruthy();
   });
 
   it("leaves_hidden_people_out_again", async () => {
-    open("/people", { other: household(() => undefined, { ...ANNA, hidden: true }).other });
+    open("/people", {
+      other: household(() => undefined, { ...ANNA, hidden: true }).other,
+    });
     await screen.findByRole("button", { name: "Who is this?" });
     expect(screen.queryByRole("button", { name: /Anna/ })).toBeNull();
     await menu("Show hidden people");
@@ -688,7 +961,11 @@ describe("Hiding a person", () => {
 
   it("asks_for_hidden_people_on_further_pages_too", async () => {
     const people = (url: URL) =>
-      json(url.searchParams.get("cursor") ? { items: [STRANGER], next_cursor: null } : { items: [ANNA], next_cursor: "two" });
+      json(
+        url.searchParams.get("cursor")
+          ? { items: [STRANGER], next_cursor: null }
+          : { items: [ANNA], next_cursor: "two" },
+      );
     const app = open("/people", { other: server({ people }) });
     await screen.findByRole("button", { name: "Anna" });
     await menu("Show hidden people");
@@ -698,20 +975,32 @@ describe("Hiding a person", () => {
     });
     await screen.findByRole("button", { name: "Who is this?" });
 
-    const further = asked(app, PERSONS).filter((request) => request.includes("cursor="));
+    const further = asked(app, PERSONS).filter((request) =>
+      request.includes("cursor="),
+    );
     expect(further.at(-1)).toContain("include_hidden=true");
   });
 
   it("says_that_everybody_is_hidden", async () => {
     const people = (url: URL) =>
-      json({ items: url.searchParams.get("include_hidden") === "true" ? [{ ...ANNA, hidden: true }] : [], next_cursor: null });
+      json({
+        items:
+          url.searchParams.get("include_hidden") === "true"
+            ? [{ ...ANNA, hidden: true }]
+            : [],
+        next_cursor: null,
+      });
     open("/people", { other: server({ people }) });
     expect(await screen.findByText("Everybody is hidden")).toBeTruthy();
     expect(screen.queryByText("No people yet")).toBeNull();
 
-    await fireEvent.click(screen.getByRole("button", { name: "Show hidden people" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show hidden people" }),
+    );
 
-    expect(await screen.findByRole("button", { name: "Anna Hidden" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Anna Hidden" }),
+    ).toBeTruthy();
   });
 
   it("says_that_nobody_is_hidden", async () => {
@@ -719,15 +1008,28 @@ describe("Hiding a person", () => {
     await screen.findByRole("button", { name: "Anna" });
     await menu("Show hidden people");
     await waitFor(() => {
-      expect(app.ctx.calls.toast.map(({ message }) => message)).toEqual(["Nobody is hidden"]);
+      expect(app.ctx.calls.toast.map(({ message }) => message)).toEqual([
+        "Nobody is hidden",
+      ]);
     });
   });
 
   it("does_not_join_somebody_with_a_hidden_person", async () => {
-    open(pathOf(ANNA), { other: household(() => undefined, { ...ANNA, hidden: true }).other });
-    await fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
-    expect(await screen.findByRole("menuitem", { name: "Show in People again", hidden: true })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: "Same person as…", hidden: true })).toBeNull();
+    open(pathOf(ANNA), {
+      other: household(() => undefined, { ...ANNA, hidden: true }).other,
+    });
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    expect(
+      await screen.findByRole("menuitem", {
+        name: "Show in People again",
+        hidden: true,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("menuitem", { name: "Same person as…", hidden: true }),
+    ).toBeNull();
   });
 
   it("offers_no_further_try_when_the_person_is_gone", async () => {
@@ -735,12 +1037,20 @@ describe("Hiding a person", () => {
     await menu("Hide person");
     await fireEvent.click(await screen.findByRole("button", { name: "Hide" }));
     const question = screen.getByRole("dialog", { name: "Hide this person?" });
-    expect(await within(question).findByText("This person isn't here any more.")).toBeTruthy();
-    expect(within(question).getAllByRole("button").map((button) => button.textContent.trim())).toEqual(["Close"]);
+    expect(
+      await within(question).findByText("This person isn't here any more."),
+    ).toBeTruthy();
+    expect(
+      within(question)
+        .getAllByRole("button")
+        .map((button) => button.textContent.trim()),
+    ).toEqual(["Close"]);
   });
 
   it("hides_somebody_with_the_same_request_after_a_lost_answer", async () => {
-    const { other, sent } = household((count) => (count === 1 ? problem("Broken", 500) : undefined));
+    const { other, sent } = household((count) =>
+      count === 1 ? problem("Broken", 500) : undefined,
+    );
     open(pathOf(ANNA), { other });
     await menu("Hide person");
     await fireEvent.click(await screen.findByRole("button", { name: "Hide" }));
@@ -748,19 +1058,27 @@ describe("Hiding a person", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 
-    expect(await screen.findByRole("button", { name: "Who is this?" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Who is this?" }),
+    ).toBeTruthy();
     expect(sent[0]?.key).toBeTruthy();
     expect(sent[1]).toEqual(sent[0]);
   });
 
   it("hides_somebody_whom_another_member_changed_meanwhile", async () => {
-    const { other, sent } = household((count) => (count === 1 ? problem("Changed", 412, "urn:stube:problem:precondition-failed") : undefined));
+    const { other, sent } = household((count) =>
+      count === 1
+        ? problem("Changed", 412, "urn:stube:problem:precondition-failed")
+        : undefined,
+    );
     open(pathOf(ANNA), { other });
     await menu("Hide person");
     await fireEvent.click(await screen.findByRole("button", { name: "Hide" }));
     await screen.findByText("That did not work. Try again.");
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: "Who is this?" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Who is this?" }),
+    ).toBeTruthy();
     expect(sent[1]?.key).not.toBe(sent[0]?.key);
     expect(sent.map(({ match }) => match)).toEqual(['"1"', '"5"']);
   });

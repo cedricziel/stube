@@ -209,9 +209,8 @@ async function noteDetails(
   return { writes, path };
 }
 
-const rows = () => [
-  ...screen.getByRole("list", { name: "Versions" }).children,
-] as HTMLElement[];
+const rows = () =>
+  [...screen.getByRole("list", { name: "Versions" }).children] as HTMLElement[];
 
 const restoreRow = (index: number) =>
   fireEvent.click(
@@ -342,7 +341,9 @@ it("the_present_text_belongs_to_its_sitting", async () => {
   });
   await screen.findByRole("list", { name: "Versions" });
   await waitFor(() => {
-    expect(rows()[0]?.textContent).toMatch(/8:59.+9:05.*Ada · 3 saves\s+Current/);
+    expect(rows()[0]?.textContent).toMatch(
+      /8:59.+9:05.*Ada · 3 saves\s+Current/,
+    );
   });
   expect(rows()).toHaveLength(1);
   // It is what the note says, so there is nothing to restore.

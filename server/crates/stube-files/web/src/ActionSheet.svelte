@@ -30,7 +30,7 @@
       {/if}
       <button
         type="button"
-        class:danger={item.danger}
+        class={{ danger: item.danger }}
         disabled={item.disabled}
         onclick={() => {
           open = false;

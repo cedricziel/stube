@@ -19,7 +19,8 @@ const closed = (win: Win): Promise<void> =>
   waitFor(() => {
     expect(win.ui.queryByRole("dialog")).toBeNull();
   });
-const question = (win: Win) => win.ui.findByRole("dialog", { name: "Leave without saving?" });
+const question = (win: Win) =>
+  win.ui.findByRole("dialog", { name: "Leave without saving?" });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 function visibility(state: "hidden" | "visible"): void {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
@@ -71,7 +72,9 @@ describe("Closing the editor", () => {
     write(editor, "# Start");
     visibility("hidden");
     press(win, "Close");
-    expect(await win.ui.findByRole("button", { name: "Edit note" })).toBeTruthy();
+    expect(
+      await win.ui.findByRole("button", { name: "Edit note" }),
+    ).toBeTruthy();
     expect(win.server.puts).toEqual([]);
     expect(win.ctx.calls.toast).toEqual([]);
   });
@@ -95,7 +98,9 @@ describe("Closing the editor", () => {
     await waitFor(() => {
       expect(win.server.files.size).toBe(2);
     });
-    expect([...win.server.files.values()].map(({ name, text }) => [name, text])).toEqual([
+    expect(
+      [...win.server.files.values()].map(({ name, text }) => [name, text]),
+    ).toEqual([
       ["Route.MD", "# Theirs"],
       ["Route (1).MD", "# Mine"],
     ]);
@@ -105,10 +110,28 @@ describe("Closing the editor", () => {
   });
 
   it.each([
-    ["view only", () => problem(403, "urn:stube:problem:forbidden"), "You can view this note but not change it."],
-    ["no access", () => problem(404, "urn:stube:problem:not-found"), "You can no longer open this note."],
-    ["full", () => problem(507, "urn:stube:problem:insufficient-storage"), "There isn't enough storage space."],
-    ["offline", () => { throw new TypeError("Failed to fetch"); }, "Stube didn't confirm the save."],
+    [
+      "view only",
+      () => problem(403, "urn:stube:problem:forbidden"),
+      "You can view this note but not change it.",
+    ],
+    [
+      "no access",
+      () => problem(404, "urn:stube:problem:not-found"),
+      "You can no longer open this note.",
+    ],
+    [
+      "full",
+      () => problem(507, "urn:stube:problem:insufficient-storage"),
+      "There isn't enough storage space.",
+    ],
+    [
+      "offline",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      "Stube didn't confirm the save.",
+    ],
   ] as const)("a_refused_save_keeps_the_draft (%s)", async (_, answer, why) => {
     const win = open(...LIST);
     await editInList(win, "# Kept");
@@ -120,7 +143,9 @@ describe("Closing the editor", () => {
     expect(win.file).toMatchObject({ text: "# Start", version: 1 });
     expect(win.server.creates).toEqual([]);
     press(win, "Resume note");
-    expect(textOf(await win.ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Kept");
+    expect(
+      textOf(await win.ui.findByRole("textbox", { name: /^Text of/ })),
+    ).toBe("# Kept");
   });
 
   it("an_emptied_note_is_not_saved", async () => {
@@ -153,7 +178,9 @@ describe("Leaving the note", () => {
     list.focus();
     fireEvent.keyDown(list, { key: "Home" });
     fireEvent.keyDown(list, { key: " " });
-    const preview = await win.ui.findByRole("region", { name: "Preview of Route.MD" });
+    const preview = await win.ui.findByRole("region", {
+      name: "Preview of Route.MD",
+    });
     const editor = await edit({ ui: within(preview) }, "# Finish");
     // Keys that close a preview are the text's own here.
     fireEvent.keyDown(editor, { key: " " });
@@ -161,12 +188,18 @@ describe("Leaving the note", () => {
     win.server.state.fail = () => REFUSED.clone();
     press(win, "Close preview");
     const dialog = await question(win);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
-    expect(textOf(await win.ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Finish");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Keep editing" }),
+    );
+    expect(
+      textOf(await win.ui.findByRole("textbox", { name: /^Text of/ })),
+    ).toBe("# Finish");
     win.server.state.fail = undefined;
     press(win, "Close preview");
     await waitFor(() => {
-      expect(win.ui.queryByRole("button", { name: "Close preview" })).toBeNull();
+      expect(
+        win.ui.queryByRole("button", { name: "Close preview" }),
+      ).toBeNull();
     });
     expect(win.file).toMatchObject({ text: "# Finish", version: 2 });
   });
@@ -198,36 +231,51 @@ describe("Leaving the note", () => {
     win.server.state.fail = () => REFUSED.clone();
     win.ctx.navigate(`/folder/${DOCS.id}`);
     let dialog = await question(win);
-    expect(within(dialog).getByText(/You can view this note but not change it/)).toBeTruthy();
+    expect(
+      within(dialog).getByText(/You can view this note but not change it/),
+    ).toBeTruthy();
     expect(await axeViolations(dialog)).toEqual([]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Keep editing" }),
+    );
     await waitFor(() => {
       expect(win.ctx.calls.navigate.at(-1)?.path).toBe(`/file/${NOTE}`);
     });
-    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Kept");
+    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe(
+      "# Kept",
+    );
 
     win.ctx.navigate(`/folder/${DOCS.id}`);
     dialog = await question(win);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Leave without saving" }),
+    );
     await win.ui.findByRole("option", { name: /Route/ });
     expect(win.file).toMatchObject({ text: "# Start", version: 1 });
   });
 
-  it.each(["page", "dialog"])("closing_the_window_saves_or_asks (%s)", async (where) => {
-    const win = where === "page" ? open(["edit"]) : open(...LIST);
-    await (where === "page" ? edit : editInList)(win, "# Kept");
-    win.server.state.fail = () => REFUSED.clone();
-    win.ctx.window.close();
-    fireEvent.click(within(await question(win)).getByRole("button", { name: "Keep editing" }));
-    await settle();
-    expect(win.ctx.calls.window).not.toContainEqual(["close"]);
-    win.server.state.fail = undefined;
-    win.ctx.window.close();
-    await waitFor(() => {
-      expect(win.ctx.calls.window).toContainEqual(["close"]);
-    });
-    expect(win.file).toMatchObject({ text: "# Kept", version: 2 });
-  });
+  it.each(["page", "dialog"])(
+    "closing_the_window_saves_or_asks (%s)",
+    async (where) => {
+      const win = where === "page" ? open(["edit"]) : open(...LIST);
+      await (where === "page" ? edit : editInList)(win, "# Kept");
+      win.server.state.fail = () => REFUSED.clone();
+      win.ctx.window.close();
+      fireEvent.click(
+        within(await question(win)).getByRole("button", {
+          name: "Keep editing",
+        }),
+      );
+      await settle();
+      expect(win.ctx.calls.window).not.toContainEqual(["close"]);
+      win.server.state.fail = undefined;
+      win.ctx.window.close();
+      await waitFor(() => {
+        expect(win.ctx.calls.window).toContainEqual(["close"]);
+      });
+      expect(win.file).toMatchObject({ text: "# Kept", version: 2 });
+    },
+  );
 
   it("a_host_that_does_not_wait_keeps_the_window", async () => {
     const win = open(["edit"]);
@@ -244,7 +292,9 @@ describe("Leaving the note", () => {
     expect(answered).toHaveBeenCalledExactlyOnceWith(false);
     vi.useRealTimers();
     const dialog = await question(win);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Leave without saving" }),
+    );
     await waitFor(() => {
       expect(win.ctx.calls.window).toContainEqual(["close"]);
     });

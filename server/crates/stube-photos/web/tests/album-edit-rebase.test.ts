@@ -3,7 +3,16 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
 import { open } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { A, album1, alert, field, heading, openEdit, save, type } from "./album-edit-helpers.ts";
+import {
+  A,
+  album1,
+  alert,
+  field,
+  heading,
+  openEdit,
+  save,
+  type,
+} from "./album-edit-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -44,7 +53,11 @@ describe("Edit album after a refusal as stale", () => {
     expect(server.patches[1]?.raw).toBe('{"title":"B"}');
     expect(server.patches[1]?.ifMatch).toBe('"2"');
     expect(server.patches[1]?.key).not.toBe(server.patches[0]?.key);
-    expect(server.state).toMatchObject({ title: "B", description: "D2", revision: 3 });
+    expect(server.state).toMatchObject({
+      title: "B",
+      description: "D2",
+      revision: 3,
+    });
   });
 
   it("a_title_changed_elsewhere_is_not_put_back_by_the_next_save", async () => {
@@ -66,7 +79,11 @@ describe("Edit album after a refusal as stale", () => {
     await closed();
     expect(server.patches[1]?.raw).toBe('{"description":"E"}');
     expect(server.patches[1]?.ifMatch).toBe('"2"');
-    expect(server.state).toMatchObject({ title: "A2", description: "E", revision: 3 });
+    expect(server.state).toMatchObject({
+      title: "A2",
+      description: "E",
+      revision: 3,
+    });
   });
 
   it("a_field_changed_on_both_sides_keeps_the_members_words_and_says_what_is_there", async () => {
@@ -82,7 +99,9 @@ describe("Edit album after a refusal as stale", () => {
     expect(await alert(dialog)).toBe(CHANGED);
 
     await waitFor(() => {
-      expect(noteOf(field(dialog, "Title"))).toBe("Changed elsewhere to “Theirs”");
+      expect(noteOf(field(dialog, "Title"))).toBe(
+        "Changed elsewhere to “Theirs”",
+      );
     });
     expect(field(dialog, "Title").value).toBe("Mine");
     expect(noteOf(field(dialog, "Description"))).toBe("");
@@ -102,7 +121,9 @@ describe("Edit album after a refusal as stale", () => {
     server.state.revision = 2;
     await save(dialog);
     await waitFor(() => {
-      expect(noteOf(field(dialog, "Title"))).toBe("Changed elsewhere to “Theirs”");
+      expect(noteOf(field(dialog, "Title"))).toBe(
+        "Changed elsewhere to “Theirs”",
+      );
     });
 
     await type(dialog, "Title", "Mine too");
@@ -133,14 +154,22 @@ describe("Edit album after a refusal as stale", () => {
     await save(dialog);
     await closed();
 
-    expect(server.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"', '"3"']);
+    expect(server.patches.map((sent) => sent.ifMatch)).toEqual([
+      '"1"',
+      '"2"',
+      '"3"',
+    ]);
     expect(server.patches.map((sent) => sent.raw)).toEqual([
       '{"title":"B"}',
       '{"title":"B"}',
       '{"title":"B"}',
     ]);
     expect(new Set(server.patches.map((sent) => sent.key)).size).toBe(3);
-    expect(server.state).toMatchObject({ title: "B", description: "D3", revision: 4 });
+    expect(server.state).toMatchObject({
+      title: "B",
+      description: "D3",
+      revision: 4,
+    });
   });
 
   it("trailing_spaces_alone_do_not_make_the_title_the_members", async () => {
@@ -170,7 +199,9 @@ describe("Edit album after a refusal as stale", () => {
   it("cancelling_after_a_refusal_leaves_the_header_and_the_list_with_what_is_there", async () => {
     const server = album1();
     open("/albums", server.options);
-    await fireEvent.click(await screen.findByRole("button", { name: /Album 1/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Album 1/ }),
+    );
     await heading("Album 1");
     const dialog = await openEdit();
     await type(dialog, "Description", "E");
@@ -181,11 +212,15 @@ describe("Edit album after a refusal as stale", () => {
       expect(field(dialog, "Title").value).toBe("Renamed elsewhere");
     });
 
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    );
     await closed();
 
     expect(await heading("Renamed elsewhere")).not.toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Back to Albums" }),
+    );
     const tiles = await screen.findAllByRole("listitem");
     expect(tiles[0]?.textContent).toContain("Renamed elsewhere");
     expect(tiles[1]?.textContent).toContain("Album 2");

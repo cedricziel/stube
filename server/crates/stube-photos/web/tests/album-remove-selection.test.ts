@@ -1,7 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { polyfillDialog } from "./dialog-polyfill.ts";
-import { asset, detailOf, json, open, pageOf, problem } from "./albums-helpers.ts";
+import {
+  asset,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  problem,
+} from "./albums-helpers.ts";
 import {
   A,
   REMOVE,
@@ -45,9 +52,13 @@ describe("Selecting photos of an album", () => {
     expect(dialog()).toBeNull();
     expect(tile(3).getAttribute("aria-selected")).toBe("true");
     expect(tile(2).getAttribute("aria-selected")).toBe("false");
-    expect(screen.getByRole("listbox").getAttribute("aria-multiselectable")).toBe("true");
     expect(
-      within(screen.getByRole("toolbar", { name: "Selection" })).getByText("1 selected"),
+      screen.getByRole("listbox").getAttribute("aria-multiselectable"),
+    ).toBe("true");
+    expect(
+      within(screen.getByRole("toolbar", { name: "Selection" })).getByText(
+        "1 selected",
+      ),
     ).not.toBeNull();
     await settle();
     expect(said(status)).toEqual(["1 selected", "2 selected", "1 selected"]);
@@ -72,7 +83,9 @@ describe("Removing the selection", () => {
       expect(options()).toHaveLength(2);
     });
     expect(s.sent).toHaveLength(1);
-    expect(JSON.parse(s.sent[0]?.raw ?? "{}")).toEqual({ assets: [asset(1), asset(3)] });
+    expect(JSON.parse(s.sent[0]?.raw ?? "{}")).toEqual({
+      assets: [asset(1), asset(3)],
+    });
     expect(s.sent[0]?.key).toMatch(/^"[0-9a-f-]{36}"$/);
     expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
     expect(select().getAttribute("aria-pressed")).toBe("false");
@@ -98,7 +111,13 @@ describe("Removing the selection", () => {
   it("a_mixed_answer_is_told_from_the_servers_own_lists", async () => {
     const s = server(
       [1, 2, 3],
-      [() => json({ removed: [asset(1)], skipped: [{ id: asset(2), reason: "not-found" }] })],
+      [
+        () =>
+          json({
+            removed: [asset(1)],
+            skipped: [{ id: asset(2), reason: "not-found" }],
+          }),
+      ],
     );
     await picked(1, 2);
 
@@ -170,11 +189,16 @@ describe("Removing the selection while viewers write", () => {
     });
     await settle();
 
-    expect(JSON.parse(s.sent[1]?.raw ?? "{}")).toEqual({ assets: [asset(1), asset(3)] });
+    expect(JSON.parse(s.sent[1]?.raw ?? "{}")).toEqual({
+      assets: [asset(1), asset(3)],
+    });
     expect(s.app.ctx.calls.toast.map((toast) => toast.message)).toEqual([
       "Removed 2 photos from this album. 1 photo already being removed was left out. They're still in your library.",
     ]);
-    expect(said(status)).toEqual(["Removed from this album. It's still in your library.", "0 selected"]);
+    expect(said(status)).toEqual([
+      "Removed from this album. It's still in your library.",
+      "0 selected",
+    ]);
   });
 
   it("a_viewer_remove_on_a_photo_the_request_covers_is_busy_and_sends_nothing", async () => {
@@ -207,7 +231,8 @@ describe("Removing the selection while viewers write", () => {
     const gate = held();
     open(`/albums/${encodeURIComponent(A)}`, {
       detail: () => json(detailOf(1)),
-      assets: (_url, count) => (count === 2 ? stale.promise : pageOf(present.map(day))),
+      assets: (_url, count) =>
+        count === 2 ? stale.promise : pageOf(present.map(day)),
       other: (url, init) => {
         if (url.pathname === "/api/photos/v1/assets/state")
           return json({ results: [{ id: "x", status: "updated" }] });
@@ -227,7 +252,9 @@ describe("Removing the selection while viewers write", () => {
     await fireEvent.keyDown(list, { key: "ArrowRight" });
     await fireEvent.keyDown(list, { key: "Enter" });
     const view = await screen.findByRole("dialog", { name: label(3) });
-    await fireEvent.click(within(view).getByRole("button", { name: "Favourite" }));
+    await fireEvent.click(
+      within(view).getByRole("button", { name: "Favourite" }),
+    );
     await settle();
 
     gate.resolve(new Response());
@@ -255,6 +282,8 @@ describe("Focus after the selection is removed", () => {
     });
     await settle();
     expect(document.activeElement).toBe(screen.getByRole("listbox"));
-    expect(screen.getByRole("listbox").getAttribute("aria-activedescendant")).toBe(tile(2).id);
+    expect(
+      screen.getByRole("listbox").getAttribute("aria-activedescendant"),
+    ).toBe(tile(2).id);
   });
 });

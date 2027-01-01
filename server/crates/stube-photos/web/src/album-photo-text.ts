@@ -3,10 +3,21 @@
  * out of the window's entry.
  */
 import { ProblemError } from "@stube/sdk";
-import { editFailure, type CoverFailure, type RemoveAnswer, type RemoveResult } from "./albums.ts";
-import { albumPhotosEn, type AlbumPhotosTexts } from "./texts/album-photos-en.ts";
+import {
+  editFailure,
+  type CoverFailure,
+  type RemoveAnswer,
+  type RemoveResult,
+} from "./albums.ts";
+import {
+  albumPhotosEn,
+  type AlbumPhotosTexts,
+} from "./texts/album-photos-en.ts";
 
-export function coverFailure(error: unknown, texts: AlbumPhotosTexts = albumPhotosEn): CoverFailure {
+export function coverFailure(
+  error: unknown,
+  texts: AlbumPhotosTexts = albumPhotosEn,
+): CoverFailure {
   const failure = editFailure(error);
   switch (failure.kind) {
     case "stale":
@@ -32,7 +43,10 @@ export function removeAnswer(
   texts: AlbumPhotosTexts = albumPhotosEn,
 ): RemoveAnswer {
   if (result.removed.includes(id))
-    return { kind: "removed", message: own ? texts.removed : texts.removedOfOthers };
+    return {
+      kind: "removed",
+      message: own ? texts.removed : texts.removedOfOthers,
+    };
   if (result.skipped.some((skipped) => skipped.id === id))
     return { kind: "gone", message: texts.notInAlbum };
   return { kind: "failed", message: texts.removeFailed };
@@ -62,8 +76,15 @@ export function removeSummary(
 }
 
 /** What a failed removal of a selection says: the server's own title when it gave one. */
-export function bulkRemoveFailure(error: unknown, texts: AlbumPhotosTexts = albumPhotosEn): string {
-  if (error instanceof ProblemError && error.status !== 404 && error.status !== 403) {
+export function bulkRemoveFailure(
+  error: unknown,
+  texts: AlbumPhotosTexts = albumPhotosEn,
+): string {
+  if (
+    error instanceof ProblemError &&
+    error.status !== 404 &&
+    error.status !== 403
+  ) {
     const title = error.title.trim();
     if (error.type !== "about:blank" && title !== "") return title;
   }
@@ -75,7 +96,10 @@ export function removeFailure(
   error: unknown,
   texts: AlbumPhotosTexts = albumPhotosEn,
 ): Extract<RemoveAnswer, { kind: "failed" }> {
-  if (error instanceof ProblemError && (error.status === 404 || error.status === 403))
+  if (
+    error instanceof ProblemError &&
+    (error.status === 404 || error.status === 403)
+  )
     return { kind: "failed", message: texts.albumGone };
   return { kind: "failed", message: texts.removeFailed };
 }

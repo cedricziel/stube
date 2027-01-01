@@ -57,11 +57,15 @@ describe("The last removal out for an album ends the wait, whatever it did", () 
   };
 
   it("a_removal_that_was_refused_as_not_found_still_ends_it_with_one_read", async () => {
-    await afterA(() => problem("Not found", 404, "urn:stube:problem:not-found"));
+    await afterA(() =>
+      problem("Not found", 404, "urn:stube:problem:not-found"),
+    );
   });
 
   it("a_removal_that_removed_nothing_still_ends_it_with_one_read", async () => {
-    await afterA(() => json({ removed: [], skipped: [{ id: asset(3), reason: "not-found" }] }));
+    await afterA(() =>
+      json({ removed: [], skipped: [{ id: asset(3), reason: "not-found" }] }),
+    );
   });
 });
 
@@ -72,7 +76,8 @@ describe("A page that was sent before a removal settled", () => {
     const s = server({
       count: 5,
       countAfter: () => 9,
-      list: (n) => (n === 1 ? first.promise : n === 2 ? second.promise : undefined),
+      list: (n) =>
+        n === 1 ? first.promise : n === 2 ? second.promise : undefined,
     });
     // The list is being read; the album is opened by its link and photos are removed from it.
     await screen.findByRole("heading", { level: 1, name: "Albums" });
@@ -104,7 +109,8 @@ describe("A page that was sent before a removal settled", () => {
       order: [2, 3, 4, 1, 5],
       count: 5,
       countAfter: () => 9,
-      list: (n) => (n === 2 ? more.promise : n === 3 ? refresh.promise : undefined),
+      list: (n) =>
+        n === 2 ? more.promise : n === 3 ? refresh.promise : undefined,
     });
     await screen.findByRole("button", { name: "Show more albums" });
     screen.getByRole("button", { name: "Show more albums" }).click();
@@ -116,7 +122,9 @@ describe("A page that was sent before a removal settled", () => {
     await removeInViewer(2, 2);
     await backToList();
 
-    more.resolve(pageOf([album(4, { count: 104 }), album(1, { count: 5 })], "c4"));
+    more.resolve(
+      pageOf([album(4, { count: 104 }), album(1, { count: 5 })], "c4"),
+    );
     await waitFor(() => {
       expect(s.lists).toHaveLength(3);
     });
@@ -127,7 +135,9 @@ describe("A page that was sent before a removal settled", () => {
       expect(countOf(1)).toBe("9 items");
     });
     expect(tileIds()).toHaveLength(4);
-    expect(screen.getByRole("button", { name: "Show more albums" })).not.toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Show more albums" }),
+    ).not.toBeNull();
   });
 
   it("a_page_sent_after_the_settlement_is_trusted_and_nothing_is_read_again", async () => {

@@ -7,11 +7,16 @@ import { hasMore } from "./near-end.ts";
 
 const A = album(1).id;
 
-const account = (n: number) => `stube:core:account:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const account = (n: number) =>
+  `stube:core:account:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const names = ["Ada", "Bo", "Cy", "Dee", "Eli", "Fay"];
 const members = () =>
   json({
-    items: names.map((name, n) => ({ id: account(n + 1), display_name: name, role: "member" })),
+    items: names.map((name, n) => ({
+      id: account(n + 1),
+      display_name: name,
+      role: "member",
+    })),
     next_cursor: null,
   });
 
@@ -34,7 +39,8 @@ const show = (
 ) =>
   open(albumPath(A), {
     detail: () => json(detailOf(1, detail)),
-    assets: () => json({ items, next_cursor: next, ...(totals ? { totals } : {}) }),
+    assets: () =>
+      json({ items, next_cursor: next, ...(totals ? { totals } : {}) }),
     other: (url) => (url.pathname.endsWith("/members") ? members() : undefined),
   });
 const items = [
@@ -48,10 +54,16 @@ describe("The album's header", () => {
     show({ title: "Summer" }, items);
 
     await waitFor(() => {
-      expect(header()?.textContent).toMatch(/Jul\s12\s–\u2060\s14,\s2026\s·\s2\sphotos, 1\svideo/);
+      expect(header()?.textContent).toMatch(
+        /Jul\s12\s–\u2060\s14,\s2026\s·\s2\sphotos, 1\svideo/,
+      );
     });
-    expect(within(theHeader()).getByRole("heading", { level: 1, name: "Summer" })).not.toBeNull();
-    expect(header()?.querySelector("img")?.getAttribute("src")).toContain(`0001/thumbnail/preview`);
+    expect(
+      within(theHeader()).getByRole("heading", { level: 1, name: "Summer" }),
+    ).not.toBeNull();
+    expect(header()?.querySelector("img")?.getAttribute("src")).toContain(
+      `0001/thumbnail/preview`,
+    );
   });
 
   it("says_the_totals_of_the_whole_album_while_more_is_still_to_come", async () => {
@@ -97,12 +109,24 @@ describe("The album's header", () => {
   });
 
   it("names_the_others_it_is_shared_with_as_initials_four_at_most", async () => {
-    show({ audience: { everyone: false, accounts: names.map((_, n) => account(n + 1)) } }, items);
+    show(
+      {
+        audience: {
+          everyone: false,
+          accounts: names.map((_, n) => account(n + 1)),
+        },
+      },
+      items,
+    );
 
     await waitFor(() => {
-      expect(header()?.textContent.replace(/\s+/g, " ")).toContain("Shared with Bo, Cy, Dee, Eli, and Fay");
+      expect(header()?.textContent.replace(/\s+/g, " ")).toContain(
+        "Shared with Bo, Cy, Dee, Eli, and Fay",
+      );
     });
-    const shown = [...(header()?.querySelectorAll("[data-initial]") ?? [])].map((node) => node.textContent);
+    const shown = [...(header()?.querySelectorAll("[data-initial]") ?? [])].map(
+      (node) => node.textContent,
+    );
     expect(shown).toEqual(["B", "C", "D", "E", "+1"]);
   });
 
@@ -112,14 +136,18 @@ describe("The album's header", () => {
     await screen.findByText("Shared by Ada");
     expect(header()?.textContent).not.toContain("Shared with");
     expect(header()?.querySelector("[data-initial]")).toBeNull();
-
   });
 });
 
 describe("The dates of a very large album", () => {
   it("are_found_without_passing_every_day_as_an_argument", () => {
-    const many = Array.from({ length: 200_000 }, () => ({ kind: "photo" as const, taken_local: "2026-07-12 10:00:00.0" }));
+    const many = Array.from({ length: 200_000 }, () => ({
+      kind: "photo" as const,
+      taken_local: "2026-07-12 10:00:00.0",
+    }));
 
-    expect(contentsLine(many, "en-US")).toBe("Jul\u00a012,\u00a02026\u00a0· 200,000\u00a0photos");
+    expect(contentsLine(many, "en-US")).toBe(
+      "Jul\u00a012,\u00a02026\u00a0· 200,000\u00a0photos",
+    );
   });
 });

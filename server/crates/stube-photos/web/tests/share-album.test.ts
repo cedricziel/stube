@@ -18,18 +18,27 @@ afterEach(() => {
   features.sharing = false;
 });
 
-
 /** An album with the household's side of sharing answered; `extra` is what the album read adds. */
 function server(extra: Record<string, unknown> = {}, shares: unknown[] = []) {
   return open(albumPath(A), {
     detail: () => json(detailOf(1, extra)),
     other: (url) => {
-      if (url.pathname === "/api/v1/authz/check") return json({ allowed: true });
-      if (url.pathname === "/api/v1/shares" && url.searchParams.get("object") === A)
+      if (url.pathname === "/api/v1/authz/check")
+        return json({ allowed: true });
+      if (
+        url.pathname === "/api/v1/shares" &&
+        url.searchParams.get("object") === A
+      )
         return json({ items: shares, next_cursor: null });
       if (url.pathname === "/api/v1/household/members")
         return json({
-          items: [{ id: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1", display_name: "Sam", role: "member" }],
+          items: [
+            {
+              id: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1",
+              display_name: "Sam",
+              role: "member",
+            },
+          ],
           next_cursor: null,
         });
       return undefined;
@@ -78,14 +87,20 @@ describe("The share screen of an album", () => {
     ]);
     const dialog = await openShare();
 
-    await fireEvent.click(await within(dialog).findByRole("button", { name: "Remove access for Sam" }));
+    await fireEvent.click(
+      await within(dialog).findByRole("button", {
+        name: "Remove access for Sam",
+      }),
+    );
 
     expect(
       within(dialog).getByText(
         "Stop sharing with Sam? They lose the album, and the others no longer see what they added.",
       ),
     ).not.toBeNull();
-    expect(within(dialog).getByRole("button", { name: "Stop sharing" })).not.toBeNull();
+    expect(
+      within(dialog).getByRole("button", { name: "Stop sharing" }),
+    ).not.toBeNull();
   });
 
   const SAM = "stube:core:account:0190aa00-0000-7000-8000-0000000000a1";
@@ -98,9 +113,13 @@ describe("The share screen of an album", () => {
   });
   const askToRemove = async (name: string) => {
     const dialog = await openShare();
-    const row = (await within(dialog).findByText(name, { selector: ".who" })).closest("li");
+    const row = (
+      await within(dialog).findByText(name, { selector: ".who" })
+    ).closest("li");
     if (!row) throw new Error("no row");
-    await fireEvent.click(within(row).getByRole("button", { name: `Remove access for ${name}` }));
+    await fireEvent.click(
+      within(row).getByRole("button", { name: `Remove access for ${name}` }),
+    );
     return dialog;
   };
 
@@ -117,7 +136,10 @@ describe("The share screen of an album", () => {
   });
 
   it("says_when_they_can_no_longer_add", async () => {
-    server({ audience: { everyone: false, accounts: [] } }, [shareOf(1, SAM, "contributor"), shareOf(2, HOUSEHOLD, "viewer")]);
+    server({ audience: { everyone: false, accounts: [] } }, [
+      shareOf(1, SAM, "contributor"),
+      shareOf(2, HOUSEHOLD, "viewer"),
+    ]);
 
     const dialog = await askToRemove("Sam");
 
@@ -157,7 +179,9 @@ describe("The share screen of an album", () => {
 
     const dialog = await openShare();
 
-    expect(await within(dialog).findByText("Others see every photo in this album.")).not.toBeNull();
+    expect(
+      await within(dialog).findByText("Others see every photo in this album."),
+    ).not.toBeNull();
     expect(within(dialog).queryByText(/not shown to others/)).toBeNull();
   });
 
@@ -167,7 +191,9 @@ describe("The share screen of an album", () => {
     const dialog = await openShare();
     await within(dialog).findByRole("button", { name: "Share" });
 
-    expect(within(dialog).queryByText(/not shown to others|see every photo/)).toBeNull();
+    expect(
+      within(dialog).queryByText(/not shown to others|see every photo/),
+    ).toBeNull();
   });
 
   it("it_offers_everyone_in_the_household_with_the_note_on_later_members_and_no_links", async () => {
@@ -180,7 +206,9 @@ describe("The share screen of an album", () => {
         "“Everyone in the household” also includes people who join later. Guests cannot see it.",
       ),
     ).not.toBeNull();
-    expect(within(dialog).queryByRole("button", { name: "Create link" })).toBeNull();
+    expect(
+      within(dialog).queryByRole("button", { name: "Create link" }),
+    ).toBeNull();
   });
 
   it("the_count_is_read_again_after_a_share", async () => {
@@ -189,7 +217,8 @@ describe("The share screen of an album", () => {
     open(albumPath(A), {
       detail: () => json(detailOf(1, shared ? { not_shown_to_others: 2 } : {})),
       other: (url, init) => {
-        if (url.pathname === "/api/v1/authz/check") return json({ allowed: true });
+        if (url.pathname === "/api/v1/authz/check")
+          return json({ allowed: true });
         if (url.pathname === "/api/v1/shares" && init?.method === "POST") {
           shared = true;
           return json({}, { status: 201 });
@@ -197,14 +226,19 @@ describe("The share screen of an album", () => {
         if (url.pathname === "/api/v1/shares")
           return json({ items: [], next_cursor: null });
         if (url.pathname === "/api/v1/household/members")
-          return json({ items: [{ id: SAM, display_name: "Sam", role: "member" }], next_cursor: null });
+          return json({
+            items: [{ id: SAM, display_name: "Sam", role: "member" }],
+            next_cursor: null,
+          });
         return undefined;
       },
     });
 
     const dialog = await openShare();
     await within(dialog).findByRole("button", { name: "Share" });
-    await fireEvent.click(await within(dialog).findByRole("button", { name: "Share" }));
+    await fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Share" }),
+    );
 
     expect(
       await within(dialog).findByText(
@@ -219,29 +253,43 @@ describe("The share screen of an album", () => {
       albums: () => pageOf([album(1, { shared })]),
       detail: () => json(detailOf(1)),
       other: (url, init) => {
-        if (url.pathname === "/api/v1/authz/check") return json({ allowed: true });
+        if (url.pathname === "/api/v1/authz/check")
+          return json({ allowed: true });
         if (url.pathname === "/api/v1/shares" && init?.method === "POST") {
           shared = true;
           return json({}, { status: 201 });
         }
-        if (url.pathname === "/api/v1/shares") return json({ items: [], next_cursor: null });
+        if (url.pathname === "/api/v1/shares")
+          return json({ items: [], next_cursor: null });
         if (url.pathname === "/api/v1/household/members")
           return json({
-            items: [{ id: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1", display_name: "Sam", role: "member" }],
+            items: [
+              {
+                id: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1",
+                display_name: "Sam",
+                role: "member",
+              },
+            ],
             next_cursor: null,
           });
         return undefined;
       },
     });
-    await fireEvent.click(await screen.findByRole("button", { name: /Album 1/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Album 1/ }),
+    );
 
     const dialog = await openShare();
-    await fireEvent.click(await within(dialog).findByRole("button", { name: "Share" }));
+    await fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Share" }),
+    );
     await waitFor(() => {
       expect(shared).toBe(true);
     });
     await fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
-    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Back to Albums" }),
+    );
 
     expect(await screen.findByText("1 item · Shared")).not.toBeNull();
   });
@@ -250,7 +298,9 @@ describe("The share screen of an album", () => {
     server({ audience: { everyone: false, accounts: [] } });
 
     const dialog = await openShare();
-    const access = await within(dialog).findByRole("combobox", { name: "Access" });
+    const access = await within(dialog).findByRole("combobox", {
+      name: "Access",
+    });
 
     expect(access.textContent).toContain("Can view");
     expect(access.textContent).not.toContain("add");
@@ -276,7 +326,9 @@ describe("The share screen of an album", () => {
     const dialog = await openShare();
 
     expect(await within(dialog).findByText("Can view")).not.toBeNull();
-    expect(within(dialog).queryByRole("combobox", { name: /Access/ })).toBeNull();
+    expect(
+      within(dialog).queryByRole("combobox", { name: /Access/ }),
+    ).toBeNull();
     expect(within(dialog).queryByText(/view and add/)).toBeNull();
     expect(
       within(dialog).getByText(
@@ -298,11 +350,20 @@ describe("The share screen of an album", () => {
       grant?: Promise<Response>;
     } = {},
   ) => {
-    const state = { shared: false, lists: 0, details: [] as string[], shares: 0, grants: 0 };
+    const state = {
+      shared: false,
+      lists: 0,
+      details: [] as string[],
+      shares: 0,
+      grants: 0,
+    };
     const app = open("/albums", {
       albums: (_url, n) => {
         state.lists = n;
-        return answers.list?.(n) ?? pageOf([album(1, { shared: state.shared }), album(2)]);
+        return (
+          answers.list?.(n) ??
+          pageOf([album(1, { shared: state.shared }), album(2)])
+        );
       },
       detail: (url, n) => {
         const second = url.pathname.endsWith("2");
@@ -310,7 +371,8 @@ describe("The share screen of an album", () => {
         return answers.detail?.(n) ?? json(detailOf(second ? 2 : 1));
       },
       other: (url, init) => {
-        if (url.pathname === "/api/v1/authz/check") return json({ allowed: true });
+        if (url.pathname === "/api/v1/authz/check")
+          return json({ allowed: true });
         if (url.pathname === "/api/v1/shares" && init?.method === "POST") {
           state.grants += 1;
           const done = (): Response => {
@@ -329,7 +391,10 @@ describe("The share screen of an album", () => {
         }
         if (url.pathname === "/api/v1/shares") {
           state.shares += 1;
-          return answers.shares?.(state.shares) ?? json({ items: [], next_cursor: null });
+          return (
+            answers.shares?.(state.shares) ??
+            json({ items: [], next_cursor: null })
+          );
         }
         if (url.pathname === "/api/v1/household/members")
           return json({
@@ -345,22 +410,30 @@ describe("The share screen of an album", () => {
         return undefined;
       },
     });
-    await fireEvent.click(await screen.findByRole("button", { name: /Album 1/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /Album 1/ }),
+    );
     return { ...app, state };
   };
   const shareIt = async () => {
     const dialog = await openShare();
-    await fireEvent.click(await within(dialog).findByRole("button", { name: "Share" }));
+    await fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Share" }),
+    );
     return dialog;
   };
   const toList = async () => {
-    await fireEvent.click(screen.getByRole("button", { name: "Back to Albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Back to Albums" }),
+    );
     await screen.findByRole("heading", { level: 1, name: "Albums" });
   };
 
   it("a_share_that_finishes_after_another_album_was_opened_is_the_first_albums", async () => {
     const reload = held();
-    const { ctx, state } = await sharing({ shares: (n) => (n === 2 ? reload.promise : undefined) });
+    const { ctx, state } = await sharing({
+      shares: (n) => (n === 2 ? reload.promise : undefined),
+    });
     await shareIt();
     await waitFor(() => {
       expect(state.shares).toBe(2);
@@ -420,7 +493,9 @@ describe("The share screen of an album", () => {
 
   it("a_read_sent_before_the_last_share_change_does_not_decide_the_card", async () => {
     const list = held();
-    const { state } = await sharing({ list: (n) => (n === 2 ? list.promise : undefined) });
+    const { state } = await sharing({
+      list: (n) => (n === 2 ? list.promise : undefined),
+    });
     await shareIt();
     await waitFor(() => {
       expect(state.details).toHaveLength(3);
@@ -444,7 +519,10 @@ describe("The share screen of an album", () => {
   });
 
   it("a_viewer_is_not_offered_to_share", async () => {
-    server({ role: "viewer", owner: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1" });
+    server({
+      role: "viewer",
+      owner: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1",
+    });
 
     await screen.findByRole("button", { name: "Leave album" });
 

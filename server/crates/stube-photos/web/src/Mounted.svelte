@@ -17,12 +17,15 @@
     let closed = false;
     async function read(): Promise<void> {
       try {
-        const { data } = await clientOf(api).GET("/api/photos/v1/status", { signal });
+        const { data } = await clientOf(api).GET("/api/photos/v1/status", {
+          signal,
+        });
         photos = data.mounted;
       } catch {
         // The timeline itself says what is wrong; this line only stays as it was.
       }
-      if (photos?.waiting && !closed && !signal.aborted) timer = setTimeout(() => void read(), 30_000);
+      if (photos?.waiting && !closed && !signal.aborted)
+        timer = setTimeout(() => void read(), 30_000);
     }
     void read();
     return () => {
@@ -34,7 +37,10 @@
 
 {#if photos?.waiting}
   <p>
-    {words.read(number.format(photos.total - photos.waiting), number.format(photos.total))}
+    {words.read(
+      number.format(photos.total - photos.waiting),
+      number.format(photos.total),
+    )}
     {#if photos.waits_for_room}{words.full}{/if}
   </p>
 {/if}

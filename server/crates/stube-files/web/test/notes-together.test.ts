@@ -173,7 +173,9 @@ describe("Two people in one note", () => {
         .replace("Beans", "Beans and corn")
         .replace("July", "July or August");
       await vi.waitFor(() => {
-        expect(textOf(ben.area)).toBe(both.replace("August", "August or later"));
+        expect(textOf(ben.area)).toBe(
+          both.replace("August", "August or later"),
+        );
       });
       if (then === "ticks a box") {
         ben.ui.getByRole("checkbox", { name: /Rain barrel/ }).click();

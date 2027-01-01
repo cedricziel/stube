@@ -9,39 +9,76 @@ describe("Albums screen", () => {
   it("albums_route_shows_albums", async () => {
     const app = open("/albums", { albums: () => pageOf([album(1), album(2)]) });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Albums" })).not.toBeNull();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Albums" }),
+    ).not.toBeNull();
     expect(await screen.findByText("Album 1")).not.toBeNull();
     expect(screen.getByText("Album 2")).not.toBeNull();
     expect(app.albumRequests()).toEqual(["/api/photos/v1/albums?filter=owned"]);
-    expect(screen.queryByRole("listbox", { name: "Photo timeline" })).toBeNull();
-    expect(app.requests.some((request) => request.includes("timeline"))).toBe(false);
+    expect(
+      screen.queryByRole("listbox", { name: "Photo timeline" }),
+    ).toBeNull();
+    expect(app.requests.some((request) => request.includes("timeline"))).toBe(
+      false,
+    );
   });
 
   it("nav_sets_route_and_marks_current", async () => {
     const app = open("/", { albums: () => pageOf([album(1)]) });
     await screen.findByRole("listbox", { name: "Photo timeline" });
-    expect(within(nav()).getByRole("button", { name: "Timeline" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav()).getByRole("button", { name: "All albums" }).getAttribute("aria-current")).toBeNull();
+    expect(
+      within(nav())
+        .getByRole("button", { name: "Timeline" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(
+      within(nav())
+        .getByRole("button", { name: "All albums" })
+        .getAttribute("aria-current"),
+    ).toBeNull();
 
-    await fireEvent.click(within(nav()).getByRole("button", { name: "All albums" }));
+    await fireEvent.click(
+      within(nav()).getByRole("button", { name: "All albums" }),
+    );
 
-    expect(app.ctx.calls.navigate).toEqual([{ path: "/albums", replace: false }]);
+    expect(app.ctx.calls.navigate).toEqual([
+      { path: "/albums", replace: false },
+    ]);
     await screen.findByText("Album 1");
-    expect(within(nav()).getByRole("button", { name: "All albums" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav()).getByRole("button", { name: "Timeline" }).getAttribute("aria-current")).toBeNull();
+    expect(
+      within(nav())
+        .getByRole("button", { name: "All albums" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(
+      within(nav())
+        .getByRole("button", { name: "Timeline" })
+        .getAttribute("aria-current"),
+    ).toBeNull();
 
-    await fireEvent.click(within(nav()).getByRole("button", { name: "Timeline" }));
+    await fireEvent.click(
+      within(nav()).getByRole("button", { name: "Timeline" }),
+    );
 
-    expect(app.ctx.calls.navigate.at(-1)).toEqual({ path: "/", replace: false });
+    expect(app.ctx.calls.navigate.at(-1)).toEqual({
+      path: "/",
+      replace: false,
+    });
     await screen.findByRole("listbox", { name: "Photo timeline" });
-    expect(within(nav()).getByRole("button", { name: "Timeline" }).getAttribute("aria-current")).toBe("page");
+    expect(
+      within(nav())
+        .getByRole("button", { name: "Timeline" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
   });
 
   it("no_albums_nav_for_link_sessions", async () => {
     open("/", { session: { kind: "link", role: "member" } });
     await screen.findByRole("listbox", { name: "Photo timeline" });
 
-    expect(screen.queryByRole("navigation", { name: "Photos sections" })).toBeNull();
+    expect(
+      screen.queryByRole("navigation", { name: "Photos sections" }),
+    ).toBeNull();
     expect(screen.queryByRole("button", { name: "Albums" })).toBeNull();
   });
 
@@ -78,7 +115,9 @@ describe("Albums screen", () => {
 
     const region = await screen.findByRole("region", { name: "Albums" });
     expect(region.getAttribute("aria-busy")).toBe("true");
-    expect(within(region).getByRole("progressbar", { name: "Loading albums" })).not.toBeNull();
+    expect(
+      within(region).getByRole("progressbar", { name: "Loading albums" }),
+    ).not.toBeNull();
 
     release(pageOf([]));
     expect(await screen.findByText("No albums yet")).not.toBeNull();
@@ -87,7 +126,12 @@ describe("Albums screen", () => {
 
   it("error_shows_the_problem", async () => {
     open("/albums", {
-      albums: () => problem("Library too large", 503, "urn:stube:problem:photos:library-too-large"),
+      albums: () =>
+        problem(
+          "Library too large",
+          503,
+          "urn:stube:problem:photos:library-too-large",
+        ),
     });
 
     expect(await screen.findByText("Library too large")).not.toBeNull();
@@ -95,11 +139,14 @@ describe("Albums screen", () => {
 
   it("retry_after_error_loads", async () => {
     const app = open("/albums", {
-      albums: (_url, count) => (count === 1 ? problem("Something broke", 500) : pageOf([album(1)])),
+      albums: (_url, count) =>
+        count === 1 ? problem("Something broke", 500) : pageOf([album(1)]),
     });
 
     await screen.findByText("Something broke");
-    await fireEvent.click(screen.getByRole("button", { name: /retry|try again/i }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: /retry|try again/i }),
+    );
 
     expect(await screen.findByText("Album 1")).not.toBeNull();
     expect(app.albumRequests()).toHaveLength(2);
@@ -107,11 +154,16 @@ describe("Albums screen", () => {
 
   it("show_more_appends_next_page", async () => {
     const app = open("/albums", {
-      albums: (url) => (url.searchParams.get("cursor") === "c2" ? pageOf([album(2)]) : pageOf([album(1)], "c2")),
+      albums: (url) =>
+        url.searchParams.get("cursor") === "c2"
+          ? pageOf([album(2)])
+          : pageOf([album(1)], "c2"),
     });
 
     await screen.findByText("Album 1");
-    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show more albums" }),
+    );
 
     expect(await screen.findByText("Album 2")).not.toBeNull();
     expect(screen.getByText("Album 1")).not.toBeNull();
@@ -119,7 +171,9 @@ describe("Albums screen", () => {
       "/api/photos/v1/albums?filter=owned",
       "/api/photos/v1/albums?filter=owned&cursor=c2",
     ]);
-    expect(screen.queryByRole("button", { name: "Show more albums" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Show more albums" }),
+    ).toBeNull();
   });
 
   it("show_more_failure_keeps_tiles", async () => {
@@ -133,11 +187,15 @@ describe("Albums screen", () => {
     });
 
     await screen.findByText("Album 1");
-    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show more albums" }),
+    );
 
     await screen.findByText("Something broke");
     expect(screen.getByText("Album 1")).not.toBeNull();
-    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show more albums" }),
+    );
 
     expect(await screen.findByText("Album 2")).not.toBeNull();
     expect(app.albumRequests()).toHaveLength(3);
@@ -146,60 +204,99 @@ describe("Albums screen", () => {
 
   it("cover_or_placeholder_and_count", async () => {
     open("/albums", {
-      albums: () => pageOf([album(1), album(3), album(5, { cover: null, count: 0, title: "Empty one" })]),
+      albums: () =>
+        pageOf([
+          album(1),
+          album(3),
+          album(5, { cover: null, count: 0, title: "Empty one" }),
+        ]),
     });
 
     const covered = (await screen.findByText("Album 3")).closest("li");
     const bare = screen.getByText("Empty one").closest("li");
     const image = covered?.querySelector("img");
-    expect(new URL(image?.getAttribute("src") ?? "", "http://stube.test").pathname).toBe(
+    expect(
+      new URL(image?.getAttribute("src") ?? "", "http://stube.test").pathname,
+    ).toBe(
       "/api/photos/v1/assets/00000000-0000-7000-8000-000000000003/thumbnail/thumb",
     );
     expect(image?.getAttribute("src")).not.toContain("?");
     expect(image?.getAttribute("alt")).toBe("");
     expect(bare?.querySelector("img")).toBeNull();
-    expect(within(screen.getByText("Album 1").closest("li") as HTMLElement).getByText("1 item")).not.toBeNull();
+    expect(
+      within(
+        screen.getByText("Album 1").closest("li") as HTMLElement,
+      ).getByText("1 item"),
+    ).not.toBeNull();
     expect(within(covered as HTMLElement).getByText("3 items")).not.toBeNull();
     expect(within(bare as HTMLElement).getByText("0 items")).not.toBeNull();
   });
 
   it("a_shared_album_says_so_on_its_card", async () => {
-    open("/albums", { albums: () => pageOf([album(1), album(3, { shared: true })]) });
+    open("/albums", {
+      albums: () => pageOf([album(1), album(3, { shared: true })]),
+    });
 
-    const shared = (await screen.findByText("Album 3")).closest("li") as HTMLElement;
+    const shared = (await screen.findByText("Album 3")).closest(
+      "li",
+    ) as HTMLElement;
 
     expect(within(shared).getByText("3 items · Shared")).not.toBeNull();
-    expect(within(screen.getByText("Album 1").closest("li") as HTMLElement).getByText("1 item")).not.toBeNull();
+    expect(
+      within(
+        screen.getByText("Album 1").closest("li") as HTMLElement,
+      ).getByText("1 item"),
+    ).not.toBeNull();
   });
 
   it("timeline_state_survives_albums_round_trip", async () => {
     const app = open("/", { albums: () => pageOf([album(1)]) });
-    const timeline = await screen.findByRole("listbox", { name: "Photo timeline" });
-    await waitFor(() => {
-      expect(app.element.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
+    const timeline = await screen.findByRole("listbox", {
+      name: "Photo timeline",
     });
-    const timelineRequests = () => app.requests.filter((request) => request.includes("timeline")).length;
+    await waitFor(() => {
+      expect(
+        app.element
+          .querySelector('[data-month-key="2026-07"]')
+          ?.getAttribute("data-loaded"),
+      ).toBe("true");
+    });
+    const timelineRequests = () =>
+      app.requests.filter((request) => request.includes("timeline")).length;
     const before = timelineRequests();
 
     app.ctx.navigate("/albums");
     await screen.findByText("Album 1");
-    expect(screen.queryByRole("listbox", { name: "Photo timeline" })).toBeNull();
+    expect(
+      screen.queryByRole("listbox", { name: "Photo timeline" }),
+    ).toBeNull();
     expect(timeline.isConnected).toBe(true);
 
     app.ctx.navigate("/");
-    expect(await screen.findByRole("listbox", { name: "Photo timeline" })).toBe(timeline);
-    expect(app.element.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
+    expect(await screen.findByRole("listbox", { name: "Photo timeline" })).toBe(
+      timeline,
+    );
+    expect(
+      app.element
+        .querySelector('[data-month-key="2026-07"]')
+        ?.getAttribute("data-loaded"),
+    ).toBe("true");
     expect(timelineRequests()).toBe(before);
   });
 
   it("show_more_failure_is_announced", async () => {
     open("/albums", {
-      albums: (url) => (url.searchParams.get("cursor") === null ? pageOf([album(1)], "c2") : problem("Something broke", 500)),
+      albums: (url) =>
+        url.searchParams.get("cursor") === null
+          ? pageOf([album(1)], "c2")
+          : problem("Something broke", 500),
     });
     await screen.findByText("Album 1");
     expect(pageStatus().textContent).toBe("");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Show more albums" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Show more albums" }),
+    );
 
     await screen.findByText("Something broke");
     await waitFor(() => {
@@ -209,9 +306,14 @@ describe("Albums screen", () => {
 
   describe("coming back from Albums to another view", () => {
     const BUCKETS = "/api/photos/v1/timeline/buckets";
-    const view = (url: URL) => `${url.searchParams.get("view") ?? ""}/${url.searchParams.get("kind") ?? ""}`;
+    const view = (url: URL) =>
+      `${url.searchParams.get("view") ?? ""}/${url.searchParams.get("kind") ?? ""}`;
     /** The minute a view's one photo was taken at, so the tiles of two views tell apart. */
-    const MINUTES: Record<string, string> = { "timeline/": "01", "favourites/": "02", "timeline/video": "03" };
+    const MINUTES: Record<string, string> = {
+      "timeline/": "01",
+      "favourites/": "02",
+      "timeline/video": "03",
+    };
     const tileFor = (url: URL) => ({
       id: asset(Number(MINUTES[view(url)])),
       taken_local: `2026-07-12T10:${MINUTES[view(url)] ?? "00"}:00`,
@@ -224,12 +326,27 @@ describe("Albums screen", () => {
     });
     const viewsOf = (url: URL) =>
       url.pathname === BUCKETS
-        ? json({ buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] }, { headers: { "content-type": "application/json", etag: '"l"' } })
-        : json({ items: [tileFor(url)] }, { headers: { "content-type": "application/json", etag: `"c-${view(url)}"` } });
-    const photoAt = (minute: string) => screen.findByRole("option", { name: new RegExp(`10:${minute}`) });
+        ? json(
+            { buckets: [{ key: "2026-07", count: 1, etag: '"b"' }] },
+            { headers: { "content-type": "application/json", etag: '"l"' } },
+          )
+        : json(
+            { items: [tileFor(url)] },
+            {
+              headers: {
+                "content-type": "application/json",
+                etag: `"c-${view(url)}"`,
+              },
+            },
+          );
+    const photoAt = (minute: string) =>
+      screen.findByRole("option", { name: new RegExp(`10:${minute}`) });
 
     it("albums_to_changed_view_loads_new_timeline", async () => {
-      const app = open("/", { timeline: viewsOf, albums: () => pageOf([album(1)]) });
+      const app = open("/", {
+        timeline: viewsOf,
+        albums: () => pageOf([album(1)]),
+      });
       await photoAt("01");
 
       app.ctx.navigate("/albums");
@@ -237,13 +354,18 @@ describe("Albums screen", () => {
       app.ctx.navigate("/?view=favourites");
 
       await photoAt("02");
-      expect(screen.queryByRole("progressbar", { name: "Loading Photos timeline" })).toBeNull();
+      expect(
+        screen.queryByRole("progressbar", { name: "Loading Photos timeline" }),
+      ).toBeNull();
       expect(screen.queryByRole("option", { name: /10:01/ })).toBeNull();
       expect(app.requests).toContain(`${BUCKETS}?view=favourites`);
     });
 
     it("albums_to_changed_kind_loads_new_timeline", async () => {
-      const app = open("/", { timeline: viewsOf, albums: () => pageOf([album(1)]) });
+      const app = open("/", {
+        timeline: viewsOf,
+        albums: () => pageOf([album(1)]),
+      });
       await photoAt("01");
 
       app.ctx.navigate("/albums");
@@ -251,21 +373,30 @@ describe("Albums screen", () => {
       app.ctx.navigate("/?kind=video");
 
       await photoAt("03");
-      expect(screen.queryByRole("progressbar", { name: "Loading Photos timeline" })).toBeNull();
+      expect(
+        screen.queryByRole("progressbar", { name: "Loading Photos timeline" }),
+      ).toBeNull();
       expect(app.requests).toContain(`${BUCKETS}?view=timeline&kind=video`);
     });
 
     it("albums_to_unchanged_query_reuses_timeline", async () => {
-      const app = open("/?view=favourites", { timeline: viewsOf, albums: () => pageOf([album(1)]) });
+      const app = open("/?view=favourites", {
+        timeline: viewsOf,
+        albums: () => pageOf([album(1)]),
+      });
       const tile = await photoAt("02");
-      const before = app.requests.filter((request) => request.includes("timeline")).length;
+      const before = app.requests.filter((request) =>
+        request.includes("timeline"),
+      ).length;
 
       app.ctx.navigate("/albums");
       await screen.findByText("Album 1");
       app.ctx.navigate("/?view=favourites");
 
       expect(await photoAt("02")).toBe(tile);
-      expect(app.requests.filter((request) => request.includes("timeline"))).toHaveLength(before);
+      expect(
+        app.requests.filter((request) => request.includes("timeline")),
+      ).toHaveLength(before);
     });
 
     it("stale_response_from_old_view_is_dropped", async () => {
@@ -275,7 +406,10 @@ describe("Albums screen", () => {
       });
       const app = open("/", {
         albums: () => pageOf([album(1)]),
-        timeline: (url) => (url.pathname === `${BUCKETS}/2026-07` && view(url) === "timeline/" ? held : viewsOf(url)),
+        timeline: (url) =>
+          url.pathname === `${BUCKETS}/2026-07` && view(url) === "timeline/"
+            ? held
+            : viewsOf(url),
       });
       await waitFor(() => {
         expect(app.requests).toContain(`${BUCKETS}/2026-07?view=timeline`);
@@ -285,7 +419,9 @@ describe("Albums screen", () => {
       await screen.findByText("Album 1");
       app.ctx.navigate("/?view=favourites");
       await photoAt("02");
-      release(viewsOf(new URL(`http://stube.test${BUCKETS}/2026-07?view=timeline`)));
+      release(
+        viewsOf(new URL(`http://stube.test${BUCKETS}/2026-07?view=timeline`)),
+      );
       await new Promise((resolve) => setTimeout(resolve, 50));
 
       expect(screen.queryByRole("option", { name: /10:01/ })).toBeNull();

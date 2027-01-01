@@ -57,7 +57,13 @@
   {:else if on === undefined}
     <Spinner label={t.loading} />
   {:else}
-    <Switch label={t.title} bind:checked={on} disabled={saving} error={refusal} onchange={save} />
+    <Switch
+      label={t.title}
+      bind:checked={on}
+      disabled={saving}
+      error={refusal}
+      onchange={save}
+    />
   {/if}
   <p role="status">{notice}</p>
 </Dialog>

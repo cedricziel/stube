@@ -32,11 +32,24 @@ export class Formats {
       timeStyle: "short",
       timeZone,
     });
-    this.#time = new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone });
+    this.#time = new Intl.DateTimeFormat(locale, {
+      timeStyle: "short",
+      timeZone,
+    });
     this.#list = new Intl.ListFormat(locale);
-    this.#thisYear = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone });
-    this.#anyYear = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone });
-    this.#year = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone });
+    this.#thisYear = new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      timeZone,
+    });
+    this.#anyYear = new Intl.DateTimeFormat(locale, {
+      dateStyle: "medium",
+      timeZone,
+    });
+    this.#year = new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      timeZone,
+    });
     this.collator = new Intl.Collator(locale, {
       numeric: true,
       sensitivity: "base",
@@ -69,7 +82,8 @@ export class Formats {
   span(from: string, to: string, today: string, now = new Date()): string {
     const [start, end] = [new Date(from), new Date(to)];
     const day = this.#anyYear.format(now);
-    return this.#anyYear.format(start) === day && this.#anyYear.format(end) === day
+    return this.#anyYear.format(start) === day &&
+      this.#anyYear.format(end) === day
       ? `${today}, ${this.#time.formatRange(start, end)}`
       : this.#date.formatRange(start, end);
   }
@@ -77,7 +91,10 @@ export class Formats {
   /** The day alone, without the year while it is this one. */
   day(iso: string, now = new Date()): string {
     const at = new Date(iso);
-    const format = this.#year.format(at) === this.#year.format(now) ? this.#thisYear : this.#anyYear;
+    const format =
+      this.#year.format(at) === this.#year.format(now)
+        ? this.#thisYear
+        : this.#anyYear;
     return format.format(at);
   }
 }

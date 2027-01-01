@@ -56,7 +56,7 @@
     {/snippet}
     <ul class="tasks">
       {#each tasks as task (`${task.module}/${task.id}`)}
-        {@const value = fraction(task)}
+        {const value = $derived(fraction(task))}
         <li>
           <span class="module">{moduleName(task.module)}</span>
           <span class="label">{task.label}</span>

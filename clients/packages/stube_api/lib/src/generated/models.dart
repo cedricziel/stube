@@ -6813,6 +6813,158 @@ class ModuleItem {
   };
 }
 
+/// One version of a module that somebody asked for.
+class ModulePackage {
+  const ModulePackage({
+    required this.actions,
+    this.failure,
+    this.failureDetail,
+    required this.id,
+    this.moduleId,
+    this.moduleName,
+    this.notRunning,
+    required this.repository,
+    required this.requestedAt,
+    required this.running,
+    this.sha256,
+    required this.state,
+    required this.version,
+  });
+
+  factory ModulePackage.fromJson(Map<String, dynamic> json) => ModulePackage(
+    actions: (json['actions'] as List<dynamic>)
+        .map(
+          (item) => ModulePackageAction.fromJson(item as Map<String, dynamic>),
+        )
+        .toList(),
+    failure: json['failure'] == null ? null : json['failure'] as String,
+    failureDetail: json['failure_detail'] == null
+        ? null
+        : json['failure_detail'] as String,
+    id: json['id'] as String,
+    moduleId: json['module_id'] == null ? null : json['module_id'] as String,
+    moduleName: json['module_name'] == null
+        ? null
+        : json['module_name'] as String,
+    notRunning: json['not_running'] == null
+        ? null
+        : json['not_running'] as String,
+    repository: json['repository'] as String,
+    requestedAt: DateTime.parse(json['requested_at'] as String),
+    running: json['running'] as bool,
+    sha256: json['sha256'] == null ? null : json['sha256'] as String,
+    state: json['state'] as String,
+    version: json['version'] as String,
+  );
+
+  final List<ModulePackageAction> actions;
+  final String? failure;
+  final String? failureDetail;
+  final String id;
+  final String? moduleId;
+  final String? moduleName;
+  final String? notRunning;
+  final String repository;
+  final DateTime requestedAt;
+  final bool running;
+  final String? sha256;
+  final String state;
+  final String version;
+  Map<String, dynamic> toJson() => {
+    'actions': actions.map((item) => item.toJson()).toList(),
+    if (failure != null) 'failure': failure!,
+    if (failureDetail != null) 'failure_detail': failureDetail!,
+    'id': id,
+    if (moduleId != null) 'module_id': moduleId!,
+    if (moduleName != null) 'module_name': moduleName!,
+    if (notRunning != null) 'not_running': notRunning!,
+    'repository': repository,
+    'requested_at': requestedAt.toUtc().toIso8601String(),
+    'running': running,
+    if (sha256 != null) 'sha256': sha256!,
+    'state': state,
+    'version': version,
+  };
+}
+
+/// What one action of a module can do.
+class ModulePackageAction {
+  const ModulePackageAction({
+    required this.action,
+    required this.asks,
+    required this.description,
+    required this.effect,
+    required this.title,
+  });
+
+  factory ModulePackageAction.fromJson(Map<String, dynamic> json) =>
+      ModulePackageAction(
+        action: json['action'] as String,
+        asks: json['asks'] as bool,
+        description: json['description'] as String,
+        effect: json['effect'] as String,
+        title: json['title'] as String,
+      );
+
+  final String action;
+  final bool asks;
+  final String description;
+  final String effect;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'action': action,
+    'asks': asks,
+    'description': description,
+    'effect': effect,
+    'title': title,
+  };
+}
+
+/// Approves the version that was shown.
+class ModulePackageApproval {
+  const ModulePackageApproval({required this.sha256});
+
+  factory ModulePackageApproval.fromJson(Map<String, dynamic> json) =>
+      ModulePackageApproval(sha256: json['sha256'] as String);
+
+  final String sha256;
+  Map<String, dynamic> toJson() => {'sha256': sha256};
+}
+
+/// Asks for one version of a module.
+class ModulePackageRequest {
+  const ModulePackageRequest({required this.repository, required this.version});
+
+  factory ModulePackageRequest.fromJson(Map<String, dynamic> json) =>
+      ModulePackageRequest(
+        repository: json['repository'] as String,
+        version: json['version'] as String,
+      );
+
+  final String repository;
+  final String version;
+  Map<String, dynamic> toJson() => {
+    'repository': repository,
+    'version': version,
+  };
+}
+
+/// The versions of modules on this server, newest first.
+class ModulePackages {
+  const ModulePackages({required this.items});
+
+  factory ModulePackages.fromJson(Map<String, dynamic> json) => ModulePackages(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => ModulePackage.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<ModulePackage> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// The response of an accepted purge.
 class ModulePurgeAccepted {
   const ModulePurgeAccepted({required this.job});
@@ -8768,15 +8920,20 @@ class PhotosAssetSources {
 
 /// Whose face it is.
 class PhotosAssignFace {
-  const PhotosAssignFace({required this.person});
+  const PhotosAssignFace({this.name, required this.person});
 
   factory PhotosAssignFace.fromJson(Map<String, dynamic> json) =>
       PhotosAssignFace(
+        name: json['name'] == null ? null : json['name'] as String,
         person: json['person'] == null ? null : json['person'] as String,
       );
 
+  final String? name;
   final String? person;
-  Map<String, dynamic> toJson() => {'person': person};
+  Map<String, dynamic> toJson() => {
+    if (name != null) 'name': name!,
+    'person': person,
+  };
 }
 
 /// What is coming, and where to get it.
@@ -9104,6 +9261,78 @@ class PhotosLookupResult {
     'found': found.map((key, item) => MapEntry(key, item)),
     'own': own.map((key, item) => MapEntry(key, item)),
   };
+}
+
+/// Photos that were taken near each other.
+class PhotosMapCluster {
+  const PhotosMapCluster({
+    required this.area,
+    required this.count,
+    required this.cover,
+    required this.latitude,
+    required this.longitude,
+    this.place,
+  });
+
+  factory PhotosMapCluster.fromJson(Map<String, dynamic> json) =>
+      PhotosMapCluster(
+        area: json['area'] as String,
+        count: json['count'] as int,
+        cover: PhotosMapCover.fromJson(json['cover'] as Map<String, dynamic>),
+        latitude: json['latitude'] as double,
+        longitude: json['longitude'] as double,
+        place: json['place'] == null
+            ? null
+            : PhotosAssetPlace.fromJson(json['place'] as Map<String, dynamic>),
+      );
+
+  final String area;
+  final int count;
+  final PhotosMapCover cover;
+  final double latitude;
+  final double longitude;
+  final PhotosAssetPlace? place;
+  Map<String, dynamic> toJson() => {
+    'area': area,
+    'count': count,
+    'cover': cover.toJson(),
+    'latitude': latitude,
+    'longitude': longitude,
+    if (place != null) 'place': place!.toJson(),
+  };
+}
+
+/// The photos in a box of the map, grouped by where they were taken.
+class PhotosMapClusters {
+  const PhotosMapClusters({required this.clusters});
+
+  factory PhotosMapClusters.fromJson(Map<String, dynamic> json) =>
+      PhotosMapClusters(
+        clusters: (json['clusters'] as List<dynamic>)
+            .map(
+              (item) => PhotosMapCluster.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<PhotosMapCluster> clusters;
+  Map<String, dynamic> toJson() => {
+    'clusters': clusters.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// The newest photo of a cluster.
+class PhotosMapCover {
+  const PhotosMapCover({required this.id, required this.thumbV});
+
+  factory PhotosMapCover.fromJson(Map<String, dynamic> json) => PhotosMapCover(
+    id: json['id'] as String,
+    thumbV: json['thumb_v'] as String,
+  );
+
+  final String id;
+  final String thumbV;
+  Map<String, dynamic> toJson() => {'id': id, 'thumb_v': thumbV};
 }
 
 /// Who is the same person.

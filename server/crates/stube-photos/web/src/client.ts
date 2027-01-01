@@ -18,7 +18,10 @@ export const clientOf = (api: ApiAccess): ApiClient<paths> =>
         // A refusal without a title stays with the client, which names the request.
         if (refusal?.title.trim()) throw inPageLanguage(refusal);
         // The status line is English, and a browser would show it where nothing else is said.
-        return new Response(response.body, { status: response.status, headers: response.headers });
+        return new Response(response.body, {
+          status: response.status,
+          headers: response.headers,
+        });
       }
       return response;
     },

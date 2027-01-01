@@ -46,7 +46,9 @@ test("Day on a phone lists the day below the hours", async () => {
   const { view } = await open("day");
   await view.findByRole("heading", { level: 3, name: /17 March 2027/ });
   await waitFor(() => {
-    expect(within(list(view)).getByRole("button", { name: /^Dentist/ })).toBeTruthy();
+    expect(
+      within(list(view)).getByRole("button", { name: /^Dentist/ }),
+    ).toBeTruthy();
   });
   view.getByRole("region", { name: "Hours" });
   expect(await axeViolations(view.container)).toEqual([]);
@@ -57,7 +59,9 @@ test("Week on a phone is a strip of seven days and the list of one", async () =>
   const strip = await view.findByRole("grid");
   expect(within(strip).getAllByRole("gridcell")).toHaveLength(7);
   expect(view.queryByRole("region", { name: "Hours" })).toBeNull();
-  const friday = await within(strip).findByRole("button", { name: /19 March.*1 event/ });
+  const friday = await within(strip).findByRole("button", {
+    name: /19 March.*1 event/,
+  });
   await fireEvent.click(friday);
   await view.findByRole("heading", { level: 3, name: /19 March 2027/ });
   await view.findByRole("button", { name: /Concert/ });
@@ -68,8 +72,11 @@ test("Week on a phone is a strip of seven days and the list of one", async () =>
 test("the keyboard moves through the strip and past its week", async () => {
   const { view } = await open("week");
   const strip = await view.findByRole("grid");
-  const focused = () => (document.activeElement as HTMLElement).closest("td")?.dataset["day"];
-  within(strip).getByRole("button", { name: /17 March/ }).focus();
+  const focused = () =>
+    (document.activeElement as HTMLElement).closest("td")?.dataset["day"];
+  within(strip)
+    .getByRole("button", { name: /17 March/ })
+    .focus();
   await fireEvent.keyDown(strip, { key: "ArrowRight" });
   await waitFor(() => {
     expect(focused()).toBe("2027-03-18");
@@ -85,8 +92,12 @@ test("the keyboard moves through the strip and past its week", async () => {
 test("a phone shows a kept work week as the week and keeps it for a wide window", async () => {
   const { fake, view } = await open("work");
   expect(view.queryByRole("radio", { name: "Work week" })).toBeNull();
-  expect((view.getByRole("radio", { name: "Week" }) as HTMLInputElement).checked).toBe(true);
-  expect(within(await view.findByRole("grid")).getAllByRole("gridcell")).toHaveLength(7);
+  expect(
+    (view.getByRole("radio", { name: "Week" }) as HTMLInputElement).checked,
+  ).toBe(true);
+  expect(
+    within(await view.findByRole("grid")).getAllByRole("gridcell"),
+  ).toHaveLength(7);
   await waitFor(() => {
     expect(fake.asked.at(-1)?.get("to")).toBe("2027-03-22");
   });
@@ -94,20 +105,28 @@ test("a phone shows a kept work week as the week and keeps it for a wide window"
 
   await page.viewport(1100, 740);
   await waitFor(() => {
-    expect((view.getByRole("radio", { name: "Work week" }) as HTMLInputElement).checked).toBe(true);
+    expect(
+      (view.getByRole("radio", { name: "Work week" }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
   });
   await waitFor(() => {
     expect(fake.asked.at(-1)?.get("to")).toBe("2027-03-20");
   });
 });
 
-test.each([360, 1100])("Import and Refresh are in the menu at %s pixels", async (width) => {
-  const { view } = await open("week", width);
-  const more = await view.findByRole("button", { name: "More actions" });
-  expect(view.queryByRole("button", { name: "Import" })).toBeNull();
-  expect(view.queryByRole("button", { name: "Refresh" })).toBeNull();
-  more.focus();
-  await fireEvent.keyDown(more, { key: "ArrowDown" });
-  const names = (await view.findAllByRole("menuitem")).map((item) => item.textContent.trim());
-  expect(names.slice(0, 2)).toEqual(["Import", "Refresh"]);
-});
+test.each([360, 1100])(
+  "Import and Refresh are in the menu at %s pixels",
+  async (width) => {
+    const { view } = await open("week", width);
+    const more = await view.findByRole("button", { name: "More actions" });
+    expect(view.queryByRole("button", { name: "Import" })).toBeNull();
+    expect(view.queryByRole("button", { name: "Refresh" })).toBeNull();
+    more.focus();
+    await fireEvent.keyDown(more, { key: "ArrowDown" });
+    const names = (await view.findAllByRole("menuitem")).map((item) =>
+      item.textContent.trim(),
+    );
+    expect(names.slice(0, 2)).toEqual(["Import", "Refresh"]);
+  },
+);

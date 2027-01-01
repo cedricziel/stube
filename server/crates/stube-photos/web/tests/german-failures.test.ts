@@ -11,7 +11,12 @@ describe("Failure titles in German", () => {
   it("has_every_title_a_request_can_show", () => {
     const titles = readdirSync(src)
       .filter((name) => name.endsWith(".ts") && name !== "library-notes.ts")
-      .flatMap((name) => readFileSync(join(src, name), "utf8").match(/(?<=")(The|Could not) [^"\n]*(could not|leave)[^"\n]*(?=")/g) ?? []);
+      .flatMap(
+        (name) =>
+          readFileSync(join(src, name), "utf8").match(
+            /(?<=")(The|Could not) [^"\n]*(could not|leave)[^"\n]*(?=")/g,
+          ) ?? [],
+      );
 
     expect(titles.length).toBeGreaterThan(10);
     expect(titles.filter((title) => !de.failures?.[title])).toEqual([]);

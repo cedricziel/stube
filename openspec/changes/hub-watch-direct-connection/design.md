@@ -43,13 +43,15 @@ After `invalid_grant` the Watch cannot tell a lost reply from a member ending a 
 
 ### Renew access only when needed, in one place
 
-Only the Watch app renews access, never the widget, and one renewal runs at a time. It happens just before a request when the ten-minute access token has expired, not on a timer. The app stores the new refresh token in the Keychain, on this device only, before it uses the new access token. A lost reply is retried within 60 seconds. After that the app does not send the old token again, and treats the sign-in as ended.
+Only the Watch app renews access, never the widget, and one renewal runs at a time. It happens just before a request when the ten-minute access token has expired, not on a timer. The app stores the new refresh token in the Keychain, on this device only, before it uses the new access token. A lost reply is retried within 60 seconds. After that the app does not send the old token again, and treats the sign-in as ended. The Watch notes in the Keychain when it first sent a token, because the app may close before the answer comes. A request that never left the Watch, or that the server answered with an error other than `invalid_grant`, does not count as lost, so a Watch without reception keeps its sign-in.
 
 A longer retry window on the server would help a Watch in bad reception. It would also weaken theft detection for every app. Group 4 measures how often this happens before anybody changes it.
 
 ### An action stays on its path
 
 The Watch chooses the path when an action starts and keeps it for retries. The key belongs to the client that sent it, so repeating an add through Hub could add the item twice. Reads may change paths freely. Only a connection failure leads to the iPhone, never an answer from the server.
+
+A change counts as sent as soon as a byte of its body may have left the Watch. Until then the iPhone may still take it. A lost reply, 429 or 5xx leaves the result unknown, because a proxy can answer 502 or 504 after the server made the change. The Watch then keeps the key, reads the list again and offers a retry. So does a 409 for an added item: it has no revision that could be out of date, so the server means that the first copy of the request still runs. Asking for a new decision there would use a new key and could add the item twice.
 
 ### The same rules, tested with the same examples
 
@@ -59,8 +61,10 @@ The Swift generator learns `POST` and `PUT` with a JSON body and `Idempotency-Ke
 
 ### What stays on the Watch
 
-- Keychain: server address, household and refresh token, readable only while the Watch is unlocked.
-- One file: the list opened last and its refresh time, with complete file protection and excluded from backups. Deleted after four hours, when access ends, and when Hub signs out or switches households.
+- Keychain: server address, household with its name, account ID, refresh token and when it was first sent without an answer, readable only while the Watch is unlocked. Hub passes the name and the account ID with the code, because the Watch's scopes do not open them. The account ID tells which weekly tasks the member can complete.
+- The Watch reports the household and account of its sign-in to Hub over WatchConnectivity. Hub shows that as the state, and ends a sign-in of another account or household.
+- One file: the list opened last and its refresh time, with complete file protection and excluded from backups. Deleted after four hours, when access ends, and when Hub signs out or switches households. A closed app cannot delete it, so that happens when the app next runs. Replies through the iPhone name their account and household, so that a list of another one is never stored.
+- While it shows that list, the Watch asks every 30 seconds without a token whether the server is back. Renewing the sign-in just to find out could lose a reply and end it.
 - The shared group for the watch face keeps only the count and its expiry.
 
 Four hours cover a shopping trip including the way there. Someone holding the unlocked Watch can read one shopping list for that long.

@@ -9,7 +9,7 @@ A member who wants to attach a Stube document to a mail on the iPhone must open 
 - Hub adds Stube as a place in the Files app on iPhone and iPad and in Finder on the Mac. Home and every shared space the member can view appear there as folders. A member turns it on once in Hub's settings.
 - The place gets a sign-in of its own, limited to files, which the member can end alone. Ending Hub's sign-in ends it too.
 - Members open, save, create, rename, move and trash files from any app. When two people changed the same file, both drafts stay.
-- More on both platforms: previews, the trash, and **Open in Hub** for versions and sharing. On the Mac also **Keep Downloaded**, reading parts of large files, and search, which Apple does not offer to such apps on iPhone and iPad.
+- More on both platforms: previews and the trash. On the Mac also **Open in Hub** for versions and sharing, **Keep Downloaded**, reading parts of large files, and search, which Apple does not offer to such apps on iPhone and iPad.
 - A space tells clients whether the caller may change it, so a viewer's folder is read-only in Finder instead of failing after an edit.
 
 The smallest usable outcome is groups 1 to 5: attach a document from a shared space to a mail with the system file picker on an iPhone. The proof for saving is a Mac without a connection: edit a document in Finder while somebody else changes it, reconnect, and find both drafts.

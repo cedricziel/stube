@@ -27,7 +27,9 @@ afterEach(async () => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** Opens this many photos in a window this wide and waits until the month is loaded. */
 async function openAt(width: number, count = 12) {
@@ -39,7 +41,9 @@ async function openAt(width: number, count = 12) {
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
-      return Promise.resolve(json({ buckets: [{ key: "2026-07", count, etag: '"b"' }] }, '"l"'));
+      return Promise.resolve(
+        json({ buckets: [{ key: "2026-07", count, etag: '"b"' }] }, '"l"'),
+      );
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(json({ items }, '"c"'));
     return Promise.resolve(json({}, '"x"'));
@@ -51,11 +55,17 @@ async function openAt(width: number, count = 12) {
   });
   await waitFor(() => {
     expect(options().length).toBeGreaterThan(0);
-    expect(document.querySelector('[data-month-key="2026-07"]')?.getAttribute("data-loaded")).toBe("true");
+    expect(
+      document
+        .querySelector('[data-month-key="2026-07"]')
+        ?.getAttribute("data-loaded"),
+    ).toBe("true");
   });
 }
 
-const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+const options = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+];
 const rects = () => options().map((option) => option.getBoundingClientRect());
 /** How many tiles sit in the first row. */
 const columns = () => {
@@ -79,9 +89,14 @@ describe("Photos phone grid in a real browser", () => {
     await openAt(390);
     const grid = document.querySelector<HTMLElement>('[role="listbox"]');
     if (!grid) throw new Error("expected the grid");
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      document.documentElement.clientWidth,
+    );
     expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth);
-    for (const rect of rects()) expect(rect.right).toBeLessThanOrEqual(grid.getBoundingClientRect().right + 0.5);
+    for (const rect of rects())
+      expect(rect.right).toBeLessThanOrEqual(
+        grid.getBoundingClientRect().right + 0.5,
+      );
   });
 
   it("tiles_meet_touch_target_at_390", async () => {
@@ -124,12 +139,15 @@ describe("Photos phone grid in a real browser", () => {
       const grid = document.querySelector<HTMLElement>('[role="listbox"]');
       if (!grid) throw new Error("expected the grid");
       grid.style.borderRight = `${String(SCROLLBAR)}px solid transparent`;
-      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      const frame = () =>
+        new Promise((resolve) => requestAnimationFrame(resolve));
       const emulate = async () => {
         while (running) {
-          const reserved = getComputedStyle(grid).scrollbarGutter.startsWith("stable");
+          const reserved =
+            getComputedStyle(grid).scrollbarGutter.startsWith("stable");
           const overflowing = grid.scrollHeight > grid.clientHeight;
-          grid.style.borderRightWidth = reserved || overflowing ? `${String(SCROLLBAR)}px` : "0px";
+          grid.style.borderRightWidth =
+            reserved || overflowing ? `${String(SCROLLBAR)}px` : "0px";
           await frame();
         }
       };
@@ -160,7 +178,10 @@ describe("Photos phone grid in a real browser", () => {
         }
         worst = Math.max(worst, callbacks);
         for (const width of seen) widths.add(width);
-        expect(seen.size, `width settles at a window height of ${String(height)}`).toBe(1);
+        expect(
+          seen.size,
+          `width settles at a window height of ${String(height)}`,
+        ).toBe(1);
       }
       // The scroller keeps one width whatever the content does, and the measures stay few.
       expect(widths.size).toBe(1);
@@ -174,7 +195,9 @@ describe("Photos phone grid in a real browser", () => {
   describe("phone scrubber", () => {
     const rail = () => document.querySelector<HTMLElement>(".rail");
     const slider = () => {
-      const input = document.querySelector<HTMLInputElement>('input[type="range"]');
+      const input = document.querySelector<HTMLInputElement>(
+        'input[type="range"]',
+      );
       if (!input) throw new Error("expected the scrubber");
       return input;
     };
@@ -183,20 +206,32 @@ describe("Photos phone grid in a real browser", () => {
       await page.viewport(width, 844);
       const keys = Array.from(
         { length: count },
-        (_, n) => `${String(2030 - Math.floor(n / 12))}-${String(12 - (n % 12)).padStart(2, "0")}`,
+        (_, n) =>
+          `${String(2030 - Math.floor(n / 12))}-${String(12 - (n % 12)).padStart(2, "0")}`,
       );
       const element = document.createElement("div");
       document.body.append(element);
-      const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
+      const ctx = createTestContext({
+        module: { id: "photos", version: "0.1.0" },
+      });
       ctx.api.fetch = (path) => {
         const url = new URL(path, location.origin);
         if (url.pathname === "/api/photos/v1/timeline/buckets")
           return Promise.resolve(
-            json({ buckets: keys.map((key) => ({ key, count: 2, etag: '"b"' })) }, '"l"'),
+            json(
+              { buckets: keys.map((key) => ({ key, count: 2, etag: '"b"' })) },
+              '"l"',
+            ),
           );
-        const key = keys.find((candidate) => url.pathname.endsWith(`/${candidate}`));
+        const key = keys.find((candidate) =>
+          url.pathname.endsWith(`/${candidate}`),
+        );
         if (key) {
-          const items = [1, 2].map((n) => ({ ...tile(n), id: `${tile(n).id.slice(0, -4)}${key.slice(-2)}${String(n).padStart(2, "0")}`, taken_local: `${key}-12T10:00:0${String(n)}` }));
+          const items = [1, 2].map((n) => ({
+            ...tile(n),
+            id: `${tile(n).id.slice(0, -4)}${key.slice(-2)}${String(n).padStart(2, "0")}`,
+            taken_local: `${key}-12T10:00:0${String(n)}`,
+          }));
           return Promise.resolve(json({ items }, '"c"'));
         }
         return Promise.resolve(json({}, '"x"'));
@@ -212,19 +247,24 @@ describe("Photos phone grid in a real browser", () => {
       });
     }
 
-    const canvas = () => document.querySelector(".tile-canvas")?.getBoundingClientRect();
+    const canvas = () =>
+      document.querySelector(".tile-canvas")?.getBoundingClientRect();
     const strip = (): HTMLElement => {
       const node = rail();
       if (!node) throw new Error("expected the rail");
       return node;
     };
     const opacity = () => getComputedStyle(strip()).opacity;
-    const atTheEdge = () => document.elementFromPoint(window.innerWidth - 20, window.innerHeight / 2);
+    const atTheEdge = () =>
+      document.elementFromPoint(window.innerWidth - 20, window.innerHeight / 2);
     /** The middle of the thumb, which runs from its own half below the top to its half above the bottom. */
     const thumb = () => {
       const box = slider().getBoundingClientRect();
       const along = Number(slider().value) / Number(slider().max);
-      return { x: box.left + box.width / 2, y: box.top + 22 + along * (box.height - 44) };
+      return {
+        x: box.left + box.width / 2,
+        y: box.top + 22 + along * (box.height - 44),
+      };
     };
     const atTheThumb = () => document.elementFromPoint(thumb().x, thumb().y);
     /** Drags the thumb from where it is to this far below the slider's top. */
@@ -255,17 +295,23 @@ describe("Photos phone grid in a real browser", () => {
     it("the_strip_is_out_of_sight_and_takes_no_taps_at_rest", async () => {
       await openMonths(390);
 
-      await waitFor(() => {
-        expect(opacity()).toBe("0");
-      }, { timeout: 4000 });
+      await waitFor(
+        () => {
+          expect(opacity()).toBe("0");
+        },
+        { timeout: 4000 },
+      );
       expect(atTheEdge()?.closest(".rail")).toBeNull();
     });
 
     it("scrolling_shows_it_with_the_month_beside_the_thumb_and_it_goes_again", async () => {
       await openMonths(390);
-      await waitFor(() => {
-        expect(opacity()).toBe("0");
-      }, { timeout: 4000 });
+      await waitFor(
+        () => {
+          expect(opacity()).toBe("0");
+        },
+        { timeout: 4000 },
+      );
 
       timeline().scrollTop = 400;
 
@@ -276,9 +322,12 @@ describe("Photos phone grid in a real browser", () => {
       expect(label?.classList.contains("shown")).toBe(true);
       expect(label?.textContent).toMatch(/^[A-Z][a-z]+ 2030$/);
       expect(atTheThumb()).toBe(slider());
-      await waitFor(() => {
-        expect(opacity()).toBe("0");
-      }, { timeout: 4000 });
+      await waitFor(
+        () => {
+          expect(opacity()).toBe("0");
+        },
+        { timeout: 4000 },
+      );
     });
 
     it("only_the_thumb_takes_touches_and_the_rest_of_the_strip_reaches_the_photos", async () => {
@@ -349,7 +398,9 @@ describe("Photos phone grid in a real browser", () => {
       expect(box.width).toBeGreaterThanOrEqual(44);
       // The thumb sits at the top for the newest month. A press 40 px down the rail lands on it, so the
       // value stays: with a thumb under 44 px the press would be on the track and jump to a later month.
-      await userEvent.click(slider(), { position: { x: box.width / 2, y: 40 } });
+      await userEvent.click(slider(), {
+        position: { x: box.width / 2, y: 40 },
+      });
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(slider().value).toBe("0");
     });
@@ -361,10 +412,15 @@ describe("Photos phone grid in a real browser", () => {
         if (!grid) throw new Error("expected the grid");
 
         expect(rail()).not.toBeNull();
-        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+          document.documentElement.clientWidth,
+        );
         expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth);
-        expect(rail()?.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth + 0.5);
-        for (const rect of rects()) expect(Math.abs(rect.width - rect.height)).toBeLessThan(1);
+        expect(rail()?.getBoundingClientRect().right).toBeLessThanOrEqual(
+          window.innerWidth + 0.5,
+        );
+        for (const rect of rects())
+          expect(Math.abs(rect.width - rect.height)).toBeLessThan(1);
       });
     }
 

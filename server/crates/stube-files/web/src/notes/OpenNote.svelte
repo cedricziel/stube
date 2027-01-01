@@ -54,16 +54,10 @@
 
   const said = $derived.by(() => {
     if (!sought) return named.length ? "" : t.find.noNotes;
-    if (inText === "failed")
-      return t.find.failed;
-    if (answer?.truncated)
-      return texts.length
-        ? t.find.best
-        : t.find.maybe;
+    if (inText === "failed") return t.find.failed;
+    if (answer?.truncated) return texts.length ? t.find.best : t.find.maybe;
     if (ids.length) return "";
-    return answer
-      ? t.find.nothing(sought)
-      : t.find.searching;
+    return answer ? t.find.nothing(sought) : t.find.searching;
   });
 
   /** New with each change of the words and each new try. */
@@ -164,8 +158,7 @@
     <div
       bind:this={list}
       id="{id}-list"
-      class="list"
-      class:empty={!ids.length}
+      class={["list", { empty: !ids.length }]}
       role="listbox"
       aria-label={t.title}
     >
@@ -187,7 +180,7 @@
         </div>
       {/if}
     </div>
-    <div class="said" class:silent={!said}>
+    <div class={["said", { silent: !said }]}>
       <p role="status">{said}</p>
       {#if inText === "failed"}
         <Button

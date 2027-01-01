@@ -36,11 +36,18 @@ const members = {
   },
 };
 
-const paged = (items: readonly unknown[], next_cursor: string | null = null) => ({
+const paged = (
+  items: readonly unknown[],
+  next_cursor: string | null = null,
+) => ({
   items,
   next_cursor,
 });
-const listed = (kind: "shares" | "share-links", ids: readonly string[], cursor = "") =>
+const listed = (
+  kind: "shares" | "share-links",
+  ids: readonly string[],
+  cursor = "",
+) =>
   `GET /api/v1/${kind}?objects=${ids.map(encodeURIComponent).join("%2C")}&limit=200${cursor}`;
 
 const share = (id: string, subject: string) =>
@@ -91,12 +98,23 @@ const familyFor = (audience: "members" | "everyone") => ({
   [SPACES_PATH]: {
     items: [
       { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
-      { id: "sp_family", kind: "shared", name: "Family", root: FAMILY, state: "s1", audience },
+      {
+        id: "sp_family",
+        kind: "shared",
+        name: "Family",
+        root: FAMILY,
+        state: "s1",
+        audience,
+      },
     ],
   },
 });
 
-function open(api: Record<string, unknown>, route = `/folder/${HOME}`, width = 1200) {
+function open(
+  api: Record<string, unknown>,
+  route = `/folder/${HOME}`,
+  width = 1200,
+) {
   Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get: () => width,
@@ -120,8 +138,10 @@ function open(api: Record<string, unknown>, route = `/folder/${HOME}`, width = 1
 
 const said = (found: Element | null | undefined): string =>
   found?.textContent.replace(/\s+/g, " ").trim() ?? "";
-const row = (el: HTMLElement, id: string) => el.querySelector(`[data-node="${id}"]`);
-const cell = (el: HTMLElement, id: string) => row(el, id)?.querySelector(".shared");
+const row = (el: HTMLElement, id: string) =>
+  el.querySelector(`[data-node="${id}"]`);
+const cell = (el: HTMLElement, id: string) =>
+  row(el, id)?.querySelector(".shared");
 const line = (el: HTMLElement) => said(el.querySelector("[data-shared-line]"));
 const heading = (el: HTMLElement) => el.querySelector(".header .shared");
 const circles = (el: HTMLElement, id: string) =>
@@ -161,9 +181,13 @@ describe("Who can see what", () => {
     expect(said(cell(el, TAXES.id))).toContain("Shared with Mila Kim");
     expect(circles(el, LEASE.id)).toEqual(["MK", "B"]);
     expect(said(cell(el, LEASE.id))).toContain("Anyone with the link");
-    expect(cell(el, PLAIN.id)?.querySelector('[title="Anyone with the link"]')).not.toBeNull();
+    expect(
+      cell(el, PLAIN.id)?.querySelector('[title="Anyone with the link"]'),
+    ).not.toBeNull();
     // An upload link shows nobody the folder.
-    expect(cell(el, DOCS.id)?.querySelector('[title="Anyone with the link"]')).toBeNull();
+    expect(
+      cell(el, DOCS.id)?.querySelector('[title="Anyone with the link"]'),
+    ).toBeNull();
     expect(line(el)).toBe("");
     expect(await axeViolations(el)).toEqual([]);
   });
@@ -174,7 +198,11 @@ describe("Who can see what", () => {
       {
         ...folder(DOCS, inside, [ROOT]),
         ...mayShare,
-        ...about([HOME, DOCS.id], [share(DOCS.id, MILA), share(DOCS.id, BEN)], [link(DOCS.id)]),
+        ...about(
+          [HOME, DOCS.id],
+          [share(DOCS.id, MILA), share(DOCS.id, BEN)],
+          [link(DOCS.id)],
+        ),
         ...about(
           inside.map((n) => n.id),
           [share(TAXES.id, MILA)],
@@ -195,10 +223,13 @@ describe("Who can see what", () => {
   });
 
   it("has_no_column_where_the_space_root_may_not_be_shared", async () => {
-    const { el, ctx } = open({
-      ...folder(DOCS, [TAXES], [ROOT]),
-      "POST /api/v1/authz/check": { allowed: false },
-    }, `/folder/${DOCS.id}`);
+    const { el, ctx } = open(
+      {
+        ...folder(DOCS, [TAXES], [ROOT]),
+        "POST /api/v1/authz/check": { allowed: false },
+      },
+      `/folder/${DOCS.id}`,
+    );
 
     await until(() => {
       expect(ctx.calls.api).toContain("POST /api/v1/authz/check");
@@ -206,7 +237,9 @@ describe("Who can see what", () => {
     expect(row(el, TAXES.id)).not.toBeNull();
     expect(heading(el)).toBeNull();
     expect(cell(el, TAXES.id)).toBeNull();
-    expect(ctx.calls.api.filter((call) => call.includes("objects="))).toEqual([]);
+    expect(ctx.calls.api.filter((call) => call.includes("objects="))).toEqual(
+      [],
+    );
   });
 
   it("has_no_column_when_the_path_stops_short_of_a_space", async () => {
@@ -221,13 +254,18 @@ describe("Who can see what", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(heading(el)).toBeNull();
     expect(line(el)).toBe("");
-    expect(ctx.calls.api.filter((call) => call.includes("objects="))).toEqual([]);
+    expect(ctx.calls.api.filter((call) => call.includes("objects="))).toEqual(
+      [],
+    );
   });
 
   it("says_who_sees_family_even_to_one_who_may_not_share", async () => {
     const family = node(FAMILY, "");
     const { el } = open(
-      { ...folder(family, [TAXES]), "POST /api/v1/authz/check": { allowed: false } },
+      {
+        ...folder(family, [TAXES]),
+        "POST /api/v1/authz/check": { allowed: false },
+      },
       `/folder/${FAMILY}`,
     );
 
@@ -301,12 +339,18 @@ describe("Who can see what", () => {
       expect(said(cell(el, TAXES.id))).toBe("Shared with Everyone at home");
     });
     expect(said(cell(el, LEASE.id))).toBe("");
-    expect(line(el)).toBe("Everything in here is shared with household members");
+    expect(line(el)).toBe(
+      "Everything in here is shared with household members",
+    );
   });
 
   it("asks_only_about_the_path_where_no_column_shows", async () => {
     const { el, ctx } = open(
-      { ...folder(ROOT, [TAXES]), ...mayShare, ...about([HOME], [share(HOME, MILA)]) },
+      {
+        ...folder(ROOT, [TAXES]),
+        ...mayShare,
+        ...about([HOME], [share(HOME, MILA)]),
+      },
       `/folder/${HOME}`,
       500,
     );
@@ -315,7 +359,11 @@ describe("Who can see what", () => {
       expect(line(el)).toBe("Everything in here is shared with Mila Kim");
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(ctx.calls.api.filter((call) => call.includes(encodeURIComponent(TAXES.id)))).toEqual([]);
+    expect(
+      ctx.calls.api.filter((call) =>
+        call.includes(encodeURIComponent(TAXES.id)),
+      ),
+    ).toEqual([]);
   });
 
   it("keeps_reading_the_members_after_the_folder_is_left", async () => {
@@ -326,7 +374,8 @@ describe("Who can see what", () => {
       ...about([HOME], [share(HOME, BEN)]),
     });
     const fetch = vi.spyOn(ctx.api, "fetch");
-    const asked = () => fetch.mock.calls.find(([path]) => path.includes("/household/members"));
+    const asked = () =>
+      fetch.mock.calls.find(([path]) => path.includes("/household/members"));
 
     await until(() => {
       expect(asked()).toBeDefined();
@@ -344,7 +393,8 @@ describe("Who can see what", () => {
         ...folder(DOCS, [TAXES], [ROOT]),
         ...mayShare,
         ...about([HOME, DOCS.id], [share(DOCS.id, MILA)]),
-        [listed("shares", [TAXES.id])]: () => problem(400, "urn:stube:problem:validation"),
+        [listed("shares", [TAXES.id])]: () =>
+          problem(400, "urn:stube:problem:validation"),
         [listed("share-links", [TAXES.id])]: paged([]),
       },
       `/folder/${DOCS.id}`,
@@ -379,7 +429,9 @@ describe("Who can see what", () => {
     );
 
     await until(() => {
-      expect(line(el)).toBe("Everyone at home can see what's in here. Anyone with the link can see it");
+      expect(line(el)).toBe(
+        "Everyone at home can see what's in here. Anyone with the link can see it",
+      );
     });
     fail();
     await until(() => {
@@ -413,7 +465,9 @@ describe("Who can see what", () => {
     expect(line(el)).toBe("");
     answer();
     await until(() => {
-      expect(line(el)).toBe("Everyone at home can see what's in here. Anyone with the link can see it");
+      expect(line(el)).toBe(
+        "Everyone at home can see what's in here. Anyone with the link can see it",
+      );
     });
   });
 
@@ -445,15 +499,23 @@ describe("Who can see what", () => {
       ...mayShare,
       ...about([HOME]),
       [listed("shares", first)]: paged([share(first[0] ?? "", MILA)], "more"),
-      [listed("shares", first, "&cursor=more")]: paged([share(first[0] ?? "", BEN)]),
+      [listed("shares", first, "&cursor=more")]: paged([
+        share(first[0] ?? "", BEN),
+      ]),
       [listed("share-links", first)]: paged([]),
     });
 
     await until(() => {
       expect(circles(el, first[0] ?? "")).toEqual(["MK", "B"]);
     });
-    const asked = ctx.calls.api.filter((call) => call.startsWith("GET /api/v1/shares?objects="));
-    expect(asked.filter((call) => call.includes(encodeURIComponent(many[100]?.id ?? "")))).toEqual([]);
+    const asked = ctx.calls.api.filter((call) =>
+      call.startsWith("GET /api/v1/shares?objects="),
+    );
+    expect(
+      asked.filter((call) =>
+        call.includes(encodeURIComponent(many[100]?.id ?? "")),
+      ),
+    ).toEqual([]);
   });
 
   it("reads_again_after_sharing_changes_in_details", async () => {
@@ -462,11 +524,13 @@ describe("Who can see what", () => {
       ...folder(ROOT, [TAXES]),
       ...mayShare,
       ...about([HOME]),
-      [listed("shares", [TAXES.id])]: () => Response.json(paged(shared ? [share(TAXES.id, MILA)] : [])),
-      [listed("share-links", [TAXES.id])]: paged([]),
-      [`GET /api/v1/shares?object=${encodeURIComponent(TAXES.id)}&limit=200`]: () =>
+      [listed("shares", [TAXES.id])]: () =>
         Response.json(paged(shared ? [share(TAXES.id, MILA)] : [])),
-      [`GET /api/v1/share-links?object=${encodeURIComponent(TAXES.id)}&limit=200`]: paged([]),
+      [listed("share-links", [TAXES.id])]: paged([]),
+      [`GET /api/v1/shares?object=${encodeURIComponent(TAXES.id)}&limit=200`]:
+        () => Response.json(paged(shared ? [share(TAXES.id, MILA)] : [])),
+      [`GET /api/v1/share-links?object=${encodeURIComponent(TAXES.id)}&limit=200`]:
+        paged([]),
       "POST /api/v1/shares": () => {
         shared = true;
         return Response.json(share(TAXES.id, MILA), { status: 201 });
@@ -478,7 +542,9 @@ describe("Who can see what", () => {
     fireEvent.click(one(row(el, TAXES.id)?.closest('[role="option"]')));
     fireEvent.click(one(el.querySelector('button[aria-label="Details"]')));
     const share_ = await waitFor(() => {
-      const found = [...el.querySelectorAll(".sharing button")].find((b) => said(b) === "Share");
+      const found = [...el.querySelectorAll(".sharing button")].find(
+        (b) => said(b) === "Share",
+      );
       if (!found) throw new Error("no Share button");
       return found;
     });

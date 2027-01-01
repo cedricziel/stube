@@ -55,7 +55,9 @@ async function open(
       ? Response.json({ id, etag: '"two"', event })
       : Response.json({
           etag: '"one"',
-          ical: "BEGIN:VEVENT\r\nRECURRENCE-ID:20270317T183000Z\r\n".repeat(days),
+          ical: "BEGIN:VEVENT\r\nRECURRENCE-ID:20270317T183000Z\r\n".repeat(
+            days,
+          ),
           event,
           has_reminder: !!event.reminders?.length,
         });
@@ -81,7 +83,8 @@ async function open(
     await view.findByRole("grid");
     return fake.bodies[0];
   };
-  const tick = () => fireEvent.click(view.getByRole("checkbox", { name: "All day" }));
+  const tick = () =>
+    fireEvent.click(view.getByRole("checkbox", { name: "All day" }));
   return { fake, view, press, field, shown, pick, save, tick };
 }
 
@@ -90,7 +93,9 @@ test("adds an event with a reminder", async () => {
   expect(shown()).toBe("No reminder");
   expect(view.queryByText(/^Rings on/)).toBeNull();
   await fireEvent.click(field());
-  expect(view.getAllByRole("option").map((one) => one.textContent.trim())).toEqual([
+  expect(
+    view.getAllByRole("option").map((one) => one.textContent.trim()),
+  ).toEqual([
     "No reminder",
     "At the start",
     "10 minutes before",
@@ -112,7 +117,9 @@ test("offers the morning for whole days", async () => {
   const { view, field, pick, save, tick } = await open();
   await tick();
   await fireEvent.click(field());
-  expect(view.getAllByRole("option").map((one) => one.textContent.trim())).toEqual([
+  expect(
+    view.getAllByRole("option").map((one) => one.textContent.trim()),
+  ).toEqual([
     "No reminder",
     "On the day at 09:00",
     "1 day before at 09:00",
@@ -166,7 +173,9 @@ test("adds and removes a second one", async () => {
     expect(document.activeElement).toBe(field("Reminder 2"));
   });
   // One that is empty has to be used first.
-  expect(view.queryByRole("button", { name: "Add another reminder" })).toBeNull();
+  expect(
+    view.queryByRole("button", { name: "Add another reminder" }),
+  ).toBeNull();
   await pick("10 minutes before", "Reminder 2");
   await press("Save");
   await view.findByText("There is already a reminder at this time.");
@@ -183,7 +192,9 @@ test("stops at five", async () => {
   });
   await press("Add another reminder");
   await pick("At the start", "Reminder 5");
-  expect(view.queryByRole("button", { name: "Add another reminder" })).toBeNull();
+  expect(
+    view.queryByRole("button", { name: "Add another reminder" }),
+  ).toBeNull();
 });
 
 test("says who is reminded", async () => {
@@ -253,7 +264,11 @@ test("a new title leaves whole days with a reminder after them alone", async () 
 });
 
 const weekly = {
-  repeat: { frequency: "weekly" as const, interval: 1, weekdays: ["we" as const] },
+  repeat: {
+    frequency: "weekly" as const,
+    interval: 1,
+    weekdays: ["we" as const],
+  },
   reminders: [at(0, 10)],
 };
 
@@ -268,8 +283,12 @@ test("only this day has its own", async () => {
 });
 
 test("says how many days keep their own reminders", async () => {
-  const { view, pick, save } = await open(weekly, { choose: "All days", days: 2 });
-  const words = "2 days were changed one by one. They keep their own reminders.";
+  const { view, pick, save } = await open(weekly, {
+    choose: "All days",
+    days: 2,
+  });
+  const words =
+    "2 days were changed one by one. They keep their own reminders.";
   expect(view.queryByText(words)).toBeNull();
   await pick("No reminder");
   expect(view.getByText(words)).toBeTruthy();
@@ -280,7 +299,9 @@ test("the move says who will be reminded", async () => {
   const { view, press } = await open({ reminders: [at(0, 10)] });
   await press("Move to Household");
   const question = await view.findByRole("dialog", { name: /^Move/ });
-  expect(question.textContent).toContain("Its reminder will ring for them too.");
+  expect(question.textContent).toContain(
+    "Its reminder will ring for them too.",
+  );
   cleanup();
   const back = await open({ calendar, reminders: [at(0, 10)] });
   await back.press("Move to Private");
@@ -310,7 +331,8 @@ test("reminders fit a narrow window and large text", async () => {
 test("sets, changes and removes reminders with a keyboard alone", async () => {
   const { view, field, shown, save } = await open({ reminders: [at(0, 10)] });
   const focused = () => document.activeElement;
-  const another = () => view.queryByRole("button", { name: "Add another reminder" });
+  const another = () =>
+    view.queryByRole("button", { name: "Add another reminder" });
   field().focus();
 
   // Add: the new line takes the focus, and there is no second empty one to add.

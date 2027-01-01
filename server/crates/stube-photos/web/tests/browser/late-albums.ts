@@ -5,22 +5,35 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json" },
+  });
 
 export const navButton = (label: string) =>
-  [...document.querySelectorAll<HTMLButtonElement>("nav[data-photos-sections] button")].find(
-    (button) => button.textContent.trim() === label,
-  );
+  [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      "nav[data-photos-sections] button",
+    ),
+  ].find((button) => button.textContent.trim() === label);
 
 /** A phone-wide window where the Albums tab was chosen by keyboard and its screen is not there yet. */
-export async function chooseAlbumsBeforeItsScreen(mounted: (() => void)[]): Promise<void> {
+export async function chooseAlbumsBeforeItsScreen(
+  mounted: (() => void)[],
+): Promise<void> {
   await page.viewport(390, 844);
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route: "/" });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route: "/",
+  });
   ctx.api.fetch = (path) =>
     Promise.resolve(
-      json(path.includes("/timeline/buckets") ? { buckets: [] } : { items: [], next_cursor: null }),
+      json(
+        path.includes("/timeline/buckets")
+          ? { buckets: [] }
+          : { items: [], next_cursor: null },
+      ),
     );
   const handle = mount(element, ctx);
   mounted.push(() => void handle.unmount());

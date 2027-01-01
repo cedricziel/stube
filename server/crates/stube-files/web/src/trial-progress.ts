@@ -10,16 +10,24 @@ export interface Progress {
 
 const digest = (data: unknown) => blake3Hex(new Blob([JSON.stringify(data)]));
 
-type Saved = Pick<Trial["rows"][number], "key" | "id" | "uploadKey" | "started" | "blob">;
+type Saved = Pick<
+  Trial["rows"][number],
+  "key" | "id" | "uploadKey" | "started" | "blob"
+>;
 function state({ key, id, uploadKey, started, blob }: Saved) {
   return { key, id, uploadKey, started, blob };
 }
 
 function restore(trial: Trial, saved: string, source: string) {
   const record = JSON.parse(saved) as { source: string; rows: Saved[] };
-  if (record.source !== source || !Array.isArray(record.rows) || record.rows.length !== trial.rows.length)
+  if (
+    record.source !== source ||
+    !Array.isArray(record.rows) ||
+    record.rows.length !== trial.rows.length
+  )
     throw new Error("Source changed");
-  const validKey = (key: unknown) => typeof key === "string" && /^"[0-9a-f-]{36}"$/u.test(key);
+  const validKey = (key: unknown) =>
+    typeof key === "string" && /^"[0-9a-f-]{36}"$/u.test(key);
   let pending = false;
   for (const [index, row] of trial.rows.entries()) {
     const item = record.rows[index];
@@ -32,12 +40,17 @@ function restore(trial: Trial, saved: string, source: string) {
       (item.id !== undefined &&
         (!item.key ||
           typeof item.id !== "string" ||
-          !item.id.startsWith(row.file ? "stube:files:file:" : "stube:files:folder:") ||
+          !item.id.startsWith(
+            row.file ? "stube:files:file:" : "stube:files:folder:",
+          ) ||
           !/^stube:files:(file|folder):[0-9a-f-]{36}$/u.test(item.id))) ||
-      (item.key !== undefined && (!Number.isSafeInteger(item.started) || !validKey(item.key))) ||
+      (item.key !== undefined &&
+        (!Number.isSafeInteger(item.started) || !validKey(item.key))) ||
       (item.key === undefined && item.started !== undefined) ||
-      (item.uploadKey !== undefined && (!row.file || !validKey(item.uploadKey))) ||
-      (item.blob !== undefined && (!item.uploadKey || item.blob !== row.expected)) ||
+      (item.uploadKey !== undefined &&
+        (!row.file || !validKey(item.uploadKey))) ||
+      (item.blob !== undefined &&
+        (!item.uploadKey || item.blob !== row.expected)) ||
       (row.file && item.key && !item.blob)
     )
       throw new Error("Invalid progress");
@@ -57,12 +70,18 @@ export async function withProgress(
 ) {
   const key =
     "stube.files.trial." +
-    (await digest([trial.account, trial.household, trial.home, trial.name.normalize()]));
+    (await digest([
+      trial.account,
+      trial.household,
+      trial.home,
+      trial.name.normalize(),
+    ]));
   return navigator.locks.request(key, { ifAvailable: true }, async (lock) => {
     signal.throwIfAborted();
     if (!lock) throw new Error("Busy");
     const saved = localStorage.getItem(key);
-    if (trial.progress && trial.progress.saved !== saved) throw new Error("Progress changed");
+    if (trial.progress && trial.progress.saved !== saved)
+      throw new Error("Progress changed");
     if (saved !== null && !trial.progress) {
       trial.progress = { key, saved };
       return false;
@@ -95,7 +114,8 @@ export async function withProgress(
 
 export async function forget(progress: Progress) {
   await navigator.locks.request(progress.key, { ifAvailable: true }, (lock) => {
-    if (!lock || localStorage.getItem(progress.key) !== progress.saved) throw new Error("Progress changed");
+    if (!lock || localStorage.getItem(progress.key) !== progress.saved)
+      throw new Error("Progress changed");
     localStorage.removeItem(progress.key);
   });
 }

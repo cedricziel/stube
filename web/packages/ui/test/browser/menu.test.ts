@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
+import "../../../tokens/dist/tokens.css";
 import { axeViolations } from "../axe.ts";
 import MenuHarness from "./MenuHarness.svelte";
 
@@ -84,6 +85,31 @@ describe("MenuButton", () => {
     expect(box.top).toBeGreaterThanOrEqual(0);
     expect(box.right).toBeLessThanOrEqual(window.innerWidth);
     expect(box.bottom).toBeLessThanOrEqual(button.getBoundingClientRect().top);
+  });
+
+  it("fits_a_phone_with_text_twice_as_large", async () => {
+    const [width, height] = [window.innerWidth, window.innerHeight];
+    document.documentElement.style.fontSize = "32px";
+    try {
+      await page.viewport(320, 640);
+      render(MenuHarness, { onselect: vi.fn(), icon: "menu" });
+      const button = screen.getByRole("button", { name: "Actions" });
+      button.style.cssText += "; position: fixed; inset: auto auto 0 50%";
+      await userEvent.click(button);
+
+      const box = screen
+        .getByRole("menu", { name: "Actions" })
+        .getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(8);
+      expect(box.right).toBeLessThanOrEqual(312);
+      expect(box.top).toBeGreaterThanOrEqual(0);
+      expect(box.bottom).toBeLessThanOrEqual(
+        button.getBoundingClientRect().top,
+      );
+    } finally {
+      document.documentElement.style.fontSize = "";
+      await page.viewport(width, height);
+    }
   });
 
   it("keeps_focus_that_an_item_moved", async () => {

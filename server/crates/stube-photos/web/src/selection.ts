@@ -18,11 +18,16 @@ export interface Change {
   readonly refused: boolean;
 }
 
-export const empty: Selection = { ids: new Set(), anchor: null, base: new Set() };
+export const empty: Selection = {
+  ids: new Set(),
+  anchor: null,
+  base: new Set(),
+};
 
 export const clear = (): Selection => empty;
 
-export const has = (selection: Selection, id: string): boolean => selection.ids.has(id);
+export const has = (selection: Selection, id: string): boolean =>
+  selection.ids.has(id);
 
 /** Adds the ids whole or not at all; the anchor moves to the last one added. */
 export function add(selection: Selection, added: readonly string[]): Change {
@@ -30,7 +35,11 @@ export function add(selection: Selection, added: readonly string[]): Change {
   for (const id of added) next.add(id);
   if (next.size > SELECTION_CAP) return { selection, refused: true };
   return {
-    selection: { ids: next, anchor: added.at(-1) ?? selection.anchor, base: next },
+    selection: {
+      ids: next,
+      anchor: added.at(-1) ?? selection.anchor,
+      base: next,
+    },
     refused: false,
   };
 }
@@ -46,16 +55,24 @@ export function toggle(selection: Selection, id: string): Change {
  * Keeps the ids the grid still holds; the same selection when none went. A range whose anchor went
  * has nothing to shrink back to, so what survives becomes the base of the next one.
  */
-export function prune(selection: Selection, held: ReadonlySet<string>): Selection {
+export function prune(
+  selection: Selection,
+  held: ReadonlySet<string>,
+): Selection {
   const kept = new Set([...selection.ids].filter((id) => held.has(id)));
   const anchorKept = selection.anchor !== null && held.has(selection.anchor);
-  if (kept.size === selection.ids.size && (anchorKept || selection.anchor === null)) {
+  if (
+    kept.size === selection.ids.size &&
+    (anchorKept || selection.anchor === null)
+  ) {
     return selection;
   }
   return {
     ids: kept,
     anchor: anchorKept ? selection.anchor : null,
-    base: anchorKept ? new Set([...selection.base].filter((id) => held.has(id))) : kept,
+    base: anchorKept
+      ? new Set([...selection.base].filter((id) => held.has(id)))
+      : kept,
   };
 }
 
@@ -86,24 +103,37 @@ export function extend(
   const next = new Set(base);
   for (const id of rangeIds(ordered, anchor, target)) next.add(id);
   if (next.size > SELECTION_CAP) return { selection, refused: true };
-  return { selection: { ids: next, anchor: anchor ?? target, base }, refused: false };
+  return {
+    selection: { ids: next, anchor: anchor ?? target, base },
+    refused: false,
+  };
 }
 
 export type Coverage = "none" | "some" | "all";
 
 /** How much of a month is selected. */
-export function coverage(selection: Selection, month: readonly string[]): Coverage {
+export function coverage(
+  selection: Selection,
+  month: readonly string[],
+): Coverage {
   const picked = month.filter((id) => selection.ids.has(id)).length;
   if (picked === 0) return "none";
   return picked === month.length ? "all" : "some";
 }
 
 /** Completes a month that is not fully selected, or takes a fully selected one out. */
-export function toggleMonth(selection: Selection, month: readonly string[]): Change {
+export function toggleMonth(
+  selection: Selection,
+  month: readonly string[],
+): Change {
   const next = new Set(selection.ids);
-  if (coverage(selection, month) === "all") for (const id of month) next.delete(id);
+  if (coverage(selection, month) === "all")
+    for (const id of month) next.delete(id);
   else for (const id of month) next.add(id);
   if (next.size > SELECTION_CAP) return { selection, refused: true };
-  const anchor = selection.anchor !== null && next.has(selection.anchor) ? selection.anchor : null;
+  const anchor =
+    selection.anchor !== null && next.has(selection.anchor)
+      ? selection.anchor
+      : null;
   return { selection: { ids: next, anchor, base: next }, refused: false };
 }

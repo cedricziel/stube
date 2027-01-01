@@ -22,7 +22,9 @@ export function itemWords(parts: readonly NotePart[]): string {
     if (part.is === "note") return part.link.text ?? part.link.name;
     if (part.is === "picture") return part.words;
     if (part.is === "br") return " ";
-    return "parts" in part && !/^[ou]l$/.test(part.is) ? part.parts.map(words).join("") : "";
+    return "parts" in part && !/^[ou]l$/.test(part.is)
+      ? part.parts.map(words).join("")
+      : "";
   };
   return parts.map(words).join(" ").replace(/\s+/g, " ").trim() || "Checkbox";
 }

@@ -48,11 +48,7 @@
   <p class="note">{t.about(node.kind === "folder")}</p>
   <Button variant="secondary" onclick={() => void copy()}>{t.copy}</Button>
   <p class="note" role="status">
-    {result === "copied"
-      ? t.copied
-      : result === "manual"
-        ? t.notCopied
-        : ""}
+    {result === "copied" ? t.copied : result === "manual" ? t.notCopied : ""}
   </p>
   {#if result === "manual"}
     <TextField

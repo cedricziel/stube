@@ -1132,13 +1132,13 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     if (info == null) return StubeLoading(label: _says.loadingInfo);
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final fileTime = info.fileTime;
     final taken = photoTakenWords(
       context,
-      fileTime == null ? info.takenLocal : '${fileTime.toLocal()}',
+      info.takenLocal,
+      dayOnly: info.noCaptureDate,
     );
-    final guessed = fileTime != null
-        ? _says.takenFromFileTime
+    final guessed = info.noCaptureDate
+        ? _says.takenFromFileDay
         : info.fromFileName
         ? _says.takenFromFileName
         : null;
@@ -1717,8 +1717,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       child: PhotosLibraryPreviewPaintGate(
         revocation: _paintRevocation,
         child: Scaffold(
-          appBar: AppBar(
-            title: Text(title),
+          appBar: StubeAppBar(
+            title: title,
             leading: BackButton(onPressed: back),
           ),
           body: SafeArea(child: SingleChildScrollView(child: child)),
@@ -1766,7 +1766,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             width - (buttons + 1) * tokens.touchTarget < 72);
     final date = PhotosLibraryPreviewPaintGate(
       revocation: _paintRevocation,
-      child: PhotoTakenTitle(widget.item.takenLocal),
+      child: PhotoTakenTitle(widget.item),
     );
     final viewer = PopScope<void>(
       canPop: !sheet && !_askingRemoval && (!beside || !widget.visible),

@@ -4,7 +4,13 @@
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { clientOf, type Schemas } from "./client.ts";
-import { type Folder, isPrivate, isSignedOut, listNames, uuid } from "./library-destination.ts";
+import {
+  type Folder,
+  isPrivate,
+  isSignedOut,
+  listNames,
+  uuid,
+} from "./library-destination.ts";
 
 export interface Copy {
   readonly folder: Folder;
@@ -26,7 +32,10 @@ export interface Asking {
   readonly signal: AbortSignal;
   /** Asks again after a break or a rate limit. */
   readonly persist: <T>(ask: () => Promise<T>) => Promise<T>;
-  readonly each: <T>(all: readonly T[], work: (one: T) => Promise<void>) => Promise<void>;
+  readonly each: <T>(
+    all: readonly T[],
+    work: (one: T) => Promise<void>,
+  ) => Promise<void>;
   readonly onAsked: (done: number, total: number) => void;
 }
 
@@ -40,7 +49,11 @@ const GUESSED = new Set(["file-name", "file-time"]);
 type Asset = Schemas["PhotosAsset"];
 type Node = Schemas["FilesNode"];
 
-async function readAsset(api: ApiAccess, asset: string, signal: AbortSignal): Promise<Asset> {
+async function readAsset(
+  api: ApiAccess,
+  asset: string,
+  signal: AbortSignal,
+): Promise<Asset> {
   const { data } = await clientOf(api).GET("/api/photos/v1/assets/{id}", {
     params: { path: { id: uuid(asset) } },
     signal,
@@ -53,8 +66,11 @@ async function readAsset(api: ApiAccess, asset: string, signal: AbortSignal): Pr
 const seen = (asset: Asset): boolean => asset.seen_by_others !== false;
 
 /** Whether anyone else can see the picture now: through its file, an album or a link. */
-export const isSeen = async (api: ApiAccess, asset: string, signal: AbortSignal): Promise<boolean> =>
-  seen(await readAsset(api, asset, signal));
+export const isSeen = async (
+  api: ApiAccess,
+  asset: string,
+  signal: AbortSignal,
+): Promise<boolean> => seen(await readAsset(api, asset, signal));
 
 /** The copy that the asset of each content hash stands for. `videos` are the hashes of videos. */
 export async function findCopies(
@@ -65,7 +81,9 @@ export async function findCopies(
   const { api, signal, persist, each } = asking;
   let failures = 0;
   /** What the server says, or why it says nothing. A lost connection or session ends it for all. */
-  const answered = async <T>(ask: () => Promise<T>): Promise<T | "gone" | "unanswered"> => {
+  const answered = async <T>(
+    ask: () => Promise<T>,
+  ): Promise<T | "gone" | "unanswered"> => {
     try {
       return await (failures < PATIENCE ? persist(ask) : ask());
     } catch (error) {
@@ -84,14 +102,20 @@ export async function findCopies(
   });
 
   const nodes = new Map<string, Node | "unanswered">();
-  const ids = [...found.values()].flatMap((asset) => (typeof asset === "string" ? [] : (asset.source?.file ?? [])));
+  const ids = [...found.values()].flatMap((asset) =>
+    typeof asset === "string" ? [] : (asset.source?.file ?? []),
+  );
   for (let at = 0; at < ids.length; at += STAT_MAX) {
     const part = ids.slice(at, at + STAT_MAX);
     const items = await answered(async () => {
-      const { data } = await clientOf(api).POST("/api/files/v1/nodes/stat", { body: { ids: part }, signal });
+      const { data } = await clientOf(api).POST("/api/files/v1/nodes/stat", {
+        body: { ids: part },
+        signal,
+      });
       return data.items;
     });
-    if (typeof items === "string") for (const id of part) nodes.set(id, "unanswered");
+    if (typeof items === "string")
+      for (const id of part) nodes.set(id, "unanswered");
     else for (const node of items) nodes.set(node.id, node);
   }
 
@@ -100,7 +124,9 @@ export async function findCopies(
     const held = folders.get(id);
     if (held) return held;
     const folder = await answered(async () =>
-      (await isPrivate(api, id, signal)) ? { id, names: await listNames(api, id, signal) } : "seen",
+      (await isPrivate(api, id, signal))
+        ? { id, names: await listNames(api, id, signal) }
+        : "seen",
     );
     folders.set(id, folder);
     return folder;
@@ -110,14 +136,21 @@ export async function findCopies(
     if (typeof asset === "string") return asset;
     const node = nodes.get(asset.source?.file ?? "") ?? "gone";
     if (typeof node === "string") return node;
-    if (node.blake3 !== hash) return videos.has(hash) && asset.kind === "photo" ? "clip" : "changed";
+    if (node.blake3 !== hash)
+      return videos.has(hash) && asset.kind === "photo" ? "clip" : "changed";
     if (seen(asset) || node.parent === null) return "seen";
     const folder = await folderOf(node.parent);
     if (typeof folder === "string") return folder;
     const dated = !GUESSED.has(asset.sources.taken);
-    return { folder, name: node.name, taken: Date.parse(asset.taken_at), dated };
+    return {
+      folder,
+      name: node.name,
+      taken: Date.parse(asset.taken_at),
+      dated,
+    };
   };
   const copies = new Map<string, Copy | NoCopy>();
-  for (const [hash, asset] of assets) copies.set(hash, await copyOf(hash, asset));
+  for (const [hash, asset] of assets)
+    copies.set(hash, await copyOf(hash, asset));
   return copies;
 }

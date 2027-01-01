@@ -189,11 +189,13 @@ describe("Files views", () => {
     );
     const nav = await waitFor(() => {
       const found = el.querySelector("nav[aria-label=Breadcrumb]");
-      if (!found?.textContent.includes("Documents")) throw new Error("no crumbs");
+      if (!found?.textContent.includes("Documents"))
+        throw new Error("no crumbs");
       return found;
     });
-    expect([...nav.querySelectorAll("li")].map((li) => li.textContent.trim()))
-      .toEqual(["Home", "Documents"]);
+    expect(
+      [...nav.querySelectorAll("li")].map((li) => li.textContent.trim()),
+    ).toEqual(["Home", "Documents"]);
   });
 
   it("sidebar_lists_spaces", async () => {
@@ -245,7 +247,10 @@ describe("Files views", () => {
 
   it("tap_opens_on_a_touch_screen", async () => {
     window.matchMedia = (query: string) =>
-      ({ matches: query === "(pointer: coarse)", media: query }) as MediaQueryList;
+      ({
+        matches: query === "(pointer: coarse)",
+        media: query,
+      }) as MediaQueryList;
     cleanup.push(() => {
       window.matchMedia = (query: string) =>
         ({ matches: false, media: query }) as MediaQueryList;
@@ -283,8 +288,15 @@ describe("Files views", () => {
         calls += 1;
         return calls === 1
           ? Response.json(
-              { type: "urn:stube:problem:internal", title: "Oops", status: 500 },
-              { status: 500, headers: { "content-type": "application/problem+json" } },
+              {
+                type: "urn:stube:problem:internal",
+                title: "Oops",
+                status: 500,
+              },
+              {
+                status: 500,
+                headers: { "content-type": "application/problem+json" },
+              },
             )
           : Response.json(SPACES[SPACES_PATH]);
       },
@@ -307,13 +319,15 @@ describe("Files views", () => {
     await waitFor(() => {
       expect(el.textContent).toContain("This folder is empty");
     });
-    const toggle = el.querySelector<HTMLButtonElement>("button[aria-label=Details]");
+    const toggle = el.querySelector<HTMLButtonElement>(
+      "button[aria-label=Details]",
+    );
     if (!toggle) throw new Error("no details toggle");
     fireEvent.click(toggle);
     await waitFor(() => {
-      expect(el.querySelector("aside[aria-label=Details] h2")?.textContent).toBe(
-        "Family",
-      );
+      expect(
+        el.querySelector("aside[aria-label=Details] h2")?.textContent,
+      ).toBe("Family");
     });
     const close = el.querySelector<HTMLButtonElement>(
       "aside button[aria-label='Close details']",

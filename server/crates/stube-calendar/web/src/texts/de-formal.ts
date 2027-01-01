@@ -246,8 +246,7 @@ export const deFormal: Texts = {
       count === 1
         ? `Auch ${shown} mitnehmen, der privat sein kann`
         : `Auch ${shown} mitnehmen, von denen einige privat sein können`,
-    withUnclearNote:
-      "Andere sehen dann auch private Termine.",
+    withUnclearNote: "Andere sehen dann auch private Termine.",
     unreadable:
       "Diese Datei konnte nicht gelesen werden. Wählen Sie sie noch einmal aus.",
     signedOut:

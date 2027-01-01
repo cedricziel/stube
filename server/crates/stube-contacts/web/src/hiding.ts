@@ -7,7 +7,9 @@ const key = ({ householdId, accountId }: SessionInfo) =>
 /** The IDs of the address books that were hidden here. */
 export function lastHidden(session: SessionInfo): string[] {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(key(session)) ?? "[]");
+    const kept: unknown = JSON.parse(
+      localStorage.getItem(key(session)) ?? "[]",
+    );
     return Array.isArray(kept)
       ? kept.filter((id) => typeof id === "string")
       : [];

@@ -40,11 +40,11 @@ The extension implements the replicated File Provider protocol: the system owns 
 
 Hub runs on macOS 12 and later, and the package compiles for it, but the place exists only from macOS 14. On older versions Hub registers no channel for it, so it is not offered.
 
-The Mac extension shares the principal class, the `Info.plist` and the German strings with iOS by reference. Its own entitlements add the app sandbox, which macOS requires of an extension, and the network client. It has no app group yet, although the shared `Info.plist` names the one of iOS; the signed Mac build adds it from the Mac profile.
+The Mac extension shares the principal class, the `Info.plist` and the German strings with iOS by reference. Its own entitlements add the app sandbox, which macOS requires of an extension, and the network client. It is in the same app group as on iOS, because the shared `Info.plist` names it.
 
 Apple's upload check refuses an iOS extension whose `Info.plist` lacks `NSExtensionFileProviderDocumentGroup` (error 90360), although Apple's documentation names no such duty for a replicated extension. The key takes an app group, `group.dev.stube.general.files`, which only the extension is in and which nothing uses otherwise. The signing lane checks that the signed extension has the group its `Info.plist` names. `STUBE_FILES_EXTENSION` in `ios/FilesExtension/Switch.xcconfig` can still take the extension out of Hub on iOS, which also hides **Show in Files**, should Apple refuse it again.
 
-macOS kills a program that names a Keychain group without a provisioning profile. So on the Mac the build setting `STUBE_FILES_EXTENSION` is off by default: every build compiles the extension, and only a signed build that turns the setting on contains it. Hub's Keychain groups join `AppStore.entitlements` in the same change as the Mac profile and the signing lane, so that no release changes its signing before the extension ships. Hub's first group then has the name of its application identifier, the group its tokens are already in, so an installed Hub stays signed in; the first signed build checks that.
+macOS kills a program that names a Keychain group without a provisioning profile. So on the Mac the build setting `STUBE_FILES_EXTENSION` is off by default: every build compiles the extension, and only a signed build that turns the setting on contains it. The Mac signing lane turns it on, signs Hub and the extension with their own profiles, and checks both before an upload. Hub's Keychain groups are only in `AppStore.entitlements`. Hub's first group has the name of its application identifier, the group its tokens are already in, so an installed Hub stays signed in; the first signed build checks that.
 
 ### Item identity
 
@@ -58,7 +58,19 @@ An anchor is a small JSON document: a format number and the change state of ever
 
 An anchor holds IDs and states, never names.
 
-The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens, after its own changes, and from the event stream while it is open. There is no push through Apple, because that would tell Apple when a household changes files.
+The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens or comes back to the front, and once a minute while it runs, also behind other windows on the Mac. The server has no event stream yet; once it has one, Hub can signal from it instead of by the clock. There is no push through Apple, because that would tell Apple when a household changes files.
+
+### Open in Hub
+
+On the Mac the extension adds **Open in Hub** to the context menu as an action of its own (`NSFileProviderCustomAction`). It hands Hub the documented link `dev.stube.general:/open?url=<web address>`, so Hub checks it like any other link and says when the file is not available. The extension opens the Hub that contains it by its path, so no other app that claims the same scheme gets the link.
+
+iPhone and iPad do not get the entry. There an action would need a second extension with a screen of its own, and Apple documents opening the containing app only for Today widgets and iMessage apps.
+
+### Keep Downloaded
+
+On the Mac the extension adds **Keep Downloaded** and **Stop Keeping Downloaded** to the context menu. It stores the IDs of the chosen items in a file of its own on the device, and gives each the policy `downloadEagerlyAndKeepDownloaded`. Everything else has `inherited`, so the system passes the choice of a folder on to all it holds, also to what is added later. After **Stop Keeping Downloaded** the copies stay until the Mac needs the room.
+
+The anchor holds which items the system knows to keep. A change request reports those that differ, so the system hears of every choice once, also after a restart. The choice belongs to one device and is not sent to the server. An item that is gone is forgotten.
 
 ### Saving
 

@@ -13,13 +13,55 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use household::Phone;
-use parity::Fixture;
+use household::{Phone, enabled, set_role};
+use parity::{Fixture, Reply};
+use serde_json::json;
 use stube_sdk::db::sqlx;
 
 const BOOK: &str = "/dav/contacts/household/";
 const SHOP: &str = "/dav/contacts/household/shop.vcf";
 const CARD: &str = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:shop\r\nN:Shop;;;;\r\nFN:Shop\r\nTEL:+12025550100\r\nEND:VCARD\r\n";
+const VCARD: (&str, &str) = ("Content-Type", "text/vcard");
+const THUNDERBIRD_CARD: &str = concat!(
+    "BEGIN:VCARD\r\n",
+    "VERSION:4.0\r\n",
+    "N:Fromthunderbird;Milo;;;\r\n",
+    "FN:Milo Fromthunderbird\r\n",
+    "EMAIL;PREF=1:milo@example.test\r\n",
+    "UID:78240b7e-aa41-4977-9263-0d18af96ac54\r\n",
+    "END:VCARD\r\n",
+);
+
+fn card_3(uid: &str, name: &str) -> String {
+    format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nN:{name};;;;\r\nFN:{name}\r\nEND:VCARD\r\n")
+}
+
+fn card_4(uid: &str, name: &str) -> String {
+    format!("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:{uid}\r\nN:{name};;;;\r\nFN:{name}\r\nEND:VCARD\r\n")
+}
+
+fn same_answer(one: &Reply, two: &Reply) {
+    assert_eq!(one.status, two.status, "{} / {}", one.text, two.text);
+    assert_eq!(one.text, two.text);
+    let names = |reply: &Reply| reply.headers.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(names(one), names(two), "status {}", one.status);
+    let volatile = ["date", "x-request-id", "ratelimit", "ratelimit-policy"];
+    for (name, value) in &one.headers {
+        if !volatile.contains(&name.as_str()) {
+            assert_eq!(two.headers.get(name), Some(value), "{name}");
+        }
+    }
+}
+
+async fn card_count(f: &Fixture) -> i64 {
+    let pool = f.admin_pool().await;
+    let count = sqlx::query_scalar("SELECT count(*) FROM m_contacts.cards")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    count
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_accounts_share_one_number() {
@@ -137,7 +179,6 @@ const READ: &str = "core:read contacts:read";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shared_directory_parity() {
-    use serde_json::json;
     let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts::default())]).await;
     let phone = Phone::new(&f, f.account).await;
     let card = CARD
@@ -193,7 +234,6 @@ async fn shared_directory_parity() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shared_number_parity() {
-    use serde_json::json;
     const SCOPES: &str = "core:read core:write contacts:read contacts:write";
     let f = Fixture::with_modules(vec![Box::new(stube_contacts::Contacts::default())]).await;
     let user = f.token("user", SCOPES, "/api", f.home);
@@ -262,5 +302,329 @@ async fn shared_number_parity() {
         .tool_problem()["status"],
         403
     );
+    f.stop().await;
+}
+
+fn create_both(phone: &Phone, path: &str, body: &str) -> (Reply, Reply) {
+    let plain = phone.send("PUT", path, &[VCARD], body);
+    let conditioned = phone.send("PUT", path, &[("If-None-Match", "*"), VCARD], body);
+    same_answer(&plain, &conditioned);
+    (plain, conditioned)
+}
+
+fn card_of(version: &str, uid: &str, name: &str) -> String {
+    match version {
+        "3.0" => card_3(uid, name),
+        _ => card_4(uid, name),
+    }
+}
+
+fn seeded(phone: &Phone, n: usize) -> (String, String, String, String) {
+    let uid = format!("conditional-{n}");
+    let path = format!("{BOOK}{uid}.vcf");
+    let base = card_3(&uid, "Base");
+    let made = phone.send("PUT", &path, &[("If-None-Match", "*"), VCARD], &base);
+    assert_eq!(made.status, 201, "{}", made.text);
+    let tag = made.headers["etag"].clone();
+    (uid, path, tag, base)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn thunderbird_adds_a_contact() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let path = format!("{BOOK}milo.vcf");
+    let saved = phone.send("PUT", &path, &[VCARD], THUNDERBIRD_CARD);
+    assert_eq!(saved.status, 201, "{}", saved.text);
+
+    let stored = phone.send("GET", &path, &[], "");
+    assert_eq!(stored.status, 200);
+    assert!(
+        stored.text.starts_with("BEGIN:VCARD\r\nVERSION:3.0\r\n"),
+        "{}",
+        stored.text
+    );
+    assert!(!stored.text.contains("VERSION:4.0"), "{}", stored.text);
+    assert!(
+        stored
+            .text
+            .contains("\r\nUID:78240b7e-aa41-4977-9263-0d18af96ac54\r\n"),
+        "{}",
+        stored.text
+    );
+
+    let user = f.token("user", READ, "/api", f.home);
+    let agent = f.token("agent", READ, "/mcp", f.home);
+    let page = f.rest(&user, "GET", LIST, None);
+    assert_eq!(page.status, 200, "{}", page.text);
+    let items = page.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", page.text);
+    assert_eq!(items[0]["name"], "Milo Fromthunderbird");
+    assert_eq!(items[0]["emails"], json!(["milo@example.test"]));
+    let called = f.mcp_call(&agent, "contacts_list_cards", &json!({}));
+    assert_eq!(called.structured(), &page.body, "{}", called.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_converted_card_has_no_etag() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let path = format!("{BOOK}converted.vcf");
+    let saved = phone.send("PUT", &path, &[VCARD], THUNDERBIRD_CARD);
+    assert_eq!(saved.status, 201, "{}", saved.text);
+    assert!(!saved.headers.contains_key("etag"), "{:?}", saved.headers);
+    let stored = phone.send("GET", &path, &[], "");
+    assert_eq!(stored.status, 200);
+    assert!(stored.headers.contains_key("etag"), "{:?}", stored.headers);
+
+    let exact = format!("{BOOK}exact.vcf");
+    let card = card_3("exact-uid", "Exact");
+    let made = phone.send("PUT", &exact, &[VCARD], &card);
+    assert_eq!(made.status, 201, "{}", made.text);
+    let tag = made
+        .headers
+        .get("etag")
+        .expect("exact bytes keep their ETag");
+    let got = phone.send("GET", &exact, &[], "");
+    assert_eq!(got.text, card);
+    assert_eq!(got.headers.get("etag"), Some(tag));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_existing_card_still_needs_a_condition() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let path = format!("{BOOK}exists.vcf");
+    let card = card_3("exists-uid", "Exists");
+    let created = phone.send("PUT", &path, &[("If-None-Match", "*"), VCARD], &card);
+    assert_eq!(created.status, 201, "{}", created.text);
+    let before = created.headers["etag"].clone();
+
+    for body in [card_4("exists-uid", "Changed"), card.clone()] {
+        let put = phone.send("PUT", &path, &[VCARD], &body);
+        assert_eq!(put.status, 428, "{}", put.text);
+        let delete = phone.send("DELETE", &path, &[], "");
+        assert_eq!(delete.status, 428, "{}", delete.text);
+    }
+    let stored = phone.send("GET", &path, &[], "");
+    assert_eq!(stored.text, card);
+    assert_eq!(stored.headers["etag"], before);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_uid_elsewhere_stays_refused() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let path = format!("{BOOK}one.vcf");
+    let card = card_3("same-uid", "First");
+    let made = phone.send("PUT", &path, &[("If-None-Match", "*"), VCARD], &card);
+    assert_eq!(made.status, 201, "{}", made.text);
+
+    for (name, body) in [
+        ("two.vcf", card_3("same-uid", "Second")),
+        ("three.vcf", card_4("same-uid", "Third")),
+    ] {
+        let target = format!("{BOOK}{name}");
+        let refused = phone.send("PUT", &target, &[VCARD], &body);
+        assert_eq!(refused.status, 403, "{}", refused.text);
+        assert!(refused.text.contains("no-uid-conflict"), "{}", refused.text);
+        assert!(
+            refused.text.contains(&format!("<D:href>{path}</D:href>")),
+            "{}",
+            refused.text
+        );
+        assert_eq!(phone.send("GET", &target, &[], "").status, 404);
+    }
+    assert_eq!(phone.card("one.vcf"), card);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn conditional_writes_answer_as_before() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    let stale = "\"019f0000-0000-7000-8000-000000000001\"";
+    let mut seq = 0;
+
+    for version in ["3.0", "4.0"] {
+        let mut next = || {
+            seq += 1;
+            seeded(&phone, seq)
+        };
+        // Current.
+        let (uid, path, tag, base) = next();
+        let body = card_of(version, &uid, "Edited");
+        let reply = phone.send("PUT", &path, &[("If-Match", tag.as_str()), VCARD], &body);
+        if version == "3.0" {
+            assert_eq!(reply.status, 204, "{}", reply.text);
+            let new_tag = reply.headers.get("etag").expect("204 has an ETag");
+            assert_ne!(new_tag, &tag);
+            assert_eq!(phone.send("GET", &path, &[], "").text, body);
+        } else {
+            assert_eq!(reply.status, 403, "{}", reply.text);
+            assert!(
+                reply.text.contains("<C:supported-address-data/>"),
+                "{}",
+                reply.text
+            );
+            assert!(!reply.headers.contains_key("etag"));
+            assert_eq!(phone.send("GET", &path, &[], "").text, base);
+        }
+        // Old.
+        let (uid, path, _tag, base) = next();
+        let body = card_of(version, &uid, "Edited");
+        let reply = phone.send("PUT", &path, &[("If-Match", stale), VCARD], &body);
+        assert_eq!(reply.status, 412, "{version} {}", reply.text);
+        assert_eq!(phone.send("GET", &path, &[], "").text, base);
+        // Wildcards.
+        let (uid, path, _tag, base) = next();
+        let body = card_of(version, &uid, "Edited");
+        let reply = phone.send("PUT", &path, &[("If-Match", "*"), VCARD], &body);
+        assert_eq!(reply.status, 428, "{version} {}", reply.text);
+        assert_eq!(reply.text, "");
+        assert_eq!(phone.send("GET", &path, &[], "").text, base);
+        let (uid, path, _tag, base) = next();
+        let body = card_of(version, &uid, "Edited");
+        let reply = phone.send("PUT", &path, &[("If-None-Match", "*"), VCARD], &body);
+        assert_eq!(reply.status, 412, "{version} {}", reply.text);
+        assert_eq!(phone.send("GET", &path, &[], "").text, base);
+        // Repeated.
+        let (uid, path, tag, base) = next();
+        let body = card_of(version, &uid, "Edited");
+        let headers = [
+            ("If-Match", tag.as_str()),
+            ("If-Match", tag.as_str()),
+            VCARD,
+        ];
+        let reply = phone.send("PUT", &path, &headers, &body);
+        assert_eq!(reply.status, 428, "{version} {}", reply.text);
+        assert_eq!(phone.send("GET", &path, &[], "").text, base);
+        // Unreadable.
+        let (uid, path, _tag, base) = next();
+        let body = card_of(version, &uid, "Edited");
+        let reply = phone.send("PUT", &path, &[("If-Match", "not an etag"), VCARD], &body);
+        assert_eq!(reply.status, 428, "{version} {}", reply.text);
+        assert_eq!(phone.send("GET", &path, &[], "").text, base);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn creating_without_a_condition_is_denied_like_with_one() {
+    const SCOPES: &str = "core:read core:write contacts:read contacts:write";
+    let f = enabled().await;
+    let before = card_count(&f).await;
+
+    let guest = f.new_member().await;
+    let phone = Phone::new(&f, guest).await;
+    set_role(&f, guest, "guest").await;
+    let path = format!("{BOOK}guest.vcf");
+    let (plain, _) = create_both(&phone, &path, &card_3("guest-uid", "Guest"));
+    assert_eq!(plain.status, 403, "{}", plain.text);
+
+    let former = f.new_member().await;
+    let phone = Phone::new(&f, former).await;
+    f.leave_home(former).await;
+    let path = format!("{BOOK}former.vcf");
+    let (plain, _) = create_both(&phone, &path, &card_3("former-uid", "Former"));
+    assert!(matches!(plain.status, 401 | 403), "{}", plain.status);
+
+    let no_read = Phone::allowed(&f, f.account, &["contacts:write"]).await;
+    let path = format!("{BOOK}no-read.vcf");
+    let (plain, _) = create_both(&no_read, &path, &card_3("no-read-uid", "No read"));
+    assert_eq!(plain.status, 403);
+
+    let no_write = Phone::allowed(&f, f.account, &["contacts:read"]).await;
+    let path = format!("{BOOK}no-write.vcf");
+    let (plain, _) = create_both(&no_write, &path, &card_3("no-write-uid", "No write"));
+    assert_eq!(plain.status, 403);
+
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let made = f.rest_with_idempotency(
+        &owner,
+        "POST",
+        "/api/contacts/v1/books",
+        Some(json!({"name": "Read only"})),
+        "make-book",
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let book = made.body["id"].as_str().unwrap().to_owned();
+    let viewer = f.new_member().await;
+    f.approve_account(viewer).await;
+    let shared = f.rest_with_idempotency(
+        &owner,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": book,
+            "subject": format!("stube:core:account:{}", viewer.uuid()),
+            "role": "viewer",
+        })),
+        "share-viewer",
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let viewer_phone = Phone::new(&f, viewer).await;
+    let local = book.rsplit(':').next().unwrap();
+    let path = format!("/dav/contacts/{local}/viewer.vcf");
+    let (plain, _) = create_both(&viewer_phone, &path, &card_3("viewer-uid", "Viewer"));
+    assert_eq!(plain.status, 403, "{}", plain.text);
+
+    f.join_other().await;
+    let away = f.token("user", SCOPES, "/api", f.other);
+    let body = card_3("away-uid", "Away");
+    let path = format!("/dav/contacts/{local}/away.vcf");
+    let send = |headers: &[(&str, &str)]| {
+        let mut all = vec![
+            ("Authorization".to_owned(), format!("Bearer {away}")),
+            ("Content-Length".to_owned(), body.len().to_string()),
+        ];
+        all.extend(
+            headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
+        parity::request(&f.addr, "PUT", &path, &all, Some(&body))
+    };
+    let plain = send(&[VCARD]);
+    let conditioned = send(&[("If-None-Match", "*"), VCARD]);
+    same_answer(&plain, &conditioned);
+    assert_eq!(plain.status, 404, "{}", plain.text);
+
+    assert_eq!(card_count(&f).await, before);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_creations_at_once_keep_one() {
+    use std::sync::{Arc, Barrier};
+    let f = enabled().await;
+    let phone = Arc::new(Phone::new(&f, f.account).await);
+    let path = format!("{BOOK}race.vcf");
+    let first = card_3("race-one", "First");
+    let second = card_3("race-two", "Second");
+    let barrier = Arc::new(Barrier::new(2));
+    let send = |card: String| {
+        let phone = Arc::clone(&phone);
+        let barrier = Arc::clone(&barrier);
+        let path = path.clone();
+        async move {
+            tokio::task::spawn_blocking(move || {
+                barrier.wait();
+                phone.send("PUT", &path, &[VCARD], &card)
+            })
+            .await
+            .unwrap()
+        }
+    };
+    let (one, two) = tokio::join!(send(first.clone()), send(second.clone()));
+    let mut statuses = [one.status, two.status];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [201, 428], "{} / {}", one.text, two.text);
+    let stored = if one.status == 201 { first } else { second };
+    assert_eq!(phone.card("race.vcf"), stored);
+    assert_eq!(card_count(&f).await, 1);
     f.stop().await;
 }

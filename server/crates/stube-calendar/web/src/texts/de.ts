@@ -26,9 +26,7 @@ function gains(
   shown: string,
 ): string {
   const subject = household ? "Alle im Haushalt außer Gästen" : who;
-  const [sees, sentence] = household
-    ? ["sehen", "können"]
-    : ["sieht", "kann"];
+  const [sees, sentence] = household ? ["sehen", "können"] : ["sieht", "kann"];
   /** What the person can do with `what`, without its subject. */
   const can = (what: string) =>
     raised
@@ -93,7 +91,9 @@ function gainsSubscription(
 ): string {
   const { who, household, guest } = gained;
   const subject = shareSubject(gained);
-  const opening = guest ? `${who} ist Gast und sieht „${name}“ jetzt nicht. ` : "";
+  const opening = guest
+    ? `${who} ist Gast und sieht „${name}“ jetzt nicht. `
+    : "";
   const lead = guest
     ? `Als Mitglied sieht ${who}`
     : `${subject} ${household ? "sehen" : "sieht"}`;
@@ -549,8 +549,7 @@ export const de: Texts = {
       "Die Kalender konnten nicht geladen werden, während auf die neuen Termine gewartet wurde.",
     announce: {
       reading: (name) => `Stube liest „${name}“.`,
-      address: (name) =>
-        `Die Adresse wurde geändert. Stube liest „${name}“.`,
+      address: (name) => `Die Adresse wurde geändert. Stube liest „${name}“.`,
       updated: (name) => `„${name}“ wurde aktualisiert.`,
       failed: (name) => `„${name}“ konnte nicht aktualisiert werden.`,
       waiting: (name) => `Stube liest „${name}“ noch.`,
@@ -734,21 +733,18 @@ export const de: Texts = {
       count
         ? `${number} ${count === 1 ? "neuer Termin" : "neue Termine"}`
         : "Keine neuen Termine",
-    same: (count, shown) =>
-      `${shown} ${count === 1 ? "ist" : "sind"} schon da`,
+    same: (count, shown) => `${shown} ${count === 1 ? "ist" : "sind"} schon da`,
     different: (count, shown) =>
       `${shown} ${count === 1 ? "ist" : "sind"} schon da, in der Datei aber anders`,
     keep: "So lassen wie in Stube",
     replace: "Durch die Datei ersetzen",
     replaceNote: "Was seitdem in Stube geändert wurde, geht verloren",
-    withPrivate: (shown) =>
-      `Als privat markierte Termine mitnehmen: ${shown}`,
+    withPrivate: (shown) => `Als privat markierte Termine mitnehmen: ${shown}`,
     withUnclearPrivate: (count, shown) =>
       count === 1
         ? `Auch ${shown} mitnehmen, der privat sein kann`
         : `Auch ${shown} mitnehmen, von denen einige privat sein können`,
-    withUnclearNote:
-      "Andere sehen dann auch private Termine.",
+    withUnclearNote: "Andere sehen dann auch private Termine.",
     withPrivateNote: "Sie sind dann nicht mehr privat.",
     do: (shown) => `${shown} importieren`,
     nothing: "Nichts zu importieren",

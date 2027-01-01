@@ -37,12 +37,7 @@ const same = (before: Snapshot, after: NonNullable<Calendar["subscription"]>) =>
 
 /** What a requested read did, as far as the list shows it. */
 export type Followed =
-  | "updated"
-  | "failed"
-  | "waiting"
-  | "checked"
-  | "gone"
-  | "unreachable";
+  "updated" | "failed" | "waiting" | "checked" | "gone" | "unreachable";
 
 export interface FollowOptions {
   id: string;

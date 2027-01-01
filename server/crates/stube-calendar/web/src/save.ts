@@ -33,11 +33,6 @@ export async function save(ctx: ModuleContext, { id, kind, name }: Calendar) {
     if (ctx.signal.aborted) return;
     // A Hub from before this feature knows files only.
     const old = (error as { code?: unknown }).code === "unsupported";
-    ctx.toast(
-      old
-        ? t.oldHub
-        : t.failed(name),
-      { kind: "error" },
-    );
+    ctx.toast(old ? t.oldHub : t.failed(name), { kind: "error" });
   }
 }

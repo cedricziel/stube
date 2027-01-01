@@ -38,7 +38,9 @@ afterEach(async () => {
 });
 
 const json = (body: unknown) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag: '"x"' },
+  });
 
 /** Opens this route at this width: three photos and two pages of albums behind the Albums tab. */
 async function openAt(
@@ -62,41 +64,63 @@ async function openAt(
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+  });
   const requests: string[] = [];
   const posts: { key: string | null; title: string }[] = [];
   ctx.api.fetch = (path, init) => {
     const url = new URL(path, location.origin);
     requests.push(url.pathname);
     if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST") {
-      const title = (JSON.parse(typeof init.body === "string" ? init.body : "{}") as { title: string }).title;
-      posts.push({ key: new Headers(init.headers).get("idempotency-key"), title });
+      const title = (
+        JSON.parse(typeof init.body === "string" ? init.body : "{}") as {
+          title: string;
+        }
+      ).title;
+      posts.push({
+        key: new Headers(init.headers).get("idempotency-key"),
+        title,
+      });
       if (create) return create(posts.length, title);
     }
     if (url.pathname === "/api/photos/v1/albums" && init?.method === "POST")
       return (gate ?? Promise.resolve()).then(
         () =>
-        new Response(
-          JSON.stringify({
-            ...album(9),
-            title: (JSON.parse(typeof init.body === "string" ? init.body : "{}") as { title: string }).title,
-            sort: "manual",
-            revision: 1,
-          }),
-          { status: 201, headers: { "content-type": "application/json" } },
-        ),
+          new Response(
+            JSON.stringify({
+              ...album(9),
+              title: (
+                JSON.parse(
+                  typeof init.body === "string" ? init.body : "{}",
+                ) as { title: string }
+              ).title,
+              sort: "manual",
+              revision: 1,
+            }),
+            { status: 201, headers: { "content-type": "application/json" } },
+          ),
       );
     if (url.pathname === "/api/photos/v1/timeline/buckets")
-      return Promise.resolve(json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }));
+      return Promise.resolve(
+        json({ buckets: [{ key: "2026-07", count: 3, etag: '"b"' }] }),
+      );
     if (url.pathname === "/api/photos/v1/timeline/buckets/2026-07")
       return Promise.resolve(json({ items: [tile(1), tile(2), tile(3)] }));
     // The sidebar's reads are left empty: these tests are about the page's own list.
-    if (url.pathname === "/api/photos/v1/albums" && url.searchParams.has("limit"))
+    if (
+      url.pathname === "/api/photos/v1/albums" &&
+      url.searchParams.has("limit")
+    )
       return Promise.resolve(json({ items: [], next_cursor: null }));
-    if (url.pathname === "/api/photos/v1/albums" && empty) return Promise.resolve(json({ items: [], next_cursor: null }));
+    if (url.pathname === "/api/photos/v1/albums" && empty)
+      return Promise.resolve(json({ items: [], next_cursor: null }));
     if (url.pathname === "/api/photos/v1/albums") {
       if (url.searchParams.get("cursor") !== "c2")
-        return Promise.resolve(json({ items: [album(1), album(2)], next_cursor: "c2" }));
+        return Promise.resolve(
+          json({ items: [album(1), album(2)], next_cursor: "c2" }),
+        );
       const last = json({ items: [album(3), album(4)], next_cursor: null });
       return finalPage ? finalPage.then(() => last) : Promise.resolve(last);
     }
@@ -109,23 +133,30 @@ async function openAt(
 
 /** Lets the work the page queued after its last render run, so "nothing moved" is not read too early. */
 const settled = async () => {
-  for (let frame = 0; frame < 3; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+  for (let frame = 0; frame < 3; frame += 1)
+    await new Promise((resolve) => requestAnimationFrame(resolve));
 };
 
-const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+const options = () => [
+  ...document.querySelectorAll<HTMLElement>('[role="option"]'),
+];
 // By position, not by label: tiles whose previews are unavailable share theirs.
 const optionAt = (index: number) => page.getByRole("option").nth(index);
 const timeline = () => document.querySelector('[aria-label="Photo timeline"]');
-const albumsRegion = () => document.querySelector<HTMLElement>('section[aria-label="Albums"]');
+const albumsRegion = () =>
+  document.querySelector<HTMLElement>('section[aria-label="Albums"]');
 const navButton = (label: string) =>
-  [...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Photos sections"] button')].find(
-    (candidate) => candidate.textContent.trim() === label,
-  );
+  [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      'nav[aria-label="Photos sections"] button',
+    ),
+  ].find((candidate) => candidate.textContent.trim() === label);
 
 /** Tabs on through the album tiles (each is a button now) to "Show more albums". */
 async function tabToShowMore(): Promise<void> {
-  for (let stop = 0; stop < 14; stop += 1) {
-    if (document.activeElement?.textContent.trim() === "Show more albums") return;
+  for (let stop = 0; stop < 15; stop += 1) {
+    if (document.activeElement?.textContent.trim() === "Show more albums")
+      return;
     await userEvent.tab();
   }
 }
@@ -137,12 +168,22 @@ describe("Albums at desktop width", () => {
       expect(document.body.textContent).toContain("Album 2");
     });
 
-    for (const label of ["Timeline", "Favourites", "Archive", "+", "All albums", "Phone backups"]) {
+    for (const label of [
+      "Timeline",
+      "Favourites",
+      "Archive",
+      "Map",
+      "+",
+      "All albums",
+      "Phone backups",
+    ]) {
       await userEvent.tab();
       expect(document.activeElement?.textContent.trim()).toBe(label);
     }
     await userEvent.tab();
-    expect(document.activeElement?.textContent.trim()).toBe("Album from assistant");
+    expect(document.activeElement?.textContent.trim()).toBe(
+      "Album from assistant",
+    );
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
     await userEvent.tab();
@@ -188,7 +229,9 @@ describe("Albums at desktop width", () => {
 
     // Back from the page's first control is the sidebar.
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(document.activeElement?.closest("nav[aria-label='Photos sections']")).not.toBeNull();
+    expect(
+      document.activeElement?.closest("nav[aria-label='Photos sections']"),
+    ).not.toBeNull();
   });
 
   it("final_show_more_does_not_steal_focus_after_moving_away", async () => {
@@ -248,10 +291,14 @@ describe("Albums at desktop width", () => {
     await userEvent.keyboard("{ArrowRight}");
     await settled();
     expect(timeline()?.getAttribute("aria-activedescendant")).toBe(active);
-    expect(requests.slice(fetched).filter((path) => path.includes("/assets/"))).toEqual([]);
+    expect(
+      requests.slice(fetched).filter((path) => path.includes("/assets/")),
+    ).toEqual([]);
     // Back from the page's first control is the sidebar.
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(document.activeElement?.closest("nav[aria-label='Photos sections']")).not.toBeNull();
+    expect(
+      document.activeElement?.closest("nav[aria-label='Photos sections']"),
+    ).not.toBeNull();
     await userEvent.click(page.getByRole("button", { name: "Timeline" }));
     expect(ctx.calls.navigate.at(-1)?.path).toBe("/");
     expect(navButton("Timeline")?.getAttribute("aria-current")).toBe("page");
@@ -263,10 +310,13 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
-    await userEvent.click(page.getByRole("button", { name: "Select", exact: true }));
+    await userEvent.click(
+      page.getByRole("button", { name: "Select", exact: true }),
+    );
     await userEvent.click(optionAt(0));
     await userEvent.click(optionAt(1));
-    const picked = () => document.querySelectorAll('[role="option"][aria-selected="true"]').length;
+    const picked = () =>
+      document.querySelectorAll('[role="option"][aria-selected="true"]').length;
     expect(picked()).toBe(2);
 
     ctx.navigate("/albums");
@@ -289,25 +339,31 @@ describe("Albums at desktop width", () => {
       expect(document.body.textContent).toContain("Album 2");
     });
 
-    for (let stop = 0; stop < 8; stop += 1) await userEvent.tab();
+    for (let stop = 0; stop < 9; stop += 1) await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => {
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
-    expect((document.activeElement as HTMLInputElement).labels?.[0]?.textContent).toBe("Title");
+    expect(
+      (document.activeElement as HTMLInputElement).labels?.[0]?.textContent,
+    ).toBe("Title");
     await userEvent.keyboard("Summer{Enter}");
 
     await waitFor(() => {
       expect(document.querySelector("dialog[open]")).toBeNull();
     });
     await waitFor(() => {
-      expect(document.activeElement?.matches("li > button[data-album-id]")).toBe(true);
+      expect(
+        document.activeElement?.matches("li > button[data-album-id]"),
+      ).toBe(true);
     });
     const tile = document.activeElement;
     expect(tile?.textContent).toContain("Summer");
     expect(document.querySelector("li button")).toBe(tile);
-    const status = [...document.querySelectorAll('[role="status"]')].find((node) => node.closest("dialog") === null);
+    const status = [...document.querySelectorAll('[role="status"]')].find(
+      (node) => node.closest("dialog") === null,
+    );
     await waitFor(() => {
       expect(status?.textContent).toBe("Album created");
     });
@@ -325,12 +381,15 @@ describe("Albums at desktop width", () => {
     });
     ctx.navigate("/?view=favourites");
 
-    const buckets = () => requests.filter((path) => path === "/api/photos/v1/timeline/buckets");
+    const buckets = () =>
+      requests.filter((path) => path === "/api/photos/v1/timeline/buckets");
     await waitFor(() => {
       expect(buckets()).toHaveLength(2);
     });
     await waitFor(() => {
-      expect(document.querySelector('[aria-label="Loading Photos timeline"]')).toBeNull();
+      expect(
+        document.querySelector('[aria-label="Loading Photos timeline"]'),
+      ).toBeNull();
       expect(options()).toHaveLength(3);
     });
   });
@@ -344,7 +403,11 @@ describe("Albums at desktop width", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("No albums yet");
     });
-    await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
+    await userEvent.click(
+      page
+        .getByRole("region", { name: "Albums" })
+        .getByRole("button", { name: "New album" }),
+    );
     await waitFor(() => {
       expect(document.querySelector("dialog[open]")).not.toBeNull();
     });
@@ -353,23 +416,32 @@ describe("Albums at desktop width", () => {
     await userEvent.keyboard("{Escape}");
 
     expect(document.querySelector("dialog[open]")).not.toBeNull();
-    expect(document.querySelector<HTMLButtonElement>("dialog[open] button:disabled")?.textContent.trim()).toBe("Cancel");
+    expect(
+      document
+        .querySelector<HTMLButtonElement>("dialog[open] button:disabled")
+        ?.textContent.trim(),
+    ).toBe("Cancel");
     release();
     await waitFor(() => {
       expect(document.querySelector("dialog[open]")).toBeNull();
     });
     await waitFor(() => {
-      expect(document.activeElement?.matches("li > button[data-album-id]")).toBe(true);
+      expect(
+        document.activeElement?.matches("li > button[data-album-id]"),
+      ).toBe(true);
     });
     expect(document.activeElement?.textContent).toContain("Summer");
   });
 
   describe("a create that outlives its dialog", () => {
     const created = (title: string, n = 9) =>
-      new Response(JSON.stringify({ ...album(n), title, sort: "manual", revision: 1 }), {
-        status: 201,
-        headers: { "content-type": "application/json" },
-      });
+      new Response(
+        JSON.stringify({ ...album(n), title, sort: "manual", revision: 1 }),
+        {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        },
+      );
     /** A create the test answers by hand, whenever it likes. */
     function held() {
       const answers: ((response: Response) => void)[] = [];
@@ -383,8 +455,13 @@ describe("Albums at desktop width", () => {
     }
     const dialogOpen = () => document.querySelector("dialog[open]");
     const status = () =>
-      [...document.querySelectorAll('[role="status"]')].find((node) => node.closest("dialog") === null);
-    const tiles = (title: string) => [...document.querySelectorAll("li")].filter((li) => li.textContent.includes(title));
+      [...document.querySelectorAll('[role="status"]')].find(
+        (node) => node.closest("dialog") === null,
+      );
+    const tiles = (title: string) =>
+      [...document.querySelectorAll("li")].filter((li) =>
+        li.textContent.includes(title),
+      );
 
     /** Submits "Summer" and closes the dialog under the running create, as a second Escape does. */
     async function submitAndForceClose(create: () => Promise<Response>) {
@@ -392,7 +469,11 @@ describe("Albums at desktop width", () => {
       await waitFor(() => {
         expect(document.body.textContent).toContain("Album 2");
       });
-      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
+      await userEvent.click(
+        page
+          .getByRole("region", { name: "Albums" })
+          .getByRole("button", { name: "New album" }),
+      );
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });
@@ -425,10 +506,17 @@ describe("Albums at desktop width", () => {
 
       mock.answer(
         0,
-        new Response(JSON.stringify({ type: "urn:stube:problem:internal", title: "Broke", status: 500 }), {
-          status: 500,
-          headers: { "content-type": "application/problem+json" },
-        }),
+        new Response(
+          JSON.stringify({
+            type: "urn:stube:problem:internal",
+            title: "Broke",
+            status: 500,
+          }),
+          {
+            status: 500,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
       );
 
       await waitFor(() => {
@@ -456,7 +544,11 @@ describe("Albums at desktop width", () => {
       expect(document.activeElement?.matches("[data-album-id]")).toBe(false);
 
       // The next dialog closed by Cancel gives focus back to its opener, not to that old tile.
-      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
+      await userEvent.click(
+        page
+          .getByRole("region", { name: "Albums" })
+          .getByRole("button", { name: "New album" }),
+      );
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });
@@ -472,7 +564,11 @@ describe("Albums at desktop width", () => {
       const mock = held();
       const app = await submitAndForceClose(mock.create);
 
-      await userEvent.click(page.getByRole("region", { name: "Albums" }).getByRole("button", { name: "New album" }));
+      await userEvent.click(
+        page
+          .getByRole("region", { name: "Albums" })
+          .getByRole("button", { name: "New album" }),
+      );
       await waitFor(() => {
         expect(dialogOpen()).not.toBeNull();
       });

@@ -42,7 +42,8 @@ function open(change: (context: ModuleContext) => ModuleContext = (c) => c) {
       ...base,
       api: {
         ...base.api,
-        fetch: (path: string, init?: RequestInit) => server.api.fetch(path, init),
+        fetch: (path: string, init?: RequestInit) =>
+          server.api.fetch(path, init),
       },
     }),
   );
@@ -70,11 +71,15 @@ describe("Import an exported library", () => {
     const confirm = await screen.findByRole("button", {
       name: /^Import 2 items/,
     });
-    expect(screen.getByText(/Only you can see the imported photos/)).toBeTruthy();
+    expect(
+      screen.getByText(/Only you can see the imported photos/),
+    ).toBeTruthy();
     expect(screen.getByText("Needs attention (1)")).toBeTruthy();
     expect(server.nodes).toEqual([]);
     await fireEvent.click(confirm);
-    await screen.findByText(/The receipt accounts for all 4 files in this selection/);
+    await screen.findByText(
+      /The receipt accounts for all 4 files in this selection/,
+    );
     expect(server.created().sort()).toEqual(["a.jpg", "b.jpg"]);
     expect(server.albums[0]?.items.size).toBe(2);
   });
@@ -83,8 +88,12 @@ describe("Import an exported library", () => {
     const { server } = open();
     await choose(files);
     server.state.shared.add(server.state.home);
-    await fireEvent.click(await screen.findByRole("button", { name: /^Import 2 items/ }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Other people can see");
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /^Import 2 items/ }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Other people can see",
+    );
     server.state.shared.clear();
     await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await screen.findByText(/Everything is done/);
@@ -100,7 +109,9 @@ describe("Import an exported library", () => {
     const { server } = open();
     const damaged = new File(["not a ZIP any more"], "part-2.zip");
     await choose([...files, damaged]);
-    const confirm = await screen.findByRole("button", { name: /^Import 2 items/ });
+    const confirm = await screen.findByRole("button", {
+      name: /^Import 2 items/,
+    });
     expect(alerts()).toContain("part-2.zip could not be read");
     await fireEvent.click(confirm);
     await screen.findByRole("button", { name: "Save receipt" });
@@ -109,7 +120,9 @@ describe("Import an exported library", () => {
     expect(screen.queryByText(/accounts for all/)).toBeNull();
 
     // The rest is there now, without an album to fill.
-    await fireEvent.click(screen.getByRole("button", { name: "Choose another export" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Choose another export" }),
+    );
     server.state.library.set(await blake3Hex(new Blob(["Z"])), "asset");
     await fireEvent.change(await screen.findByLabelText("Export folder"), {
       target: { files: [picked("z.jpg", "Z"), damaged] },
@@ -129,7 +142,9 @@ describe("Import an exported library", () => {
       new File(["x"], "Export-003.tgz"),
     ]);
     await waitFor(() => {
-      expect(alerts()).toContain("Export-001.zip.crdownload, Export-003.tgz could not be read");
+      expect(alerts()).toContain(
+        "Export-001.zip.crdownload, Export-003.tgz could not be read",
+      );
     });
     expect(alerts()).toContain("Export-002.zip is not in this selection");
     expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
@@ -138,13 +153,17 @@ describe("Import an exported library", () => {
   it("only_damaged_parts_are_not_called_empty", async () => {
     open();
     await choose([new File(["broken"], "part-1.zip")]);
-    expect((await screen.findByRole("alert")).textContent).toContain("part-1.zip could not be read");
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "part-1.zip could not be read",
+    );
   });
 
   it("a_file_that_is_not_imported_is_said_at_every_step", async () => {
     open();
     await choose([...files, picked("Export/Holiday/empty.jpg", "")]);
-    const confirm = await screen.findByRole("button", { name: /^Import 2 items/ });
+    const confirm = await screen.findByRole("button", {
+      name: /^Import 2 items/,
+    });
     expect(alerts()).toContain("1 file cannot be imported");
     await fireEvent.click(confirm);
     await screen.findByText(/The receipt accounts for all 5 files/);
@@ -155,9 +174,13 @@ describe("Import an exported library", () => {
   it("details_without_their_picture_are_said", async () => {
     open();
     await choose([...files, picked("Export/Holiday/gone.jpg.json", json())]);
-    await fireEvent.click(await screen.findByRole("button", { name: /^Import 2 items/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /^Import 2 items/ }),
+    );
     await screen.findByText(/The receipt accounts for all 5 files/);
-    expect(alerts()).toContain("1 description in this selection certainly fits no picture");
+    expect(alerts()).toContain(
+      "1 description in this selection certainly fits no picture",
+    );
     expect(screen.queryByText(/Everything is done/)).toBeNull();
   });
 
@@ -169,26 +192,37 @@ describe("Import an exported library", () => {
     await server.put("Phone/z.jpg", "Z");
     await choose([picked("z.jpg", "Z"), picked(name, "{")]);
     await waitFor(() => {
-      expect(alerts()).toContain("1 description in this selection could not be read");
+      expect(alerts()).toContain(
+        "1 description in this selection could not be read",
+      );
     });
     expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
     // Named first, whatever else needs attention.
-    expect(document.querySelector("dialog details li")?.textContent).toContain(name);
+    expect(document.querySelector("dialog details li")?.textContent).toContain(
+      name,
+    );
   });
 
   it("a_description_of_a_new_picture_that_cannot_be_read_is_said_at_the_end", async () => {
     open();
     await choose([picked("n.jpg", "N"), picked("n.jpg.json", "{")]);
-    await fireEvent.click(await screen.findByRole("button", { name: /^Import 1 item/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /^Import 1 item/ }),
+    );
     await screen.findByText(/The import ended, but it is not complete/);
-    expect(alerts()).toContain("1 description in this selection could not be read");
+    expect(alerts()).toContain(
+      "1 description in this selection could not be read",
+    );
     expect(screen.queryByText(/Everything is done/)).toBeNull();
   });
 
   it("a_lost_connection_offers_to_check_again", async () => {
     const { server } = open();
     const before = server.state.on;
-    server.state.on = (call) => (call.route.endsWith("/lookup") ? problem(422, { title: "Not now" }) : before(call));
+    server.state.on = (call) =>
+      call.route.endsWith("/lookup")
+        ? problem(422, { title: "Not now" })
+        : before(call);
     await choose([picked("n.jpg", "N")]);
     const again = await screen.findByRole("button", { name: "Try again" });
     expect(alerts()).toContain("Not now");
@@ -201,31 +235,52 @@ describe("Import an exported library", () => {
     const { server } = open();
     server.state.library.set(await blake3Hex(new Blob(["Z"])), "asset");
     await choose([picked("z.jpg", "Z")]);
-    await screen.findByText("Everything in this selection is already in Stube.");
-    await fireEvent.click(screen.getByRole("button", { name: "Choose another export" }));
+    await screen.findByText(
+      "Everything in this selection is already in Stube.",
+    );
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Choose another export" }),
+    );
     await fireEvent.change(await screen.findByLabelText("Export folder"), {
       target: { files: [picked("z.jpg", "Z"), picked("Trash/t.jpg", "T")] },
     });
-    await screen.findByText("Everything that is not left out is already in Stube.");
+    await screen.findByText(
+      "Everything that is not left out is already in Stube.",
+    );
   });
 
   it("details_for_stored_pictures_are_offered_and_what_gets_none_is_said", async () => {
     const { server } = open();
     await server.put("Phone/z.jpg", "Z");
     await choose([picked("z.jpg", "Z"), picked("z.jpg.json", json())]);
-    const add = await screen.findByRole("button", { name: "Add details to 1 item" });
-    expect(screen.getByText(/1 item already in Stube will get a file with its details from the export/)).toBeTruthy();
+    const add = await screen.findByRole("button", {
+      name: "Add details to 1 item",
+    });
+    expect(
+      screen.getByText(
+        /1 item already in Stube will get a file with its details from the export/,
+      ),
+    ).toBeTruthy();
     expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
     await fireEvent.click(add);
     await screen.findByText(/Everything is done/);
     expect(server.files()["Phone/z.jpg.xmp"]).toContain("At the lake");
 
-    await fireEvent.click(screen.getByRole("button", { name: "Choose another export" }));
+    await fireEvent.click(
+      screen.getByRole("button", { name: "Choose another export" }),
+    );
     await fireEvent.change(await screen.findByLabelText("Export folder"), {
-      target: { files: [picked("z.jpg", "Z"), picked("z.jpg.json", json({ description: "Another" }))] },
+      target: {
+        files: [
+          picked("z.jpg", "Z"),
+          picked("z.jpg.json", json({ description: "Another" })),
+        ],
+      },
     });
     await waitFor(() => {
-      expect(alerts()).toContain("1 item already in Stube does not have its details from the export");
+      expect(alerts()).toContain(
+        "1 item already in Stube does not have its details from the export",
+      );
     });
     expect(screen.queryByText(/already in Stube\.$/)).toBeNull();
   });
@@ -246,12 +301,19 @@ describe("Import an exported library", () => {
     const said = new Set<string>();
     const shown = new Set<string>();
     const watch = new MutationObserver(() => {
-      for (const status of document.querySelectorAll("dialog [role=status]")) said.add(status.textContent.trim());
+      for (const status of document.querySelectorAll("dialog [role=status]"))
+        said.add(status.textContent.trim());
       shown.add(document.body.textContent);
     });
-    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    watch.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
     await choose(files);
-    await fireEvent.click(await screen.findByRole("button", { name: /^Import 2 items/ }));
+    await fireEvent.click(
+      await screen.findByRole("button", { name: /^Import 2 items/ }),
+    );
     await screen.findByText(/Everything is done/);
     watch.disconnect();
     expect([...shown].some((text) => /\d of \d/.test(text))).toBe(true);
@@ -283,9 +345,13 @@ describe("Import an exported library", () => {
     const { server } = open();
     const before = server.state.on;
     server.state.on = (call) =>
-      call.route === "GET /api/files/v1/spaces" ? Response.json({ items: [] }) : before(call);
+      call.route === "GET /api/files/v1/spaces"
+        ? Response.json({ items: [] })
+        : before(call);
     await waitFor(() => {
-      expect(server.state.calls.some((c) => c.route === "GET /api/files/v1/spaces")).toBe(true);
+      expect(
+        server.state.calls.some((c) => c.route === "GET /api/files/v1/spaces"),
+      ).toBe(true);
     });
     expect(screen.queryByRole("button", { name: ENTRY })).toBeNull();
   });

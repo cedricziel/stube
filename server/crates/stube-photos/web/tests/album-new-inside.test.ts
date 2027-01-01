@@ -15,9 +15,17 @@ const totals = (extra: Record<string, unknown>) => ({
 const page = (items: unknown[], said: Record<string, unknown>) =>
   json({ items, next_cursor: null, totals: totals(said) });
 const options = () =>
-  within(screen.getByRole("listbox", { name: "Photos in this album" })).getAllByRole("option");
-const marked = () => options().map((tile) => (tile.getAttribute("aria-label") ?? "").endsWith(", New"));
-const header = () => document.querySelector("[data-album-contents]")?.textContent.replace(/\s/g, " ") ?? "";
+  within(
+    screen.getByRole("listbox", { name: "Photos in this album" }),
+  ).getAllByRole("option");
+const marked = () =>
+  options().map((tile) =>
+    (tile.getAttribute("aria-label") ?? "").endsWith(", New"),
+  );
+const header = () =>
+  document
+    .querySelector("[data-album-contents]")
+    ?.textContent.replace(/\s/g, " ") ?? "";
 
 /** An open album; `assets` answers each read from what it asked. */
 async function openAlbum(assets: (url: URL) => Response) {
@@ -83,9 +91,14 @@ describe("What is new inside an album", () => {
             type: "urn:stube:problem:validation",
             title: "Validation failed",
             status: 400,
-            errors: [{ pointer: "/new_since", detail: "expected an RFC 3339 time" }],
+            errors: [
+              { pointer: "/new_since", detail: "expected an RFC 3339 time" },
+            ],
           },
-          { status: 400, headers: { "content-type": "application/problem+json" } },
+          {
+            status: 400,
+            headers: { "content-type": "application/problem+json" },
+          },
         );
       return page(held.items, { new_since: SINCE });
     });
@@ -109,7 +122,10 @@ describe("What is new inside an album", () => {
         return page(held.items, { never_opened: true });
       }
       // Seen meanwhile: the server now counts from the first read.
-      return page(held.items.map((item) => ({ ...item, new: true })), { new: 1, new_since: SINCE });
+      return page(
+        held.items.map((item) => ({ ...item, new: true })),
+        { new: 1, new_since: SINCE },
+      );
     });
     await waitFor(() => {
       expect(header()).toMatch(/· New$/);
@@ -129,7 +145,8 @@ describe("What is new inside an album", () => {
     const asked: (string | null)[] = [];
     const held = { items: [photo(1)], sort: "taken_desc", revision: 1 };
     open(albumPath(A), {
-      detail: () => json({ ...detailOf(1), sort: held.sort, revision: held.revision }),
+      detail: () =>
+        json({ ...detailOf(1), sort: held.sort, revision: held.revision }),
       assets: (url) => {
         asked.push(url.searchParams.get("new_since"));
         return page(held.items, { new_since: SINCE });
@@ -137,7 +154,11 @@ describe("What is new inside an album", () => {
     });
     await screen.findByRole("listbox", { name: "Photos in this album" });
 
-    Object.assign(held, { items: [photo(2), photo(1)], sort: "taken_asc", revision: 2 });
+    Object.assign(held, {
+      items: [photo(2), photo(1)],
+      sort: "taken_asc",
+      revision: 2,
+    });
     reread();
 
     await waitFor(() => {

@@ -2,7 +2,8 @@
 //! for the same caller (photos task 18.1a), and `photos_lookup` and
 //! `POST /api/photos/v1/assets/lookup` map the same hashes the same way (task 10.2c), and
 //! `photos_set_state` and `POST /api/photos/v1/assets/state` change the caller's favourite and
-//! archive flags the same way (task 11.2b).
+//! archive flags the same way (task 11.2b), and `photos_map_clusters` and
+//! `GET /api/photos/v1/map/clusters` group the same photos the same way (task 9.3a).
 #![expect(
     clippy::unwrap_used,
     clippy::panic,
@@ -3189,5 +3190,37 @@ async fn album_suggestion_denials() {
     );
     assert_eq!(f.rest(&other, "GET", HANDOFF, None).status, 404);
     assert_eq!(f.rest(&other, "PUT", HANDOFF, Some(args)).status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_map_clusters_matches_rest() {
+    let f = fixture().await;
+    let mine = seed_asset(&f, f.home, f.account).await;
+    let other = friend(&f).await;
+    seed_asset(&f, f.home, other).await;
+    let both = |bbox: &str| {
+        let user = f.token_for(f.account, "user", "core:read photos:read", "/api");
+        let agent = f.token_for(f.account, "agent", "core:read photos:read", "/mcp");
+        let path = format!("/api/photos/v1/map/clusters?bbox={bbox}&zoom=2");
+        let args = json!({"bbox": bbox, "zoom": 2});
+        (
+            f.rest(&user, "GET", &path, None),
+            f.mcp_call(&agent, "photos_map_clusters", &args),
+        )
+    };
+
+    let (rest, mcp) = both("-180,-90,180,90");
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(&rest.body, mcp.structured());
+    let clusters = rest.body["clusters"].as_array().unwrap();
+    assert_eq!(clusters.len(), 1, "{}", rest.text);
+    assert_eq!(clusters[0]["count"], 1);
+    assert_eq!(clusters[0]["cover"]["id"], global(mine));
+
+    let (rest, mcp) = both("0,10,1,-10");
+    assert_eq!(rest.status, 400, "{}", rest.text);
+    assert_eq!(rest.problem(), "urn:stube:problem:validation");
+    assert_eq!(pointers(mcp.tool_problem()), pointers(&rest.body));
     f.stop().await;
 }

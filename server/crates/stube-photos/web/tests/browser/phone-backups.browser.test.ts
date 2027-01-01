@@ -38,7 +38,9 @@ it("opens phone status by keyboard and returns to the timeline", async () => {
     );
   const handle = mount(el, ctx);
   try {
-    const button = page.getByRole("button", { name: /Phone backups|phones? /i });
+    const button = page.getByRole("button", {
+      name: /Phone backups|phones? /i,
+    });
     await expect.element(button).toBeVisible();
     (button.element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");

@@ -24,11 +24,19 @@
   import { goToHeading } from "../note-heading.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, exact, readNote, saveCopy } from "../note-save.ts";
-  import { type Failure as TickFailure, type Read, Ticks } from "../note-tick.ts";
+  import {
+    type Failure as TickFailure,
+    type Read,
+    Ticks,
+  } from "../note-tick.ts";
   import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
   import { pictureOf } from "../previews.ts";
-  import { type Coming, isPicture, named as pictureNamed } from "./adding.svelte.ts";
+  import {
+    type Coming,
+    isPicture,
+    named as pictureNamed,
+  } from "./adding.svelte.ts";
   import { type Entry, listNotes } from "./api.ts";
   import type { PathLink } from "../address.ts";
   import type { NoteLink } from "../note-marks.ts";
@@ -81,7 +89,8 @@
     /** Names the text in the desk. */
     id: string;
     /** Unset for a new note until its first save. */
-    entry: (Omit<Entry, "parent"> & { readonly parent: string | null }) | undefined;
+    entry:
+      (Omit<Entry, "parent"> & { readonly parent: string | null }) | undefined;
     /** Where a new note goes, and who can see it there. */
     folder: string | null;
     /** The notebook it was opened or started in; unset in Files. */
@@ -190,7 +199,8 @@
       ? text.trim() !== start.trim()
       : own &&
           base !== undefined &&
-          (text !== (ticks?.text ?? base.text) || desk.unsettled(noteId, text, base)),
+          (text !== (ticks?.text ?? base.text) ||
+            desk.unsettled(noteId, text, base)),
   );
   /** What is on the page, as the desk takes it. */
   const drafted = (): Draft => ({
@@ -238,7 +248,8 @@
   const begins = $derived(
     first !== undefined &&
       (first.heading ||
-        ((canEdit || first.alone) && keyOf(nameOf(first.says)) === keyOf(`${title}.md`))),
+        ((canEdit || first.alone) &&
+          keyOf(nameOf(first.says)) === keyOf(`${title}.md`))),
   );
   /** The words the page is called by, once they are scrolled away. */
   const heading = $derived(begins && first ? first.says : title);
@@ -283,7 +294,9 @@
   let listed = $state.raw<readonly Entry[]>();
   /** Those added here since. */
   let mine = $state.raw<readonly Entry[]>([]);
-  const pictures = $derived(book && listed ? new Tree(book, [...listed, ...mine]) : undefined);
+  const pictures = $derived(
+    book && listed ? new Tree(book, [...listed, ...mine]) : undefined,
+  );
   const pictured = $derived(
     writing ? text.includes("![") : parts != null && holdsPicture(parts),
   );
@@ -348,7 +361,13 @@
         {
           insert: page.insertPicture,
           added: (file) => {
-            const entry = { id: file.id, name: file.name, parent: file.parent ?? place, kind: "file" as const, modified_at: file.modified_at };
+            const entry = {
+              id: file.id,
+              name: file.name,
+              parent: file.parent ?? place,
+              kind: "file" as const,
+              modified_at: file.modified_at,
+            };
             mine = [...mine, entry];
           },
         },
@@ -356,34 +375,53 @@
       );
     });
     return () => {
-      adding.leave(asNote(), untrack(() => text));
+      adding.leave(
+        asNote(),
+        untrack(() => text),
+      );
     };
   });
   /** What the pictures have to know about the note, also after it was left. */
   function asNote() {
     return untrack(() => {
       const [from, { book, folder, within }] = [entry, origin];
-      const title = from ? titleOf(from.name) : titleOf(named ?? nameOf(text, t.note));
+      const title = from
+        ? titleOf(from.name)
+        : titleOf(named ?? nameOf(text, t.note));
       const parent = from?.parent ?? folder;
       const inside = from ? undefined : within;
       return {
         title,
         parent: parent ?? "",
         within: inside,
-        draft: { book, parent, ...(inside && { within: inside }), name: from?.name ?? named ?? `${title}.md` },
+        draft: {
+          book,
+          parent,
+          ...(inside && { within: inside }),
+          name: from?.name ?? named ?? `${title}.md`,
+        },
         file: () => base?.file ?? from?.id,
       };
     });
   }
   function addPictures(files: readonly File[], at: number, own: boolean): void {
     const pictures = files.filter(isPicture);
-    const others = files.filter((file) => !isPicture(file)).map(({ name }) => name);
+    const others = files
+      .filter((file) => !isPicture(file))
+      .map(({ name }) => name);
     if (others.length)
       ctx.toast(t.pictures.others(others.join(", ")), { kind: "error" });
     if (!adding || !pictures.length) return;
     const note = asNote();
     adding.add(
-      pictures.map((file) => pictureNamed(file, note.title, dayOf(new Date()), t.write.coming.unnamed)),
+      pictures.map((file) =>
+        pictureNamed(
+          file,
+          note.title,
+          dayOf(new Date()),
+          t.write.coming.unnamed,
+        ),
+      ),
       at,
       own,
       note,
@@ -783,9 +821,7 @@
         }
       : undefined;
     if (from && other) {
-      ctx.toast(
-        t.save.both(pageTitle, titleOf(written.name)),
-      );
+      ctx.toast(t.save.both(pageTitle, titleOf(written.name)));
     }
     if (from && other && !written.base && text !== sent) {
       // The version of the other note is not known: the next save reads that note first.
@@ -829,7 +865,11 @@
   /** The person knows that somebody else writes here too. */
   let told = false;
   /** The file has `both` now: what was sent, and what somebody else changed. */
-  async function receive(next: NonNullable<typeof base>, both: string, sent: string): Promise<void> {
+  async function receive(
+    next: NonNullable<typeof base>,
+    both: string,
+    sent: string,
+  ): Promise<void> {
     if (gone) return;
     let mine = text;
     let shown = mine === sent ? both : await join(sent, mine, both);
@@ -861,7 +901,11 @@
     saving = true;
     const { written, message } = await saveCopy(
       ctx.api,
-      { parent: null, name: entry?.name ?? named ?? nameOf(text, t.note), text },
+      {
+        parent: null,
+        name: entry?.name ?? named ?? nameOf(text, t.note),
+        text,
+      },
       t,
     );
     saving = false;
@@ -1038,17 +1082,13 @@
   {#if !bare && (!lost || changed)}
     <header>
       {#if onback}
-        <IconButton
-          label={t.back}
-          icon="chevron-left"
-          onclick={onback}
-        />
+        <IconButton label={t.back} icon="chevron-left" onclick={onback} />
       {/if}
       <!-- The page says its title itself: here it is for the eye only. -->
-      <p class="path" class:scrolled>
-        {#if where}<span class="where">{where}</span><span aria-hidden="true"
-            >›</span
-          >{/if}<span class="file">{title}</span>
+      <p class={["path", { scrolled }]}>
+        {#if where}<span class="where">{where}</span><span aria-hidden="true">
+            ›
+          </span>{/if}<span class="file">{title}</span>
       </p>
       {#if scrolled}<p class="heading" aria-hidden="true">{heading}</p>{/if}
       <!-- Saves come and go all the time. Read out is that one was asked for, failed, or works again. -->
@@ -1105,19 +1145,30 @@
   <!-- Focusable where nothing in it is, so the keyboard can scroll a long note. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
-    class="body"
-    class:text={phase === "ready" && !writing && text.trim() !== ""}
-    class:page={phase === "ready" && writing}
-    class:named={phase === "ready" && above}
+    class={[
+      "body",
+      {
+        text: phase === "ready" && !writing && text.trim() !== "",
+        page: phase === "ready" && writing,
+        named: phase === "ready" && above,
+      },
+    ]}
     bind:this={page}
     {@attach aboveKeyboard}
     {onscroll}
     ondragover={(event) => {
-      if (area && adding && event.dataTransfer?.types.includes("Files")) event.preventDefault();
+      if (area && adding && event.dataTransfer?.types.includes("Files"))
+        event.preventDefault();
     }}
     ondrop={(event) => {
       // Beside the text, which takes what is dropped on it itself.
-      if (event.defaultPrevented || !area || !adding || !event.dataTransfer?.files.length) return;
+      if (
+        event.defaultPrevented ||
+        !area ||
+        !adding ||
+        !event.dataTransfer?.files.length
+      )
+        return;
       event.preventDefault();
       area.addFiles([...event.dataTransfer.files], Infinity);
     }}
@@ -1133,7 +1184,7 @@
     aria-label={lost && !changed ? t.note : title}
   >
     {#if phase === "ready" && above && !(lost && !changed)}
-      <h1 class="name" class:gone={begins}>
+      <h1 class={["name", { gone: begins }]}>
         {#if begins}
           {title}
         {:else if entry && canEdit}
@@ -1142,17 +1193,15 @@
             title={t.menu.rename}
             onclick={() => {
               void rename();
-            }}>{title}</button
+            }}
           >
+            {title}
+          </button>
         {:else}{title}{/if}
       </h1>
     {/if}
     {#if lost && !changed}
-      <EmptyState
-        icon="lock"
-        title={t.lost.title}
-        description={t.lost.about}
-      />
+      <EmptyState icon="lock" title={t.lost.title} description={t.lost.about} />
     {:else if phase === "loading"}
       <div class="center"><Spinner label={t.opening} /></div>
     {:else if phase === "failed" && problem}
@@ -1160,9 +1209,7 @@
     {:else if phase === "large" || phase === "binary"}
       <EmptyState
         icon="file-text"
-        title={phase === "large"
-          ? t.page.tooLong
-          : t.page.notText}
+        title={phase === "large" ? t.page.tooLong : t.page.notText}
         description={t.page.unchanged}
       >
         {#snippet actions()}
@@ -1181,14 +1228,19 @@
         {source}
         titled={begins || !(bare || above)}
         label={entry ? t.page.textOf(title) : t.page.textOfNew}
-        placeholder={fresh && !named
-          ? t.page.firstLine
-          : t.page.write}
+        placeholder={fresh && !named ? t.page.firstLine : t.page.write}
         focused={fresh}
-        {...bare ? {} : { find: (words: string) => tree?.offers(words, place) ?? [] }}
+        {...bare
+          ? {}
+          : { find: (words: string) => tree?.offers(words, place) ?? [] }}
         known={({ name }: NoteLink) =>
           bare || !name || tree?.resolve(name, place) !== undefined}
-        {...bare ? {} : { findPicture: (words: string) => pictures?.offers(words, place) ?? [] }}
+        {...bare
+          ? {}
+          : {
+              findPicture: (words: string) =>
+                pictures?.offers(words, place) ?? [],
+            }}
         picture={pictureAt}
         {...adding && { adding, onpictures: addPictures }}
         notes={known}

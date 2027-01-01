@@ -9,7 +9,17 @@
   import { tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
-  import { allowed, Button, Dialog, focusedElement, Icon, IconButton, MenuButton, Spinner, type MenuItem } from "@stube/ui";
+  import {
+    allowed,
+    Button,
+    Dialog,
+    focusedElement,
+    Icon,
+    IconButton,
+    MenuButton,
+    Spinner,
+    type MenuItem,
+  } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { clientOf } from "./client.ts";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
@@ -110,7 +120,12 @@
     const { id } = asset;
     if (untrack(() => shareable) === id) return;
     const gone = new AbortController();
-    void allowed(shareCtx.api, "share", id, AbortSignal.any([signal, gone.signal])).then(
+    void allowed(
+      shareCtx.api,
+      "share",
+      id,
+      AbortSignal.any([signal, gone.signal]),
+    ).then(
       (may) => {
         if (may && !gone.signal.aborted) shareable = id;
       },
@@ -145,12 +160,16 @@
   /** The photo shown at actual size, by asset id; navigating to another asset resets it. */
   let zoomedId = $state<string | null>(null);
   const canZoom = $derived(
-    asset?.kind === "photo" && previewSrc !== undefined && !failed.has(previewSrc),
+    asset?.kind === "photo" &&
+      previewSrc !== undefined &&
+      !failed.has(previewSrc),
   );
   const zoomed = $derived(canZoom && zoomedId === asset?.id);
   /** One original per content version: the asset and what its derivatives were made from. */
   const originalKey = $derived(
-    asset ? `${asset.id}:${asset.thumb_v}:${String(asset.w)}x${String(asset.h)}` : "",
+    asset
+      ? `${asset.id}:${asset.thumb_v}:${String(asset.w)}x${String(asset.h)}`
+      : "",
   );
   /** The original whose pixels are decoded and shown; a revalidation leaves it be. */
   let decoded = $state<string | null>(null);
@@ -177,7 +196,10 @@
   /** The key whose clip the member asked to play. */
   let motionOn = $state<string | null>(null);
   const liveShown = $derived(
-    canZoom && !zoomed && asset?.has_motion === true && !motionFailed.has(motionKey),
+    canZoom &&
+      !zoomed &&
+      asset?.has_motion === true &&
+      !motionFailed.has(motionKey),
   );
   const motionPlaying = $derived(liveShown && motionOn === motionKey);
 
@@ -207,7 +229,9 @@
       await video.play();
       return;
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === "NotAllowedError")) {
+      if (!(
+        error instanceof DOMException && error.name === "NotAllowedError"
+      )) {
         motionEnded(video, key, true);
         return;
       }
@@ -240,8 +264,13 @@
    * Records how the original of `key` ended. An image that was dropped, replaced or left
    * behind by zooming out reports nothing: an abandoned request is not a failure.
    */
-  async function settled(image: Element, key: string, loaded: boolean): Promise<void> {
-    const live = () => image === current && image.isConnected && zoomed && key === originalKey;
+  async function settled(
+    image: Element,
+    key: string,
+    loaded: boolean,
+  ): Promise<void> {
+    const live = () =>
+      image === current && image.isConnected && zoomed && key === originalKey;
     if (!live()) return;
     let shown = loaded;
     // Decode before the swap, so the preview is not removed ahead of the pixels.
@@ -305,6 +334,7 @@
       String(sourceFile !== undefined),
       String(canChangeState),
       String(archivedNow),
+      String(narrow),
     ].join("|");
     if (!open || !root) {
       lastShape = undefined;
@@ -324,7 +354,10 @@
         active === document.body ||
         !dialog?.contains(active) ||
         // A menu's items are reached by the arrow keys, so they are out of the Tab order by design.
-        (active !== dialog && active instanceof HTMLElement && active.tabIndex < 0 && !active.closest("[role='menu']"));
+        (active !== dialog &&
+          active instanceof HTMLElement &&
+          active.tabIndex < 0 &&
+          !active.closest("[role='menu']"));
       if (stranded) dialog?.focus();
     });
   });
@@ -349,7 +382,9 @@
     touching.clear();
     swipe = null;
   });
-  function swipeStart(event: PointerEvent & { currentTarget: HTMLElement }): void {
+  function swipeStart(
+    event: PointerEvent & { currentTarget: HTMLElement },
+  ): void {
     if (event.pointerType === "mouse") return;
     // A primary pointer means no other pointer of its type is down, whatever was left behind.
     if (event.isPrimary) touching.clear();
@@ -359,8 +394,13 @@
       return;
     }
     const target = event.target instanceof Element ? event.target : null;
-    if (originalStatus === "ready" || target?.closest("video[controls]")) return;
-    swipe = { id: event.pointerId, at: { x: event.clientX, y: event.clientY }, time: event.timeStamp };
+    if (originalStatus === "ready" || target?.closest("video[controls]"))
+      return;
+    swipe = {
+      id: event.pointerId,
+      at: { x: event.clientX, y: event.clientY },
+      time: event.timeStamp,
+    };
     // The release then comes to the stage even when it happens outside it or the pressed element is gone.
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -374,7 +414,11 @@
     if (started?.id === event.pointerId) swipe = null;
     // A lost capture, like a cancel, ends the gesture without going anywhere.
     if (event.type !== "pointerup" || started?.id !== event.pointerId) return;
-    const step = swipeStep(started.at, { x: event.clientX, y: event.clientY }, event.timeStamp - started.time);
+    const step = swipeStep(
+      started.at,
+      { x: event.clientX, y: event.clientY },
+      event.timeStamp - started.time,
+    );
     if (step !== 0) move(step);
   }
 
@@ -385,10 +429,15 @@
     if (!open || asset) return;
     const gone = untrack(() => leaving);
     const listed = (id: string | undefined) =>
-      id === undefined ? undefined : items.find((candidate) => candidate.id === id);
+      id === undefined
+        ? undefined
+        : items.find((candidate) => candidate.id === id);
     const successor =
       gone?.id === assetId
-        ? (listed(gone.next) ?? listed(gone.prev) ?? items[gone.index] ?? items[gone.index - 1])
+        ? (listed(gone.next) ??
+          listed(gone.prev) ??
+          items[gone.index] ??
+          items[gone.index - 1])
         : undefined;
     if (successor) {
       assetId = successor.id;
@@ -396,14 +445,20 @@
       const dialog = hostDialog;
       void tick().then(() => {
         const active = document.activeElement;
-        if (open && dialog && (!active || active === document.body || !dialog.contains(active)))
+        if (
+          open &&
+          dialog &&
+          (!active || active === document.body || !dialog.contains(active))
+        )
           dialog.focus();
       });
     } else open = false;
   });
 
   /** What the open panel reads; a new `refresh` makes it a new read of the same asset. */
-  const wanted = $derived(open && infoOpen && asset ? { id: asset.id, refresh } : undefined);
+  const wanted = $derived(
+    open && infoOpen && asset ? { id: asset.id, refresh } : undefined,
+  );
   let loadedFor: string | undefined;
   $effect(() => {
     const id = wanted?.id;
@@ -431,14 +486,20 @@
     };
   });
 
-  const shownDetails = $derived(details?.id === asset?.id ? details?.value : undefined);
-  const shownProblem = $derived(problem?.id === asset?.id ? problem?.error : undefined);
+  const shownDetails = $derived(
+    details?.id === asset?.id ? details?.value : undefined,
+  );
+  const shownProblem = $derived(
+    problem?.id === asset?.id ? problem?.error : undefined,
+  );
   const loading = $derived(infoOpen && !shownDetails && !shownProblem);
   /** Offered only from the authorized details of the asset on screen, never from an earlier read. */
   const sourceFile = $derived(shownDetails?.source?.file);
   /** The asset whose "Show in Files" is running or failed; it belongs to that asset alone. */
   let filesFor = $state.raw<{ id: string; failed: boolean } | null>(null);
-  const filesHere = $derived(filesFor && filesFor.id === asset?.id ? filesFor : null);
+  const filesHere = $derived(
+    filesFor && filesFor.id === asset?.id ? filesFor : null,
+  );
   const filesBusy = $derived(filesHere !== null && !filesHere.failed);
   const filesFailed = $derived(filesHere?.failed === true);
 
@@ -468,10 +529,13 @@
   /** The asset whose last download failed; it belongs to that asset alone. */
   let downloadFailed = $state<string | null>(null);
   const downloadBusy = $derived(asset !== undefined && downloads.has(asset.id));
-  const downloadError = $derived(downloadFailed !== null && downloadFailed === asset?.id);
+  const downloadError = $derived(
+    downloadFailed !== null && downloadFailed === asset?.id,
+  );
 
   $effect(() => {
-    if (downloadFailed !== null && downloadFailed !== asset?.id) downloadFailed = null;
+    if (downloadFailed !== null && downloadFailed !== asset?.id)
+      downloadFailed = null;
   });
 
   /**
@@ -515,7 +579,8 @@
   const valueOf = (flag: StateFlag): boolean | undefined =>
     asset === undefined
       ? undefined
-      : (confirmed.get(confirmation(asset.id, flag))?.value ?? knownValue(asset, view, flag));
+      : (confirmed.get(confirmation(asset.id, flag))?.value ??
+        knownValue(asset, view, flag));
   const pressed = $derived(valueOf("favourite") ?? false);
   /** Whether the asset on screen is archived; undefined when the list does not say. */
   const archivedNow = $derived(valueOf("archived"));
@@ -551,17 +616,21 @@
     return "";
   });
   const writeBusy = $derived(asset !== undefined && writing.has(asset.id));
-  const writeError = $derived(writeFailed !== null && writeFailed.id === asset?.id);
+  const writeError = $derived(
+    writeFailed !== null && writeFailed.id === asset?.id,
+  );
 
   $effect(() => {
-    if (writeFailed !== null && writeFailed.id !== asset?.id) writeFailed = null;
+    if (writeFailed !== null && writeFailed.id !== asset?.id)
+      writeFailed = null;
   });
 
   $effect(() => {
     for (const [key, entry] of [...confirmed]) {
       if (!entry.settled) continue;
       const item = items.find((candidate) => candidate.id === entry.id);
-      if (!item || knownValue(item, view, entry.flag) === entry.value) confirmed.delete(key);
+      if (!item || knownValue(item, view, entry.flag) === entry.value)
+        confirmed.delete(key);
     }
   });
 
@@ -604,15 +673,28 @@
       saved = current();
       if (saved) {
         write = ++writes;
-        confirmed.set(confirmation(id, flag), { id, flag, value, write, settled: false });
+        confirmed.set(confirmation(id, flag), {
+          id,
+          flag,
+          value,
+          write,
+          settled: false,
+        });
         const at = items.findIndex((candidate) => candidate.id === id);
         if (assetId === id && at >= 0 && leavesView(view, { flag, value }))
-          leaving = { id, next: items[at + 1]?.id, prev: items[at - 1]?.id, index: at };
+          leaving = {
+            id,
+            next: items[at + 1]?.id,
+            prev: items[at - 1]?.id,
+            index: at,
+          };
         else if (leaving?.id === id) leaving = null;
-        if (flag === "archived" && assetId === id) note = value ? texts.viewer.archived : texts.viewer.unarchived;
+        if (flag === "archived" && assetId === id)
+          note = value ? texts.viewer.archived : texts.viewer.unarchived;
       }
     } catch {
-      if (current() && open && assetId === id) writeFailed = { id, message: failureMessage(flag, value) };
+      if (current() && open && assetId === id)
+        writeFailed = { id, message: failureMessage(flag, value) };
     } finally {
       if (writing.get(id) === controller) writing.delete(id);
     }
@@ -622,7 +704,8 @@
       } finally {
         const key = confirmation(id, flag);
         const entry = confirmed.get(key);
-        if (entry?.write === write) confirmed.set(key, { ...entry, settled: true });
+        if (entry?.write === write)
+          confirmed.set(key, { ...entry, settled: true });
       }
       await tick();
       if (leaving?.id === id) leaving = null;
@@ -630,7 +713,9 @@
   }
 
   /** Whether the shown asset is being taken out of the album: a pending removal is the list's. */
-  const removeBusy = $derived(asset !== undefined && removing?.(asset.id) === true);
+  const removeBusy = $derived(
+    asset !== undefined && removing?.(asset.id) === true,
+  );
   let noticed = 0;
   // What the list says about a removal is shown once, here, for as long as the member stays on the
   // photo; the list decides whether this viewer is the place to say it.
@@ -654,13 +739,102 @@
     onsetcover(asset.id);
   }
 
-  /** The album's actions: labelled buttons, or behind "More" on a narrow viewer so the tools keep to two rows. */
+  /** How wide the row of actions is; 0 until it is drawn. */
+  let rowWidth = $state(0);
+  /** A control and the space after it, in pixels: `--control-md` and `--space-2`. */
+  const STEP = 36 + 8;
+  /** Whether the actions do not fit in one row as icons, so that the lesser ones go behind "More". */
+  const narrow = $derived.by(() => {
+    const icons = [
+      true,
+      liveShown,
+      canZoom,
+      canChangeState && asset,
+      canChangeState && asset && archivedNow !== undefined,
+      canAddToAlbum && asset,
+      shareable === asset?.id,
+      albumItems.length > 0,
+      canDownload && asset,
+    ].filter(Boolean).length;
+    return rowWidth > 0 && (icons + 2) * STEP - 8 > rowWidth;
+  });
+  const downloadLabel = $derived(
+    asset?.kind === "photo" && asset.has_motion === true
+      ? texts.viewer.downloadBoth
+      : texts.viewer.download,
+  );
+  const archiveLabel = $derived(
+    archivedNow ? texts.viewer.unarchive : texts.viewer.archive,
+  );
+  const toggleInfo = (): void => void (infoOpen = !infoOpen);
+  const toggleZoom = (): void => {
+    zoomTo(!zoomed);
+  };
+  const toggleArchived = (): void => void change("archived", !archivedNow);
+
+  /** What is behind "More": the album's actions, and on a narrow viewer the lesser tools before them. */
+  const moreItems = $derived.by((): MenuItem[] => {
+    if (!narrow || !asset) return albumItems;
+    const list: MenuItem[] = [];
+    if (canDownload)
+      list.push({
+        id: "download",
+        label: downloadLabel,
+        icon: "download",
+        disabled: downloadBusy,
+        onselect: () => void download(),
+      });
+    // A Live Photo has one button more, so its info makes room.
+    if (liveShown)
+      list.push({
+        id: "info",
+        label: texts.viewer.info,
+        icon: "info",
+        onselect: toggleInfo,
+      });
+    if (canAddToAlbum)
+      list.push({
+        id: "add",
+        label: texts.viewer.addToAlbum,
+        icon: "photos",
+        onselect: openAdd,
+      });
+    if (canZoom)
+      list.push({
+        id: "zoom",
+        label: zoomed ? texts.viewer.zoomOut : texts.viewer.zoom,
+        icon: zoomed ? "zoom-out" : "zoom-in",
+        onselect: toggleZoom,
+      });
+    if (canChangeState && archivedNow !== undefined)
+      list.push({
+        id: "archive",
+        label: archiveLabel,
+        icon: "archive",
+        disabled: writeBusy,
+        onselect: toggleArchived,
+      });
+    return [...list, ...albumItems];
+  });
+
+  /** The album's actions: labelled buttons, or behind "More" on a narrow viewer. */
   const albumItems = $derived.by((): MenuItem[] => {
     const list: MenuItem[] = [];
     if (canSetCover && onsetcover && asset)
-      list.push({ id: "cover", label: texts.viewer.setCover, disabled: coverPending, onselect: coverNow });
+      list.push({
+        id: "cover",
+        label: texts.viewer.setCover,
+        disabled: coverPending,
+        onselect: coverNow,
+      });
     if (canRemove && onremove && asset)
-      list.push({ id: "remove", label: texts.viewer.removeFromAlbum, danger: true, disabled: removeBusy, onselect: removeNow });
+      list.push({
+        id: "remove",
+        label: texts.viewer.removeFromAlbum,
+        danger: true,
+        disabled: removeBusy,
+        onselect: removeNow,
+      });
     return list;
   });
 
@@ -738,7 +912,15 @@
   ]);
 
   function onkeydown(event: KeyboardEvent): void {
-    if (!open || adding || linking || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (
+      !open ||
+      adding ||
+      linking ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return;
     // What the window hears of a key in an app says it is on the app, not on the control.
     const [on] = event.composedPath();
     // The player's own controls take the arrow keys, to seek.
@@ -764,174 +946,207 @@
   fill
   title={asset ? assetLabel(asset, locale, texts) : texts.viewer.photo}
   description={asset
-    ? [texts.viewer.position(index + 1, items.length), addedBy ? texts.viewer.addedBy(addedBy) : ""]
+    ? [
+        texts.viewer.position(index + 1, items.length),
+        addedBy ? texts.viewer.addedBy(addedBy) : "",
+      ]
         .filter(Boolean)
         .join(" · ")
     : undefined}
   {onclose}
 >
   <div class="frame">
-  {#if asset}
-    {@const src = previewUrl(api, asset)}
-    {@const placeholder = thumbHashDataUrl(asset.thumbhash)}
-    <div class="viewer" class:withInfo={infoOpen} bind:this={root}>
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div
-        class="stage"
-        onpointerdown={swipeStart}
-        onpointerup={swipeEnd}
-        onpointercancel={swipeEnd}
-        onlostpointercapture={swipeEnd}
-      >
-        {#if playing}
-          {#key asset.id}
-            <!-- The dialog's Tab trap only counts elements with a tabindex, so the player needs one to be reached by Tab. -->
-            <!-- svelte-ignore a11y_media_has_caption -->
-            <video
-              tabindex="0"
-              controls
-              preload="metadata"
-              playsinline
-              poster={src}
-              src={originalUrl(api, asset)}
-              aria-label={assetLabel(asset, locale, texts)}
-              onerror={() => {
-                leavePlayer();
-                unplayable = asset.id;
-              }}
-              {@attach release}
-            ></video>
-          {/key}
-        {:else}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div
-            class="canvas"
-            class:actual={originalStatus === "ready"}
-            style:--zoom-w={asset.w}
-            style:--zoom-h={asset.h}
-            role={originalStatus === "ready" ? "region" : undefined}
-            aria-label={originalStatus === "ready"
-              ? texts.viewer.zoomed
-              : undefined}
-            tabindex={originalStatus === "ready" ? 0 : undefined}
-          >
-            {#if failed.has(src)}
-              <div class="unavailable">
-                <Icon name="photos" size="lg" />
-                <span>{texts.asset.previewUnavailable}</span>
-              </div>
-            {:else}
-              {#if placeholder}
-                <img class="placeholder" src={placeholder} alt="" aria-hidden="true" />
-              {/if}
-              {#if originalStatus !== "ready"}
-                <img
-                  class="preview"
-                  {src}
-                  alt={assetLabel(asset, locale, texts)}
-                  onerror={() => failed.add(src)}
-                />
-              {/if}
-              {#if zoomed && originalStatus !== "failed"}
-                {#key originalKey}
-                  {@const key = originalKey}
-                  <img
-                    class="original"
-                    hidden={originalStatus !== "ready"}
-                    src={originalUrl(api, asset)}
-                    alt={assetLabel(asset, locale, texts)}
-                    onload={(event) => void settled(event.currentTarget, key, true)}
-                    onerror={(event) => void settled(event.currentTarget, key, false)}
-                    {@attach track}
-                  />
-                {/key}
-              {/if}
-            {/if}
-          </div>
-          {#if motionPlaying}
-            {#key motionKey}
-              {@const key = motionKey}
-              <!-- Decorative: the still carries the description, the clip has no sound worth captions. -->
+    {#if asset}
+      {const src = $derived(previewUrl(api, asset))}
+      {const placeholder = $derived(thumbHashDataUrl(asset.thumbhash))}
+      <div class={["viewer", { withInfo: infoOpen }]} bind:this={root}>
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="stage"
+          onpointerdown={swipeStart}
+          onpointerup={swipeEnd}
+          onpointercancel={swipeEnd}
+          onlostpointercapture={swipeEnd}
+        >
+          {#if playing}
+            {#key asset.id}
+              <!-- The dialog's Tab trap only counts elements with a tabindex, so the player needs one to be reached by Tab. -->
               <!-- svelte-ignore a11y_media_has_caption -->
               <video
+                tabindex="0"
+                controls
+                preload="metadata"
                 playsinline
-                preload="auto"
-                src={motionUrl(api, asset)}
-                aria-label={`${assetLabel(asset, locale, texts)}, ${texts.viewer.motion}`}
-                onended={(event) => { motionEnded(event.currentTarget, key, false); }}
-                onerror={(event) => { motionEnded(event.currentTarget, key, true); }}
-                {@attach motion}
+                poster={src}
+                src={originalUrl(api, asset)}
+                aria-label={assetLabel(asset, locale, texts)}
+                onerror={() => {
+                  leavePlayer();
+                  unplayable = asset.id;
+                }}
+                {@attach release}
               ></video>
             {/key}
-          {/if}
-          {#if liveShown}
-            <span class="badge">{texts.viewer.liveBadge}</span>
-          {/if}
-          {#if asset.kind === "video"}
-            <span class="badge">
-              {texts.viewer.videoBadge}{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
-            </span>
-          {/if}
-        {/if}
-      </div>
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <aside id={panelId} class="info" aria-label={texts.details.label} aria-busy={loading} hidden={!infoOpen} tabindex="0">
-        {#if loading}
-          <Spinner label={texts.details.loading} />
-        {:else if shownProblem}
-          <p class="problem">{unavailable}</p>
-        {:else if shownDetails}
-          <dl>
-            {#each detailRows(shownDetails, locale, texts) as [term, value] (term)}
-              <dt>{term}</dt>
-              <dd>{value}</dd>
-            {/each}
-          </dl>
-          {#if sourceFile}
-            <Button size="sm" loading={filesBusy} onclick={showInFiles}>{texts.details.showInFiles}</Button
+          {:else}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <div
+              class={["canvas", { actual: originalStatus === "ready" }]}
+              style:--zoom-w={asset.w}
+              style:--zoom-h={asset.h}
+              role={originalStatus === "ready" ? "region" : undefined}
+              aria-label={originalStatus === "ready"
+                ? texts.viewer.zoomed
+                : undefined}
+              tabindex={originalStatus === "ready" ? 0 : undefined}
             >
-            {#if filesFailed}
-              <p class="problem" role="status">{texts.details.filesFailed}</p>
+              {#if failed.has(src)}
+                <div class="unavailable">
+                  <Icon name="photos" size="lg" />
+                  <span>{texts.asset.previewUnavailable}</span>
+                </div>
+              {:else}
+                {#if placeholder}
+                  <img
+                    class="placeholder"
+                    src={placeholder}
+                    alt=""
+                    aria-hidden="true"
+                  />
+                {/if}
+                {#if originalStatus !== "ready"}
+                  <img
+                    class="preview"
+                    {src}
+                    alt={assetLabel(asset, locale, texts)}
+                    onerror={() => failed.add(src)}
+                  />
+                {/if}
+                {#if zoomed && originalStatus !== "failed"}
+                  {#key originalKey}
+                    {const key = $derived(originalKey)}
+                    <img
+                      class="original"
+                      hidden={originalStatus !== "ready"}
+                      src={originalUrl(api, asset)}
+                      alt={assetLabel(asset, locale, texts)}
+                      onload={(event) =>
+                        void settled(event.currentTarget, key, true)}
+                      onerror={(event) =>
+                        void settled(event.currentTarget, key, false)}
+                      {@attach track}
+                    />
+                  {/key}
+                {/if}
+              {/if}
+            </div>
+            {#if motionPlaying}
+              {#key motionKey}
+                {const key = $derived(motionKey)}
+                <!-- Decorative: the still carries the description, the clip has no sound worth captions. -->
+                <!-- svelte-ignore a11y_media_has_caption -->
+                <video
+                  playsinline
+                  preload="auto"
+                  src={motionUrl(api, asset)}
+                  aria-label={`${assetLabel(asset, locale, texts)}, ${texts.viewer.motion}`}
+                  onended={(event) => {
+                    motionEnded(event.currentTarget, key, false);
+                  }}
+                  onerror={(event) => {
+                    motionEnded(event.currentTarget, key, true);
+                  }}
+                  {@attach motion}
+                ></video>
+              {/key}
+            {/if}
+            {#if liveShown}
+              <span class="badge">{texts.viewer.liveBadge}</span>
+            {/if}
+            {#if asset.kind === "video"}
+              <span class="badge">
+                {texts.viewer.videoBadge}{#if asset.duration_ms}<span
+                    class="duration"
+                  >
+                    · {duration(asset.duration_ms)}
+                  </span>{/if}
+              </span>
             {/if}
           {/if}
-        {/if}
-      </aside>
-    </div>
-  {/if}
-  <!-- Outside the asset's block, so the node lives as long as the dialog and only its text changes; a
+        </div>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <aside
+          id={panelId}
+          class="info"
+          aria-label={texts.details.label}
+          aria-busy={loading}
+          hidden={!infoOpen}
+          tabindex="0"
+        >
+          {#if loading}
+            <Spinner label={texts.details.loading} />
+          {:else if shownProblem}
+            <p class="problem">{unavailable}</p>
+          {:else if shownDetails}
+            <dl>
+              {#each detailRows(shownDetails, locale, texts) as [term, value] (term)}
+                <dt>{term}</dt>
+                <dd>{value}</dd>
+              {/each}
+            </dl>
+            {#if sourceFile}
+              <Button size="sm" loading={filesBusy} onclick={showInFiles}>
+                {texts.details.showInFiles}
+              </Button>
+              {#if filesFailed}
+                <p class="problem" role="status">{texts.details.filesFailed}</p>
+              {/if}
+            {/if}
+          {/if}
+        </aside>
+      </div>
+    {/if}
+    <!-- Outside the asset's block, so the node lives as long as the dialog and only its text changes; a
        live region that is replaced together with its message may not be announced. -->
-  <p class="notice state-notice" role="status">{statusText}</p>
+    <p class="notice state-notice" role="status">{statusText}</p>
   </div>
   {#snippet corner()}
-    <IconButton label={texts.viewer.close} icon="close" onclick={() => (open = false)} />
+    <IconButton
+      label={texts.viewer.close}
+      icon="close"
+      onclick={() => (open = false)}
+    />
   {/snippet}
   {#snippet actions()}
     <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap on
          their own and keep their size; Previous and Next stay together. The DOM order is the tab
          order. A wrapping variant of the shared `actions` row is for the second consumer. -->
-    <div class="viewer-actions">
+    <div class={["viewer-actions", { narrow }]} bind:clientWidth={rowWidth}>
       <div class="tools">
-        <IconButton
-          label={texts.viewer.info}
-          icon="info"
-          aria-expanded={infoOpen}
-          aria-controls={panelId}
-          onclick={() => (infoOpen = !infoOpen)}
-        />
+        {#if !narrow || !liveShown}
+          <IconButton
+            label={texts.viewer.info}
+            icon="info"
+            aria-expanded={infoOpen}
+            aria-controls={panelId}
+            onclick={toggleInfo}
+          />
+        {/if}
         {#if liveShown}
           <IconButton
             label={texts.viewer.play}
             icon={motionPlaying ? "pause" : "play"}
             aria-pressed={motionPlaying}
-            onclick={() => { motionOn = motionPlaying ? null : motionKey; }}
+            onclick={() => {
+              motionOn = motionPlaying ? null : motionKey;
+            }}
           />
         {/if}
-        {#if canZoom}
+        {#if canZoom && !narrow}
           <IconButton
             label={texts.viewer.zoom}
-            icon={zoomed ? "minimize" : "maximize"}
+            icon={zoomed ? "zoom-out" : "zoom-in"}
             aria-pressed={zoomed}
-            onclick={() => { zoomTo(!zoomed); }}
+            onclick={toggleZoom}
           />
         {/if}
         {#if canChangeState && asset}
@@ -945,33 +1160,52 @@
             onclick={() => void change("favourite", !pressed)}
           />
         {/if}
-        {#if canChangeState && asset && archivedNow !== undefined}
+        {#if canChangeState && asset && archivedNow !== undefined && !narrow}
           <IconButton
-            label={archivedNow ? texts.viewer.unarchive : texts.viewer.archive}
+            label={archiveLabel}
             icon="archive"
             aria-busy={writeBusy || undefined}
             aria-disabled={writeBusy || undefined}
-            onclick={() => void change("archived", !archivedNow)}
+            onclick={toggleArchived}
           />
         {/if}
-        {#if canAddToAlbum && asset}
-          <IconButton label={texts.viewer.addToAlbum} icon="photos" onclick={openAdd} />
+        {#if canAddToAlbum && asset && !narrow}
+          <IconButton
+            label={texts.viewer.addToAlbum}
+            icon="photos"
+            onclick={openAdd}
+          />
         {/if}
         {#if shareable === asset?.id}
-          <IconButton label={texts.viewer.shareLink} icon="link" onclick={openLink} />
+          <IconButton
+            label={texts.viewer.shareLink}
+            icon="link"
+            onclick={openLink}
+          />
         {/if}
-        {#if albumItems.length > 0}
-          <span class="behind-more"><MenuButton label={texts.selection.more} icon="more" items={albumItems} /></span>
+        {#if moreItems.length > 0}
+          <span class="behind-more">
+            <MenuButton
+              label={texts.selection.more}
+              icon="more"
+              items={moreItems}
+            />
+          </span>
         {/if}
         {#each albumItems as item (item.id)}
-          <Button class="beside" variant="quiet" loading={item.disabled === true} onclick={item.onselect}>{item.label}</Button>
+          <Button
+            class="beside"
+            variant="quiet"
+            loading={item.disabled === true}
+            onclick={item.onselect}
+          >
+            {item.label}
+          </Button>
         {/each}
-        {#if canDownload && asset}
+        {#if canDownload && asset && !narrow}
           <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
           <IconButton
-            label={asset.kind === "photo" && asset.has_motion === true
-              ? texts.viewer.downloadBoth
-              : texts.viewer.download}
+            label={downloadLabel}
             icon="download"
             aria-busy={downloadBusy || undefined}
             onclick={() => void download()}
@@ -979,15 +1213,36 @@
         {/if}
       </div>
       <div class="steps">
-        <IconButton class="nav" label={texts.viewer.previous} icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
-        <IconButton class="nav" label={texts.viewer.next} icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
+        <IconButton
+          class="nav"
+          label={texts.viewer.previous}
+          icon="chevron-left"
+          aria-disabled={index <= 0}
+          onclick={() => {
+            move(-1);
+          }}
+        />
+        <IconButton
+          class="nav"
+          label={texts.viewer.next}
+          icon="chevron-right"
+          aria-disabled={index >= items.length - 1}
+          onclick={() => {
+            move(1);
+          }}
+        />
       </div>
     </div>
   {/snippet}
 </Dialog>
 
 {#if shareCtx && linking}
-  <PhotoLink bind:open={linking} ctx={shareCtx} id={linkId} motion={asset?.has_motion === true} />
+  <PhotoLink
+    bind:open={linking}
+    ctx={shareCtx}
+    id={linkId}
+    motion={asset?.has_motion === true}
+  />
 {/if}
 
 {#if canAddToAlbum}
@@ -1121,6 +1376,12 @@
     .tools :global(.beside) {
       display: none;
     }
+  }
+  .narrow .behind-more {
+    display: contents;
+  }
+  .narrow .tools :global(.beside) {
+    display: none;
   }
   .viewer-actions {
     container-type: inline-size;

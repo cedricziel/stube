@@ -7,7 +7,8 @@ import { recordedVideo } from "./recorded-video.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
-const assetId = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const assetId = (n: number) =>
+  `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const items = [
   { n: 1, kind: "video" },
   { n: 2, kind: "photo" },
@@ -31,7 +32,9 @@ afterEach(() => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** Mounts the timeline over a video followed by a photo and opens the video with the keyboard. */
 async function openVideo() {
@@ -41,12 +44,17 @@ async function openVideo() {
   document.body.append(element);
   const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" } });
   ctx.api.mediaUrl = (path) =>
-    new URL(path, location.origin).pathname.endsWith("/original") ? video : `/__missing__${path}`;
+    new URL(path, location.origin).pathname.endsWith("/original")
+      ? video
+      : `/__missing__${path}`;
   ctx.api.fetch = (path) => {
     const { pathname } = new URL(path, location.origin);
     return Promise.resolve(
       pathname === "/api/photos/v1/timeline/buckets"
-        ? json({ buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] }, '"list"')
+        ? json(
+            { buckets: [{ key: "2026-07", count: items.length, etag: '"b"' }] },
+            '"list"',
+          )
         : json({ items }, '"c"'),
     );
   };
@@ -54,7 +62,9 @@ async function openVideo() {
   mounted.push(() => {
     void handle.unmount();
   });
-  const listbox = await screen.findByRole("listbox", { name: "Photo timeline" });
+  const listbox = await screen.findByRole("listbox", {
+    name: "Photo timeline",
+  });
   await waitFor(() => {
     expect(listbox.querySelectorAll('[role="option"]')).toHaveLength(2);
   });
@@ -117,6 +127,7 @@ describe("Photos video playback in a real browser", () => {
 });
 
 function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined) throw new Error("expected the element to exist");
+  if (value === null || value === undefined)
+    throw new Error("expected the element to exist");
   return value;
 }

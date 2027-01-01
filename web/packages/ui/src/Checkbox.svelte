@@ -28,9 +28,7 @@
 </script>
 
 <span
-  class="row"
-  class:alone={hideLabel}
-  class:swatch
+  class={["row", { alone: hideLabel, swatch }]}
   style:--swatch={swatch ? `var(--swatch-${swatch})` : undefined}
 >
   <input

@@ -52,7 +52,9 @@
   });
 
   const advice = $derived(
-    mount && mount.state !== "ready" ? adviceOf(mount, ctx.session.locale, t.advice) : null,
+    mount && mount.state !== "ready"
+      ? adviceOf(mount, ctx.session.locale, t.advice)
+      : null,
   );
   const action = $derived(advice?.action);
 

@@ -14,12 +14,15 @@ export const isHeading = (words: string, wanted: string): boolean =>
  * long note is drawn in steps, so this waits for the heading until no more follows or the person
  * does something else.
  */
-export function goToHeading(note: HTMLElement | undefined, wanted: string | undefined): void {
+export function goToHeading(
+  note: HTMLElement | undefined,
+  wanted: string | undefined,
+): void {
   if (!note || !wanted) return;
   const go = (): boolean => {
-    const found = [...note.querySelectorAll<HTMLElement>(":is(h1, h2, h3, h4, h5, h6)")].find(
-      (heading) => isHeading(heading.textContent.trim(), wanted),
-    );
+    const found = [
+      ...note.querySelectorAll<HTMLElement>(":is(h1, h2, h3, h4, h5, h6)"),
+    ].find((heading) => isHeading(heading.textContent.trim(), wanted));
     if (!found) return false;
     found.tabIndex = -1;
     found.focus({ preventScroll: true });
@@ -44,7 +47,13 @@ export function goToHeading(note: HTMLElement | undefined, wanted: string | unde
     watch.disconnect();
   });
   for (const act of ["pointerdown", "wheel", "keydown"])
-    window.addEventListener(act, () => { over.abort(); }, { capture: true, passive: true, signal: over.signal });
+    window.addEventListener(
+      act,
+      () => {
+        over.abort();
+      },
+      { capture: true, passive: true, signal: over.signal },
+    );
   watch.observe(note, { childList: true, subtree: true });
   wait();
 }

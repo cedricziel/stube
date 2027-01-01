@@ -92,7 +92,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   @override
   Widget build(BuildContext context) => StubeTranslated(
     child: Scaffold(
-      appBar: AppBar(title: Text(HubTexts.of(context).chooseNotifications)),
+      appBar: StubeAppBar(title: HubTexts.of(context).chooseNotifications),
       body: Builder(builder: _body),
     ),
   );

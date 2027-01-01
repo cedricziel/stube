@@ -34,7 +34,11 @@
     /** Lists the notes with a tag; without it, a tag is only its words. */
     ontag?: ((tag: string) => void) | undefined;
     /** Where a picture is that the reader may see: by its name, or by its address from the note. */
-    picture?: ((what: { readonly name: string } | { readonly path: string }) => string | undefined) | undefined;
+    picture?:
+      | ((
+          what: { readonly name: string } | { readonly path: string },
+        ) => string | undefined)
+      | undefined;
     /** Set for a person who may tick the checkboxes; without it they only show what is done. */
     ticks?: Pick<Ticks, "of" | "set"> | undefined;
     /** The first heading or paragraph is the title of the page. */
@@ -44,7 +48,9 @@
   } = $props();
 
   const t = noteTexts().view;
-  const title = $derived(titled ? tree.find(({ is }) => /^(?:h\d|p)$/.test(is)) : undefined);
+  const title = $derived(
+    titled ? tree.find(({ is }) => /^(?:h\d|p)$/.test(is)) : undefined,
+  );
 
   const broken = new SvelteSet<string>();
 
@@ -63,7 +69,8 @@
     };
   });
   // A short run does not depend on `drawn`, so a step touches the long ones only.
-  const soFar = <T,>(run: readonly T[]): readonly T[] => (run.length > STEP ? run.slice(0, drawn) : run);
+  const soFar = <T,>(run: readonly T[]): readonly T[] =>
+    run.length > STEP ? run.slice(0, drawn) : run;
 
   function longestOf(parts: readonly NotePart[]): number {
     let most = parts.length;
@@ -76,7 +83,12 @@
 </script>
 
 <!-- A hidden, a missing and a broken picture all are only their words. -->
-{#snippet image(src: string | undefined, words: string, file: string, width?: string)}
+{#snippet image(
+  src: string | undefined,
+  words: string,
+  file: string,
+  width?: string,
+)}
   {#if src !== undefined && !broken.has(src)}
     <img
       {src}
@@ -87,13 +99,17 @@
         broken.add(src);
       }}
     />
-  {:else if named}<span class="named"><Icon name="photos" size="sm" /> {lastOf(file)}</span>{:else}{words}{/if}
+  {:else if named}<span class="named">
+      <Icon name="photos" size="sm" />
+      {lastOf(file)}
+    </span>{:else}{words}{/if}
 {/snippet}
 
 {#snippet show(parts: readonly NotePart[])}
   {#each soFar(parts) as part, at (at)}
-    {#if part.is === "text"}{part.text}{:else if part.is === "code"}<code>{part.text}</code
-      >{:else if part.is === "pre"}
+    {#if part.is === "text"}{part.text}{:else if part.is === "code"}<code>
+        {part.text}
+      </code>{:else if part.is === "pre"}
       <pre>{part.text}</pre>
     {:else if part.is === "hr"}
       <hr />
@@ -101,55 +117,80 @@
         href={part.href}
         target="_blank"
         rel="noopener noreferrer"
-        >{@render show(part.parts)}{#if part.target}<span class="target">{` (${part.target})`}</span
-          >{/if}</a
-      >{:else if part.is === "picture"}{@render image(picture?.({ path: part.path }), part.words, part.path)}{:else if part.is === "note" && part.link.embed}{@const width = /^\d{1,4}$/.exec(part.link.text ?? "")?.[0]}{@render image(
+      >
+        {@render show(part.parts)}{#if part.target}<span class="target">
+            {` (${part.target})`}
+          </span>{/if}
+      </a>{:else if part.is === "picture"}{@render image(
+        picture?.({ path: part.path }),
+        part.words,
+        part.path,
+      )}{:else if part.is === "note" && part.link.embed}{const width = $derived(
+        /^\d{1,4}$/.exec(part.link.text ?? "")?.[0],
+      )}{@render image(
         picture?.({ name: part.link.name }),
         width ? part.link.name : words(part.link),
         part.link.name,
         width,
-      )}{:else if part.is === "note"}{#if onfollow && (!opens || opens(part.link))}{@const missing =
-          known !== undefined && !known(part.link)}<button
+      )}{:else if part.is === "note"}{#if onfollow && (!opens || opens(part.link))}{const missing =
+          $derived(known !== undefined && !known(part.link))}<button
           type="button"
           role="link"
-          class="note"
-          class:missing
+          class={["note", { missing }]}
           title={missing ? t.missing : undefined}
           onclick={() => {
             onfollow(part.link);
-          }}>{words(part.link)}</button
-        >{:else}{words(part.link)}{/if}{:else if part.is === "path"}{#if onfollow && (!opens || opens(part.to))}<button
+          }}
+        >
+          {words(part.link)}
+        </button>{:else}{words(
+          part.link,
+        )}{/if}{:else if part.is === "path"}{#if onfollow && (!opens || opens(part.to))}<button
           type="button"
           role="link"
           class="note"
           onclick={() => {
             onfollow(part.to);
-          }}>{@render show(part.parts)}</button
-        >{:else}{@render show(part.parts)}{/if}{:else if part.is === "tag"}{#if ontag}<button
+          }}
+        >
+          {@render show(part.parts)}
+        </button>{:else}{@render show(
+          part.parts,
+        )}{/if}{:else if part.is === "tag"}{#if ontag}<button
           type="button"
           class="tag"
           onclick={() => {
             ontag(part.tag);
-          }}>#{part.tag}</button
-        >{:else}#{part.tag}{/if}{:else if part.is === "ol"}
+          }}
+        >
+          #{part.tag}
+        </button>{:else}#{part.tag}{/if}{:else if part.is === "ol"}
       <ol start={part.start}>{@render show(part.parts)}</ol>
     {:else if part.is === "li"}
-      <li class:task={part.done !== null}>
-        {#if part.done !== null && part.at !== undefined && ticks}
-          {@const { at, done } = part}
+      <li class={{ task: part.done !== null }}>
+        {const box = $derived(
+          part.done !== null && part.at !== undefined
+            ? { at: part.at, done: part.done }
+            : undefined,
+        )}
+        {#if box && ticks}
           <span class="tick">
             <Checkbox
               hideLabel
               label={itemWords(part.parts)}
-              checked={ticks.of(at, done)}
+              checked={ticks.of(box.at, box.done)}
               onchange={(now: boolean) => {
-                ticks.set(at, now);
+                ticks.set(box.at, now);
               }}
             />
           </span>
           <div class="ticked">{@render show(part.parts)}</div>
         {:else if part.done !== null}
-          <span class="box" class:done={part.done} role="img" aria-label={part.done ? t.done : t.notDone}>
+          <span
+            class={["box", { done: part.done }]}
+            role="img"
+            aria-label={part.done ? t.done : t.notDone}
+          >
             {#if part.done}<Icon name="check" size="sm" />{/if}
           </span>
           <div>{@render show(part.parts)}</div>
@@ -157,20 +198,26 @@
       </li>
     {:else if part.is === "table"}
       <!-- Text a person wrote, not records to sort: the shared Table has nothing to add. -->
-      <table><tbody>
-        {#each soFar(part.rows) as row, line (line)}
-          <tr>
-            {#each row as cell, column (column)}
-              {#if line === 0 && !part.plain}
-                <th scope="col" class={cell.align}>{@render show(cell.parts)}</th>
-              {:else}
-                <td class={cell.align}>{@render show(cell.parts)}</td>
-              {/if}
-            {/each}
-          </tr>
-        {/each}
-      </tbody></table>
-    {:else}<svelte:element this={part === title ? "h1" : part.is}>{@render show(part.parts)}</svelte:element>{/if}
+      <table>
+        <tbody>
+          {#each soFar(part.rows) as row, line (line)}
+            <tr>
+              {#each row as cell, column (column)}
+                {#if line === 0 && !part.plain}
+                  <th scope="col" class={cell.align}>
+                    {@render show(cell.parts)}
+                  </th>
+                {:else}
+                  <td class={cell.align}>{@render show(cell.parts)}</td>
+                {/if}
+              {/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {:else}<svelte:element this={part === title ? "h1" : part.is}>
+        {@render show(part.parts)}
+      </svelte:element>{/if}
   {/each}
 {/snippet}
 

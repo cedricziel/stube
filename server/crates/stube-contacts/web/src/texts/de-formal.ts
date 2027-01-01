@@ -62,8 +62,7 @@ export const deFormal: Texts = {
     you: (what) =>
       `${what === "contact" ? "Diesen Kontakt sehen" : "Diese Kontakte sehen"} in Stube nur Sie. Wer den Server betreibt, kommt an die gespeicherten Daten.`,
     onlyLook: " Ändern können Sie hier nichts.",
-    left: (take) =>
-      de.audience.left(take).replace("Du kannst", "Sie können"),
+    left: (take) => de.audience.left(take).replace("Du kannst", "Sie können"),
   },
   form: {
     ...de.form,
@@ -130,11 +129,17 @@ export const deFormal: Texts = {
     description: (change) =>
       de.takeOver
         .description(change)
-        .replace("gehört es dir, und du kannst", "gehört es Ihnen, und Sie können"),
+        .replace(
+          "gehört es dir, und du kannst",
+          "gehört es Ihnen, und Sie können",
+        ),
     full: de.takeOver.full.replace("Du hast", "Sie haben"),
     lost: {
       out: formal(de.takeOver.lost).out,
-      unknown: again(de.takeOver.lost.unknown).replace("dir gehört", "Ihnen gehört"),
+      unknown: again(de.takeOver.lost.unknown).replace(
+        "dir gehört",
+        "Ihnen gehört",
+      ),
     },
   },
   naming: {

@@ -19,7 +19,11 @@ afterEach(async () => {
 function open(text: string) {
   const server = filled();
   // A person who may only read sees the formatted note.
-  server.books.splice(0, 1, ...server.books.map((one) => ({ ...one, can_edit: false })));
+  server.books.splice(
+    0,
+    1,
+    ...server.books.map((one) => ({ ...one, can_edit: false })),
+  );
   server.files.set(MAP, {
     name: "Map of 2026.png",
     parent: TRIPS,
@@ -33,12 +37,15 @@ function open(text: string) {
   return { ...app, server };
 }
 
-const srcOf = (el: HTMLElement) => [...el.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+const srcOf = (el: HTMLElement) =>
+  [...el.querySelectorAll("img")].map((img) => img.getAttribute("src"));
 const HERE = `https://stube.test/api/files/v1/files/${MAP.split(":").at(-1) ?? ""}/content?disposition=inline`;
 
 describe("Pictures in a note", () => {
   it("a_picture_is_shown_when_in_view", async () => {
-    const { ui, el } = open("![[map of 2026.png]] ![[Map of 2026.png|300]] ![The map](Trips/Map%20of%202026.png)");
+    const { ui, el } = open(
+      "![[map of 2026.png]] ![[Map of 2026.png|300]] ![The map](Trips/Map%20of%202026.png)",
+    );
     const picture = await ui.findByRole("img", { name: "The map" });
     expect(srcOf(el)).toEqual([HERE, HERE, HERE]);
     // The browser asks for a lazy picture when it comes near the part in view.
@@ -49,11 +56,17 @@ describe("Pictures in a note", () => {
 
   it("hidden_and_missing_look_the_same", async () => {
     // A picture that the person may not see is not in the list, so it is the same as none.
-    const { ui, el, server } = open("See ![[Secret.png]] and ![Plan](../Plan.png)");
+    const { ui, el, server } = open(
+      "See ![[Secret.png]] and ![Plan](../Plan.png)",
+    );
     await waitFor(() => {
-      expect(server.log.some((line) => line.includes("show=pictures"))).toBe(true);
+      expect(server.log.some((line) => line.includes("show=pictures"))).toBe(
+        true,
+      );
     });
-    expect((await ui.findByText(/^See/)).textContent.trim()).toBe("See Secret.png and Plan");
+    expect((await ui.findByText(/^See/)).textContent.trim()).toBe(
+      "See Secret.png and Plan",
+    );
     expect(srcOf(el)).toEqual([]);
   });
 
@@ -65,14 +78,23 @@ describe("Pictures in a note", () => {
   });
 
   it("nothing_is_loaded_from_the_internet", async () => {
-    const { ui, el, server } = open("![Far](https://example.org/a.png) ![Near](//example.org/a.png)");
+    const { ui, el, server } = open(
+      "![Far](https://example.org/a.png) ![Near](//example.org/a.png)",
+    );
     expect(await ui.findByRole("link", { name: /Far/ })).toBeTruthy();
     expect(srcOf(el)).toEqual([]);
-    expect(server.log.every((line) => !line.includes("example.org"))).toBe(true);
+    expect(server.log.every((line) => !line.includes("example.org"))).toBe(
+      true,
+    );
   });
 
   it("an_address_starts_at_the_folder_of_the_note", () => {
-    const entry = (id: string, parent: string, name: string, kind: "folder" | "file") => ({
+    const entry = (
+      id: string,
+      parent: string,
+      name: string,
+      kind: "folder" | "file",
+    ) => ({
       id,
       parent,
       name,

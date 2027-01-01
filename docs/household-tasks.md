@@ -186,6 +186,38 @@ Choose **Lists → Today** to see the next timed event starting today on a calen
 
 If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
 
+### Use the Watch without iPhone
+
+You can go shopping with only the Watch, while your iPhone is at home or switched off: read shared lists, add items, check them off and undo that. The Watch needs cellular or Wi-Fi, and your server needs a public address that starts with https.
+
+1. Open Hub on the Watch and keep it near your iPhone.
+2. In Hub on the iPhone, open **Settings → Use the Watch without iPhone**.
+3. Tap **Turn on** and wait until Hub says that your Watch is connected.
+
+The Watch then asks your server first, and your iPhone only when it cannot reach the server. Without the iPhone, you can also read the weekly tasks in shared lists. To complete a weekly task, or to open **My due tasks** or **Today**, keep the iPhone nearby.
+
+#### Read a list without a connection
+
+The Watch keeps the shared list that you opened last, also when you close Hub. Open the list while you have a connection, for example before you go shopping. If neither your server nor your iPhone can be reached, Hub says **Offline** and shows the list with the time of its last refresh. You can read it for four hours after that refresh.
+
+Without a connection, you cannot add, check off or undo anything. The Watch stores no other lists, weekly tasks or events. While the list is open, Hub looks for a connection, refreshes the list and lets you change it again.
+
+The Watch deletes the stored list:
+
+- after four hours, or the next time you open Hub if it was closed by then
+- when you tap **Turn off**, sign out of Hub or switch the household
+- when its access without iPhone ends, or your server says that you can no longer open the list
+
+If your access ends while the Watch has no connection, the list stays readable until the Watch reaches your server or iPhone, and for four hours at most.
+
+If Hub says that the Watch cannot reach your server, check that the address works outside your home. If your server needs an update, the Watch keeps using your iPhone.
+
+To end this, tap **Turn off** on the same page. Signing out of Hub or switching the household ends it too. If you lose the Watch, open **Settings → Sessions and devices** in Hub or your sessions on the web, and end **Stube on Apple Watch**. Hub does not connect the Watch again by itself.
+
+If the Watch says that access without iPhone ended, turn it on again in Hub. This can happen when the connection drops while the Watch renews its sign-in.
+
+### More about Hub on the Watch
+
 Hub on the Watch is in German when your Watch uses German, and in English otherwise. The language you choose in Hub on the iPhone doesn’t change it.
 
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
@@ -194,7 +226,7 @@ To add a one-time item, tap **Add item**, then **Item name**. Dictate using the 
 
 If you see **Add unconfirmed**, reconnect and refresh. Tap **Retry add** to repeat the same request safely, even if the item already appeared. If you closed the app, refresh and check the list before entering the item again.
 
-Tap the circular arrow to refresh. Tap a one-time item to check it off. Once Hub confirms the change, the item moves to **Done**. Tap it there to undo. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
+Tap the circular arrow to refresh. Tap a one-time item to check it off. Once your server confirms the change, the item moves to **Done**. Tap it there to undo. Other members see it when they refresh. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. When offline, the open list can show one-time items for up to five minutes after the last refresh, or for [four hours](#read-a-list-without-a-connection) if you use the Watch without iPhone. Weekly tasks require a connection.
 
 On **Lists**, open **My due tasks** to see your weekly chores across shared lists, oldest first. Hub uses the date on your iPhone. Tap the circle beside a chore here or in its shared list to complete the displayed date. Hub shows the next due date. If you're more than a week behind, the chore can still be due.
 

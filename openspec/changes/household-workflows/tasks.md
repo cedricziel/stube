@@ -158,11 +158,19 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 14c. Retry a run
 
-- [ ] 14c.1 After 14a and 14b, fail `concurrent_retry_parity_one_effect` and `ended_job_shows_as_failed_and_uncertain` before exposing guarded retry through REST and MCP. A run can stay marked as running after its Job ended, because the worker died, an operator cancelled the Job or the outcome could not be saved. Show such a run as failed and uncertain, and allow its retry. A run whose Job was cancelled before its first attempt never started: show it as failed and not uncertain. Keep an uncertain mark when a retry starts, until the run succeeds. Fail `stale_attempt_cannot_end_a_retried_run`: an attempt from before the retry must not write its outcome on the run. The attempt number starts again with each retry, so the run needs its own retry count.
+- [x] 14c.1 After 14a and 14b, fail `concurrent_retry_parity_one_effect` and `ended_job_shows_as_failed_and_uncertain` before exposing guarded retry through REST and MCP. A run can stay marked as running after its Job ended, because the worker died, an operator cancelled the Job or the outcome could not be saved. Show such a run as failed and uncertain, and allow its retry. A run whose Job was cancelled before its first attempt never started: show it as failed and not uncertain. Keep an uncertain mark when a retry starts, until the run succeeds. Fail `stale_attempt_cannot_end_a_retried_run`: an attempt from before the retry must not write its outcome on the run. The attempt number starts again with each retry, so the run needs its own retry count. Fail `retry_refuses_final_and_hidden_runs`. Store the Job's ID on the run at handoff, and tell clients whether a run can be retried.
 
-## 15. Configure on web
+## 15a. See and switch rules on web
 
-- [ ] 15.1 Fail `web_launcher_to_confirmed_pantry_rule` and `web_revoked_picker_clears` before adding the accessible guided editor and launcher entry. Update UI inventories and verify keyboard navigation.
+- [x] 15a.1 Fail `web_launcher_lists_and_switches_rules` and `web_revoked_rule_clears` before adding the launcher entry and the list of the member's rules. A rule is turned on only after a review of its condition, item and audience from freshly read data, and turned off directly. Update the UI skills and verify keyboard navigation.
+
+## 15b. Create a rule on web
+
+- [x] 15b.1 Fail `web_launcher_to_confirmed_pantry_rule` and `web_revoked_picker_clears` before adding the accessible guided editor. It picks a table, a row, the stock and minimum fields, a shared list and a label, and shows the same review before the member confirms. Creating and turning on are two requests. When the second is refused or unanswered, return to the list, which shows whether the rule is on.
+
+## 15c. Change or delete a rule on web
+
+- [x] 15c.1 Fail `web_edit_discloses_cancelled_work` and `web_delete_asks_first` before adding edit and delete. Editing uses the same guided editor and needs the rule to be off. Say before confirmation that a change cancels additions that are still waiting. A stale revision keeps the draft and offers the newer rule.
 
 ## 16. Recover on web
 

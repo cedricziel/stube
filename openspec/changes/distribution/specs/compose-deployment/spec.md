@@ -152,20 +152,6 @@ The Compose profile `ml` SHALL be off by default; without it `ml` and `ml-models
 - **WHEN** a request reaches `ml` with a token other than the generated one
 - **THEN** the worker answers 401
 
-### Requirement: Geographic data is fetched by a one-shot
-
-The `geo-data` service SHALL run `stube data fetch`, which downloads the datasets in `deploy/image/datasets.lock` into `/data/photos/geonames/` and `/data/photos/basemap/` (file names as in design D16), verifies each SHA-256 and writes a marker. It SHALL mount only the `photos` subpath of `data`, hold no credential and be skipped when `STUBE_GEO_DATA=off`.
-
-#### Scenario: Hash mismatch
-
-- **WHEN** a downloaded dataset differs from its pinned SHA-256
-- **THEN** the partial file is deleted, the service exits non-zero naming the dataset, and `stube` stays healthy
-
-#### Scenario: Already fetched
-
-- **WHEN** the marker matches the lock file
-- **THEN** the service makes no request and exits 0
-
 ### Requirement: Secrets are files, never environment values
 
 The database administrator password SHALL reach `db`, `upgrade` and `restore` through a Compose `secrets:` file read by `POSTGRES_PASSWORD_FILE` and `STUBE_OPS__ADMIN_PASSWORD_FILE`. The server and the backup scheduler SHALL receive no administrator credential. `docker compose config` output and container environments SHALL contain no password.

@@ -24,10 +24,14 @@ it("keeps the note on a connected-drive file inside its grid row", async () => {
   await page.viewport(320, 640);
   const trip = node(folderId(20), "Trip");
   const scans = [30, 31, 32, 33].map((n) =>
-    node(fileId(n), `scanned invitation from the summer party ${String(n)}.pdf`, {
-      media_type: "application/pdf",
-      origin: "external",
-    }),
+    node(
+      fileId(n),
+      `scanned invitation from the summer party ${String(n)}.pdf`,
+      {
+        media_type: "application/pdf",
+        origin: "external",
+      },
+    ),
   );
   const el = document.createElement("div");
   el.style.height = "600px";
@@ -43,7 +47,9 @@ it("keeps the note on a connected-drive file inside its grid row", async () => {
   await waitFor(() => {
     expect(el.querySelectorAll("[data-node]")).toHaveLength(4);
   }, LINK_WINDOW);
-  el.querySelector<HTMLButtonElement>('button[aria-label="Show as grid"]')?.click();
+  el.querySelector<HTMLButtonElement>(
+    'button[aria-label="Show as grid"]',
+  )?.click();
   await waitFor(() => {
     expect(el.querySelector(".tile")).not.toBeNull();
   });
@@ -77,7 +83,10 @@ it("the path of a shared folder is not covered on a small phone", async () => {
   const ctx = filesContext({
     route: `/folder/${costs.id}`,
     session: { kind: "link" },
-    intent: { kind: "open", objects: [{ id: papers.id, type: "files/folder" }] },
+    intent: {
+      kind: "open",
+      objects: [{ id: papers.id, type: "files/folder" }],
+    },
     api: {
       ...folder(papers, [costs]),
       ...folder(costs, [node(fileId(30), "Map.pdf")], [papers]),
@@ -89,7 +98,9 @@ it("the path of a shared folder is not covered on a small phone", async () => {
   cleanup.push(() => handle.unmount());
   // The closed menu's own buttons are there too.
   const shownButtons = () =>
-    [...el.querySelectorAll(".bar button")].filter((one) => one.checkVisibility());
+    [...el.querySelectorAll(".bar button")].filter((one) =>
+      one.checkVisibility(),
+    );
   await waitFor(() => {
     expect(el.querySelectorAll("header nav li")).toHaveLength(2);
     expect(shownButtons()).toHaveLength(3);
@@ -106,29 +117,41 @@ it("the path of a shared folder is not covered on a small phone", async () => {
 it.each([
   [390, ["Name"]],
   [1000, ["Name", "Modified", "Size"]],
-])("the headings of a shared folder at %i px are the ones with a column", async (width, wanted) => {
-  await page.viewport(width, 640);
-  const trip = node(folderId(20), "Trip");
-  const el = document.createElement("div");
-  el.style.height = "600px";
-  document.body.style.margin = "0";
-  document.body.append(el);
-  const ctx = filesContext({
-    session: { kind: "link" },
-    intent: { kind: "open", objects: [{ id: trip.id, type: "files/folder" }] },
-    api: folder(trip, [node(fileId(30), "Map.pdf")]),
-  });
-  const handle = mount(el, ctx);
-  cleanup.push(() => handle.unmount());
-  await waitFor(() => {
-    expect(el.querySelectorAll("[data-node]")).toHaveLength(1);
-  }, LINK_WINDOW);
-  const seen = (selector: string) =>
-    [...el.querySelectorAll<HTMLElement>(selector)].filter((one) => one.checkVisibility());
-  expect(seen(".header button").map((one) => one.textContent.trim())).toEqual(wanted);
-  expect(seen('button[aria-label="More"]')).toHaveLength(width < 560 ? 1 : 0);
-  // The name and one cell for each other heading.
-  expect(seen(".row .title, .row .meta")).toHaveLength(wanted.length);
-  if (import.meta.env["VITE_CAPTURE"])
-    await page.screenshot({ path: `${String(import.meta.env["VITE_CAPTURE"])}/link-${String(width)}.png` });
-});
+])(
+  "the headings of a shared folder at %i px are the ones with a column",
+  async (width, wanted) => {
+    await page.viewport(width, 640);
+    const trip = node(folderId(20), "Trip");
+    const el = document.createElement("div");
+    el.style.height = "600px";
+    document.body.style.margin = "0";
+    document.body.append(el);
+    const ctx = filesContext({
+      session: { kind: "link" },
+      intent: {
+        kind: "open",
+        objects: [{ id: trip.id, type: "files/folder" }],
+      },
+      api: folder(trip, [node(fileId(30), "Map.pdf")]),
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+    await waitFor(() => {
+      expect(el.querySelectorAll("[data-node]")).toHaveLength(1);
+    }, LINK_WINDOW);
+    const seen = (selector: string) =>
+      [...el.querySelectorAll<HTMLElement>(selector)].filter((one) =>
+        one.checkVisibility(),
+      );
+    expect(seen(".header button").map((one) => one.textContent.trim())).toEqual(
+      wanted,
+    );
+    expect(seen('button[aria-label="More"]')).toHaveLength(width < 560 ? 1 : 0);
+    // The name and one cell for each other heading.
+    expect(seen(".row .title, .row .meta")).toHaveLength(wanted.length);
+    if (import.meta.env["VITE_CAPTURE"])
+      await page.screenshot({
+        path: `${String(import.meta.env["VITE_CAPTURE"])}/link-${String(width)}.png`,
+      });
+  },
+);

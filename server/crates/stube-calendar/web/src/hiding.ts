@@ -55,10 +55,13 @@ export class Hiding {
     const save = async () => {
       if (this.#choices.get(id) !== choice) return undefined;
       try {
-        await clientOf(this.#ctx).PATCH("/api/calendar/v1/calendars/{id}/display", {
-          params: { path: { id: local(id) }, header: newKey() },
-          body: { hidden },
-        });
+        await clientOf(this.#ctx).PATCH(
+          "/api/calendar/v1/calendars/{id}/display",
+          {
+            params: { path: { id: local(id) }, header: newKey() },
+            body: { hidden },
+          },
+        );
       } catch (error) {
         // A newer choice, or an empty page, has no use for this answer.
         if (this.#choices.get(id) !== choice) return undefined;
@@ -94,7 +97,8 @@ export class Hiding {
       if (this.#choices.get(id) === choice) this.#choices.delete(id);
     for (const { id, hidden } of places) {
       const choice = this.#choices.get(id);
-      if (choice?.state === "here" && choice.hidden === hidden) this.#choices.delete(id);
+      if (choice?.state === "here" && choice.hidden === hidden)
+        this.#choices.delete(id);
     }
   }
 

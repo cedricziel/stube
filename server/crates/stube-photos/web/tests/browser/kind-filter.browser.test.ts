@@ -39,13 +39,18 @@ afterEach(async () => {
 });
 
 const json = (body: unknown, etag: string) =>
-  new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag } });
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json", etag },
+  });
 
 /** A library the server filters by `kind`, as it does. */
 function start(items: Tile[], route = "/") {
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+  });
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
     const kind = url.searchParams.get("kind");
@@ -55,7 +60,13 @@ function start(items: Tile[], route = "/") {
         json(
           {
             buckets: shown.length
-              ? [{ key: "2026-07", count: shown.length, etag: `"b-${kind ?? "all"}"` }]
+              ? [
+                  {
+                    key: "2026-07",
+                    count: shown.length,
+                    etag: `"b-${kind ?? "all"}"`,
+                  },
+                ]
               : [],
           },
           `"l-${kind ?? "all"}"`,
@@ -74,11 +85,17 @@ function start(items: Tile[], route = "/") {
 }
 
 const options = () => [...document.querySelectorAll('[role="option"]')];
-const radio = (name: string) => screen.getByRole<HTMLInputElement>("radio", { name });
+const radio = (name: string) =>
+  screen.getByRole<HTMLInputElement>("radio", { name });
 
 describe("Photos media type filter in a real browser", () => {
   it("kind_filter_by_keyboard", async () => {
-    start([tile(1, "photo"), tile(2, "video"), tile(3, "photo"), tile(4, "video")]);
+    start([
+      tile(1, "photo"),
+      tile(2, "video"),
+      tile(3, "photo"),
+      tile(4, "video"),
+    ]);
     await waitFor(() => {
       expect(options()).toHaveLength(4);
     });
@@ -90,7 +107,11 @@ describe("Photos media type filter in a real browser", () => {
       expect(radio("Photos").checked).toBe(true);
       expect(options()).toHaveLength(2);
     });
-    expect(options().every((option) => option.getAttribute("aria-label")?.startsWith("Photo"))).toBe(true);
+    expect(
+      options().every((option) =>
+        option.getAttribute("aria-label")?.startsWith("Photo"),
+      ),
+    ).toBe(true);
     expect(document.activeElement).toBe(radio("Photos"));
 
     await userEvent.keyboard("{ArrowRight}");
@@ -98,7 +119,11 @@ describe("Photos media type filter in a real browser", () => {
       expect(radio("Videos").checked).toBe(true);
       expect(options()).toHaveLength(2);
     });
-    expect(options().every((option) => option.getAttribute("aria-label")?.startsWith("Video"))).toBe(true);
+    expect(
+      options().every((option) =>
+        option.getAttribute("aria-label")?.startsWith("Video"),
+      ),
+    ).toBe(true);
 
     await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
     await waitFor(() => {
@@ -144,7 +169,9 @@ describe("Photos media type filter in a real browser", () => {
         expect(across && down).toBe(false);
       });
     });
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+      document.documentElement.clientWidth,
+    );
     expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
 
     // Every control can be reached by keyboard and is on screen when it has the focus.

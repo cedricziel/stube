@@ -92,9 +92,7 @@ function open(
   const ctx = filesContext({
     route: options.route ?? `/folder/${DOCS.id}`,
     api: routes,
-    ...(options.account
-      ? { session: { accountId: options.account } }
-      : {}),
+    ...(options.account ? { session: { accountId: options.account } } : {}),
   });
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
@@ -289,7 +287,9 @@ describe("Files clipboard", () => {
     const { data } = await take(win, "cut", A);
     fireEvent.paste(win.root(), { clipboardData: data });
     await waitFor(() => {
-      expect(win.toasts().at(-1)).toBe("These items are already in this folder.");
+      expect(win.toasts().at(-1)).toBe(
+        "These items are already in this folder.",
+      );
     });
     expect(win.sent).toEqual([]);
   });
@@ -305,7 +305,9 @@ describe("Files clipboard", () => {
     await win.list();
     fireEvent.paste(win.root(), { clipboardData: data });
     await waitFor(() => {
-      expect(win.toasts().at(-1)).toBe("These items are already in this folder.");
+      expect(win.toasts().at(-1)).toBe(
+        "These items are already in this folder.",
+      );
     });
     expect(win.sent).toEqual([]);
   });
@@ -333,7 +335,9 @@ describe("Files clipboard", () => {
     );
     // The item is still selected: copying it is allowed.
     const data = clipboard();
-    expect(fireEvent.copy(await win.list(), { clipboardData: data })).toBe(false);
+    expect(fireEvent.copy(await win.list(), { clipboardData: data })).toBe(
+      false,
+    );
     expect(data.held.has(MARKER)).toBe(true);
   });
 
@@ -381,8 +385,15 @@ describe("Files clipboard", () => {
     for (const data of [
       clipboard({ "text/plain": A.id }),
       clipboard({ [MARKER]: "guessed" }),
-      clipboard({ [MARKER]: JSON.stringify([{ id: A.id, type: "files/file" }]) }),
-      clipboard({ "application/x-stube-object": JSON.stringify({ v: 1, items: [{ id: A.id, type: "files/file" }] }) }),
+      clipboard({
+        [MARKER]: JSON.stringify([{ id: A.id, type: "files/file" }]),
+      }),
+      clipboard({
+        "application/x-stube-object": JSON.stringify({
+          v: 1,
+          items: [{ id: A.id, type: "files/file" }],
+        }),
+      }),
     ]) {
       expect(fireEvent.paste(win.root(), { clipboardData: data })).toBe(true);
     }
@@ -408,7 +419,9 @@ describe("Files clipboard", () => {
     await win.select(A); // clears a.pdf from the selection again
     const second = await take(win, "copy", B);
     await win.goto(ARCHIVE);
-    expect(fireEvent.paste(win.root(), { clipboardData: first.data })).toBe(true);
+    expect(fireEvent.paste(win.root(), { clipboardData: first.data })).toBe(
+      true,
+    );
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(win.sent).toEqual([]);
     fireEvent.paste(win.root(), { clipboardData: second.data });
@@ -457,7 +470,11 @@ it("preview_keeps_clipboard_commands_out_of_the_underlying_folder", async () => 
   expect(fireEvent.copy(preview, { clipboardData: clipboard() })).toBe(true);
   expect(folderWindow.sent).toEqual([]);
   fireEvent.keyDown(preview, { key: "Escape" });
-  await waitFor(() => { expect(folderWindow.el.querySelector(".preview")).toBeNull(); });
+  await waitFor(() => {
+    expect(folderWindow.el.querySelector(".preview")).toBeNull();
+  });
   fireEvent.paste(list, { clipboardData: data });
-  await waitFor(() => { expect(folderWindow.sent).toEqual([patch(A, ARCHIVE.id)]); });
+  await waitFor(() => {
+    expect(folderWindow.sent).toEqual([patch(A, ARCHIVE.id)]);
+  });
 });

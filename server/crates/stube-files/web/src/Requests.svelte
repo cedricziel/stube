@@ -149,7 +149,7 @@
         {t.unread}
       </p>{/if}
     {#each links as link (link.id)}
-      {@const reference = link.id.slice(-8)}
+      {const reference = $derived(link.id.slice(-8))}
       <div class="request">
         <div>
           {link.object.title}

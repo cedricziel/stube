@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { en } from "../src/texts/en.ts";
 import { buildSharePage } from "../vite/share.ts";
 import { buildShell, type BuiltShell } from "./build.ts";
 
@@ -24,6 +25,15 @@ describe("share page", () => {
     // One hash in the Content-Security-Policy has to cover both.
     expect(importMap("share.html")).toBe(importMap("index.html"));
     expect(shell.read("share.html")).not.toContain("manifest.webmanifest");
+  });
+
+  it("leaves the desktop's texts out", () => {
+    const entry = /src="\/(assets\/share-[^"]+\.js)"/.exec(
+      shell.read("share.html"),
+    )?.[1];
+    expect(shell.read(entry ?? "missing")).not.toContain(
+      en.notifications.dismissed,
+    );
   });
 
   /** A part loaded later can fail on a weak signal, and cannot be asked for again. */

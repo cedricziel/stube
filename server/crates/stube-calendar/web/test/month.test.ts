@@ -31,9 +31,7 @@ function household() {
 test("marks today and lists its events", async () => {
   const view = household().open();
   await view.findByText("Zahnärztin", { selector: "button" });
-  expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
-    "Mar 2027",
-  );
+  expect(view.getByRole("heading", { level: 2 }).textContent).toBe("Mar 2027");
   const today = view.getByRole("button", { current: "date" });
   expect(today.getAttribute("aria-label")).toBe(
     "Wednesday, 17 March 2027, today, 1 event",
@@ -61,9 +59,7 @@ test("moves by month and back to Today", async () => {
   expect(fake.asked[0]?.get("to")).toBe("2027-04-05");
   await fireEvent.click(view.getByRole("button", { name: "Next month" }));
   await view.findByRole("button", { name: "Friday, 9 April 2027, 1 event" });
-  expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
-    "Apr 2027",
-  );
+  expect(view.getByRole("heading", { level: 2 }).textContent).toBe("Apr 2027");
   expect(view.queryByText("Zahnärztin")).toBeNull();
   await fireEvent.click(view.getByRole("button", { name: "Previous month" }));
   await fireEvent.click(view.getByRole("button", { name: "Previous month" }));

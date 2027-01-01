@@ -59,7 +59,9 @@
   const id = $props.id();
   const task = $derived(tasks.find((task) => task.id === asked?.id));
   const list = $derived(lists.find((list) => list.id === asked?.id));
-  const name = $derived(task?.title ?? task?.label ?? (list ? listName(list) : ""));
+  const name = $derived(
+    task?.title ?? task?.label ?? (list ? listName(list) : ""),
+  );
 
   export function ask(item: Element, at: Point): boolean {
     asked = { id: item.getAttribute("data-item") ?? "", at };
@@ -80,10 +82,7 @@
   /** With more lists than this, a line of its own for each would hide the rest of the menu. */
   const MOST_LISTS = 5;
 
-  function moveItems(
-    task: T,
-    called: (list: string) => string,
-  ): MenuItem[] {
+  function moveItems(task: T, called: (list: string) => string): MenuItem[] {
     return lists
       .filter((list) => list.id !== current?.id && changes(list))
       .map((list) => ({

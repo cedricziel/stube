@@ -53,27 +53,27 @@
   );
 </script>
 
-<div class="frame" class:narrow bind:this={frame}>
-<div class="cover" data-album-header data-plain={pictured ? undefined : ""}>
-  {#if pictured && source}
-    <img
-      src={source}
-      alt=""
-      onerror={() => {
-        broken = source;
-      }}
-    />
-  {/if}
-  <div class="caption">
-    <div class="words">
-      <h1 tabindex="-1" data-album-heading bind:this={heading}>{title}</h1>
-      <!-- Kept while unknown, so that nothing moves when it arrives. -->
-      <p data-album-contents>{contents}</p>
+<div class={["frame", { narrow }]} bind:this={frame}>
+  <div class="cover" data-album-header data-plain={pictured ? undefined : ""}>
+    {#if pictured && source}
+      <img
+        src={source}
+        alt=""
+        onerror={() => {
+          broken = source;
+        }}
+      />
+    {/if}
+    <div class="caption">
+      <div class="words">
+        <h1 tabindex="-1" data-album-heading bind:this={heading}>{title}</h1>
+        <!-- Kept while unknown, so that nothing moves when it arrives. -->
+        <p data-album-contents>{contents}</p>
+      </div>
+      {#if !narrow}{@render audience()}{/if}
     </div>
-    {#if !narrow}{@render audience()}{/if}
   </div>
-</div>
-{#if narrow}{@render audience()}{/if}
+  {#if narrow}{@render audience()}{/if}
 </div>
 
 {#snippet audience()}
@@ -85,9 +85,13 @@
       {:else}
         <span class="initials" aria-hidden="true">
           {#each people.slice(0, SHOWN) as name, index (index)}
-            <span data-initial>{String.fromCodePoint(name.codePointAt(0) ?? 63).toUpperCase()}</span>
+            <span data-initial>
+              {String.fromCodePoint(name.codePointAt(0) ?? 63).toUpperCase()}
+            </span>
           {/each}
-          {#if people.length > SHOWN}<span data-initial>+{people.length - SHOWN}</span>{/if}
+          {#if people.length > SHOWN}<span data-initial>
+              +{people.length - SHOWN}
+            </span>{/if}
         </span>
       {/if}
     </div>

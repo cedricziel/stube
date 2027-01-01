@@ -2,13 +2,7 @@ import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
-import {
-  SPACES,
-  fileId,
-  filesContext,
-  node,
-  nodePath,
-} from "./fixtures.ts";
+import { SPACES, fileId, filesContext, node, nodePath } from "./fixtures.ts";
 import type { SaveResult } from "@stube/sdk";
 
 const ARCHIVE = node(fileId(42), "archive.7z", {
@@ -91,7 +85,9 @@ describe("Download in a host with a save dialog", () => {
   });
 
   it("a_cancelled_save_shows_nothing", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const error = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
     const { el, ctx } = open(
       ARCHIVE,
       vi.fn().mockResolvedValue({ saved: false }),
@@ -166,11 +162,11 @@ describe("Download in a host without a save dialog", () => {
       Reflect.deleteProperty(URL, "revokeObjectURL");
     });
     const clicked: { href: string; download: string }[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
-      function (this: HTMLAnchorElement) {
-        clicked.push({ href: this.href, download: this.download });
-      },
-    );
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push({ href: this.href, download: this.download });
+    });
     const { el, ctx } = open(ARCHIVE, undefined, {
       [download(ARCHIVE.id)]: () => new Response("bytes"),
     });

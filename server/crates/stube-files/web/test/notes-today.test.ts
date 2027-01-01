@@ -20,8 +20,12 @@ function open(server: NotesServer) {
 }
 
 const daily = (server: NotesServer) => {
-  const folders = [...server.folders].filter(([, { name }]) => name === "Daily");
-  return folders.flatMap(([id]) => [...server.files.values()].filter(({ parent }) => parent === id));
+  const folders = [...server.folders].filter(
+    ([, { name }]) => name === "Daily",
+  );
+  return folders.flatMap(([id]) =>
+    [...server.files.values()].filter(({ parent }) => parent === id),
+  );
 };
 
 describe("The note for today", () => {
@@ -29,7 +33,8 @@ describe("The note for today", () => {
     const server = filled();
     const { ui } = open(server);
     await ui.findByRole("tree");
-    const today = () => fireEvent.click(ui.getByRole("button", { name: "Today" }));
+    const today = () =>
+      fireEvent.click(ui.getByRole("button", { name: "Today" }));
     today();
     const area = await ui.findByRole("textbox");
     expect(server.folders.size).toBe(1);
@@ -61,7 +66,11 @@ describe("The note for today", () => {
 
   it("a_viewer_is_offered_no_new_one", async () => {
     const server = filled();
-    server.books.splice(0, 1, ...server.books.slice(0, 1).map((one) => ({ ...one, can_edit: false })));
+    server.books.splice(
+      0,
+      1,
+      ...server.books.slice(0, 1).map((one) => ({ ...one, can_edit: false })),
+    );
     const { ui, calls } = open(server);
     await ui.findByRole("tree");
     fireEvent.click(ui.getByRole("button", { name: "Today" }));

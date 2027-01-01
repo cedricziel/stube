@@ -48,9 +48,7 @@
   label={fields.repeats}
   disabled={locked}
   options={[
-    ...(custom
-      ? [{ value: "custom" as const, label: t.customBefore }]
-      : []),
+    ...(custom ? [{ value: "custom" as const, label: t.customBefore }] : []),
     { value: "never", label: t.never },
     { value: "daily", label: t.daily },
     { value: "weekly", label: t.weekly },
@@ -73,7 +71,7 @@
       <fieldset>
         <legend>{t.weekdays}</legend>
         {#each week as { value, label } (value)}
-          {@const starts = value === weekday(draft.startDay)}
+          {const starts = $derived(value === weekday(draft.startDay))}
           <Checkbox
             {label}
             checked={chosenDays(draft).includes(value)}

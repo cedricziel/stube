@@ -171,7 +171,9 @@ function fits(): void {
 async function selectMonth(): Promise<void> {
   // Only the rows in view are drawn; the month selects all of them.
   await waitFor(() => {
-    expect(document.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('[role="option"]').length).toBeGreaterThan(
+      0,
+    );
   });
   await userEvent.click(screen.getByRole("button", { name: "Select" }));
   const month = /^Select [A-Z][a-z]+ 20\d\d$/;
@@ -192,10 +194,14 @@ const place = (node: Element): number[] => {
 /** The album's download: its own button where there is room, else an entry of its "More". */
 async function pressAlbumDownload(width: number): Promise<void> {
   if (width < 496) {
-    await userEvent.click(await screen.findByRole("button", { name: "More album actions" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More album actions" }),
+    );
   }
   await userEvent.click(
-    await screen.findByRole(width < 496 ? "menuitem" : "button", { name: "Download album" }),
+    await screen.findByRole(width < 496 ? "menuitem" : "button", {
+      name: "Download album",
+    }),
   );
 }
 
@@ -209,9 +215,14 @@ async function noteMovesNothing(
 ): Promise<void> {
   const container = document.querySelector(row);
   if (!container) throw new Error(`no ${row}`);
-  const own = row === ".head" ? ":scope > button, :scope > span > button" : ":scope > button";
+  const own =
+    row === ".head"
+      ? ":scope > button, :scope > span > button"
+      : ":scope > button";
   const buttons = () =>
-    [...container.querySelectorAll(own)].filter((b) => !b.closest("[data-download-note]"));
+    [...container.querySelectorAll(own)].filter(
+      (b) => !b.closest("[data-download-note]"),
+    );
   // The button is fetched when first shown, and the row is fitted again once it is there.
   await screen.findByRole("button", { name });
   await waitFor(() => {
@@ -232,7 +243,10 @@ async function noteMovesNothing(
   );
   // On a phone the album's row reaches into the margin, and the note is set in line with the page.
   const line = note.closest("[data-download-note]");
-  const inset = row === ".head" && line ? Number.parseFloat(getComputedStyle(line).paddingLeft) : 0;
+  const inset =
+    row === ".head" && line
+      ? Number.parseFloat(getComputedStyle(line).paddingLeft)
+      : 0;
   expect(Math.round(box.left)).toBe(
     Math.round(container.getBoundingClientRect().left + inset),
   );
@@ -289,7 +303,9 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
 
   it("an_album_downloads_from_its_header_and_fits", async () => {
     await open(`/albums/${encodeURIComponent(ALBUM)}`, width);
-    await screen.findByRole("button", { name: width < 496 ? "More album actions" : "Download album" });
+    await screen.findByRole("button", {
+      name: width < 496 ? "More album actions" : "Download album",
+    });
     fits();
 
     await pressAlbumDownload(width);
@@ -323,7 +339,9 @@ describe.runIf(import.meta.env["VITE_CAPTURE"])("The pictures", () => {
     root.style.height = "560px";
     if (select) await selectMonth();
     await userEvent.click(
-      await screen.findByRole("button", { name: select ? "Download" : "Download album" }),
+      await screen.findByRole("button", {
+        name: select ? "Download" : "Download album",
+      }),
     );
     await expect.element(page.getByText(/Downloading 12 items/)).toBeVisible();
     await Promise.all(

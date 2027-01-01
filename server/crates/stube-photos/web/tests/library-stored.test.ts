@@ -6,7 +6,8 @@ import { libraryServer } from "./library-server.ts";
 import { problem } from "./upload-fake.ts";
 
 const hash = (text: string): Promise<string> => blake3Hex(new Blob([text]));
-const videos = async (...texts: string[]): Promise<Set<string>> => new Set(await Promise.all(texts.map(hash)));
+const videos = async (...texts: string[]): Promise<Set<string>> =>
+  new Set(await Promise.all(texts.map(hash)));
 const asking = (server: ReturnType<typeof libraryServer>): Asking => ({
   api: server.api,
   signal: new AbortController().signal,
@@ -24,17 +25,30 @@ it("copies_are_found_with_what_lies_beside_them", async () => {
   await server.put("Phone/b.jpg", "B");
   await server.put("Shared/c.jpg", "C");
   await server.put("Phone/live.heic", "still");
-  server.state.shared.add(server.nodes.find((n) => n.name === "Shared")?.id ?? "");
-  const [a, b, c, still, clip] = await Promise.all(["A", "B", "C", "still", "clip"].map(hash));
-  const assets = new Map([a, b, c, still].map((one) => [one ?? "", server.state.library.get(one ?? "") ?? ""]));
+  server.state.shared.add(
+    server.nodes.find((n) => n.name === "Shared")?.id ?? "",
+  );
+  const [a, b, c, still, clip] = await Promise.all(
+    ["A", "B", "C", "still", "clip"].map(hash),
+  );
+  const assets = new Map(
+    [a, b, c, still].map((one) => [
+      one ?? "",
+      server.state.library.get(one ?? "") ?? "",
+    ]),
+  );
   // The lookup answers the photo for the video of a Live Photo.
-  assets.set(clip ?? "", server.state.library.get(still ?? "") ?? "").set("deleted", "asset-gone");
+  assets
+    .set(clip ?? "", server.state.library.get(still ?? "") ?? "")
+    .set("deleted", "asset-gone");
 
   const copies = await findCopies(asking(server), assets, await videos("clip"));
 
   const beside = (of = ""): unknown => {
     const copy = copies.get(of);
-    return typeof copy === "object" ? [copy.name, xmpBeside(copy.folder, copy.name).length > 0] : copy;
+    return typeof copy === "object"
+      ? [copy.name, xmpBeside(copy.folder, copy.name).length > 0]
+      : copy;
   };
   expect([a, b, c, still, clip, "deleted"].map(beside)).toEqual([
     ["a.jpg", true],
@@ -44,18 +58,31 @@ it("copies_are_found_with_what_lies_beside_them", async () => {
     "clip",
     "gone",
   ]);
-  const listings = server.state.calls.filter((call) => call.route.endsWith("/children"));
+  const listings = server.state.calls.filter((call) =>
+    call.route.endsWith("/children"),
+  );
   expect(listings).toHaveLength(1);
-  expect(server.state.calls.some((call) => call.route.startsWith("POST /api/files/v1/f"))).toBe(false);
+  expect(
+    server.state.calls.some((call) =>
+      call.route.startsWith("POST /api/files/v1/f"),
+    ),
+  ).toBe(false);
 });
 
 it("a_large_folder_is_listed_two_hundred_at_a_time", async () => {
   const server = libraryServer();
-  for (let n = 0; n < 201; n += 1) await server.put(`Phone/${String(n)}.jpg`, String(n));
+  for (let n = 0; n < 201; n += 1)
+    await server.put(`Phone/${String(n)}.jpg`, String(n));
   const [last, asset] = [...server.state.library].at(-1) ?? ["", ""];
-  const copies = await findCopies(asking(server), new Map([[last, asset]]), new Set());
+  const copies = await findCopies(
+    asking(server),
+    new Map([[last, asset]]),
+    new Set(),
+  );
   expect(copies.get(last)).toMatchObject({ name: "200.jpg" });
-  expect(server.state.calls.filter((call) => call.route.endsWith("/children"))).toHaveLength(2);
+  expect(
+    server.state.calls.filter((call) => call.route.endsWith("/children")),
+  ).toHaveLength(2);
 });
 
 it("changed_content_is_not_called_a_live_photo", async () => {
@@ -68,7 +95,11 @@ it("changed_content_is_not_called_a_live_photo", async () => {
     [old ?? "", asset ?? ""],
     [clip ?? "", video ?? ""],
   ]);
-  const copies = await findCopies(asking(server), assets, await videos("old video"));
+  const copies = await findCopies(
+    asking(server),
+    assets,
+    await videos("old video"),
+  );
   expect([...copies.values()]).toEqual(["changed", "changed"]);
 });
 
@@ -83,17 +114,32 @@ it.each(["/api/photos/v1/assets/", "/api/files/v1/nodes/stat", "/children"])(
     server.state.on = ({ route }) => {
       if (!route.includes(path)) return null;
       const about =
-        path === "/children" ? `/${phone?.id.split(":").pop() ?? ""}/children` : path.endsWith("stat") ? "" : (a ?? "");
+        path === "/children"
+          ? `/${phone?.id.split(":").pop() ?? ""}/children`
+          : path.endsWith("stat")
+            ? ""
+            : (a ?? "");
       return route.includes(about) ? problem(500) : null;
     };
-    const copies = await findCopies(asking(server), server.state.library, new Set());
+    const copies = await findCopies(
+      asking(server),
+      server.state.library,
+      new Set(),
+    );
     expect(copies.get(a ?? "")).toBe("unanswered");
     // One request asks for a hundred places.
-    if (!path.endsWith("stat")) expect(copies.get(b ?? "")).toMatchObject({ name: "b.jpg" });
+    if (!path.endsWith("stat"))
+      expect(copies.get(b ?? "")).toMatchObject({ name: "b.jpg" });
 
-    server.state.on = ({ route }) => (route.includes(path) ? new TypeError("offline") : null);
-    await expect(findCopies(asking(server), server.state.library, new Set())).rejects.toThrow("offline");
-    server.state.on = ({ route }) => (route.includes(path) ? problem(401) : null);
-    await expect(findCopies(asking(server), server.state.library, new Set())).rejects.toThrow();
+    server.state.on = ({ route }) =>
+      route.includes(path) ? new TypeError("offline") : null;
+    await expect(
+      findCopies(asking(server), server.state.library, new Set()),
+    ).rejects.toThrow("offline");
+    server.state.on = ({ route }) =>
+      route.includes(path) ? problem(401) : null;
+    await expect(
+      findCopies(asking(server), server.state.library, new Set()),
+    ).rejects.toThrow();
   },
 );

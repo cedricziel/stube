@@ -1,5 +1,11 @@
 import type { ModuleContext } from "@stube/sdk";
-import { fileContent, listChildren, listFolders, listSpaces, type FileNode } from "./api.ts";
+import {
+  fileContent,
+  listChildren,
+  listFolders,
+  listSpaces,
+  type FileNode,
+} from "./api.ts";
 
 export interface Match {
   supplier: string;

@@ -132,18 +132,17 @@
     fresh && begun ? books?.find((one) => one.id === begun?.book) : book,
   );
   const whoOf = (one: Notebook | undefined): string =>
-    !one?.shared
-      ? t.who.alone
-      : one.own
-        ? t.who.others
-        : t.who.shared;
+    !one?.shared ? t.who.alone : one.own ? t.who.others : t.who.shared;
   /** A text that could not be saved, and whose notebook is gone. */
   const astray = $derived(books && desk.astray(books));
   /** A text from the device that Notes does not save by itself, and whether the person looks at it. */
   const gone = $derived(desk.gone);
   let rescuing = $state(false);
   /** The person has the text elsewhere, so it leaves the device. */
-  function rescued(id: string, saved?: { readonly book: string; readonly note: string }): void {
+  function rescued(
+    id: string,
+    saved?: { readonly book: string; readonly note: string },
+  ): void {
     rescuing = false;
     desk.drop(id);
     if (!saved) return;
@@ -404,7 +403,8 @@
   function follow(link: NoteLink | PathLink, from: string): void {
     if ("path" in link) {
       void followPath(link, from).catch((error: unknown) => {
-        if (!ctx.signal.aborted) ctx.toast(t.problem(error).title, { kind: "error" });
+        if (!ctx.signal.aborted)
+          ctx.toast(t.problem(error).title, { kind: "error" });
       });
       return;
     }
@@ -423,9 +423,7 @@
     }
     // The list leaves such a note out, so the link would never lead to it.
     if (name.split("/").some((part) => part.trim().startsWith("."))) {
-      ctx.toast(
-        t.hidden,
-      );
+      ctx.toast(t.hidden);
       return;
     }
     begun = {
@@ -442,15 +440,24 @@
   async function followPath(link: PathLink, from: string): Promise<void> {
     if (!current || !book) return;
     const [here, tree] = [route.path, current];
-    const above = [from, ...tree.above(from).map(({ id }) => id), ...(from === book.id ? [] : [book.id])];
+    const above = [
+      from,
+      ...tree.above(from).map(({ id }) => id),
+      ...(from === book.id ? [] : [book.id]),
+    ];
     // `/` starts at another place than the notebook.
-    const known = link.path.startsWith("/") ? undefined : tree.at(link.path, from);
-    const found = known ?? (await fileAt(ctx.api, link.path, above, ctx.signal));
+    const known = link.path.startsWith("/")
+      ? undefined
+      : tree.at(link.path, from);
+    const found =
+      known ?? (await fileAt(ctx.api, link.path, above, ctx.signal));
     if (route.path !== here) return;
-    if (typeof found !== "object") ctx.toast(unopened(link, found, "notebook", n.links));
+    if (typeof found !== "object")
+      ctx.toast(unopened(link, found, "notebook", n.links));
     else if (tree.get(found.id)) show(found.id, link.heading);
     // What was typed is saved first. The page says it when that fails.
-    else if ((await settle()) && route.path === here) void ctx.openModule("files", `/file/${found.id}`);
+    else if ((await settle()) && route.path === here)
+      void ctx.openModule("files", `/file/${found.id}`);
   }
 
   /** The note for today, or a new one that is made when something is written in it. */
@@ -526,12 +533,9 @@
     }
     if (kept || warned) return true;
     warned = true;
-    ctx.toast(
-      t.unsaved,
-      {
-        kind: "error",
-      },
-    );
+    ctx.toast(t.unsaved, {
+      kind: "error",
+    });
     return false;
   }
   /** Takes the pane away for a moment, which saves what is in it. */
@@ -568,7 +572,7 @@
   {/key}
 {/if}
 
-<div class="notes" class:narrow bind:clientWidth={width}>
+<div class={["notes", { narrow }]} bind:clientWidth={width}>
   {#if problem && !books}
     <ProblemView {problem} onretry={() => void start()} />
   {:else if !books}
@@ -627,8 +631,14 @@
         {/if}
         {#if gone}
           <div class="astray" role="alert">
-            <p>{(gone.maybe ? n.rescue.maybeLine : n.rescue.line)(titleOf(gone.draft.name))}</p>
-            <Button size="sm" onclick={() => (rescuing = true)}>{n.rescue.show}</Button>
+            <p>
+              {(gone.maybe ? n.rescue.maybeLine : n.rescue.line)(
+                titleOf(gone.draft.name),
+              )}
+            </p>
+            <Button size="sm" onclick={() => (rescuing = true)}>
+              {n.rescue.show}
+            </Button>
           </div>
         {/if}
         {#if problem}
@@ -727,11 +737,7 @@
             />
           {/key}
         {:else if note && current}
-          <EmptyState
-            icon="file-text"
-            title={t.gone}
-            description={t.goneAbout}
-          >
+          <EmptyState icon="file-text" title={t.gone} description={t.goneAbout}>
             {#snippet actions()}
               {#if narrow && book}
                 <Button

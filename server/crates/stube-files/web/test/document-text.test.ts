@@ -252,7 +252,10 @@ describe("A letter on the web", () => {
   ])("%s of type %s is read: %s", async (name, media_type, read) => {
     const file: FileNode = { ...LETTER, name, media_type };
     const { el } = open(text([{ kind: "paragraph", text: "Dear" }]), { file });
-    await says(el, read ? TEXT_ONLY : name.endsWith("xlsx") ? VALUES : DOWNLOAD);
+    await says(
+      el,
+      read ? TEXT_ONLY : name.endsWith("xlsx") ? VALUES : DOWNLOAD,
+    );
   });
 
   it("a_guest_downloads_a_letter", async () => {
@@ -289,14 +292,16 @@ describe("A table on the web", () => {
         { kind: "heading", level: 1, text: "Household" },
         {
           kind: "table",
-          rows: [
-            ["Item", "Cost"],
-            ["Rent", "950"],
-            ["Power"],
-          ],
+          rows: [["Item", "Cost"], ["Rent", "950"], ["Power"]],
         },
         { kind: "heading", level: 1, text: "Garden" },
-        { kind: "table", rows: [["", "Plan 2027"], ["Seeds", "", "12.5"]] },
+        {
+          kind: "table",
+          rows: [
+            ["", "Plan 2027"],
+            ["Seeds", "", "12.5"],
+          ],
+        },
         { kind: "heading", level: 1, text: "Later" },
       ]),
       { file: BUDGET },
@@ -327,7 +332,7 @@ describe("A table on the web", () => {
           kind: "table",
           rows: [
             [HARMFUL, "https://evil.example/login"],
-            [HARMFUL, "=HYPERLINK(\"https://evil.example\")"],
+            [HARMFUL, '=HYPERLINK("https://evil.example")'],
           ],
         },
       ]),
@@ -437,10 +442,16 @@ describe("A CSV file on the web", () => {
   it.each([
     ["Windows-1252", [], (code: number) => [code]],
     ["UTF-16", [0xff, 0xfe], (code: number) => [code & 0xff, code >> 8]],
-    ["big-endian UTF-16", [0xfe, 0xff], (code: number) => [code >> 8, code & 0xff]],
+    [
+      "big-endian UTF-16",
+      [0xfe, 0xff],
+      (code: number) => [code >> 8, code & 0xff],
+    ],
   ])("umlauts_are_right_in_a_csv_in_%s", async (_, mark, write) => {
     const source = "Name;Straße\nMüller;Bäckerweg 3\n";
-    const codes = Array.from({ length: source.length }, (_, at) => source.charCodeAt(at));
+    const codes = Array.from({ length: source.length }, (_, at) =>
+      source.charCodeAt(at),
+    );
     const bytes = codes.flatMap((code) => write(code));
     const el = csv(Uint8Array.from([...mark, ...bytes]));
     const found = await waitFor(() => table(el, "budget.csv"));
@@ -454,7 +465,8 @@ describe("A CSV file on the web", () => {
       ["Rent", "a, b"],
       ["Power", "c, d"],
     ];
-    const joined = (sign: string) => rows.map((row) => row.join(sign)).join("\n");
+    const joined = (sign: string) =>
+      rows.map((row) => row.join(sign)).join("\n");
     expect(cells(joined(";"))).toEqual(rows);
     expect(cells(joined("\t"), "a.tsv")).toEqual(rows);
     expect(cells("Item,Note\nRent,a; b\nPower,c")).toEqual([

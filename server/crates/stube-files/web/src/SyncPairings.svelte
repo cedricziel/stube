@@ -166,10 +166,7 @@
       );
       keys[attempt] = undefined;
       said = {
-        text:
-          state === "stopped"
-            ? t.stop.already(name)
-            : t.stop.asked(name),
+        text: state === "stopped" ? t.stop.already(name) : t.stop.asked(name),
         hidden: true,
       };
     } catch (error) {
@@ -206,12 +203,13 @@
 </script>
 
 <p role="status">
-  {#if loading}{t.list.checking}{:else if failed}{t.list.unavailable}{:else if rows?.length === 0}{t.list.none}{/if}
+  {#if loading}{t.list.checking}{:else if failed}{t.list
+      .unavailable}{:else if rows?.length === 0}{t.list.none}{/if}
 </p>
 <p
   role="status"
   tabindex="-1"
-  class:hidden={outcome?.hidden && rows !== null}
+  class={{ hidden: outcome?.hidden && rows !== null }}
   bind:this={announcement}
 >
   {outcome?.text}
@@ -220,7 +218,7 @@
   <h3 id="{uid}-macs">{t.list.title}</h3>
   <ul aria-labelledby="{uid}-macs" bind:this={list}>
     {#each rows as mac (mac.pairing_id)}
-      {@const name = nameOf(mac)}
+      {const name = $derived(nameOf(mac))}
       <li tabindex="-1" data-pairing={mac.pairing_id}>
         <p class="name">{name}</p>
         {#if mac.state === "stop_requested"}

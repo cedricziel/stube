@@ -84,12 +84,13 @@ void main() {
   Future<void> sync(
     List<PhoneAlbumContents> albums, {
     Map<String, String> uploaded = const {'l1': 'h1', 'l2': 'h2'},
+    Set<String>? onPhone,
   }) => PhoneAlbumSync(
     record: record(),
     remote: stube,
     deviceName: 'Test phone',
     wanted: () => record().enabled(selected: true),
-  ).sync(albums, uploaded);
+  ).sync(albums, uploaded, onPhone: onPhone);
 
   test('setting_is_on_for_selected_and_off_for_all', () async {
     expect(await record().enabled(selected: true), isTrue);
@@ -301,6 +302,137 @@ void main() {
 
     expect(stube.created, ['Camera']);
     expect(stube.albums, isEmpty);
+  });
+
+  // Turning Shared Albums off and on again gives the album and its items new ids on the phone.
+  group('a shared album that comes back under another id', () {
+    PhoneAlbumContents shared(String id, Set<String> assets, [String? name]) =>
+        PhoneAlbumContents(
+          id: id,
+          name: name ?? 'Trip',
+          assetIds: assets,
+          shared: true,
+        );
+
+    setUp(
+      () => sync([
+        shared('before', {'l1', 'l2'}),
+      ]),
+    );
+
+    Future<void> comeBack({
+      Set<String> photos = const {'n1', 'n2', 'n3'},
+      Set<String> onPhone = const {'after'},
+      String? name,
+      Map<String, String> uploaded = const {'n1': 'h1', 'n2': 'h2', 'n3': 'h3'},
+    }) => sync(
+      [shared('after', photos, name)],
+      uploaded: {'l1': 'h1', 'l2': 'h2', ...uploaded},
+      onPhone: onPhone,
+    );
+
+    test('goes_on_with_the_album_it_had', () async {
+      await comeBack();
+      await comeBack();
+
+      expect(stube.created, ['Trip']);
+      expect(stube.albums['album-1']!.assets, {'a1', 'a2', 'a3'});
+    });
+
+    test('does_not_bring_back_what_was_taken_out', () async {
+      stube.albums['album-1']!.assets.clear();
+
+      await comeBack();
+
+      expect(stube.albums['album-1']!.assets, {'a3'});
+    });
+
+    test('is_not_made_again_after_it_was_deleted', () async {
+      stube.albums.clear();
+      await sync(
+        [
+          shared('before', {'l1', 'l2', 'l3'}),
+        ],
+        uploaded: {'l1': 'h1', 'l2': 'h2', 'l3': 'h3'},
+      );
+
+      await comeBack();
+
+      expect(stube.created, ['Trip']);
+    });
+
+    test('is_another_album_while_the_first_is_still_there', () async {
+      await comeBack(onPhone: {'before', 'after'});
+
+      expect(stube.created, ['Trip', 'Trip (2)']);
+    });
+
+    test('is_another_album_when_it_has_only_one_photo_of_it', () async {
+      await comeBack(photos: {'n1', 'n3'});
+
+      expect(stube.created, ['Trip', 'Trip (2)']);
+    });
+
+    test('is_another_album_when_its_name_is_another', () async {
+      await comeBack(name: 'Party');
+
+      expect(stube.created, ['Trip', 'Party']);
+    });
+
+    test('is_not_made_while_its_photos_are_still_being_sent', () async {
+      await comeBack(uploaded: {'n1': 'h1'});
+      expect(stube.created, ['Trip']);
+
+      await comeBack();
+      expect(stube.created, ['Trip']);
+      expect(stube.albums['album-1']!.assets, {'a1', 'a2', 'a3'});
+    });
+
+    test('takes_no_album_with_words_of_its_own_behind_the_name', () async {
+      await sync(
+        [
+          shared('paris', {'l1', 'l2'}, 'Trip (Paris)'),
+        ],
+        onPhone: {'before', 'paris'},
+      );
+
+      await comeBack(onPhone: {'before', 'after'});
+
+      expect(stube.created, ['Trip', 'Trip (Paris)', 'Trip (2)']);
+    });
+
+    test('takes_none_when_two_would_do', () async {
+      await sync(
+        [
+          shared('second', {'l1', 'l2'}),
+        ],
+        onPhone: {'before', 'second'},
+      );
+
+      await comeBack();
+
+      expect(stube.created, ['Trip', 'Trip (2)', 'Trip (3)']);
+    });
+  });
+
+  test('a shared album never takes the album of an own one', () async {
+    await sync([
+      _camera({'l1', 'l2'}, name: 'Trip'),
+    ]);
+
+    await sync(
+      [
+        const PhoneAlbumContents(
+          id: 'shared',
+          name: 'Trip',
+          assetIds: {'l1', 'l2'},
+          shared: true,
+        ),
+      ],
+      onPhone: {'shared'},
+    );
+
+    expect(stube.created, ['Trip', 'Trip (2)']);
   });
 
   test('removed_photo_is_not_added_again', () async {

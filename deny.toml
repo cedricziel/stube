@@ -35,6 +35,8 @@ confidence-threshold = 0.9
 # client uses the system roots instead.
 exceptions = [
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    # Boost licence: permissive, and binaries need no notice. Reached through `notify`.
+    { allow = ["BSL-1.0"], crate = "xxhash-rust" },
     # Apache-2.0 with an added permission. Windows-only, test harness only:
     # testcontainers -> bollard -> cap-std.
     { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "winx" },

@@ -6,7 +6,8 @@ import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
-const gid = (n: number) => `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const gid = (n: number) =>
+  `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const summary = (n: number) => ({
   id: gid(n),
   title: `Album ${String(n)}`,
@@ -35,10 +36,17 @@ const json = (body: unknown, init: ResponseInit = {}) =>
     ...init,
   });
 const notFound = () =>
-  new Response(JSON.stringify({ type: "urn:stube:problem:not-found", title: "Not found", status: 404 }), {
-    status: 404,
-    headers: { "content-type": "application/problem+json" },
-  });
+  new Response(
+    JSON.stringify({
+      type: "urn:stube:problem:not-found",
+      title: "Not found",
+      status: 404,
+    }),
+    {
+      status: 404,
+      headers: { "content-type": "application/problem+json" },
+    },
+  );
 
 const mounted: (() => void)[] = [];
 afterEach(async () => {
@@ -48,27 +56,44 @@ afterEach(async () => {
 });
 
 /** Opens this route at this width; `gates` holds the album read of an album number until it settles. */
-async function openAt(width: number, route: string, listed: readonly number[], gates: Record<number, Promise<void>> = {}) {
+async function openAt(
+  width: number,
+  route: string,
+  listed: readonly number[],
+  gates: Record<number, Promise<void>> = {},
+) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+  });
   const lists: string[] = [];
   const reads: string[] = [];
   ctx.api.fetch = (target) => {
     const url = new URL(target, location.origin);
     // The switch's number reads the shared list beside every visit; these tests are about the own one.
     // The sidebar's reads, in the largest pages, are not the ones counted here.
-    if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
-    if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
-    if (url.pathname === "/api/photos/v1/timeline/buckets") return Promise.resolve(json({ buckets: [] }));
+    if (url.searchParams.has("limit"))
+      return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
+    if (url.searchParams.get("filter") === "shared")
+      return Promise.resolve(json({ items: [], next_cursor: null }));
+    if (url.pathname === "/api/photos/v1/timeline/buckets")
+      return Promise.resolve(json({ buckets: [] }));
     if (url.pathname === "/api/photos/v1/albums") {
       lists.push(url.search);
-      return Promise.resolve(json({ items: listed.map(summary), next_cursor: null }));
+      return Promise.resolve(
+        json({ items: listed.map(summary), next_cursor: null }),
+      );
     }
-    if (url.pathname.endsWith("/assets")) return Promise.resolve(json({ items: [], next_cursor: null }));
-    const read = /^\/api\/photos\/v1\/albums\/0{8}-0{4}-7000-8000-0*(\d+)$/.exec(url.pathname);
+    if (url.pathname.endsWith("/assets"))
+      return Promise.resolve(json({ items: [], next_cursor: null }));
+    const read =
+      /^\/api\/photos\/v1\/albums\/0{8}-0{4}-7000-8000-0*(\d+)$/.exec(
+        url.pathname,
+      );
     if (read) {
       const n = Number(read[1]);
       reads.push(url.pathname);
@@ -83,14 +108,16 @@ async function openAt(width: number, route: string, listed: readonly number[], g
   return { ctx, lists, reads };
 }
 
-const tileOf = (n: number) => document.querySelector<HTMLElement>(`[data-album-id="${gid(n)}"]`);
+const tileOf = (n: number) =>
+  document.querySelector<HTMLElement>(`[data-album-id="${gid(n)}"]`);
 const presentTile = (n: number): HTMLElement => {
   const found = tileOf(n);
   if (!found) throw new Error(`no tile for album ${String(n)}`);
   return found;
 };
 const heading = () => document.querySelector<HTMLElement>("h1");
-const back = () => page.getByRole("button", { name: "Back to Albums", exact: true });
+const back = () =>
+  page.getByRole("button", { name: "Back to Albums", exact: true });
 
 describe.each([
   ["desktop", 1280],
@@ -188,7 +215,9 @@ describe.each([
     await userEvent.click(back());
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(document.querySelector("[data-albums-heading]"));
+      expect(document.activeElement).toBe(
+        document.querySelector("[data-albums-heading]"),
+      );
     });
     expect(tileOf(3)).toBeNull();
   });
@@ -206,7 +235,9 @@ describe.each([
     await userEvent.click(back());
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(document.querySelector("[data-albums-heading]"));
+      expect(document.activeElement).toBe(
+        document.querySelector("[data-albums-heading]"),
+      );
     });
   });
 
@@ -239,8 +270,9 @@ describe.each([
     });
     // A sidebar, or on a phone, where an opened album has no tabs, something of the page around Photos.
     const nav =
-      document.querySelector<HTMLElement>('nav[aria-label="Photos sections"] button') ??
-      document.body.appendChild(document.createElement("button"));
+      document.querySelector<HTMLElement>(
+        'nav[aria-label="Photos sections"] button',
+      ) ?? document.body.appendChild(document.createElement("button"));
     nav.focus();
     expect(document.activeElement).toBe(nav);
 

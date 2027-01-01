@@ -1,10 +1,14 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../support/bundled_font.dart';
 import 'host_app.dart';
 
 void main() {
+  setUpAll(loadBundledFont);
+
   testWidgets('progress_row_reports_value_to_semantics', (tester) async {
     final semantics = tester.ensureSemantics();
     await tester.pumpWidget(
@@ -76,5 +80,29 @@ void main() {
       find.byType(LinearProgressIndicator),
     );
     expect(bar.value, 1);
+  });
+
+  testWidgets('a_long_second_line_takes_two_lines', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const detail = 'Wartet auf WLAN. Tippe, um Geteilte Fotos zu öffnen.';
+    await tester.pumpWidget(
+      app(
+        const Scaffold(
+          body: StubeProgressRow(
+            label: 'Upload',
+            done: 1,
+            total: 4,
+            detail: detail,
+          ),
+        ),
+      ),
+    );
+
+    final line = tester.renderObject<RenderParagraph>(
+      find.descendant(of: find.text(detail), matching: find.byType(RichText)),
+    );
+    expect(line.didExceedMaxLines, isFalse);
   });
 }

@@ -1,7 +1,8 @@
 /** One album's page in German, in the words of the phone app: "du", then where "Sie" differs. */
 import type { AlbumPageTexts } from "./album-en.ts";
 
-const number = (count: number): string => new Intl.NumberFormat("de").format(count);
+const number = (count: number): string =>
+  new Intl.NumberFormat("de").format(count);
 
 /** The words that address the person. */
 interface Address {
@@ -39,20 +40,27 @@ function words(to: Address): AlbumPageTexts {
     loadFailed: "Das Album konnte nicht geladen werden",
     unavailable: "Dieses Album ist nicht verfügbar",
     saved: "Album gespeichert",
-    reordered: "Die Reihenfolge dieses Albums wurde geändert. Es wird von vorn angezeigt.",
-    added: (count) => (count === 1 ? "1 Foto hinzugefügt." : `${number(count)} Fotos hinzugefügt.`),
-    left: (title) => `${polite ? "Sie haben" : "Du hast"} ${title === undefined ? "das Album" : `„${title}“`} verlassen`,
+    reordered:
+      "Die Reihenfolge dieses Albums wurde geändert. Es wird von vorn angezeigt.",
+    added: (count) =>
+      count === 1
+        ? "1 Foto hinzugefügt."
+        : `${number(count)} Fotos hinzugefügt.`,
+    left: (title) =>
+      `${polite ? "Sie haben" : "Du hast"} ${title === undefined ? "das Album" : `„${title}“`} verlassen`,
     you: to.dir,
     someone: "jemandem, der nicht mehr dabei ist",
     sharedBy: (name) => `Geteilt von ${name}`,
     empty: {
       owner: "Hier erscheinen Fotos, die zu diesem Album hinzugefügt werden.",
-      contributor: "Hier erscheinen Fotos, die zu diesem Album hinzugefügt werden.",
+      contributor:
+        "Hier erscheinen Fotos, die zu diesem Album hinzugefügt werden.",
       viewer: "Hier erscheinen Fotos, die in diesem Album geteilt werden.",
     },
     everyone: "Alle",
     withEveryone: "Mit allen im Haushalt geteilt",
-    withPeople: (people) => `Mit ${new Intl.ListFormat("de").format(people)} geteilt`,
+    withPeople: (people) =>
+      `Mit ${new Intl.ListFormat("de").format(people)} geteilt`,
     contents: {
       photos: (count) => (count === 1 ? "Foto" : "Fotos"),
       videos: (count) => (count === 1 ? "Video" : "Videos"),
@@ -68,7 +76,8 @@ function words(to: Address): AlbumPageTexts {
         added_desc: "Zuletzt hinzugefügte zuerst",
       },
       elsewhere: (value) => `Woanders geändert zu „${value}“`,
-      sortElsewhere: (value) => `Die Reihenfolge wurde woanders geändert zu „${value}“`,
+      sortElsewhere: (value) =>
+        `Die Reihenfolge wurde woanders geändert zu „${value}“`,
       cancel: "Abbrechen",
       save: "Speichern",
       savedPartly: `Gespeichert. ${polite ? "Ihre" : "Deine"} neueren Änderungen sind noch nicht gespeichert.`,
@@ -84,10 +93,17 @@ function words(to: Address): AlbumPageTexts {
       confirm: "Verlassen",
       failed: `Das Album konnte nicht verlassen werden. ${to.retry}`,
       question: (title, lost, behind) => {
-        const said = [`„${title}“ verlassen?`, `Danach ${to.see} es nicht mehr.`];
+        const said = [
+          `„${title}“ verlassen?`,
+          `Danach ${to.see} es nicht mehr.`,
+        ];
         if (lost === "some" || lost > 0) {
           const photos =
-            lost === "some" ? "Fotos, die" : lost === 1 ? "Das Foto, das" : `Die ${number(lost)} Fotos, die`;
+            lost === "some"
+              ? "Fotos, die"
+              : lost === 1
+                ? "Das Foto, das"
+                : `Die ${number(lost)} Fotos, die`;
           said.push(
             behind
               ? `${photos} ${to.added}, sehen andere dann nicht mehr.`
@@ -95,7 +111,9 @@ function words(to: Address): AlbumPageTexts {
           );
         }
         if (behind)
-          said.push(`Niemand kann es noch einmal mit ${to.dir} teilen. Das lässt sich nicht rückgängig machen.`);
+          said.push(
+            `Niemand kann es noch einmal mit ${to.dir} teilen. Das lässt sich nicht rückgängig machen.`,
+          );
         return said.join(" ");
       },
     },

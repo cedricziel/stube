@@ -40,7 +40,10 @@
 
   let sharing = $state(false);
   $effect(() => {
-    mayEdit = may.edit && node.origin === "managed" && /\.(md|markdown)$/i.test(node.name);
+    mayEdit =
+      may.edit &&
+      node.origin === "managed" &&
+      /\.(md|markdown)$/i.test(node.name);
   });
 </script>
 

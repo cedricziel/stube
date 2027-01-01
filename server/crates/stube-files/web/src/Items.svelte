@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { EmptyState, GridView, Icon, LineHeights, ListView, type Point } from "@stube/ui";
+  import {
+    EmptyState,
+    GridView,
+    Icon,
+    LineHeights,
+    ListView,
+    type Point,
+  } from "@stube/ui";
   import type { FileNode } from "./api.ts";
   import type { More } from "./listing.ts";
   import type { Previews } from "./previews.ts";
@@ -57,9 +64,7 @@
     onsort: (key: SortKey) => void;
     onopen: (item: FileNode) => void;
     /** Plain Space on a selected item; true when taken, else it keeps toggling the selection. */
-    onpreview?:
-      | ((item: FileNode, event: KeyboardEvent) => boolean)
-      | undefined;
+    onpreview?: ((item: FileNode, event: KeyboardEvent) => boolean) | undefined;
     /** A key the list leaves alone, with the item focus is on. */
     onkey?:
       ((event: KeyboardEvent, item: FileNode | undefined) => void) | undefined;
@@ -125,7 +130,9 @@
   const tall = $derived(items.some((item) => note?.(item) !== undefined));
   /** Its picture and up to two lines of its name. */
   const tileHeight = $derived(
-    tall ? Math.max(192, 2 * body + 3 * meta + 80) : Math.max(120, 2 * body + 72),
+    tall
+      ? Math.max(192, 2 * body + 3 * meta + 80)
+      : Math.max(120, 2 * body + 72),
   );
   /** Wider for large text, but two still fit beside each other. */
   const cellWidth = $derived(Math.max(128, Math.min(5.8 * body, width / 2)));
@@ -148,7 +155,9 @@
 
   /** A file's size, or what a folder holds. */
   const amount = (item: FileNode): string =>
-    item.kind === "folder" ? holds(item, showHidden, t.folder) : formats.size(item.size);
+    item.kind === "folder"
+      ? holds(item, showHidden, t.folder)
+      : formats.size(item.size);
 
   function ontap(event: MouseEvent): void {
     // A held press offers the actions; its click must not open as well.
@@ -167,7 +176,11 @@
   const LONG_PRESS_MS = 500;
   const LONG_PRESS_SLOP = 10;
   let holding:
-    { readonly x: number; readonly y: number; timer: ReturnType<typeof setTimeout> }
+    | {
+        readonly x: number;
+        readonly y: number;
+        timer: ReturnType<typeof setTimeout>;
+      }
     | undefined;
   /** A long press already acted, so the tap that follows opens nothing. */
   let held = false;
@@ -243,10 +256,16 @@
 </script>
 
 {#snippet face(item: FileNode, size: "md" | "lg")}
-  {@const src = previews?.url(item)}
+  {const src = $derived(previews?.url(item))}
   {#if src}
-    <img class="preview" class:page={item.media_type === "application/pdf"} {src} alt="" />
-    <span class="type" aria-hidden="true"><Icon name={iconOf(item)} size="sm" /></span>
+    <img
+      class={["preview", { page: item.media_type === "application/pdf" }]}
+      {src}
+      alt=""
+    />
+    <span class="type" aria-hidden="true">
+      <Icon name={iconOf(item)} size="sm" />
+    </span>
   {:else}
     <Icon name={iconOf(item)} {size} />
   {/if}
@@ -263,10 +282,14 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   bind:this={host}
-  class="items {view}"
+  class={[
+    `items ${view}`,
+    {
+      headed: view === "list" && items.length > 0,
+      sharing: view === "list" && sharing !== undefined,
+    },
+  ]}
   bind:clientWidth={width}
-  class:headed={view === "list" && items.length > 0}
-  class:sharing={view === "list" && sharing !== undefined}
   onclick={ontap}
   onpointerdown={press}
   onpointerup={lift}
@@ -302,15 +325,9 @@
       </div>
     {/if}
     <div class="body" bind:clientHeight={height}>
-      <ListView
-        {...common}
-        bind:selected
-        bind:scrollTop
-        {rowHeight}
-        {empty}
-      >
+      <ListView {...common} bind:selected bind:scrollTop {rowHeight} {empty}>
         {#snippet row(item: FileNode)}
-          {@const said = note?.(item)}
+          {const said = $derived(note?.(item))}
           <div class="row" data-node={item.id}>
             <span class="title">
               <span
@@ -323,7 +340,7 @@
               </span>
               <span class="names">
                 <span class="name">{item.name}</span>
-                <span class="under" class:noted={said}>
+                <span class={["under", { noted: said }]}>
                   {said ??
                     [formats.day(item.modified_at), amount(item)]
                       .filter(Boolean)
@@ -354,7 +371,7 @@
         {empty}
       >
         {#snippet row(item: FileNode)}
-          {@const said = note?.(item)}
+          {const said = $derived(note?.(item))}
           <div class="tile" data-node={item.id}>
             <span class="glyph" {@attach previews?.watch(item)}>
               {@render face(item, "lg")}

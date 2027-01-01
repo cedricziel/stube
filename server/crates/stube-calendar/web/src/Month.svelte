@@ -109,17 +109,21 @@
     {#each rows as week (week[0])}
       <tr>
         {#each week as day (day)}
-          {@const found = events?.get(day) ?? []}
-          {@const own = places.filter(({ id }) =>
-            found.some(({ calendar }) => calendar === id),
+          {const found = $derived(events?.get(day) ?? [])}
+          {const own = $derived(
+            places.filter(({ id }) =>
+              found.some(({ calendar }) => calendar === id),
+            ),
           )}
           <td
             role="gridcell"
             aria-selected={day === selected}
             data-day={day}
-            class:outside={!strip && !day.startsWith(month)}
-            class:today={day === today}
-            class:selected={day === selected}
+            class={{
+              outside: !strip && !day.startsWith(month),
+              today: day === today,
+              selected: day === selected,
+            }}
           >
             <button
               type="button"
@@ -136,11 +140,12 @@
             {#if found.length}
               <div class="titles">
                 {#each found.slice(0, found.length > 3 ? 2 : 3) as event, index (index)}
-                  {@const place = places.find(({ id }) => id === event.calendar)}
+                  {const place = $derived(
+                    places.find(({ id }) => id === event.calendar),
+                  )}
                   <span
-                    class="title"
+                    class={["title", { "all-day": event.all_day }]}
                     data-title={keyOf(event)}
-                    class:all-day={event.all_day}
                     style={colours(place)}
                   >
                     {#if event.birthday}

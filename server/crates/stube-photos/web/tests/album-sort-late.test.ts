@@ -2,7 +2,15 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
 import { album, detailOf, json, open, problem } from "./albums-helpers.ts";
-import { A, UUID_A, field, heading, openEdit, save, type } from "./album-edit-helpers.ts";
+import {
+  A,
+  UUID_A,
+  field,
+  heading,
+  openEdit,
+  save,
+  type,
+} from "./album-edit-helpers.ts";
 import {
   ADDED,
   OLDEST,
@@ -149,10 +157,10 @@ describe("Album sort and the late-write rules", () => {
 
     await waitFor(() => {
       expect(noteOf(dialog)).toBe(`Sort was changed elsewhere to “${ADDED}”`);
-    // The note follows the select in the reading order, and names the field it is about.
-    const select = sortBox(dialog).closest(".select");
-    expect(select?.nextElementSibling?.getAttribute("role")).toBe("status");
-    expect(select?.nextElementSibling?.textContent).toContain(ADDED);
+      // The note follows the select in the reading order, and names the field it is about.
+      const select = sortBox(dialog).closest(".select");
+      expect(select?.nextElementSibling?.getAttribute("role")).toBe("status");
+      expect(select?.nextElementSibling?.textContent).toContain(ADDED);
     });
     expect(sortBox(dialog).textContent).toContain(OLDEST);
     await save(dialog);
@@ -186,7 +194,9 @@ describe("Album sort and an older answer", () => {
     const reread = gate();
     const reads: (Response | Promise<Response>)[] = [
       json(detailOf(1, { revision: 1, sort: "taken_desc" })),
-      reread.promise.then(() => json(detailOf(1, { revision: 2, sort: "taken_asc" }))),
+      reread.promise.then(() =>
+        json(detailOf(1, { revision: 2, sort: "taken_asc" })),
+      ),
       json(detailOf(1, { revision: 3, sort: "added_desc" })),
     ];
     const B = album(2).id;
@@ -197,7 +207,11 @@ describe("Album sort and an older answer", () => {
           : json(detailOf(2)),
       other: (url, init) =>
         init?.method === "PATCH" && url.pathname.endsWith(UUID_A)
-          ? problem("Precondition failed", 412, "urn:stube:problem:precondition-failed")
+          ? problem(
+              "Precondition failed",
+              412,
+              "urn:stube:problem:precondition-failed",
+            )
           : undefined,
     });
     await heading("Album 1");

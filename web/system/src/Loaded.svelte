@@ -26,7 +26,7 @@
 {:then data}
   {@render children(data)}
 {:catch error}
-  {@const problem = asProblem(error)}
+  {const problem = $derived(asProblem(error))}
   <ProblemView {problem} onretry={again} />
   <!-- An unreachable server or a plain failure answer, for which `ProblemView` offers nothing. -->
   {#if problem.type === "about:blank"}

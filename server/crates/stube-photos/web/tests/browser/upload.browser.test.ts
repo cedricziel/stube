@@ -98,7 +98,11 @@ describe("Upload in a real browser", () => {
   it("add_dialog_keeps_its_buttons_on_a_phone", async () => {
     await page.viewport(390, 844);
     const audience = { everyone: false, accounts: [] };
-    const shared = album(2, { title: "Lake", role: "contributor", shared: true });
+    const shared = album(2, {
+      title: "Lake",
+      role: "contributor",
+      shared: true,
+    });
     const server = fakeServer();
     const opened = open(albumPath(shared.id), {
       albums: () => pageOf([shared]),
@@ -123,8 +127,7 @@ describe("Upload in a real browser", () => {
     });
     const files = Array.from(
       { length: 20 },
-      (_, n) =>
-        new File(["a"], `${String(n)}-${long}`, { type: "image/jpeg" }),
+      (_, n) => new File(["a"], `${String(n)}-${long}`, { type: "image/jpeg" }),
     );
     await userEvent.upload(picker(), files);
     await waitFor(() => {

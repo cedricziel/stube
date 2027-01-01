@@ -24,11 +24,13 @@ export const offered = {
 
 /** The lines for the reminders of an event. There is always one to choose in. */
 export function linesOf(reminders: Reminder[] = []): DraftReminder[] {
-  const lines = reminders.map(({ id, minutes_before_start: minutes = null }) => ({
-    ...(typeof id === "number" ? { id } : {}),
-    was: minutes,
-    minutes,
-  }));
+  const lines = reminders.map(
+    ({ id, minutes_before_start: minutes = null }) => ({
+      ...(typeof id === "number" ? { id } : {}),
+      was: minutes,
+      minutes,
+    }),
+  );
   return lines.length ? lines : [{}];
 }
 
@@ -52,8 +54,7 @@ export function wrongLines(
   return lines.map(({ was, minutes }, n) => {
     const stays = minutes === was && allDay === wasAllDay;
     if (typeof minutes !== "number" || stays) return undefined;
-    if (!allDay && minutes < 0)
-      return texts().wrong.reminderLate;
+    if (!allDay && minutes < 0) return texts().wrong.reminderLate;
     const twice = lines.some(
       (other, at) =>
         at !== n &&
@@ -61,9 +62,7 @@ export function wrongLines(
         // Of two new ones, the second is wrong.
         (at < n || other.minutes === other.was),
     );
-    return twice && minutes !== was
-      ? texts().wrong.reminderTwice
-      : undefined;
+    return twice && minutes !== was ? texts().wrong.reminderTwice : undefined;
   });
 }
 
@@ -78,7 +77,11 @@ function span(minutes: number): [count: number, unit: Span] {
 }
 
 /** When a reminder rings. */
-export function inWords(minutes: number | null, allDay: boolean, locale: string) {
+export function inWords(
+  minutes: number | null,
+  allDay: boolean,
+  locale: string,
+) {
   const t = texts().reminders;
   if (minutes === null) return t.otherApp;
   if (allDay) {
@@ -94,7 +97,5 @@ export function inWords(minutes: number | null, allDay: boolean, locale: string)
       : t.dayBefore(...span(days), time);
   }
   if (minutes === 0) return t.atStart;
-  return minutes < 0
-    ? t.after(...span(-minutes))
-    : t.before(...span(minutes));
+  return minutes < 0 ? t.after(...span(-minutes)) : t.before(...span(minutes));
 }

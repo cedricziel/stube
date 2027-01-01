@@ -9,7 +9,12 @@ import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/fonts.css";
 import { markdown } from "../../src/write/grammar.ts";
 import { fileId, folderId, problem } from "../../test/fixtures.ts";
-import { BOOK, notePath, notesServer, openNotes } from "../../test/notes-server.ts";
+import {
+  BOOK,
+  notePath,
+  notesServer,
+  openNotes,
+} from "../../test/notes-server.ts";
 
 const TRIPS = folderId(2);
 const NOTE = fileId(10);
@@ -58,7 +63,10 @@ function drawn(): Promise<Blob> {
   const canvas = new OffscreenCanvas(560, 180);
   const paint = canvas.getContext("2d");
   if (!paint) throw new Error("no canvas");
-  const fill = (colour: string, ...box: [number, number, number, number]): void => {
+  const fill = (
+    colour: string,
+    ...box: [number, number, number, number]
+  ): void => {
     paint.fillStyle = colour;
     paint.fillRect(...box);
   };
@@ -73,7 +81,10 @@ function drawn(): Promise<Blob> {
 const cleanup: (() => unknown)[] = [];
 // The page fetches these when first opened. On a busy machine that took most of the first test's time.
 beforeAll(async () => {
-  await Promise.all([import("../../src/notes/Notes.svelte"), import("../../src/write/Writer.svelte")]);
+  await Promise.all([
+    import("../../src/notes/Notes.svelte"),
+    import("../../src/write/Writer.svelte"),
+  ]);
 }, 60_000);
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -82,7 +93,14 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function open(width = 980, height = 760, text = TEXT, canEdit = true, pictured = false, route = notePath(NOTE)) {
+async function open(
+  width = 980,
+  height = 760,
+  text = TEXT,
+  canEdit = true,
+  pictured = false,
+  route = notePath(NOTE),
+) {
   await page.viewport(width, height);
   const server = notesServer();
   server.books.push({
@@ -100,7 +118,12 @@ async function open(width = 980, height = 760, text = TEXT, canEdit = true, pict
   add(11, "Lake house.md", TRIPS, "Key is with the neighbour.");
   add(12, "Garden.md", BOOK, "Beans in May");
   if (pictured) {
-    server.files.set(fileId(13), { name: "way.png", parent: TRIPS, text: "", version: 1 });
+    server.files.set(fileId(13), {
+      name: "way.png",
+      parent: TRIPS,
+      text: "",
+      version: 1,
+    });
     const src = URL.createObjectURL(await drawn());
     server.api = { ...server.api, mediaUrl: () => src };
     cleanup.push(() => {
@@ -108,7 +131,11 @@ async function open(width = 980, height = 760, text = TEXT, canEdit = true, pict
     });
   }
   document.body.style.margin = "0";
-  const app = openNotes(server, route, route.startsWith("/file/") ? "files" : "notes");
+  const app = openNotes(
+    server,
+    route,
+    route.startsWith("/file/") ? "files" : "notes",
+  );
   app.el.style.blockSize = "100vh";
   app.el.style.background = "var(--surface)";
   app.el.style.color = "var(--ink)";
@@ -119,7 +146,9 @@ async function open(width = 980, height = 760, text = TEXT, canEdit = true, pict
   // The editor stops reading after 20 ms and goes on later. Until then the rest shows its signs.
   await vi.waitFor(() => {
     const view = EditorView.findFromDOM(el);
-    expect(view && syntaxTreeAvailable(view.state, view.viewport.to)).toBe(true);
+    expect(view && syntaxTreeAvailable(view.state, view.viewport.to)).toBe(
+      true,
+    );
   });
   return {
     ...app,
@@ -133,7 +162,8 @@ async function open(width = 980, height = 760, text = TEXT, canEdit = true, pict
 /** Keeps a picture for a review: `VITE_CAPTURE=../../.shots pnpm exec vitest run <this file>`. */
 const shot = async (name: string): Promise<void> => {
   const out: unknown = import.meta.env["VITE_CAPTURE"];
-  if (typeof out === "string") await page.screenshot({ path: `${out}/write-${name}.png` });
+  if (typeof out === "string")
+    await page.screenshot({ path: `${out}/write-${name}.png` });
 };
 
 /** What scrolls the note. */
@@ -158,7 +188,11 @@ function placeOf(el: HTMLElement, words: string): DOMRect {
 }
 
 /** Presses the mouse in the middle of `words`. */
-async function press(el: HTMLElement, words: string, modifiers: "Control"[] = []): Promise<void> {
+async function press(
+  el: HTMLElement,
+  words: string,
+  modifiers: "Control"[] = [],
+): Promise<void> {
   const spot = placeOf(el, words);
   const box = el.getBoundingClientRect();
   await userEvent.click(el, {
@@ -184,9 +218,13 @@ function touch(el: HTMLElement, words: string): () => void {
   const at = { clientX: spot.right, clientY: spot.y + spot.height / 2 };
   const under = document.elementFromPoint(at.clientX - 1, at.clientY) ?? el;
   const told = { ...at, bubbles: true, cancelable: true, composed: true };
-  under.dispatchEvent(new PointerEvent("pointerdown", { ...told, pointerType: "touch" }));
+  under.dispatchEvent(
+    new PointerEvent("pointerdown", { ...told, pointerType: "touch" }),
+  );
   under.dispatchEvent(new TouchEvent("touchstart", told));
-  under.dispatchEvent(new PointerEvent("pointerup", { ...told, pointerType: "touch" }));
+  under.dispatchEvent(
+    new PointerEvent("pointerup", { ...told, pointerType: "touch" }),
+  );
   under.dispatchEvent(new TouchEvent("touchend", told));
   under.dispatchEvent(new MouseEvent("mousedown", told));
   el.focus({ preventScroll: true });
@@ -194,7 +232,8 @@ function touch(el: HTMLElement, words: string): () => void {
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const found = node.nodeValue?.indexOf(words) ?? -1;
-      if (found >= 0) document.getSelection()?.collapse(node, found + words.length);
+      if (found >= 0)
+        document.getSelection()?.collapse(node, found + words.length);
     }
     under.dispatchEvent(new MouseEvent("mouseup", told));
     under.dispatchEvent(new MouseEvent("click", told));
@@ -203,16 +242,28 @@ function touch(el: HTMLElement, words: string): () => void {
 
 /** A touch screen. Safari lays its keyboard over the page: only the visual viewport gets smaller. */
 function phone(width: number, height: number) {
-  const seen = Object.assign(new EventTarget(), { width, height, offsetTop: 0, offsetLeft: 0, scale: 1 });
+  const seen = Object.assign(new EventTarget(), {
+    width,
+    height,
+    offsetTop: 0,
+    offsetLeft: 0,
+    scale: 1,
+  });
   const real = window.visualViewport;
   const matches = window.matchMedia.bind(window);
-  Object.defineProperty(window, "visualViewport", { value: seen, configurable: true });
+  Object.defineProperty(window, "visualViewport", {
+    value: seen,
+    configurable: true,
+  });
   window.matchMedia = (query) =>
     query === "(pointer: coarse)"
       ? Object.assign(new EventTarget(), matches("all"), { matches: true })
       : matches(query);
   cleanup.push(() => {
-    Object.defineProperty(window, "visualViewport", { value: real, configurable: true });
+    Object.defineProperty(window, "visualViewport", {
+      value: real,
+      configurable: true,
+    });
     window.matchMedia = matches;
   });
   return seen;
@@ -256,12 +307,20 @@ describe("Writing in a note", () => {
     const { el, saved, ui } = await open();
     await press(el, "Friday at four");
     await userEvent.keyboard("X");
-    expect(el.innerText).toMatch(/\*\*Fri\S*X\S* ?a?X?t? four\*\*|\*\*Friday X?a?X?t?X? ?four\*\*/);
+    expect(el.innerText).toMatch(
+      /\*\*Fri\S*X\S* ?a?X?t? four\*\*|\*\*Friday X?a?X?t?X? ?four\*\*/,
+    );
     ui.getByRole("treeitem", { name: "Garden" }).click();
     await expect.poll(() => saved()?.replace("X", "")).toBe(TEXT);
   });
 
-  for (const words of ["Friday at", "Light the", "one pot", "To pack", "Weekend"])
+  for (const words of [
+    "Friday at",
+    "Light the",
+    "one pot",
+    "To pack",
+    "Weekend",
+  ])
     it(`a_first_tap_puts_the_cursor_where_it_was_made: ${words}`, async () => {
       const { el, saved, ui } = await open(390, 844);
       tap(el, words);
@@ -273,7 +332,8 @@ describe("Writing in a note", () => {
 
   it("a_second_tap_right_after_the_first_counts", async () => {
     const { el, saved, ui } = await open(390, 844);
-    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const pause = (ms: number) =>
+      new Promise((resolve) => setTimeout(resolve, ms));
     const late = (event: Event): void => {
       event.stopImmediatePropagation();
     };
@@ -297,7 +357,9 @@ describe("Writing in a note", () => {
     await pause(50);
     await userEvent.keyboard("X");
     ui.getByRole("button", { name: "Back to the notes" }).click();
-    await expect.poll(() => saved()).toBe(TEXT.replace("Light the", "Light theX"));
+    await expect
+      .poll(() => saved())
+      .toBe(TEXT.replace("Light the", "Light theX"));
   });
 
   for (const app of [false, true])
@@ -315,12 +377,19 @@ describe("Writing in a note", () => {
       }
       const bar = ui.getByRole("toolbar");
       const line = (): DOMRect | undefined =>
-        document.getSelection()?.focusNode?.parentElement?.closest(".cm-line")?.getBoundingClientRect();
+        document
+          .getSelection()
+          ?.focusNode?.parentElement?.closest(".cm-line")
+          ?.getBoundingClientRect();
       for (let n = 1; n <= 15; n++) {
         await userEvent.keyboard(`{Enter}Line ${String(n)}`);
         // At the end of the note, its edge is below the bar.
-        await expect.poll(() => Math.abs(bar.getBoundingClientRect().bottom - 490)).toBeLessThan(12);
-        await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(bar.getBoundingClientRect().top);
+        await expect
+          .poll(() => Math.abs(bar.getBoundingClientRect().bottom - 490))
+          .toBeLessThan(12);
+        await expect
+          .poll(() => line()?.bottom)
+          .toBeLessThanOrEqual(bar.getBoundingClientRect().top);
         expect(line()?.top).toBeGreaterThan(50);
       }
       if (!app) {
@@ -330,15 +399,21 @@ describe("Writing in a note", () => {
           seen.dispatchEvent(new Event("resize"));
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
-        await expect.poll(() => Math.abs(bar.getBoundingClientRect().bottom - 490)).toBeLessThan(12);
-        await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(bar.getBoundingClientRect().top);
+        await expect
+          .poll(() => Math.abs(bar.getBoundingClientRect().bottom - 490))
+          .toBeLessThan(12);
+        await expect
+          .poll(() => line()?.bottom)
+          .toBeLessThanOrEqual(bar.getBoundingClientRect().top);
         expect(line()?.top).toBeGreaterThan(50);
       }
       // Without the keyboard, the note has its room again.
       if (app) await page.viewport(390, 844);
       seen.height = 844;
       seen.dispatchEvent(new Event("resize"));
-      await expect.poll(() => bar.getBoundingClientRect().bottom).toBeGreaterThan(800);
+      await expect
+        .poll(() => bar.getBoundingClientRect().bottom)
+        .toBeGreaterThan(800);
     });
 
   it("the_bar_fits_a_small_phone", async () => {
@@ -351,8 +426,12 @@ describe("Writing in a note", () => {
       expect(all).toHaveLength(7);
       return all.map((button) => button.getBoundingClientRect());
     });
-    expect(Math.min(...buttons.map((box) => box.left))).toBeGreaterThanOrEqual(0);
-    expect(Math.max(...buttons.map((box) => box.right))).toBeLessThanOrEqual(320);
+    expect(Math.min(...buttons.map((box) => box.left))).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(Math.max(...buttons.map((box) => box.right))).toBeLessThanOrEqual(
+      320,
+    );
     for (const box of buttons) expect(box.width).toBeGreaterThanOrEqual(44);
     const page = el.closest(".body");
     expect(page?.scrollWidth).toBe(page?.clientWidth);
@@ -362,16 +441,28 @@ describe("Writing in a note", () => {
   for (const where of ["Notes", "Files"] as const)
     it(`the_line_one_writes_in_shows_on_a_phone_held_sideways: ${where}`, async () => {
       const seen = phone(844, 390);
-      const { el, ui, server } = await open(844, 390, TEXT, true, false, where === "Files" ? `/file/${NOTE}` : undefined);
+      const { el, ui, server } = await open(
+        844,
+        390,
+        TEXT,
+        true,
+        false,
+        where === "Files" ? `/file/${NOTE}` : undefined,
+      );
       const above = (): Element | null =>
-        ui.queryByRole("button", { name: where === "Files" ? "Download" : "More" });
+        ui.queryByRole("button", {
+          name: where === "Files" ? "Download" : "More",
+        });
       expect(above()).toBeTruthy();
       tap(el, "#trips");
       await new Promise((resolve) => setTimeout(resolve, 50));
       seen.height = 140;
       seen.dispatchEvent(new Event("resize"));
       const line = (): DOMRect | undefined =>
-        document.getSelection()?.focusNode?.parentElement?.closest(".cm-line")?.getBoundingClientRect();
+        document
+          .getSelection()
+          ?.focusNode?.parentElement?.closest(".cm-line")
+          ?.getBoundingClientRect();
       for (let n = 1; n <= 6; n++) {
         await userEvent.keyboard(`{Enter}Line ${String(n)}`);
         await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(140);
@@ -397,18 +488,36 @@ describe("Writing in a note", () => {
         throw new TypeError("no connection");
       };
       await userEvent.keyboard("!{Control>}s{/Control}");
-      await expect.poll(() => ui.queryByText("Not saved: no connection", { ignore: "header *" })).toBeTruthy();
-      expect(ui.getByText("Not saved: no connection", { ignore: "header *" }).getBoundingClientRect().height).toBeGreaterThan(0);
+      await expect
+        .poll(() =>
+          ui.queryByText("Not saved: no connection", { ignore: "header *" }),
+        )
+        .toBeTruthy();
+      expect(
+        ui
+          .getByText("Not saved: no connection", { ignore: "header *" })
+          .getBoundingClientRect().height,
+      ).toBeGreaterThan(0);
       await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(140);
       server.fail = (method) =>
-        method === "GET" ? undefined : problem(507, "urn:stube:problem:insufficient-storage", "Insufficient storage");
+        method === "GET"
+          ? undefined
+          : problem(
+              507,
+              "urn:stube:problem:insufficient-storage",
+              "Insufficient storage",
+            );
       await userEvent.keyboard("!{Control>}s{/Control}");
-      await expect.poll(() => ui.queryByRole("alert")?.textContent).toContain("storage space");
+      await expect
+        .poll(() => ui.queryByRole("alert")?.textContent)
+        .toContain("storage space");
       await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(140);
       server.fail = undefined;
       await userEvent.keyboard("{Control>}s{/Control}");
       await expect.poll(() => ui.queryByRole("alert")).toBeNull();
-      await expect.poll(() => server.files.get(NOTE)?.text).toContain("Line 8!!");
+      await expect
+        .poll(() => server.files.get(NOTE)?.text)
+        .toContain("Line 8!!");
 
       seen.height = 390;
       seen.dispatchEvent(new Event("resize"));
@@ -428,7 +537,11 @@ describe("Writing in a note", () => {
     await expect.element(menu).toBeVisible();
     expect(placeOf(el, "/").bottom).toBeGreaterThan(300);
     await expect
-      .poll(() => (menu.element().parentElement?.getBoundingClientRect().bottom ?? NaN) - placeOf(el, "/").top)
+      .poll(
+        () =>
+          (menu.element().parentElement?.getBoundingClientRect().bottom ??
+            NaN) - placeOf(el, "/").top,
+      )
       .toBeLessThanOrEqual(1);
   });
 
@@ -446,8 +559,13 @@ describe("Writing in a note", () => {
       const layer = menu.element().closest<HTMLElement>(".layer");
       if (!layer) throw new Error("no list");
       const inView = (box: DOMRect): void => {
-        expect(box.top).toBeGreaterThanOrEqual(bodyOf(el).getBoundingClientRect().top);
-        expect(box.bottom).toBeLessThanOrEqual(ui.getByRole("toolbar", { name: "Format" }).getBoundingClientRect().top);
+        expect(box.top).toBeGreaterThanOrEqual(
+          bodyOf(el).getBoundingClientRect().top,
+        );
+        expect(box.bottom).toBeLessThanOrEqual(
+          ui.getByRole("toolbar", { name: "Format" }).getBoundingClientRect()
+            .top,
+        );
       };
       const options = menu.getByRole("option").elements();
       expect(options.length).toBeGreaterThan(5);
@@ -464,9 +582,13 @@ describe("Writing in a note", () => {
       layer.scrollTop = 0;
       // The last entry is reached with the keys, and the list follows.
       await userEvent.keyboard("{ArrowUp}");
-      await expect.poll(() => options.at(-1)?.getAttribute("aria-selected")).toBe("true");
+      await expect
+        .poll(() => options.at(-1)?.getAttribute("aria-selected"))
+        .toBe("true");
       const last = (options.at(-1) as Element).getBoundingClientRect();
-      expect(last.bottom).toBeLessThanOrEqual(layer.getBoundingClientRect().bottom);
+      expect(last.bottom).toBeLessThanOrEqual(
+        layer.getBoundingClientRect().bottom,
+      );
       inView(last);
     });
 
@@ -474,34 +596,43 @@ describe("Writing in a note", () => {
   it.each([
     ["upright", 268, 476, 256],
     ["sideways", 500, 225, 31],
-  ])("the_line_one_writes_in_shows_at_150_percent: %s", async (_, width, height, left) => {
-    const seen = Object.assign(phone(width, height), { scale: 1.5 });
-    const { el } = await open(width, height);
-    const keyboard = (room: number): void => {
-      seen.height = room;
-      seen.dispatchEvent(new Event("resize"));
-    };
-    const line = (): DOMRect | undefined =>
-      document.getSelection()?.focusNode?.parentElement?.closest(".cm-line")?.getBoundingClientRect();
-    tap(el, "#trips");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    keyboard(left);
-    for (let n = 1; n <= 4; n++) {
-      await userEvent.keyboard(`{Enter}Line ${String(n)}`);
-      await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(left);
-      expect(line()?.top).toBeGreaterThanOrEqual(0);
-    }
-    // Two fingers on top of that show a part of the page, and nothing follows them.
-    const before = line()?.top;
-    Object.assign(seen, { scale: 3, width: width / 2 });
-    keyboard(left / 2);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(line()?.top).toBe(before);
-  });
+  ])(
+    "the_line_one_writes_in_shows_at_150_percent: %s",
+    async (_, width, height, left) => {
+      const seen = Object.assign(phone(width, height), { scale: 1.5 });
+      const { el } = await open(width, height);
+      const keyboard = (room: number): void => {
+        seen.height = room;
+        seen.dispatchEvent(new Event("resize"));
+      };
+      const line = (): DOMRect | undefined =>
+        document
+          .getSelection()
+          ?.focusNode?.parentElement?.closest(".cm-line")
+          ?.getBoundingClientRect();
+      tap(el, "#trips");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      keyboard(left);
+      for (let n = 1; n <= 4; n++) {
+        await userEvent.keyboard(`{Enter}Line ${String(n)}`);
+        await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(left);
+        expect(line()?.top).toBeGreaterThanOrEqual(0);
+      }
+      // Two fingers on top of that show a part of the page, and nothing follows them.
+      const before = line()?.top;
+      Object.assign(seen, { scale: 3, width: width / 2 });
+      keyboard(left / 2);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(line()?.top).toBe(before);
+    },
+  );
 
   it("a_line_tapped_low_is_above_the_keyboard_before_a_letter_is_typed", async () => {
     const seen = phone(390, 635);
-    const lines = Array.from({ length: 40 }, (_, n) => `Line ${String(n + 1)} of many`);
+    const lines = Array.from(
+      { length: 40 },
+      (_, n) => `Line ${String(n + 1)} of many`,
+    );
     const { el } = await open(390, 635, lines.join("\n\n"));
     // Safari moves the page up by this much, so that less of it is left than the keyboard leaves.
     document.body.style.paddingBottom = "400px";
@@ -524,7 +655,9 @@ describe("Writing in a note", () => {
     window.scrollTo(0, 330);
     seen.offsetTop = window.scrollY;
     seen.dispatchEvent(new Event("resize"));
-    window.addEventListener("scroll", () => (seen.offsetTop = window.scrollY), { once: true });
+    window.addEventListener("scroll", () => (seen.offsetTop = window.scrollY), {
+      once: true,
+    });
     await new Promise((resolve) => setTimeout(resolve, 200));
     seen.dispatchEvent(new Event("scroll"));
     await expect.poll(() => placeOf(el, low).bottom).toBeLessThanOrEqual(384);
@@ -565,11 +698,17 @@ describe("Writing in a note", () => {
   it("looking_around_saves_nothing", async () => {
     const { el, server, saved, ui } = await open();
     await press(el, "slow");
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Home}{End}{Control>}a{/Control}{ArrowLeft}");
+    await userEvent.keyboard(
+      "{ArrowDown}{ArrowDown}{Home}{End}{Control>}a{/Control}{ArrowLeft}",
+    );
     ui.getByRole("treeitem", { name: "Garden" }).click();
-    await expect.element(page.getByRole("textbox", { name: "Text of Garden" })).toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "Text of Garden" }))
+      .toBeVisible();
     expect(saved()).toBe(TEXT);
-    expect(server.log.filter((line) => /^PUT|^POST .*(?:files|uploads)/.test(line))).toEqual([]);
+    expect(
+      server.log.filter((line) => /^PUT|^POST .*(?:files|uploads)/.test(line)),
+    ).toEqual([]);
   });
 
   it("a_box_is_ticked_with_the_mouse_and_the_keyboard", async () => {
@@ -582,14 +721,21 @@ describe("Writing in a note", () => {
     await userEvent.keyboard(" ");
     await expect
       .poll(saved, { timeout: 4000 })
-      .toBe(TEXT.replace("[ ] Charger", "[x] Charger").replace("[ ] Board", "[x] Board"));
+      .toBe(
+        TEXT.replace("[ ] Charger", "[x] Charger").replace(
+          "[ ] Board",
+          "[x] Board",
+        ),
+      );
   });
 
   it("enter_goes_on_with_a_list_and_ends_it", async () => {
     const { el } = await open(980, 760, "- [x] Milk");
     await press(el, "Milk");
     await userEvent.keyboard("{End}{Enter}Bread");
-    await expect.element(page.getByRole("checkbox", { name: "Bread" })).not.toBeChecked();
+    await expect
+      .element(page.getByRole("checkbox", { name: "Bread" }))
+      .not.toBeChecked();
     await userEvent.keyboard("{Enter}{Enter}Later");
     expect(page.getByRole("checkbox").elements()).toHaveLength(2);
     await userEvent.keyboard("{Control>}zzzzzz{/Control}");
@@ -600,12 +746,18 @@ describe("Writing in a note", () => {
     const { el } = await open();
     await press(el, "house keeper");
     expect(el.innerText).toContain("](https://example.org/house)");
-    await expect.element(page.getByRole("button", { name: "Open example.org" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Open example.org" }))
+      .toBeVisible();
     await shot("link");
     await press(el, "Light the");
-    expect(page.getByRole("button", { name: "Open example.org" }).elements()).toEqual([]);
+    expect(
+      page.getByRole("button", { name: "Open example.org" }).elements(),
+    ).toEqual([]);
     await press(el, "Lake house", ["Control"]);
-    await expect.element(page.getByRole("textbox", { name: "Text of Lake house" })).toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "Text of Lake house" }))
+      .toBeVisible();
   });
 
   it("words_that_name_another_address_show_the_real_one", async () => {
@@ -618,12 +770,16 @@ describe("Writing in a note", () => {
     expect(el.innerText).not.toContain("example.net");
     expect(el.innerText).toContain("a.example (example.com)");
     const opened: string[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
       opened.push(this.href);
     });
     await press(el, "bank.example", ["Control"]);
     expect(opened).toEqual([]);
-    await expect.element(page.getByRole("button", { name: "Open example.org" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Open example.org" }))
+      .toBeVisible();
     await press(el, "bank.example", ["Control"]);
     expect(opened).toEqual(["https://example.org/x"]);
   });
@@ -631,7 +787,9 @@ describe("Writing in a note", () => {
   it("the_whole_note_can_show_its_markdown", async () => {
     const { el } = await open();
     await userEvent.click(page.getByRole("button", { name: "More" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Show Markdown" }));
+    await userEvent.click(
+      page.getByRole("menuitem", { name: "Show Markdown" }),
+    );
     expect(el.innerText).toContain("**Friday at four**");
     expect(el.innerText).toContain("- [ ] Charger");
     await shot("markdown");
@@ -645,11 +803,15 @@ describe("Writing in a note", () => {
       '<img src="https://example.org/a.png" onerror="alert(1)"> <script>alert(1)</script>\n\n![b](https://example.org/b.png)\n\n[c](javascript:alert(1)) <https://user:pw@example.org>',
     );
     // The editor keeps the cursor apart from its own parts with pictures that have no address.
-    expect(el.querySelectorAll("img[src], img[srcset], script, a, iframe, style")).toHaveLength(0);
+    expect(
+      el.querySelectorAll("img[src], img[srcset], script, a, iframe, style"),
+    ).toHaveLength(0);
     expect(el.innerText).toContain("[c](javascript:alert(1))");
     expect(el.innerText).toContain("onerror");
     await press(el, "javascript");
-    expect(page.getByRole("button", { name: /^Open (?!a note)/ }).elements()).toEqual([]);
+    expect(
+      page.getByRole("button", { name: /^Open (?!a note)/ }).elements(),
+    ).toEqual([]);
     expect(
       performance
         .getEntriesByType("resource")
@@ -663,10 +825,15 @@ describe("Writing in a note", () => {
     const part =
       "Some **bold** text with `code`, [a link](https://example.org) and [[Lake house]].\n\n- [ ] One\n  - Two\n\n## Part\n\n";
     const { parser } = markdown;
-    if (!(parser instanceof MarkdownParser)) throw new TypeError("not the Markdown parser");
+    if (!(parser instanceof MarkdownParser))
+      throw new TypeError("not the Markdown parser");
     const read = vi.spyOn(parser, "parseInline");
     const styled = vi.spyOn(RangeValue.prototype, "range");
-    const { el } = await open(980, 760, `Start\n\n${part.repeat(Math.ceil((200 * 1024) / part.length))}`);
+    const { el } = await open(
+      980,
+      760,
+      `Start\n\n${part.repeat(Math.ceil((200 * 1024) / part.length))}`,
+    );
     await press(el, "Start");
     await userEvent.keyboard("{End}");
     // Out of time, it must not hold the clock of the next test, or type there.
@@ -680,7 +847,12 @@ describe("Writing in a note", () => {
     }
     let drawn = 0;
     const watch = new MutationObserver((changes) => (drawn += changes.length));
-    watch.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
+    watch.observe(el, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    });
     const most = { read: 0, styled: 0, drawn: 0 };
     for (let at = 0; at < 10; at++) {
       signal.throwIfAborted();
@@ -692,7 +864,10 @@ describe("Writing in a note", () => {
       // What the editor does after a letter, and in the next frame.
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
-      const letters = read.mock.calls.reduce((sum, [text]) => sum + text.length, 0);
+      const letters = read.mock.calls.reduce(
+        (sum, [text]) => sum + text.length,
+        0,
+      );
       most.read = Math.max(most.read, letters);
       most.styled = Math.max(most.styled, styled.mock.calls.length);
       most.drawn = Math.max(most.drawn, drawn);
@@ -713,7 +888,9 @@ describe("Writing in a note", () => {
   it("a_table_is_a_table_while_one_writes_in_it", async () => {
     const { el, saved, ui } = await open(980, 760, TABLE);
     expect(el.innerText).not.toMatch(/[|]|---/);
-    const [kim, coffee, seven, twelve] = ["Kim", "Coffee", "7", "12"].map((words) => placeOf(el, words));
+    const [kim, coffee, seven, twelve] = ["Kim", "Coffee", "7", "12"].map(
+      (words) => placeOf(el, words),
+    );
     if (!kim || !coffee || !seven || !twelve) throw new Error("no cells");
     // Columns stand under each other, and numbers end at one line.
     expect(kim.left).toBeGreaterThan(coffee.right);
@@ -726,7 +903,12 @@ describe("Writing in a note", () => {
     ui.getByRole("treeitem", { name: "Garden" }).click();
     await expect
       .poll(saved)
-      .toBe(TABLE.replace("| Coffee |  | 7 |", "| Coffee | Sam | 7 |\n| Tea | Ada |  |\n|  |  |  |"));
+      .toBe(
+        TABLE.replace(
+          "| Coffee |  | 7 |",
+          "| Coffee | Sam | 7 |\n| Tea | Ada |  |\n|  |  |  |",
+        ),
+      );
   });
 
   it("an_empty_cell_keeps_its_column", async () => {
@@ -735,22 +917,30 @@ describe("Writing in a note", () => {
       760,
       "| What | Who | Cost |\n| --- | --- | --: |\n| Tea | Kim | 12 |\n| Wood | | 18 |\n| Ice || 5 |\n\nEnd",
     );
-    const [twelve, eighteen, five] = ["12", "18", "5"].map((words) => placeOf(el, words));
+    const [twelve, eighteen, five] = ["12", "18", "5"].map((words) =>
+      placeOf(el, words),
+    );
     if (!twelve || !eighteen || !five) throw new Error("no cells");
     expect(Math.abs(eighteen.right - twelve.right)).toBeLessThan(1);
     expect(Math.abs(five.right - twelve.right)).toBeLessThan(1);
     await press(el, "Wood");
     await userEvent.keyboard("{Tab}");
     // The cursor stands in the cell, not at the column after it.
-    const root = el.getRootNode() as ShadowRoot & { getSelection?: () => Selection | null };
+    const root = el.getRootNode() as ShadowRoot & {
+      getSelection?: () => Selection | null;
+    };
     const at = (root.getSelection?.() ?? getSelection())?.anchorNode;
-    expect(at?.parentElement?.closest(".cell")?.getAttribute("data-at")).toBe("1");
+    expect(at?.parentElement?.closest(".cell")?.getAttribute("data-at")).toBe(
+      "1",
+    );
     await shot("empty-cell");
     await userEvent.keyboard("Ada");
     await press(el, "Ice");
     await userEvent.keyboard("{Tab}{Tab}{Shift>}{Tab}{/Shift}Sam");
     ui.getByRole("treeitem", { name: "Garden" }).click();
-    await expect.poll(saved).toMatch(/^\| Wood \| ?Ada ?\| 18 \|\n\| Ice \| ?Sam ?\| 5 \|$/m);
+    await expect
+      .poll(saved)
+      .toMatch(/^\| Wood \| ?Ada ?\| 18 \|\n\| Ice \| ?Sam ?\| 5 \|$/m);
   });
 
   it("a_cell_keeps_its_edges", async () => {
@@ -776,12 +966,20 @@ describe("Writing in a note", () => {
     const { el, saved, ui } = await open(980, 760, "Start");
     await press(el, "Start");
     await userEvent.keyboard("{End}{Enter}/");
-    await expect.element(page.getByRole("listbox", { name: "What to insert" })).toBeVisible();
+    await expect
+      .element(page.getByRole("listbox", { name: "What to insert" }))
+      .toBeVisible();
     await shot("menu");
     expect(await axeViolations(document.body)).toEqual([]);
-    await userEvent.keyboard("check{Enter}Tent{Enter}Stove{Enter}{Enter}/tab{Enter}What");
+    await userEvent.keyboard(
+      "check{Enter}Tent{Enter}Stove{Enter}{Enter}/tab{Enter}What",
+    );
     ui.getByRole("treeitem", { name: "Garden" }).click();
-    await expect.poll(saved).toBe("Start\n- [ ] Tent\n- [ ] Stove\n\n| What |  |\n| --- | --- |\n|  |  |");
+    await expect
+      .poll(saved)
+      .toBe(
+        "Start\n- [ ] Tent\n- [ ] Stove\n\n| What |  |\n| --- | --- |\n|  |  |",
+      );
   });
 
   it("a_slash_in_a_sentence_asks_nothing", async () => {
@@ -796,18 +994,32 @@ describe("Writing in a note", () => {
   it("the_file_name_is_a_title_that_is_not_in_the_text", async () => {
     const plain = "\uFEFF- Milk\r\n- Bread  \n";
     const { el, server, saved, ui } = await open(980, 760, plain);
-    await expect.element(page.getByRole("heading", { name: "Weekend", level: 1 })).toBeVisible();
-    await userEvent.click(page.getByRole("heading", { name: "Weekend", level: 1 }));
-    await expect.element(page.getByRole("dialog", { name: "Rename note" })).toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Weekend", level: 1 }))
+      .toBeVisible();
+    await userEvent.click(
+      page.getByRole("heading", { name: "Weekend", level: 1 }),
+    );
+    await expect
+      .element(page.getByRole("dialog", { name: "Rename note" }))
+      .toBeVisible();
     await userEvent.keyboard("{Escape}");
     await press(el, "Milk");
     let copied = "";
-    el.addEventListener("copy", (event) => (copied = event.clipboardData?.getData("text/plain") ?? ""), { once: true });
+    el.addEventListener(
+      "copy",
+      (event) => (copied = event.clipboardData?.getData("text/plain") ?? ""),
+      { once: true },
+    );
     await userEvent.keyboard("{Control>}a{/Control}{Control>}c{/Control}");
-    expect(copied.replaceAll("\r", "").replace("\uFEFF", "")).toBe("- Milk\n- Bread  \n");
+    expect(copied.replaceAll("\r", "").replace("\uFEFF", "")).toBe(
+      "- Milk\n- Bread  \n",
+    );
     await userEvent.keyboard("{ArrowRight}!{Backspace}{Control>}s{/Control}");
     ui.getByRole("treeitem", { name: "Garden" }).click();
-    await expect.element(page.getByRole("textbox", { name: "Text of Garden" })).toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "Text of Garden" }))
+      .toBeVisible();
     expect(saved()).toBe(plain);
     expect(server.files.get(NOTE)?.version).toBe(1);
   });
@@ -827,26 +1039,38 @@ describe("Writing in a note", () => {
     // Once the person is somewhere else, the empty room goes.
     page.getByRole("button", { name: "More" }).element().focus();
     await expect.poll(() => body.querySelector(".name")).toBeNull();
-    await expect.element(page.getByRole("heading", { name: "Food", level: 1 })).toBeVisible();
+    await expect
+      .element(page.getByRole("heading", { name: "Food", level: 1 }))
+      .toBeVisible();
   });
 
   it("the_title_is_in_the_header_once_it_is_scrolled_away", async () => {
-    const { el } = await open(980, 500, "# Weekend at the lake\n\n" + "Milk\n\n".repeat(60));
+    const { el } = await open(
+      980,
+      500,
+      "# Weekend at the lake\n\n" + "Milk\n\n".repeat(60),
+    );
     const body = bodyOf(el);
     const header = body.parentElement?.querySelector("header");
     if (!header) throw new Error("no header");
     expect(header.innerText).toMatch(/Trips\s*›\s*Weekend$/);
     body.scrollTop = 400;
-    await expect.poll(() => header.querySelector(".heading")?.textContent).toBe("Weekend at the lake");
+    await expect
+      .poll(() => header.querySelector(".heading")?.textContent)
+      .toBe("Weekend at the lake");
     // Told once: a screen reader has the title in the text and the path in the header.
-    expect(header.querySelector(".heading")?.getAttribute("aria-hidden")).toBe("true");
+    expect(header.querySelector(".heading")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
     body.scrollTop = 0;
     await expect.poll(() => header.querySelector(".heading")).toBeNull();
   });
 
   it("a_bar_styles_the_selection_and_undo_takes_it_back", async () => {
     const { el } = await open(980, 760, "One two three");
-    await userEvent.dblClick(el, { position: { x: placeOf(el, "One tw").width - 6, y: 10 } });
+    await userEvent.dblClick(el, {
+      position: { x: placeOf(el, "One tw").width - 6, y: 10 },
+    });
     const bar = page.getByRole("toolbar", { name: "Format" });
     await expect.element(bar).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Bold" }));
@@ -877,11 +1101,21 @@ describe("Writing in a note", () => {
     for (const theme of ["light", "dark"] as const)
       it(`tables_pictures_and_quotes_belong_to_the_page: ${name} ${theme}`, async () => {
         document.documentElement.dataset["theme"] = theme;
-        const { el } = await open(width, height, `${PLAN}\n![Far](https://example.org/a.png)\n`, true, true);
-        await expect.element(page.getByRole("img", { name: "The way from the station" })).toBeVisible();
+        const { el } = await open(
+          width,
+          height,
+          `${PLAN}\n![Far](https://example.org/a.png)\n`,
+          true,
+          true,
+        );
+        await expect
+          .element(page.getByRole("img", { name: "The way from the station" }))
+          .toBeVisible();
         expect(el.innerText).not.toMatch(/[|>]|!\[/);
         expect(
-          [...el.querySelectorAll("img[src]")].every((img) => !img.getAttribute("src")?.includes("example.org")),
+          [...el.querySelectorAll("img[src]")].every(
+            (img) => !img.getAttribute("src")?.includes("example.org"),
+          ),
         ).toBe(true);
         expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
         await shot(`rest-${name}-${theme}`);

@@ -2,7 +2,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { albumPath } from "../src/albums.ts";
 import { uploads } from "../src/uploads.ts";
-import { album, detailOf, json, open, pageOf, problem } from "./albums-helpers.ts";
+import {
+  album,
+  detailOf,
+  json,
+  open,
+  pageOf,
+  problem,
+} from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { fakeServer } from "./upload-server.ts";
 
@@ -51,7 +58,9 @@ function show({
       if (url.pathname === "/api/v1/household/members")
         return json({ items: [], next_cursor: null });
       const upload =
-        /^\/api\/(files|v1\/uploads|v1\/share|v1\/me\/households)/.test(url.pathname) ||
+        /^\/api\/(files|v1\/uploads|v1\/share|v1\/me\/households)/.test(
+          url.pathname,
+        ) ||
         url.pathname === "/api/photos/v1/assets/lookup" ||
         (init?.method === "POST" && url.pathname.endsWith("/assets"));
       return upload
@@ -95,9 +104,9 @@ const drop = async (files: File[]): Promise<boolean> => {
 /** Waits for the window to know where uploads go: the home space, then the household. */
 const ready = async (server: ReturnType<typeof fakeServer>): Promise<void> => {
   await waitFor(() => {
-    expect(
-      server.routes("GET /api/v1/me/households").length,
-    ).toBeGreaterThan(0);
+    expect(server.routes("GET /api/v1/me/households").length).toBeGreaterThan(
+      0,
+    );
   });
   // Its answer is read a moment after the request.
   await new Promise((resolve) => setTimeout(resolve, 0));

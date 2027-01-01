@@ -2,6 +2,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Toasts } from "../../src/context/toasts.ts";
 import ToastRegion from "../../src/context/ToastRegion.svelte";
+import { texts } from "../../src/texts/index.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -13,7 +14,7 @@ describe("toast region", () => {
     toasts.show("Saved");
     const view = mount(ToastRegion, {
       target: document.body,
-      props: { toasts, timeoutMs: 50 },
+      props: { toasts, timeoutMs: 50, words: texts().toasts },
     });
     flushSync();
     const region = document.querySelector('[aria-live="polite"]');
@@ -40,7 +41,7 @@ describe("toast region", () => {
     const toasts = new Toasts();
     const view = mount(ToastRegion, {
       target: document.body,
-      props: { toasts },
+      props: { toasts, words: texts().toasts },
     });
     const shown = () => {
       flushSync();

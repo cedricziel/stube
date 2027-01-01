@@ -2,7 +2,14 @@
   import { onMount, untrack, type Snippet } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { Icon, itemMenu, type IconName } from "@stube/ui";
-  import { coverUrl, listAlbums, listEvery, newLabel, LIST_PAGE, type AlbumSummary } from "./albums.ts";
+  import {
+    coverUrl,
+    listAlbums,
+    listEvery,
+    newLabel,
+    LIST_PAGE,
+    type AlbumSummary,
+  } from "./albums.ts";
   import type { AskAlbum } from "./album-actions.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import { photosTexts } from "./texts/index.ts";
@@ -16,6 +23,7 @@
     changes,
     onview,
     onpeople,
+    onmap,
     onallalbums,
     onalbum,
     onnew,
@@ -24,9 +32,9 @@
   }: {
     api: ApiAccess;
     signal: AbortSignal;
-    /** "timeline", "favourites", "archive", "people", "albums" or the open album's id. */
+    /** "timeline", "favourites", "archive", "people", "map", "albums" or the open album's id. */
     current: string;
-    /** Whether the session may use albums. */
+    /** Whether the session may use albums, and with them the map. */
     albums: boolean;
     /** Whether the People screen is offered. */
     people: boolean;
@@ -34,6 +42,7 @@
     changes: number;
     onview: (view: "timeline" | "favourites" | "archive") => void;
     onpeople: () => void;
+    onmap: () => void;
     onallalbums: () => void;
     onalbum: (id: string) => void;
     onnew: () => void;
@@ -91,7 +100,9 @@
 
   /** An open album with no row here is marked at "All albums". */
   const unlisted = $derived(
-    !["timeline", "favourites", "archive", "people", "albums"].includes(current) &&
+    !["timeline", "favourites", "archive", "people", "map", "albums"].includes(
+      current,
+    ) &&
       !own.some((item) => item.id === current) &&
       !sharedShown.some((item) => item.id === current),
   );
@@ -103,14 +114,22 @@
   });
 </script>
 
-{#snippet place(id: string, label: string, icon: IconName, choose: () => void, also: boolean = false)}
+{#snippet place(
+  id: string,
+  label: string,
+  icon: IconName,
+  choose: () => void,
+  also: boolean = false,
+)}
   <button
     type="button"
     class="row"
     data-section={id}
     aria-current={current === id || also ? "page" : undefined}
-    onclick={choose}><Icon name={icon} size="sm" /><span class="name">{label}</span></button
+    onclick={choose}
   >
+    <Icon name={icon} size="sm" /><span class="name">{label}</span>
+  </button>
 {/snippet}
 
 {#snippet album(item: AlbumSummary, note: string | null)}
@@ -126,7 +145,11 @@
       }}
     >
       <span class="cover">
-        {#if item.cover}<img src={coverUrl(api, item.cover)} alt="" loading="lazy" />{/if}
+        {#if item.cover}<img
+            src={coverUrl(api, item.cover)}
+            alt=""
+            loading="lazy"
+          />{/if}
       </span>
       <span class="name">{item.title}</span>
       {#if note}<span class="note">{note}</span>{/if}
@@ -137,21 +160,29 @@
 <nav class="sidebar" data-photos-sections aria-label={texts.nav.sections}>
   <div
     class="scroll"
-    use:itemMenu={{
+    {@attach itemMenu({
       items: "[data-album-row]",
       ask: (item, at) => {
-        const album = [...own, ...shared].find(({ id }) => id === item.getAttribute("data-album-row"));
+        const album = [...own, ...shared].find(
+          ({ id }) => id === item.getAttribute("data-album-row"),
+        );
         return album !== undefined && onmenu(album, at);
       },
-    }}
+    })}
   >
     {#each views as view (view.id)}
       {@render place(view.id, view.label, view.icon, () => {
         onview(view.id);
       })}
     {/each}
-    {#if people}{@render place("people", texts.nav.people, "people", onpeople)}{/if}
+    {#if people}{@render place(
+        "people",
+        texts.nav.people,
+        "people",
+        onpeople,
+      )}{/if}
     {#if albums}
+      {@render place("map", texts.nav.map, "map", onmap)}
       <div class="albums-head">
         <h2>{texts.nav.albums}</h2>
         <button
@@ -159,20 +190,35 @@
           class="add"
           aria-label={texts.sidebar.newAlbum}
           title={texts.sidebar.newAlbum}
-          onclick={onnew}>+</button
+          onclick={onnew}
         >
+          +
+        </button>
       </div>
-      {@render place("albums", texts.sidebar.allAlbums, "grid", onallalbums, unlisted)}
+      {@render place(
+        "albums",
+        texts.sidebar.allAlbums,
+        "grid",
+        onallalbums,
+        unlisted,
+      )}
       <ul>
         {#each own as item (item.id)}
-          {@render album(item, (current === item.id ? null : newLabel(item, texts)) ?? String(item.count))}
+          {@render album(
+            item,
+            (current === item.id ? null : newLabel(item, texts)) ??
+              String(item.count),
+          )}
         {/each}
       </ul>
       {#if shared.length > 0}
         <h2>{texts.sidebar.sharedWithMe}</h2>
         <ul>
           {#each sharedShown as item (item.id)}
-            {@render album(item, current === item.id ? null : newLabel(item, texts))}
+            {@render album(
+              item,
+              current === item.id ? null : newLabel(item, texts),
+            )}
           {/each}
         </ul>
       {/if}
