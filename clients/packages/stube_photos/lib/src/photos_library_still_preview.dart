@@ -1106,7 +1106,10 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         session: widget.session,
         isCurrent: current,
       );
-      final info = await client.photoInfo(widget.item.id);
+      final info = await client.photoInfo(
+        widget.item.id,
+        language: StubeLanguageScope.of(context).tag,
+      );
       if (current()) setState(() => _info = info);
     } on Object catch (error) {
       if (!current()) return;

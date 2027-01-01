@@ -8638,6 +8638,7 @@
       "PhotosAssetPlace": {
         "properties": {
           "city": {
+            "description": "In the language of the reader, as the region and the country's name; a tool gets English.",
             "type": [
               "string",
               "null"
@@ -8651,7 +8652,7 @@
             ]
           },
           "country_name": {
-            "description": "The English name of the country, for people to read; absent when the data has none.",
+            "description": "The name of the country, for people to read; absent when the data has none.",
             "type": [
               "string",
               "null"

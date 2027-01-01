@@ -4,6 +4,7 @@ import 'package:stube_api/stube_api.dart';
 import 'account_session_auth_handler.dart';
 import 'account_sessions.dart';
 import 'household_request.dart';
+import 'in_language.dart';
 import 'notifications_source.dart';
 
 /// The notification list of one account session, over `/api/v1/notifications`.
@@ -98,7 +99,7 @@ class NotificationsClient implements NotificationsSource {
   CoreApi get _api => CoreApi(
     StubeClient(
       baseUrl: session.server.origin,
-      httpClient: GuardedTransport(_InLanguage(httpClient, language), () {
+      httpClient: GuardedTransport(InLanguage(httpClient, language), () {
         if (!isCurrent()) throw StateError('Session changed');
       }),
       auth: AccountSessionAuthHandler(
@@ -108,20 +109,4 @@ class NotificationsClient implements NotificationsSource {
       ),
     ),
   );
-}
-
-/// Adds `Accept-Language` to what goes through [_inner].
-final class _InLanguage extends http.BaseClient {
-  _InLanguage(this._inner, this._language);
-
-  final http.Client _inner;
-  final String Function()? _language;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (_language?.call() case final tag?) {
-      request.headers['accept-language'] = tag;
-    }
-    return _inner.send(request);
-  }
 }
