@@ -154,7 +154,7 @@
           failed = t.full(nameOf(book));
           return;
         }
-        if (error.status === 409) {
+        if (error.type === "urn:stube:problem:contacts:unreadable") {
           failed = t.unreadable(name);
           return;
         }

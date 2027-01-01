@@ -199,7 +199,9 @@ test("says when a contact cannot be read", async () => {
   keep(fake, card, "deleted", "d1");
   const { dialog } = await openRecent(fake);
   fake.next.push(() =>
-    problem(409, "Conflict", { type: "urn:stube:problem:conflict" }),
+    problem(409, "Unreadable contact", {
+      type: "urn:stube:problem:contacts:unreadable",
+    }),
   );
   await userEvent.click(
     await dialog.findByRole("button", { name: "Restore Corner shop" }),
@@ -429,4 +431,41 @@ test("is in the page's menu with two address books", async () => {
     await view.findByRole("button", { name: "Restore Corner shop" }),
   );
   await view.findByRole("option", { name: /Corner shop/ });
+});
+
+test("does not call a contact unreadable while the first try still runs", async () => {
+  const fake = new Fake({ "ada.vcf": ada, "shop.vcf": shop });
+  const card = fake.cards.get("shop.vcf");
+  if (!card) throw new Error("no card");
+  keep(fake, card, "deleted", "d1");
+  const { view, dialog } = await openRecent(fake);
+  const restore = () =>
+    userEvent.click(
+      dialog.getByRole("button", { name: "Restore Corner shop" }),
+    );
+  await dialog.findByRole("button", { name: "Restore Corner shop" });
+  fake.next.push(() => Promise.reject(new Error("lost")));
+  await restore();
+  await dialog.findByText(/not known whether it was restored/);
+  // The gateway answers so while it still works on a request with the same key.
+  fake.next.push(() =>
+    problem(409, "Conflict", { type: "urn:stube:problem:conflict" }),
+  );
+  await restore();
+  await waitFor(() => {
+    expect(fake.sent("POST")).toHaveLength(2);
+  });
+  await waitFor(() => {
+    expect(dialog.getByRole("alert").textContent).toContain(
+      "not known whether it was restored",
+    );
+  });
+  expect(dialog.queryByText(/cannot be read/)).toBeNull();
+  await restore();
+  await waitFor(() => {
+    expect(view.queryByRole("dialog")).toBeNull();
+  });
+  await view.findByRole("option", { name: /Corner shop/ });
+  const keys = fake.sent("POST").map(({ key }) => key);
+  expect(new Set(keys).size).toBe(1);
 });
