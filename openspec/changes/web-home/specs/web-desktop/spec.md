@@ -14,6 +14,15 @@ While no window is visible on a wide screen, or none is in front on a phone, the
 - **WHEN** a member on a wide screen clicks the empty desktop beside an open window
 - **THEN** Home does not appear
 
+### Requirement: Names on Home with large text
+
+The tiles SHALL widen with the text, with fewer to a row. At double text and 320 px at least two SHALL stand in a row, and only a name too long for its tile SHALL go on to a second line, between two syllables. Home SHALL NOT scroll sideways.
+
+#### Scenario: Double text on a small phone
+
+- **WHEN** a member opens Home in German at 320 px with the text at double size
+- **THEN** "Kontakte", "Aufgaben" and "Verwaltung" are on one line each, and "Einstellungen" on at most two
+
 ### Requirement: Home shows what is new
 
 Home SHALL be shown at once, and what is read later SHALL NOT move the tiles. Home SHALL show unseen album photos and at most four recently changed files only as far as the person may view them, hide a part that is empty, unreadable or whose app is off, and drop everything on a household or account change. A part that stands alone SHALL keep its width at the start. A file SHALL show the icon of its kind.
