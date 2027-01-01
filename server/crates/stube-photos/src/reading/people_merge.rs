@@ -27,6 +27,7 @@ use super::people_api::{
     PhotosPerson, TOO_LARGE, distinct, faces_are_on, gate, global, id_parameter, row_of, uuid_of,
 };
 use super::people_edit::{again, faces_disabled, json_body, still_theirs, stored, tag};
+use super::people_search;
 use crate::albums_rest::with_etag;
 use crate::http::{json_response, problem_response};
 use crate::intelligence::PhotosStore;
@@ -99,6 +100,7 @@ pub(super) async fn merge(
     let row = row_of(&mut tx, &seen, target).await?;
     let data = people::state(row.revision, row.hidden);
     people::publish(ctx, &mut tx, UPDATED, target, &data).await?;
+    people_search::follow(ctx, &mut tx, &everybody).await?;
     let person = row.into_person()?;
     if let Some(completion) = completion {
         completion.complete(tx.conn(), &stored(&person)?).await?;

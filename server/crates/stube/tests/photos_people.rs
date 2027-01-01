@@ -59,6 +59,39 @@ fn people(f: &Fixture, account: AccountId) -> Vec<String> {
         .collect()
 }
 
+/// The people whom `account` finds by `name`, over REST and with an assistant alike.
+fn hits(f: &Fixture, account: AccountId, name: &str) -> Vec<String> {
+    let app = f.token_for(account, "user", SCOPES, "/api");
+    let assistant = f.token_for(account, "agent", SCOPES, "/mcp");
+    let path = format!("/api/v1/search?query={name}&type=photos/person");
+    let found = f.rest(&app, "GET", &path, None);
+    assert_eq!(found.status, 200, "{}", found.text);
+    let asked = json!({"query": name, "type": ["photos/person"]});
+    let told = f.mcp_call(&assistant, "core_search", &asked);
+    let ids = |page: &Value| -> Vec<String> {
+        let items = page["items"].as_array().unwrap().iter();
+        items
+            .map(|item| {
+                let id = item["id"].as_str().unwrap();
+                assert_eq!(item["title"], name);
+                assert_eq!(item["deep_link"], format!("/photos/person/{id}"));
+                id.to_owned()
+            })
+            .collect()
+    };
+    let found = ids(&found.body);
+    assert_eq!(ids(told.structured()), found);
+    found
+}
+
+async fn both_find_her(f: &Fixture, bob: AccountId, admin: &sqlx::PgPool, anna: &str) {
+    let indexed = "SELECT title FROM core.search_documents WHERE kind = 'photos/person'";
+    wait_for(admin, indexed).await;
+    for account in [bob, f.account] {
+        assert_eq!(hits(f, account, "Anna"), [anna]);
+    }
+}
+
 /// Uploads three photos of one person as the owner; the person whom the server makes of them.
 async fn anna_in_three_photos(f: &Fixture) -> String {
     for number in 1..=3_u8 {
@@ -278,6 +311,7 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     .unwrap();
     assert_eq!(updated, 1);
 
+    both_find_her(&f, bob, &admin, &anna).await;
     corrections_happen_once(&f, &anna, &all[2]);
     let corrections = bob_corrects(&f, &as_bob, &anna, found);
     let by_tool = bob_corrects_with_tools(&f, bob, &anna, found);
@@ -290,6 +324,8 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     assert_eq!(ended.status, 204, "{}", ended.text);
     let gone = "SELECT 'gone' WHERE NOT EXISTS (SELECT FROM m_photos.album_grants)";
     wait_for(&admin, gone).await;
+    assert_eq!(hits(&f, bob, "Anna"), Vec::<String>::new());
+    assert_eq!(hits(&f, f.account, "Anna"), std::slice::from_ref(&anna));
     let again = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
     assert_eq!((again.status, again.problem()), (404, not_found));
     for request in &corrections {
@@ -304,6 +340,7 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     switch(false);
     assert_eq!(f.rest(&owner, "GET", &path, None).status, 404);
     assert_eq!(people(&f, f.account), Vec::<String>::new());
+    assert_eq!(hits(&f, f.account, "Anna"), Vec::<String>::new());
     assert_eq!(months(&f, f.account, &anna).status, 404);
 
     the_owner_deletes_all_faces(&f, bob, &admin).await;
@@ -337,6 +374,8 @@ async fn the_owner_deletes_all_faces(f: &Fixture, bob: AccountId, admin: &sqlx::
     assert_eq!(first.status, 202, "{}", first.text);
     let gone = "SELECT 'gone' WHERE NOT EXISTS (SELECT FROM m_photos.ml_faces) \
                   AND NOT EXISTS (SELECT FROM m_photos.ml_persons) \
+                  AND NOT EXISTS (SELECT FROM core.search_documents \
+                                  WHERE kind = 'photos/person') \
                   AND NOT EXISTS (SELECT FROM m_photos.ml_face_household_state)";
     wait_for(admin, gone).await;
     assert_eq!(faces(f.account)["data"], "none");

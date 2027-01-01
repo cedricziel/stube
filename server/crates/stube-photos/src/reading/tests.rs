@@ -6,6 +6,7 @@ mod listing;
 mod merging;
 mod naming;
 mod purging;
+mod searching;
 mod seeing;
 mod taking_off;
 
