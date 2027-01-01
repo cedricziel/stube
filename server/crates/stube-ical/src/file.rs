@@ -43,8 +43,12 @@ const PARTS: [&str; 5] = ["VEVENT", "VTODO", "VJOURNAL", "VFREEBUSY", "VTIMEZONE
 pub enum BadFile {
     /// It is no iCalendar file.
     NotCalendar,
-    /// Its end is missing, and with it perhaps more events.
-    CutShort,
+    /// Its end is missing, and with it perhaps more events. `private` tells whether the text
+    /// has a mark that is not `PUBLIC`, counted like [`CalendarFile::private_is_unclear`].
+    CutShort {
+        /// The file has a private mark, so a feed must treat the cut as `private`.
+        private: bool,
+    },
     /// It is above [`MAX_FILE_BYTES`], has more than 50,000 parts, or has more than 100
     /// parts open at once.
     TooLarge,
@@ -206,6 +210,15 @@ impl CalendarFile {
             Ok(text) => (text, false),
             Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), true),
         };
+        let outline = match Outline::read(&text, budget) {
+            Ok(outline) => outline,
+            Err(BadFile::CutShort { .. }) => {
+                return Err(BadFile::CutShort {
+                    private: count_private_class_marks(&text) > 0,
+                });
+            }
+            Err(error) => return Err(error),
+        };
         let Outline {
             calendars,
             groups,
@@ -216,7 +229,7 @@ impl CalendarFile {
             damaged: damaged_structure,
             unknown_owner,
             ..
-        } = Outline::read(&text, budget)?;
+        } = outline;
         let mut pending: Vec<(LeftOut, Option<String>)> =
             left_out.into_iter().zip(left_out_raw_uids).collect();
         let mut file = Self {
@@ -935,7 +948,7 @@ impl Outline {
                 return Err(BadFile::TooLarge);
             }
             if !stack.is_empty() && name == "BEGIN" && value == "VCALENDAR" {
-                return Err(BadFile::CutShort);
+                return Err(BadFile::CutShort { private: false });
             }
 
             if stack.is_empty() {
@@ -1033,10 +1046,14 @@ impl Outline {
                 }
                 outline.damaged = true;
                 let matches_open = stack.iter().any(|name| name.eq_ignore_ascii_case(&value));
-                if known_component(&value) || matches_open {
+                let known = known_component(&value) || matches_open;
+                if known {
                     outline.unknown_owner = true;
                 } else if let Some(part) = &mut open {
                     part.line_fault = true;
+                    if follows_uid {
+                        part.uid_cut = true;
+                    }
                 }
                 if value == "VCALENDAR" {
                     if let Some(part) = open.take() {
@@ -1054,7 +1071,7 @@ impl Outline {
                             outline.close(part, text, range.end);
                         }
                         stack.truncate(1);
-                    } else {
+                    } else if known {
                         stack.pop();
                     }
                 }
@@ -1081,7 +1098,7 @@ impl Outline {
         if outline.calendars.is_empty() {
             Err(BadFile::NotCalendar)
         } else if !stack.is_empty() {
-            Err(BadFile::CutShort)
+            Err(BadFile::CutShort { private: false })
         } else {
             Ok(outline)
         }

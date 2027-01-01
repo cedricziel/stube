@@ -196,13 +196,31 @@ impl Source for Prepared {
     }
 }
 
-enum Outcome {
-    Success { prepared: Prepared, slot: Slot },
-    Failure(SubscriptionProblem),
+struct Done {
+    prepared: Prepared,
+    slot: Slot,
+}
+
+enum Answered {
+    /// There was no complete answer, so the stored server stays.
+    Unchanged,
+    /// The server of the address answered, so the stored server is cleared.
+    Same,
+    /// Another server answered; its sealed name replaces the stored one.
+    Other(Vec<u8>),
+}
+
+struct Outcome {
+    result: Result<Done, SubscriptionProblem>,
+    answered: Answered,
 }
 
 enum Fetched {
-    Answer { status: u16, body: Vec<u8> },
+    Answer {
+        status: u16,
+        body: Vec<u8>,
+        host: String,
+    },
     Refused(SubscriptionProblem),
 }
 
@@ -222,28 +240,51 @@ async fn read(
 
     let household = scope.household().uuid();
     let outcome = match subscriptions::open_address(ctx, household, calendar, &start.sealed) {
-        Err(_) => Outcome::Failure(SubscriptionProblem::Sealed),
+        Err(_) => Outcome {
+            result: Err(SubscriptionProblem::Sealed),
+            answered: Answered::Unchanged,
+        },
         Ok(address) => match fetch(ctx, &address).await {
-            Fetched::Refused(problem) => Outcome::Failure(problem),
-            Fetched::Answer { status, body } if (200..300).contains(&status) => {
-                let permit = Arc::clone(slots)
-                    .acquire_owned()
+            Fetched::Refused(problem) => Outcome {
+                result: Err(problem),
+                answered: Answered::Unchanged,
+            },
+            Fetched::Answer { status, body, host } => {
+                let answered =
+                    match subscriptions::answered_by(ctx, household, calendar, &address, &host)? {
+                        Some(sealed) => Answered::Other(sealed),
+                        None => Answered::Same,
+                    };
+                if (200..300).contains(&status) {
+                    let permit = Arc::clone(slots)
+                        .acquire_owned()
+                        .await
+                        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+                    let slot: Slot = Arc::new(permit);
+                    let held = Arc::clone(&slot);
+                    let parsed = tokio::task::spawn_blocking(move || {
+                        let _held = held;
+                        parse_feed(body)
+                    })
                     .await
                     .map_err(|_| Problem::core(CoreProblem::Internal))?;
-                let slot: Slot = Arc::new(permit);
-                let held = Arc::clone(&slot);
-                let parsed = tokio::task::spawn_blocking(move || {
-                    let _held = held;
-                    parse_feed(body)
-                })
-                .await
-                .map_err(|_| Problem::core(CoreProblem::Internal))?;
-                match parsed {
-                    Ok(prepared) => Outcome::Success { prepared, slot },
-                    Err(problem) => Outcome::Failure(problem),
+                    match parsed {
+                        Ok(prepared) => Outcome {
+                            result: Ok(Done { prepared, slot }),
+                            answered,
+                        },
+                        Err(problem) => Outcome {
+                            result: Err(problem),
+                            answered,
+                        },
+                    }
+                } else {
+                    Outcome {
+                        result: Err(SubscriptionProblem::Answer),
+                        answered,
+                    }
                 }
             }
-            Fetched::Answer { .. } => Outcome::Failure(SubscriptionProblem::Answer),
         },
     };
     finish(ctx, job, scope, calendar, start.attempt, outcome).await
@@ -317,6 +358,7 @@ async fn fetch(ctx: &ModuleCtx, address: &str) -> Fetched {
         Ok(response) => Fetched::Answer {
             status: response.status,
             body: response.body.to_vec(),
+            host: response.host,
         },
         Err(error) => Fetched::Refused(match error {
             EgressError::DestinationNotAllowed(_) | EgressError::TooManyRedirects => {
@@ -333,10 +375,14 @@ async fn fetch(ctx: &ModuleCtx, address: &str) -> Fetched {
 
 /// Reads the feed, checking privacy, structure and IDs in that order before anything else.
 fn parse_feed(bytes: Vec<u8>) -> Result<Prepared, SubscriptionProblem> {
+    if bytes.len() > MAX_FEED_BYTES {
+        return Err(SubscriptionProblem::TooLarge);
+    }
     let mut budget = Budget::new(WORK, MAX_STORED);
     let file = CalendarFile::read(bytes, &mut budget).map_err(|bad| match bad {
         BadFile::NotCalendar => SubscriptionProblem::NotCalendar,
-        BadFile::CutShort => SubscriptionProblem::Damaged,
+        BadFile::CutShort { private: true } => SubscriptionProblem::Private,
+        BadFile::CutShort { private: false } => SubscriptionProblem::Damaged,
         BadFile::TooLarge | BadFile::TooMuchWork => SubscriptionProblem::TooLarge,
     })?;
     if file.private_is_unclear() {
@@ -412,14 +458,15 @@ fn collect_entries(
             stays.insert(uid.to_owned());
             continue;
         }
-        let Some(text) = without_alarms(&file.resource(event)) else {
+        let source = file.resource(event);
+        if !work.take(&source) {
+            return Err(SubscriptionProblem::TooLarge);
+        }
+        let Some(text) = without_alarms(&source) else {
             skipped += 1;
             stays.insert(uid.to_owned());
             continue;
         };
-        if !work.take(&text) {
-            return Err(SubscriptionProblem::TooLarge);
-        }
         entries.push(Estored {
             uid: uid.to_owned(),
             digest: digest(&text),
@@ -460,36 +507,56 @@ async fn finish(
         return Ok(());
     }
     let place = Place::new(calendar, CalendarKind::Added, false);
-    let outcome = match outcome {
-        Outcome::Success { prepared, slot } if !prepared.has_events => {
-            let household = tx.household().uuid();
-            let stored: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM events
-                 WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2",
-            )
-            .bind(household)
-            .bind(place.column())
-            .fetch_one(tx.conn())
-            .await
-            .map_err(database_error)?;
-            if stored > 0 {
-                drop(slot);
-                Outcome::Failure(SubscriptionProblem::Empty)
-            } else {
-                Outcome::Success { prepared, slot }
+    let Outcome { result, answered } = outcome;
+    if !matches!(answered, Answered::Unchanged) {
+        let household = tx.household().uuid();
+        let sealed: Option<&[u8]> = match &answered {
+            Answered::Other(sealed) => Some(sealed),
+            Answered::Same | Answered::Unchanged => None,
+        };
+        sqlx::query(
+            "UPDATE subscriptions SET answered_by=$3
+             WHERE household_id=$1 AND calendar_id=$2 AND attempt=$4",
+        )
+        .bind(household)
+        .bind(calendar)
+        .bind(sealed)
+        .bind(attempt)
+        .execute(tx.conn())
+        .await
+        .map_err(database_error)?;
+    }
+    let empty = matches!(&result, Ok(done) if !done.prepared.has_events);
+    let result = if empty {
+        let household = tx.household().uuid();
+        let stored: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM events
+             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2",
+        )
+        .bind(household)
+        .bind(place.column())
+        .fetch_one(tx.conn())
+        .await
+        .map_err(database_error)?;
+        match result {
+            Ok(done) if stored > 0 => {
+                drop(done.slot);
+                Err(SubscriptionProblem::Empty)
             }
+            other => other,
         }
-        other => other,
+    } else {
+        result
     };
-    match outcome {
-        Outcome::Success { prepared, slot } => {
+    match result {
+        Ok(done) => {
             if let Some(problem) =
-                store_success(ctx, &mut tx, place, attempt, prepared, &slot).await?
+                store_success(ctx, &mut tx, place, attempt, done.prepared, &done.slot).await?
             {
                 store_failure(&mut tx, place, attempt, problem).await?;
             }
         }
-        Outcome::Failure(problem) => {
+        Err(problem) => {
             store_failure(&mut tx, place, attempt, problem).await?;
         }
     }

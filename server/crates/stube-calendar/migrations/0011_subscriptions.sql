@@ -7,6 +7,7 @@ CREATE TABLE subscriptions (
     household_id uuid NOT NULL,
     calendar_id uuid NOT NULL,
     address bytea,            -- sealed. null: nobody's address is there
+    asked_at timestamptz NOT NULL DEFAULT now(), -- since when this address is to be read
     attempt uuid,             -- the read that may store its result
     attempted_at timestamptz,
     refreshed_at timestamptz, -- the last success

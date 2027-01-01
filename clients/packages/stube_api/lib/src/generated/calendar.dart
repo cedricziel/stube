@@ -148,6 +148,13 @@ class CalendarApi {
     decode: (json) => CalendarRevision.fromJson(json as Map<String, dynamic>),
   );
 
+  /// refreshCalendar
+  Future<CalendarInfo> refreshCalendar({required String id}) =>
+      _client.post<CalendarInfo>(
+        '/api/calendar/v1/calendars/${id}/refresh',
+        decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+      );
+
   /// restoreCalendar
   Future<CalendarInfo> restoreCalendar({required String id}) =>
       _client.post<CalendarInfo>(

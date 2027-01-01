@@ -84,6 +84,44 @@ pub(crate) fn open_address(
     String::from_utf8(plain).map_err(|_| SealError::Invalid)
 }
 
+/// Seals the name of a server that answered, for its own calendar.
+///
+/// # Errors
+/// [`Problem`] internal when the instance cannot seal.
+pub(crate) fn seal_server(
+    ctx: &ModuleCtx,
+    household: Uuid,
+    calendar: Uuid,
+    server: &str,
+) -> Result<Vec<u8>, Problem> {
+    ctx.sealer()
+        .seal(
+            SERVER_PURPOSE,
+            &context(household, calendar),
+            server.as_bytes(),
+        )
+        .map_err(|_| Problem::core(CoreProblem::Internal))
+}
+
+/// The sealed name to keep for a complete answer from `host`: `None` when it came from the
+/// server of `address`.
+///
+/// # Errors
+/// [`Problem`] internal when the instance cannot seal.
+pub(crate) fn answered_by(
+    ctx: &ModuleCtx,
+    household: Uuid,
+    calendar: Uuid,
+    address: &str,
+    host: &str,
+) -> Result<Option<Vec<u8>>, Problem> {
+    if host_of(address).is_some_and(|server| server.eq_ignore_ascii_case(host)) {
+        Ok(None)
+    } else {
+        seal_server(ctx, household, calendar, host).map(Some)
+    }
+}
+
 /// Opens the sealed name of the last answering server.
 ///
 /// # Errors
@@ -180,12 +218,14 @@ pub(crate) enum SubscriptionProblem {
     Empty,
     /// The calendar cannot be read fully.
     Damaged,
+    /// Stube could not read this calendar for some time. It tries again every hour.
+    Delayed,
     /// The address cannot be opened.
     Sealed,
 }
 
 impl SubscriptionProblem {
-    const ALL: [(Self, &'static str); 10] = [
+    const ALL: [(Self, &'static str); 11] = [
         (Self::Address, "address"),
         (Self::Unreachable, "unreachable"),
         (Self::Answer, "answer"),
@@ -195,6 +235,7 @@ impl SubscriptionProblem {
         (Self::Private, "private"),
         (Self::Empty, "empty"),
         (Self::Damaged, "damaged"),
+        (Self::Delayed, "delayed"),
         (Self::Sealed, "sealed"),
     ];
 
@@ -249,6 +290,7 @@ impl SubscriptionInfo {
 struct Stored {
     address: Option<Vec<u8>>,
     answered_by: Option<Vec<u8>>,
+    asked_at: OffsetDateTime,
     refreshed_at: Option<OffsetDateTime>,
     problem: Option<String>,
     skipped: i64,
@@ -266,7 +308,7 @@ pub(crate) async fn info(
     }
     let household = store.tx.household().uuid();
     let row: Option<Stored> = sqlx::query_as(
-        "SELECT address,answered_by,refreshed_at,problem,
+        "SELECT address,answered_by,asked_at,refreshed_at,problem,
                 skipped::bigint AS skipped,withheld::bigint AS withheld
          FROM subscriptions WHERE household_id=$1 AND calendar_id=$2",
     )
@@ -286,6 +328,17 @@ pub(crate) async fn info(
         .map(|sealed| open_address(ctx, household, place.id(), sealed));
     if address_open.as_ref().is_some_and(Result::is_err) {
         problem = Some(SubscriptionProblem::Sealed);
+    }
+    // A read that keeps failing inside Stube stores no problem. Derive it while reading,
+    // because with a full disk nothing can be written.
+    let latest = row
+        .refreshed_at
+        .map_or(row.asked_at, |refreshed| refreshed.max(row.asked_at));
+    if row.address.is_some()
+        && problem.is_none()
+        && latest < OffsetDateTime::now_utc() - stube_sdk::time::Duration::hours(3)
+    {
+        problem = Some(SubscriptionProblem::Delayed);
     }
     let server = if owner {
         address_open

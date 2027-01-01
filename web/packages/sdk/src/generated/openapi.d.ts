@@ -107,6 +107,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calendar/v1/calendars/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Asks Stube to read the address of a subscribed calendar now, answering before the read. Only its owner can. A read within a minute of the last attempt asks for nothing new */
+        post: operations["refreshCalendar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calendar/v1/calendars/{id}/restore": {
         parameters: {
             query?: never;
@@ -7777,7 +7794,7 @@ export interface components {
          * @description Why the last read failed, for the owner only.
          * @enum {string}
          */
-        SubscriptionProblem: "address" | "unreachable" | "answer" | "not_calendar" | "too_large" | "no_uid" | "private" | "empty" | "damaged" | "sealed";
+        SubscriptionProblem: "address" | "unreachable" | "answer" | "not_calendar" | "too_large" | "no_uid" | "private" | "empty" | "damaged" | "delayed" | "sealed";
         /**
          * @description How a subscription is doing.
          * @enum {string}
@@ -8633,6 +8650,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CalendarImportReport"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    refreshCalendar: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The calendar before the requested read */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarInfo"];
                 };
             };
             /** @description Missing or invalid credentials */

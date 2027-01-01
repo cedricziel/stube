@@ -405,6 +405,13 @@ refreshed. Only the owner SHALL learn the reason. The next good read SHALL end t
 - **THEN** nothing is stored, changed or deleted, the last good events and their time stay, and the owner sees the reason `damaged` and "This calendar cannot be read fully"
 - **AND** a damaged file with a private mark fails as `private` before `damaged`, which comes before `no_uid`
 
+#### Scenario: A read that never finishes
+
+- **WHEN** a read fails inside Stube and its job is dead, or a first read never ended, and the greater of the last success and the time the address was asked to be read is more than three hours old
+- **THEN** everyone sees `state` `failing` and the time of the last success, and the owner sees the reason `delayed` and that Stube could not read the calendar for some time and tries again every hour, over REST and MCP
+- **AND** at two hours and 59 minutes it is still `current`, or `waiting` when no read succeeded yet
+- **AND** a stored reason takes precedence, and the next good read clears it
+
 #### Scenario: Working again
 
 - **WHEN** the feed answers well after a failure

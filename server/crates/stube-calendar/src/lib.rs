@@ -13,6 +13,7 @@ mod import;
 mod index;
 mod manage;
 mod occurrences;
+mod refresh;
 mod reminders;
 mod save;
 mod search;
@@ -79,6 +80,7 @@ impl Module for Calendar {
             c.add(r);
         }
         c.add(subscriptions::route());
+        c.add(refresh::route());
         c.add(import::route(&self.1));
         c.add(save::route());
         for resolver in save::Resolver::ALL {
