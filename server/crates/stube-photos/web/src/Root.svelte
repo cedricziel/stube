@@ -1873,6 +1873,9 @@
           onopen={(id: string) => {
             ctx.navigate(personPath(id));
           }}
+          onsaid={(message: string) => {
+            ctx.toast(message);
+          }}
           tabs={compact ? peopleTabs : undefined}
         />
       {/snippet}
@@ -1913,6 +1916,9 @@
                 ctx.navigate(PEOPLE_PATH);
               }}
               onmerged={() => void revalidate()}
+              onsaid={(message: string) => {
+                ctx.toast(message);
+              }}
             />
           {/snippet}
         </Lazy>

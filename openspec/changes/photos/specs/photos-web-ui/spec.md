@@ -682,7 +682,7 @@ On a person's page a member SHALL take chosen photos off it with "Not this perso
 
 ### Requirement: Hiding people on the web
 
-On a person's page a member SHALL hide that person, or show a hidden one again. Both SHALL ask first and say that it is for everyone in the household. The People screen SHALL leave hidden people out until the member asks for them, and SHALL then mark each of them as hidden in words.
+On a person's page a member SHALL hide that person, or show a hidden one again. Both SHALL ask first and say that it is for everyone in the household. The People screen SHALL leave hidden people out until the member asks for them, and SHALL then mark each of them as hidden in words. A hidden person's page SHALL NOT offer "Same person as…", because the joined person would be hidden too.
 
 #### Scenario: A stranger leaves the screen
 

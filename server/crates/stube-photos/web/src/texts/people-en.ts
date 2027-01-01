@@ -26,17 +26,22 @@ export const peopleEn = {
   hidden: "Hidden",
   showHidden: "Show hidden people",
   leaveOutHidden: "Leave out hidden people",
+  nobodyHidden: "Nobody is hidden",
+  allHidden: "Everybody is hidden",
+  close: "Close",
   hide: {
     action: "Hide person",
     title: "Hide this person?",
     about: "Stube leaves them out of People for everyone in the household. The photos stay in the library. “Show hidden people” in People finds them again.",
     confirm: "Hide",
+    done: "The person is hidden",
   },
   show: {
     action: "Show in People again",
     title: "Show this person again?",
     about: "People then shows them again for everyone in the household who sees a photo of them.",
     confirm: "Show again",
+    done: "The person is shown in People again",
   },
   notThem: {
     title: (photos: number): string => (photos === 1 ? "Is this somebody else?" : `Do these ${String(photos)} photos show somebody else?`),
@@ -75,7 +80,7 @@ export const peopleEn = {
     unusable: "This name cannot be used. Try another one.",
     cancel: "Cancel",
     save: "Save",
-    /** With the name that the person has now. */
+    /** With the name that somebody else gave; `null` when the name is the same or gone. */
     changed: (now: string | null): string =>
       now === null
         ? "Somebody changed this person in the meantime. Save again to use this name."

@@ -33,6 +33,8 @@
   let saving = $state(false);
   /** The request whose answer was lost, so that sending it again names nobody twice. */
   let unanswered: { readonly request: string; readonly key: string } | null = null;
+  /** The name may not be the one in `person` any more: an answer was lost, or reading them again failed. */
+  let uncertain = false;
 
   $effect(() => {
     if (!open) return;
@@ -41,6 +43,7 @@
       fault = undefined;
       message = null;
       unanswered = null;
+      uncertain = false;
     });
   });
 
@@ -56,28 +59,37 @@
     message = null;
     const wanted = name.trim();
     // Only a name that is there can be taken away.
-    if (wanted === "" && !person.name) return refuse(texts.name.missing);
+    if (!uncertain && wanted === "" && !person.name) return refuse(texts.name.missing);
     if (Array.from(wanted).length > MAX_NAME) return refuse(texts.name.long(MAX_NAME));
     fault = undefined;
-    // After a lost answer the name may not be what it was any more.
-    if (unanswered === null && wanted === (person.name ?? "")) {
+    if (!uncertain && wanted === (person.name ?? "")) {
       open = false;
       return;
     }
     const request = JSON.stringify([person.revision, wanted]);
     if (unanswered?.request !== request) unanswered = { request, key: crypto.randomUUID() };
+    const before = person.name ?? null;
     saving = true;
     try {
       onsaved(await namePerson(api, person, wanted === "" ? null : wanted, unanswered.key, signal));
       open = false;
     } catch (error) {
       if (signal.aborted) return;
-      if (!retriesWithSameKey(error)) unanswered = null;
+      if (retriesWithSameKey(error)) uncertain = true;
+      else unanswered = null;
       if (isProblem(error, 400)) await refuse(texts.name.unusable);
       else if (isProblem(error, 404)) message = texts.name.gone;
       else if (isProblem(error, 412)) {
         const reread = await onrefresh();
-        message = { read: texts.name.changed(person.name ?? null), gone: texts.name.gone, failed: texts.name.failed }[reread];
+        const now = person.name ?? null;
+        uncertain = reread === "failed";
+        if (reread === "read" && wanted === (now ?? "")) {
+          // Somebody else, or a request whose answer was lost, did it already.
+          open = false;
+          return;
+        }
+        const changed = texts.name.changed(now === before ? null : now);
+        message = { read: changed, gone: texts.name.gone, failed: texts.name.failed }[reread];
       } else message = texts.name.failed;
     } finally {
       saving = false;

@@ -18,6 +18,7 @@
     compact,
     onback,
     onmerged,
+    onsaid,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -30,6 +31,8 @@
     onback: () => void;
     /** The person got the photos of another one. */
     onmerged: () => void;
+    /** Says briefly what happened, where the page looks the same after it. */
+    onsaid: (message: string) => void;
   } = $props();
 
   const texts = peopleTexts();
@@ -84,14 +87,19 @@
     label={texts.more}
     icon="menu"
     items={[
-      {
-        id: "same",
-        label: texts.same.action,
-        onselect: () => {
-          reads += 1;
-          merging = true;
-        },
-      },
+      // The joined person would be as hidden as this one, and nobody would find them in People.
+      ...(known.hidden
+        ? []
+        : [
+            {
+              id: "same",
+              label: texts.same.action,
+              onselect: () => {
+                reads += 1;
+                merging = true;
+              },
+            },
+          ]),
       {
         id: "hide",
         label: known.hidden ? texts.show.action : texts.hide.action,
@@ -124,6 +132,7 @@
     ondone={(saved: Person) => {
       reads += 1;
       person = saved;
+      onsaid(saved.hidden ? texts.hide.done : texts.show.done);
       if (saved.hidden) onback();
     }}
     onrefresh={read}

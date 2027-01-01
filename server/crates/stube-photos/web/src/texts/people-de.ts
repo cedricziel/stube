@@ -23,18 +23,23 @@ export const peopleDe: PeopleTexts = {
   hidden: "Ausgeblendet",
   showHidden: "Ausgeblendete Personen zeigen",
   leaveOutHidden: "Ausgeblendete Personen weglassen",
+  nobodyHidden: "Niemand ist ausgeblendet",
+  allHidden: "Alle Personen sind ausgeblendet",
+  close: "Schließen",
   hide: {
     action: "Person ausblenden",
     title: "Diese Person ausblenden?",
     about:
       "Stube lässt sie dann bei Personen für alle im Haushalt weg. Die Fotos bleiben in der Mediathek. Mit „Ausgeblendete Personen zeigen“ bei Personen findet man sie wieder.",
     confirm: "Ausblenden",
+    done: "Die Person ist ausgeblendet",
   },
   show: {
     action: "Wieder bei Personen zeigen",
     title: "Diese Person wieder zeigen?",
     about: "Dann steht sie wieder bei Personen, für alle im Haushalt, die ein Foto von ihr sehen.",
     confirm: "Wieder zeigen",
+    done: "Die Person steht wieder bei Personen",
   },
   notThem: {
     title: (photos) => (photos === 1 ? "Ist das jemand anderes?" : `Zeigen diese ${String(photos)} Fotos jemand anderen?`),

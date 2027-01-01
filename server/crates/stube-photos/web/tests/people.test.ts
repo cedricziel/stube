@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { polyfillDialog } from "./dialog-polyfill.ts";
+import { nearEnd } from "./near-end.ts";
 import { asset, json, open, photo, problem, type Options } from "./albums-helpers.ts";
 import { de } from "../src/texts/de.ts";
 import { peopleEn } from "../src/texts/people-en.ts";
@@ -150,7 +151,7 @@ describe("The People screen", () => {
         : nobody(url, init);
     const app = open("/people", { other });
     await waitFor(() => {
-      expect(asked(app, PERSONS)).toHaveLength(1);
+      expect(asked(app, PERSONS).length).toBeGreaterThan(0);
       expect(waiting.length).toBeGreaterThan(0);
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -379,6 +380,37 @@ describe("Naming a person", () => {
     expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
   });
 
+  it("takes_a_name_back_after_a_lost_answer", async () => {
+    const { sent, save, dialog } = await naming((count) => (count === 1 ? problem("Broken", 500) : undefined), () => STRANGER);
+    await save("Bob");
+    await within(dialog).findByText("The name could not be saved. Try again.");
+
+    await save("");
+
+    await waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    expect(sent[1]?.key).not.toBe(sent[0]?.key);
+  });
+
+  it("closes_when_the_person_has_that_name_already", async () => {
+    let now = STRANGER;
+    const { sent, save } = await naming(
+      () => {
+        now = person(2, "Ben", 5);
+        return problem("Changed", 412, "urn:stube:problem:precondition-failed");
+      },
+      () => now,
+    );
+    await save("Ben");
+
+    expect(await screen.findByRole("heading", { name: "Ben", level: 1 })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(sent).toHaveLength(1);
+  });
+
   it("keeps_what_was_typed_when_the_person_cannot_be_read_again", async () => {
     let broken = false;
     const { save, dialog } = await naming(
@@ -593,8 +625,8 @@ describe("Hiding a person", () => {
   };
 
   /** A household with Anna and somebody unknown; `answer` is what a change gets. */
-  function household(answer: (count: number) => Response | undefined = () => undefined) {
-    let anna = ANNA;
+  function household(answer: (count: number) => Response | undefined = () => undefined, first = ANNA) {
+    let anna = first;
     const sent: { body: unknown; match: string | null; key: string | null }[] = [];
     const other = server({
       people: (url) =>
@@ -605,6 +637,8 @@ describe("Hiding a person", () => {
         const body = JSON.parse(init.body as string) as { hidden: boolean };
         sent.push({ body, match: headers.get("if-match"), key: headers.get("idempotency-key") });
         const refused = answer(sent.length);
+        // Somebody else was faster.
+        if (refused?.status === 412) anna = { ...anna, revision: 5 };
         if (!refused) anna = { ...anna, ...body, revision: anna.revision + 1 };
         return refused ?? json(anna);
       },
@@ -635,8 +669,74 @@ describe("Hiding a person", () => {
 
     await fireEvent.click(await screen.findByRole("button", { name: "Back to People" }));
     expect(await screen.findByRole("button", { name: "Anna" })).toBeTruthy();
+  });
+
+  it("leaves_hidden_people_out_again", async () => {
+    open("/people", { other: household(() => undefined, { ...ANNA, hidden: true }).other });
+    await screen.findByRole("button", { name: "Who is this?" });
+    expect(screen.queryByRole("button", { name: /Anna/ })).toBeNull();
+    await menu("Show hidden people");
+    await screen.findByRole("button", { name: "Anna Hidden" });
+
     await menu("Leave out hidden people");
-    expect(await screen.findByRole("button", { name: "Anna" })).toBeTruthy();
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /Anna/ })).toBeNull();
+      expect(screen.getByRole("button", { name: "Who is this?" })).toBeTruthy();
+    });
+  });
+
+  it("asks_for_hidden_people_on_further_pages_too", async () => {
+    const people = (url: URL) =>
+      json(url.searchParams.get("cursor") ? { items: [STRANGER], next_cursor: null } : { items: [ANNA], next_cursor: "two" });
+    const app = open("/people", { other: server({ people }) });
+    await screen.findByRole("button", { name: "Anna" });
+    await menu("Show hidden people");
+    await waitFor(() => {
+      expect(asked(app, `${PERSONS}?include_hidden=true`)).toHaveLength(1);
+      nearEnd();
+    });
+    await screen.findByRole("button", { name: "Who is this?" });
+
+    const further = asked(app, PERSONS).filter((request) => request.includes("cursor="));
+    expect(further.at(-1)).toContain("include_hidden=true");
+  });
+
+  it("says_that_everybody_is_hidden", async () => {
+    const people = (url: URL) =>
+      json({ items: url.searchParams.get("include_hidden") === "true" ? [{ ...ANNA, hidden: true }] : [], next_cursor: null });
+    open("/people", { other: server({ people }) });
+    expect(await screen.findByText("Everybody is hidden")).toBeTruthy();
+    expect(screen.queryByText("No people yet")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Show hidden people" }));
+
+    expect(await screen.findByRole("button", { name: "Anna Hidden" })).toBeTruthy();
+  });
+
+  it("says_that_nobody_is_hidden", async () => {
+    const app = open("/people", { other: server() });
+    await screen.findByRole("button", { name: "Anna" });
+    await menu("Show hidden people");
+    await waitFor(() => {
+      expect(app.ctx.calls.toast.map(({ message }) => message)).toEqual(["Nobody is hidden"]);
+    });
+  });
+
+  it("does_not_join_somebody_with_a_hidden_person", async () => {
+    open(pathOf(ANNA), { other: household(() => undefined, { ...ANNA, hidden: true }).other });
+    await fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Show in People again", hidden: true })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Same person as…", hidden: true })).toBeNull();
+  });
+
+  it("offers_no_further_try_when_the_person_is_gone", async () => {
+    open(pathOf(ANNA), { other: household(() => problem("Gone", 404)).other });
+    await menu("Hide person");
+    await fireEvent.click(await screen.findByRole("button", { name: "Hide" }));
+    const question = screen.getByRole("dialog", { name: "Hide this person?" });
+    expect(await within(question).findByText("This person isn't here any more.")).toBeTruthy();
+    expect(within(question).getAllByRole("button").map((button) => button.textContent.trim())).toEqual(["Close"]);
   });
 
   it("hides_somebody_with_the_same_request_after_a_lost_answer", async () => {
@@ -662,5 +762,6 @@ describe("Hiding a person", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Who is this?" })).toBeTruthy();
     expect(sent[1]?.key).not.toBe(sent[0]?.key);
+    expect(sent.map(({ match }) => match)).toEqual(['"1"', '"5"']);
   });
 });

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import type { ApiAccess, ProblemError } from "@stube/sdk";
-  import { CoverGrid, EmptyState, focusedElement, MenuButton, ProblemView, Spinner } from "@stube/ui";
+  import { Button, CoverGrid, EmptyState, focusedElement, MenuButton, ProblemView, Spinner } from "@stube/ui";
   import { readProblem } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import MorePhotos from "./MorePhotos.svelte";
@@ -16,6 +16,7 @@
     from,
     hidden = $bindable(false),
     onopen,
+    onsaid,
     tabs,
   }: {
     api: ApiAccess;
@@ -27,6 +28,8 @@
     /** Whether the people that the household hid are shown too. */
     hidden?: boolean;
     onopen: (id: string) => void;
+    /** Says briefly what happened, where the screen looks the same after it. */
+    onsaid: (message: string) => void;
     /** On a phone, the tabs that stand where the title would. */
     tabs?: Snippet | undefined;
   } = $props();
@@ -36,6 +39,8 @@
   let people: readonly Person[] | null = $state.raw(null);
   let nextCursor: string | null = $state(null);
   let problem: ProblemError | null = $state.raw(null);
+  /** Nobody is shown because the household hid everybody. */
+  let allHidden = $state(false);
   let more: "idle" | "loading" | "error" = $state("idle");
   /** Further pages came: reading the first one again would take them off the screen. */
   let further = false;
@@ -46,7 +51,10 @@
     const mine = ++reads;
     try {
       const page = await listPeople(api, null, signal, hidden);
+      const none = page.items.length === 0 && !hidden;
+      const everybodyHidden = none && (await listPeople(api, null, signal, true)).items.length > 0;
       if (mine !== reads) return true;
+      allHidden = everybodyHidden;
       people = page.items;
       nextCursor = page.nextCursor;
       problem = null;
@@ -77,6 +85,10 @@
     }
   }
 
+  /** Whether everybody was read and none of them is hidden. */
+  const nobodyHidden = (): boolean =>
+    people !== null && nextCursor === null && !people.some((person) => person.hidden);
+
   /** Shows the hidden people among the others, or leaves them out again. */
   async function toggleHidden(): Promise<void> {
     hidden = !hidden;
@@ -84,7 +96,9 @@
     more = "idle";
     people = null;
     nextCursor = null;
+    problem = null;
     await read();
+    if (hidden && nobodyHidden()) onsaid(texts.nobodyHidden);
   }
 
   /** The tile of the person who was open, or the title, unless the focus is somewhere on purpose. */
@@ -139,6 +153,14 @@
       </div>
     {:else if people === null || (people.length === 0 && off === null)}
       <div class="state"><Spinner label={texts.loading} /></div>
+    {:else if people.length === 0 && allHidden}
+      <div class="state">
+        <EmptyState icon="people" title={texts.allHidden}>
+          {#snippet actions()}
+            <Button onclick={() => void toggleHidden()}>{texts.showHidden}</Button>
+          {/snippet}
+        </EmptyState>
+      </div>
     {:else if people.length === 0}
       <div class="state">
         <EmptyState icon="people" title={texts.none.title} description={texts.none.description} />

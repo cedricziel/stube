@@ -31,6 +31,8 @@
   const texts = $derived(hide ? all.hide : all.show);
   let saving = $state(false);
   let message: string | null = $state(null);
+  /** The person is not there any more, so asking again helps nobody. */
+  let gone = $state(false);
   /** The request whose answer is missing. */
   let sent: { readonly person: Person; readonly key: string } | null = null;
 
@@ -40,6 +42,7 @@
       hide = !person.hidden;
       sent = null;
       message = null;
+      gone = false;
     });
   });
 
@@ -55,7 +58,7 @@
     } catch (error) {
       if (signal.aborted) return;
       if (!retriesWithSameKey(error)) sent = null;
-      const gone = isProblem(error, 404) || (isProblem(error, 412) && (await onrefresh()) === "gone");
+      gone = isProblem(error, 404) || (isProblem(error, 412) && (await onrefresh()) === "gone");
       message = gone ? all.name.gone : all.notThem.failed;
     } finally {
       saving = false;
@@ -72,9 +75,9 @@
       disabled={saving}
       onclick={() => {
         open = false;
-      }}>{all.notThem.cancel}</Button
+      }}>{gone ? all.close : all.notThem.cancel}</Button
     >
-    <Button variant="primary" loading={saving} onclick={confirm}>{message ? all.notThem.again : texts.confirm}</Button>
+    {#if !gone}<Button variant="primary" loading={saving} onclick={confirm}>{message ? all.notThem.again : texts.confirm}</Button>{/if}
   {/snippet}
 </Dialog>
 
