@@ -284,7 +284,7 @@ Asset search documents SHALL carry no person names and no person IDs: photo-inte
 #### Scenario: Name of somebody the member does not see
 
 - **WHEN** Bob, a member who may see no photo of "Oma", searches `Oma`
-- **THEN** the results contain no person hit
+- **THEN** the results contain no person hit, and the other hits are the same as if nobody had that name
 
 #### Scenario: Face recognition off
 

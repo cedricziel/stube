@@ -92,6 +92,48 @@ async fn both_find_her(f: &Fixture, bob: AccountId, admin: &sqlx::PgPool, anna: 
     }
 }
 
+/// Bob may not see Anna any more. What else he finds must not tell him her name: a
+/// similar title is found only while no word matches, and hers is no match for him.
+async fn bob_learns_no_name_from_the_search(
+    f: &Fixture,
+    bob: AccountId,
+    admin: &sqlx::PgPool,
+    anna: &str,
+) {
+    assert_eq!(hits(f, bob, "Anna"), Vec::<String>::new());
+    assert_eq!(hits(f, f.account, "Anna"), [anna]);
+    let bob = f.token_for(bob, "user", SCOPES, "/api");
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let path = format!(
+        "/api/photos/v1/persons/{}",
+        anna.rsplit(':').next().unwrap()
+    );
+    let album_in = "SELECT title FROM core.search_documents WHERE title = 'Gisella'";
+    let renamed_in = "SELECT title FROM core.search_documents WHERE title = 'Gisela'";
+    let back_in = "SELECT title FROM core.search_documents \
+                WHERE title = 'Anna' AND kind = 'photos/person'";
+    let album = json!({"title": "Gisella"});
+    let album = f.rest(&bob, "POST", "/api/photos/v1/albums", Some(album));
+    assert_eq!(album.status, 201, "{}", album.text);
+    wait_for(admin, album_in).await;
+    let found = || -> Vec<Value> {
+        let reply = f.rest(&bob, "GET", "/api/v1/search?query=Gisela", None);
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        let items = reply.body["items"].as_array().unwrap().iter();
+        items.map(|item| item["id"].clone()).collect()
+    };
+    let before = found();
+    assert_eq!(before, [album.body["id"].clone()]);
+    for (name, indexed) in [("Gisela", renamed_in), ("Anna", back_in)] {
+        let any = [("If-Match", "*".to_owned())];
+        let name_it = json!({"name": name}).to_string();
+        let named = f.rest_with_headers(&owner, "PATCH", &path, &any, Some(&name_it));
+        assert_eq!(named.status, 200, "{}", named.text);
+        wait_for(admin, indexed).await;
+        assert_eq!(found(), before, "{name}");
+    }
+}
+
 /// Uploads three photos of one person as the owner; the person whom the server makes of them.
 async fn anna_in_three_photos(f: &Fixture) -> String {
     for number in 1..=3_u8 {
@@ -324,8 +366,7 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     assert_eq!(ended.status, 204, "{}", ended.text);
     let gone = "SELECT 'gone' WHERE NOT EXISTS (SELECT FROM m_photos.album_grants)";
     wait_for(&admin, gone).await;
-    assert_eq!(hits(&f, bob, "Anna"), Vec::<String>::new());
-    assert_eq!(hits(&f, f.account, "Anna"), std::slice::from_ref(&anna));
+    bob_learns_no_name_from_the_search(&f, bob, &admin, &anna).await;
     let again = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
     assert_eq!((again.status, again.problem()), (404, not_found));
     for request in &corrections {

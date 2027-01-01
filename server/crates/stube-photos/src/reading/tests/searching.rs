@@ -142,3 +142,22 @@ async fn a_rebuild_pages_everybody_with_a_name() {
         .unwrap();
     assert_eq!((rest.documents.len(), rest.next_cursor), (1, None));
 }
+
+#[tokio::test]
+async fn a_library_too_large_to_check_finds_nobody_and_fails_no_search() {
+    let faces = json!({"face_recognition": true});
+    let world = World::build(faces, true, 512, 1).await;
+    world.kick().await;
+    let alice = world.member("owner").await;
+    let oma = world.person(Some("Oma"), false).await;
+    world.shows(oma, &alice).await;
+    assert_eq!(world.hits(&alice, &[oma]).await, ["Oma"]);
+    world.shows(oma, &alice).await;
+    assert_eq!(world.hits(&alice, &[oma]).await, Vec::<String>::new());
+}
+
+#[test]
+fn names_from_before_the_search_are_indexed() {
+    // A household with one new name and no record counts as holding version 1.
+    assert_eq!(people_search::DOCUMENT_VERSION, 2);
+}

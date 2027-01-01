@@ -19,8 +19,14 @@ use uuid::Uuid;
 use super::people::may;
 use super::people_api::faces_are_on;
 use crate::intelligence::PhotosStore;
+use crate::library::LIBRARY_TOO_LARGE;
 
 const TYPE: &str = "photos/person";
+
+/// The version of a person's document. It starts at `2`, not `1`: households named people before
+/// they were searched, and one that has a single document by the first run of the version job and
+/// no record counts as holding version `1`, so only a higher one brings in the earlier names.
+pub(super) const DOCUMENT_VERSION: u32 = 2;
 
 /// The most documents one page of a rebuild carries.
 const PAGE: i64 = 200;
@@ -29,6 +35,7 @@ pub(super) fn contribute(contributions: &mut Contributions, store: &PhotosStore)
     contributions.add(
         SearchSource::new(TYPE, Arc::new(Documents(store.clone())))
             .permission("view")
+            .version(DOCUMENT_VERSION)
             .summaries(Arc::new(Summaries(store.clone()))),
     );
 }
@@ -184,7 +191,12 @@ pub(super) async fn summaries(
     if !may(ctx, &mut tx, principal, "view").await? {
         return Ok(Vec::new());
     }
-    let (_, seen) = store.seen(&mut tx, principal).await?;
+    let seen = match store.seen(&mut tx, principal).await {
+        Ok((_, seen)) => seen,
+        // The rest of the search still answers.
+        Err(problem) if problem.type_uri() == LIBRARY_TOO_LARGE => return Ok(Vec::new()),
+        Err(problem) => return Err(problem),
+    };
     let people: Vec<Uuid> = ids.iter().map(GlobalId::uuid).collect();
     let people: Vec<Named> = sqlx::query_as(
         "SELECT id, name, revision, created_at, updated_at FROM m_photos.ml_persons p \
