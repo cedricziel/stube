@@ -40,11 +40,11 @@ The extension implements the replicated File Provider protocol: the system owns 
 
 Hub runs on macOS 12 and later, and the package compiles for it, but the place exists only from macOS 14. On older versions Hub registers no channel for it, so it is not offered.
 
-The Mac extension shares the principal class, the `Info.plist` and the German strings with iOS by reference. Its own entitlements add the app sandbox, which macOS requires of an extension, and the network client. It has no app group yet, although the shared `Info.plist` names the one of iOS; the signed Mac build adds it from the Mac profile.
+The Mac extension shares the principal class, the `Info.plist` and the German strings with iOS by reference. Its own entitlements add the app sandbox, which macOS requires of an extension, and the network client. It is in the same app group as on iOS, because the shared `Info.plist` names it.
 
 Apple's upload check refuses an iOS extension whose `Info.plist` lacks `NSExtensionFileProviderDocumentGroup` (error 90360), although Apple's documentation names no such duty for a replicated extension. The key takes an app group, `group.dev.stube.general.files`, which only the extension is in and which nothing uses otherwise. The signing lane checks that the signed extension has the group its `Info.plist` names. `STUBE_FILES_EXTENSION` in `ios/FilesExtension/Switch.xcconfig` can still take the extension out of Hub on iOS, which also hides **Show in Files**, should Apple refuse it again.
 
-macOS kills a program that names a Keychain group without a provisioning profile. So on the Mac the build setting `STUBE_FILES_EXTENSION` is off by default: every build compiles the extension, and only a signed build that turns the setting on contains it. Hub's Keychain groups join `AppStore.entitlements` in the same change as the Mac profile and the signing lane, so that no release changes its signing before the extension ships. Hub's first group then has the name of its application identifier, the group its tokens are already in, so an installed Hub stays signed in; the first signed build checks that.
+macOS kills a program that names a Keychain group without a provisioning profile. So on the Mac the build setting `STUBE_FILES_EXTENSION` is off by default: every build compiles the extension, and only a signed build that turns the setting on contains it. The Mac signing lane turns it on, signs Hub and the extension with their own profiles, and checks both before an upload. Hub's Keychain groups are only in `AppStore.entitlements`. Hub's first group has the name of its application identifier, the group its tokens are already in, so an installed Hub stays signed in; the first signed build checks that.
 
 ### Item identity
 

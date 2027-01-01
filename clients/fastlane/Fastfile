@@ -447,18 +447,21 @@ platform :mac do
 
     app = APPS.fetch(:general)
     bundle = app.fetch(:bundle_id)
+    files = app.fetch(:files_id)
     key = ENV.fetch("ASC_API_KEY_PATH")
     setup_ci if ENV["CI"]
     match(
       type: "appstore",
       readonly: true,
       platform: "macos",
-      app_identifier: bundle,
+      app_identifier: [bundle, files],
       certificate_id: MATCH_CERTIFICATE_ID,
       additional_cert_types: ["mac_installer_distribution"],
     )
-    profile = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING].fetch(bundle)
-    UI.user_error!("Missing Hub Mac App Store profile") if profile.to_s.empty?
+    profiles = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING].slice(bundle, files)
+    unless profiles.length == 2 && profiles.values.none? { |profile| profile.to_s.empty? }
+      UI.user_error!("Missing a Mac App Store profile of Hub or its Files extension")
+    end
     number = latest_testflight_build_number(
       api_key_path: key, app_identifier: bundle, platform: "osx",
       initial_build_number: 0,
@@ -471,7 +474,7 @@ platform :mac do
          "--build-name", version, "--build-number", number.to_s)
     end
 
-    # Limit signing to the app target. Plugins and local development builds
+    # Limit signing to the app and its Files extension. Plugins and local development builds
     # must never inherit the App Store provisioning profile.
     mac = File.join(directory, "macos")
     project_path = File.join(mac, "Runner.xcodeproj")
@@ -479,25 +482,30 @@ platform :mac do
     original = File.binread(pbx)
     begin
       project = Xcodeproj::Project.open(project_path)
-      runner = project.targets.find { |target| target.name == "Runner" }
-      release = runner.build_configurations.find { |config| config.name == "Release" }
-      release.build_settings.merge!(
-        "CODE_SIGN_STYLE" => "Manual",
-        "CODE_SIGN_IDENTITY" => "Apple Distribution",
-        "DEVELOPMENT_TEAM" => TEAM_ID,
-        "PROVISIONING_PROFILE_SPECIFIER" => profile,
-        "CODE_SIGN_ENTITLEMENTS" => "Runner/AppStore.entitlements",
-      )
+      {
+        "Runner" => [bundle, { "CODE_SIGN_ENTITLEMENTS" => "Runner/AppStore.entitlements" }],
+        "FilesExtension" => [files, {}],
+      }.each do |name, (identifier, settings)|
+        target = project.targets.find { |candidate| candidate.name == name }
+        release = target.build_configurations.find { |config| config.name == "Release" }
+        release.build_settings.merge!(
+          "CODE_SIGN_STYLE" => "Manual",
+          "CODE_SIGN_IDENTITY" => "Apple Distribution",
+          "DEVELOPMENT_TEAM" => TEAM_ID,
+          "PROVISIONING_PROFILE_SPECIFIER" => profiles.fetch(identifier),
+          **settings,
+        )
+      end
       project.save
       pkg = build_mac_app(
         workspace: File.join(mac, "Runner.xcworkspace"), scheme: "Runner",
         configuration: "Release", export_method: "app-store",
-        xcargs: "ARCHS=arm64 EXCLUDED_ARCHS=x86_64",
+        xcargs: "ARCHS=arm64 EXCLUDED_ARCHS=x86_64 STUBE_FILES_EXTENSION=YES",
         output_directory: File.join(CLIENTS_DIR, "build/mac"),
         export_options: {
           signingStyle: "manual", teamID: TEAM_ID,
           manageAppVersionAndBuildNumber: false,
-          provisioningProfiles: { bundle => profile },
+          provisioningProfiles: profiles,
         },
       )
     ensure
@@ -505,7 +513,7 @@ platform :mac do
     end
 
     sh("python3", File.join(CLIENTS_DIR, "fastlane/verify_mac.py"), pkg,
-       bundle, TEAM_ID, version, number.to_s,
+       bundle, files, TEAM_ID, version, number.to_s,
        SignedEntitlements.app_link_domain(File.read(File.join(mac, "Runner/Configs/AppInfo.xcconfig"))))
     beta = prepare_beta_distribution(
       app: app, version: version, platform: "osx", external: options[:external],

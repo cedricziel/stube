@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from clients.fastlane.verify_mac import verify_architecture, verify_metadata
+from clients.fastlane.verify_mac import verify_architecture, verify_files_extension, verify_metadata
 
 
 class MacPackageTest(unittest.TestCase):
@@ -16,6 +16,42 @@ class MacPackageTest(unittest.TestCase):
             with self.subTest(archs=archs), self.assertRaises(ValueError):
                 output.return_value = archs
                 verify_architecture(binary)
+
+    def test_files_extension_cannot_reach_hubs_own_sign_in(self):
+        shared, own = "TEAM.hub.files-sign-in", "TEAM.hub"
+        hub = {"CFBundleIdentifier": "hub", "CFBundleVersion": "7",
+               "CFBundleShortVersionString": "0.1.0", "StubeKeychainGroup": shared}
+        hub_rights = {"keychain-access-groups": [own, shared]}
+        info = {**hub, "CFBundleIdentifier": "hub.files", "NSExtension": {
+            "NSExtensionPointIdentifier": "com.apple.fileprovider-nonui",
+            "NSExtensionFileProviderDocumentGroup": "group.hub.files"}}
+        rights = {
+            "com.apple.application-identifier": "TEAM.hub.files",
+            "com.apple.developer.team-identifier": "TEAM",
+            "com.apple.security.app-sandbox": True,
+            "com.apple.security.network.client": True,
+            "com.apple.security.application-groups": ["group.hub.files"],
+            "keychain-access-groups": [shared],
+        }
+
+        def verify(info=info, rights=rights, hub_rights=hub_rights):
+            verify_files_extension(info, rights, hub, hub_rights, "hub.files", "TEAM")
+
+        verify()
+        for key in info:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(info={**info, key: "wrong"})
+        for key in rights:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(rights={**rights, key: "wrong"})
+        for groups in ([shared, own], [own, shared], [], None):
+            with self.subTest(extension=groups), self.assertRaises(ValueError):
+                verify(rights={**rights, "keychain-access-groups": groups})
+        for groups in ([shared, own], [own], [shared], None):
+            with self.subTest(hub=groups), self.assertRaises(ValueError):
+                verify(hub_rights={"keychain-access-groups": groups})
+        with self.assertRaises(ValueError):
+            verify(rights={**rights, "com.apple.security.get-task-allow": True})
 
     def test_native_signed_hub_only(self):
         info = {

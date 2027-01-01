@@ -344,6 +344,30 @@ class FastlaneConfigTest(unittest.TestCase):
         verify = mac.split("verify_mac.py", 1)[1].split("upload_to_testflight", 1)[0]
         self.assertIn("SignedEntitlements.app_link_domain", verify)
 
+    def test_mac_lane_signs_and_verifies_the_files_extension(self):
+        mac = FASTFILE.read_text().split("lane :hub_beta do", 1)[1]
+        self.assertIn("app_identifier: [bundle, files]", mac)
+        self.assertIn('"FilesExtension" => [files,', mac)
+        self.assertIn("STUBE_FILES_EXTENSION=YES", mac)
+        self.assertIn("provisioningProfiles: profiles", mac)
+        self.assertIn("bundle, files, TEAM_ID", mac.split("verify_mac.py", 1)[1])
+        folder = ROOT / "clients/apps/general/macos"
+        hub, extension = (
+            plistlib.loads((folder / path).read_bytes())
+            for path in ("Runner/AppStore.entitlements", "FilesExtension/FilesExtension.entitlements")
+        )
+        # An installed Hub keeps its tokens in the group named like the app, so it stays first.
+        self.assertEqual(
+            ["$(AppIdentifierPrefix)dev.stube.general", *extension["keychain-access-groups"]],
+            hub["keychain-access-groups"],
+        )
+        info = plistlib.loads((ROOT / "clients/apps/general/ios/FilesExtension/Info.plist").read_bytes())
+        self.assertEqual(
+            [info["NSExtension"]["NSExtensionFileProviderDocumentGroup"]],
+            extension["com.apple.security.application-groups"],
+        )
+        self.assertNotIn("com.apple.security.application-groups", hub)
+
     def test_mac_testflight_dispatch(self):
         step = signing_step("Build and upload the selected internal TestFlight build")
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
@@ -574,7 +598,7 @@ class FastlaneConfigTest(unittest.TestCase):
     def test_files_extension_is_signed_and_checked(self):
         fastfile = FASTFILE.read_text()
         self.assertIn('files_id: "dev.stube.general.files"', fastfile)
-        self.assertEqual(4, fastfile.count(":files_id"))
+        self.assertEqual(5, fastfile.count(":files_id"))
         self.assertEqual(3, fastfile.count("files_extension?"))
         self.assertIn("SignedEntitlements.files_problems", fastfile)
         ios = ROOT / "clients/apps/general/ios"
