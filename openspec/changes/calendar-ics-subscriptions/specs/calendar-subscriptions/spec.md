@@ -98,8 +98,8 @@ back and SHALL never be limited.
 
 #### Scenario: What counts once and what does not
 
-- **WHEN** an accepted request is repeated with the same `Idempotency-Key`, a request is refused, or a refresh by hand causes no read because the last one was less than a minute ago
-- **THEN** the repetition counts no second time and the other two count nothing, also when the 10 are used up
+- **WHEN** an accepted request is repeated with the same `Idempotency-Key`, a request is refused, a refresh by hand causes no read because the last one was less than a minute ago, or a calendar without an address is restored
+- **THEN** the repetition counts no second time and the other three count nothing, also when the 10 are used up
 
 #### Scenario: Two at the same moment
 

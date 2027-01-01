@@ -79,7 +79,9 @@ impl Module for Calendar {
         for r in api::routes() {
             c.add(r);
         }
-        c.add(subscriptions::route());
+        for route in subscriptions::routes() {
+            c.add(route);
+        }
         c.add(refresh::route());
         c.add(import::route(&self.1));
         c.add(save::route());

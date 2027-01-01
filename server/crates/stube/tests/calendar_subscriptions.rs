@@ -753,6 +753,41 @@ async fn change_answers_leave_out_the_server_and_answered_by() {
 }
 
 fn raw_post(f: &Fixture, token: &str, body: &str, extra: &[(&str, &str)]) -> Reply {
+    raw_request(
+        f,
+        "POST",
+        "/api/calendar/v1/subscriptions",
+        token,
+        body,
+        extra,
+    )
+}
+
+fn raw_address(
+    f: &Fixture,
+    token: &str,
+    calendar: Uuid,
+    body: &str,
+    extra: &[(&str, &str)],
+) -> Reply {
+    raw_request(
+        f,
+        "PUT",
+        &format!("/api/calendar/v1/calendars/{calendar}/address"),
+        token,
+        body,
+        extra,
+    )
+}
+
+fn raw_request(
+    f: &Fixture,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: &str,
+    extra: &[(&str, &str)],
+) -> Reply {
     let mut headers = vec![
         ("Authorization".to_owned(), format!("Bearer {token}")),
         ("Content-Type".to_owned(), "application/json".to_owned()),
@@ -767,13 +802,7 @@ fn raw_post(f: &Fixture, token: &str, body: &str, extra: &[(&str, &str)]) -> Rep
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
     );
-    parity::request(
-        &f.addr,
-        "POST",
-        "/api/calendar/v1/subscriptions",
-        &headers,
-        Some(body),
-    )
+    parity::request(&f.addr, method, path, &headers, Some(body))
 }
 
 async fn hub_session(f: &Fixture, account: AccountId) -> (String, String) {
@@ -823,7 +852,13 @@ async fn hub_session(f: &Fixture, account: AccountId) -> (String, String) {
     )
 }
 
-fn hub_post(f: &Fixture, session: &(String, String), body: &Value) -> Reply {
+fn hub_request(
+    f: &Fixture,
+    session: &(String, String),
+    method: &str,
+    path: &str,
+    body: &Value,
+) -> Reply {
     let (cookie, csrf) = session;
     let text = body.to_string();
     let headers = [
@@ -837,13 +872,11 @@ fn hub_post(f: &Fixture, session: &(String, String), body: &Value) -> Reply {
         ),
         ("Content-Length".to_owned(), text.len().to_string()),
     ];
-    parity::request(
-        &f.addr,
-        "POST",
-        "/api/calendar/v1/subscriptions",
-        &headers,
-        Some(&text),
-    )
+    parity::request(&f.addr, method, path, &headers, Some(&text))
+}
+
+fn hub_post(f: &Fixture, session: &(String, String), body: &Value) -> Reply {
+    hub_request(f, session, "POST", "/api/calendar/v1/subscriptions", body)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -854,12 +887,35 @@ async fn web_and_hub_sessions_subscribe() {
     let body = json!({"address": "https://school.example/one.ics", "name": "School"});
     let made = subscribe_with(&f, &web_token, &body, &keyed().0);
     assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap().to_owned();
 
     let session = hub_session(&f, anna.account).await;
     let body = json!({"address": "https://club.example/two.ics", "name": "Club"});
     let made = hub_post(&f, &session, &body);
     assert_eq!(made.status, 201, "{}", made.text);
     assert_eq!(made.body["subscription"]["state"], "waiting");
+    let club = made.body["id"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap();
+    let web_change = put_address_with(
+        &f,
+        &web_token,
+        Uuid::parse_str(id.rsplit(':').next().unwrap()).unwrap(),
+        "https://new-school.example/feed.ics",
+        &keyed().0,
+    );
+    assert_eq!(web_change.status, 200, "{}", web_change.text);
+    let hub_change = hub_request(
+        &f,
+        &session,
+        "PUT",
+        &format!("/api/calendar/v1/calendars/{club}/address"),
+        &json!({"address": "https://new-club.example/feed.ics"}),
+    );
+    assert_eq!(hub_change.status, 200, "{}", hub_change.text);
     assert_eq!(count(&f, SUBSCRIPTIONS).await, 2);
     assert_eq!(count(&f, ADDED).await, 2);
     f.stop().await;
@@ -1019,8 +1075,10 @@ async fn no_delegated_client_enters_an_address() {
         ("Sec-Fetch-Site", "same-origin"),
         ("X-Stube-CSRF", "claims-the-web"),
     ];
-    let jobs = count(&f, "SELECT count(*) FROM core.jobs").await;
+    let jobs = feed_job_count(&f).await;
     let keys = count(&f, "SELECT count(*) FROM core.idempotency_keys").await;
+    let unknown = Uuid::now_v7();
+    let address = json!({"address": "https://school.example/feed.ics"}).to_string();
     for (label, token) in &tokens {
         for (variant, text, headers) in [
             ("valid", body.as_str(), &[][..]),
@@ -1036,10 +1094,24 @@ async fn no_delegated_client_enters_an_address() {
             );
             assert!(!answer.text.contains("school.example"), "{}", answer.text);
         }
+        for (variant, text, headers) in [
+            ("valid", address.as_str(), &[][..]),
+            ("malformed", "{", &[][..]),
+            ("web headers", address.as_str(), &web_headers[..]),
+        ] {
+            let answer = raw_address(&f, token, unknown, text, headers);
+            assert_eq!(
+                (answer.status, answer.problem()),
+                (403, FORBIDDEN),
+                "{label} address {variant}: {}",
+                answer.text
+            );
+            assert!(!answer.text.contains("school.example"), "{}", answer.text);
+        }
     }
     assert_eq!(count(&f, SUBSCRIPTIONS).await, 0);
     assert_eq!(count(&f, ADDED).await, 0);
-    assert_eq!(count(&f, "SELECT count(*) FROM core.jobs").await, jobs);
+    assert_eq!(feed_job_count(&f).await, jobs);
     assert_eq!(
         count(&f, "SELECT count(*) FROM core.idempotency_keys").await,
         keys
@@ -1106,6 +1178,25 @@ async fn gateway_refuses_other_credentials_as_before() {
     let answer = anna
         .phone
         .send("POST", "/api/calendar/v1/subscriptions", &headers, &body);
+    assert_eq!(
+        (answer.status, answer.problem()),
+        (401, "urn:stube:problem:unauthenticated"),
+        "{}",
+        answer.text
+    );
+    let unknown = Uuid::now_v7();
+    let address = json!({"address": "https://school.example/feed.ics"}).to_string();
+    let path = format!("/api/calendar/v1/calendars/{unknown}/address");
+    for token in [&mcp_token, &expired] {
+        let answer = raw_address(&f, token, unknown, &address, &[]);
+        assert_eq!(
+            (answer.status, answer.problem()),
+            (401, "urn:stube:problem:unauthenticated"),
+            "{}",
+            answer.text
+        );
+    }
+    let answer = anna.phone.send("PUT", &path, &headers, &address);
     assert_eq!(
         (answer.status, answer.problem()),
         (401, "urn:stube:problem:unauthenticated"),
@@ -2127,6 +2218,7 @@ struct Outbound {
 #[derive(Default)]
 struct OutboundState {
     requests: AtomicUsize,
+    urls: Mutex<Vec<String>>,
     answers: Mutex<VecDeque<Answer>>,
 }
 
@@ -2140,16 +2232,21 @@ impl Outbound {
     }
 
     fn ok(&self, body: impl Into<String>) {
-        self.push(
-            Ok(OutboundResponse::new(200, body.into(), "school.example")),
-            None,
-        );
+        self.ok_from(body, "school.example");
+    }
+
+    fn ok_from(&self, body: impl Into<String>, host: &str) {
+        self.push(Ok(OutboundResponse::new(200, body.into(), host)), None);
     }
 
     fn hold_ok(&self, body: impl Into<String>) -> Arc<Held> {
+        self.hold_ok_from(body, "school.example")
+    }
+
+    fn hold_ok_from(&self, body: impl Into<String>, host: &str) -> Arc<Held> {
         let hold = Held::new();
         self.push(
-            Ok(OutboundResponse::new(200, body.into(), "school.example")),
+            Ok(OutboundResponse::new(200, body.into(), host)),
             Some(Arc::clone(&hold)),
         );
         hold
@@ -2172,6 +2269,10 @@ impl Outbound {
     fn requests(&self) -> usize {
         self.inner.requests.load(Ordering::SeqCst)
     }
+
+    fn urls(&self) -> Vec<String> {
+        self.inner.urls.lock().unwrap().clone()
+    }
 }
 
 impl HttpOutbound for Outbound {
@@ -2179,10 +2280,14 @@ impl HttpOutbound for Outbound {
         Ok(())
     }
 
-    fn send(&self, _: OutboundRequest) -> BoxFuture<'_, Result<OutboundResponse, EgressError>> {
+    fn send(
+        &self,
+        request: OutboundRequest,
+    ) -> BoxFuture<'_, Result<OutboundResponse, EgressError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
             inner.requests.fetch_add(1, Ordering::SeqCst);
+            inner.urls.lock().unwrap().push(request.url);
             let next = inner.answers.lock().unwrap().pop_front();
             match next {
                 Some(Answer {
@@ -2878,11 +2983,14 @@ async fn reads_are_spread_over_the_hour() {
     let outbound = Outbound::default();
     let f = feeding(&outbound).await;
     let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carol = Person::new(&f, f.new_member().await).await;
     let blockers = block_feed_queue(&f, &anna, &outbound).await;
+    let people = [&anna, &ben, &carol];
 
     let mut calendars = Vec::new();
-    for _ in 0..12 {
-        let (_, calendar) = start_subscription_job(&f, &anna);
+    for n in 0..12 {
+        let (_, calendar) = start_subscription_job(&f, people[n % people.len()]);
         calendars.push(calendar);
     }
     run_hourly(&f).await;
@@ -5830,6 +5938,19 @@ async fn feed_secret_is_nowhere() {
         assert!(!text.contains(first_host), "{text}");
         assert!(!text.contains(second_host), "{text}");
     }
+    let quoted = json!({"address": address}).to_string();
+    let key = keyed().0;
+    for (who, text, key, status) in [
+        (&ben, quoted.as_str(), keyed().0, 403),
+        (&anna, &quoted[..quoted.len() - 1], keyed().0, 400),
+        (&anna, quoted.as_str(), key.clone(), 200),
+        (&anna, quoted.as_str(), key, 200),
+    ] {
+        let reply = put_address_text(&f, &web(&f, who.account), calendar, text, &key);
+        assert_eq!(reply.status, status, "{}", reply.text);
+        answers.push(reply.text.clone());
+    }
+    wait_feed_jobs(&f, 3).await;
     let question = anna.asks(&f, "delete_calendar", &json!({"calendar": id}));
     answers.push(question.text.clone());
     let refused = ben.tool(&f, "refresh_calendar", &json!({"calendar": id}));
@@ -6898,6 +7019,47 @@ async fn calendar_without_owner_keeps_no_address() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_account_leaves_no_address_in_any_household() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = f.new_member().await;
+    f.join_other().await;
+    enable(&f, f.other).await;
+    let accounts = stube_identity::accounts::Accounts::new(f.db().clone());
+    accounts
+        .add_member(f.other, anna, stube_sdk::Role::Member)
+        .await
+        .unwrap();
+    let scopes = "core:read core:write calendar:read calendar:write";
+    let friend = format!("stube:core:account:{}", f.account.uuid());
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    for household in [f.home, f.other] {
+        let token = f.web_token_in(household, anna, scopes);
+        let body = json!({"address": FEED_URL, "name": "School"});
+        let made = subscribe_with(&f, &token, &body, &keyed().0);
+        assert_eq!(made.status, 201, "{}", made.text);
+        let share = json!({"object": made.body["id"], "subject": friend, "role": "viewer"});
+        let shared = f.rest(&token, "POST", "/api/v1/shares", Some(share));
+        assert!(shared.status < 300, "{}", shared.text);
+    }
+    wait_feed_jobs(&f, 2).await;
+    let kept = "SELECT count(*) FROM m_calendar.subscriptions WHERE address IS NOT NULL";
+    assert_eq!(count(&f, kept).await, 2);
+
+    accounts.delete(anna).await.unwrap();
+
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+        2,
+    )
+    .await;
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 2);
+    assert_eq!(count(&f, kept).await, 0, "an address outlived its owner");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn address_is_gone_after_30_days() {
     let outbound = Outbound::default();
     let f = feeding(&outbound).await;
@@ -7536,5 +7698,1623 @@ async fn switched_off_calendar_reads_nothing() {
     assert_eq!(outbound.requests(), 3);
     assert_eq!(shown(&f, &anna, &id)[0]["title"], "Back");
     assert_eq!(sub_item(&f, &anna, &id)["subscription"]["state"], "current");
+    f.stop().await;
+}
+
+const NEW_ADDRESS: &str = "https://new.example/feed.ics";
+
+fn address_path(calendar: Uuid) -> String {
+    format!("/api/calendar/v1/calendars/{calendar}/address")
+}
+
+fn put_address_text(f: &Fixture, token: &str, calendar: Uuid, text: &str, key: &str) -> Reply {
+    let headers = [
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", key.to_owned()),
+    ];
+    f.rest_with_headers(token, "PUT", &address_path(calendar), &headers, Some(text))
+}
+
+fn put_address_with(f: &Fixture, token: &str, calendar: Uuid, address: &str, key: &str) -> Reply {
+    put_address_text(
+        f,
+        token,
+        calendar,
+        &json!({"address": address}).to_string(),
+        key,
+    )
+}
+
+fn put_address(f: &Fixture, who: &Person, calendar: Uuid, address: &str) -> Reply {
+    let token = web(f, who.account);
+    let (key, _) = keyed();
+    put_address_with(f, &token, calendar, address, &key)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_address_shows_in_both_lists() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let made = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://old.example/feed.ics", "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap();
+    let calendar = Uuid::parse_str(last(id)).unwrap();
+    let before_asked = asked_at(&f, calendar).await;
+    let changed = put_address(&f, &anna, calendar, "webcal://new.example/feed.ics");
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    assert!(
+        asked_at(&f, calendar).await > before_asked,
+        "the new address was not asked to be read"
+    );
+    assert_eq!(changed.body["id"], id);
+    assert_eq!(changed.body["name"], "School");
+    let subscription = &changed.body["subscription"];
+    assert_eq!(subscription["state"], "waiting", "{}", changed.text);
+    assert_eq!(subscription["refreshed_at"], Value::Null);
+    assert!(subscription.get("server").is_none(), "{}", changed.text);
+    assert!(
+        subscription.get("answered_by").is_none(),
+        "{}",
+        changed.text
+    );
+    assert!(!changed.text.contains("new.example"), "{}", changed.text);
+    assert!(!changed.text.contains("feed.ics"), "{}", changed.text);
+
+    for listed in [anna.listed(&f), {
+        let tool = anna.tool(&f, "list_calendars", &json!({}));
+        assert_eq!(tool.status, 200, "{}", tool.text);
+        tool.structured()["items"].as_array().unwrap().clone()
+    }] {
+        let item = listed.iter().find(|item| item["id"] == id).unwrap();
+        assert_eq!(item["subscription"]["state"], "waiting", "{item}");
+        assert_eq!(item["subscription"]["server"], "new.example", "{item}");
+        assert_eq!(item["subscription"]["refreshed_at"], Value::Null);
+        assert!(item["subscription"].get("problem").is_none(), "{item}");
+        assert!(item["subscription"].get("answered_by").is_none(), "{item}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_address_keeps_events_and_shares() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "viewer");
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let before_item = sub_item(&f, &anna, &id);
+    assert_eq!(before.events.len(), 1);
+
+    outbound.ok_from(sports_feed(SPORTS, SPORTS_END, ""), "new.example");
+    let changed = put_address(&f, &anna, calendar, NEW_ADDRESS);
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    assert_eq!(changed.body["events"], 1);
+    assert_eq!(changed.body["name"], before_item["name"]);
+    assert_eq!(changed.body["colour"], before_item["colour"]);
+    assert!(changed.body["subscription"].get("server").is_none());
+    assert!(changed.body["subscription"].get("answered_by").is_none());
+    wait_feed_jobs(&f, 2).await;
+
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.events, before.events, "events changed their IDs");
+    assert_ne!(after.sub.address, before.sub.address);
+    assert_eq!(after.sub.skipped, before.sub.skipped);
+    assert_eq!(after.sub.withheld, before.sub.withheld);
+    assert_eq!(after.listed["state"], "current", "{}", after.listed);
+    assert_ne!(after.sub.refreshed_at, before.sub.refreshed_at);
+    let after_item = sub_item(&f, &anna, &id);
+    assert_eq!(after_item["name"], before_item["name"]);
+    assert_eq!(after_item["colour"], before_item["colour"]);
+    assert_eq!(after_item["subscription"]["server"], "new.example");
+    let shared = sub_item(&f, &ben, &id);
+    assert_eq!(shared["id"], id);
+    assert_eq!(shared["subscription"]["state"], "current", "{shared}");
+    assert!(shared["subscription"].get("server").is_none(), "{shared}");
+    assert_eq!(shown(&f, &anna, &id).len(), 1);
+    assert_eq!(shown(&f, &ben, &id).len(), 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn old_address_gets_no_request() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    outbound.ok_from(
+        feed(&school(
+            "school-1@example",
+            "From new",
+            SPORTS,
+            SPORTS_END,
+            "",
+        )),
+        "new.example",
+    );
+    let changed = put_address(&f, &anna, calendar, NEW_ADDRESS);
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "From new");
+    assert_eq!(
+        outbound.urls(),
+        vec![FEED_URL.to_owned(), NEW_ADDRESS.to_owned()]
+    );
+
+    outbound.ok_from(
+        feed(&school("school-1@example", "Again", SPORTS, SPORTS_END, "")),
+        "new.example",
+    );
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    let urls = outbound.urls();
+    assert_eq!(urls.len(), 3, "{urls:?}");
+    assert_eq!(urls[2], NEW_ADDRESS);
+    assert!(
+        urls[1..].iter().all(|url| !url.contains("school.example")),
+        "{urls:?}"
+    );
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Again");
+    assert_eq!(
+        sub_item(&f, &anna, &id)["subscription"]["server"],
+        "new.example"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_address_reads_once() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    assert_eq!(outbound.requests(), 1);
+    outbound.ok_from(sports_feed(SPORTS, SPORTS_END, ""), "new.example");
+    let token = web(&f, anna.account);
+    let (key, _) = keyed();
+    let first = put_address_with(&f, &token, calendar, NEW_ADDRESS, &key);
+    assert_eq!(first.status, 200, "{}", first.text);
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 2);
+    let again = put_address_with(&f, &token, calendar, NEW_ADDRESS, &key);
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.body, first.body);
+    assert_eq!(outbound.requests(), 2);
+    assert_eq!(feed_job_count(&f).await, 2);
+
+    assert_eq!(anna.step(&f, "DELETE", &id).status, 204);
+    let lost = put_address_with(&f, &token, calendar, NEW_ADDRESS, &key);
+    assert_eq!(
+        (lost.status, lost.problem()),
+        (404, NOT_FOUND),
+        "{}",
+        lost.text
+    );
+    assert_eq!(outbound.requests(), 2);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_owner_sets_an_address() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carol = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "viewer");
+    f.join_other().await;
+    enable(&f, f.other).await;
+    let scopes = "core:read calendar:read calendar:write";
+    let other = f.web_token_in(f.other, f.account, scopes);
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let jobs = feed_job_count(&f).await;
+    let requests = outbound.requests();
+    let counted = count(&f, "SELECT count(*) FROM m_calendar.subscription_requests").await;
+    let secret = "https://secret.example/private-path";
+    let malformed = r#"{"address":"https://secret.example/private-path"#.to_owned();
+    let tokens = [
+        ("viewer", web(&f, ben.account), 403, FORBIDDEN),
+        ("stranger", web(&f, carol.account), 404, NOT_FOUND),
+        ("other household", other, 404, NOT_FOUND),
+    ];
+    for (label, token, status, problem) in &tokens {
+        let (key, _) = keyed();
+        let valid = put_address_with(&f, token, calendar, secret, &key);
+        check_rest(&valid, *status, problem, &format!("{label} valid"));
+        let bad = put_address_text(&f, token, calendar, &malformed, &keyed().0);
+        check_rest(&bad, *status, problem, &format!("{label} malformed"));
+        for reply in [&valid, &bad] {
+            assert!(!reply.text.contains("secret.example"), "{}", reply.text);
+            assert!(!reply.text.contains("private-path"), "{}", reply.text);
+        }
+    }
+    let token = web(&f, anna.account);
+    set_role(&f, anna.account, "guest").await;
+    let guest = put_address_with(&f, &token, calendar, secret, &keyed().0);
+    check_rest(&guest, 403, FORBIDDEN, "owner who is a guest");
+    set_role(&f, anna.account, "member").await;
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.sub.address, before.sub.address);
+    assert_eq!(outbound.requests(), requests);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    assert_eq!(
+        count(&f, "SELECT count(*) FROM m_calendar.subscription_requests").await,
+        counted
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn address_of_a_normal_calendar_is_refused() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = anna.rest(&f, "POST", "/calendars", "", &json!({"name": "Club"}));
+    assert_eq!(made.status, 201, "{}", made.text);
+    let mut calendars = vec![made.body["id"].as_str().unwrap().to_owned()];
+    for item in anna.listed(&f) {
+        if item["kind"] != "added" {
+            calendars.push(item["id"].as_str().unwrap().to_owned());
+        }
+    }
+    let before_jobs = feed_job_count(&f).await;
+    let before_requests = outbound.requests();
+    for id in calendars {
+        let calendar = Uuid::parse_str(last(&id)).unwrap();
+        let reply = put_address(&f, &anna, calendar, NEW_ADDRESS);
+        check_rest(&reply, 400, INVALID, &id);
+        assert!(!reply.text.contains("new.example"), "{}", reply.text);
+    }
+    assert_eq!(count(&f, SUBSCRIPTIONS).await, 0);
+    assert_eq!(outbound.requests(), before_requests);
+    assert_eq!(feed_job_count(&f).await, before_jobs);
+    assert_eq!(
+        count(&f, "SELECT count(*) FROM m_calendar.subscription_requests").await,
+        0
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wrong_address_for_a_new_address_is_refused_without_repeating_it() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let made = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    let calendar = Uuid::parse_str(last(&id)).unwrap();
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let secret = "secret-path-token";
+    let long = format!("https://school.example/{}", "a".repeat(2050));
+    let wrong = [
+        "http://school.example/feed.ics?token=secret-path-token",
+        "https://user:secret-path-token@school.example/feed.ics",
+        "https://school.example:8443/feed.ics?token=secret-path-token",
+        "https://127.0.0.1/feed.ics?token=secret-path-token",
+        "https://[::1]/feed.ics?token=secret-path-token",
+        long.as_str(),
+        "not a url secret-path-token",
+    ];
+    let jobs = feed_job_count(&f).await;
+    for address in wrong {
+        let reply = put_address_with(&f, &token, calendar, address, &keyed().0);
+        assert_eq!(
+            (reply.status, reply.problem()),
+            (400, INVALID),
+            "{address}: {}",
+            reply.text
+        );
+        assert_eq!(reply.body["errors"][0]["pointer"], "/address");
+        assert!(
+            !reply.text.contains(secret) && !reply.text.contains("school.example"),
+            "{}",
+            reply.text
+        );
+    }
+    for (text, wrong_secret) in [
+        ("\"https://school.example/strsecret\"", "strsecret"),
+        (r#"{"https://school.example/keysecret":1}"#, "keysecret"),
+        (r#"{"address": 5}"#, "secret-path-token"),
+    ] {
+        let reply = put_address_text(&f, &token, calendar, text, &keyed().0);
+        assert_eq!(
+            (reply.status, reply.problem()),
+            (400, INVALID),
+            "{}",
+            reply.text
+        );
+        assert_eq!(
+            reply.body["errors"][0]["detail"], "Send a JSON object with an address.",
+            "{}",
+            reply.text
+        );
+        assert!(
+            !reply.text.contains(wrong_secret)
+                && !reply.text.contains("school.example")
+                && !reply.text.contains("https://"),
+            "{}",
+            reply.text
+        );
+    }
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.sub.address, before.sub.address);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    assert_absent(
+        &f,
+        &[
+            "secret-path-token",
+            "strsecret",
+            "keysecret",
+            "school.example",
+        ],
+    )
+    .await;
+    f.stop().await;
+}
+
+async fn block_feeds_until(
+    f: &Fixture,
+    who: &Person,
+    outbound: &Outbound,
+    feeds: usize,
+) -> Vec<Arc<Held>> {
+    let mut holds = Vec::new();
+    for _ in 0..feeds {
+        let hold = outbound.hold_ok(sports_feed(SPORTS, SPORTS_END, ""));
+        let _ = start_subscription_job(f, who);
+        hold.entered().await;
+        holds.push(hold);
+    }
+    holds
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "old reads ending well or failing before and after the new job are one table"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_address_ends_a_read_under_way() {
+    for (old_fails, before_new_job) in [(false, true), (true, true), (false, false), (true, false)]
+    {
+        let label = format!("old_fails={old_fails} before_new_job={before_new_job}");
+        let outbound = Outbound::default();
+        let f = feeding(&outbound).await;
+        let anna = Person::new(&f, f.new_member().await).await;
+        let (id, calendar) =
+            subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+        set_answered_by(&f, calendar, "files.example.net").await;
+        let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+        let old_hold = if old_fails {
+            outbound.hold_fail(EgressError::UpstreamFailed)
+        } else {
+            outbound.hold_ok(feed(&school(
+                "school-1@example",
+                "Old late",
+                SPORTS,
+                SPORTS_END,
+                "",
+            )))
+        };
+        read_again(&f, calendar).await;
+        old_hold.entered().await;
+        let new_feed = feed(&school("school-1@example", "New", SPORTS, SPORTS_END, ""));
+        let token = web(&f, anna.account);
+        if before_new_job {
+            let blockers = block_feeds_until(&f, &anna, &outbound, 3).await;
+            let new_hold = outbound.hold_ok_from(new_feed, "new.example");
+            let changed = put_address_with(&f, &token, calendar, NEW_ADDRESS, &keyed().0);
+            assert_eq!(changed.status, 200, "{label}: {}", changed.text);
+            assert!(changed.body["subscription"].get("server").is_none());
+            assert!(changed.body["subscription"].get("answered_by").is_none());
+            let held = snapshot(&f, f.home, &anna, &id, calendar).await;
+            assert_eq!(held.events, before.events, "{label}");
+            assert_eq!(held.sub.attempt, None, "{label}");
+            assert_eq!(held.sub.answered_by, None, "{label}");
+            assert_eq!(held.sub.problem, None, "{label}");
+            assert_eq!(held.sub.refreshed_at, before.sub.refreshed_at, "{label}");
+            assert_ne!(held.sub.address, before.sub.address, "{label}");
+            assert_eq!(held.listed["state"], "current", "{label}: {}", held.listed);
+            assert_eq!(pending_jobs_for(&f, calendar).await, 1, "{label}");
+            old_hold.release();
+            wait_feed_jobs(&f, 2).await;
+            let after_old = snapshot(&f, f.home, &anna, &id, calendar).await;
+            assert_eq!(
+                after_old.events, held.events,
+                "{label}: old read changed events"
+            );
+            assert_eq!(
+                after_old.sub.refreshed_at, held.sub.refreshed_at,
+                "{label}: old read changed refreshed_at"
+            );
+            assert_eq!(after_old.sub.problem, None, "{label}");
+            assert_eq!(after_old.sub.answered_by, None, "{label}");
+            for blocker in blockers {
+                blocker.release();
+            }
+            new_hold.entered().await;
+            new_hold.release();
+            wait_feed_jobs(&f, 6).await;
+            let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+            assert_eq!(after.events.len(), 1, "{label}");
+            assert!(after.events[0].4.contains("SUMMARY:New"), "{label}");
+            assert_eq!(after.sub.problem, None, "{label}");
+            assert_eq!(after.sub.answered_by, None, "{label}");
+            assert_ne!(after.sub.refreshed_at, before.sub.refreshed_at, "{label}");
+            assert_eq!(
+                after.listed["state"], "current",
+                "{label}: {}",
+                after.listed
+            );
+            assert_eq!(after.listed["server"], "new.example", "{label}");
+        } else {
+            let new_hold = outbound.hold_ok_from(
+                feed(&school("school-1@example", "New", SPORTS, SPORTS_END, "")),
+                "new.example",
+            );
+            let changed = put_address_with(&f, &token, calendar, NEW_ADDRESS, &keyed().0);
+            assert_eq!(changed.status, 200, "{label}: {}", changed.text);
+            assert!(changed.body["subscription"].get("server").is_none());
+            assert!(changed.body["subscription"].get("answered_by").is_none());
+            new_hold.entered().await;
+            let current = snapshot(&f, f.home, &anna, &id, calendar).await;
+            assert_eq!(current.events, before.events, "{label}");
+            assert!(current.sub.attempt.is_some(), "{label}");
+            assert_eq!(current.sub.answered_by, None, "{label}");
+            assert_eq!(current.sub.problem, None, "{label}");
+            assert_eq!(current.sub.refreshed_at, before.sub.refreshed_at, "{label}");
+            old_hold.release();
+            wait_feed_jobs(&f, 2).await;
+            let both = snapshot(&f, f.home, &anna, &id, calendar).await;
+            assert_eq!(both.events, before.events, "{label}: old read won");
+            assert_eq!(both.sub.attempt, current.sub.attempt, "{label}");
+            assert_eq!(both.sub.answered_by, None, "{label}");
+            assert_eq!(both.sub.problem, None, "{label}");
+            new_hold.release();
+            wait_feed_jobs(&f, 3).await;
+            let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+            assert_eq!(after.events.len(), 1, "{label}");
+            assert!(after.events[0].4.contains("SUMMARY:New"), "{label}");
+            assert_eq!(after.sub.attempt, current.sub.attempt, "{label}");
+            assert_eq!(after.sub.problem, None, "{label}");
+            assert_eq!(after.sub.answered_by, None, "{label}");
+            assert_eq!(
+                after.listed["state"], "current",
+                "{label}: {}",
+                after.listed
+            );
+            assert_eq!(after.listed["server"], "new.example", "{label}");
+        }
+        f.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_address_clears_the_reason_and_the_server() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let initial = feed(&format!(
+        "{}{}{}",
+        school("school-1@example", "Sports day", SPORTS, SPORTS_END, ""),
+        school(
+            "private@example",
+            "Private",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+        vevent(
+            "broken@example",
+            "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\u{feff}SUMMARY:Broken\r\n"
+        ),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &initial).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "viewer");
+    set_answered_by(&f, calendar, "files.example.net").await;
+    outbound.fail(EgressError::UpstreamFailed);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(before.sub.problem.as_deref(), Some("unreachable"));
+    assert!(before.sub.answered_by.is_some());
+    assert_eq!(before.sub.skipped, 1);
+    assert_eq!(before.sub.withheld, 1);
+    assert_eq!(before.events.len(), 1);
+
+    let hold = outbound.hold_ok_from(initial.clone(), "new.example");
+    let changed = put_address(&f, &anna, calendar, NEW_ADDRESS);
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    assert_eq!(
+        changed.body["subscription"]["state"], "current",
+        "{}",
+        changed.text
+    );
+    assert!(changed.body["subscription"].get("server").is_none());
+    assert!(changed.body["subscription"].get("answered_by").is_none());
+    assert!(changed.body["subscription"].get("problem").is_none());
+    hold.entered().await;
+    let mid = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(mid.events, before.events);
+    assert_ne!(mid.sub.address, before.sub.address);
+    assert_eq!(mid.sub.problem, None);
+    assert_eq!(mid.sub.answered_by, None);
+    assert_eq!(mid.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(mid.sub.skipped, before.sub.skipped);
+    assert_eq!(mid.sub.withheld, before.sub.withheld);
+    assert_eq!(mid.listed["state"], "current", "{}", mid.listed);
+    assert_eq!(mid.listed["server"], "new.example");
+    assert!(mid.listed.get("problem").is_none(), "{}", mid.listed);
+    assert!(mid.listed.get("answered_by").is_none(), "{}", mid.listed);
+    assert_eq!(tool_sub_item(&f, &anna, &id), mid.listed);
+    let viewer = sub_item(&f, &ben, &id);
+    assert_eq!(viewer["subscription"]["state"], "current", "{viewer}");
+    assert!(viewer["subscription"].get("server").is_none(), "{viewer}");
+    assert!(viewer["subscription"].get("problem").is_none(), "{viewer}");
+
+    hold.release();
+    wait_feed_jobs(&f, 3).await;
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.events, before.events);
+    assert_eq!(after.sub.problem, None);
+    assert_eq!(after.sub.answered_by, None);
+    assert_ne!(after.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(after.sub.skipped, before.sub.skipped);
+    assert_eq!(after.sub.withheld, before.sub.withheld);
+    assert_eq!(after.listed["state"], "current", "{}", after.listed);
+    assert_eq!(after.listed["server"], "new.example");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_address_after_take_over_ends_stopped() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "editor");
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    f.leave_home(anna.account).await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND account_id IS NULL",
+        1,
+    )
+    .await;
+    let taken = ben.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{calendar}/take-over"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(taken.status, 200, "{}", taken.text);
+    assert_eq!(taken.body["subscription"]["state"], "stopped");
+    outbound.ok_from(sports_feed(SPORTS, SPORTS_END, ""), "new.example");
+    let changed = put_address(&f, &ben, calendar, NEW_ADDRESS);
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    assert_eq!(changed.body["events"], 1);
+    assert_eq!(
+        changed.body["subscription"]["state"], "current",
+        "{}",
+        changed.text
+    );
+    assert!(changed.body["subscription"].get("server").is_none());
+    wait_feed_jobs(&f, 2).await;
+    let after = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(after.events, before.events);
+    assert_eq!(after.listed["state"], "current", "{}", after.listed);
+    assert_eq!(after.listed["server"], "new.example");
+    assert_eq!(after.sub.problem, None);
+    assert_eq!(after.sub.answered_by, None);
+    f.stop().await;
+}
+
+async fn asked_at(f: &Fixture, calendar: Uuid) -> OffsetDateTime {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    let time: OffsetDateTime = sqlx::query_scalar(
+        "SELECT asked_at FROM m_calendar.subscriptions
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(f.home)
+    .bind(calendar)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    time
+}
+
+const RATE_LIMITED: &str = "urn:stube:problem:rate-limited";
+
+async fn private_calendar(
+    f: &Fixture,
+    household: stube_sdk::HouseholdId,
+    account: AccountId,
+) -> Uuid {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    let id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM m_calendar.calendars
+         WHERE household_id=$1 AND account_id=$2 AND NOT added",
+    )
+    .bind(household)
+    .bind(account)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    id
+}
+
+async fn request_count(f: &Fixture, household: stube_sdk::HouseholdId, account: AccountId) -> i64 {
+    use stube_sdk::db::sqlx;
+    let private = private_calendar(f, household, account).await;
+    let pool = f.admin_pool().await;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM m_calendar.subscription_requests
+         WHERE household_id=$1 AND private_id=$2",
+    )
+    .bind(household)
+    .bind(private)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    count
+}
+
+async fn oldest_wait(f: &Fixture, household: stube_sdk::HouseholdId, account: AccountId) -> i64 {
+    use stube_sdk::db::sqlx;
+    let private = private_calendar(f, household, account).await;
+    let pool = f.admin_pool().await;
+    let wait: Option<i64> = sqlx::query_scalar(
+        "SELECT ceil(extract(epoch from (min(asked_at) + interval '60 minutes'
+                                          - clock_timestamp())))::bigint
+         FROM m_calendar.subscription_requests
+         WHERE household_id=$1 AND private_id=$2",
+    )
+    .bind(household)
+    .bind(private)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    wait.unwrap_or(0)
+}
+
+async fn seed_requests(
+    f: &Fixture,
+    household: stube_sdk::HouseholdId,
+    account: AccountId,
+    count: usize,
+    age_seconds: i32,
+) -> Vec<Uuid> {
+    use stube_sdk::db::sqlx;
+    let private = private_calendar(f, household, account).await;
+    let pool = f.admin_pool().await;
+    let mut ids = Vec::new();
+    for _ in 0..count {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO m_calendar.subscription_requests
+             (household_id,id,private_id,asked_at)
+             VALUES ($1,$2,$3,clock_timestamp() - make_interval(secs => $4::double precision))",
+        )
+        .bind(household)
+        .bind(id)
+        .bind(private)
+        .bind(f64::from(age_seconds))
+        .execute(&pool)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    pool.close().await;
+    ids
+}
+
+fn rest_limited(reply: &Reply, label: &str) -> i64 {
+    assert_eq!(
+        (reply.status, reply.problem()),
+        (429, RATE_LIMITED),
+        "{label}: {}",
+        reply.text
+    );
+    assert!(
+        reply.headers.contains_key("retry-after"),
+        "no Retry-After for {label}: {}",
+        reply.text
+    );
+    let seconds: i64 = reply.headers["retry-after"].parse().unwrap();
+    assert!((1..=3600).contains(&seconds), "{label}: {seconds}");
+    assert!(
+        reply.body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&format!("Try again in {seconds} seconds")),
+        "{label}: {}",
+        reply.text
+    );
+    seconds
+}
+
+fn tool_limited(reply: &Reply, label: &str) -> i64 {
+    check_tool(reply, 429, RATE_LIMITED, label);
+    let detail = reply.tool_problem()["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("Try again in "),
+        "{label}: no wait in {detail}"
+    );
+    let seconds: i64 = detail
+        .split("Try again in ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|number| number.parse().ok())
+        .unwrap();
+    assert!((1..=3600).contains(&seconds), "{label}: {seconds}");
+    seconds
+}
+
+fn wait_near(wait: i64, expected: i64, label: &str) {
+    assert!(
+        (wait - expected).abs() <= 3,
+        "{label}: wait {wait}, expected about {expected}"
+    );
+}
+
+const REFRESH_SCOPES: &str = "core:read calendar:read calendar:write";
+
+fn refresh_path(calendar: Uuid) -> String {
+    format!("/api/calendar/v1/calendars/{calendar}/refresh")
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the four requests over several calendars and both surfaces are one table"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eleventh_request_changes_and_queues_nothing() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+
+    let (id_a, cal_a) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let changed = put_address(&f, &anna, cal_a, "https://a2.example/feed.ics");
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    wait_feed_jobs(&f, 2).await;
+    age_attempt(&f, cal_a).await;
+    let refreshed = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_a}/refresh"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(refreshed.status, 202, "{}", refreshed.text);
+    wait_feed_jobs(&f, 3).await;
+
+    let (_id_b, cal_b) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 4).await;
+    assert_eq!(
+        put_address(&f, &anna, cal_b, "https://b2.example/feed.ics").status,
+        200
+    );
+    wait_feed_jobs(&f, 5).await;
+    age_attempt(&f, cal_b).await;
+    let refreshed = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_b}/refresh"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(refreshed.status, 202, "{}", refreshed.text);
+    wait_feed_jobs(&f, 6).await;
+
+    let (id_c, cal_c) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 7).await;
+    assert_eq!(
+        put_address(&f, &anna, cal_c, "https://c2.example/feed.ics").status,
+        200
+    );
+    wait_feed_jobs(&f, 8).await;
+    age_attempt(&f, cal_c).await;
+    let refreshed = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_c}/refresh"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(refreshed.status, 202, "{}", refreshed.text);
+    wait_feed_jobs(&f, 9).await;
+    assert_eq!(anna.step(&f, "DELETE", &id_c).status, 204);
+    let restored = anna.step(&f, "POST", &id_c);
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    wait_feed_jobs(&f, 10).await;
+    assert_eq!(anna.step(&f, "DELETE", &id_c).status, 204);
+
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    let before_a = snapshot(&f, f.home, &anna, &id_a, cal_a).await;
+    let before_added = count(&f, ADDED).await;
+    let jobs = feed_job_count(&f).await;
+    assert_eq!(jobs, 10);
+    let requests = outbound.requests();
+    assert_eq!(requests, 10);
+
+    let extra = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://extra.example/feed.ics", "name": "Extra"}),
+        &keyed().0,
+    );
+    let wait = rest_limited(&extra, "subscribe");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "subscribe",
+    );
+
+    let changed = put_address_with(
+        &f,
+        &token,
+        cal_a,
+        "https://changed.example/feed.ics",
+        &keyed().0,
+    );
+    let wait = rest_limited(&changed, "new address");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "new address",
+    );
+
+    let restored = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_c}/restore"),
+        "",
+        &Value::Null,
+    );
+    let wait = rest_limited(&restored, "restore rest");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "restore rest",
+    );
+    let restored = anna.tool(&f, "restore_calendar", &json!({"calendar": id_c}));
+    let wait = tool_limited(&restored, "restore tool");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "restore tool",
+    );
+
+    age_attempt(&f, cal_a).await;
+    let refreshed = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{cal_a}/refresh"),
+        "",
+        &Value::Null,
+    );
+    let wait = rest_limited(&refreshed, "refresh rest");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "refresh rest",
+    );
+    let refreshed = anna.tool(&f, "refresh_calendar", &json!({"calendar": id_a}));
+    let wait = tool_limited(&refreshed, "refresh tool");
+    wait_near(
+        wait,
+        oldest_wait(&f, f.home, anna.account).await,
+        "refresh tool",
+    );
+
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    assert_eq!(count(&f, ADDED).await, before_added);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    assert_eq!(outbound.requests(), requests);
+    let after_a = snapshot(&f, f.home, &anna, &id_a, cal_a).await;
+    assert_eq!(after_a.sub.address, before_a.sub.address);
+    assert_eq!(after_a.sub.refreshed_at, before_a.sub.refreshed_at);
+    assert_eq!(after_a.sub.attempt, before_a.sub.attempt);
+    let deleted = anna.rest(&f, "GET", "/calendars?deleted=true", "", &Value::Null);
+    assert!(
+        deleted.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == id_c),
+        "{}",
+        deleted.text
+    );
+    assert!(!anna.listed(&f).iter().any(|item| item["id"] == id_c));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_gives_no_request_back() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let _ = anna.listed(&f);
+    let private = private_calendar(&f, f.home, anna.account).await;
+    seed_requests(&f, f.home, anna.account, 9, 0).await;
+    let token = web(&f, anna.account);
+    let made = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    wait_feed_jobs(&f, 1).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+
+    let ended = anna.rest(
+        &f,
+        "DELETE",
+        &format!("/calendars/{}", last(&id)),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(ended.status, 204, "{}", ended.text);
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    let again = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://other.example/feed.ics", "name": "Other"}),
+        &keyed().0,
+    );
+    rest_limited(&again, "after delete");
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    let still: i64 = {
+        use stube_sdk::db::sqlx;
+        let pool = f.admin_pool().await;
+        let found: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_calendar.subscription_requests
+             WHERE household_id=$1 AND private_id=$2",
+        )
+        .bind(f.home)
+        .bind(private)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        found
+    };
+    assert_eq!(still, 10);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn limit_rolls_with_the_oldest_request() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let _ = anna.listed(&f);
+    seed_requests(&f, f.home, anna.account, 9, 1800).await;
+    let one = seed_requests(&f, f.home, anna.account, 1, 3601).await;
+    let two = seed_requests(&f, f.home, anna.account, 1, 7200).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 11);
+
+    let token = web(&f, anna.account);
+    let made = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    let calendar = Uuid::parse_str(last(&id)).unwrap();
+    wait_feed_jobs(&f, 1).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    {
+        use stube_sdk::db::sqlx;
+        let pool = f.admin_pool().await;
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_calendar.subscription_requests
+             WHERE household_id=$1 AND id = ANY($2)",
+        )
+        .bind(f.home)
+        .bind(one.into_iter().chain(two).collect::<Vec<_>>())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(remaining, 0, "rows older than an hour stayed");
+    }
+    let refused = put_address_with(
+        &f,
+        &token,
+        calendar,
+        "https://next.example/feed.ics",
+        &keyed().0,
+    );
+    let wait = rest_limited(&refused, "after the hour rolls");
+    let expected = oldest_wait(&f, f.home, anna.account).await;
+    wait_near(wait, expected, "after the hour rolls");
+    assert!(wait > 1700 && wait < 1900, "wait {wait}");
+
+    let private = private_calendar(&f, f.home, anna.account).await;
+    admin_run(
+        &f,
+        format!(
+            "UPDATE m_calendar.subscription_requests
+             SET asked_at=now()-interval '61 minutes'
+             WHERE private_id='{private}'"
+        ),
+    )
+    .await;
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 1).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn limited_request_works_later_with_the_same_key() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let _ = anna.listed(&f);
+    let private = private_calendar(&f, f.home, anna.account).await;
+    seed_requests(&f, f.home, anna.account, 10, 0).await;
+    let token = web(&f, anna.account);
+    let (key, _) = keyed();
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"});
+    let first = subscribe_with(&f, &token, &body, &key);
+    rest_limited(&first, "limited request");
+    assert!(!first.idempotency_replayed());
+    admin_run(
+        &f,
+        format!(
+            "UPDATE m_calendar.subscription_requests
+             SET asked_at=now()-interval '61 minutes'
+             WHERE private_id='{private}'"
+        ),
+    )
+    .await;
+    let later = subscribe_with(&f, &token, &body, &key);
+    assert_eq!(later.status, 201, "{}", later.text);
+    assert!(!later.idempotency_replayed());
+    assert_eq!(count(&f, ADDED).await, 1);
+    assert_eq!(request_count(&f, f.home, anna.account).await, 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_request_counts_once() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let (key, _) = keyed();
+    let body = json!({"address": "https://school.example/feed.ics", "name": "School"});
+    let made = subscribe_with(&f, &token, &body, &key);
+    assert_eq!(made.status, 201, "{}", made.text);
+    let again = subscribe_with(&f, &token, &body, &key);
+    assert_eq!(again.status, 201, "{}", again.text);
+    assert_eq!(again.body, made.body);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    let calendar = Uuid::parse_str(last(&id)).unwrap();
+    wait_feed_jobs(&f, 1).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 1);
+    assert_eq!(feed_job_count(&f).await, 1);
+
+    let (key, _) = keyed();
+    let address = "https://next.example/feed.ics";
+    let changed = put_address_with(&f, &token, calendar, address, &key);
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    let again = put_address_with(&f, &token, calendar, address, &key);
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.body, changed.body);
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 2);
+    assert_eq!(feed_job_count(&f).await, 2);
+
+    age_attempt(&f, calendar).await;
+    let path = refresh_path(calendar);
+    let (key, _) = keyed();
+    let refreshed = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    assert_eq!(refreshed.status, 202, "{}", refreshed.text);
+    wait_feed_jobs(&f, 3).await;
+    let again = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    assert_eq!(again.status, 202, "{}", again.text);
+    assert_eq!(again.body, refreshed.body);
+    assert_eq!(request_count(&f, f.home, anna.account).await, 3);
+    assert_eq!(feed_job_count(&f).await, 3);
+
+    assert_eq!(anna.step(&f, "DELETE", &id).status, 204);
+    let (key, _) = keyed();
+    let restore = format!("/calendars/{calendar}/restore");
+    let restored = rest_with_key(
+        &f,
+        &anna.callers.0,
+        "POST",
+        &format!("/api/calendar/v1{restore}"),
+        &Value::Null,
+        &key,
+    );
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    wait_feed_jobs(&f, 4).await;
+    let again = rest_with_key(
+        &f,
+        &anna.callers.0,
+        "POST",
+        &format!("/api/calendar/v1{restore}"),
+        &Value::Null,
+        &key,
+    );
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.body, restored.body);
+    assert_eq!(request_count(&f, f.home, anna.account).await, 4);
+    assert_eq!(feed_job_count(&f).await, 4);
+
+    age_attempt(&f, calendar).await;
+    let mcp_key = Uuid::now_v7().to_string();
+    let args = json!({"calendar": id, "idempotency_key": mcp_key});
+    let refreshed = f.mcp_call(&anna.callers.1, "calendar_refresh_calendar", &args);
+    assert_eq!(refreshed.status, 200, "{}", refreshed.text);
+    wait_feed_jobs(&f, 5).await;
+    let again = f.mcp_call(&anna.callers.1, "calendar_refresh_calendar", &args);
+    assert_eq!(again.status, 200, "{}", again.text);
+    assert_eq!(again.structured(), refreshed.structured());
+    assert_eq!(request_count(&f, f.home, anna.account).await, 5);
+    assert_eq!(feed_job_count(&f).await, 5);
+    f.stop().await;
+}
+
+async fn hold_reads(
+    f: &Fixture,
+    outbound: &Outbound,
+    calendar: Uuid,
+    reads: usize,
+) -> Vec<Arc<Held>> {
+    let mut holds = Vec::new();
+    for _ in 0..reads {
+        holds.push(outbound.hold_ok(sports_feed(SPORTS, SPORTS_END, "")));
+        read_again(f, calendar).await;
+    }
+    for hold in &holds {
+        hold.entered().await;
+    }
+    holds
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_and_needless_requests_count_nothing() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let (id_a, cal_a) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let reads = hold_reads(&f, &outbound, cal_a, 4).await;
+    let made = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://b.example/feed.ics", "name": "B"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id_b = made.body["id"].as_str().unwrap().to_owned();
+    let _ = anna.listed(&f);
+    seed_requests(&f, f.home, anna.account, 8, 0).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    assert_eq!(pending_jobs_for(&f, cal_a).await, 0);
+    let calendar_b = Uuid::parse_str(last(&id_b)).unwrap();
+    assert_eq!(pending_jobs_for(&f, calendar_b).await, 1);
+    let before = snapshot(&f, f.home, &anna, &id_a, cal_a).await;
+    let before_added = count(&f, ADDED).await;
+    let jobs = feed_job_count(&f).await;
+    let requests = outbound.requests();
+
+    let wrong = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": "https://school.example/bad.ics", "name": ""}),
+        &keyed().0,
+    );
+    check_rest(&wrong, 400, INVALID, "wrong subscribe");
+    let wrong = put_address_with(&f, &token, cal_a, "", &keyed().0);
+    check_rest(&wrong, 400, INVALID, "wrong address");
+
+    let delegated = f.client_token("stube-app", anna.account, "user", REFRESH_SCOPES, "/api");
+    let delegated_sub = subscribe_with(
+        &f,
+        &delegated,
+        &json!({"address": "https://school.example/ok.ics", "name": "Delegated"}),
+        &keyed().0,
+    );
+    check_rest(&delegated_sub, 403, FORBIDDEN, "delegated subscribe");
+    let delegated_address = put_address_with(
+        &f,
+        &delegated,
+        cal_a,
+        "https://school.example/ok.ics",
+        &keyed().0,
+    );
+    check_rest(&delegated_address, 403, FORBIDDEN, "delegated address");
+
+    let waiting = anna.rest(
+        &f,
+        "POST",
+        &format!("/calendars/{calendar_b}/refresh"),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(waiting.status, 202, "{}", waiting.text);
+    let waiting = anna.tool(&f, "refresh_calendar", &json!({"calendar": id_b}));
+    assert_eq!(waiting.status, 200, "{}", waiting.text);
+    assert_eq!(pending_jobs_for(&f, calendar_b).await, 1);
+
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    assert_eq!(count(&f, ADDED).await, before_added);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    assert_eq!(outbound.requests(), requests);
+    let after = snapshot(&f, f.home, &anna, &id_a, cal_a).await;
+    assert_eq!(after.sub.address, before.sub.address);
+    assert_eq!(after.sub.attempted_at, before.sub.attempted_at);
+    for hold in reads {
+        hold.release();
+    }
+    wait_feed_jobs(&f, 6).await;
+    f.stop().await;
+}
+
+async fn put_address_concurrently(
+    addr: String,
+    token: String,
+    calendar: Uuid,
+    address: &'static str,
+    key: String,
+) -> Reply {
+    let path = address_path(calendar);
+    let text = json!({"address": address}).to_string();
+    tokio::task::spawn_blocking(move || {
+        let headers = [
+            ("Content-Type".to_owned(), "application/json".to_owned()),
+            ("Idempotency-Key".to_owned(), key),
+            ("Content-Length".to_owned(), text.len().to_string()),
+        ];
+        parity::request(
+            &addr,
+            "PUT",
+            &path,
+            &[("Authorization", format!("Bearer {token}"))]
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value))
+                .chain(headers)
+                .collect::<Vec<_>>(),
+            Some(&text),
+        )
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restore_without_an_address_counts_nothing() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    admin_run(
+        &f,
+        format!("UPDATE m_calendar.subscriptions SET address=NULL WHERE calendar_id='{calendar}'"),
+    )
+    .await;
+    seed_requests(&f, f.home, anna.account, 9, 0).await;
+    let jobs = feed_job_count(&f).await;
+    let path = format!("/calendars/{calendar}");
+    let gone = anna.rest(&f, "DELETE", &path, "", &Value::Null);
+    assert_eq!(gone.status, 204, "{}", gone.text);
+
+    let back = anna.rest(&f, "POST", &format!("{path}/restore"), "", &Value::Null);
+
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(sub_item(&f, &anna, &id)["subscription"]["state"], "stopped");
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_requests_at_once_share_the_last_place() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let token = web(&f, anna.account);
+    let (id_a, cal_a) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let (id_b, cal_b) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 2).await;
+    let _ = anna.listed(&f);
+    seed_requests(&f, f.home, anna.account, 7, 0).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 9);
+    let before_a = snapshot(&f, f.home, &anna, &id_a, cal_a).await;
+    let before_b = snapshot(&f, f.home, &anna, &id_b, cal_b).await;
+    let jobs = feed_job_count(&f).await;
+
+    let (key_a, _) = keyed();
+    let (key_b, _) = keyed();
+    let (first, second) = tokio::join!(
+        put_address_concurrently(
+            f.addr.clone(),
+            token.clone(),
+            cal_a,
+            "https://first.example/feed.ics",
+            key_a
+        ),
+        put_address_concurrently(
+            f.addr.clone(),
+            token,
+            cal_b,
+            "https://second.example/feed.ics",
+            key_b
+        )
+    );
+    let mut statuses = [first.status, second.status];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 429], "{}\n{}", first.text, second.text);
+    let refused = if first.status == 429 {
+        rest_limited(&first, "first refused")
+    } else {
+        rest_limited(&second, "second refused")
+    };
+    assert!((1..=3600).contains(&refused));
+    wait_feed_jobs(&f, 3).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+    assert_eq!(feed_job_count(&f).await, jobs + 1);
+    assert_eq!(outbound.requests(), 3);
+    let after_a = snapshot(&f, f.home, &anna, &id_a, cal_a).await;
+    let after_b = snapshot(&f, f.home, &anna, &id_b, cal_b).await;
+    assert_eq!(
+        after_a.sub.address != before_a.sub.address,
+        first.status == 200
+    );
+    assert_eq!(
+        after_b.sub.address != before_b.sub.address,
+        second.status == 200
+    );
+    f.stop().await;
+}
+
+async fn run_members(f: &Fixture) {
+    use stube_sdk::db::sqlx;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id,household_id,queue,kind,module,payload,state)
+         VALUES ($1,$2,'default','calendar.members','calendar','{}'::jsonb,'pending')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(f.home)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('core_jobs','default')")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    wait_kind_jobs(f, "calendar.members", 1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn limit_of_one_person_leaves_others_and_the_hourly_read() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let _ = anna.listed(&f);
+    seed_requests(&f, f.home, anna.account, 9, 0).await;
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+
+    let token_b = web(&f, ben.account);
+    let ben_made = subscribe_with(
+        &f,
+        &token_b,
+        &json!({"address": "https://ben.example/feed.ics", "name": "Ben"}),
+        &keyed().0,
+    );
+    assert_eq!(ben_made.status, 201, "{}", ben_made.text);
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(request_count(&f, f.home, ben.account).await, 1);
+
+    f.join_other().await;
+    enable(&f, f.other).await;
+    let other_token = f.web_token_in(f.other, f.account, REFRESH_SCOPES);
+    let other_made = subscribe_with(
+        &f,
+        &other_token,
+        &json!({"address": "https://other.example/feed.ics", "name": "Other"}),
+        &keyed().0,
+    );
+    assert_eq!(other_made.status, 201, "{}", other_made.text);
+    wait_feed_jobs(&f, 3).await;
+    assert_eq!(request_count(&f, f.other, f.account).await, 1);
+
+    let still = put_address(&f, &anna, calendar, "https://still.example/feed.ics");
+    rest_limited(&still, "anna stays limited");
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 1).await;
+    {
+        use stube_sdk::db::sqlx;
+        let pool = f.admin_pool().await;
+        let hourly: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.jobs
+             WHERE kind='calendar.feed' AND dedup_key=$1",
+        )
+        .bind(format!("hourly:{calendar}"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        assert_eq!(hourly, 1, "the hourly read of a limited person was stopped");
+    }
+    assert_eq!(request_count(&f, f.home, anna.account).await, 10);
+
+    let private = private_calendar(&f, f.home, anna.account).await;
+    f.leave_home(anna.account).await;
+    publish(&f, "membership.removed", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE NOT added AND left_at IS NOT NULL",
+        1,
+    )
+    .await;
+    admin_run(
+        &f,
+        "UPDATE m_calendar.calendars SET left_at=now()-interval '31 days'
+         WHERE left_at IS NOT NULL"
+            .to_owned(),
+    )
+    .await;
+    run_members(&f).await;
+    {
+        use stube_sdk::db::sqlx;
+        let pool = f.admin_pool().await;
+        let left: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_calendar.subscription_requests
+             WHERE household_id=$1 AND private_id=$2",
+        )
+        .bind(f.home)
+        .bind(private)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let all: i64 = sqlx::query_scalar("SELECT count(*) FROM m_calendar.subscription_requests")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        assert_eq!(left, 0, "a leaver's requests stayed");
+        assert_eq!(all, 2, "others' requests were removed");
+    }
+    let _ = id;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn who_may_not_refresh_never_learns_the_limit() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carol = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "viewer");
+    let other = other_household_member(&f).await;
+    for who in [&ben, &carol, &other] {
+        let _ = who.listed(&f);
+    }
+    seed_requests(&f, f.home, ben.account, 10, 0).await;
+    seed_requests(&f, f.home, carol.account, 10, 0).await;
+    seed_requests(&f, f.other, other.account, 10, 0).await;
+    age_attempt(&f, calendar).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let jobs = feed_job_count(&f).await;
+    let requests = outbound.requests();
+
+    check_rest(
+        &ben.rest(
+            &f,
+            "POST",
+            &format!("/calendars/{calendar}/refresh"),
+            "",
+            &Value::Null,
+        ),
+        403,
+        FORBIDDEN,
+        "viewer rest",
+    );
+    check_tool(
+        &ben.tool(&f, "refresh_calendar", &json!({"calendar": id})),
+        403,
+        FORBIDDEN,
+        "viewer tool",
+    );
+    check_rest(
+        &carol.rest(
+            &f,
+            "POST",
+            &format!("/calendars/{calendar}/refresh"),
+            "",
+            &Value::Null,
+        ),
+        404,
+        NOT_FOUND,
+        "stranger rest",
+    );
+    check_tool(
+        &carol.tool(&f, "refresh_calendar", &json!({"calendar": id})),
+        404,
+        NOT_FOUND,
+        "stranger tool",
+    );
+    check_rest(
+        &other.rest(
+            &f,
+            "POST",
+            &format!("/calendars/{calendar}/refresh"),
+            "",
+            &Value::Null,
+        ),
+        404,
+        NOT_FOUND,
+        "other household rest",
+    );
+    check_tool(
+        &other.tool(&f, "refresh_calendar", &json!({"calendar": id})),
+        404,
+        NOT_FOUND,
+        "other household tool",
+    );
+    assert_eq!(outbound.requests(), requests);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    assert_eq!(snapshot(&f, f.home, &anna, &id, calendar).await, before);
+    assert_eq!(request_count(&f, f.home, ben.account).await, 10);
+    assert_eq!(request_count(&f, f.home, carol.account).await, 10);
+    assert_eq!(request_count(&f, f.other, other.account).await, 10);
     f.stop().await;
 }

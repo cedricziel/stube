@@ -89,22 +89,42 @@ pub(crate) async fn describe(
     described.ok_or_else(|| Problem::core(CoreProblem::Internal))
 }
 
-/// Adds one calendar row for the caller, refusing the same way when they have no room.
-pub(crate) async fn create_row(
-    ctx: &ModuleCtx,
-    principal: &Principal,
+/// The fields of a new added calendar, after checking them.
+pub(crate) struct NewCalendar {
+    name: String,
+    colour: &'static str,
+}
+
+/// Checks the name and colour of a calendar before anything is stored.
+///
+/// # Errors
+/// Validation when either field is refused.
+pub(crate) async fn check_new(
     store: &mut Store,
     draft_name: &str,
     draft_colour: Option<&str>,
-) -> Result<Row, Problem> {
+) -> Result<NewCalendar, Problem> {
     let name = name(draft_name)?;
     let colour = match draft_colour {
         Some(chosen) => colour(chosen)?,
         None => store.free_colour().await?,
     };
-    let colour = [("colour", colour.name())];
+    Ok(NewCalendar {
+        name,
+        colour: colour.name(),
+    })
+}
+
+/// Adds one calendar row for the caller, refusing the same way when they have no room.
+pub(crate) async fn create_row(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    store: &mut Store,
+    new: NewCalendar,
+) -> Result<Row, Problem> {
+    let colour = [("colour", new.colour)];
     let made = ADDED
-        .create(ctx, &mut store.tx, principal, &name, &colour)
+        .create(ctx, &mut store.tx, principal, &new.name, &colour)
         .await;
     made.map_err(|problem| {
         if problem.status() != http::StatusCode::INSUFFICIENT_STORAGE {
@@ -122,7 +142,8 @@ async fn create(
     store: &mut Store,
     draft: &CalendarDraft,
 ) -> Result<CalendarInfo, Problem> {
-    let row = create_row(ctx, principal, store, &draft.name, draft.colour.as_deref()).await?;
+    let new = check_new(store, &draft.name, draft.colour.as_deref()).await?;
+    let row = create_row(ctx, principal, store, new).await?;
     let place = Place::new(row.id, CalendarKind::Added, row.edits);
     store.added.push(row);
     describe(ctx, store, place).await

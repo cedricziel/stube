@@ -52,6 +52,16 @@ pub(crate) async fn ask(
     tx: &mut HouseholdTx,
     calendar: Uuid,
 ) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query(
+        "UPDATE subscriptions SET attempted_at=clock_timestamp()
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(household)
+    .bind(calendar)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
     let jobs = ctx.jobs().map_err(|e| Problem::internal(&e))?;
     let payload = serde_json::json!({"calendar": calendar}).to_string();
     let request = EnqueueRequest::new(FEED_JOB, payload).dedup_key(format!("immediate:{calendar}"));
@@ -736,6 +746,14 @@ impl JobHandler for Feeds {
 async fn ask_due(ctx: &ModuleCtx, job: &JobCtx, scope: &TxScope) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
     let household = tx.household().uuid();
+    sqlx::query(
+        "DELETE FROM subscription_requests
+         WHERE household_id=$1 AND asked_at <= clock_timestamp() - interval '60 minutes'",
+    )
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT s.calendar_id
          FROM subscriptions s

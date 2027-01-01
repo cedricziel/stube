@@ -83,10 +83,15 @@ async fn restore(
     calendar: Named<'_>,
 ) -> Result<CalendarInfo, Problem> {
     let place = calendar.find(store)?;
+    let reads = subscriptions::has_address(&mut store.tx, place.id()).await?;
+    if reads {
+        subscriptions::charge_request(store).await?;
+    }
     ADDED
         .restore(ctx, &mut store.tx, principal, place.id())
         .await?;
-    if subscriptions::restore_read(&mut store.tx, place.id()).await? {
+    subscriptions::restore_read(&mut store.tx, place.id()).await?;
+    if reads {
         feed::ask(ctx, &mut store.tx, place.id()).await?;
     }
     // The events are locked before search is, as a save does it.

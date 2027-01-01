@@ -318,8 +318,9 @@ same reset again. A failed read is not repeated before the next hour. Only a fai
 own database is. If that failure repeats until the job is dead, nothing is written: the reason
 `delayed` is derived when the list is read from `greatest(refreshed_at, asked_at)` older than
 three hours, for a first read that never ended too. While the owner may not read, the state is
-`stopped` and neither a stored reason nor `delayed` is shown. The owner sees "Stube could not
-read this calendar for some time. It tries again every hour."; the next good read ends it.
+`stopped` and neither a stored reason nor `delayed` is shown. For `delayed` the owner sees "Stube
+could not read this calendar for some time. It tries again every hour."; the next good read ends
+it.
 
 **Ten requests in an hour.** Subscribing, a new address, a restore and **Refresh now** each make
 the server send a request to a place that a person chose. One rule covers the four, in one
@@ -335,8 +336,10 @@ anything:
 
 A refused or failed request rolls back and counts nothing. A repeated one gets the kept answer
 before this rule is asked. The 429 itself is not kept, so the same key works later. **Refresh
-now** within a minute of the last attempt, or while an immediate read is waiting, asks for no
-read, so it answers as usual and counts nothing. The hourly job never counts and is never
+now** within a minute of the last attempt asks for no read, so it answers as usual and counts
+nothing. Later it counts, also when the read before it still waits in a busy queue. A restore of
+a calendar without an address, such as one that somebody took over, asks for no read and counts
+nothing. The hourly job never counts and is never
 stopped by the limit. It also deletes old rows of people who did not come back. After a night
 without power, or when a guest becomes a member again, a calendar can show `failing` for up to
 two hours until its next read; that is true and accepted.
@@ -546,7 +549,7 @@ tag of the collection.
 
 ## Migration Plan
 
-`0011_subscriptions.sql` adds two tables and touches no row. The number 0011 is reserved for this
+`0011_subscriptions.sql` adds two tables, a function and a trigger, and touches no row. The number 0011 is reserved for this
 change. **Rollback:** end the subscriptions or export them, restore the backup from before
 the upgrade and start the previous binary, which refuses a newer schema. A binary that ignored
 the table would let people edit subscribed events.
