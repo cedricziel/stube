@@ -240,6 +240,13 @@
   main > :global(.button) {
     margin: var(--space-4);
   }
+  /* Below the shared view, which gives them the room: over it they hide a player's controls. */
+  .page > :global(.toasts) {
+    position: static;
+  }
+  .page :global(.toast) {
+    margin-block: var(--space-2);
+  }
   footer {
     padding: var(--space-2) var(--space-4);
     border-block-start: 1px solid var(--line);

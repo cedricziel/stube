@@ -264,6 +264,11 @@ The server SHALL offer a link's file and folder downloads as form posts that tak
 - **WHEN** a guest presses Download on a shared file or folder
 - **THEN** the page submits the form, keeps the token in no field afterwards, reads none of the file and says the browser takes care of the download, which stays true while the browser still asks the guest or shows the file instead, and a second press within five seconds starts nothing
 
+#### Scenario: Save several files one after another
+
+- **WHEN** a guest downloads several files within a few seconds on a screen 320 pixels wide
+- **THEN** the page says it once, renewed by each download, and covers nothing of the shared file, whose player keeps its controls in reach
+
 #### Scenario: Ended link or missing file
 
 - **WHEN** the file is gone or the link has ended before the press
