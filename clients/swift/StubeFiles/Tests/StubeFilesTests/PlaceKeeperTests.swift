@@ -10,6 +10,7 @@ private actor System: SystemPlaces {
     private var notices: Int?
     private var stuck = false
     private var refuses = false
+    private var rescues = false
     private var allowed = true
     private var overtaken = false
     private var whileAsked: (@Sendable () async throws -> Void)?
@@ -23,6 +24,13 @@ private actor System: SystemPlaces {
         if stuck { throw CocoaError(.featureUnsupported) }
         names[identifier] = nil
         if overtaken { throw CocoaError(.fileNoSuchFile) }
+    }
+    /// As on the Mac.
+    func rescueDrafts() { rescues = true }
+    func removeKeepingDrafts(_ identifier: String) throws -> Removal {
+        guard rescues else { return .impossible }
+        try remove(identifier)
+        return .removed(drafts: drafts ? URL(filePath: "/Users/anna/Stube Hub (kept)") : nil)
     }
     func hasDrafts(_ identifier: String) async throws -> Bool {
         try await whileAsked?()
@@ -45,11 +53,12 @@ private struct Rig {
     let tokens = Tokens(["code", "code2"])
     private let stores = Stores()
     var watch = Duration.zero
+    let kept = Kept()
 
     var keeper: PlaceKeeper {
-        PlaceKeeper(places: system, pause: .zero, watch: watch) { [tokens, stores] in
-            SignIn(store: stores.at($0), send: tokens.send)
-        }
+        PlaceKeeper(
+            places: system, pause: .zero, watch: watch, kept: { [kept] in kept.add($0) },
+            signIn: { [tokens, stores] in SignIn(store: stores.at($0), send: tokens.send) })
     }
 
     func token(_ owner: PlaceOwner) -> String? { stores.at(owner.identifier).token }
@@ -57,6 +66,13 @@ private struct Rig {
         try stores.at(owner.identifier).save(StoredSignIn(server: "https://home.example", refreshToken: "new"))
     }
     func lose(_ owner: PlaceOwner) throws { try stores.at(owner.identifier).save(nil) }
+}
+
+private final class Kept: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [URL] = []
+    func add(_ folder: URL) { lock.withLock { all.append(folder) } }
+    var folders: [URL] { lock.withLock { all } }
 }
 
 private final class Stores: @unchecked Sendable {
@@ -246,4 +262,42 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     try await rig.keeper.turnOff()
     #expect(try await rig.keeper.state() == .off)
     #expect(rig.token(flat) == nil)
+}
+
+@Test func namesTheFolderOfUnsentDrafts() async throws {
+    let rig = Rig()
+    await rig.system.rescueDrafts()
+    try await turnOn(rig)
+    await rig.system.holdDraft(true)
+    try await rig.keeper.turnOff()
+    #expect(try await rig.keeper.state() == .off)
+    #expect(rig.kept.folders.map(\.lastPathComponent) == ["Stube Hub (kept)"])
+}
+
+@Test func namesNoFolderWhenNothingWaited() async throws {
+    let rig = Rig()
+    await rig.system.rescueDrafts()
+    try await turnOn(rig)
+    try await rig.keeper.turnOff()
+    #expect(try await rig.keeper.state() == .off)
+    #expect(rig.kept.folders.isEmpty)
+}
+
+/// The extension cannot name the folder to anybody, so it leaves that to Hub.
+@Test func theExtensionLeavesDraftsToHub() async throws {
+    let rig = Rig()
+    await rig.system.rescueDrafts()
+    try await turnOn(rig)
+    await rig.system.holdDraft(true)
+    rig.tokens.refuseAll()
+    let place = rig.keeper.client(of: flat.identifier)
+    await #expect(throws: SignInError.ended) { _ = try await place(true) }
+    // Time for a wrong removal to happen.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(try await rig.keeper.state() == .ended(flat))
+    #expect(rig.kept.folders.isEmpty)
+
+    try await rig.keeper.tidy()
+    #expect(try await rig.keeper.state() == .off)
+    #expect(rig.kept.folders.count == 1)
 }

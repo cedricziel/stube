@@ -33,6 +33,12 @@ class _Phone {
   bool refuses = false;
   bool ended = false;
 
+  /// The folders with changes that the server does not have.
+  List<String> kept = [];
+
+  /// What the system keeps when the place goes.
+  List<String> drafts = [];
+
   /// Whether it is turned on in the Mac's System Settings.
   bool allowed = true;
 
@@ -48,6 +54,10 @@ class _Phone {
       case 'turnOff':
         place = null;
         ended = false;
+        kept = drafts;
+        return _state;
+      case 'forgetKept':
+        kept = [];
       case 'state':
         await holdState?.future;
         return _state;
@@ -65,6 +75,7 @@ class _Phone {
         : 'disabled',
     'household': place?['household'],
     'account': place?['account'],
+    'kept': kept,
   };
 
   List<String> get changes => [
@@ -437,6 +448,32 @@ void main() {
     expect(find.text('Off'), findsOneWidget);
   }, variant: _mac);
 
+  testWidgets('names_the_folder_of_unsent_changes', (tester) async {
+    native
+      ..place = placeOf(homeId)
+      ..drafts = ['Stube Hub (kept)'];
+    await openSettings(tester);
+    await tap(tester, 'Show in Finder');
+    await tap(tester, 'Turn off');
+    expect(find.textContaining('“Stube Hub (kept)”'), findsOneWidget);
+    await tap(tester, 'Show folder');
+    expect(native.changes, ['turnOff', 'showKept']);
+
+    await tap(tester, 'Done');
+    expect(native.changes.last, 'forgetKept');
+    expect(find.textContaining('Stube Hub (kept)'), findsNothing);
+  }, variant: _mac);
+
+  // Signing out or an ended sign-in removes the place while nobody looks at the page.
+  testWidgets('the_settings_point_to_unsent_changes', (tester) async {
+    native.kept = ['Stube Hub (kept)'];
+    server.modules[homeId] = [navModule('music', 'Music', icon: 'music')];
+    await openSettings(tester);
+    expect(find.text('Changes kept'), findsOneWidget);
+    await tap(tester, 'Show in Finder');
+    expect(find.textContaining('“Stube Hub (kept)”'), findsOneWidget);
+  }, variant: _mac);
+
   testWidgets('turnsOffWithoutAServer', (tester) async {
     native.place = placeOf(homeId);
     await openSettings(tester, client: _CanVanish(server.client));
@@ -482,6 +519,7 @@ void main() {
         for (final status in ['on', if (mac) 'disabled', 'off', 'ended']) {
           native.allowed = status != 'disabled';
           if (status == 'off') native.place = null;
+          native.kept = [if (mac && status == 'off') 'Stube Hub'];
           native.ended = status == 'ended';
           if (native.ended) native.place = placeOf(homeId);
           await place.read();

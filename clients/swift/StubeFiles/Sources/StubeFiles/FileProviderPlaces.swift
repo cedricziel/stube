@@ -21,6 +21,16 @@
             try await NSFileProviderManager.remove(Self.domain(identifier))
         }
 
+        public func removeKeepingDrafts(_ identifier: String) async throws -> Removal {
+            #if os(macOS)
+                .removed(
+                    drafts: try await NSFileProviderManager.remove(
+                        Self.domain(identifier), mode: .preserveDirtyUserData))
+            #else
+                .impossible
+            #endif
+        }
+
         public func hasDrafts(_ identifier: String) async throws -> Bool {
             guard let manager = NSFileProviderManager(for: Self.domain(identifier)) else { return false }
             let waiting = manager.enumeratorForPendingItems()

@@ -286,6 +286,13 @@ class GermanDevicesTexts extends DevicesTexts {
     _ =>
       '${_say('Sieh deine', 'Sehen Sie Ihre')} Dateien und geteilten Ordner in der App „Dateien“ auf diesem Gerät und ${_say('hänge', 'hängen Sie')} sie an eine E-Mail oder Nachricht an, ohne Hub zu öffnen.',
   };
+  @override
+  String filesPlaceKept(List<String> folders) =>
+      'Einige Änderungen waren noch nicht auf ${_say('deinem', 'Ihrem')} Server. Sie liegen auf diesem Mac in ${folders.map((f) => '„$f“').join(', ')}. ${_say('Kopiere', 'Kopieren Sie')} zurück nach Stube, was ${_say('du brauchst', 'Sie brauchen')}.';
+  @override
+  String get filesPlaceKeptState => 'Änderungen aufbewahrt';
+  @override
+  String get showFolder => 'Ordner zeigen';
   static String _in(bool finder) =>
       finder ? 'im Finder' : 'in der App „Dateien“';
   @override
