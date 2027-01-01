@@ -9,6 +9,8 @@ export const viewer: ViewerTexts = {
   stopped: {
     ...du.stopped,
     unplayable: `Dieser Browser kann die Datei nicht abspielen. ${OPEN}`,
+    soundOnly:
+      "Dieser Browser kann von diesem Video nur den Ton abspielen. Laden Sie es herunter, um es anzusehen.",
     lost: "Die Vorschau konnte nicht geladen werden. Versuchen Sie es noch einmal, oder laden Sie die Datei herunter.",
   },
   unread:

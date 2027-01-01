@@ -311,6 +311,37 @@ describe("Recordings", () => {
     expect(ctx.calls.api.includes(PROBE)).toBe(probed);
   });
 
+  it.each([{ guest: false }, { guest: true }])(
+    "a_film_without_its_picture_says_so_and_keeps_its_sound (guest: $guest)",
+    async ({ guest }) => {
+      const { el } = open(
+        FILM,
+        { [PROBE]: () => new Response("RIFF") },
+        guest,
+      );
+      const video = await found<HTMLVideoElement>(el, "video");
+      const size = (width: number) => {
+        Object.defineProperty(video, "videoWidth", {
+          value: width,
+          configurable: true,
+        });
+      };
+      const message =
+        "This browser can only play the sound of this video. Download it to watch it.";
+      size(0);
+      fireEvent.loadedMetadata(video);
+      await says(el, message);
+      expect(el.querySelector("video")).toBe(video);
+      expect(el.querySelector("button.download")).not.toBeNull();
+
+      size(1280);
+      fireEvent(video, new Event("resize"));
+      await vi.waitFor(() => {
+        expect(el.textContent).not.toContain(message);
+      });
+    },
+  );
+
   it.each([
     { code: 2, answer: () => new Response("R", { status: 206 }) },
     {
