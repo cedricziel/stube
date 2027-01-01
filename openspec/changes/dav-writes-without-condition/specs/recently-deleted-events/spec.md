@@ -41,6 +41,12 @@ one calendar, the newest first, with name, first day, reason, time and the end o
 - **WHEN** the same member asks over REST and MCP
 - **THEN** both give the same rows
 
+#### Scenario: Added again after it was deleted
+
+- **WHEN** an event is deleted and an older copy of it then arrives in the same calendar, as when Thunderbird submits a change anyway
+- **THEN** the deleted version is listed with the reason `replaced`, and restoring it keeps the current version
+- **AND** nothing is listed when both say the same
+
 #### Scenario: Denied
 
 - **WHEN** a member asks who can only see the calendar

@@ -89,6 +89,10 @@ Thunderbird repeats queued edits, so this also covers the same old edit sent twi
 Moving stays creating there and deleting here, and its deletion says so to the store, so that
 nothing is kept. A phone moves by deleting in one book and adding in another. So a `deleted`
 row is left out while a card with its UID is in a book that the caller can see, as in Tasks.
+When the card is added to the same book again, for example because an older copy arrived after
+the deletion, its newest 20 `deleted` rows there become `replaced`, so that they can be restored.
+A row that says the same as the added card stays left out, because it has nothing to bring back.
+An import does not do this: the person chose the file.
 A `replaced` row is always shown, in the book where it was replaced. When its contact has moved
 since, the row says nothing about that, and restoring it makes a contact in the book of the row.
 
@@ -140,8 +144,7 @@ Restoring takes the book's lock and then:
    revision and its old address, or a new address when another contact has the old one. An
    earlier version (`replaced`) gets a new ID: the contact went on changing after it, and search
    ignores a revision below the last one of an ID. Other deletions of the same contact in this
-   book become `replaced` rows. The list leaves out a deletion whose contact is there, so the
-   version that was deleted last would be lost.
+   book become `replaced` rows, unless they say the same.
 2. **The contact is still or again there:** its current version becomes a `replaced` row, then
    the kept one takes its place. When both say the same, nothing is written.
 

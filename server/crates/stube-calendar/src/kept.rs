@@ -186,6 +186,61 @@ pub(crate) async fn keep(
     Ok((event_id, revision))
 }
 
+/// Turns what was deleted of an event into earlier versions of it, now that it is in the
+/// calendar again as `live`. A list leaves out a deletion whose event is there, so nobody could
+/// restore it. A deletion that says the same stays left out. Looks at the newest
+/// [`MOST_REPLACED`], and `SKIP LOCKED` is for the same reason as in [`limit_calendar`].
+///
+/// # Errors
+/// Fails on a database error.
+pub(crate) async fn returned(
+    tx: &mut HouseholdTx,
+    place: Place,
+    uid: &str,
+    live: &str,
+) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    let deleted: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id,payload FROM kept_events
+         WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2
+           AND uid=$3 AND reason='deleted'
+         ORDER BY id DESC LIMIT $4
+         FOR UPDATE SKIP LOCKED",
+    )
+    .bind(household)
+    .bind(place.column())
+    .bind(uid)
+    .bind(MOST_REPLACED)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(database_error)?;
+    if deleted.is_empty() {
+        return Ok(());
+    }
+    let live = live.to_owned();
+    let earlier: Vec<Uuid> = tokio::task::spawn_blocking(move || {
+        let live = stube_ical::digest(&live);
+        let differs = |(_, payload): &(Uuid, String)| stube_ical::digest(payload) != live;
+        deleted
+            .into_iter()
+            .filter(differs)
+            .map(|(id, _)| id)
+            .collect()
+    })
+    .await
+    .map_err(|_| Problem::core(stube_sdk::CoreProblem::Internal))?;
+    if earlier.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("UPDATE kept_events SET reason='replaced' WHERE household_id=$1 AND id=ANY($2)")
+        .bind(household)
+        .bind(&earlier)
+        .execute(tx.conn())
+        .await
+        .map_err(database_error)?;
+    limit_replaced(tx, place, uid).await
+}
+
 /// Drops the oldest rows above [`MAX_EVENTS`] in one calendar.
 ///
 /// `Deletions::hide` updates kept rows in no fixed order, so waiting for two of them could

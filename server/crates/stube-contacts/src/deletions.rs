@@ -300,28 +300,6 @@ async fn take_kept(books: &mut Books, place: Place, deletion: Uuid) -> Result<Ke
     .ok_or_else(unavailable)
 }
 
-/// Turns what was deleted of a contact into earlier versions of it once the contact is back. A
-/// list leaves out a deletion whose contact is there, and a later version would be lost.
-/// `SKIP LOCKED` is for the same reason as in `kept`.
-async fn keep_as_replaced(books: &mut Books, place: Place, uid: &str) -> Result<(), Problem> {
-    sqlx::query(
-        "UPDATE kept_cards SET reason='replaced'
-         WHERE household_id=$1 AND id IN (
-           SELECT id FROM kept_cards
-           WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2
-             AND uid=$3 AND reason='deleted'
-           FOR UPDATE SKIP LOCKED
-         )",
-    )
-    .bind(books.tx.household().uuid())
-    .bind(place.column())
-    .bind(uid)
-    .execute(books.tx.conn())
-    .await
-    .map_err(database_error)?;
-    Ok(())
-}
-
 async fn lock_current(
     books: &mut Books,
     place: Place,
@@ -449,7 +427,7 @@ async fn restore_into_book(
     books
         .found(place, (id, revision, etag), Words::of(card))
         .await?;
-    keep_as_replaced(books, place, &kept.uid).await?;
+    kept::returned(&mut books.tx, place, &kept.uid, &kept.payload).await?;
     Ok(crate::details::shown(place, &href, etag, card))
 }
 
