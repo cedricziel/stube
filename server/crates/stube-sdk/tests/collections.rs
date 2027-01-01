@@ -4,7 +4,11 @@
     clippy::unwrap_used,
     reason = "fixture failures abort the integration test"
 )]
-use std::{sync::Arc, time::Duration};
+use serde_json::{Value, json};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use stube_db::{
     ModuleTxSource,
     households::Households,
@@ -12,24 +16,32 @@ use stube_db::{
     testing::TestDb,
 };
 use stube_sdk::{
-    AccountId, Capability, HouseholdId, HouseholdTx, Manifest, Migration, ModuleCtx, Principal,
-    PrincipalKind, Problem, SharedMetrics, TxScope,
+    AccountId, Capability, Contributions, GlobalId, HouseholdId, HouseholdTx, Manifest, Migration,
+    Module, ModuleCtx, ModuleError, ModulesConfig, Principal, PrincipalKind, Problem, Registry,
+    SharedMetrics, TxScope, Validators,
     authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite},
     collections::{
         Collections, Opened,
-        added::{Added, LIMIT, NameRefused, Row, valid_name},
+        added::{Added, Deletions, LIMIT, NameRefused, Row, valid_name},
         hold_access,
     },
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     db::sqlx,
+    events::{DeliveryTx, EventEnvelope, EventHandler, EventId, EventSubscriber},
     principal::{Jti, Role, Scopes},
     search::Search,
+    time::{Duration as TimeDuration, OffsetDateTime},
 };
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer, NoSearch};
 use uuid::Uuid;
 
 const SHELVES: Collections = Collections::new("books", "shelf", "shelves");
 const BOXES: Added = Added::new("books", "box", "boxes");
+const DELETIONS: Deletions = Deletions::new(
+    "books.deletions",
+    BOXES,
+    &[("cards", "book_id", "kept_at", "seen_by")],
+);
 
 const MIGRATIONS: &[Migration] = &[Migration {
     version: 1,
@@ -42,8 +54,13 @@ const MIGRATIONS: &[Migration] = &[Migration {
               household_id uuid NOT NULL, id uuid NOT NULL, account_id uuid, left_at timestamptz,
               added boolean NOT NULL, name text, deleted_at timestamptz,
               PRIMARY KEY (household_id, id));
+          CREATE TABLE cards (
+              household_id uuid NOT NULL, id uuid NOT NULL, book_id uuid,
+              kept_at timestamptz NOT NULL, seen_by uuid[],
+              PRIMARY KEY (household_id, id));
           SELECT core.enable_tenant_isolation('shelves');
-          SELECT core.enable_tenant_isolation('boxes');",
+          SELECT core.enable_tenant_isolation('boxes');
+          SELECT core.enable_tenant_isolation('cards');",
 }];
 
 async fn setup() -> (TestDb, ModuleCtx, HouseholdId) {
@@ -488,4 +505,166 @@ async fn too_long_a_wait_says_try_again() {
     let mut saving = impatient().await;
     let refused = hold_access(&ctx, &mut saving, &anna).await;
     assert_eq!(refused.unwrap_err().status().as_u16(), 503);
+}
+
+macro_rules! run {
+    ($sql:expr, $conn:expr $(, $arg:expr)* $(,)?) => {
+        sqlx::query($sql)$(.bind($arg))*.execute($conn).await
+    };
+}
+macro_rules! one {
+    ($sql:expr, $conn:expr $(, $arg:expr)* $(,)?) => {
+        sqlx::query_scalar($sql)$(.bind($arg))*.fetch_optional($conn).await
+    };
+}
+const CREATED: &str = "dev.stube.core.share.created";
+const DELETED: &str = "dev.stube.core.share.deleted";
+const LEFT: &str = "dev.stube.core.membership.removed";
+const JOIN: &str = "INSERT INTO core.memberships (household_id,account_id,role,created_at) VALUES ($1,$2,'member',now())";
+const LEAVE: &str = "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2";
+type Time = OffsetDateTime;
+type Handler = Arc<dyn EventHandler>;
+struct DeletionModule(Arc<OnceLock<ModuleCtx>>);
+impl Module for DeletionModule {
+    fn manifest(&self) -> Manifest {
+        let m = Manifest::new("books", "1.0.0").contract("^1");
+        m.capabilities(&[Capability::Events])
+    }
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        DELETIONS.contribute(contributions, self.0.clone());
+        Ok(())
+    }
+}
+fn sorted(mut accounts: Vec<Uuid>) -> Vec<Uuid> {
+    accounts.sort_unstable();
+    accounts
+}
+async fn check(ctx: &ModuleCtx, who: &Principal, cards: &[Uuid], want: &[Uuid]) {
+    let mut tx = begin(ctx, who).await;
+    for card in cards {
+        let sql = "SELECT seen_by FROM cards WHERE id=$1";
+        let row: Option<Option<Vec<Uuid>>> = one!(sql, tx.conn(), card).unwrap();
+        assert_eq!(row.flatten().map(sorted), Some(sorted(want.to_vec())));
+    }
+}
+async fn kept(c: &ModuleCtx, u: &Principal, book: Option<Uuid>, t: Time, w: &[Uuid]) -> Uuid {
+    let mut tx = begin(c, u).await;
+    let people = DELETIONS.seen_by(c, &mut tx, book).await.unwrap();
+    assert_eq!(people.clone().map(sorted), Some(sorted(w.to_vec())));
+    let id = Uuid::now_v7();
+    let sql = "INSERT INTO cards(household_id,id,book_id,kept_at,seen_by)
+               VALUES ($1,$2,$3,$4,$5)";
+    run!(sql, tx.conn(), tx.household().uuid(), id, book, t, people).unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+async fn tuple(c: &ModuleCtx, a: &Principal, book: Uuid, r: &str, s: SubjectRef, add: bool) {
+    let mut tx = begin(c, a).await;
+    let key = TupleKey::new(BOXES.object(book), r, s);
+    let authz = c.authz().unwrap();
+    let done = if add {
+        let writes = [TupleWrite::permanent(key)];
+        authz.write(&mut tx, a, &writes, &[]).await
+    } else {
+        authz.write(&mut tx, a, &[], &[key]).await
+    };
+    done.unwrap();
+    tx.commit().await.unwrap();
+}
+fn share(book: Uuid, gained: &[Uuid]) -> Value {
+    let g: Vec<_> = gained
+        .iter()
+        .map(|i| format!("stube:core:account:{i}"))
+        .collect();
+    json!({"object": format!("stube:books:box:{book}"), "newly_viewing": g})
+}
+async fn send(c: &ModuleCtx, h: &Handler, who: &Principal, kind: &str, data: Value, at: Time) {
+    let scope = TxScope::from_principal(who).unwrap();
+    let home = scope.household();
+    let tx = c.begin(&scope).await.unwrap();
+    let mut delivery = DeliveryTx::household(tx, scope);
+    let subject = GlobalId::from_parts("core", "event", Uuid::now_v7()).unwrap();
+    let event = EventEnvelope::new(EventId::new(), home, "core", kind, subject, data, at);
+    h.handle(&mut delivery, &event).await.unwrap();
+    delivery.into_household().unwrap().commit().await.unwrap();
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn who_saw_a_deletion() {
+    let (db, ctx, home) = setup().await;
+    let cell = Arc::new(OnceLock::new());
+    cell.set(ctx.clone()).unwrap();
+    let mut registry = Registry::default();
+    registry.provide(Capability::Events);
+    registry.register(Box::new(DeletionModule(cell))).unwrap();
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    let all = stube_sdk::contributions::collect(&order, &Validators::new()).unwrap();
+    let mut subs = all.contributions.get::<EventSubscriber>();
+    let (_, subscriber) = subs.next().unwrap();
+    assert_eq!(subscriber.name, "books.deletions");
+    let h: Handler = subscriber.handler.clone();
+    let anna = person(&db, home, Role::Member).await;
+    let ben = person(&db, home, Role::Member).await;
+    let cleo = person(&db, home, Role::Member).await;
+    let other = Households::new(db.db().clone())
+        .create("Other")
+        .await
+        .unwrap()
+        .id;
+    let eve = person(&db, other, Role::Member).await;
+    let [a, b, c, ev] = [&anna, &ben, &cleo, &eve].map(|p| p.account_id().unwrap().uuid());
+    let b_who = SubjectRef::new("core/account", b);
+    let c_who = SubjectRef::new("core/account", c);
+    let book = add(&ctx, &anna, "Attic").await.unwrap();
+    let other_book = add(&ctx, &eve, "Other attic").await.unwrap();
+    let mut clock = OffsetDateTime::now_utc() - TimeDuration::minutes(10);
+    let mut at = || {
+        let now = clock;
+        clock += TimeDuration::seconds(10);
+        now
+    };
+    let mut tx = begin(&ctx, &anna).await;
+    assert_eq!(DELETIONS.seen_by(&ctx, &mut tx, None).await.unwrap(), None);
+    tx.commit().await.unwrap();
+    let gift = kept(&ctx, &anna, Some(book.id), at(), &[a]).await;
+    let other_card = kept(&ctx, &eve, Some(other_book.id), at(), &[ev]).await;
+    tuple(&ctx, &anna, book.id, "editor", b_who.clone(), true).await;
+    send(&ctx, &h, &anna, CREATED, share(book.id, &[b]), at()).await;
+    let seen = kept(&ctx, &anna, Some(book.id), at(), &[a, b]).await;
+    check(&ctx, &anna, &[seen], &[a, b]).await;
+    tuple(&ctx, &anna, book.id, "editor", b_who.clone(), false).await;
+    send(&ctx, &h, &anna, DELETED, share(book.id, &[]), at()).await;
+    check(&ctx, &anna, &[gift, seen], &[a]).await;
+    tuple(&ctx, &anna, book.id, "editor", b_who.clone(), true).await;
+    send(&ctx, &h, &anna, CREATED, share(book.id, &[b]), at()).await;
+    check(&ctx, &anna, &[gift, seen], &[a]).await;
+    let hall = add(&ctx, &anna, "Hall").await.unwrap();
+    let everyone = SubjectRef::new("core/household", home.uuid()).with_relation("edit");
+    tuple(&ctx, &anna, hall.id, "editor", everyone, true).await;
+    send(&ctx, &h, &anna, CREATED, share(hall.id, &[b, c]), at()).await;
+    let rope = kept(&ctx, &anna, Some(hall.id), at(), &[a, b, c]).await;
+    change(&db, home, &ben, LEAVE).await;
+    let left = json!({"account": format!("stube:core:account:{b}")});
+    send(&ctx, &h, &anna, LEFT, left, at()).await;
+    change(&db, home, &ben, JOIN).await;
+    let back = kept(&ctx, &anna, Some(hall.id), at(), &[a, b, c]).await;
+    check(&ctx, &anna, &[rope], &[a, c]).await;
+    check(&ctx, &anna, &[back], &[a, b, c]).await;
+    let club = add(&ctx, &anna, "Club").await.unwrap();
+    let before = kept(&ctx, &anna, Some(club.id), at(), &[a]).await;
+    tuple(&ctx, &anna, club.id, "editor", b_who, true).await;
+    send(&ctx, &h, &anna, CREATED, share(club.id, &[b]), at()).await;
+    let while_ben = kept(&ctx, &anna, Some(club.id), at(), &[a, b]).await;
+    let mut tx = begin(&ctx, &anna).await;
+    let sql = "WITH d AS (DELETE FROM core.authz_tuples WHERE object_id=$1 AND relation='owner') UPDATE boxes SET account_id=NULL WHERE id=$1";
+    run!(sql, tx.conn(), club.id).unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = begin(&ctx, &ben).await;
+    BOXES.take_over(&ctx, &mut tx, &ben, club.id).await.unwrap();
+    tx.commit().await.unwrap();
+    let after = kept(&ctx, &ben, Some(club.id), at(), &[b]).await;
+    tuple(&ctx, &ben, club.id, "editor", c_who, true).await;
+    send(&ctx, &h, &ben, CREATED, share(club.id, &[c]), at()).await;
+    check(&ctx, &ben, &[before], &[]).await;
+    check(&ctx, &ben, &[while_ben, after], &[b]).await;
+    check(&ctx, &eve, &[other_card], &[ev]).await;
 }

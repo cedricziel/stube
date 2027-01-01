@@ -259,6 +259,12 @@ them, keeps the limit for each person and follows who leaves. The module refuses
 `create`, and passes columns of its own, such as a colour, as `Columns`. Check each name with
 `added::valid_name` (module contract 1.44), which says why it refuses one; the words for a
 person are the module's.
+To keep deletions and who saw them, use `collections::added::Deletions` (module contract 1.68):
+give it the event subscriber's name, the `Added`, and for each table its collection, time and
+people columns. `seen_by` answers the audience of an added collection, owner included, or
+`None` for a default one. `contribute` adds the subscriber that hides older rows when access
+ends, is given anew or a member leaves; it keeps an owner who still sees the collection and
+does not add a take-over owner to rows they did not see before.
 To make the items of a collection searchable, name the collection types with
 `SearchSource::audience` (module contract 1.28) and the collection of each document with
 `IndexDocument::audience`. An item without one is a mistake and an error, so index the items
