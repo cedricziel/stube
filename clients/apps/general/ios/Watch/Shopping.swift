@@ -198,10 +198,10 @@ struct Shopping {
 
   /// Shows a page read before while it is read again. False if there is none to show.
   mutating func reopen(_ id: String, at now: Date) -> Bool {
-    guard message == nil, page?.selected != id, let known = known(at: now)[id]
+    guard message == nil, page?.selected != id, let entry = known(at: now)[id]
     else { return false }
-    page = known.page
-    updated = known.updated
+    page = entry.page
+    updated = entry.updated
     selection = id
     conflict = false
     draft = nil
