@@ -58,7 +58,7 @@ Measured on the published images of `53d1a32d4`, the last one before the host, a
 | Server binary, arm64 | 116.9 MB | 127.1 MB | 10.2 MB (9%) |
 | Compressed image, amd64 | 337.9 MB | 342.9 MB | 5.0 MB (1.5%) |
 | Compressed image, arm64 | 330.6 MB | 334.8 MB | 4.2 MB (1.3%) |
-| Release compile, amd64 | 10 to 13 min | 15 min | 2 to 5 min |
+| Release compile, amd64 | 10 to 13 min | 15 min | 2 to 5.5 min |
 | Release compile, arm64 | 9.5 min | 12 min | 2.5 min |
 
 Shared runners vary: amd64 took between 10 and 13 minutes without the host.
