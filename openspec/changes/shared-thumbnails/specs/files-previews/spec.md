@@ -32,12 +32,17 @@ The route SHALL answer `404` `urn:stube:problem:files:no-preview` for a type wit
 
 ### Requirement: The web asks gently
 
-The web client SHALL have at most 12 pictures waiting for a preview, top of the view first, ask again only after `Retry-After`, and pause previews on `429` without showing an error. Only `404` and `507` are final for a picture. Any other failure, a lost connection included, SHALL pause previews for 30 seconds, or for `Retry-After` when named, and a picture SHALL be tried at most 3 times while it stays in view.
+The web client SHALL ask for a preview once its row stayed in view for 150 ms, with at most 12 waiting, top of the view first. It SHALL ask again only after `Retry-After`, and pause previews on `429` without showing an error. Only `404` and `507` are final for a picture. Any other failure, a lost connection included, SHALL pause previews for 30 seconds, or for `Retry-After` when named. A picture SHALL be tried at most 3 times while in view.
 
 #### Scenario: A screen of new pictures
 
 - **WHEN** 60 pictures without previews are in view
 - **THEN** 12 are asked about, and the next ones follow as these are answered
+
+#### Scenario: Rows that fly past
+
+- **WHEN** a person scrolls fast through a long list
+- **THEN** rows in view for less than 150 ms are not asked about
 
 #### Scenario: Too many requests
 

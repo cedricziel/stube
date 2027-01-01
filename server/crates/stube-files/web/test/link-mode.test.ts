@@ -294,6 +294,55 @@ describe("Link mode", () => {
     ]);
   });
 
+  it("a_guest_sees_small_pictures_of_the_photos_in_the_list", async () => {
+    const files = [
+      node(fileId(31), "beach.jpg", { media_type: "image/jpeg", version: 2 }),
+      node(fileId(32), "IMG_4012.HEIC", {
+        media_type: "image/heic",
+        version: 1,
+      }),
+      node(fileId(33), "invitation.pdf", { media_type: "application/pdf" }),
+      node(fileId(34), "waves.mp4", { media_type: "video/mp4" }),
+      node(fileId(35), "nas.jpg", {
+        media_type: "image/jpeg",
+        origin: "external",
+      }),
+    ];
+    const picture = (n: number, version: number): string =>
+      `GET /api/files/v1/files/${pathId(fileId(n))}/thumbnail?v=${String(version)}`;
+    const webp = () =>
+      new Response("webp", { headers: { "content-type": "image/webp" } });
+    let made = 0;
+    vi.spyOn(URL, "createObjectURL").mockImplementation(
+      () => `blob:${String(++made)}`,
+    );
+    const revoked = vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      session: { kind: "link" },
+      intent: {
+        kind: "open",
+        objects: [{ id: TRIP.id, type: "files/folder" }],
+      },
+      api: {
+        ...folder(TRIP, files),
+        [picture(31, 2)]: webp,
+        [picture(32, 1)]: webp,
+      },
+    });
+    const handle = mount(el, ctx);
+    await waitFor(() => {
+      expect(el.querySelectorAll("img")).toHaveLength(2);
+    });
+    // A guest gets no picture of a PDF, a video or a mounted file, so none is asked for.
+    expect(
+      ctx.calls.api.filter((call) => call.includes("/thumbnail")).sort(),
+    ).toEqual([picture(31, 2), picture(32, 1)].sort());
+    await handle.unmount();
+    expect(revoked).toHaveBeenCalledTimes(2);
+  });
+
   it("a_guest_opens_an_iphone_photo", async () => {
     const photo = node(fileId(26), "IMG_4012.HEIC", {
       media_type: "image/heic",
