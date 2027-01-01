@@ -910,8 +910,9 @@ async fn reserve_attempt(
     without_password: bool,
 ) -> Result<Reservation, Problem> {
     // Reserve the attempt before any verification, so concurrent guesses cannot
-    // exceed the window's limit (D13). A missing password is no guess: the page asks
-    // for one after its first try. It still clears a window that has ended, or a
+    // exceed the window's limit (D13). A link without a password has nothing to guess,
+    // so opening it counts nothing and a whole family can open it at once. A missing
+    // password is no guess either: the page asks for one after its first try. It still clears a window that has ended, or a
     // locked link would stay locked for a page that only shows the password field
     // when asked.
     let mut tx = db
@@ -921,15 +922,17 @@ async fn reserve_attempt(
     let reservation: Option<Reservation> = sqlx::query_as(
         "UPDATE core.share_links \
             SET failed_attempts = CASE \
+                   WHEN password_hash IS NULL THEN 0 \
                    WHEN window_started_at IS NULL \
                      OR window_started_at < now() - make_interval(secs => $2) \
-                   THEN CASE WHEN $3 AND password_hash IS NOT NULL THEN 0 ELSE 1 END \
-                   WHEN $3 AND password_hash IS NOT NULL THEN failed_attempts \
+                   THEN CASE WHEN $3 THEN 0 ELSE 1 END \
+                   WHEN $3 THEN failed_attempts \
                    ELSE failed_attempts + 1 END, \
                 window_started_at = CASE \
+                   WHEN password_hash IS NULL THEN NULL \
                    WHEN window_started_at IS NULL \
                      OR window_started_at < now() - make_interval(secs => $2) \
-                   THEN CASE WHEN $3 AND password_hash IS NOT NULL THEN NULL ELSE now() END \
+                   THEN CASE WHEN $3 THEN NULL ELSE now() END \
                    ELSE window_started_at END \
           WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() \
          RETURNING id, household_id, object_type, object_id, relation, expires_at, \
@@ -2635,6 +2638,28 @@ mod tests {
 
         let limited = redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
         assert_eq!(limited.type_uri(), CoreProblem::RateLimited.type_uri());
+    }
+
+    #[tokio::test]
+    async fn twenty_at_once_open_a_link_without_a_password() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let request = link_request(&f, "viewer");
+        let created = create(&ctx, api.get().unwrap(), &owner, &request)
+            .await
+            .unwrap();
+        let opening = redeem_request(&created.token);
+
+        let openings = (0..20).map(|_| redeem(&ctx, api.get().unwrap(), &opening));
+        let opened = futures_util::future::join_all(openings).await;
+
+        let refused: Vec<_> = opened.into_iter().filter_map(Result::err).collect();
+        assert!(refused.is_empty(), "{refused:?}");
     }
 
     #[tokio::test]
