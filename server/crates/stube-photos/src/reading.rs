@@ -69,11 +69,6 @@ const SETTLE: Duration = Duration::from_secs(30);
 /// The queue of everything that asks the photo worker.
 const QUEUE: &str = "ml";
 
-/// Takes the photos from a batch that looks for faces, so that it stores nothing.
-const RELEASE_FACES: &str = "UPDATE m_photos.ml_face_asset_state \
-                             SET claimed_until = NULL, claim_token = NULL \
-                             WHERE household_id = $1 AND claim_token IS NOT NULL";
-
 /// Reads photos through the photo worker that the configuration names.
 #[derive(Debug, Clone)]
 pub struct Reading {
@@ -233,7 +228,9 @@ async fn switch_faces(tx: &mut HouseholdTx, on: bool) -> Result<(), JobOutcome> 
     };
     let changed = run(tx, Work::Faces.sql(statement)).await?;
     if !on && changed > 0 {
-        run(tx, Work::Faces.sql(RELEASE_FACES)).await?;
+        let release = "UPDATE {photos} SET claimed_until = NULL, claim_token = NULL \
+                       WHERE household_id = $1 AND claim_token IS NOT NULL";
+        run(tx, Work::Faces.sql(release)).await?;
     }
     Ok(())
 }

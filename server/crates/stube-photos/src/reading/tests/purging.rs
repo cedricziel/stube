@@ -6,12 +6,18 @@ use http::Request;
 use super::faces::ANNA;
 use super::seeing::link;
 use super::*;
+use crate::test_support::wait_for_lock_waiter;
 
 const LEFT: &str = "SELECT (SELECT count(*) FROM m_photos.ml_faces) \
                          + (SELECT count(*) FROM m_photos.ml_persons) \
                          + (SELECT count(*) FROM m_photos.ml_face_rejections) \
                          + (SELECT count(*) FROM m_photos.ml_face_asset_state) \
                          + (SELECT count(*) FROM m_photos.ml_face_household_state)";
+
+const PLACE: &str = "INSERT INTO m_photos.ml_face_suppressions \
+                       (household_id, asset_id, id, box, asset_revision) \
+                     VALUES (core.current_household(), $1, gen_random_uuid(), '{0,0,1,1}', 1)";
+const PLACES: &str = "SELECT count(*) FROM m_photos.ml_face_suppressions";
 
 impl World {
     async fn delete_all_faces(&self, principal: &Principal) -> (u16, serde_json::Value) {
@@ -44,10 +50,7 @@ async fn all_faces_and_people_go_and_only_places_stay() {
     let private = world.shows(anna, &bob).await;
     world.reject(world.face_in(own).await, gone).await;
     world.photo_with(&[ANNA]).await;
-    let place = "INSERT INTO m_photos.ml_face_suppressions \
-                   (household_id, asset_id, id, box, asset_revision) \
-                 VALUES (core.current_household(), $1, gen_random_uuid(), '{0,0,1,1}', 1)";
-    world.run(place, private).await;
+    world.run(PLACE, private).await;
     world.person_events();
 
     world.set(true, false);
@@ -58,8 +61,7 @@ async fn all_faces_and_people_go_and_only_places_stay() {
     world.purge().await;
 
     assert_eq!(world.count(LEFT).await, 0);
-    let places = "SELECT count(*) FROM m_photos.ml_face_suppressions";
-    assert_eq!(world.count(places).await, 1);
+    assert_eq!(world.count(PLACES).await, 1);
     let mut people = [anna, gone];
     people.sort_unstable();
     let deleted = people.map(|person| (people::DELETED.to_owned(), person, "{}".to_owned()));
@@ -145,6 +147,30 @@ async fn faces_wait_for_the_end_of_the_deletion_when_they_are_on_again() {
 }
 
 #[tokio::test]
+async fn a_second_job_waits_and_leaves_what_was_found_since() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    world.set(true, false);
+    world.delete_all_faces(&alice).await;
+    let anna = world.person(Some("Anna"), false).await;
+    world.shows(anna, &alice).await;
+
+    // The first job ends, and faces are on again before the second one goes on.
+    let mut first = begin(world.test_db.db(), world.home).await;
+    sqlx::query("UPDATE m_photos.ml_face_household_state SET is_on = true, purging = false")
+        .execute(first.conn())
+        .await
+        .unwrap();
+    let ends = async {
+        wait_for_lock_waiter(world.test_db.db(), "SELECT purging").await;
+        first.commit().await.unwrap();
+    };
+    tokio::join!(world.purge(), ends);
+
+    assert_eq!(world.persons().await, 1);
+}
+
+#[tokio::test]
 async fn a_batch_that_runs_during_the_deletion_stores_nothing() {
     let world = World::with_faces_on().await;
     let alice = world.member("owner").await;
@@ -190,6 +216,7 @@ async fn without_photos_nothing_about_faces_is_left() {
     let anna = world.person(Some("Anna"), false).await;
     let photo = world.shows(anna, &alice).await;
     world.reject(world.face_in(photo).await, anna).await;
+    world.run(PLACE, photo).await;
     world.photo("Hund").await;
     world.process().await;
 
@@ -199,6 +226,7 @@ async fn without_photos_nothing_about_faces_is_left() {
     tx.commit().await.unwrap();
 
     assert_eq!(world.count(LEFT).await + world.left().await, 0);
+    assert_eq!(world.count(PLACES).await, 0);
 }
 
 #[test]

@@ -64,19 +64,17 @@ async fn ask(
     if is_on {
         return Err(faces_enabled());
     }
-    for statement in [
+    // `photos.ml-kick` may not have seen yet that faces are off. A batch that still runs looks at
+    // this row before it stores anything.
+    sqlx::query(
         "INSERT INTO m_photos.ml_face_household_state (household_id, purging) VALUES ($1, true) \
          ON CONFLICT (household_id) DO UPDATE \
            SET is_on = false, purging = true, updated_at = now()",
-        // `photos.ml-kick` may not have seen yet that faces are off, so a batch may still run.
-        super::RELEASE_FACES,
-    ] {
-        sqlx::query(statement)
-            .bind(tx.household())
-            .execute(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-    }
+    )
+    .bind(tx.household())
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     let jobs = ctx.jobs().map_err(|error| Problem::internal(&error))?;
     let job = jobs.enqueue(&mut tx, request()).await;
     let answer = PhotosFacesDeletion {
