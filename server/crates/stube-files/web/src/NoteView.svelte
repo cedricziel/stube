@@ -168,15 +168,19 @@
       <ol start={part.start}>{@render show(part.parts)}</ol>
     {:else if part.is === "li"}
       <li class={{ task: part.done !== null }}>
-        {#if part.done !== null && part.at !== undefined && ticks}
-          {const { at, done } = $derived(part)}
+        {const box = $derived(
+          part.done !== null && part.at !== undefined
+            ? { at: part.at, done: part.done }
+            : undefined,
+        )}
+        {#if box && ticks}
           <span class="tick">
             <Checkbox
               hideLabel
               label={itemWords(part.parts)}
-              checked={ticks.of(at, done)}
+              checked={ticks.of(box.at, box.done)}
               onchange={(now: boolean) => {
-                ticks.set(at, now);
+                ticks.set(box.at, now);
               }}
             />
           </span>

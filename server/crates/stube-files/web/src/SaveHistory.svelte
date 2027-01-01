@@ -364,8 +364,8 @@
 {/if}
 
 <Dialog bind:open {title}>
-  {#if open && chosen?.version !== undefined}
-    {const { version } = $derived(chosen)}
+  {const version = $derived(chosen?.version)}
+  {#if open && version !== undefined}
     {#await import("./SavedText.svelte") then { default: SavedText }}
       <SavedText {ctx} {id} {version} />
     {:catch}
