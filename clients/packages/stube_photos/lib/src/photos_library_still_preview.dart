@@ -1028,9 +1028,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             isCurrent: () => _isCurrent(generation),
           )
           .photoInfo(widget.item.id);
-      if (_isCurrent(generation) && !widget.viewOnly) {
-        unawaited(_askMayShare(generation));
-      }
+      if (!_isCurrent(generation)) return;
+      if (!widget.viewOnly) unawaited(_askMayShare(generation));
+      unawaited(_faces.read(widget.item.id));
     } on Object catch (error) {
       if (!_isCurrent(generation)) return;
       if (error is StubeProblem) _handleReadProblem(error);
@@ -1791,6 +1791,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     }
     if (showImage && _choosingAlbum) return _albumPicker();
     final motion = showImage && widget.item.hasMotion;
+    // While zoomed only to hide them again, and never under a notice.
+    final facesButton =
+        showImage &&
+        _faces.items.isNotEmpty &&
+        (!_zoomed || (_faces.shown && _originalNotice == null));
     final showReset = showImage && _zoomed;
     final beside = widget.beside;
     // A narrow bar shrinks the date to make room for its buttons, unreadably so with large
@@ -1985,7 +1990,15 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     Align(
                       alignment: AlignmentDirectional.topStart,
                       child: Padding(
-                        padding: EdgeInsets.all(tokens.space2),
+                        padding: EdgeInsetsDirectional.only(
+                          start: tokens.space2,
+                          top: tokens.space2,
+                          bottom: tokens.space2,
+                          // The button for the faces keeps its corner.
+                          end: facesButton
+                              ? tokens.space2 * 2 + tokens.touchTarget
+                              : tokens.space2,
+                        ),
                         child: PhotosLibraryPreviewPaintGate(
                           revocation: _paintRevocation,
                           child: FilledButton.tonalIcon(
@@ -1996,10 +2009,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                         ),
                       ),
                     ),
-                  // While zoomed only to hide them again, and never under a notice.
-                  if (showImage &&
-                      _faces.items.isNotEmpty &&
-                      (!_zoomed || (_faces.shown && _originalNotice == null)))
+                  if (facesButton)
                     Align(
                       alignment: AlignmentDirectional.topEnd,
                       child: Padding(

@@ -179,10 +179,12 @@ class _PeoplePageState extends State<PeoplePage> {
   Future<void> _switch({required bool on}) async {
     if (!_current || _question != null) return;
     var sent = false;
+    var open = true;
     await showStubeDialog<bool>(
       context: context,
       builder: (dialog) {
-        _question = ModalRoute.of(dialog);
+        // Built again while it closes, which must not hold the next one back.
+        if (open) _question = ModalRoute.of(dialog);
         return PersonQuestionDialog(
           title: (says) => on ? says.facesOnQuestion : says.facesOffQuestion,
           about: (says) => on ? says.facesOnDetail : says.facesOffDetail,
@@ -197,6 +199,7 @@ class _PeoplePageState extends State<PeoplePage> {
         );
       },
     );
+    open = false;
     _question = null;
     if (!sent || !_current) return;
     // Also without an answer: it may have been done.

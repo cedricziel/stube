@@ -28,15 +28,16 @@ String _uuid(int n) =>
 String _person(int n) => 'stube:photos:person:${_uuid(n)}';
 String _face(int n) => 'stube:photos:face:${_uuid(n)}';
 
-PhotosTimelineBucketItem _photo(int n) => PhotosTimelineBucketItem(
-  id: 'stube:photos:asset:${_uuid(n)}',
-  kind: 'photo',
-  thumbV: 'v1',
-  favourite: false,
-  takenLocal: '2026-07-04T12:00:00',
-  hasMotion: false,
-  archived: false,
-);
+PhotosTimelineBucketItem _photo(int n, {bool motion = false}) =>
+    PhotosTimelineBucketItem(
+      id: 'stube:photos:asset:${_uuid(n)}',
+      kind: 'photo',
+      thumbV: 'v1',
+      favourite: false,
+      takenLocal: '2026-07-04T12:00:00',
+      hasMotion: motion,
+      archived: false,
+    );
 
 /// A household where Anna and Ben have a name and person 3 has none.
 class _Server {
@@ -45,6 +46,8 @@ class _Server {
   final Uint8List picture;
   bool on = true;
   int facesStatus = 200;
+  int infoStatus = 200;
+  final hidden = <int>{};
 
   /// The answers to the next changes: 0 for a lost one.
   final changing = <int>[];
@@ -67,7 +70,7 @@ class _Server {
   Map<String, Object?> _personOf(int n) => {
     'id': _person(n),
     'name': names[n],
-    'hidden': false,
+    'hidden': hidden.contains(n),
     'revision': 4,
     'cover': {
       'face': _face(10 + n),
@@ -110,6 +113,7 @@ class _Server {
       });
     }
     if (path.startsWith('/api/photos/v1/assets/')) {
+      if (infoStatus != 200) return _problem(infoStatus);
       return _json({
         'account_state': {
           'archived': false,
@@ -263,6 +267,8 @@ void main() {
     WidgetTester tester, {
     StubeLanguage language = StubeLanguage.english,
     bool viewOnly = false,
+    bool motion = false,
+    bool signInAgain = false,
     Size? window = const Size(390, 844),
   }) async {
     if (window != null) {
@@ -301,7 +307,7 @@ void main() {
                 valueListenable: at,
                 builder: (_, n, _) => PhotosLibraryStillPreview(
                   session: session,
-                  item: _photo(n),
+                  item: _photo(n, motion: motion),
                   isSessionActive: (_) => active,
                   isCurrent: () => at.value == n,
                   ownershipChanges: ownership,
@@ -318,6 +324,7 @@ void main() {
                   onReauthenticationRequired: () {},
                   retryDeadline: () => null,
                   onRetryAfter: (_) {},
+                  onSignInAgain: signInAgain ? () {} : null,
                 ),
               ),
             ),
@@ -451,8 +458,14 @@ void main() {
     );
     expect(server.changes, isEmpty);
     await tap(tester, find.widgetWithText(ListTile, 'Anna'));
-    expect(find.textContaining('This cannot be undone'), findsOneWidget);
     await save(tester);
+    expect(find.textContaining('This cannot be undone'), findsOneWidget);
+    expect(server.changes, isEmpty);
+    await tap(tester, find.text('Cancel').last);
+    expect(find.byType(WhoIsThisDialog), findsOneWidget);
+    expect(server.changes, isEmpty);
+    await save(tester);
+    await tap(tester, find.text('Make one person'));
     expect(sent(server.changes.single), [
       'POST persons/${_uuid(1)}/merge',
       {
@@ -574,6 +587,108 @@ void main() {
     );
   });
 
+  testWidgets('a_name_given_in_the_meantime_is_kept', (tester) async {
+    await open(tester);
+    for (final known in [false, true]) {
+      server.names[3] = null;
+      at.value = 2;
+      await wait(tester);
+      at.value = 1;
+      await wait(tester);
+      await ask(tester, 12);
+      server.names[3] = 'Clara';
+      if (known) {
+        await tap(tester, find.widgetWithText(ListTile, 'Anna'));
+        await save(tester);
+        await tap(tester, find.text('Make one person'));
+      } else {
+        await save(tester, 'Lena');
+      }
+      expect(server.changes, isEmpty);
+      expect(find.textContaining('This has changed'), findsOneWidget);
+      await tap(tester, find.text('Cancel'));
+      expect(find.text('Clara'), findsOneWidget);
+    }
+  });
+
+  testWidgets('somebody_joined_in_the_meantime_shows_after_closing', (
+    tester,
+  ) async {
+    await open(tester);
+    await ask(tester, 12);
+    server.names.remove(3);
+    server.faces[12] = 1;
+    await save(tester, 'Lena');
+    expect(find.textContaining('This has changed'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(find.text('Anna'), findsNWidgets(2));
+  });
+
+  testWidgets('the_question_before_joining_leaves_with_the_photo', (
+    tester,
+  ) async {
+    await open(tester);
+    await ask(tester, 12);
+    await tap(tester, find.widgetWithText(ListTile, 'Anna'));
+    await save(tester);
+    expect(find.byType(StubeConfirmDialog), findsOneWidget);
+    at.value = 2;
+    await wait(tester);
+    expect(find.byType(StubeConfirmDialog), findsNothing);
+    expect(find.byType(WhoIsThisDialog), findsNothing);
+    expect(server.changes, isEmpty);
+  });
+
+  testWidgets('a_hidden_person_is_marked', (tester) async {
+    server.hidden.add(2);
+    await open(tester);
+    await ask(tester, 12);
+    expect(find.text('Ben'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'Be');
+    await wait(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await wait(tester);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'Ben'),
+        matching: find.text('Hidden'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the_faces_come_back_after_a_refusal', (tester) async {
+    await open(tester, signInAgain: true);
+    server.infoStatus = 401;
+    await tap(tester, find.byTooltip('Photo info'));
+    expect(show, findsNothing);
+    server.infoStatus = 200;
+    await tap(tester, find.text('Try again'));
+    expect(show, findsOneWidget);
+  });
+
+  testWidgets('pages_below_read_again_after_a_change_above', (tester) async {
+    await open(tester);
+    final corrections = peopleCorrected.value;
+    await ask(tester, 11);
+    await tap(tester, find.text('Show photos'));
+    await tap(tester, find.byTooltip('Back to the photos'));
+    await tester.pump(const Duration(seconds: 1));
+    await wait(tester);
+    expect(peopleCorrected.value, corrections);
+    expect(find.byType(PersonPage), findsNothing);
+
+    await ask(tester, 11);
+    await tap(tester, find.text('Show photos'));
+    final page = tester.widget<PersonPage>(find.byType(PersonPage));
+    server.names[1] = 'Lena';
+    page.onChanged(page.person);
+    await tap(tester, find.byTooltip('Back to the photos'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(peopleCorrected.value, greaterThan(corrections));
+    expect(find.text('Lena'), findsOneWidget);
+  });
+
   testWidgets('no_faces_while_recognition_is_off', (tester) async {
     server.on = false;
     await open(tester);
@@ -622,6 +737,27 @@ void main() {
     await open(tester, viewOnly: true);
     await tap(tester, show);
     expect(find.text('Anna'), findsOneWidget);
+  });
+
+  testWidgets('the_buttons_keep_apart_in_large_text', (tester) async {
+    useLargeTextPhone(tester);
+    await open(
+      tester,
+      language: StubeLanguage.german,
+      motion: true,
+      window: null,
+    );
+    final motion = tester.getRect(
+      find.ancestor(
+        of: find.text('Bewegung abspielen'),
+        matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+      ),
+    );
+    final faces = tester.getRect(
+      find.byTooltip('Gesichter zeigen', skipOffstage: false),
+    );
+    expect(motion.overlaps(faces), isFalse);
+    expectReadable(tester);
   });
 
   for (final language in StubeLanguage.values) {

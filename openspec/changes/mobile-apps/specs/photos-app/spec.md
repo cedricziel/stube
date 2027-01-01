@@ -1448,6 +1448,16 @@ From a face a member SHALL open the person's photos, name them, or say that it i
 - **WHEN** a member types "anna" for a face while there is a person "Anna" and saves
 - **THEN** nothing is sent, the dialog says that there is somebody with this name and offers her, and saving again adds another person
 
+#### Scenario: Somebody who is known already
+
+- **WHEN** a member chooses Anna for somebody whom Stube found but nobody named, and saves
+- **THEN** the dialog asks first and says that it cannot be undone, and both become one person only after that
+
+#### Scenario: Named in the meantime
+
+- **WHEN** somebody else named the person after the photo was read, and the member then saves a name or chooses Anna
+- **THEN** nothing is sent, the dialog says that this has changed, and the photo shows the name given meanwhile
+
 #### Scenario: No right to change people
 
 - **WHEN** the server refuses the change with 403

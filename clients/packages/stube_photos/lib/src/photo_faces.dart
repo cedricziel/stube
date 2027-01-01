@@ -148,26 +148,27 @@ class PhotoFaces extends ChangeNotifier {
     if (_question != null || _person != null || !isCurrent()) return;
     final look = _look;
     bool current() => !_disposed && identical(look, _look) && isCurrent();
-    var sent = false;
+    var stale = false;
+    var open = true;
     final answer = await showStubeDialog<WhoAnswer>(
       context: context,
       builder: (dialog) {
-        _question = ModalRoute.of(dialog);
+        // Built again while it closes, which must not hold the next one back.
+        if (open) _question = ModalRoute.of(dialog);
         return WhoIsThisDialog(
           face: face,
           client: _client(current, refused: onAuthenticationFailure),
           pictures: pictures,
-          onSent: () => sent = true,
+          onStale: () => stale = true,
         );
       },
     );
+    open = false;
+    // Also without an answer: it may have been done.
+    if (stale) peopleCorrected.value++;
     if (!current()) return;
     _question = null;
-    // Also without an answer: it may have been done.
-    if (sent) {
-      peopleCorrected.value++;
-      unawaited(read(asset));
-    }
+    if (stale) unawaited(read(asset));
     if (answer == null || !context.mounted) return;
     if (answer.said case final said?) {
       showStubeToast(
@@ -184,6 +185,7 @@ class PhotoFaces extends ChangeNotifier {
   Future<void> _show(BuildContext context, String asset, String person) async {
     final look = _look;
     bool current() => !_disposed && identical(look, _look) && isCurrent();
+    var changed = false;
     final route = _person = MaterialPageRoute<void>(
       builder: (_) => PhotosLinkedPerson(
         id: person,
@@ -193,9 +195,11 @@ class PhotoFaces extends ChangeNotifier {
         onAuthenticationFailure: onAuthenticationFailure,
         onSignInAgain: onSignInAgain,
         copies: copies,
+        onChanged: () => changed = true,
       ),
     );
     await Navigator.of(context).push(route);
+    if (changed) peopleCorrected.value++;
     if (!current()) return;
     _person = null;
     await read(asset);

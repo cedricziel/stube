@@ -138,13 +138,16 @@ class _PersonPageState extends State<PersonPage> {
   /// Shows one question at a time and closes it with this page.
   Future<T?> _ask<T>(WidgetBuilder builder) async {
     if (!_current || _question != null) return null;
+    var open = true;
     final answer = await showStubeDialog<T>(
       context: context,
       builder: (dialog) {
-        _question = ModalRoute.of(dialog);
+        // Built again while it closes, which must not hold the next one back.
+        if (open) _question = ModalRoute.of(dialog);
         return builder(dialog);
       },
     );
+    open = false;
     _question = null;
     return answer;
   }

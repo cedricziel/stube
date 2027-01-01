@@ -184,6 +184,9 @@ abstract class PeopleWords {
   /// Opens the photos of the person.
   String get showPhotos;
 
+  /// The person is hidden from the list of people.
+  String get hidden;
+
   /// Says that a face is not the person it is shown as.
   String get somebodyElse;
 
@@ -383,6 +386,8 @@ class EnglishPeopleWords extends PeopleWords {
   String get close => 'Close';
   @override
   String get showPhotos => 'Show photos';
+  @override
+  String get hidden => 'Hidden';
   @override
   String get somebodyElse => 'Somebody else';
   @override

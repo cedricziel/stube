@@ -183,6 +183,8 @@ class GermanPeopleWords extends PeopleWords {
   @override
   String get showPhotos => 'Fotos zeigen';
   @override
+  String get hidden => 'Ausgeblendet';
+  @override
   String get somebodyElse => 'Jemand anderes';
   @override
   String get known => 'Personen mit Namen';

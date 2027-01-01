@@ -16,6 +16,9 @@ typedef _Words = String Function(PeopleWords says);
 /// the photos of the person.
 typedef WhoAnswer = ({String Function(PeopleWords says)? said});
 
+/// Somebody else named the person since the photo was read.
+class _NamedMeanwhile implements Exception {}
+
 /// Who a face in a photo is: opens their photos, names them, or says that it is somebody else.
 ///
 /// Somebody whom Stube found but nobody named gets the name on all their photos. Any other answer
@@ -26,7 +29,7 @@ class WhoIsThisDialog extends StatefulWidget {
     required this.face,
     required this.client,
     required this.pictures,
-    required this.onSent,
+    required this.onStale,
     super.key,
   });
 
@@ -39,8 +42,9 @@ class WhoIsThisDialog extends StatefulWidget {
   /// Reads the pictures of the faces.
   final PhotosLibraryThumbnailLoader pictures;
 
-  /// Called before an answer goes out, as from then on what was read may be old.
-  final VoidCallback onSent;
+  /// Called when the faces as last read may be old: before an answer goes out, and when the
+  /// server says so.
+  final VoidCallback onStale;
 
   @override
   State<WhoIsThisDialog> createState() => _WhoIsThisDialogState();
@@ -64,6 +68,7 @@ class _WhoIsThisDialogState extends State<WhoIsThisDialog> {
   bool _denied = false;
   Timer? _typing;
   int _searches = 0;
+  ModalRoute<Object?>? _confirmation;
 
   /// The name of which the member was told that somebody has it already.
   String? _warned;
@@ -89,6 +94,12 @@ class _WhoIsThisDialogState extends State<WhoIsThisDialog> {
     _typing?.cancel();
     _name.dispose();
     _focus.dispose();
+    if (_confirmation case final question?) {
+      // The tree is being torn down, so the question leaves after this frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (question.isActive) question.navigator?.removeRoute(question);
+      });
+    }
     super.dispose();
   }
 
@@ -206,25 +217,59 @@ class _WhoIsThisDialogState extends State<WhoIsThisDialog> {
         final answer = FaceAnswer.somebodyNew(face, wanted);
         return () => widget.client.assign(answer);
       }
-      final naming = PersonNaming(await widget.client.read(group), wanted);
+      final naming = PersonNaming(await _unnamed(group), wanted);
       return () => widget.client.rename(naming);
     });
   }
 
-  Future<void> _sendKnown(PhotosPerson person) {
-    final group = _group;
-    return _send(
-      'known ${person.id}',
-      (says) => says.savedAs(person.name!),
-      () async {
-        if (group == null) {
-          final answer = FaceAnswer.known(widget.face.id, person.id);
-          return () => widget.client.assign(answer);
-        }
-        final join = PersonJoin(person, await widget.client.read(group));
-        return () => widget.client.join(join);
+  /// Reads the person [group], who must still have no name: the answer was given about somebody
+  /// without one.
+  Future<PhotosPerson> _unnamed(String group) async {
+    final person = await widget.client.read(group);
+    if (person.name != null) throw _NamedMeanwhile();
+    return person;
+  }
+
+  /// Asks before somebody becomes one with [person], which cannot be undone.
+  Future<bool> _sure(PhotosPerson person) async {
+    if (_confirmation != null) return false;
+    _focus.unfocus();
+    var open = true;
+    final sure = await showStubeDialog<bool>(
+      context: context,
+      builder: (dialog) {
+        // Built again while it closes, which must not hold the next one back.
+        if (open) _confirmation = ModalRoute.of(dialog);
+        final says = PeopleWords.of(dialog);
+        return StubeConfirmDialog(
+          title: says.sameQuestion,
+          body: Text(says.joinsInto(person.name!)),
+          confirmLabel: says.sameConfirm,
+          cancelLabel: says.cancel,
+          onConfirm: () => Navigator.pop(dialog, true),
+          onCancel: () => Navigator.pop(dialog),
+        );
       },
     );
+    open = false;
+    _confirmation = null;
+    return sure ?? false;
+  }
+
+  Future<void> _sendKnown(PhotosPerson person) async {
+    final group = _group;
+    final wanted = 'known ${person.id}';
+    if (group != null && _unanswered?.wanted != wanted) {
+      if (!await _sure(person) || !_current) return;
+    }
+    return _send(wanted, (says) => says.savedAs(person.name!), () async {
+      if (group == null) {
+        final answer = FaceAnswer.known(widget.face.id, person.id);
+        return () => widget.client.assign(answer);
+      }
+      final join = PersonJoin(person, await _unnamed(group));
+      return () => widget.client.join(join);
+    });
   }
 
   Future<void> _sendNobody(String name) =>
@@ -250,7 +295,7 @@ class _WhoIsThisDialogState extends State<WhoIsThisDialog> {
         _unanswered = (wanted: wanted, send: await prepare());
       }
       if (!_current) return;
-      widget.onSent();
+      widget.onStale();
       await _unanswered!.send();
       if (_current) Navigator.pop<WhoAnswer>(context, (said: said));
     } on Object catch (error) {
@@ -265,10 +310,13 @@ class _WhoIsThisDialogState extends State<WhoIsThisDialog> {
   }
 
   void _explain(Object error) => setState(() {
-    final status = error is StubeProblem && !PhotosPeopleClient.mayBeDone(error)
-        ? error.status
-        : 0;
+    final status = switch (error) {
+      _NamedMeanwhile() => 409,
+      StubeProblem() when !PhotosPeopleClient.mayBeDone(error) => error.status,
+      _ => 0,
+    };
     _denied = status == 403;
+    if (const {404, 409, 412}.contains(status)) widget.onStale();
     _message = switch (status) {
       403 => (says) => says.faceRefused,
       404 || 409 || 412 => (says) => says.faceChanged,
@@ -356,11 +404,7 @@ class _WhoIsThisDialogState extends State<WhoIsThisDialog> {
       onSubmitted: (_) => unawaited(_save()),
     ),
     Text(
-      switch ((_group, _chosen)) {
-        (null, _) => says.onlyThisFace,
-        (_, final chosen?) => says.joinsInto(chosen.name!),
-        _ => says.nameEverywhere,
-      },
+      _group == null ? says.onlyThisFace : says.nameEverywhere,
       style: theme.textTheme.bodyMedium?.copyWith(
         color: theme.colorScheme.onSurfaceVariant,
       ),
@@ -384,6 +428,7 @@ class _WhoIsThisDialogState extends State<WhoIsThisDialog> {
             size: theme.extension<StubeTokens>()!.touchTarget,
           ),
           title: Text(person.name!),
+          subtitle: person.hidden ? Text(says.hidden) : null,
           selected: _chosen?.id == person.id,
           trailing: _chosen?.id == person.id ? const Icon(Icons.check) : null,
           enabled: !_saving,
