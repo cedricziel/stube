@@ -22,6 +22,22 @@ export const peopleEn = {
   addName: "Add name",
   rename: "Rename",
   more: "More actions",
+  /** Under the name of somebody who is left out otherwise. */
+  hidden: "Hidden",
+  showHidden: "Show hidden people",
+  leaveOutHidden: "Leave out hidden people",
+  hide: {
+    action: "Hide person",
+    title: "Hide this person?",
+    about: "Stube leaves them out of People for everyone in the household. The photos stay in the library. “Show hidden people” in People finds them again.",
+    confirm: "Hide",
+  },
+  show: {
+    action: "Show in People again",
+    title: "Show this person again?",
+    about: "People then shows them again for everyone in the household who sees a photo of them.",
+    confirm: "Show again",
+  },
   notThem: {
     title: (photos: number): string => (photos === 1 ? "Is this somebody else?" : `Do these ${String(photos)} photos show somebody else?`),
     about: (photos: number): string =>
@@ -31,7 +47,7 @@ export const peopleEn = {
     confirm: "Take off this page",
     again: "Try again",
     cancel: "Cancel",
-    done: (photos: number): string => (photos === 1 ? "1 photo is no longer on this page" : `${String(photos)} photos are no longer on this page`),
+    done: (photos: number): string => (photos === 1 ? "1 photo taken off this person" : `${String(photos)} photos taken off this person`),
     failed: "That did not work. Try again.",
   },
   same: {
@@ -59,7 +75,11 @@ export const peopleEn = {
     unusable: "This name cannot be used. Try another one.",
     cancel: "Cancel",
     save: "Save",
-    changed: "Somebody changed this person in the meantime. Check the name and save again.",
+    /** With the name that the person has now. */
+    changed: (now: string | null): string =>
+      now === null
+        ? "Somebody changed this person in the meantime. Save again to use this name."
+        : `Somebody changed this person in the meantime, who is now called ${now}. Save again to replace that name.`,
     gone: "This person isn't here any more.",
     failed: "The name could not be saved. Try again.",
   },

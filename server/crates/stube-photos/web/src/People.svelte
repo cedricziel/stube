@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack, type Snippet } from "svelte";
   import type { ApiAccess, ProblemError } from "@stube/sdk";
-  import { CoverGrid, EmptyState, focusedElement, ProblemView, Spinner } from "@stube/ui";
+  import { CoverGrid, EmptyState, focusedElement, MenuButton, ProblemView, Spinner } from "@stube/ui";
   import { readProblem } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import MorePhotos from "./MorePhotos.svelte";
@@ -14,6 +14,7 @@
     signal,
     off,
     from,
+    hidden = $bindable(false),
     onopen,
     tabs,
   }: {
@@ -23,6 +24,8 @@
     off: boolean | null;
     /** The person whose page was left for this screen; their tile takes the focus. */
     from: string | null;
+    /** Whether the people that the household hid are shown too. */
+    hidden?: boolean;
     onopen: (id: string) => void;
     /** On a phone, the tabs that stand where the title would. */
     tabs?: Snippet | undefined;
@@ -42,7 +45,7 @@
     if (further) return true;
     const mine = ++reads;
     try {
-      const page = await listPeople(api, null, signal);
+      const page = await listPeople(api, null, signal, hidden);
       if (mine !== reads) return true;
       people = page.items;
       nextCursor = page.nextCursor;
@@ -60,17 +63,28 @@
     if (more === "loading" || nextCursor === null) return;
     more = "loading";
     further = true;
-    reads += 1;
+    const mine = ++reads;
     try {
-      const page = await listPeople(api, nextCursor, signal);
+      const page = await listPeople(api, nextCursor, signal, hidden);
+      if (mine !== reads) return;
       const known = new Set(people?.map((person) => person.id));
       // Someone who moved across the cursor can come twice.
       people = [...(people ?? []), ...page.items.filter((person) => !known.has(person.id))];
       nextCursor = page.nextCursor;
       more = "idle";
     } catch {
-      if (!signal.aborted) more = "error";
+      if (!signal.aborted && mine === reads) more = "error";
     }
+  }
+
+  /** Shows the hidden people among the others, or leaves them out again. */
+  async function toggleHidden(): Promise<void> {
+    hidden = !hidden;
+    further = false;
+    more = "idle";
+    people = null;
+    nextCursor = null;
+    await read();
   }
 
   /** The tile of the person who was open, or the title, unless the focus is somewhere on purpose. */
@@ -93,6 +107,21 @@
   <header class:phone={tabs !== undefined}>
     {@render tabs?.()}
     <h1 data-people-heading class:unseen={tabs !== undefined} tabindex="-1">{texts.title}</h1>
+    {#if off === false}
+      <span class="menu">
+        <MenuButton
+          label={texts.more}
+          icon="menu"
+          items={[
+            {
+              id: "hidden",
+              label: hidden ? texts.leaveOutHidden : texts.showHidden,
+              onselect: () => void toggleHidden(),
+            },
+          ]}
+        />
+      </span>
+    {/if}
   </header>
   <div class="body">
     {#if off}
@@ -119,6 +148,7 @@
         items={people.map((person) => ({
           key: person.id,
           title: person.name ?? texts.unnamed,
+          ...(person.hidden ? { caption: texts.hidden } : {}),
           cover: faceUrl(api, person),
         }))}
         icon="people"
@@ -164,6 +194,9 @@
   h1:focus-visible {
     border-radius: var(--radius-sm);
     box-shadow: var(--focus-ring);
+  }
+  .menu {
+    margin-inline-start: auto;
   }
   .unseen {
     position: absolute;

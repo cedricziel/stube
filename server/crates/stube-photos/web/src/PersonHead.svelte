@@ -3,6 +3,7 @@
   import type { ApiAccess } from "@stube/sdk";
   import { Button, focusedElement, IconButton, MenuButton } from "@stube/ui";
   import { keepFresh, LIST_MS } from "./fresh.ts";
+  import HidePerson from "./HidePerson.svelte";
   import NamePerson from "./NamePerson.svelte";
   import SamePerson from "./SamePerson.svelte";
   import { isProblem, readPerson, type Person, type Reread } from "./people.ts";
@@ -35,6 +36,7 @@
   let person: Person | null = $state.raw(null);
   let naming = $state(false);
   let merging = $state(false);
+  let hiding = $state(false);
   let heading: HTMLElement | undefined = $state();
 
   /** Counts reads and saves, so that an answer from before the last one changes nothing. */
@@ -57,7 +59,7 @@
   onMount(() => {
     void read();
     // Not under the form: a save is held against the person as they were when it was opened.
-    const stop = keepFresh(async () => naming || merging || (await read()) !== "failed", LIST_MS);
+    const stop = keepFresh(async () => naming || merging || hiding || (await read()) !== "failed", LIST_MS);
     void tick().then(() => {
       const at = focusedElement();
       if (!at || at === document.body) heading?.focus();
@@ -90,6 +92,14 @@
           merging = true;
         },
       },
+      {
+        id: "hide",
+        label: known.hidden ? texts.show.action : texts.hide.action,
+        onselect: () => {
+          reads += 1;
+          hiding = true;
+        },
+      },
     ]}
   />
 {/if}
@@ -103,6 +113,18 @@
     onsaved={(saved: Person) => {
       reads += 1;
       person = saved;
+    }}
+    onrefresh={read}
+  />
+  <HidePerson
+    bind:open={hiding}
+    {api}
+    {signal}
+    {person}
+    ondone={(saved: Person) => {
+      reads += 1;
+      person = saved;
+      if (saved.hidden) onback();
     }}
     onrefresh={read}
   />

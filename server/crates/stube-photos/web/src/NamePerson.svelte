@@ -59,7 +59,8 @@
     if (wanted === "" && !person.name) return refuse(texts.name.missing);
     if (Array.from(wanted).length > MAX_NAME) return refuse(texts.name.long(MAX_NAME));
     fault = undefined;
-    if (wanted === (person.name ?? "")) {
+    // After a lost answer the name may not be what it was any more.
+    if (unanswered === null && wanted === (person.name ?? "")) {
       open = false;
       return;
     }
@@ -74,9 +75,10 @@
       if (!retriesWithSameKey(error)) unanswered = null;
       if (isProblem(error, 400)) await refuse(texts.name.unusable);
       else if (isProblem(error, 404)) message = texts.name.gone;
-      else if (isProblem(error, 412))
-        message = { read: texts.name.changed, gone: texts.name.gone, failed: texts.name.failed }[await onrefresh()];
-      else message = texts.name.failed;
+      else if (isProblem(error, 412)) {
+        const reread = await onrefresh();
+        message = { read: texts.name.changed(person.name ?? null), gone: texts.name.gone, failed: texts.name.failed }[reread];
+      } else message = texts.name.failed;
     } finally {
       saving = false;
     }
