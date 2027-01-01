@@ -174,6 +174,7 @@ export const en = {
     file: "File",
     path: "Path",
     fileTime: "(no capture date; this is when the file was added or last changed)",
+    fileName: "(taken from the file name; time zone unknown)",
     unknownZone: "(time zone unknown)",
   },
   link: {

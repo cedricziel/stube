@@ -50,4 +50,10 @@ describe("the Date row", () => {
       /^12 July 2026(,| at) \d\d:00:00 \(no capture date; this is when the file was added or last changed\)$/,
     );
   });
+
+  it("says that the date was read from the file name", () => {
+    expect(dateRow({ sources: { taken: "file-name" } }, "en-GB")).toMatch(
+      /^12 July 2026(,| at) 10:00:00 \(taken from the file name; time zone unknown\)$/,
+    );
+  });
 });
