@@ -64,6 +64,20 @@ pub struct ExifMeta {
 /// [`ParseError::NoExif`] when the image has no EXIF block.
 pub fn parse(bytes: &[u8]) -> Result<ExifMeta, ParseError> {
     let head = &bytes[..bytes.len().min(crate::meta::HEADER_BYTES)];
+    parse_as_is(head).or_else(|error| {
+        // `nom-exif` finds a HEIF image's EXIF only behind an optional `Exif` marker.
+        let tiff = stube_image_size::heif::exif(head).ok_or_else(|| error.clone())?;
+        let meta = parse_as_is(tiff).map_err(|_| error)?;
+        Ok(ExifMeta {
+            // The container says the displayed size; these tags may be from before an edit.
+            width: None,
+            height: None,
+            ..meta
+        })
+    })
+}
+
+fn parse_as_is(head: &[u8]) -> Result<ExifMeta, ParseError> {
     let source = MediaSource::from_memory(Bytes::copy_from_slice(head))
         .map_err(|error| ParseError::Malformed(error.to_string()))?;
     let iter = MediaParser::new()
@@ -358,6 +372,75 @@ mod tests {
                 .map(::time::UtcOffset::whole_hours),
             Some(2)
         );
+    }
+
+    /// A HEIF photo whose Exif item says the TIFF header is `offset` bytes on, after `before`.
+    fn heic(offset: u32, before: &[u8]) -> Vec<u8> {
+        let tiff = tiff(phone_ifd0(""), phone_exif(), bled_gps());
+        stube_testkit::media::heic_with_exif_item(
+            &[&offset.to_be_bytes()[..], before, &tiff].concat(),
+        )
+    }
+
+    #[test]
+    fn heic_camera_data_is_read_with_and_without_the_marker() {
+        let with_marker = parse(&heic(6, b"Exif\0\0")).unwrap();
+        assert_eq!(with_marker.make.as_deref(), Some("Google"));
+
+        for (offset, before) in [(0, &b""[..]), (4, b"\0\0\0\0")] {
+            let meta = parse(&heic(offset, before)).unwrap();
+
+            assert_eq!(meta.taken, with_marker.taken, "{offset}");
+            assert_eq!(meta.geo, with_marker.geo, "{offset}");
+            assert_eq!(meta.model, with_marker.model, "{offset}");
+            assert_eq!(meta.lens, with_marker.lens, "{offset}");
+            // The container says how big the picture is; these tags may be from before an edit.
+            assert_eq!((meta.width, meta.height), (None, None), "{offset}");
+        }
+    }
+
+    #[test]
+    fn files_of_other_programs_are_read() {
+        for sample in [
+            &include_bytes!("../../testdata/exif-without-marker.heic")[..],
+            include_bytes!("../../testdata/exif-without-marker.avif"),
+        ] {
+            let meta = parse(sample).unwrap();
+
+            let taken = meta.taken.unwrap();
+            assert_eq!(taken.local.to_string(), "2025-07-14 15:16:17.0");
+            assert_eq!(
+                taken.offset.map(::time::UtcOffset::whole_minutes),
+                Some(120)
+            );
+            assert_eq!(meta.model.as_deref(), Some("Camera 7"));
+            assert!((meta.geo.unwrap().latitude - 52.52).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn heic_camera_data_out_of_place_is_none() {
+        let length = u32::try_from(tiff(phone_ifd0(""), phone_exif(), bled_gps()).len()).unwrap();
+        for offset in [1, length, length + 1, u32::MAX - 3, u32::MAX] {
+            assert!(parse(&heic(offset, b"")).is_err(), "{offset}");
+        }
+        for item in [
+            &b""[..],
+            b"\0",
+            b"\0\0\0\0",
+            b"\0\0\0\0II*\0",
+            b"\0\0\0\0no camera data",
+        ] {
+            let file = stube_testkit::media::heic_with_exif_item(item);
+            assert!(parse(&file).is_err(), "{item:?}");
+        }
+        let mut none = heic(0, b"");
+        let kind = none.windows(4).position(|four| four == b"Exif").unwrap();
+        none[kind..kind + 4].copy_from_slice(b"mime");
+        assert!(parse(&none).is_err());
+        // Cut off before the camera data, as the first bytes of a large file are.
+        let whole = heic(0, b"");
+        assert!(parse(&whole[..whole.len() - 1]).is_err());
     }
 
     #[test]

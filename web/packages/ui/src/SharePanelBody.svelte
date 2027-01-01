@@ -737,7 +737,9 @@
                       : texts.links.view}
                   </span>
                   <span class="meta">
-                    {texts.links.until(
+                    {link.id === created?.id
+                      ? `${texts.links.justMade} · `
+                      : ""}{texts.links.until(
                       link.expires_at
                         ? formats.date(link.expires_at)
                         : undefined,

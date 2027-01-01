@@ -3864,6 +3864,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/v1/rules/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List the runs of one of your own rules, newest first. Each run shows its status, a safe reason when it did not report success, and whether the item may already be on the list. After access to the source or list the run came from ends, only IDs, availability and the generic stopped status remain. */
+        get: operations["listRuleRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/v1/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read one of your own runs. Each run shows its status, a safe reason when it did not report success, and whether the item may already be on the list. After access to the source or list the run came from ends, only its ID, rule ID, availability and generic stopped status remain. */
+        get: operations["getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -28828,6 +28862,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description Invalid cursor or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -29477,6 +29520,197 @@ export interface operations {
             };
             /** @description Invalid request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRuleRuns: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Rule UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Your own rule's runs, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, created_at and updated_at are omitted. */
+                            available: boolean;
+                            /**
+                             * Format: date-time
+                             * @description When the run was created. Omitted when available is false.
+                             */
+                            created_at?: string;
+                            /** @description Global run ID in the form stube:workflows:run:<UUID> */
+                            id: string;
+                            /**
+                             * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; not_accepted when the action did not accept the request. Null while waiting or after success. Omitted when available is false.
+                             * @enum {string|null}
+                             */
+                            reason?: "rule_changed" | "access_ended" | "temporary_failure" | "not_accepted" | null;
+                            /** @description Global rule ID in the form stube:workflows:rule:<UUID> */
+                            rule_id: string;
+                            /**
+                             * @description The run's state. When available is false this is always stopped.
+                             * @enum {string}
+                             */
+                            status: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "stopped";
+                            /** @description True means the item may already be on the list. False on a succeeded run means it was added; on any other run it was not added. Omitted when available is false. */
+                            uncertain?: boolean;
+                            /**
+                             * Format: date-time
+                             * @description When the run last changed. Omitted when available is false.
+                             */
+                            updated_at?: string;
+                        }[];
+                        next_cursor: string | null;
+                    };
+                };
+            };
+            /** @description Invalid cursor or limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown, hidden or another member's rule */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Run UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One of your own runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Reports access only: true while the member may still view the collection and list the run came from and their modules are on. When false, status is stopped and reason, uncertain, created_at and updated_at are omitted. */
+                        available: boolean;
+                        /**
+                         * Format: date-time
+                         * @description When the run was created. Omitted when available is false.
+                         */
+                        created_at?: string;
+                        /** @description Global run ID in the form stube:workflows:run:<UUID> */
+                        id: string;
+                        /**
+                         * @description Why the run did not report success: rule_changed when the rule changed or was turned off; access_ended when the rule's approval or access ended, or the rule was turned off while the run was acting; temporary_failure when a temporary failure left the result unknown; not_accepted when the action did not accept the request. Null while waiting or after success. Omitted when available is false.
+                         * @enum {string|null}
+                         */
+                        reason?: "rule_changed" | "access_ended" | "temporary_failure" | "not_accepted" | null;
+                        /** @description Global rule ID in the form stube:workflows:rule:<UUID> */
+                        rule_id: string;
+                        /**
+                         * @description The run's state. When available is false this is always stopped.
+                         * @enum {string}
+                         */
+                        status: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "stopped";
+                        /** @description True means the item may already be on the list. False on a succeeded run means it was added; on any other run it was not added. Omitted when available is false. */
+                        uncertain?: boolean;
+                        /**
+                         * Format: date-time
+                         * @description When the run last changed. Omitted when available is false.
+                         */
+                        updated_at?: string;
+                    };
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown, hidden or another member's run */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

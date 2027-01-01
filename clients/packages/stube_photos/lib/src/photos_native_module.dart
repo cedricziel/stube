@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +18,7 @@ import 'photos_linked_photo.dart';
 import 'photos_new_albums.dart';
 import 'photos_new_mark.dart';
 import 'photos_open_page.dart';
+import 'photos_row_as_bar.dart';
 import 'photos_search_albums_host.dart';
 import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
@@ -284,6 +286,10 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     );
     final offer = _offer;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final host = PhotosRowAsBar.maybeOf(context);
+    final asBar = (host?.replacesBar ?? false) ? host : null;
+    _claimBar(asBar != null);
+    _frame = context.dependOnInheritedWidgetOfExactType<StubeSelectionHost>();
     return ListenableBuilder(
       listenable: offer ?? _read,
       child: library,
@@ -291,57 +297,113 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
         final shown = offer?.value == true;
         return photoFindShortcuts(
           onFind: shown ? () => unawaited(_openSearch(focusQuery: true)) : null,
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsetsDirectional.only(start: tokens.space5),
-                      child: ValueListenableBuilder(
-                        valueListenable: _monthTitle,
-                        builder: (context, month, _) => Text(
-                          month ?? '',
-                          style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+          child: StubeSelectionHost(
+            changed: _selectionChanged,
+            child: Column(
+              children: [
+                // As the bar of the tab, the row gives way to that of a selection.
+                if (asBar != null && _selections > 0)
+                  const SizedBox.shrink()
+                else
+                  SafeArea(
+                    top: asBar != null,
+                    bottom: false,
+                    left: false,
+                    right: false,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: asBar == null ? 0 : kToolbarHeight,
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, row) => Row(
+                          children: [
+                            Expanded(
+                              child: Padding(
+                                padding: EdgeInsetsDirectional.only(
+                                  start: tokens.space5,
+                                ),
+                                child: _OpenMonth(_monthTitle),
+                              ),
+                            ),
+                            ConstrainedBox(
+                              // The icons keep their size; at large text the word gives way.
+                              constraints: BoxConstraints(
+                                maxWidth: max(
+                                  0,
+                                  row.maxWidth -
+                                      kMinInteractiveDimension *
+                                          (2 + (asBar?.actions.length ?? 0)),
+                                ),
+                              ),
+                              child: TextButton(
+                                onPressed: _openAlbums,
+                                child: ListenableBuilder(
+                                  listenable:
+                                      _newAlbums ??
+                                      const AlwaysStoppedAnimation(0),
+                                  builder: (context, _) => FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(says.albums),
+                                        PhotosNewCount(_newAlbums?.value ?? 0),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            PhotosLibraryGoToMonthAction(title: _monthTitle),
+                            if (shown)
+                              IconButton(
+                                tooltip: says.search,
+                                icon: const StubeIcon('search'),
+                                onPressed: _openSearch,
+                              ),
+                            ...?asBar?.actions,
+                          ],
                         ),
                       ),
                     ),
                   ),
-                  TextButton(
-                    onPressed: _openAlbums,
-                    child: ListenableBuilder(
-                      listenable: _newAlbums ?? const AlwaysStoppedAnimation(0),
-                      builder: (context, _) => Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(says.albums),
-                          PhotosNewCount(_newAlbums?.value ?? 0),
-                        ],
-                      ),
+                Expanded(
+                  // The row above has already kept clear of the status bar.
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeTop: asBar != null && _selections == 0,
+                    child: PhotosLibraryMonthTitle(
+                      title: _monthTitle,
+                      child: child!,
                     ),
                   ),
-                  PhotosLibraryGoToMonthAction(title: _monthTitle),
-                  if (shown)
-                    IconButton(
-                      tooltip: says.search,
-                      icon: const StubeIcon('search'),
-                      onPressed: _openSearch,
-                    ),
-                ],
-              ),
-              Expanded(
-                child: PhotosLibraryMonthTitle(
-                  title: _monthTitle,
-                  child: child!,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
     );
+  }
+
+  /// The frame around the tab, which hears of a selection too.
+  StubeSelectionHost? _frame;
+  var _selections = 0;
+
+  void _selectionChanged(int change) {
+    _frame?.changed(change);
+    if (mounted) setState(() => _selections += change);
+  }
+
+  var _claimsBar = false;
+
+  /// Tells the host that the row above the Library is, or no longer is, the bar of this tab.
+  void _claimBar(bool claim) {
+    if (claim == _claimsBar) return;
+    _claimsBar = claim;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) StubePageBarNotification(covers: claim).dispatch(context);
+    });
   }
 
   final _read = PhotosLibraryReadSignal();
@@ -545,6 +607,49 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
     unawaited(_confirmed.close());
     super.dispose();
   }
+}
+
+/// The open month in the row, in as many letters as fit. A screen reader hears it in full.
+class _OpenMonth extends StatelessWidget {
+  const _OpenMonth(this.title);
+
+  final PhotosLibraryMonthName title;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: title,
+    builder: (context, month, _) {
+      if (month == null) return const SizedBox.shrink();
+      final style = DefaultTextStyle.of(context).style
+          .merge(Theme.of(context).textTheme.titleMedium);
+      final scaler = MediaQuery.textScalerOf(context);
+      final direction = Directionality.of(context);
+      return LayoutBuilder(
+        builder: (context, room) {
+          bool fits(String name) {
+            final painter = TextPainter(
+              text: TextSpan(text: name, style: style),
+              textDirection: direction,
+              textScaler: scaler,
+              maxLines: 1,
+            )..layout();
+            final width = painter.width;
+            painter.dispose();
+            return width <= room.maxWidth;
+          }
+
+          final names = [month, ...title.shorter];
+          return Text(
+            names.firstWhere(fits, orElse: () => names.last),
+            semanticsLabel: month,
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+        },
+      );
+    },
+  );
 }
 
 /// The Albums page of a host without tabs: its bar gives way to that of an open album.

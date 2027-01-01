@@ -1,4 +1,5 @@
-//! The display size of a HEIF or AVIF image, read from its container without decoding it.
+//! The display size and the EXIF of a HEIF or AVIF image, read from its container without
+//! decoding it.
 //!
 //! A file without EXIF pixel-size tags (an export or edit by another tool, or one whose
 //! metadata was removed) still says how big its primary item is: `ispe` gives the stored size,
@@ -25,20 +26,7 @@ const MAX_PROPERTIES: usize = 4096;
 /// bytes are not a HEIF image this parser understands, or the boxes are broken or cut short.
 #[must_use]
 pub fn display_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let mut brand_ok = false;
-    let mut meta = None;
-    for (kind, body) in Boxes::new(bytes) {
-        match &kind {
-            b"ftyp" => brand_ok = brand_ok || has_brand(body),
-            b"meta" if meta.is_none() => meta = Some(body),
-            _ => {}
-        }
-    }
-    if !brand_ok {
-        return None;
-    }
-    // `meta` is a full box: four bytes of version and flags come before its children.
-    let children = meta?.get(4..)?;
+    let children = meta(bytes)?;
     let mut primary = None;
     let mut properties: Option<&[u8]> = None;
     let mut associations = Vec::new();
@@ -75,6 +63,114 @@ pub fn display_size(bytes: &[u8]) -> Option<(u32, u32)> {
         }
     }
     size.filter(|(width, height)| *width > 0 && *height > 0)
+}
+
+/// The EXIF of `bytes`, from its TIFF header on, or `None` when the bytes are not a HEIF image
+/// this parser understands, name no EXIF, or end before it does. What is returned always lies
+/// inside the EXIF item; whether it is a TIFF is for its reader to say.
+#[must_use]
+pub fn exif(bytes: &[u8]) -> Option<&[u8]> {
+    let children = || Some(Boxes::new(meta(bytes)?));
+    let (_, items) = children()?.find(|(kind, _)| kind == b"iinf")?;
+    let (_, places) = children()?.find(|(kind, _)| kind == b"iloc")?;
+    let (start, length) = item_place(places, exif_item(items)?)?;
+    let item = bytes.get(start..start.checked_add(length)?)?;
+    // ISO 23008-12 A.2.1: the distance from after these four bytes to the TIFF header.
+    let (distance, data) = item.split_first_chunk::<4>()?;
+    data.get(usize::try_from(u32::from_be_bytes(*distance)).ok()?..)
+        .filter(|tiff| !tiff.is_empty())
+}
+
+/// The id of the first EXIF item an `iinf` box lists.
+fn exif_item(body: &[u8]) -> Option<u32> {
+    let entries = if *body.first()? == 0 { 6 } else { 8 };
+    Boxes::new(body.get(entries..)?)
+        .filter(|(kind, _)| kind == b"infe")
+        .find_map(|(_, body)| {
+            let (id, kind) = match body.first()? {
+                2 => (
+                    u32::from(u16::from_be_bytes(body.get(4..6)?.try_into().ok()?)),
+                    body.get(8..12)?,
+                ),
+                3 => (be32(body, 4)?, body.get(10..14)?),
+                _ => return None,
+            };
+            (kind == b"Exif").then_some(id)
+        })
+}
+
+/// Where the `iloc` box says `item` starts in the file and how long it is. Only an item in one
+/// piece and placed by file offset, which is how EXIF is written.
+fn item_place(body: &[u8], item: u32) -> Option<(usize, usize)> {
+    let version = *body.first()?;
+    let wide = version >= 2;
+    let mut rest = Fields(body.get(4..)?);
+    let sizes = rest.number(2)?;
+    let width = |shift: u32| usize::try_from((sizes >> shift) & 0xf).ok();
+    let (offset_size, length_size, base_size) = (width(12)?, width(8)?, width(4)?);
+    let index_size = if version == 0 { 0 } else { width(0)? };
+    let id_size = if wide { 4 } else { 2 };
+    for _ in 0..rest.number(id_size)? {
+        let id = rest.number(id_size)?;
+        let method = if version == 0 {
+            0
+        } else {
+            rest.number(2)? & 0xf
+        };
+        let source = rest.number(2)?;
+        let base = rest.number(base_size)?;
+        let pieces = rest.number(2)?;
+        if id == u64::from(item) {
+            if (method, source, pieces) != (0, 0, 1) {
+                return None;
+            }
+            rest.number(index_size)?;
+            let start = base.checked_add(rest.number(offset_size)?)?;
+            let length = rest.number(length_size)?;
+            return Some((usize::try_from(start).ok()?, usize::try_from(length).ok()?));
+        }
+        // In one step: pieces may take no bytes, and a file can claim 65 535 of them per item.
+        let pieces = usize::try_from(pieces).ok()?;
+        rest.skip(pieces.checked_mul(index_size + offset_size + length_size)?)?;
+    }
+    None
+}
+
+/// Big-endian numbers laid end to end.
+struct Fields<'a>(&'a [u8]);
+
+impl Fields<'_> {
+    /// Steps over `size` bytes.
+    fn skip(&mut self, size: usize) -> Option<()> {
+        self.0 = self.0.get(size..)?;
+        Some(())
+    }
+
+    /// The next number of `size` bytes, at most eight; one of no bytes is zero.
+    fn number(&mut self, size: usize) -> Option<u64> {
+        let (number, rest) = self.0.split_at_checked(size).filter(|_| size <= 8)?;
+        self.0 = rest;
+        Some(
+            number
+                .iter()
+                .fold(0, |sum, byte| sum << 8 | u64::from(*byte)),
+        )
+    }
+}
+
+/// The boxes inside the `meta` box of a HEIF or AVIF image.
+fn meta(bytes: &[u8]) -> Option<&[u8]> {
+    let mut brand_ok = false;
+    let mut meta = None;
+    for (kind, body) in Boxes::new(bytes) {
+        match &kind {
+            b"ftyp" => brand_ok = brand_ok || has_brand(body),
+            b"meta" if meta.is_none() => meta = Some(body),
+            _ => {}
+        }
+    }
+    // `meta` is a full box: four bytes of version and flags come before its children.
+    meta.filter(|_| brand_ok)?.get(4..)
 }
 
 /// Whether `bytes` begin as a HEIC or HEIF photo and as nothing else: every brand the file names
@@ -428,6 +524,157 @@ mod tests {
         let file = heif(*b"heic", 7, &[ispe(640, 480)], &[(1, &[1])]);
 
         assert_eq!(display_size(&file), None);
+    }
+
+    /// An `iloc` of `version` that places item 7 at `place`, after an item in two pieces.
+    fn iloc(version: u8, method: u16, place: (u64, u64)) -> Vec<u8> {
+        let mut body = vec![0x88, if version == 0 { 0x40 } else { 0x44 }];
+        let id = |id: u32| match version {
+            0 | 1 => u16::try_from(id).unwrap().to_be_bytes().to_vec(),
+            _ => id.to_be_bytes().to_vec(),
+        };
+        body.extend(id(2));
+        for (item, pieces) in [(3, vec![(1, 1), (2, 2)]), (7, vec![place])] {
+            body.extend(id(item));
+            if version > 0 {
+                body.extend(method.to_be_bytes());
+            }
+            body.extend([0, 0]);
+            // The base offset, which counts towards each piece.
+            body.extend(16_u32.to_be_bytes());
+            body.extend(u16::try_from(pieces.len()).unwrap().to_be_bytes());
+            for (offset, length) in pieces {
+                if version > 0 {
+                    body.extend([0; 4]);
+                }
+                body.extend(u64::to_be_bytes(offset));
+                body.extend(u64::to_be_bytes(length));
+            }
+        }
+        full(*b"iloc", version, 0, &body)
+    }
+
+    /// Offset and length for an item that is really at the first and as long as the second.
+    type Place = fn(u64, u64) -> (u64, u64);
+
+    /// A HEIF file whose item 7 is EXIF and holds `item`, with its `iloc` from `place`.
+    fn with_exif(version: u8, item: &[u8], place: Place, method: u16) -> Vec<u8> {
+        let infe = |id: u8, kind: &[u8; 4]| match version {
+            0 | 1 => full(*b"infe", 2, 0, &[&[0, id, 0, 0], &kind[..], &[0]].concat()),
+            _ => full(
+                *b"infe",
+                3,
+                0,
+                &[&[0, 0, 0, id, 0, 0], &kind[..], &[0]].concat(),
+            ),
+        };
+        let entries = [infe(3, b"hvc1"), infe(7, b"Exif")].concat();
+        let iinf = match version {
+            0 | 1 => full(*b"iinf", 0, 0, &[&[0, 2], &entries[..]].concat()),
+            _ => full(*b"iinf", 1, 0, &[&[0, 0, 0, 2], &entries[..]].concat()),
+        };
+        let build = |at: u64| {
+            let iloc = iloc(
+                version,
+                method,
+                place(at, u64::try_from(item.len()).unwrap()),
+            );
+            [
+                boxed(*b"ftyp", b"heic\0\0\0\0mif1"),
+                full(*b"meta", 0, 0, &[iinf.clone(), iloc].concat()),
+                boxed(*b"mdat", item),
+            ]
+            .concat()
+        };
+        let at = build(0).len() - item.len();
+        build(u64::try_from(at).unwrap() - 16)
+    }
+
+    #[test]
+    fn exif_starts_where_its_item_says() {
+        for version in 0..=2 {
+            let found = |item: &[u8]| {
+                let file = with_exif(version, item, |at, length| (at, length), 0);
+                exif(&file).map(<[u8]>::to_vec)
+            };
+            assert_eq!(found(b"\0\0\0\x06Exif\0\0II*\0").unwrap(), b"II*\0");
+            assert_eq!(found(b"\0\0\0\0II*\0").unwrap(), b"II*\0");
+            for bad in [
+                &b""[..],
+                b"\0\0\0",
+                b"\0\0\0\0",
+                b"\0\0\0\x04II*\0",
+                b"\xff\xff\xff\xffII*\0",
+            ] {
+                assert_eq!(found(bad), None, "{version} {bad:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn exif_that_is_not_in_the_file_is_none() {
+        let item = b"\0\0\0\0II*\0";
+        let places: [Place; 5] = [
+            |at, length| (at, length + 1),
+            |at, _| (at, 0),
+            |at, _| (at, u64::MAX),
+            |_, length| (u64::MAX, length),
+            |_, length| (u64::MAX - 16, length),
+        ];
+        for version in 0..=2 {
+            for place in places {
+                assert_eq!(exif(&with_exif(version, item, place, 0)), None);
+            }
+        }
+        // Placed inside another box or another item, which this does not follow.
+        for method in [1, 2] {
+            let file = with_exif(1, item, |at, length| (at, length), method);
+            assert_eq!(exif(&file), None);
+        }
+        assert_eq!(exif(&heif(*b"heic", 1, &[], &[])), None);
+    }
+
+    #[test]
+    fn broken_exif_boxes_never_panic() {
+        for version in 0..=2 {
+            let file = with_exif(version, b"\0\0\0\0II*\0", |at, length| (at, length), 0);
+            for length in 0..file.len() {
+                assert_eq!(exif(&file[..length]), None);
+            }
+            for at in 0..file.len() {
+                for byte in [0x00, 0x01, 0x7f, 0xff] {
+                    let mut damaged = file.clone();
+                    damaged[at] = byte;
+                    let _ = exif(&damaged);
+                }
+            }
+        }
+    }
+
+    /// Without the bound this goes around 65 535 times for each of 400 000 items: for minutes.
+    #[test]
+    fn pieces_that_take_no_bytes_are_not_counted_out() {
+        let item = [0, 0, 0, 3, 0, 0, 0, 0, 0xff, 0xff];
+        let items: u32 = 400_000;
+        let mut body = vec![0, 0];
+        body.extend(items.to_be_bytes());
+        body.extend(item.repeat(items as usize));
+        let infe = full(*b"infe", 2, 0, b"\0\x07\0\0Exif\0");
+        let meta = [
+            full(*b"iinf", 0, 0, &[&[0, 1], &infe[..]].concat()),
+            full(*b"iloc", 2, 0, &body),
+        ]
+        .concat();
+        let file = [
+            boxed(*b"ftyp", b"heic\0\0\0\0mif1"),
+            full(*b"meta", 0, 0, &meta),
+        ]
+        .concat();
+        let started = std::time::Instant::now();
+
+        assert_eq!(exif(&file), None);
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[test]

@@ -71,6 +71,29 @@ describe("a shared photo", () => {
     expect(ctx.calls.api).toEqual([ASSET, PREVIEW]);
   });
 
+  it.each([
+    ["en", "This is a smaller copy of the photo."],
+    ["de", "Das ist eine kleinere Kopie des Fotos."],
+  ])("says in %s that the download is a smaller copy", async (locale, words) => {
+    open({ [ASSET]: ready, [PREVIEW]: picture }, locale);
+
+    const note = await screen.findByText(words);
+
+    const button = screen.getByRole("button");
+    expect(
+      button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(button.getAttribute("aria-describedby")).toBe(note.id);
+  });
+
+  it("does not speak of a copy when there is none", async () => {
+    open({ [ASSET]: { ...ready, state: "pending" } });
+
+    await screen.findByText("This photo is not ready yet.");
+
+    expect(screen.queryByText(/smaller copy/)).toBeNull();
+  });
+
   it("says a photo is not ready and never asks for anything but the preview", async () => {
     const ctx = open({ [ASSET]: { ...ready, state: "pending" } });
 
