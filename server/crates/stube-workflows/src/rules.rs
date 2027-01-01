@@ -13,6 +13,7 @@ use stube_sdk::{
     exports::ExportSink,
     mcp::{ToolCallCtx, ToolReplay},
     query_fingerprint,
+    records::{ComparisonApproval, ComparisonCheck, ComparisonSource},
     time::OffsetDateTime,
 };
 use uuid::Uuid;
@@ -25,6 +26,7 @@ pub(super) use contribute::contribute;
 pub(super) const PATH: &str = "/rules";
 pub(super) const ITEM: &str = "/rules/{id}";
 pub(super) const DISABLE: &str = "/rules/{id}/disable";
+pub(super) const ENABLE: &str = "/rules/{id}/enable";
 const LIST_OP: &str = "workflows_list";
 const DRAFT_LABEL_MAX: usize = 200;
 const PAGE_MAX: u32 = 100;
@@ -211,8 +213,39 @@ pub(crate) fn action_input(list_id: &GlobalId, label: &str) -> Value {
     json!({"list_id": list_id.to_string(), "label": label})
 }
 
-fn selected_source(input: &NewRule) -> stube_sdk::records::ComparisonSource {
-    stube_sdk::records::ComparisonSource {
+fn approved_scopes() -> Vec<String> {
+    let owner = ACTION.split_once('.').map_or(ACTION, |(owner, _)| owner);
+    vec![format!("{owner}:write")]
+}
+
+fn activation_matches(row: &RuleRow, label: &str, input: &NewRule) -> bool {
+    let collection = input.collection_id.to_string();
+    let row_id = input.row_id.to_string();
+    let stock = input.stock_field_id.to_string();
+    let minimum = input.minimum_field_id.to_string();
+    let list = input.list_id.to_string();
+    row.label == label
+        && row.collection_id.as_deref() == Some(collection.as_str())
+        && row.row_id.as_deref() == Some(row_id.as_str())
+        && row.stock_field_id.as_deref() == Some(stock.as_str())
+        && row.minimum_field_id.as_deref() == Some(minimum.as_str())
+        && row.list_id == list
+}
+
+fn check_activation(
+    row: &RuleRow,
+    revision: i64,
+    label: &str,
+    input: &NewRule,
+) -> Result<(), Problem> {
+    if row.enabled || row.revision != revision || !activation_matches(row, label, input) {
+        return Err(Problem::core(CoreProblem::Conflict));
+    }
+    Ok(())
+}
+
+fn selected_source(input: &NewRule) -> ComparisonSource {
+    ComparisonSource {
         collection: input.collection_id.clone(),
         row: input.row_id.clone(),
         stock: input.stock_field_id.clone(),
@@ -228,7 +261,7 @@ async fn create_rule(
 ) -> Result<RuleView, Problem> {
     let label = clean_label(&input.label)?;
     let source = selected_source(&input);
-    let check = stube_sdk::records::ComparisonCheck {
+    let check = ComparisonCheck {
         source,
         action: ACTION.to_owned(),
         target: input.list_id.clone(),
@@ -342,7 +375,7 @@ async fn update_rule(
     let account = actor.account_id().ok_or_else(missing)?;
     let label = clean_label(&input.label)?;
     let source = selected_source(&input);
-    let check = stube_sdk::records::ComparisonCheck {
+    let check = ComparisonCheck {
         source,
         action: ACTION.to_owned(),
         target: input.list_id.clone(),
@@ -535,6 +568,81 @@ async fn disable_rule(
     Ok(view)
 }
 
+async fn enable_rule(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    id: Uuid,
+    revision: i64,
+    input: NewRule,
+    completion: Option<&IdempotencyCompletion>,
+) -> Result<RuleView, Problem> {
+    let account = actor.account_id().ok_or_else(missing)?;
+    let label = clean_label(&input.label)?;
+    let source = selected_source(&input);
+    let action_input = action_input(&input.list_id, &label);
+    let check = ComparisonCheck {
+        source: source.clone(),
+        action: ACTION.to_owned(),
+        target: input.list_id.clone(),
+        input: action_input.clone(),
+    };
+    let scope = stube_sdk::TxScope::from_principal(actor)?;
+    let enabled = ctx
+        .household_modules()
+        .enabled_set(scope.household())
+        .await?;
+    let mut tx = ctx.begin(&scope).await?;
+    let initial = initial_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    check_activation(&initial, revision, &label, &input)?;
+    let approvals = ctx
+        .comparison_approvals()
+        .map_err(|error| Problem::internal(&error))?;
+    approvals.check(actor, &mut tx, &check).await?;
+    let binding = Uuid::now_v7();
+    let generation = initial.generation + 1;
+    approvals
+        .bind(actor, &mut tx, &source, binding, generation, crate::PANTRY)
+        .await?;
+    let approval = ComparisonApproval {
+        rule: rule_id(id)?,
+        generation,
+        binding,
+        consumer: crate::PANTRY.to_owned(),
+        source,
+        action: ACTION.to_owned(),
+        target: input.list_id.clone(),
+        input: action_input,
+    };
+    approvals.confirm(actor, &mut tx, approval).await?;
+    let row = lock_owned_rule(ctx, &mut tx, actor, &account, id).await?;
+    check_activation(&row, revision, &label, &input)?;
+    let query = format!(
+        "UPDATE rules SET enabled = true, binding_id = $2, generation = $3, \
+                approved_scopes = $4, revision = revision + 1, updated_at = now() \
+         WHERE id = $1 RETURNING {RULE_COLUMNS}"
+    );
+    let updated = sqlx::query_as::<_, RuleRow>(AssertSqlSafe(query))
+        .bind(id)
+        .bind(binding)
+        .bind(generation)
+        .bind(approved_scopes())
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let allowed = availability(
+        ctx,
+        &mut tx,
+        Viewer::Actor(actor),
+        &enabled,
+        std::slice::from_ref(&updated),
+    )
+    .await?;
+    let view = RuleView::from_row(updated, allowed[0])?;
+    complete_rule_id(completion, tx.conn(), view.id.clone(), 200).await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
 async fn delete_rule(
     ctx: &ModuleCtx,
     actor: &Principal,
@@ -693,6 +801,12 @@ async fn list(
         _ => None,
     };
     Ok(Page { items, next_cursor })
+}
+
+pub(super) fn enable_target(args: &Value) -> Option<String> {
+    let UpdateRule { label, .. } = serde_json::from_value(args.clone()).ok()?;
+    let label = clean_label(&label).ok()?;
+    Some(format!("Others see when stock is low. Adds: {label}"))
 }
 
 fn stored_id(value: &Value) -> Result<Uuid, Problem> {
@@ -904,6 +1018,21 @@ pub(super) async fn call(
                     update_rule(ctx, call.principal(), id, revision, fields, Some(ticket)).await?
                 }
                 None => update_rule(ctx, call.principal(), id, revision, fields, None).await?,
+            };
+            serde_json::to_value(view).map_err(|error| Problem::internal(&error))
+        }
+        "enable" => {
+            let input: UpdateRule =
+                serde_json::from_value(args).map_err(|_| Problem::core(CoreProblem::Validation))?;
+            let id = input.id;
+            let revision = input.revision;
+            let fields = input.into_rule();
+            let view = match call.replay() {
+                Some(ToolReplay::Stored(value)) => replay(ctx, call.principal(), value).await?,
+                Some(ToolReplay::Execute(ticket)) => {
+                    enable_rule(ctx, call.principal(), id, revision, fields, Some(ticket)).await?
+                }
+                None => enable_rule(ctx, call.principal(), id, revision, fields, None).await?,
             };
             serde_json::to_value(view).map_err(|error| Problem::internal(&error))
         }

@@ -446,38 +446,46 @@ class _StubeScaffoldState extends State<StubeScaffold> {
           : Focus(
               key: _navigation,
               focusNode: _navigationFocus,
-              child: NavigationBar(
-                selectedIndex: _more
-                    ? (widget.current < StubeScaffold.barSlots - 1
-                          ? widget.current
-                          : StubeScaffold.barSlots - 1)
-                    : widget.current,
-                onDestinationSelected: (index) {
-                  if (_more && index == StubeScaffold.barSlots - 1) {
-                    _showMore();
-                    return;
-                  }
-                  widget.onSelected(index);
-                },
-                destinations: <Widget>[
-                  for (final (index, destination) in shown.indexed)
-                    NavigationDestination(
-                      icon: _Slot(this, index, _icon(destination, says)),
-                      label: destination.label,
-                    ),
-                  if (_more)
-                    NavigationDestination(
-                      icon: _Slot(
-                        this,
-                        _moreSlot,
-                        _counted('menu', [
-                          for (final hidden in destinations.skip(shown.length))
-                            ?hidden.newCount,
-                        ], says),
-                      ),
-                      label: says.more,
-                    ),
+              child: _FittedLabels(
+                labels: <String>[
+                  for (final destination in shown) destination.label,
+                  if (_more) says.more,
                 ],
+                child: NavigationBar(
+                  selectedIndex: _more
+                      ? (widget.current < StubeScaffold.barSlots - 1
+                            ? widget.current
+                            : StubeScaffold.barSlots - 1)
+                      : widget.current,
+                  onDestinationSelected: (index) {
+                    if (_more && index == StubeScaffold.barSlots - 1) {
+                      _showMore();
+                      return;
+                    }
+                    widget.onSelected(index);
+                  },
+                  destinations: <Widget>[
+                    for (final (index, destination) in shown.indexed)
+                      NavigationDestination(
+                        icon: _Slot(this, index, _icon(destination, says)),
+                        label: destination.label,
+                      ),
+                    if (_more)
+                      NavigationDestination(
+                        icon: _Slot(
+                          this,
+                          _moreSlot,
+                          _counted('menu', [
+                            for (final hidden in destinations.skip(
+                              shown.length,
+                            ))
+                              ?hidden.newCount,
+                          ], says),
+                        ),
+                        label: says.more,
+                      ),
+                  ],
+                ),
               ),
             ),
     );
@@ -591,6 +599,66 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     // replaced by the rail.
     _focusSlotAfterBuild(_moreSlot);
   }
+}
+
+/// The bottom bar's labels, each on one line: when the widest of [labels] does not fit its slot,
+/// all are drawn smaller, down to a readable size, and only then is one cut off.
+class _FittedLabels extends StatelessWidget {
+  const _FittedLabels({required this.labels, required this.child});
+
+  final List<String> labels;
+  final Widget child;
+
+  static const _readable = 10.0;
+  static const _step = 0.5;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bar) {
+      final theme = Theme.of(context);
+      final style = theme.textTheme.labelMedium!;
+      // Material draws a tab's label no larger than this.
+      final scaler = MediaQuery.textScalerOf(context)
+          .clamp(maxScaleFactor: 1.3);
+      final sides = MediaQuery.paddingOf(context).horizontal;
+      final slot = (bar.maxWidth - sides) / labels.length - _step * 4;
+      final painter = TextPainter(
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+      );
+      var size = style.fontSize!;
+      bool fits(String label) {
+        painter
+          ..text = TextSpan(
+            text: label,
+            style: style.copyWith(fontSize: size),
+          )
+          ..layout();
+        return painter.width <= slot;
+      }
+
+      for (final label in labels) {
+        while (scaler.scale(size - _step) >= _readable && !fits(label)) {
+          size -= _step;
+        }
+      }
+      painter.dispose();
+      return NavigationBarTheme(
+        data: NavigationBarTheme.of(context).copyWith(
+          labelTextStyle: WidgetStateProperty.resolveWith(
+            (states) => style.copyWith(
+              fontSize: size,
+              overflow: TextOverflow.ellipsis,
+              color: states.contains(WidgetState.selected)
+                  ? theme.colorScheme.onSurface
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        child: child,
+      );
+    },
+  );
 }
 
 /// Marks the icon of a bar or rail item with its slot, so the scaffold can tell which item has

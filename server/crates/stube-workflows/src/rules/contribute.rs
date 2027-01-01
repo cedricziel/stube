@@ -26,8 +26,8 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use super::{
-    DISABLE, ITEM, PATH, RuleView, create_rule, delete_rule, disable_rule, list, missing, read,
-    replay, update_rule,
+    DISABLE, ENABLE, ITEM, PATH, RuleView, create_rule, delete_rule, disable_rule, enable_rule,
+    list, missing, read, replay, update_rule,
 };
 
 async fn rest_list(
@@ -145,6 +145,25 @@ async fn rest_update(
     let revision = revision(&headers)?;
     let ticket = completion.as_ref().map(|Extension(ticket)| ticket);
     let view = update_rule(&ctx, &p, id, revision, input, ticket).await?;
+    Ok(tagged(StatusCode::OK, view))
+}
+
+async fn rest_enable(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<super::NewRule>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| missing())?;
+    if let Some(Extension(stored)) = saved {
+        return replay_response(&ctx, &p, stored).await;
+    }
+    let revision = revision(&headers)?;
+    let ticket = completion.as_ref().map(|Extension(ticket)| ticket);
+    let view = enable_rule(&ctx, &p, id, revision, input, ticket).await?;
     Ok(tagged(StatusCode::OK, view))
 }
 
@@ -389,6 +408,36 @@ fn add_update_route(
     Ok(())
 }
 
+fn add_enable_route(
+    out: &mut Contributions,
+    rule: &Value,
+    new_rule: &Value,
+) -> Result<(), ModuleError> {
+    let enable_op = operation(json!({
+        "operationId": "enableRule",
+        "tags": ["workflows"],
+        "parameters": [
+            {"in": "path", "required": true, "name": "id", "description": "Rule UUID, the last part of its global ID", "schema": {"type": "string", "format": "uuid"}},
+            {"in": "header", "required": true, "name": "If-Match", "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": new_rule.clone()}}},
+        "responses": {
+            "200": {"description": "The rule, now on", "headers": {"ETag": {"schema": {"type": "string"}}}, "content": {"application/json": {"schema": rule.clone()}}},
+            "400": problem("Invalid label or comparison fields, or the row already has the most rules it can have"),
+            "403": problem("Missing workflow, table or task scope"),
+            "404": problem("Unknown, hidden or another member's rule, or a hidden source or list"),
+            "409": problem("The revision is stale, the rule is on, the definition differs or it has no stored source"),
+            "412": problem("If-Match is missing or not a revision")
+        }
+    }))?;
+    out.add(
+        RouteSpec::new(1, Method::POST, ENABLE, post(rest_enable), enable_op).with_meta(
+            RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
+        ),
+    );
+    Ok(())
+}
+
 fn add_disable_route(out: &mut Contributions, rule: &Value) -> Result<(), ModuleError> {
     let disable_op = operation(json!({
         "operationId": "disableRule",
@@ -479,7 +528,7 @@ fn add_write_tools(
     out: &mut Contributions,
     rule: &Value,
     new_rule: Value,
-    update_input: Value,
+    update_input: &Value,
     change_input: Value,
     deleted: Value,
 ) -> Result<(), ModuleError> {
@@ -506,12 +555,29 @@ fn add_write_tools(
             "Replace the source, shopping list and label of one of your own workflow rules that is off. Name the revision you saw; a stale revision fails with 409. A rule that is on cannot be changed. Changing the definition starts a new generation; the rule stays off.",
         )
         .title_in("de", "Eigene Regel ändern")
-        .input_schema(update_input)
+        .input_schema(update_input.clone())
         .output_schema(rule.clone())
         .output_trust(OutputTrust::UserControlled)
         .transactional_replay()
         .annotations(ToolAnnotations::new(false, false, false, false))
         .rest_counterpart("PUT", ITEM)
+        .build()
+        .map_err(|error| ModuleError(error.to_string()))?,
+    );
+    out.add(
+        ToolSpec::builder(
+            "enable",
+            "Turn on rule for a shared list",
+            "Turn on one of your own workflow rules with the source, list and label you reviewed and the revision you saw. Each call asks for confirmation. While on, a drop below the minimum adds the label to the list that others in the household see, which tells them that stock is low. It uses a new generation and approval, and a stale revision or changed definition conflicts with 409.",
+        )
+        .title_in("de", "Regel für eine geteilte Liste einschalten")
+        .always_confirm()
+        .input_schema(update_input.clone())
+        .output_schema(rule.clone())
+        .output_trust(OutputTrust::UserControlled)
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false, false, false, false))
+        .rest_counterpart("POST", ENABLE)
         .build()
         .map_err(|error| ModuleError(error.to_string()))?,
     );
@@ -557,14 +623,16 @@ pub(crate) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     add_read_routes(out, &rule, &page)?;
     add_create_route(out, &rule, &new_rule)?;
     add_update_route(out, &rule, &new_rule)?;
+    add_enable_route(out, &rule, &new_rule)?;
     add_disable_route(out, &rule)?;
     add_delete_route(out)?;
     add_read_tools(out, &rule, &page, list_input_schema(), get_input_schema())?;
+    let update_input = update_input_schema();
     add_write_tools(
         out,
         &rule,
         new_rule,
-        update_input_schema(),
+        &update_input,
         change_input_schema(),
         delete_output_schema(),
     )
