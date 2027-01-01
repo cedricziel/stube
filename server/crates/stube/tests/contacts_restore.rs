@@ -31,7 +31,7 @@ const SHARES: &str = "/api/v1/shares";
 const SCOPES: &str = "core:read core:write contacts:read contacts:write";
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const FORBIDDEN: &str = "urn:stube:problem:forbidden";
-const CONFLICT: &str = "urn:stube:problem:conflict";
+const UNREADABLE: &str = "urn:stube:problem:contacts:unreadable";
 const FULL: &str = "urn:stube:problem:insufficient-storage";
 const PRIVATE: &str = "/dav/contacts/private/";
 const APRIL: [(&str, &str); 3] = [
@@ -1044,7 +1044,7 @@ async fn an_unreadable_contact_is_refused_and_stays() {
     let assert_refused = |reply: &Reply, tool: bool| {
         if tool {
             let problem = reply.tool_problem();
-            assert_eq!(problem["type"], CONFLICT, "{}", reply.text);
+            assert_eq!(problem["type"], UNREADABLE, "{}", reply.text);
             assert_eq!(problem["status"], 409, "{}", reply.text);
             let detail = problem["detail"].as_str().unwrap_or_default();
             assert!(
@@ -1055,7 +1055,7 @@ async fn an_unreadable_contact_is_refused_and_stays() {
         } else {
             assert_eq!(
                 (reply.status, reply.problem()),
-                (409, CONFLICT),
+                (409, UNREADABLE),
                 "{}",
                 reply.text
             );

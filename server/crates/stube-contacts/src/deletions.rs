@@ -19,7 +19,7 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
-use http::{HeaderMap, Method};
+use http::{HeaderMap, Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Value, json};
 use stube_sdk::{
@@ -114,9 +114,16 @@ fn internal() -> Problem {
     Problem::core(CoreProblem::Internal)
 }
 
+/// Has a type of its own, because the gateway answers a repeated request with `conflict` while
+/// the first one still runs.
 fn unreadable_kept() -> Problem {
-    Problem::core(CoreProblem::Conflict)
-        .with_detail("This contact cannot be read and so cannot be restored.")
+    Problem::module(
+        "contacts",
+        "unreadable",
+        StatusCode::CONFLICT,
+        "Unreadable contact",
+    )
+    .with_detail("This contact cannot be read and so cannot be restored.")
 }
 
 fn timestamp(time: OffsetDateTime) -> Result<String, Problem> {
@@ -684,7 +691,7 @@ pub(crate) fn contribute(out: &mut stube_sdk::Contributions) -> Result<(), Modul
                 "content":named("ContactCard")},
             "403":{"description":"The caller cannot change what is in the address book"},
             "404":{"description":"Unknown or hidden address book or deletion, or the 30 days are over"},
-            "409":{"description":"The kept contact cannot be read and so cannot be restored"},
+            "409":{"description":"`urn:stube:problem:contacts:unreadable`: the kept contact cannot be read and so cannot be restored. `urn:stube:problem:conflict`: the first request with this `Idempotency-Key` still runs"},
             "507":{"description":"The address book is full"}
         }}))
     .map_err(|e| ModuleError(e.to_string()))?;
