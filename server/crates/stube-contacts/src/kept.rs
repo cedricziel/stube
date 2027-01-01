@@ -107,6 +107,33 @@ pub(crate) async fn keep(
     Ok((id, revision))
 }
 
+/// The newest deletion of a contact in one book that `caller` could restore, as its text.
+///
+/// # Errors
+/// Fails on a database error.
+pub(crate) async fn last_deleted(
+    tx: &mut HouseholdTx,
+    place: Place,
+    caller: Uuid,
+    uid: &str,
+) -> Result<Option<String>, Problem> {
+    sqlx::query_scalar(
+        "SELECT payload FROM kept_cards
+         WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2
+           AND uid=$3 AND reason='deleted'
+           AND kept_at > now() - interval '30 days'
+           AND (seen_by IS NULL OR $4 = ANY(seen_by))
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(tx.household().uuid())
+    .bind(place.column())
+    .bind(uid)
+    .bind(caller)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(database_error)
+}
+
 /// Turns what was deleted of a contact into earlier versions of it, now that it is in the
 /// book again as `live`. A list leaves out a deletion whose contact is there, so nobody could
 /// restore it. A deletion that says the same stays left out. Looks at the newest

@@ -691,6 +691,107 @@ async fn changed_after_it_was_deleted() {
     f.stop().await;
 }
 
+/// Writes a contact whose note has an escaped semicolon, deletes it and sends it once more as
+/// Thunderbird does, with a second backslash. Returns what was deleted and what was sent.
+fn deleted_with_semicolon(phone: &Phone, path: &str) -> (String, String) {
+    let note = |text: &str| card_3_with("gone-card", "Gone", &format!("NOTE:{text}\r\n"));
+    let deleted = note(r"Tea\; milk");
+    create_dav(phone, path, &deleted);
+    assert_eq!(delete_without_condition(phone, path).status, 204);
+    (deleted, note(r"Tea\\; milk"))
+}
+
+fn assert_stored_as_sent(phone: &Phone, path: &str, sent: &str) {
+    let reply = put_without_condition(phone, path, sent);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    assert!(reply.headers.contains_key("etag"), "{:?}", reply.headers);
+    assert_eq!(phone.send("GET", path, &[], "").text, sent);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn semicolon_stays_after_a_deletion() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let path = format!("{BOOK}gone.vcf");
+    let (deleted, sent) = deleted_with_semicolon(&anna.phone, &path);
+    let reply = put_without_condition(&anna.phone, &path, &sent);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    assert!(
+        !reply.headers.contains_key("etag"),
+        "the repaired text differs from the sent bytes: {:?}",
+        reply.headers
+    );
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, deleted);
+
+    // The last deletion decides, not an older one.
+    let real = deleted.replace(r"Tea\;", r"C:\\; and\;");
+    let etag = card_row(&f, "gone.vcf", None).await.unwrap().etag;
+    let changed = anna
+        .phone
+        .send("PUT", &path, &[("If-Match", &quoted(etag)), VCARD], &real);
+    assert_eq!(changed.status, 204, "{}", changed.text);
+    assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    assert_stored_as_sent(&anna.phone, &path, &real);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn real_backslash_stays_in_a_new_contact() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    // Another contact that was deleted says nothing about this one.
+    deleted_with_semicolon(&anna.phone, &format!("{BOOK}gone.vcf"));
+    let new = card_3_with("new-card", "New", "NOTE:C:\\\\; and \\; more\r\n");
+    assert_stored_as_sent(&anna.phone, &format!("{BOOK}new.vcf"), &new);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unseen_deletion_changes_nothing() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let club = anna.add(&f, "Club");
+    let path = format!("{}gone.vcf", people::folder(&club));
+    let (_, sent) = deleted_with_semicolon(&anna.phone, &path);
+
+    // Who cannot write there gets the answer for a contact that never was there.
+    let viewer = Person::new(&f, f.new_member().await).await;
+    share(&anna, &f, &club, &viewer, "viewer");
+    let outsider = Person::new(&f, f.new_member().await).await;
+    let never = format!("{}never.vcf", people::folder(&club));
+    for (who, status) in [(&viewer, 403), (&outsider, 404)] {
+        let gone = put_without_condition(&who.phone, &path, &sent);
+        assert_eq!(gone.status, status, "{}", gone.text);
+        let other = card_3_with("never-card", "Never", "");
+        assert_same_answer(&gone, &put_without_condition(&who.phone, &never, &other));
+    }
+
+    // An editor since after the deletion does not learn of it, also not by what is stored.
+    let editor = Person::new(&f, f.new_member().await).await;
+    share(&anna, &f, &club, &editor, "editor");
+    assert_stored_as_sent(&editor.phone, &path, &sent);
+
+    // Another book and another household have their own deletions.
+    let shared_path = format!("{BOOK}gone.vcf");
+    let (_, sent) = deleted_with_semicolon(&anna.phone, &shared_path);
+    let second = anna.add(&f, "Second");
+    let second_path = format!("{}gone.vcf", people::folder(&second));
+    assert_stored_as_sent(&anna.phone, &second_path, &sent);
+    f.join_other().await;
+    let away = f.token(
+        "user",
+        "core:read core:write contacts:read contacts:write",
+        "/api",
+        f.other,
+    );
+    let put = bearer_dav(&f, &away, "PUT", &shared_path, &[VCARD], &sent);
+    assert_eq!(put.status, 201, "{}", put.text);
+    assert!(put.headers.contains_key("etag"), "{:?}", put.headers);
+    let read = bearer_dav(&f, &away, "GET", &shared_path, &[], "");
+    assert_eq!(read.text, sent);
+    f.stop().await;
+}
+
 /// What can come back, which REST and the assistant both say.
 fn listed(f: &Fixture, who: &Person, book: &str) -> Value {
     let rest = who.send(

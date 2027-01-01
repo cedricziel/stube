@@ -279,6 +279,22 @@ impl Books {
         .map_err(database_error)
     }
 
+    /// The text of the contact in `source` as it was last deleted from this book, if the caller
+    /// could restore it.
+    ///
+    /// # Errors
+    /// Fails on a database error.
+    pub(crate) async fn last_deleted(
+        &mut self,
+        place: Place,
+        source: &str,
+    ) -> Result<Option<String>, Problem> {
+        match Card::parse(source) {
+            Some(card) => kept::last_deleted(&mut self.tx, place, self.caller, card.uid()).await,
+            None => Ok(None),
+        }
+    }
+
     /// Replace the locked card, keeping the version that was there as a replaced version.
     ///
     /// # Errors
