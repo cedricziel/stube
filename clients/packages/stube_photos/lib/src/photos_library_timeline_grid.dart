@@ -120,7 +120,8 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
   /// Checked photos, or null outside selection mode.
   final Set<String>? selectedIds;
 
-  /// Starts selection from a loaded month's heading.
+  /// Starts selection from a loaded month's heading. While selecting, the button is away but keeps
+  /// its room, so that no photo moves under the finger.
   final ValueChanged<String>? onSelect;
 
   /// Opens or selects a still.
@@ -755,7 +756,9 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     switch (row.kind) {
       case PhotosTimelineRowKind.month:
         final shown = items?.length ?? month.count;
-        final select = month.selectable ? widget.onSelect : null;
+        final select = month.selectable && widget.selectedIds == null
+            ? widget.onSelect
+            : null;
         return Padding(
           padding: headingPadding,
           child: _PhotosLibraryMonthBlock(
