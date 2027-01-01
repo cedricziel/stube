@@ -147,6 +147,15 @@ The web share panel SHALL change the role of a share listed with an `etag` throu
 - **WHEN** X picks a role for Y after another manager changed Y's share
 - **THEN** the panel says so and shows the role the other manager set
 
+### Requirement: Share panel marks the link just made
+
+The web share panel SHALL mark the newest link in its list as just made for as long as it shows that link's address.
+
+#### Scenario: Another link exists already
+
+- **WHEN** X makes a second link for F in the panel
+- **THEN** only the second link is marked as just made, and after a third one only the third
+
 ### Requirement: Shares may expire
 
 A share request MAY include `expires_at` in the future; the grant SHALL stop at that time. A request without `expires_at` SHALL make the share permanent.

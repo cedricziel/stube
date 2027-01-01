@@ -141,4 +141,55 @@ describe("SharePanel for links alone", () => {
     expect(await password()).toBeTruthy();
     expect(make()).toBeTruthy();
   });
+
+  it.each([false, true])(
+    "marks_the_newest_link_while_its_address_is_shown, people: %s",
+    async (people) => {
+      const made: ReturnType<typeof linkOf>[] = [linkOf(null)];
+      const ctx = createTestContext({
+        api: {
+          "POST /api/v1/authz/check": { allowed: true },
+          "GET /api/v1/household/members": { items: [] },
+          [`GET /api/v1/shares?object=${object}&limit=200`]: { items: [] },
+          [`GET /api/v1/share-links?object=${object}&limit=200`]: () =>
+            Response.json({ items: made, next_cursor: null }),
+          "POST /api/v1/share-links": () => {
+            const id = `stube:core:link:new-${String(made.length)}`;
+            made.push({ ...linkOf(null), id });
+            return Response.json(
+              { id, url: `https://stube.example/s/#${id}` },
+              { status: 201 },
+            );
+          },
+        },
+      });
+      render(SharePanel, {
+        ctx,
+        object: OBJECT,
+        formats: { date: (iso: string) => iso.slice(0, 10) },
+        people,
+      });
+      const marks = () =>
+        screen
+          .getAllByText(/Expires 2026/)
+          .map((line) => line.textContent.trim().startsWith("Just made · "));
+      await screen.findByText(/Expires 2026/);
+      expect(marks()).toEqual([false]);
+
+      if (!people)
+        await userEvent.click(screen.getByRole("button", { name: "New link" }));
+      await userEvent.click(make());
+      await waitFor(() => {
+        expect(marks()).toEqual([false, true]);
+      });
+
+      // The next one is the newest then, and the only one marked.
+      if (!people)
+        await userEvent.click(screen.getByRole("button", { name: "New link" }));
+      await userEvent.click(make());
+      await waitFor(() => {
+        expect(marks()).toEqual([false, false, true]);
+      });
+    },
+  );
 });

@@ -90,7 +90,12 @@
 <div class="link-photo">
   {#if picture}
     <img src={picture.url} alt={texts.photo} />
-    <Button variant="primary" onclick={download}>{texts.download}</Button>
+    <div class="download">
+      <Button variant="primary" aria-describedby="smaller" onclick={download}>
+        {texts.download}
+      </Button>
+      <p class="note" id="smaller">{texts.smaller}</p>
+    </div>
   {:else if phase === "opening"}
     <Spinner label={texts.opening} />
   {:else if phase === "gone" || phase === "unshowable"}
@@ -119,8 +124,17 @@
     min-block-size: 0;
     object-fit: contain;
   }
+  .download {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-2);
+  }
   p {
     margin: 0;
     text-align: center;
+  }
+  .note {
+    color: var(--ink-muted);
+    font: var(--type-meta);
   }
 </style>

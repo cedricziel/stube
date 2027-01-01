@@ -879,6 +879,11 @@ A single-asset link principal SHALL get that photo's server-made derivatives, na
 - **WHEN** a member with `share` on the file creates a viewer link for the photo and an outsider redeems it
 - **THEN** the outsider can fetch the preview, `GET /api/photos/v1/assets/{id}` has exactly `id`, `kind`, `state`, `width` and `height`, and `/original` is 403
 
+#### Scenario: The visitor knows that the download is a smaller copy
+
+- **WHEN** the page of a photo link shows the photo
+- **THEN** it says under the download button that this is a smaller copy of the photo
+
 #### Scenario: Nothing of the photo's metadata leaves
 
 - **WHEN** a photo carrying a position, camera, author and caption is derived
