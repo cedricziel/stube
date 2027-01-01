@@ -2529,6 +2529,51 @@
         ],
         "type": "object"
       },
+      "CalendarRestoredEvent": {
+        "description": "An event after it was restored.",
+        "properties": {
+          "calendar": {
+            "description": "The global ID of the calendar that it is in.",
+            "type": "string"
+          },
+          "etag": {
+            "description": "The new revision, to send in `If-Match`.",
+            "type": "string"
+          },
+          "event": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CalendarEventFields",
+                "description": "Null for an event whose fields cannot be read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_reminder": {
+            "description": "Whether a calendar app rings for it, as `reminders` of the event says in full.",
+            "type": "boolean"
+          },
+          "ical": {
+            "description": "The whole event as iCalendar text.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The event's global ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "etag",
+          "calendar",
+          "ical",
+          "event",
+          "has_reminder"
+        ],
+        "type": "object"
+      },
       "CalendarRevision": {
         "properties": {
           "etag": {
@@ -4210,6 +4255,68 @@
           "due_on",
           "assignee",
           "revision"
+        ],
+        "type": "object"
+      },
+      "EventDeletion": {
+        "description": "An event that can come back from one calendar.",
+        "properties": {
+          "id": {
+            "description": "The deletion ID that brings it back.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "kept_at": {
+            "type": "string"
+          },
+          "name": {
+            "description": "The name that the list shows.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "`deleted` when the event was removed, `replaced` for an earlier version.",
+            "type": "string"
+          },
+          "restorable_until": {
+            "type": "string"
+          },
+          "starts_at": {
+            "description": "The day of the event: a date for a whole day, else a UTC time as RFC 3339. Null when\nit cannot be read.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "reason",
+          "kept_at",
+          "restorable_until",
+          "starts_at"
+        ],
+        "type": "object"
+      },
+      "EventDeletionPage": {
+        "description": "One page of deleted events.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EventDeletion"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -13316,6 +13423,195 @@
         ]
       }
     },
+    "/api/calendar/v1/calendars/{id}/deletions": {
+      "get": {
+        "operationId": "listEventDeletions",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next_cursor of the page before",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows for each page, 50 by default, at most 200",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventDeletionPage"
+                }
+              }
+            },
+            "description": "What was deleted or replaced in the calendar in the last 30 days, the newest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "The caller cannot change what is in the calendar"
+          },
+          "404": {
+            "description": "Unknown, deleted or hidden calendar"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/calendars/{id}/deletions/{deletion}/restore": {
+      "post": {
+        "description": "Bring back an event or an earlier version deleted from this calendar in the last 30 days. When an event with the same UID is there, its current version is kept as a replaced version first",
+        "operationId": "restoreCalendarEvent",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The deletion's UUID from the list of deletions",
+            "in": "path",
+            "name": "deletion",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarRestoredEvent"
+                }
+              }
+            },
+            "description": "The restored event. The quoted ETag identifies this revision",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "description": "The caller cannot change what is in the calendar"
+          },
+          "404": {
+            "description": "Unknown or hidden calendar or deletion, or the 30 days are over"
+          },
+          "409": {
+            "description": "The kept event cannot be read (urn:stube:problem:calendar:unreadable), or a request with the same Idempotency-Key is still running (urn:stube:problem:conflict)"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "507": {
+            "description": "The calendar is full"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
     "/api/calendar/v1/calendars/{id}/display": {
       "patch": {
         "description": "Hides a calendar or gives it another colour, for the caller only. Nobody else learns of it",
@@ -14022,7 +14318,7 @@
     },
     "/api/calendar/v1/events/{id}": {
       "delete": {
-        "description": "Deletes the event with all its days, one of them, or one and all following ones",
+        "description": "Deletes the event with all its days, one of them, or one and all following ones. A whole event stays for 30 days and can be restored; deleting one day or this and all following days is an edit and keeps nothing",
         "operationId": "deleteCalendarEvent",
         "parameters": [
           {
@@ -14072,7 +14368,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Deleted. An ETag identifies the revision when other days are left"
+            "description": "Deleted. A whole event stays for 30 days and can be restored. An ETag identifies the revision when other days are left"
           },
           "401": {
             "content": {

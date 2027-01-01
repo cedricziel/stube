@@ -124,6 +124,28 @@ class CalendarApi {
             CalendarCollections.fromJson(json as Map<String, dynamic>),
       );
 
+  /// listEventDeletions
+  Future<EventDeletionPage> listEventDeletions({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<EventDeletionPage>(
+    '/api/calendar/v1/calendars/${id}/deletions',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) => EventDeletionPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listEventDeletions, all pages.
+  Stream<EventDeletion> listEventDeletionsAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/calendar/v1/calendars/${id}/deletions',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => EventDeletion.fromJson(json as Map<String, dynamic>),
+  );
+
   /// moveCalendarEvent
   Future<CalendarMovedEvent> moveCalendarEvent({
     required String id,
@@ -161,6 +183,18 @@ class CalendarApi {
         '/api/calendar/v1/calendars/${id}/restore',
         decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
       );
+
+  /// restoreCalendarEvent
+  Future<CalendarRestoredEvent> restoreCalendarEvent({
+    required String id,
+    required String deletion,
+    String? ifMatch,
+  }) => _client.post<CalendarRestoredEvent>(
+    '/api/calendar/v1/calendars/${id}/deletions/${deletion}/restore',
+    ifMatch: ifMatch,
+    decode: (json) =>
+        CalendarRestoredEvent.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setCalendarAddress
   Future<CalendarInfo> setCalendarAddress({
