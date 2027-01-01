@@ -53,6 +53,9 @@ class _PersonQuestionDialogState extends State<PersonQuestionDialog> {
   String Function(PeopleWords says)? _message;
   bool _sending = false;
 
+  /// Whether the account may not do it, so that the question is over.
+  bool _refused = false;
+
   Future<void> _send() async {
     if (_sending) return;
     setState(() {
@@ -72,6 +75,7 @@ class _PersonQuestionDialogState extends State<PersonQuestionDialog> {
           StubeProblem(status: 403) when refused != null => refused,
           _ => (says) => says.failedAgain,
         };
+        _refused = refused != null && _message == refused;
       });
     }
   }
@@ -88,7 +92,7 @@ class _PersonQuestionDialogState extends State<PersonQuestionDialog> {
         title: widget.title(says),
         confirmLabel: widget.confirm(says),
         cancelLabel: says.cancel,
-        onConfirm: _sending ? null : () => unawaited(_send()),
+        onConfirm: _sending || _refused ? null : () => unawaited(_send()),
         onCancel: _sending ? null : () => Navigator.pop(context),
         body: Column(
           mainAxisSize: MainAxisSize.min,

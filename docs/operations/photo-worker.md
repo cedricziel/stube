@@ -204,7 +204,7 @@ When you delete a photo for good, its numbers are deleted with it.
 
 Stube can also find the people in your photos. This is off until somebody who manages the household switches it on, for the photos of everybody in it. Ask the people in your photos first.
 
-1. Open **System → Search**, switch on **Recognise people in photos** and confirm. In the Photos app and in Hub, open **Albums → My albums → People** and choose **Switch on**.
+1. On the web, open **System → Search**, switch on **Recognise people in photos** and confirm. Or, in the Photos app or in Hub, open **Albums → My albums → People**, choose **Switch on** and confirm.
 2. Wait while Stube looks through the photos. Like the first reading, this can take hours.
 3. Open **Photos → People** on the web. Choose somebody marked **Who is this?**, then **Add name**. In the Photos app and in Hub, **People** is under **Albums → My albums**, above the albums.
 

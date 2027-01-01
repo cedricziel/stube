@@ -154,8 +154,18 @@ class _PeoplePageState extends State<PeoplePage> {
     }
   }
 
-  /// Reads what is missing.
-  Future<void> _readAgain() => Future.wait([_ask(), _load()]);
+  /// Reads everything anew, as what was read before can be old by now.
+  Future<void> _readAgain() {
+    setState(() {
+      _reads++;
+      _people.clear();
+      _next = null;
+      _read = _loading = false;
+      _recognition = null;
+      _asked = _asking = false;
+    });
+    return Future.wait([_ask(), _load()]);
+  }
 
   /// Switches face recognition on or off after a question.
   Future<void> _switch({required bool on}) async {
@@ -182,14 +192,6 @@ class _PeoplePageState extends State<PeoplePage> {
     _question = null;
     if (!sent || !_current) return;
     // Also without an answer: it may have been done.
-    setState(() {
-      _reads++;
-      _people.clear();
-      _next = null;
-      _read = _loading = false;
-      _recognition = null;
-      _asked = _asking = false;
-    });
     await _readAgain();
   }
 
@@ -274,7 +276,10 @@ class _PeoplePageState extends State<PeoplePage> {
       ),
       tryAgain: photosSignInEnded(widget.session)
           ? null
-          : (label: PeopleWords.of(context).tryAgain, onPressed: _readAgain),
+          : (
+              label: PeopleWords.of(context).tryAgain,
+              onPressed: _people.isEmpty ? _readAgain : _load,
+            ),
     );
   }
 

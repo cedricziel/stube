@@ -472,6 +472,20 @@ void main() {
     expect(find.text('Switch on'), findsOneWidget);
   });
 
+  testWidgets('trying_again_also_finds_who_came_meanwhile', (tester) async {
+    server
+      ..people = []
+      ..faces = {'enabled': true, 'data': 'stored'};
+    await start(tester);
+    server.statusOffline = true;
+    await tap(tester, row);
+    server
+      ..statusOffline = false
+      ..people = [_Server._person(2, 'Ben')];
+    await tap(tester, find.text('Try again'));
+    expect(find.text('Ben'), findsOneWidget);
+  });
+
   testWidgets('who_may_not_switch_any_more_is_told_so', (tester) async {
     server
       ..people = []
@@ -485,6 +499,8 @@ void main() {
       find.text('Only somebody who manages the household can change this.'),
       findsOneWidget,
     );
+    await tap(tester, find.widgetWithText(FilledButton, 'Switch on').last);
+    expect(server.where('PATCH', '/settings/'), hasLength(1));
   });
 
   testWidgets('only_an_admin_with_a_worker_is_offered_recognition', (

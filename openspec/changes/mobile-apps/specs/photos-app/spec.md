@@ -1361,7 +1361,7 @@ While the person has a live link to a photo, the foot of My albums SHALL show "S
 
 ### Requirement: People in Albums
 
-While Stube found somebody in photos the account may see, My albums SHALL show a row "People" in the Photos app and Hub. It opens the people as round pictures with their name or "Who is this?", those in the most photos first, and each opens their photos by month. There a member SHALL add, change or take away the name. A guest, a member of a household with faces switched off and an older server get no row and no message.
+While Stube found somebody in photos the account may see, My albums SHALL show a row "People" in the Photos app and Hub. It opens the people as round pictures with their name or "Who is this?", those in the most photos first, and each opens their photos by month. There a member SHALL add, change or take away the name. A guest, a member who does not manage a household with faces switched off, and an older server get no row and no message.
 
 #### Scenario: A member names somebody
 
@@ -1411,6 +1411,11 @@ Somebody who manages the household SHALL find the row "People" also while nobody
 
 - **WHEN** no answer to the switch comes
 - **THEN** the question says so, and after closing it the page shows how the household is set now
+
+#### Scenario: The right was taken away
+
+- **WHEN** an admin lost that right before confirming the switch
+- **THEN** the question says that only somebody who manages the household can change this, and does not offer to send it again
 
 #### Scenario: The server does not say how it is
 
