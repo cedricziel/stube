@@ -38,6 +38,7 @@ const generalOAuthApp = OAuthApp(
     'music',
     'tasks',
     'tables',
+    'workflows',
     'calendar',
     'contacts',
   ],
