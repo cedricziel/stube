@@ -55,6 +55,8 @@
   import MorePhotos from "./MorePhotos.svelte";
   import { showInFiles } from "./asset.ts";
   import DayHeading from "./DayHeading.svelte";
+  import { linkSharing } from "./link-share.ts";
+  import PhotoLink from "./PhotoLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import SelectionBar from "./SelectionBar.svelte";
   import Viewer from "./Viewer.svelte";
@@ -1009,6 +1011,10 @@
       : []),
     ...menuOf(allowedOf(actions)),
   ]);
+  const shareCtx = linkSharing();
+  /** The photo whose menu asked for a link to it. */
+  let linked: TimelineAsset | null = $state.raw(null);
+  let linking = $state(false);
   const menuItems = $derived.by(() => {
     if (!menu) return [];
     const { asset } = menu;
@@ -1056,6 +1062,18 @@
               hint: "F",
               onselect: () => void favouriteOne(asset),
             },
+            ...(shareCtx && asset.kind === "photo"
+              ? [
+                  {
+                    id: "link",
+                    label: windowTexts.viewer.shareLink,
+                    onselect: () => {
+                      linked = asset;
+                      linking = true;
+                    },
+                  },
+                ]
+              : []),
             {
               id: "files",
               label: windowTexts.details.showInFiles,
@@ -1269,6 +1287,14 @@
       if (!open) menu = null;
     }}
   />
+  {#if shareCtx && linked}
+    <PhotoLink
+      bind:open={linking}
+      ctx={shareCtx}
+      id={linked.id}
+      motion={linked.has_motion === true}
+    />
+  {/if}
   {#if canAdd}
     <AddToAlbum bind:open={adding} {api} {signal} ids={addIds} ondone={added} />
   {/if}

@@ -37,7 +37,9 @@ async function open(
   route: string,
   role = "owner",
   read: () => Response | Promise<Response> = () =>
-    json({ source: { file: FILE } }),
+    json({ state: "ready", source: { file: FILE } }),
+  may = true,
+  first: object = {},
 ) {
   await page.viewport(1280, 800);
   const element = document.createElement("div");
@@ -55,6 +57,10 @@ async function open(
   };
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, location.origin);
+    if (url.pathname === "/api/v1/authz/check")
+      return Promise.resolve(json({ allowed: may }));
+    if (url.pathname === "/api/v1/share-links")
+      return Promise.resolve(json({ items: [], next_cursor: null }));
     if (init?.method && init.method !== "GET") {
       const body = JSON.parse(
         typeof init.body === "string" ? init.body : "null",
@@ -69,10 +75,15 @@ async function open(
         json({ buckets: [{ key: "2026-07", count: 2, etag: '"a"' }] }),
       );
     if (url.pathname.includes("/timeline/buckets/"))
-      return Promise.resolve(json({ items: [photo(1), photo(2)] }));
+      return Promise.resolve(
+        json({ items: [{ ...photo(1), ...first }, photo(2)] }),
+      );
     if (url.pathname.endsWith("/assets"))
       return Promise.resolve(
-        json({ items: [photo(1), photo(2)], next_cursor: null }),
+        json({
+          items: [{ ...photo(1), ...first }, photo(2)],
+          next_cursor: null,
+        }),
       );
     if (/\/v1\/assets\/[^/]+$/.test(url.pathname)) {
       reads.push(url.pathname);
@@ -162,6 +173,7 @@ describe("The menu of an item", () => {
       "Add to album",
       "Favourite F",
       "Archive",
+      "Share link",
       "Show in Files",
     ]);
     await choose(/^\s*Favourite/);
@@ -313,6 +325,7 @@ describe("The menu of an item", () => {
       "Set as album cover",
       "Add to album",
       "Favourite F",
+      "Share link",
       "Show in Files",
       "Remove from album",
     ]);
@@ -394,4 +407,56 @@ describe("The menu of an item", () => {
     expect(opened).toEqual([]);
     expect(toasts).toEqual([]);
   });
+
+  const linkDialog = () =>
+    waitFor(() => {
+      const found = document.querySelector<HTMLElement>("dialog[open]");
+      if (!found?.textContent.includes("Share link"))
+        throw new Error("no dialog");
+      return found;
+    });
+
+  it.each(["/", `/albums/${encodeURIComponent(ALBUM)}`])(
+    "shares_that_photo_by_link_at_%s",
+    async (route) => {
+      await open(route);
+      await rightClick(1);
+      await choose(/Share link/);
+
+      const dialog = await linkDialog();
+      await waitFor(() => {
+        expect(dialog.textContent).toContain("a smaller copy");
+        expect(dialog.textContent).toContain("Create link");
+      });
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => {
+        expect(document.activeElement).toBe(listbox());
+      });
+    },
+  );
+
+  it("says_that_a_photo_may_not_be_shared_and_makes_no_link", async () => {
+    await open("/", "owner", undefined, false);
+    await rightClick(0);
+    await choose(/Share link/);
+
+    const dialog = await linkDialog();
+    await waitFor(() => {
+      expect(dialog.textContent).toContain(
+        "You can't share this photo by link.",
+      );
+    });
+    expect(dialog.textContent).not.toContain("Create link");
+  });
+
+  it.each(["/", `/albums/${encodeURIComponent(ALBUM)}`])(
+    "offers_no_link_for_a_video_at_%s",
+    async (route) => {
+      await open(route, "owner", undefined, true, { kind: "video" });
+      await rightClick(0);
+
+      expect(offered()).not.toContain("Share link");
+      expect(offered()).toContain("Show in Files");
+    },
+  );
 });

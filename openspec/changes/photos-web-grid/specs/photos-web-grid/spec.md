@@ -68,12 +68,22 @@ In the timeline and in an album, a right click or a long press on an item, or th
 
 ### Requirement: What the menu offers
 
-The menu SHALL offer only the actions that exist there and that the person may do: Open, Select, Set as album cover, Add to album, Favourite or Unfavourite, Archive or Unarchive, Show in Files for a photo of the person's own library, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item. Key hints SHALL NOT show where nothing can hover.
+The menu SHALL offer only the actions that exist there and that the person may do: Open, Select, Set as album cover, Add to album, Favourite or Unfavourite, Archive or Unarchive, Share link for a still and Show in Files for what is the person's own, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item. Key hints SHALL NOT show where nothing can hover.
 
 #### Scenario: An album of one's own
 
 - **WHEN** the owner asks for the menu of a photo of theirs in an album
-- **THEN** it offers Open, Select, Set as album cover, Add to album, Favourite, Show in Files and Remove from album
+- **THEN** it offers Open, Select, Set as album cover, Add to album, Favourite, Share link, Show in Files and Remove from album
+
+#### Scenario: A link from the menu
+
+- **WHEN** a member chooses Share link in the menu of a photo
+- **THEN** the dialog of the viewer opens over the grid, and the grid has focus once it closes
+
+#### Scenario: A photo the member may not share
+
+- **WHEN** a member chooses Share link for a photo that was only shared with them to look at
+- **THEN** the dialog says that they can't share it by link and offers no link to make
 
 #### Scenario: The file of a photo
 
