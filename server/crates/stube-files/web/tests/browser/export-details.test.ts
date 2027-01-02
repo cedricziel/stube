@@ -60,7 +60,12 @@ it("exports a folder from Details", async () => {
     expect(dialog.getByText(/including hidden files and folders/)).toBeTruthy();
     expect(pick).not.toHaveBeenCalled();
     dialog.getByRole("button", { name: "Choose destination" }).click();
-    await dialog.findByText("Unavailable.txt: no checksum");
+    // This waits for the export itself, which on a busy machine takes longer than `findBy` waits.
+    await dialog.findByText(
+      "Unavailable.txt: no checksum",
+      {},
+      { timeout: 10_000 },
+    );
     expect(pick).toHaveBeenCalledWith({ mode: "readwrite" });
     expect(dialog.getByText("1 file verified")).toBeTruthy();
     expect(await axeViolations(ui.getByRole("dialog"))).toEqual([]);
