@@ -45,6 +45,25 @@ For each asset Photos SHALL generate a `thumb` (within 512 × 512, WebP), a `pre
 - **WHEN** an asset is reprocessed
 - **THEN** its previous derivative blobs are released in the transaction that references the new ones
 
+### Requirement: A transparent picture can be seen in every size
+
+When a photo has transparent parts, Photos SHALL put one opaque ground under them in the thumbnail, the preview, every extra format and the placeholder: white when what is drawn is mostly dark, black when it is mostly light. The choice SHALL be made once per photo, so all its pictures agree. The original SHALL stay as it is, and an opaque photo SHALL get no ground. A transparent part too small for the placeholder to show MAY stay transparent in formats that can hold it.
+
+#### Scenario: Dark lines
+
+- **WHEN** a PNG with black lines and no background is indexed
+- **THEN** its `thumb` and `preview` show the lines on white, and its placeholder has no transparency
+
+#### Scenario: Light logo
+
+- **WHEN** a PNG with a white logo and no background is indexed
+- **THEN** its `thumb` and `preview` show the logo on black
+
+#### Scenario: Opaque photo with an alpha channel
+
+- **WHEN** a PNG that has an alpha channel but no transparent part is indexed
+- **THEN** its pictures look as they would without the alpha channel
+
 ### Requirement: Derivatives are served with negotiation and immutable caching
 
 `GET /api/photos/v1/assets/{id}/thumbnail/{variant}` SHALL serve, to principals with `view`, the stored format best matching `Accept`, with `Vary: Accept` and the blob hash as `ETag`; with `v` equal to the hash prefix it SHALL be cacheable as `private, max-age=31536000, immutable`, else `private, no-cache`. A missing derivative SHALL answer 404 `urn:stube:problem:photos:derivative-unavailable` with `state` `pending` or `failed`.

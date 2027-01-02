@@ -20,7 +20,9 @@ use crate::extract::effective_sidecar;
 use crate::intelligence::{AssetRef, Hook, PhotoIntelligence, Wants};
 use crate::mounted::Lease;
 use crate::timeline::AssetKind;
+use ground::Ground;
 
+mod ground;
 mod sandbox;
 
 pub(crate) const DERIVE_KIND: &str = "photos.derive";
@@ -958,8 +960,11 @@ async fn render_derivatives(
 ) -> Result<(Vec<Output>, Option<Vec<u8>>), DeriveFailure> {
     let mut outputs = Vec::new();
     let mut thumbhash = None;
+    // Decided by the first picture, the WebP thumbnail, for all that follow.
+    let mut ground = None;
     for (variant, max_side, default_format) in [("thumb", 512, "webp"), ("preview", 1920, "jpeg")] {
-        let (rendered, hash) = render_variant(context, variant, max_side, default_format).await?;
+        let (rendered, hash) =
+            render_variant(context, variant, max_side, default_format, &mut ground).await?;
         if thumbhash.is_none() {
             thumbhash = hash;
         }
@@ -976,6 +981,7 @@ async fn render_variant(
     variant: &'static str,
     max_side: u32,
     default_format: &str,
+    ground: &mut Option<Ground>,
 ) -> Result<(Vec<Output>, Option<Vec<u8>>), DeriveFailure> {
     let Some((target_width, target_height)) =
         target_dimensions(context.displayed.0, context.displayed.1, None, max_side)
@@ -991,9 +997,16 @@ async fn render_variant(
         if !seen.insert(format.clone()) {
             continue;
         }
-        if let Some((output, hash)) =
-            render_format(context, variant, (target_width, target_height), &format).await?
+        let target = (target_width, target_height);
+        let mut rendered = render_format(context, variant, target, &format, *ground).await?;
+        if ground.is_none()
+            && let Some((_, Some(hash))) = &rendered
+            && let Some(needed) = Ground::under(hash)
         {
+            *ground = Some(needed);
+            rendered = render_format(context, variant, target, &format, *ground).await?;
+        }
+        if let Some((output, hash)) = rendered {
             outputs.push(output);
             if thumbhash.is_none() {
                 thumbhash = hash;
@@ -1008,43 +1021,44 @@ async fn render_format(
     variant: &'static str,
     dimensions: (u32, u32),
     format: &str,
+    ground: Option<Ground>,
 ) -> Result<Option<(Output, Option<Vec<u8>>)>, DeriveFailure> {
     let Some((extension, format_name, mime, save_options)) = format_spec(format) else {
         return Ok(None);
     };
-    let file_name = format!("{variant}.{extension}");
-    let path = context.output_dir.join(&file_name);
-    let output_arg = format!("{}[{save_options}]", path.display());
     let primary_thumb = is_primary_thumb(variant, format);
-    sandbox::run(
-        context.config,
-        context.job,
-        sandbox::SandboxRequest {
-            executable: context.vips,
-            stage: if variant == "thumb" {
-                "thumbnail"
-            } else {
-                "preview"
-            },
-            input: context.source,
-            output_dir: context.output_dir,
-            arguments: vec![
-                "thumbnail".into(),
-                context.source.display().to_string(),
-                output_arg,
-                dimensions.0.to_string(),
-                "--height".into(),
-                dimensions.1.to_string(),
-                "--size".into(),
-                "down".into(),
-                // Parallel HEIC tile decoding can exhaust the sandbox's address space.
-                "--vips-concurrency=1".into(),
-            ],
-            thumbhash_image: primary_thumb.then_some(file_name.as_str()),
-            thumbhash_output: primary_thumb.then_some("thumbhash.bin"),
-        },
-    )
-    .await?;
+    let (file_name, hash_name) = match ground {
+        None => (format!("{variant}.{extension}"), "thumbhash.bin"),
+        Some(_) => (
+            format!("{variant}-ground.{extension}"),
+            "thumbhash-ground.bin",
+        ),
+    };
+    let output_arg = format!(
+        "{}[{save_options}]",
+        context.output_dir.join(&file_name).display()
+    );
+    let hash = primary_thumb.then_some((file_name.as_str(), hash_name));
+    if let Some(ground) = ground {
+        // `thumbnail` cannot put a colour under the picture; without loss, so that the picture
+        // is compressed once, as an opaque one is.
+        let clear = context.output_dir.join(format!("{variant}-clear.webp"));
+        let clear_arg = format!("{}[lossless,strip]", clear.display());
+        let arguments = thumbnail_arguments(context.source, clear_arg, dimensions);
+        run_vips(context, variant, context.source, arguments, None).await?;
+        let arguments = vec![
+            "flatten".into(),
+            clear.display().to_string(),
+            output_arg,
+            "--background".into(),
+            ground.level().into(),
+            "--vips-concurrency=1".into(),
+        ];
+        run_vips(context, variant, &clear, arguments, hash).await?;
+    } else {
+        let arguments = thumbnail_arguments(context.source, output_arg, dimensions);
+        run_vips(context, variant, context.source, arguments, hash).await?;
+    }
     let bytes = context
         .output_directory
         .read_regular_file(&file_name, OUTPUT_LIMIT)
@@ -1061,7 +1075,7 @@ async fn render_format(
         Some(
             context
                 .output_directory
-                .read_regular_file("thumbhash.bin", 25)
+                .read_regular_file(hash_name, 25)
                 .await
                 .map_err(|_| DeriveFailure::Permanent("decode-failed"))?,
         )
@@ -1083,10 +1097,60 @@ async fn render_format(
     )))
 }
 
+fn thumbnail_arguments(source: &Path, output: String, dimensions: (u32, u32)) -> Vec<String> {
+    vec![
+        "thumbnail".into(),
+        source.display().to_string(),
+        output,
+        dimensions.0.to_string(),
+        "--height".into(),
+        dimensions.1.to_string(),
+        "--size".into(),
+        "down".into(),
+        // Parallel HEIC tile decoding can exhaust the sandbox's address space.
+        "--vips-concurrency=1".into(),
+    ]
+}
+
+/// Runs libvips on `input`; `hash` names the picture to make a placeholder from, and its file.
+async fn run_vips(
+    context: &RenderContext<'_>,
+    variant: &str,
+    input: &Path,
+    arguments: Vec<String>,
+    hash: Option<(&str, &str)>,
+) -> Result<(), DeriveFailure> {
+    sandbox::run(
+        context.config,
+        context.job,
+        sandbox::SandboxRequest {
+            executable: context.vips,
+            stage: if variant == "thumb" {
+                "thumbnail"
+            } else {
+                "preview"
+            },
+            input,
+            output_dir: context.output_dir,
+            arguments,
+            thumbhash_image: hash.map(|(image, _)| image),
+            thumbhash_output: hash.map(|(_, output)| output),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 fn format_spec(format: &str) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
     match format {
         "webp" => Some(("webp", "webp", "image/webp", "Q=75,strip")),
-        "jpeg" => Some(("jpg", "jpeg", "image/jpeg", "Q=85,strip,interlace")),
+        // The background is for a transparent part too small for the placeholder to show.
+        "jpeg" => Some((
+            "jpg",
+            "jpeg",
+            "image/jpeg",
+            "Q=85,strip,interlace,background=255",
+        )),
         "avif" => Some(("avif", "avif", "image/avif", "Q=50,strip")),
         _ => None,
     }

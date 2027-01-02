@@ -1246,6 +1246,131 @@ pub(crate) mod tests {
         );
     }
 
+    /// A PNG of 640 by 480 pixels with a grid of thin lines, or one filled with `behind`.
+    fn drawing(line: [u8; 4], behind: [u8; 4]) -> Vec<u8> {
+        let picture = image::RgbaImage::from_fn(640, 480, |x, y| {
+            let drawn = x % 64 >= 62 || y % 48 >= 46;
+            image::Rgba(if drawn { line } else { behind })
+        });
+        let mut png = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    /// Every picture made of `png`, in every format, and the photo's placeholder.
+    async fn derive_png(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        png: Vec<u8>,
+    ) -> (Vec<Bytes>, Vec<u8>) {
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "image/png",
+            "Plan.png",
+            png.len(),
+        )
+        .await;
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET width = 640, height = 480 WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let blobs = Arc::new(MemoryBlobs::default());
+        let mut config = crate::test_support::pairing_off();
+        config["derivatives"] = json!({"extra_formats": ["avif", "webp", "jpeg"]});
+        let ctx = context_with_config(
+            config,
+            db,
+            Arc::new(FixtureContent {
+                bytes: png,
+                etag: "etag-v1".to_owned(),
+                media_type: "image/png".to_owned(),
+                offline: false,
+                sidecars: vec![],
+            }),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
+            Arc::new(JobsRecorder::default()),
+            Arc::new(EventRecorder::default()),
+            Arc::<MemoryBlobs>::clone(&blobs),
+        );
+        let control = Arc::new(JobControl);
+        let job = JobCtx::new(JobId::new(), "photos.derive", Some(home), 1, control);
+        let payload = json!({"asset": asset, "content_version": 1}).to_string();
+        let outcome = registered_derive_handler(ctx).run(job, payload).await;
+        assert_eq!(outcome, JobOutcome::Done);
+        let mut tx = crate::test_support::begin(db, home).await;
+        let placeholder: Vec<u8> = sqlx::query_scalar(
+            "SELECT thumbhash FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let stored = blobs.0.lock().unwrap().values().cloned().collect();
+        (stored, placeholder)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_puts_one_ground_under_every_picture_of_a_drawing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+        for (name, line, behind, ground) in [
+            ("dark lines", black, [0; 4], 255_u8),
+            ("light lines", white, [0; 4], 0),
+            (
+                "opaque, with an alpha channel",
+                black,
+                [90, 90, 90, 255],
+                90,
+            ),
+        ] {
+            let (stored, placeholder) = derive_png(db, home, drawing(line, behind)).await;
+
+            // A thumbnail and a preview, each as WebP, JPEG and AVIF.
+            assert_eq!(stored.len(), 6, "{name}");
+            let mut seen = 0;
+            for bytes in &stored {
+                if bytes.get(4..12) == Some(b"ftypavif") {
+                    let alpha = b"auxiliary:alpha";
+                    let has_alpha = bytes.windows(alpha.len()).any(|part| part == alpha);
+                    // An opaque photo keeps the channel it came with.
+                    assert_eq!(has_alpha, behind[3] == 255, "{name}: the AVIF");
+                    continue;
+                }
+                let picture = image::load_from_memory(bytes).unwrap();
+                assert!(!picture.color().has_alpha(), "{name}");
+                // The middle of the first field of the grid.
+                let (x, y) = (picture.width() / 20, picture.height() / 20);
+                let image::Rgb(found) = *picture.to_rgb8().get_pixel(x, y);
+                assert!(
+                    found.iter().all(|value| value.abs_diff(ground) <= 6),
+                    "{name}: {found:?}"
+                );
+                seen += 1;
+            }
+            assert_eq!(seen, 4, "{name}");
+            assert_eq!(
+                placeholder[2] & 0x80,
+                0,
+                "{name}: the placeholder is opaque"
+            );
+        }
+    }
+
     async fn assert_pending_photo_thumbnail(
         ctx: &ModuleCtx,
         db: &stube_db::Db,
