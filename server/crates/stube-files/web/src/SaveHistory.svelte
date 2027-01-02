@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button, Dialog, Icon, listMembers, Spinner } from "@stube/ui";
-  import type { ModuleContext } from "@stube/sdk";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
+  import { INSUFFICIENT_STORAGE } from "@stube/upload";
   import { onMount, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import {
@@ -237,8 +238,11 @@
         retry = true;
       } else if (refusedWith(error, "urn:stube:problem:not-found")) {
         gone();
-      } else if (refusedWith(error, "urn:stube:problem:insufficient-storage")) {
-        message = t.problems.full;
+      } else if (
+        error instanceof ProblemError &&
+        error.type === INSUFFICIENT_STORAGE
+      ) {
+        message = t.problems.full(error);
       } else {
         message = t.problems.unsure;
       }

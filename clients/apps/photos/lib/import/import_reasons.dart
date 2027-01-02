@@ -83,6 +83,21 @@ abstract final class ImportReasons {
       'Not enough space in Stube. Free some, then retry.',
       byItself: false,
     ),
+    // The same with the level the server named, so that the words say which is full.
+    'insufficient_storage:account': ImportReason(
+      'Your Stube storage is full. Free up space, then retry.',
+      byItself: false,
+    ),
+    'insufficient_storage:household': ImportReason(
+      'Your household’s Stube storage is full. Ask the people in your '
+      'household to free up space, then retry.',
+      byItself: false,
+    ),
+    'insufficient_storage:instance': ImportReason(
+      'The Stube server is full. Ask the person who runs your Stube to make '
+      'space, then retry.',
+      byItself: false,
+    ),
     // Needs the person.
     'sign_in_required': _signIn,
     'access': _signIn,

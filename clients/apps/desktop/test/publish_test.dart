@@ -56,6 +56,7 @@ void main() {
   var putRefusal = 0;
   var accessRestored = false;
   var locked = false;
+  String? full;
   final storedPutRefusals = <String, http.Response>{};
   var version = 1;
   var body = 'train';
@@ -95,6 +96,7 @@ void main() {
     putRefusal = 0;
     accessRestored = false;
     locked = false;
+    full = null;
     storedPutRefusals.clear();
     body = 'train';
     final hold = Completer<void>();
@@ -120,6 +122,18 @@ void main() {
             ].where((e) => request.body.contains(e['blake3']!)).toList(),
             'absent': <String>[],
           });
+        }
+        if (full != null && request.url.path.endsWith('/uploads')) {
+          return http.Response(
+            jsonEncode({
+              'type': 'urn:stube:problem:insufficient-storage',
+              'title': 'Insufficient storage',
+              'status': 507,
+              'scope': full,
+            }),
+            507,
+            headers: {'content-type': 'application/problem+json'},
+          );
         }
         if (request.method == 'PUT') {
           requests.add(request);
@@ -213,6 +227,47 @@ void main() {
   }
 
   String unquote(String value) => value.substring(1, value.length - 1);
+
+  for (final (scope, said) in [
+    (
+      'account',
+      'Your storage is full. Delete files for good or ask a household admin '
+          'for more space.',
+    ),
+    (
+      'household',
+      "This household's storage is full. Ask a household admin for more "
+          'space.',
+    ),
+    (
+      'instance',
+      'The server is out of space. Ask whoever runs it to make room.',
+    ),
+  ]) {
+    test('full_storage_says_which_and_keeps_the_edit_$scope', () async {
+      full = scope;
+      draft.writeAsStringSync('ship');
+      final notices = <String>[];
+      await pair.check(report: notices.add);
+      expect(
+        notices.single,
+        'Upload pending. $said It stays on this computer. "Trip.txt"',
+      );
+      expect(draft.readAsStringSync(), 'ship');
+      expect(pending()!['bytes'], base64Encode(utf8.encode('ship')));
+      expect(
+        spaceWords(
+          StubeProblem(
+            type: 'urn:stube:problem:insufficient-storage',
+            title: 'Insufficient storage',
+            status: 507,
+            extensions: {'scope': scope},
+          ),
+        ),
+        said,
+      );
+    });
+  }
 
   for (final status in [403, 404]) {
     test(

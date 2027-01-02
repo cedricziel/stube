@@ -1,3 +1,4 @@
+import type { ProblemError } from "@stube/sdk";
 import { upload } from "./upload-en.ts";
 import { write } from "./write-en.ts";
 
@@ -119,7 +120,10 @@ export const note = {
       `Your text may already be in ${title}, but Stube never confirmed it. It is still here, in the list of notes.`,
     gone: "You can no longer open this note.",
     viewOnly: "You can view this note but not change it.",
-    full: "There isn't enough storage space.",
+    full: (problem: ProblemError): string =>
+      problem.extensions["scope"] === undefined
+        ? "There isn't enough storage space."
+        : upload.noSpace(problem),
     /** The server's own words for anything else. */
     other: (title: string) => `${title}.`,
   },

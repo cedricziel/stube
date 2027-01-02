@@ -637,6 +637,7 @@ Each failure SHALL be shown on the item or batch with its cause in plain words a
 
 - **WHEN** an upload answers 507 `urn:stube:problem:insufficient-storage` with a scope
 - **THEN** the batch pauses naming the exhausted scope and resumes when a retry succeeds
+- **AND** the words on screen say whose storage is full and what to do about it
 
 #### Scenario: File too large
 
