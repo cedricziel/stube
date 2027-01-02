@@ -153,7 +153,7 @@ test("at the usual size nothing moves", async () => {
   const field = ui.getByRole("searchbox");
   const find = ui.getByRole("button", { name: "Suchen" });
   expect(box(find).top).toBeLessThan(box(field).bottom);
-  expect(part(el, ".small").offsetWidth).toBe(48);
+  expect(part(el, ".small").offsetWidth).toBe(40);
   await userEvent.click(ui.getByRole("button", { name: /abspielen/ }));
   const player = await ui.findByRole("region", { name: "Player" });
   const title = part(player, ".title");

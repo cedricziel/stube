@@ -29,7 +29,7 @@
   import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
   import { artworkUrl } from "./artwork.ts";
-  import type { Now, PlayerHandle } from "./player.ts";
+  import { clock, type Now, type PlayerHandle } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
   let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } =
@@ -51,7 +51,8 @@
         Schemas["ArtistDetail"],
         "name" | "albums" | "appears_on" | "track_count"
       > &
-      Pick<Schemas["AlbumDetail"], "discs">
+      Pick<Schemas["AlbumDetail"], "discs"> &
+      Pick<Schemas["AlbumTrack"], "duration_ms" | "track_number">
   >;
   const client = $derived(createApiClient<paths>(ctx.api));
   let collection = $state("albums");
@@ -71,6 +72,10 @@
   let now = $state.raw<Now>();
   const albumTracks = $derived<Entry[]>(
     detail?.discs?.flatMap((disc) => disc.tracks) ?? [],
+  );
+  /** Of the longest number. A list of songs from many albums has none, and so no gap for them. */
+  const digits = $derived(
+    Math.max(0, ...albumTracks.map((t) => String(t.track_number ?? "").length)),
   );
 
   /** Counts what they chose to hear. An album that answers after a later choice stays silent. */
@@ -461,7 +466,11 @@
   >
     {#if artwork !== undefined}
       <span class="small">
-        <Cover src={artworkUrl(ctx.api, artwork, 128)} icon="music" />
+        <Cover
+          src={artworkUrl(ctx.api, artwork, 128)}
+          icon="music"
+          shape={item.id.split(":")[2] === "artist" ? "round" : "square"}
+        />
       </span>
     {/if}
     <span class="row">
@@ -481,16 +490,23 @@
   {const held = $derived(now?.id === item.id)}
   {const sounds = $derived(held && !now?.paused)}
   <div class={["track", { held }]} data-item={item.id}>
+    {#if digits}
+      <span class="number" style:--digits={digits}>
+        {item.track_number ?? ""}
+      </span>
+    {/if}
     <IconButton
       label={sounds ? t.pauseOne(item.title) : t.playOne(item.title)}
       icon={sounds ? "pause" : "play"}
-      size="lg"
       onclick={() => {
         if (held) player.toggle();
         else play(list, list.indexOf(item));
       }}
     />
     {@render entry(item, held)}
+    {#if item.duration_ms}
+      <span class="length">{clock(item.duration_ms / 1000)}</span>
+    {/if}
   </div>
 {/snippet}
 
@@ -511,7 +527,7 @@
     <nav aria-label={t.views.label}>
       {#each views as view (view)}
         <Button
-          variant={collection === view ? "primary" : "quiet"}
+          variant={collection === view ? "secondary" : "quiet"}
           aria-current={collection === view ? "page" : undefined}
           onclick={() => {
             ctx.navigate("/" + view);
@@ -582,10 +598,14 @@
           </div>
         </div>
       </div>
-      {#each detail.artists ?? [] as artist, position (position)}{@render entry(
-          artist,
-        )}{/each}
-      {#if detail.album}{@render entry(detail.album)}{/if}
+      {#if (detail.artists?.length ?? 0) > 0 || detail.album}
+        <div class="rows">
+          {#each detail.artists ?? [] as artist, position (position)}
+            {@render entry(artist)}
+          {/each}
+          {#if detail.album}{@render entry(detail.album)}{/if}
+        </div>
+      {/if}
       {#if detail.file_name}<p>{detail.file_name}</p>{/if}
       {#if detail.albums?.length}{@render albums(detail.albums)}{/if}
       {#if detail.appears_on?.length}
@@ -594,18 +614,22 @@
       {/if}
       {#each detail.discs ?? [] as disc (disc.number)}
         {#if (detail.discs?.length ?? 0) > 1}<h3>{t.disc(disc.number)}</h3>{/if}
-        {#each disc.tracks as track (track.id)}
-          {@render playable(track, albumTracks)}
-        {/each}
+        <div class="rows">
+          {#each disc.tracks as track (track.id)}
+            {@render playable(track, albumTracks)}
+          {/each}
+        </div>
       {/each}
     {:else}
       {#if collection === "albums"}
         {#if rows.length}{@render albums(rows)}{/if}
-      {:else}
-        {#each rows as row (row.id)}
-          {#if collection === "tracks"}{@render playable(row, rows)}
-          {:else}{@render entry(row)}{/if}
-        {/each}
+      {:else if rows.length}
+        <div class="rows">
+          {#each rows as row (row.id)}
+            {#if collection === "tracks"}{@render playable(row, rows)}
+            {:else}{@render entry(row)}{/if}
+          {/each}
+        </div>
       {/if}
       {#if loading}<Spinner label={t.loading} />
       {:else if cursor}
@@ -660,6 +684,12 @@
     gap: var(--space-2);
     padding: var(--space-3);
   }
+  /* The margins of the albums in Photos. */
+  @container (min-width: 560px) and (min-width: 35rem) {
+    .view {
+      padding: var(--space-4) var(--space-6);
+    }
+  }
   .view > :global(*) {
     flex: none;
   }
@@ -687,16 +717,32 @@
       inline-size: calc(var(--space-16) * 2);
     }
   }
+  /* Rows reach into the margin, so that their words start where the headings do. */
+  .rows {
+    display: flex;
+    flex-direction: column;
+    margin-inline: calc(-1 * var(--space-2));
+  }
   .small {
     flex: none;
-    inline-size: var(--space-12);
+    inline-size: var(--space-10);
   }
   .track {
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    /* Room for the bar of the held row, beside a hovered button. */
-    padding-inline-start: var(--space-1);
+    padding-inline: var(--space-2);
+  }
+  .number,
+  .length {
+    flex: none;
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+  .number {
+    min-inline-size: calc(var(--digits) * (1ch + var(--type-meta-tracking)));
   }
   /* A bar and a fill, so that colour is not the only sign. */
   .held {
@@ -713,7 +759,8 @@
     gap: var(--space-3);
     min-height: var(--control-lg);
     height: auto;
-    padding-block: var(--space-2);
+    /* With its border, as wide as the rows reach into the margin. */
+    padding: var(--space-1) calc(var(--space-2) - 1px);
     text-align: start;
   }
   nav,
@@ -732,12 +779,31 @@
     display: grid;
     flex: 1;
     text-align: start;
-    gap: var(--space-1);
     font: var(--type-meta);
   }
   .title {
     color: var(--ink);
-    font: var(--type-body-strong);
+    font: var(--type-body);
+  }
+  /* As in the list of Files: one line, with the artist in a column of its own. */
+  @container (min-width: 560px) and (min-width: 35rem) {
+    .row {
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      column-gap: var(--space-4);
+      align-items: baseline;
+    }
+    .small {
+      inline-size: var(--space-8);
+    }
+    .view :global(button.music-item) {
+      min-height: var(--control-md);
+      padding-block: 0;
+    }
+  }
+  @media (pointer: coarse) {
+    .view :global(button.music-item) {
+      min-height: var(--touch-target);
+    }
   }
   span {
     color: var(--ink-muted);
