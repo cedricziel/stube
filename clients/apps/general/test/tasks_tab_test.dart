@@ -24,6 +24,7 @@ import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'support/task_box.dart';
+import 'support/tasks_at.dart';
 
 class _Server extends NativeServer {
   _Server(super.households);
@@ -328,6 +329,7 @@ void main() {
             session: session,
             sessions: sessions,
             httpClient: server,
+            nativeModules: tasksAt(() => DateTime(2026, 12, 27, 12)),
             webSession: WebSessionCleanup(FakeCookieStore()),
             openInBrowser: (_) => fail('browser handoff'),
             offerPage: (page) async => offers.add(page),
@@ -833,7 +835,7 @@ void main() {
       await pickDate(t, '12/29/2026');
       await tap(t, 'Add');
       expect(server.assignedTo, 'own');
-      expect(find.text('2026-12-29'), findsOneWidget);
+      expect(find.text('Weekly · Dec 29'), findsOneWidget);
       expect(taskBox('Bins'), findsOneWidget);
       await t.tap(find.byTooltip('Edit Bins'));
       await t.pumpAndSettle();
@@ -1057,7 +1059,7 @@ void main() {
     expect(taskBoxes(done: true), findsOneWidget);
     await assign(t);
     await tick(t, 'Bins');
-    expect(find.text('Sam · 2027-01-05'), findsOneWidget);
+    expect(find.text('Weekly · Sam · Jan 5'), findsOneWidget);
     expect(taskBoxes(done: true), findsOneWidget);
   });
   testWidgets('weekly retry keeps the draft until confirmed', (t) async {
@@ -1070,7 +1072,7 @@ void main() {
     server.status = 200;
     await tap(t, 'Retry');
     expect(server.writes.last, server.writes.first);
-    expect(find.text('Sam · 2026-12-29'), findsOneWidget);
+    expect(find.text('Weekly · Sam · Dec 29'), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
   });
   testWidgets('in-flight add preserves key', (t) async {
@@ -1105,7 +1107,7 @@ void main() {
       'due_on': '2026-12-29',
       'take_over': true,
     });
-    expect(find.text('Sam · 2026-12-29'), findsOneWidget);
+    expect(find.text('Weekly · Sam · Dec 29'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(taskBox('Bins'), findsOneWidget);
   });

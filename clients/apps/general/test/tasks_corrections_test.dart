@@ -20,6 +20,7 @@ import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'support/refusing_client.dart';
 import 'support/task_box.dart';
+import 'support/tasks_at.dart';
 
 typedef _Row = Map<String, Object?>;
 
@@ -390,6 +391,7 @@ void main() {
   late AccountSessions sessions;
   late AccountSession session;
   late RefusingClient refusing;
+  late DateTime now;
   var signedOut = 0;
 
   /// The language of the running app, which a test can change under an open page.
@@ -413,6 +415,7 @@ void main() {
     });
     server = _Server(home);
     refusing = RefusingClient(server);
+    now = DateTime(2026, 12, 27, 12);
     signedOut = 0;
     final signed = await signInTo(phone, refusing);
     sessions = signed.sessions;
@@ -447,6 +450,7 @@ void main() {
           session: session,
           sessions: sessions,
           httpClient: refusing,
+          nativeModules: tasksAt(() => now),
           webSession: WebSessionCleanup(FakeCookieStore()),
           openInBrowser: (_) => fail('browser handoff'),
           onSignInAgain: () {},
@@ -754,6 +758,24 @@ void main() {
         expect(words.left, touch.right);
       }
       expect(find.text('Whoever completes it takes it over.'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a weekly task says when it is due', (t) async {
+    for (final (day, english, german) in [
+      (27, 'Dec 29', '29. Dez.'),
+      (28, 'Tomorrow', 'Morgen'),
+      (29, 'Today', 'Heute'),
+      (30, 'Overdue · Dec 29', 'Überfällig · 29. Dez.'),
+    ]) {
+      now = DateTime(2026, 12, day, 23, 30);
+      await open(t);
+      expect(find.text('Weekly · Sam · $english'), findsOneWidget);
+      await expectLater(t, meetsGuideline(textContrastGuideline));
+      spoken.value = StubeLanguage.german;
+      await t.pumpAndSettle();
+      expect(find.text('Jede Woche · Sam · $german'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     }
   });
@@ -1071,7 +1093,7 @@ void main() {
 
       await select(t, 'Einkaufen');
       german();
-      expect(find.text('Sam · 29.12.2026'), findsOneWidget);
+      expect(find.text('Jede Woche · Sam · 29. Dez.'), findsOneWidget);
       expect(
         find.textContaining('Alle in diesem Haushalt außer Gästen'),
         findsOneWidget,
@@ -1157,7 +1179,7 @@ void main() {
     await press(t, find.byType(DropdownButton<String>).last);
     await press(t, find.text('Alex').last);
     await tap(t, 'Save');
-    expect(find.text('Alex · 2026-12-22'), findsOneWidget);
+    expect(find.text('Weekly · Alex · Overdue · Dec 22'), findsOneWidget);
     expect(server.bodies.last, {
       'title': 'Recycling',
       'due_on': '2026-12-22',

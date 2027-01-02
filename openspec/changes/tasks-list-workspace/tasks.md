@@ -27,3 +27,4 @@ Chromium with a fresh disposable server and synthetic household at each size pas
 
 - [x] 4.1 Put a checkbox before each task in Hub's native Tasks, with its details right below the name. Start with `a single and a weekly task have the same row` and `a box waits for the change before it without turning grey` in `tasks_corrections_test.dart`. Update the household guide and its pictures.
 - [x] 4.2 Take several ticks in quick succession in Hub, as the web does. Start with the group `several ticks` in `tasks_corrections_test.dart` and with `task_ticks_test.dart`, which covers their end and signing in again.
+- [x] 4.3 Say in Hub that a task is weekly, who does it and when it is due in the web's words. Start with `a weekly task says when it is due` in `tasks_corrections_test.dart` and with `task_due_test.dart`, which covers other years and the days when the clocks change.
