@@ -379,6 +379,15 @@
     align-items: center;
     gap: var(--space-2);
   }
+  /* A browser with large text has a large rem too: the volume stays while there is room for it. */
+  @container (min-width: 640px) {
+    .controls {
+      grid-template-areas: "now" "seek" "transport" "volume";
+    }
+    .volume {
+      display: flex;
+    }
+  }
   @container (min-width: 40rem) {
     .controls {
       grid-template-areas:
@@ -390,6 +399,21 @@
     .volume {
       display: flex;
       justify-self: end;
+    }
+  }
+  /* Only a few words fit on a line: the buttons come first and the list keeps its room. */
+  @container (max-width: 14em) {
+    section {
+      flex: none;
+      box-sizing: border-box;
+      max-block-size: 60%;
+      overflow-y: auto;
+    }
+    .controls {
+      grid-template-areas: "transport" "seek" "now";
+    }
+    .cover {
+      display: none;
     }
   }
   [hidden] {

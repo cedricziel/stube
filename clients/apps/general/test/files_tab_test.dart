@@ -564,6 +564,26 @@ void main() {
     expect(server.handoffs, [homeId]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+  testWidgets('files_keeps_still_when_an_iphone_reduces_motion', (
+    tester,
+  ) async {
+    await open(tester);
+    await mountFiles(tester);
+    expect(page().pages.last.html, contains('"reducedMotion":false'));
+
+    final loads = page().pages.length;
+    // An iPhone reports its Reduce Motion apart from disabled animations.
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await idle(tester);
+    expect(
+      page().scripts.lastWhere((s) => s.contains('Push("theme"')),
+      contains('"reducedMotion":true'),
+    );
+    expect(page().pages, hasLength(loads));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('files_keeps_its_text_size_on_android', (tester) async {
     setTextSize(tester, 1.5);
     await open(tester);

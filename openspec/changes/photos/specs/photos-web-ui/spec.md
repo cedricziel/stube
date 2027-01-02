@@ -339,6 +339,34 @@ A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active ti
 - **WHEN** a member opens a video
 - **THEN** the viewer shows its player with the preview image as the poster, and nothing plays until the member starts it
 
+### Requirement: A photo lies on a dark ground
+
+The viewer SHALL show a photo or a video on the dark media ground in the light and the dark theme, with words and controls around it of at least 4.5:1 contrast. Details SHALL keep the theme of the app. Once the preview is drawn, nothing of its blurred placeholder SHALL be left around it. With more contrast chosen, the words on the dark ground SHALL get it too.
+
+#### Scenario: The light theme
+
+- **WHEN** a member with the light theme opens a photo and its details
+- **THEN** the photo, its title and the controls are on the dark ground, and the details are on a light one
+
+#### Scenario: A photo that has arrived
+
+- **WHEN** the preview of a photo with a placeholder has loaded
+- **THEN** only the dark ground is beside the photo
+
+### Requirement: A transparent picture can be seen
+
+A picture with transparent parts and dark lines SHALL lie on a light ground of exactly its own size in the viewer: as its blurred placeholder, as its preview and at actual size. Nothing beside it SHALL be light. An opaque photo SHALL show no light edge, also while it loads, and a picture with light lines SHALL stay on the dark ground.
+
+#### Scenario: A drawing
+
+- **WHEN** a member opens a PNG with black lines on a transparent ground
+- **THEN** the lines are on a light ground that ends where the picture ends, and the rest of the viewer stays dark
+
+#### Scenario: A white logo
+
+- **WHEN** a member opens a picture with white lines on a transparent ground
+- **THEN** the lines are on the dark ground
+
 ### Requirement: Canonical module-qualified routes open an asset and an album
 
 The bundle SHALL open the routes the Photos client surface publishes, module-relative: `/asset/{id}` shows that one asset in the viewer over the timeline, and `/album/{id}` shows that album as `/albums/{id}` does. `{id}` is the global id of the route's own kind as one path segment, read once. The old `/albums`, `/albums/{id}` and timeline paths SHALL keep working unchanged.
@@ -399,7 +427,12 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 
 ### Requirement: The viewer's controls stay in one row
 
-The viewer SHALL show its controls in one row. Where the viewer is too narrow for all of them as icons, it SHALL keep Info, "Favourite", "Share link", "More", Previous and Next, and "More" SHALL hold the others in this order: download, "Add to album", "Zoom", "Archive", then the album's own actions. A Live Photo SHALL keep its play button in place of Info, which goes behind "More". No control SHALL be missing at any width, and the keyboard SHALL work as on a wide viewer.
+The viewer SHALL show its controls in one row: beside the title on a wide viewer, under the picture on a phone. Where they do not fit as icons, it SHALL keep Info, "Favourite", "Share link" and "More", and "More" SHALL hold the others in this order: download, "Add to album", "Zoom", "Archive", the album's own actions. The album's actions SHALL show their words only where these fit. A Live Photo SHALL keep its play button in place of Info. No control SHALL be missing at any width or by keyboard.
+
+#### Scenario: A photo in a wide window
+
+- **WHEN** a member opens a photo in a window 1280 pixels wide
+- **THEN** the title and the controls are above the picture on one line, and nothing is under the picture
 
 #### Scenario: A photo on a phone
 
@@ -415,6 +448,15 @@ The viewer SHALL show its controls in one row. Where the viewer is too narrow fo
 
 - **WHEN** a member opens "Add to album" from "More" and closes it
 - **THEN** the focus is on "More"
+
+### Requirement: Previous and Next beside the picture
+
+The viewer SHALL show Previous and Next as round buttons at the two sides of the picture, halfway up: next to the picture on a wide viewer, over it on a phone. At the first and the last photo the button that leads nowhere SHALL stay in its place and say that it is off. Opening the viewer SHALL NOT put the focus on either.
+
+#### Scenario: Enter pressed twice
+
+- **WHEN** a member opens a photo with Enter on a phone-sized window and presses Enter again
+- **THEN** the same photo stays on screen
 
 ### Requirement: Photo zoom in the viewer
 
@@ -557,6 +599,15 @@ The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel wit
 
 - **WHEN** the viewport is 720 px wide or less with the panel open
 - **THEN** the panel sits below the preview and the page does not scroll horizontally
+
+### Requirement: The info panel closes from within
+
+The viewer's "Details" panel SHALL have a heading and its own Close. Closing the panel there SHALL put the focus back on what opened it: Info, or "More" where Info is behind it.
+
+#### Scenario: Close in the panel
+
+- **WHEN** a member opens "Info" and presses Close in the panel
+- **THEN** the panel goes, the photo stays open, and the focus is on Info
 
 ### Requirement: Viewer
 

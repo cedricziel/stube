@@ -45,6 +45,44 @@ For each asset Photos SHALL generate a `thumb` (within 512 × 512, WebP), a `pre
 - **WHEN** an asset is reprocessed
 - **THEN** its previous derivative blobs are released in the transaction that references the new ones
 
+### Requirement: A transparent picture can be seen in every size
+
+When a photo has transparent parts, Photos SHALL put one opaque ground under them in the thumbnail, the preview, every extra format and the placeholder: white when what is drawn is mostly dark, black when it is mostly light. The choice SHALL be made once per photo, so all its pictures agree. The original SHALL stay as it is, and an opaque photo SHALL get no ground. A transparent part too small for the placeholder to show MAY stay transparent in formats that can hold it.
+
+#### Scenario: Dark lines
+
+- **WHEN** a PNG with black lines and no background is indexed
+- **THEN** its `thumb` and `preview` show the lines on white, and its placeholder has no transparency
+
+#### Scenario: Light logo
+
+- **WHEN** a PNG with a white logo and no background is indexed
+- **THEN** its `thumb` and `preview` show the logo on black
+
+#### Scenario: Opaque photo with an alpha channel
+
+- **WHEN** a PNG that has an alpha channel but no transparent part is indexed
+- **THEN** its pictures look as they would without the alpha channel
+
+### Requirement: Photos from before get a ground once
+
+After an update Photos SHALL make the pictures again, once, of each finished photo whose placeholder is transparent, behind new uploads. The photo SHALL stay finished and keep its old pictures until the new ones replace them, and SHALL never count as waiting or failed for it. If making them fails, the old pictures SHALL stay. Other photos SHALL NOT be touched.
+
+#### Scenario: Plan from before the update
+
+- **WHEN** a finished photo has a transparent placeholder and the server is updated
+- **THEN** it stays in the timeline with its old pictures, and later shows new ones with a ground at a new address
+
+#### Scenario: Pictures that cannot be made again
+
+- **WHEN** the original of such a photo cannot be decoded any more
+- **THEN** the photo keeps its old pictures and its state, and is not tried again
+
+#### Scenario: No transparent photos
+
+- **WHEN** the server is updated and every placeholder is opaque
+- **THEN** no photo is read and no work is queued
+
 ### Requirement: Derivatives are served with negotiation and immutable caching
 
 `GET /api/photos/v1/assets/{id}/thumbnail/{variant}` SHALL serve, to principals with `view`, the stored format best matching `Accept`, with `Vary: Accept` and the blob hash as `ETag`; with `v` equal to the hash prefix it SHALL be cacheable as `private, max-age=31536000, immutable`, else `private, no-cache`. A missing derivative SHALL answer 404 `urn:stube:problem:photos:derivative-unavailable` with `state` `pending` or `failed`.

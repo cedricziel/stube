@@ -49,7 +49,7 @@ const choose = async (user: User) => {
 const ask = async (user: User) => {
   await user.click(
     (await choose(user)).getByRole("button", {
-      name: "Make a recovery link for Ada Lovelace",
+      name: "Make link: Ada Lovelace",
     }),
   );
   return within(
@@ -151,7 +151,7 @@ describe("Admin: recovery links", () => {
     await user.click(question.getByRole("button", { name: "Cancel" }));
     await user.click(
       screen.getByRole("button", {
-        name: "Make a recovery link for Bo Builder",
+        name: "Make link: Bo Builder",
       }),
     );
     const other = within(
@@ -180,7 +180,7 @@ describe("Admin: recovery links", () => {
     });
     const list = await choose(user);
     expect(
-      list.queryByRole("button", { name: "Revoke the link for Test User" }),
+      list.queryByRole("button", { name: "Revoke link: Test User" }),
     ).toBeNull();
     expect(list.queryByText("Gone Person")).toBeNull();
     expect(
@@ -188,7 +188,7 @@ describe("Admin: recovery links", () => {
     ).toBeTruthy();
     expect(
       list.queryByRole("button", {
-        name: "Make a recovery link for Test User",
+        name: "Make link: Test User",
       }),
     ).toBeNull();
   });
@@ -203,7 +203,7 @@ describe("Admin: recovery links", () => {
       },
     });
     const list = await choose(user);
-    const button = { name: "Revoke the link for Ada Lovelace" };
+    const button = { name: "Revoke link: Ada Lovelace" };
     await user.click(list.getByRole("button", button));
     await vi.waitFor(() => {
       expect(list.queryByRole("button", button)).toBeNull();
@@ -227,7 +227,7 @@ describe("Admin: recovery links", () => {
     });
     const list = await choose(user);
     await user.click(
-      list.getByRole("button", { name: "Revoke the link for Ada Lovelace" }),
+      list.getByRole("button", { name: "Revoke link: Ada Lovelace" }),
     );
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Ada Lovelace: this person has no unused recovery link",

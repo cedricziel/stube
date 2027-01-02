@@ -108,15 +108,16 @@ const dialog = () => {
   return found;
 };
 const controls = () => [
-  ...dialog().querySelectorAll<HTMLElement>(".head button, .actions button"),
+  ...dialog().querySelectorAll<HTMLElement>(
+    ".head button, .nav, .actions button",
+  ),
 ];
 const name = (el: Element) =>
   el.getAttribute("aria-label") ?? el.textContent.trim();
 const SLACK = 0.5;
 
-/** Every control of the viewer for an owner of a photo that shows all of them. */
-const EVERY = [
-  "Close",
+/** The tools for an owner of a photo that shows all of them. */
+const TOOLS = [
   "Info",
   "Play Live Photo",
   "Zoom",
@@ -124,9 +125,11 @@ const EVERY = [
   "Archive",
   "Add to album",
   "Download original",
-  "Previous photo",
-  "Next photo",
 ];
+const STEPS = ["Previous photo", "Next photo"];
+/** Every control in the order of the keyboard: a wide viewer has the tools beside the title. */
+const every = (width: number) =>
+  width > 720 ? [...TOOLS, "Close", ...STEPS] : ["Close", ...STEPS, ...TOOLS];
 
 describe.each([500, 1280])("The viewer's controls at %i px", (width) => {
   it.each([
@@ -138,12 +141,13 @@ describe.each([500, 1280])("The viewer's controls at %i px", (width) => {
       await openViewer(width, motion);
       await waitFor(() => {
         expect(controls().map(name)).toEqual(
-          EVERY.filter((label) => motion || label !== "Play Live Photo").map(
-            (label) =>
+          every(width)
+            .filter((label) => motion || label !== "Play Live Photo")
+            .map((label) =>
               motion && label === "Download original"
                 ? "Download original and motion"
                 : label,
-          ),
+            ),
         );
       });
       const box = dialog().getBoundingClientRect();
@@ -249,7 +253,7 @@ describe.each([500, 1280])("The viewer's controls at %i px", (width) => {
 
 const row = () => [
   ...dialog().querySelectorAll<HTMLElement>(
-    ".actions button:not([role='menuitem'])",
+    ".viewer-actions button:not([role='menuitem'])",
   ),
 ];
 const more = () => {
@@ -266,13 +270,13 @@ describe.each([320, 375, 390])("The viewer's one row at %i px", (width) => {
     [
       "an_ordinary_photo",
       false,
-      ["Info", "Favourite", "More", "Previous photo", "Next photo"],
+      ["Info", "Favourite", "More"],
       ["Download original", "Add to album", "Zoom", "Archive"],
     ],
     [
       "a_live_photo",
       true,
-      ["Play Live Photo", "Favourite", "More", "Previous photo", "Next photo"],
+      ["Play Live Photo", "Favourite", "More"],
       [
         "Download original and motion",
         "Info",
@@ -318,13 +322,7 @@ it("more_stays_in_the_window_with_text_twice_as_large", async () => {
 it("a_video_keeps_its_own_actions_in_one_row_or_behind_more", async () => {
   await openViewer(320, false, "video");
   await waitFor(() => {
-    expect(row().map(name)).toEqual([
-      "Info",
-      "Favourite",
-      "More",
-      "Previous photo",
-      "Next photo",
-    ]);
+    expect(row().map(name)).toEqual(["Info", "Favourite", "More"]);
   });
   expect(
     new Set(row().map((el) => Math.round(el.getBoundingClientRect().top))).size,
@@ -345,12 +343,10 @@ it("no_action_is_missing_at_any_width", async () => {
     "Download original and motion",
     "Favourite",
     "Info",
-    "Next photo",
     "Play Live Photo",
-    "Previous photo",
     "Zoom",
   ];
-  for (let width = 320; width <= 640; width += 20) {
+  for (let width = 320; width <= 1280; width += 40) {
     await page.viewport(width, 844);
     await waitFor(() => {
       const found = [...row(), ...entries()]

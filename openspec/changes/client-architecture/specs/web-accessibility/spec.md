@@ -67,6 +67,54 @@ Closing a window SHALL move focus to the next window in most-recently-used order
 - **WHEN** the user opens the launcher from the dock and presses Escape
 - **THEN** focus returns to the launcher button
 
+### Requirement: Text follows the browser's font size
+
+The desktop, its modules and the share page SHALL show text and spacing at the font size set in the browser, from 0.85 to 2 times the usual 16 px, and SHALL take up a change while the page is open. At the usual font size nothing SHALL differ. Inside a Stube app the text size of the phone SHALL decide instead.
+
+#### Scenario: Larger text in the browser
+
+- **WHEN** a person sets the font size of the browser to 24 px and opens Files or a shared link
+- **THEN** all text is one and a half times as large as usual
+
+#### Scenario: A change while the page is open
+
+- **WHEN** the person changes the font size in the browser's settings
+- **THEN** the text has the new size without loading the page again
+
+#### Scenario: More than the pages fit
+
+- **WHEN** the font size of the browser is 72 px
+- **THEN** text and spacing are twice as large as usual
+
+#### Scenario: A module in the Hub
+
+- **WHEN** the phone's text size is 1.2 and a module opens in the Hub
+- **THEN** its text is 1.2 times as large, whatever font size the phone's browser has
+
+### Requirement: Dialogs fit a phone with large text
+
+A dialog SHALL open at its title, also when it is taller than the screen and the focus is on a button further down. At 320 px and twice the usual text size it SHALL NOT scroll sideways, and the space beside it SHALL stay as it is at the usual size.
+
+#### Scenario: A long question
+
+- **WHEN** a person with twice the usual text size deletes a contact on a 320 px wide phone
+- **THEN** the dialog shows its title and the start of the question, and "Cancel" has the focus
+
+#### Scenario: A field further down
+
+- **WHEN** a dialog opens with the focus on a field below the edge of the screen, and the person types or the phone's keyboard opens
+- **THEN** the field comes into view
+
+#### Scenario: A date in a narrow field
+
+- **WHEN** a date with its year does not fit its field at twice the usual text size
+- **THEN** the year stands on a second line instead of being cut off
+
+#### Scenario: Shortcuts on a narrow phone
+
+- **WHEN** the same person opens the shortcut overview
+- **THEN** each shortcut stands above its action and both can be read without scrolling sideways
+
 ### Requirement: Screen readers get structure and announcements
 
 Windows SHALL be labelled regions named by their titles, the dock a labelled navigation toolbar, launcher and tray labelled dialogs, and minimised windows inert. A polite live region SHALL announce window open, close, focus and snap, and new notifications.

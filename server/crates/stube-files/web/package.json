@@ -38,7 +38,7 @@
     "@types/mdast": "4.0.4",
     "@vitest/browser-playwright": "5.1.2",
     "axe-core": "4.14.1",
-    "jsdom": "31.0.1",
+    "jsdom": "31.3.0",
     "playwright": "1.65.1",
     "vite": "catalog:",
     "vitest": "5.1.2"

@@ -70,14 +70,19 @@ bool _hasControlCharacters(String value) {
 enum _PublicationKind { unknown, failed, ready }
 
 class _PublicationState {
-  const _PublicationState._(this.kind, this.app);
+  const _PublicationState._(this.kind, this.app, {this.stale = false});
   const _PublicationState.unknown() : this._(_PublicationKind.unknown, null);
   const _PublicationState.failed() : this._(_PublicationKind.failed, null);
   const _PublicationState.ready(HouseholdApp? app)
     : this._(_PublicationKind.ready, app);
 
+  /// What was read before a refused sign-in. Nothing is changed on it.
+  const _PublicationState.stale(HouseholdApp? app)
+    : this._(_PublicationKind.ready, app, stale: true);
+
   final _PublicationKind kind;
   final HouseholdApp? app;
+  final bool stale;
 }
 
 class _PublishAttempt {
@@ -218,9 +223,17 @@ extension _TablesPublicationFlow on _TablesState {
       final state = await _readPublication(_api, tableId, live: live);
       if (state == null) return;
       _updateTables(() => _publication = state);
-    } on Object {
+    } on Object catch (error) {
       if (!live()) return;
-      _updateTables(() => _publication = const _PublicationState.failed());
+      final kept =
+          error is StubeProblem &&
+          error.status == 401 &&
+          _publication.kind == _PublicationKind.ready;
+      _updateTables(
+        () => _publication = kept
+            ? _PublicationState.stale(_publication.app)
+            : const _PublicationState.failed(),
+      );
     }
   }
 
@@ -396,11 +409,11 @@ class _PublicationControlsState extends State<_PublicationControls> {
       _PublicationKind.failed => (copy.checkPublishedAppsAgain, widget.onRetry),
       _PublicationKind.ready when widget.publication.app == null => (
         copy.publishAsApp,
-        () => unawaited(_openPublish()),
+        widget.publication.stale ? null : () => unawaited(_openPublish()),
       ),
       _PublicationKind.ready => (
         copy.removeApp,
-        () => unawaited(_openRemove()),
+        widget.publication.stale ? null : () => unawaited(_openRemove()),
       ),
     };
     return widget.builder(_menuEntry(label, run));

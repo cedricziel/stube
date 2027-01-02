@@ -34,7 +34,8 @@ A tag belongs to one account or to the household. The kind never changes.
 core.tags (household_id, id, owner_id NULL, name, name_key, colour NULL,
            created_by, created_at, owner_left_at NULL)
   -- owner_id NULL: a household tag
-  -- UNIQUE NULLS NOT DISTINCT (household_id, owner_id, name_key)
+  -- two unique indexes: (household_id, owner_id, name_key) for private tags,
+  -- (household_id, name_key) for those of the household
 core.tag_items (household_id, tag_id, subject, shown_as, added_by, added_at)
   -- PRIMARY KEY (household_id, tag_id, subject), index (household_id, subject)
 ```
@@ -226,12 +227,14 @@ the export itself contains. Nothing is written into the files.
 
 ### D13. Traces
 
-Creating, changing and deleting a household tag is in the household's audit log by ID. Private
-tags are in none. No tag makes an event or an activity. Logs never hold a name.
+No tag is in the audit log, which records who may see what. A tag changes nobody's access. No
+tag makes an event or an activity either. Logs never hold a name, so an error of the database
+is logged by its code only, and a name that is taken is found before the database refuses it.
 
 ### D14. Migration and rollback
 
-One migration adds the two tables and changes no data. To go back, restore the backup made
+Groups 1, 2 and 4 each add a migration for what they use: the tags, the tagged items, and when
+the owner left. None changes data. To go back, restore the backup made
 before the upgrade with the previous image. Exports keep their format version, because they
 only gain a file.
 

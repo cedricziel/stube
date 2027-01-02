@@ -1173,6 +1173,9 @@ mod tests {
             .answer("wrong.example", [first.addr().to_string()]);
         let egress = make_egress(lookup, policy(true, Vec::new()));
         let log = Captured::default();
+        // With a single subscriber, `tracing` asks only the thread that reaches a line first,
+        // so a test without one could switch the line off for the whole process.
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
         let subscriber = tracing_subscriber::fmt()
             .with_env_filter(tracing_subscriber::EnvFilter::new("stube_egress=trace"))
             .with_ansi(false)

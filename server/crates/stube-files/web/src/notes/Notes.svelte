@@ -11,6 +11,7 @@
     IconButton,
     ProblemView,
     Spinner,
+    textGrowth,
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
@@ -152,7 +153,7 @@
   }
   const rows = $derived(current?.rows(open) ?? []);
   /** Too narrow for the folders and a note beside each other. */
-  const narrow = $derived(width > 0 && width < 560);
+  const narrow = $derived(width > 0 && width < 560 * textGrowth());
 
   $effect(() => {
     ctx.window.setTitle(

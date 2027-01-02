@@ -491,8 +491,19 @@
     color: var(--accent-ink);
   }
 
+  /* In the dark theme a grey on which both black and white lines on a transparent ground can be seen.
+     It ends a pixel inside the picture, so that no line shows around one without transparent parts. */
+  :is(.badge, .glyph):has(> .preview)::before {
+    content: "";
+    position: absolute;
+    inset: 1px;
+    border-radius: calc(var(--radius-md) - 1px);
+    background: light-dark(transparent, #8c8c8c);
+  }
+
   /* It fills the icon's place exactly, so no row moves when it arrives. */
   .preview {
+    position: relative;
     inline-size: 100%;
     block-size: 100%;
     min-block-size: 0;

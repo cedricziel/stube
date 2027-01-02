@@ -14,6 +14,7 @@
     label,
     anchor,
     focus = "first",
+    invoker,
     at,
     ontoggle,
   }: {
@@ -26,6 +27,8 @@
     anchor?: string | undefined;
     /** The item that takes focus when the menu opens. */
     focus?: "first" | "last";
+    /** The button that opened the menu. In an app the browser gives no focus back to it. */
+    invoker?: (() => HTMLElement | undefined) | undefined;
     /**
      * A point of the window: the menu is a context menu, open there while this is set. It closes on
      * a press outside, a scroll, or when the window gets another width or less height than it had;
@@ -59,8 +62,9 @@
 
   function close(focusOpener: boolean): void {
     restore = focusOpener;
-    // At a point there is no invoker for the browser to give focus back to.
-    if (at && focusOpener) opener?.focus({ preventScroll: true });
+    // Before anything is chosen, as a dialog remembers what had the focus when it opened.
+    if (focusOpener)
+      (at ? opener : invoker?.())?.focus({ preventScroll: true });
     if (menu?.matches(":popover-open")) menu.hidePopover();
   }
 
@@ -221,15 +225,16 @@
     background: var(--surface-raised);
     box-shadow: var(--shadow-overlay);
   }
-  /* A phone can be too narrow for the menu on either side of its button. */
+  /* A phone can be too narrow for the menu on either side of its button, and with large text too
+     low for it above and below. */
   @media (max-width: 480px) and (min-height: 400px) {
     .menu {
       position-try-fallbacks:
         flip-block,
         flip-inline,
-        flip-block flip-inline,
         --edge,
-        flip-block --edge;
+        flip-block --edge,
+        --low-end;
     }
   }
   /* Along the window's edge. */

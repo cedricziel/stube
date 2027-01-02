@@ -15,6 +15,7 @@ import {
 import { picked, tile } from "./album-remove-selection-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { pageStatus, recordStatus } from "./status.ts";
+import { offersAction } from "./album-action-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -220,9 +221,7 @@ describe("Picked photos of an album", () => {
     server();
     await picked(1);
 
-    expect(
-      await screen.findByRole("button", { name: "Download album" }),
-    ).not.toBeNull();
+    await offersAction("Download album");
     expect(
       await within(bar()).findByRole("button", { name: "Download" }),
     ).not.toBeNull();

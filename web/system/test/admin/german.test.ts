@@ -92,7 +92,7 @@ describe("Admin in German", () => {
     expect(screen.getByRole("switch", { name: "Radio" })).toBeTruthy();
 
     await user.click(
-      screen.getByRole("button", { name: "Daten von Aufgaben löschen" }),
+      screen.getByRole("button", { name: "Daten löschen: Aufgaben" }),
     );
     const dialog = within(await screen.findByRole("dialog"));
     await user.type(

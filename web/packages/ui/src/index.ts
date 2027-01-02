@@ -6,6 +6,13 @@ export { default as Cover } from "./Cover.svelte";
 export { default as CoverGrid } from "./CoverGrid.svelte";
 export { default as Dialog } from "./Dialog.svelte";
 export { default as RestoreDialog } from "./RestoreDialog.svelte";
+export { default as RecentlyDeleted } from "./RecentlyDeleted.svelte";
+export type {
+  RecentlyDeletedOutcome,
+  RecentlyDeletedPage,
+  RecentlyDeletedRow,
+  RecentlyDeletedTexts,
+} from "./recently-deleted.ts";
 export { default as EmptyState } from "./EmptyState.svelte";
 export { default as GridView } from "./GridView.svelte";
 export { default as Icon } from "./Icon.svelte";
@@ -59,6 +66,7 @@ export type {
 export { focusedElement } from "./focus.ts";
 export { itemMenu, type ItemMenuOptions, type Point } from "./item-menu.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
+export { textGrowth } from "./text-growth.ts";
 export { tooOldToRepeat, unanswered } from "./retry.ts";
 export { catalogue } from "./texts/catalogue.ts";
 export { loadUiTexts, provideUiTexts, type UiTexts } from "./texts/index.ts";

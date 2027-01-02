@@ -45,14 +45,21 @@ class TaskSharePage extends StatefulWidget {
 
 enum _Access { see, change, stop }
 
+/// Words that are chosen when they are shown, so they follow a change of language.
+typedef _Words = String Function(ListShareTexts says);
+typedef _Name = String? Function(ListShareTexts says);
+
 class _TaskSharePageState extends State<TaskSharePage> {
   late final _sharing = SharingClient(widget.api);
   List<ObjectShare>? _shares;
   List<HouseholdMember> _members = const [];
   int? _tasks;
   bool _busy = false;
-  String? _notice;
+  _Words? _notice;
   bool _failed = false;
+
+  /// A later read was refused, so what is shown may be old and nothing is changed.
+  bool _stale = false;
 
   ListShareTexts get _says => HubTexts.ofScreen(context).listShare;
 
@@ -74,31 +81,51 @@ class _TaskSharePageState extends State<TaskSharePage> {
         _shares = read;
         _members = all;
         _tasks = count;
+        _stale = false;
       });
-    } on Object {
+    } on Object catch (error) {
       if (!mounted) return;
       setState(() {
+        _stale = _shares != null && _signInRefused(error);
+        if (_stale) return;
         _shares = null;
-        _notice = _says.notRead;
+        _notice = (says) => says.notRead;
         _failed = true;
       });
     }
   }
 
-  Future<void> _change(Future<void> Function() send, String done) async {
+  /// Whether every failed read was a refused sign-in. An ended one closes the page instead.
+  static bool _signInRefused(Object error) {
+    if (error
+        is! ParallelWaitError<
+          Object?,
+          (AsyncError?, AsyncError?, AsyncError?)
+        >) {
+      return false;
+    }
+    return [error.errors.$1, error.errors.$2].nonNulls.every(
+      (failed) => switch (failed.error) {
+        StubeProblem(status: 401) => true,
+        _ => false,
+      },
+    );
+  }
+
+  Future<void> _change(Future<void> Function() send, _Words done) async {
     setState(() {
       _busy = true;
       _notice = null;
     });
-    String? failure;
+    _Words? failure;
     try {
       await send();
     } on StubeProblem catch (problem) {
       failure = const {404, 412}.contains(problem.status)
-          ? _says.changedMeanwhile
-          : _says.notChanged;
+          ? (says) => says.changedMeanwhile
+          : (says) => says.notChanged;
     } on Object {
-      failure = _says.notChanged;
+      failure = (says) => says.notChanged;
     }
     if (!mounted) return;
     _notice = failure ?? done;
@@ -111,57 +138,65 @@ class _TaskSharePageState extends State<TaskSharePage> {
   bool _isAll(String subject) => subject == widget.household;
 
   /// The name of a member, or null for the household.
-  String? _nameOf(String subject) => _isAll(subject)
-      ? null
-      : _members
-                .where((member) => member.id == subject)
-                .firstOrNull
-                ?.displayName ??
-            _says.someone;
+  _Name _nameOf(String subject) {
+    if (_isAll(subject)) return (says) => null;
+    final name = _members
+        .where((member) => member.id == subject)
+        .firstOrNull
+        ?.displayName;
+    return (says) => name ?? says.someone;
+  }
 
-  Future<bool> _agrees(String title, String effect, String yes) async {
-    // The dialog is outside the screen, which knows the language.
-    final cancel = HubTexts.ofScreen(context).tasksTexts.cancel;
+  Future<bool> _agrees(_Words title, _Words effect, _Words yes) async {
     final agreed = await showStubeDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(effect),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(yes),
-          ),
-        ],
-      ),
+      builder: (context) {
+        final texts = HubTexts.ofScreen(context);
+        final says = texts.listShare;
+        return AlertDialog(
+          title: Text(title(says)),
+          content: Text(effect(says)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(texts.tasksTexts.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(yes(says)),
+            ),
+          ],
+        );
+      },
     );
     return agreed ?? false;
   }
 
   /// Asks what [subject] may do, and once more before they gain or lose something.
   Future<void> _choose(String subject, ObjectShare? share) async {
-    final says = _says;
     final name = _nameOf(subject);
-    final title = name ?? says.everyone;
+    String title(ListShareTexts says) => name(says) ?? says.everyone;
     final now = switch (share?.role) {
       null => null,
       'editor' => _Access.change,
       _ => _Access.see,
     };
-    String labelOf(_Access access) => access == _Access.stop
-        ? says.stop
-        : says.role(change: access == _Access.change);
+    String labelOf(BuildContext context, _Access access) {
+      final says = HubTexts.ofScreen(context).listShare;
+      return access == _Access.stop
+          ? says.stop
+          : says.role(change: access == _Access.change);
+    }
+
     final next = await showStubeChoiceSheet<_Access, _Access>(
       context: context,
-      title: title,
+      title: title(_says),
+      titleOf: (context) => title(HubTexts.ofScreen(context).listShare),
       choices: [_Access.see, _Access.change, if (share != null) _Access.stop],
-      labelOf: labelOf,
+      // Nothing filters these, which is all the sheet would use it for.
+      labelOf: (access) => access.name,
       row: (context, access) => ListTile(
-        title: Text(labelOf(access)),
+        title: Text(labelOf(context, access)),
         selected: access == now,
         trailing: access == now ? const StubeIcon('check') : null,
         onTap: () => Navigator.pop(context, access),
@@ -169,24 +204,29 @@ class _TaskSharePageState extends State<TaskSharePage> {
     );
     if (next == null || next == now || !mounted) return;
     if (next == _Access.stop) {
-      if (!await _agrees(says.stop, _loses(share!, name), says.stop)) return;
+      String stop(ListShareTexts says) => says.stop;
+      if (!await _agrees(stop, _loses(share!, name), stop)) return;
       if (!mounted) return;
-      await _change(() => _sharing.end(share.id), says.stopped(name));
+      await _change(
+        () => _sharing.end(share.id),
+        (says) => says.stopped(name(says)),
+      );
       return;
     }
     final change = next == _Access.change;
     // Less access takes nothing that a question could explain.
     if (share == null || change) {
+      final tasks = _tasks;
       final agreed = await _agrees(
         title,
-        says.gains(
-          name,
+        (says) => says.gains(
+          name(says),
           widget.name,
-          _tasks,
+          tasks,
           change: change,
           raised: share != null,
         ),
-        share == null ? says.share : says.give,
+        (says) => share == null ? says.share : says.give,
       );
       if (!agreed || !mounted) return;
     }
@@ -202,31 +242,31 @@ class _TaskSharePageState extends State<TaskSharePage> {
               audience: share?.audience,
             )
           : _sharing.changeRole(share.id, etag: etag, role: role),
-      share == null
-          ? says.shared(name)
-          : '$title: ${says.role(change: change)}.',
+      (says) => share == null
+          ? says.shared(name(says))
+          : '${title(says)}: ${says.role(change: change)}.',
     );
   }
 
-  String _loses(ObjectShare share, String? name) {
-    final says = _says;
+  _Words _loses(ObjectShare share, _Name name) {
     final shares = _shares ?? const <ObjectShare>[];
-    if (name == null) {
-      return [
-        says.loses(null),
-        if (shares.length > 1) says.namedKeep,
-      ].join(' ');
-    }
+    final several = shares.length > 1;
     final all = shares.where((other) => _isAll(other.subject)).firstOrNull;
     final guest = _members.any(
       (member) => member.id == share.subject && member.role == 'guest',
     );
-    return all == null || guest
-        ? says.loses(name)
-        : says.keeps(
-            name,
-            losesChanging: share.role == 'editor' && all.role != 'editor',
-          );
+    return (says) {
+      final who = name(says);
+      if (who == null) {
+        return [says.loses(null), if (several) says.namedKeep].join(' ');
+      }
+      return all == null || guest
+          ? says.loses(who)
+          : says.keeps(
+              who,
+              losesChanging: share.role == 'editor' && all.role != 'editor',
+            );
+    };
   }
 
   @override
@@ -240,7 +280,7 @@ class _TaskSharePageState extends State<TaskSharePage> {
     final notice = _notice;
     final side = EdgeInsets.symmetric(horizontal: tokens.space4);
     Widget row(String subject, ObjectShare? share) {
-      final name = _nameOf(subject);
+      final name = _nameOf(subject)(says);
       return ListTile(
         key: ValueKey(subject),
         title: Text(name ?? says.everyone),
@@ -253,7 +293,9 @@ class _TaskSharePageState extends State<TaskSharePage> {
             const StubeIcon('chevron-right'),
           ],
         ),
-        onTap: _busy ? null : () => unawaited(_choose(subject, share)),
+        onTap: _busy || _stale
+            ? null
+            : () => unawaited(_choose(subject, share)),
       );
     }
 
@@ -282,9 +324,14 @@ class _TaskSharePageState extends State<TaskSharePage> {
                 child: Semantics(
                   liveRegion: true,
                   child: _failed
-                      ? StubeMessageBlock.error(message: notice)
-                      : StubeMessageBlock.info(message: notice),
+                      ? StubeMessageBlock.error(message: notice(says))
+                      : StubeMessageBlock.info(message: notice(says)),
                 ),
+              ),
+            if (_stale)
+              Padding(
+                padding: side,
+                child: StubeStaleNotice(onRetry: () => unawaited(_read())),
               ),
             if (shares != null) ...[
               StubeSettingsGroup(

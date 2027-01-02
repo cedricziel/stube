@@ -80,6 +80,7 @@ Requires group 7.
 - [x] 8.2 Show the trash and restore from it. Prove with failing Swift tests: `trashShowsWhatTheServerHolds`, `restoreReturnsToItsFolder` and `aRepeatedDeletionStaysInTheTrash`.
 - [x] 8.3 Offer **Keep Downloaded** and **Stop Keeping Downloaded** in Finder's context menu. Prove with the failing Swift tests `keptFolderDownloadsItsFiles` and `aKeptFileIsToldOnceAlsoAfterARestart`, and with `test_finder_gets_its_own_menu_entries`.
 - [ ] 8.3a Keep a folder on a real Mac, go offline and open every file in it, also one that somebody added later. Restart the Mac, then stop keeping it. Check that Finder shows no second entry of its own. Record it in #3437.
+- [x] 8.4 Store anchors and kept items also for an identifier longer than a file name may be, and never let an expired anchor repeat without end. Build 11 stored neither on a real Mac and asked the server 14 times a second. Prove with failing Swift tests: `aPlaceWithLongIDsRemembersWhereItWas`, `aPlaceWithLongIDsRemembersWhatItKeeps` and `anAnchorOnlyExpiresWhenThereIsANewOne`.
 
 A member prepares a folder for a flight.
 
@@ -91,6 +92,7 @@ Requires group 7.
 - [ ] 9.2 Search the place on macOS 26 and later. Prove with failing Swift tests: `searchMatchesTheApi` and `searchShowsNothingHidden`.
 - [x] 9.3 Add **Open in Hub** to Finder's context menu. Prove with the failing tests `aFileOpensInHubByItsAddress` and `test_finder_gets_its_own_menu_entries`; `a_link_for_another_household_object_is_not_found` in `scheme_link_test.dart` covers a file that is gone.
 - [ ] 9.3a Use **Open in Hub** on a real Mac, with Hub closed and open, and in German. Record it in #3437.
+- [x] 9.3b Let a link open Files again when its page could not open before, such as right after Hub started. Prove with the failing test `a_link_opens_files_again_after_it_could_not_open` in `scheme_link_test.dart`.
 
 A member finds a file in Finder and opens its versions in Hub.
 

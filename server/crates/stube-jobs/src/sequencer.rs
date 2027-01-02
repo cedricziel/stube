@@ -14,8 +14,10 @@ use stube_db::{Db, InstanceTx};
 use stube_sdk::HouseholdId;
 use stube_sdk::events::EventId;
 use tokio::sync::watch;
+use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::held_back::{HeldBack, Note};
 use crate::metrics::EventMetrics;
 use crate::wakeup::{listen, wakeup};
 
@@ -126,6 +128,7 @@ pub async fn sequence(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
 /// batches come back full, and the lag gauge refreshed between passes.
 pub async fn run_sequencer(db: Db, metrics: EventMetrics, mut stop: watch::Receiver<bool>) {
     let mut listener = listen(&db, PRODUCED).await;
+    let mut held = HeldBack::default();
     loop {
         if *stop.borrow() {
             return;
@@ -146,7 +149,23 @@ pub async fn run_sequencer(db: Db, metrics: EventMetrics, mut stop: watch::Recei
         // Ready-but-blocked events (an open transaction holds the horizon) must be picked
         // up promptly: the notification that woke this pass will not come again.
         let blocked = match metrics.refresh_lag(&db).await {
-            Ok(lag) => lag > 0.0,
+            Ok(lag) => {
+                let age = Duration::try_from_secs_f64(lag).unwrap_or_default();
+                match held.note(age, Instant::now()) {
+                    Some(Note::Waiting) => {
+                        let events = waiting(&db).await.ok();
+                        tracing::warn!(
+                            seconds = age.as_secs(),
+                            events,
+                            "events wait for an open transaction on the PostgreSQL server; \
+                             search, activity and clean-up are behind"
+                        );
+                    }
+                    Some(Note::Resumed) => tracing::info!("events are delivered again"),
+                    None => {}
+                }
+                lag > 0.0
+            }
             Err(error) => {
                 tracing::warn!(%error, "refreshing the sequencer lag failed");
                 false
@@ -159,6 +178,16 @@ pub async fn run_sequencer(db: Db, metrics: EventMetrics, mut stop: watch::Recei
             changed = stop.changed() => if changed.is_err() || *stop.borrow() { return },
         }
     }
+}
+
+/// How many events have no position yet.
+async fn waiting(db: &Db) -> Result<i64, stube_db::DbError> {
+    let mut tx = db.instance_tx().await?;
+    let events = sqlx::query_scalar("SELECT count(*) FROM core.events WHERE position IS NULL")
+        .fetch_one(tx.conn())
+        .await?;
+    tx.commit().await?;
+    Ok(events)
 }
 
 /// One sequencing transaction, committed; returns how many events it sequenced.

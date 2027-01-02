@@ -52,6 +52,12 @@ one address book, the newest first, with name, reason, time and the end of the 3
 - **WHEN** the same member asks over REST and MCP
 - **THEN** both give the same rows
 
+#### Scenario: Added again after it was deleted
+
+- **WHEN** a contact is deleted and an older copy of it then arrives in the same address book, as when Thunderbird submits a change anyway
+- **THEN** the deleted version is listed with the reason `replaced`, and restoring it keeps the current version
+- **AND** nothing is listed when both say the same
+
 #### Scenario: Denied
 
 - **WHEN** a member asks who can only see the address book

@@ -9,7 +9,7 @@
 >
   import type { ModuleContext } from "@stube/sdk";
   import { tokens } from "@stube/tokens";
-  import { Icon, type IconName } from "@stube/ui";
+  import { Icon, textGrowth, type IconName } from "@stube/ui";
   import { type Snippet, untrack } from "svelte";
 
   let {
@@ -76,7 +76,7 @@
       if (entry)
         narrow =
           entry.contentRect.width <
-          Number.parseFloat(tokens.light["breakpoint-compact"]);
+          Number.parseFloat(tokens.light["breakpoint-compact"]) * textGrowth();
     });
     observer.observe(container);
     return () => {
@@ -233,6 +233,19 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
     background: var(--surface-raised);
+  }
+
+  /* With large text a very long word is wider than a phone. It breaks between syllables. */
+  @supports (hyphenate-limit-chars: 16) {
+    .drill .content :global(.card) {
+      hyphens: auto;
+      hyphenate-limit-chars: 16 4 4;
+    }
+
+    /* A hyphen would look like a part of an address. */
+    .drill .content :global(.card li .muted) {
+      hyphens: manual;
+    }
   }
 
   .drill .content :global(.card :is(h3, p)) {

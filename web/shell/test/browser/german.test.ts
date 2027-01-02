@@ -32,6 +32,7 @@ afterEach(async () => {
   if (view) await unmount(view);
   view = undefined;
   document.documentElement.style.removeProperty("--text-scale");
+  document.documentElement.style.fontSize = "";
   await loadTexts("en");
   document.body.replaceChildren();
 });
@@ -138,6 +139,27 @@ describe("the desktop in German", () => {
       .element(page.getByText("Strg+K", { exact: true }))
       .toBeVisible();
   });
+
+  it.each([1, 1.5, 2])(
+    "the_shortcuts_fit_a_small_phone_at_text_times_%s",
+    async (scale) => {
+      await page.viewport(320, 640);
+      document.documentElement.style.fontSize = `${String(16 * scale)}px`;
+      document.documentElement.style.setProperty("--text-scale", String(scale));
+      await show("de");
+      await userEvent.keyboard("{Control>}/{/Control}");
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      const dialog = page.getByRole("dialog").element();
+      expect(dialog.scrollTop).toBe(0);
+      expect(dialog.scrollWidth).toBe(dialog.clientWidth);
+      const edge = dialog.getBoundingClientRect().right - 16;
+      for (const cell of dialog.querySelectorAll("td, kbd"))
+        expect(
+          cell.getBoundingClientRect().right,
+          cell.textContent,
+        ).toBeLessThanOrEqual(edge);
+    },
+  );
 
   it.each([
     ["en", ["Home", "Search", "Apps", "Notifications", "Account"]],

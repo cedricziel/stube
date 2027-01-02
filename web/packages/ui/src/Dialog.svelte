@@ -17,10 +17,12 @@
     description,
     children,
     actions,
+    tools,
     corner,
     onclose,
     fullscreen = false,
     fill = false,
+    tone = "surface",
     placement = "center",
     variant = "plain",
     locked = false,
@@ -30,7 +32,12 @@
     description?: string | undefined;
     children?: Snippet;
     /** The buttons at the bottom; the primary one last. */
-    actions?: Snippet;
+    actions?: Snippet | undefined;
+    /**
+     * Icon buttons on the title's line, before `corner`. They get the width the title leaves, which
+     * is at least half of the line, and come before the content in the tab order.
+     */
+    tools?: Snippet | undefined;
     /**
      * A control at the end of the title's row, such as Close: in view however long the content is.
      * The first in the tab order, but not what the dialog focuses when it opens.
@@ -42,6 +49,12 @@
     fullscreen?: boolean;
     /** With `fullscreen`: the content takes the height the title and the buttons leave, and no more. */
     fill?: boolean;
+    /**
+     * `media`: a picture or a video on the dark ground, with light words and buttons around it in
+     * either theme. The content keeps the page's theme and its dark or light words; give
+     * `data-theme="dark"` and `color: var(--ink)` to what lies on the ground.
+     */
+    tone?: "surface" | "media";
     /** Centred, or along the bottom edge the way a phone's action sheet sits. */
     placement?: "center" | "bottom";
     /**
@@ -54,6 +67,7 @@
   } = $props();
 
   const id = $props.id();
+  const around = $derived(tone === "media" ? "dark" : undefined);
   let dialog: HTMLDialogElement | undefined = $state();
   let cornerBox: HTMLElement | undefined = $state();
   let opener: Element | null = null;
@@ -81,6 +95,8 @@
       moveFocus(() => {
         (first ?? node).focus();
       });
+      // The focus scrolls a tall dialog to its buttons, past what they are about.
+      node.scrollTop = 0;
     } else if (!open && node.open) {
       shut();
     }
@@ -96,6 +112,8 @@
    * so that its content gives up room as well.
    */
   const LOW = 260;
+  /** What a phone opens its keyboard for. */
+  const WRITTEN = "input, textarea, [contenteditable='true']";
   let low = $state(false);
 
   /**
@@ -106,21 +124,25 @@
     const seen = window.visualViewport;
     if (!open || !dialog || !seen) return;
     const { style } = dialog;
+    let covered = 0;
     const fit = (): void => {
       if (zoomedIn(seen)) return;
       const all = document.documentElement.clientHeight;
-      const covered = Math.max(0, Math.round(all - seen.height));
+      covered = Math.max(0, Math.round(all - seen.height));
       const above = Math.min(covered, Math.max(0, Math.round(seen.offsetTop)));
       style.setProperty("--above", `${String(above)}px`);
       style.setProperty("--below", `${String(covered - above)}px`);
       low = covered > 0 && seen.height < LOW;
     };
-    // Little is seen of the dialog, and it has to be the field that somebody is about to fill in.
+    // Less is seen of the dialog, and it has to be the field that somebody is about to fill in.
     const resized = (): void => {
+      const before = covered;
       fit();
+      const opened = covered > before;
       void tick().then(() => {
-        if (low)
-          dialog?.querySelector(":focus")?.scrollIntoView({ block: "nearest" });
+        const focused = dialog?.querySelector(":focus");
+        if (low || (opened && focused?.matches(WRITTEN)))
+          focused?.scrollIntoView({ block: "nearest" });
       });
     };
     const over = new AbortController();
@@ -177,6 +199,7 @@
       fill: fullscreen && fill,
       bottom: placement === "bottom",
       panel: variant === "panel",
+      media: tone === "media",
     },
   ]}
   data-low={low ? "" : undefined}
@@ -196,20 +219,23 @@
   }}
 >
   {#if open}
-    <div class="head">
+    <div class="head" data-theme={around}>
       <h2 id="{id}-title" class="title">{title}</h2>
+      {#if tools}<div class="tools">{@render tools()}</div>{/if}
       {#if corner}<div bind:this={cornerBox} class="corner">
           {@render corner()}
         </div>{/if}
     </div>
     {#if description !== undefined}
-      <p id="{id}-description" class="description">{description}</p>
+      <p id="{id}-description" class="description" data-theme={around}>
+        {description}
+      </p>
     {/if}
     {#if children}
       <div class="body">{@render children()}</div>
     {/if}
     {#if actions}
-      <div class="actions">{@render actions()}</div>
+      <div class="actions" data-theme={around}>{@render actions()}</div>
     {/if}
   {/if}
 </dialog>
@@ -221,6 +247,8 @@
     --seen: calc(100% - var(--above, 0px) - var(--below, 0px));
     inset-block: var(--above, 0px) var(--below, 0px);
     width: min(32rem, calc(100vw - var(--space-8)));
+    /* A browser's own limit grows with the text and takes the room from it. */
+    max-width: calc(100% - var(--space-8) - var(--space-1));
     max-height: calc(var(--seen) - var(--space-8));
     padding: var(--space-6);
     border: 1px solid var(--edge);
@@ -239,6 +267,13 @@
     margin: 0;
     border: 0;
     border-radius: 0;
+  }
+  .dialog.media {
+    background: var(--media);
+    color: var(--on-media);
+  }
+  .dialog.media > .body {
+    color: var(--ink);
   }
   .dialog.fill[open] {
     display: flex;
@@ -304,6 +339,10 @@
   .corner {
     flex: none;
   }
+  .tools {
+    flex: 1 1 0;
+    min-inline-size: 50%;
+  }
   .title {
     min-inline-size: 0;
     overflow-wrap: anywhere;
@@ -314,6 +353,18 @@
   .description {
     margin: 0 0 var(--space-4);
     color: var(--ink-muted);
+  }
+  .description,
+  .body {
+    overflow-wrap: break-word;
+  }
+  /* With large text a very long word is wider than a phone. It breaks between syllables. */
+  @supports (hyphenate-limit-chars: 16) {
+    .description,
+    .body > :global(p) {
+      hyphens: auto;
+      hyphenate-limit-chars: 16 4 4;
+    }
   }
   .actions {
     display: flex;

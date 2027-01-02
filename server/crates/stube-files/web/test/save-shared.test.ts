@@ -278,7 +278,7 @@ describe("Files saves shared files", () => {
     await settled(el, /1 file could not be saved to Docs/);
     expect(server.files.map((f) => f.name)).toEqual(["a.pdf"]);
     expect(el.textContent).toContain("Forbidden");
-    expect(button(el, "Try b.pdf again")).toBeTruthy();
+    expect(button(el, "Try again: b.pdf")).toBeTruthy();
 
     refuse = false;
     fireEvent.click(button(el, "Choose another folder"));
@@ -338,7 +338,7 @@ describe("Files saves shared files", () => {
       expect(saveHere(el).disabled).toBe(false);
     });
     fireEvent.click(saveHere(el));
-    fireEvent.click(await waitFor(() => button(el, "Try scan.pdf again")));
+    fireEvent.click(await waitFor(() => button(el, "Try again: scan.pdf")));
     await settled(el, /1 file saved to Docs/);
     expect(server.files).toHaveLength(1);
     expect(keys).toHaveLength(2);
@@ -437,7 +437,7 @@ describe("Files saves shared files", () => {
       fireEvent.click(saveHere(el));
       await settled(el, /1 file could not be saved to Docs/);
       expect(server.files.map((f) => f.name)).toEqual(["a.pdf"]);
-      expect(button(el, "Try b.pdf again")).toBeTruthy();
+      expect(button(el, "Try again: b.pdf")).toBeTruthy();
 
       refuse = false;
       fireEvent.click(button(el, "Choose another folder"));
@@ -490,7 +490,7 @@ describe("Files saves shared files", () => {
       });
       await ready(el);
       fireEvent.click(saveHere(el));
-      fireEvent.click(await waitFor(() => button(el, "Try scan.pdf again")));
+      fireEvent.click(await waitFor(() => button(el, "Try again: scan.pdf")));
       await settled(el, /1 file saved to Docs/);
       expect(server.files).toHaveLength(1);
       expect(keys).toHaveLength(2);
@@ -559,8 +559,8 @@ describe("Files saves shared files", () => {
       vi.setSystemTime(Date.UTC(2026, 11, 19, 14));
       fireEvent.click(saveHere(el));
       await settled(el, /2 files could not be saved to Docs/);
-      expect(el.querySelector('[aria-label="Try gone.pdf again"]')).toBeNull();
-      expect(button(el, "Try refused.pdf again")).toBeTruthy();
+      expect(el.querySelector('[aria-label="Try again: gone.pdf"]')).toBeNull();
+      expect(button(el, "Try again: refused.pdf")).toBeTruthy();
 
       fireEvent.click(button(el, "Choose another folder"));
       await waitFor(() => {
@@ -582,7 +582,7 @@ describe("Files saves shared files", () => {
       expect(el.textContent).toContain(
         "The shared file is no longer available. Share it to Files again.",
       );
-      expect(el.querySelector('[aria-label="Try scan.pdf again"]')).toBeNull();
+      expect(el.querySelector('[aria-label="Try again: scan.pdf"]')).toBeNull();
     });
 
     it("unreadable_claims_are_skipped_and_said", async () => {

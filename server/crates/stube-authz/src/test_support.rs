@@ -14,7 +14,11 @@ pub(crate) struct Fixture {
 
 impl Fixture {
     pub(crate) async fn new() -> Self {
-        let test_db = TestDb::new().await.unwrap();
+        Self::with_max_connections(5).await
+    }
+
+    pub(crate) async fn with_max_connections(connections: u32) -> Self {
+        let test_db = TestDb::with_max_connections(connections).await.unwrap();
         migrate(
             test_db.db(),
             &[

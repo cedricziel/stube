@@ -37,8 +37,11 @@ export const en = {
   /** What can be done with an album. */
   albumActions: {
     add: "Add photos",
+    /** What the button shows where there is little room; `add` is still its name. */
+    addShort: "Add",
     edit: "Edit album",
     share: "Share",
+    shareShort: "Share",
     download: "Download album",
     leave: "Leave album",
   },
@@ -195,6 +198,7 @@ export const en = {
   },
   details: {
     label: "Details",
+    close: "Close details",
     loading: "Loading details",
     gone: "Details are no longer available",
     failed: "The details could not be loaded",

@@ -9,6 +9,8 @@ import { page } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import Root from "../src/Root.svelte";
 import {
+  choose,
+  refreshBehind,
   Fake,
   dateField,
   drill,
@@ -173,7 +175,7 @@ test("web_stale_schema_keeps_input_and_reloads", async () => {
   fake.rows.set(tableId, [drill]);
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Rename table" }));
+  await choose(view, "Rename table");
   const form = within(await view.findByRole("dialog"));
   await fireEvent.input(form.getByLabelText("Table name"), {
     target: { value: "Camping gear" },
@@ -241,7 +243,7 @@ test("web_resync_keeps_draft_and_explicit_refresh_resyncs", async () => {
     ({ method, path }) =>
       method === "GET" && path === `/api/tables/v1/tables/${tableId}`,
   ).length;
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await refreshBehind(view);
   await waitFor(() => {
     expect(
       fake.sent.filter(
@@ -307,7 +309,7 @@ test("web_explicit_refresh_denial_clears_open_dialog", async () => {
     target: { value: "66.00" },
   });
   fake.denied = 404;
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await refreshBehind(view);
   await view.findByText("Not found");
   expect(view.queryByRole("dialog")).toBeNull();
   expect(view.queryByText("Drill")).toBeNull();
@@ -459,10 +461,7 @@ test("web_refresh_reloads_rows_with_query_and_keeps_draft", async () => {
   ]);
 
   const before = rowReads().length;
-  const refresh = within(view.getByRole("banner")).getByRole("button", {
-    name: "Refresh",
-  });
-  await fireEvent.click(refresh);
+  await refreshBehind(view);
   await waitFor(() => {
     expect(rowReads().length).toBeGreaterThan(before);
   });
@@ -486,14 +485,16 @@ test("web_refresh_closes_owner_schema_after_role_downgrade", async () => {
   fake.rows.set(tableId, [drill]);
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
-  await fireEvent.click(view.getByRole("button", { name: "Rename table" }));
+  await choose(view, "Rename table");
   await view.findByRole("dialog");
   fake.tables = [{ ...inventory, revision: 5, role: "editor" }];
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await refreshBehind(view);
   await waitFor(() => {
     expect(view.queryByRole("dialog")).toBeNull();
   });
-  expect(view.queryByRole("button", { name: "Rename table" })).toBeNull();
+  expect(
+    view.queryByRole("menuitem", { name: "Rename table", hidden: true }),
+  ).toBeNull();
   expect(view.queryByRole("button", { name: "Add column" })).toBeNull();
   await view.findByText("Drill");
 });
@@ -510,7 +511,7 @@ test("web_refresh_downgrade_disables_open_new_row", async () => {
     target: { value: "Ladder" },
   });
   fake.tables = [{ ...inventory, revision: 5, role: "reader" }];
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await refreshBehind(view);
   await waitFor(() => {
     expect(view.queryByRole("button", { name: "New row" })).toBeNull();
   });

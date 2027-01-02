@@ -50,10 +50,10 @@ export const notShownLabel = (
 ): string | null =>
   count === null || count === undefined ? null : texts.share.notShown(count);
 
-/** Keeps a number with its word and the date range together: a line breaks after "·" or ",". */
+/** Keeps a number with its word and a date together: a line breaks after "·" or ",". */
 const NBSP = "\u00a0";
 
-/** "Jul 12 – 14, 2026 · 2 photos, 1 video"; nothing for an empty album or one not known. */
+/** "July 12 – 14, 2026 · 2 photos, 1 video"; nothing for an empty album or one not known. */
 export function totalsLine(
   totals: AlbumTotals | null,
   locale: string,
@@ -71,14 +71,18 @@ export function totalsLine(
     !Number.isFinite(last)
       ? ""
       : new Intl.DateTimeFormat(locale, {
-          dateStyle: "medium",
+          dateStyle: "long",
           timeZone: "UTC",
         })
           .formatRange(first, last)
-          // The dash keeps its thin spaces, and a line may not break after it either.
-          .replace(/–/g, "–\u2060")
           .replace(/\u2009/g, "\u202f")
-          .replace(/ /g, NBSP);
+          .replace(/ /g, NBSP)
+          // A line breaks after the dash only between two full dates, which are long in any language.
+          .replace(
+            /(\p{L}.*–)(\s?)(.*\p{L})|–/u,
+            (dash: string, before?: string, _space?: string, after?: string) =>
+              before && after ? `${before} ${after}` : `${dash}\u2060`,
+          );
   const counted = (count: number, word: (count: number) => string): string =>
     `${count.toLocaleString(locale)}${NBSP}${word(count)}`;
   const counts = [

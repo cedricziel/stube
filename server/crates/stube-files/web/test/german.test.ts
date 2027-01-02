@@ -460,7 +460,7 @@ it("lists_files_in_german", async () => {
     onopen: () => undefined,
     formats: FORMATS,
   });
-  screen.getByRole("button", { name: "Nach Änderungsdatum sortieren" });
+  screen.getByRole("button", { name: "Nach „Geändert“ sortieren" });
   expect(container.textContent).toContain("Geändert");
   expect(await axeViolations(container)).toEqual([]);
   expect(

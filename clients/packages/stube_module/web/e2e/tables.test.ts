@@ -7,6 +7,12 @@ import { openFilesHost } from "./files-host.ts";
 import { hostScript, renderHostPage } from "./render-host-page.ts";
 
 const shots = process.env["TABLES_SHOTS"];
+/** Chooses `name` behind "More actions" of the open table. */
+async function choose(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
 const root = new URL("../../../../../", import.meta.url).pathname;
 const dist = join(root, "server/crates/stube-tables/web/dist");
 const manifest = join(dist, "stube-bundle.json");
@@ -152,9 +158,15 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
         await expectFits(page, viewport.width);
         if (shots && size === "wide")
           await page.screenshot({ path: join(shots, `tables-grid-${time}.png`), animations: "disabled" });
-        const publish = page.getByRole("button", { name: "Publish as app" });
-        await publish.waitFor();
-        await publish.focus();
+        const more = page.getByRole("button", { name: "More actions", exact: true });
+        await more.focus();
+        await page.keyboard.press("Enter");
+        // The menu takes the focus a moment after it opens. Publish as app is last.
+        const focused = (item: string) =>
+          expect.poll(() => more.evaluate((el) => (el.getRootNode() as ShadowRoot).activeElement?.textContent?.trim())).toBe(item);
+        await focused("Refresh");
+        await page.keyboard.press("End");
+        await focused("Publish as app");
         await page.keyboard.press("Enter");
         const publishDialog = page.getByRole("dialog", { name: "Publish as app" });
         await publishDialog.waitFor();
@@ -164,14 +176,14 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
           await page.screenshot({ path: join(shots, `tables-publish-${size}-${time}.png`), animations: "disabled" });
         await page.keyboard.press("Escape");
         await publishDialog.waitFor({ state: "hidden" });
-        await expect.poll(() => publish.evaluate((el) => el === (el.getRootNode() as ShadowRoot).activeElement)).toBe(true);
+        await expect.poll(() => more.evaluate((el) => el === (el.getRootNode() as ShadowRoot).activeElement)).toBe(true);
         const detail = await openDetail(page, grid);
         await expectFits(page, viewport.width);
         if (shots && size === "compact")
           await page.screenshot({ path: join(shots, `tables-editor-${time}.png`), animations: "disabled" });
         await detail.getByRole("button", { name: "Cancel", exact: true }).click();
         await detail.waitFor({ state: "hidden" });
-        await page.getByRole("button", { name: "Share", exact: true }).click();
+        await choose(page, "Share");
         const share = page.getByRole("dialog", { name: "Share “Household inventory”" });
         await share.waitFor();
         await share.getByRole("combobox", { name: "Access for Grace" }).waitFor();
@@ -183,7 +195,7 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
         await share.getByRole("button", { name: "Done", exact: true }).click();
         await share.waitFor({ state: "hidden" });
         const exporting = page.waitForEvent("download");
-        await page.getByRole("button", { name: "Export", exact: true }).click();
+        await choose(page, "Export");
         const prompt = page.getByRole("dialog", { name: "Export “Household inventory”" });
         await prompt.waitFor();
         await prompt.getByText(/including filtered-out rows/).waitFor();

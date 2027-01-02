@@ -33,6 +33,10 @@ class BackupHealth extends StatefulWidget {
 class _BackupHealthState extends State<BackupHealth> {
   late final AppLifecycleListener _lifecycle;
   BackupReport? _report;
+
+  /// The last report read, which a refused sign-in brings back.
+  BackupReport? _held;
+  bool _stale = false;
   bool _failed = false;
   int _generation = 0;
   bool _guide = false;
@@ -54,6 +58,7 @@ class _BackupHealthState extends State<BackupHealth> {
     _guide = false;
     _report = null;
     _failed = false;
+    _stale = false;
     unawaited(_load());
   });
 
@@ -67,11 +72,21 @@ class _BackupHealthState extends State<BackupHealth> {
         isCurrent: current,
         onAuthenticationFailure: widget.onAuthenticationFailure,
       );
-      if (current()) setState(() => _report = report);
+      if (current()) setState(() => _report = _held = report);
     } on Object catch (error) {
       if (!current()) return;
       if (error is StubeProblem &&
-          const {401, 403, 404}.contains(error.status)) {
+          error.status == 401 &&
+          !widget.session.tokens.serverConfirmedRevocation) {
+        // The sign-in has not ended, so what was read stays, as possibly out of date.
+        setState(() {
+          _report = _held;
+          _stale = _held != null;
+        });
+        return;
+      }
+      _held = null;
+      if (error is StubeProblem && const {403, 404}.contains(error.status)) {
         return;
       }
       setState(() => _failed = true);
@@ -120,6 +135,11 @@ class _BackupHealthState extends State<BackupHealth> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_stale)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+            child: StubeStaleNotice(onRetry: _refresh),
+          ),
         StubeValueTile(
           heading: true,
           icon: 'archive',

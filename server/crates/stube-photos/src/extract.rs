@@ -1246,6 +1246,280 @@ pub(crate) mod tests {
         );
     }
 
+    /// A PNG of 640 by 480 pixels with a grid of thin lines, or one filled with `behind`.
+    fn drawing(line: [u8; 4], behind: [u8; 4]) -> Vec<u8> {
+        let picture = image::RgbaImage::from_fn(640, 480, |x, y| {
+            let drawn = x % 64 >= 62 || y % 48 >= 46;
+            image::Rgba(if drawn { line } else { behind })
+        });
+        let mut png = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    /// A photo of 640 by 480 pixels that waits for its pictures, and what its job runs in.
+    async fn pending_png(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        png: Vec<u8>,
+        config: serde_json::Value,
+    ) -> (
+        Uuid,
+        GlobalId,
+        ModuleCtx,
+        Arc<MemoryBlobs>,
+        Arc<JobsRecorder>,
+    ) {
+        let (asset, file) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "image/png",
+            "Plan.png",
+            png.len(),
+        )
+        .await;
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET width = 640, height = 480 WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let blobs = Arc::new(MemoryBlobs::default());
+        let jobs = Arc::new(JobsRecorder::default());
+        let ctx = context_with_config(
+            config,
+            db,
+            Arc::new(FixtureContent {
+                bytes: png,
+                etag: "etag-v1".to_owned(),
+                media_type: "image/png".to_owned(),
+                offline: false,
+                sidecars: vec![],
+            }),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
+            Arc::clone(&jobs),
+            Arc::new(EventRecorder::default()),
+            Arc::<MemoryBlobs>::clone(&blobs),
+        );
+        (asset, file, ctx, blobs, jobs)
+    }
+
+    async fn run_derive(
+        ctx: &ModuleCtx,
+        home: stube_sdk::HouseholdId,
+        kind: &str,
+        payload: String,
+    ) -> JobOutcome {
+        let job = JobCtx::new(JobId::new(), kind, Some(home), 1, Arc::new(JobControl));
+        registered_derive_handler(ctx.clone())
+            .run(job, payload)
+            .await
+    }
+
+    /// Every picture made of `png`, in every format, and the photo's placeholder.
+    async fn derive_png(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        png: Vec<u8>,
+    ) -> (Vec<Bytes>, Vec<u8>) {
+        let mut config = crate::test_support::pairing_off();
+        config["derivatives"] = json!({"extra_formats": ["avif", "webp", "jpeg"]});
+        let (asset, _, ctx, blobs, _) = pending_png(db, home, png, config).await;
+        let payload = json!({"asset": asset, "content_version": 1}).to_string();
+        let outcome = run_derive(&ctx, home, "photos.derive", payload).await;
+        assert_eq!(outcome, JobOutcome::Done);
+        let mut tx = crate::test_support::begin(db, home).await;
+        let placeholder: Vec<u8> = sqlx::query_scalar(
+            "SELECT thumbhash FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let stored = blobs.0.lock().unwrap().values().cloned().collect();
+        (stored, placeholder)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_puts_one_ground_under_every_picture_of_a_drawing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+        for (name, line, behind, ground) in [
+            ("dark lines", black, [0; 4], 255_u8),
+            ("light lines", white, [0; 4], 0),
+            (
+                "opaque, with an alpha channel",
+                black,
+                [90, 90, 90, 255],
+                90,
+            ),
+        ] {
+            let (stored, placeholder) = derive_png(db, home, drawing(line, behind)).await;
+
+            // A thumbnail and a preview, each as WebP, JPEG and AVIF.
+            assert_eq!(stored.len(), 6, "{name}");
+            let mut seen = 0;
+            for bytes in &stored {
+                if bytes.get(4..12) == Some(b"ftypavif") {
+                    let alpha = b"auxiliary:alpha";
+                    let has_alpha = bytes.windows(alpha.len()).any(|part| part == alpha);
+                    // An opaque photo keeps the channel it came with.
+                    assert_eq!(has_alpha, behind[3] == 255, "{name}: the AVIF");
+                    continue;
+                }
+                let picture = image::load_from_memory(bytes).unwrap();
+                assert!(!picture.color().has_alpha(), "{name}");
+                // The middle of the first field of the grid.
+                let (x, y) = (picture.width() / 20, picture.height() / 20);
+                let image::Rgb(found) = *picture.to_rgb8().get_pixel(x, y);
+                assert!(
+                    found.iter().all(|value| value.abs_diff(ground) <= 6),
+                    "{name}: {found:?}"
+                );
+                seen += 1;
+            }
+            assert_eq!(seen, 4, "{name}");
+            assert_eq!(
+                placeholder[2] & 0x80,
+                0,
+                "{name}: the placeholder is opaque"
+            );
+        }
+    }
+
+    /// What people see of a photo: state, revision, placeholder and the hash of each picture.
+    type Seen = (String, i64, Vec<u8>, Vec<String>);
+
+    async fn seen(db: &stube_db::Db, home: stube_sdk::HouseholdId, asset: Uuid) -> Seen {
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query_as(
+            "SELECT state, revision, thumbhash, ARRAY(SELECT blob_hash FROM m_photos.derivatives d \
+               WHERE d.household_id = a.household_id AND d.asset_id = a.id ORDER BY variant) \
+             FROM m_photos.assets a WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    /// Finishes the photo as a server did before transparent parts got a ground.
+    async fn finish_without_ground(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        asset: Uuid,
+    ) -> Seen {
+        let clear: Vec<u8> = (0..75)
+            .flat_map(|y| [if y == 20 { [0, 0, 0, 255] } else { [0; 4] }; 100])
+            .flatten()
+            .collect();
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET state = 'ready', thumbhash = $3 \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .bind(thumbhash::rgba_to_thumb_hash(100, 75, &clear))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_photos.derivatives \
+             (household_id, asset_id, variant, format, blob_hash, width, height, bytes) \
+             VALUES ($1, $2, 'thumb', 'webp', repeat('a', 64), 512, 384, 9), \
+                    ($1, $2, 'preview', 'jpeg', repeat('b', 64), 640, 480, 9)",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        seen(db, home, asset).await
+    }
+
+    /// Delivers the file's snapshot to the lane for transparent photos, and the job it queued.
+    async fn remake_job(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        file: &GlobalId,
+        ctx: &ModuleCtx,
+        jobs: &JobsRecorder,
+    ) -> Option<EnqueueRequest> {
+        let module = Arc::new(OnceLock::new());
+        module.set(ctx.clone()).unwrap();
+        let lane = crate::ingest::transparent_recovery_subscriber(module).handler;
+        let event = crate::ingest::tests::identify_snapshot(home, file, "Plan.png");
+        crate::ingest::tests::deliver(db, lane.as_ref(), &event).await;
+        jobs.0.lock().unwrap().pop()
+    }
+
+    #[tokio::test]
+    async fn a_photo_whose_pictures_cannot_be_made_again_keeps_the_old_ones() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let png = drawing([0, 0, 0, 255], [0; 4]);
+        let mut config = crate::test_support::pairing_off();
+        config["vips_path"] = json!("/nowhere/vips");
+        let (asset, file, ctx, _, jobs) = pending_png(db, home, png, config).await;
+        let before = finish_without_ground(db, home, asset).await;
+
+        let job = remake_job(db, home, &file, &ctx, &jobs).await.unwrap();
+        assert_eq!(seen(db, home, asset).await, before, "while it waits");
+        let outcome = run_derive(&ctx, home, &job.kind, job.payload).await;
+
+        let JobOutcome::Permanent { code } = outcome else {
+            panic!("it is not tried again: {outcome:?}");
+        };
+        assert_eq!(code.as_str(), "unsupported-format");
+        assert_eq!(seen(db, home, asset).await, before);
+        assert!(jobs.0.lock().unwrap().is_empty(), "no further job");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_makes_the_pictures_of_a_transparent_photo_again_once() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        for line in [[0, 0, 0, 255], [255; 4]] {
+            let config = crate::test_support::pairing_off();
+            let png = drawing(line, [0; 4]);
+            let (asset, file, ctx, _, jobs) = pending_png(db, home, png, config).await;
+            let before = finish_without_ground(db, home, asset).await;
+
+            let job = remake_job(db, home, &file, &ctx, &jobs).await.unwrap();
+            assert_eq!(seen(db, home, asset).await, before, "while it waits");
+            let outcome = run_derive(&ctx, home, &job.kind, job.payload).await;
+
+            assert_eq!(outcome, JobOutcome::Done);
+            let (state, revision, placeholder, pictures) = seen(db, home, asset).await;
+            assert_eq!((state.as_str(), revision), ("ready", before.1 + 1));
+            assert_eq!(placeholder[2] & 0x80, 0, "the placeholder is opaque");
+            assert_eq!(pictures.len(), 2);
+            assert!(pictures.iter().all(|hash| !before.3.contains(hash)));
+            // Making them queued the search for a Live Photo's film.
+            jobs.0.lock().unwrap().clear();
+            let again = remake_job(db, home, &file, &ctx, &jobs).await;
+            assert!(again.is_none(), "a second delivery");
+        }
+    }
+
     async fn assert_pending_photo_thumbnail(
         ctx: &ModuleCtx,
         db: &stube_db::Db,

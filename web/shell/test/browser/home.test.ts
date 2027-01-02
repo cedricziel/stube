@@ -6,7 +6,9 @@ import App from "../../src/App.svelte";
 import { inLanguage } from "../../src/boot/names.ts";
 import type { Manifest } from "../../src/boot/types.ts";
 import { loadTexts } from "../../src/texts/index.ts";
+import "@stube/tokens/fonts.css";
 import "@stube/tokens/tokens.css";
+import { largeText } from "../../../packages/ui/test/large-text.ts";
 import {
   filesFixture,
   manifestFixture,
@@ -36,6 +38,9 @@ afterEach(async () => {
   if (view) await unmount(view);
   view = undefined;
   await loadTexts("en");
+  document.documentElement.style.removeProperty("--text-scale");
+  document.documentElement.style.fontSize = "";
+  document.documentElement.lang = "en";
   document.body.replaceChildren();
   history.replaceState(null, "", start);
   await page.viewport(1280, 800);
@@ -49,10 +54,11 @@ async function show(
   locale = "en",
   answer: (url: URL) => Promise<Response> | undefined = () => undefined,
   modules = manifest.modules,
+  system_apps = manifest.system_apps,
 ) {
   await page.viewport(width, 800);
   await loadTexts(locale);
-  const booted = inLanguage({ ...manifest, modules }, locale);
+  const booted = inLanguage({ ...manifest, modules, system_apps }, locale);
   const { shell } = shellFixture(
     (input) => {
       const url = new URL(input, location.origin);
@@ -167,6 +173,60 @@ describe("Home", () => {
       .map((box, i) => Math.round(box.left - (boxes[i]?.right ?? 0)));
     expect(new Set(gaps).size).toBe(1);
   });
+
+  it.each([
+    [320, 1, 3],
+    [320, 1.5, 2],
+    [320, 2, 2],
+    [390, 2, 2],
+    [1280, 2, 5],
+  ])(
+    "app_names_have_room_at_%s_px_and_text_times_%s",
+    async (width, scale, least) => {
+      await document.fonts.load('450 13px "Atkinson Hyperlegible Next"');
+      document.documentElement.style.fontSize = `${String(16 * scale)}px`;
+      document.documentElement.lang = "de";
+      largeText(scale);
+      const ids = ["contacts", "files", "music", "notes", "photos", "tasks"];
+      const names = [
+        "Kontakte",
+        "Dateien",
+        "Musik",
+        "Notizen",
+        "Fotos",
+        "Aufgaben",
+      ];
+      await show(
+        width,
+        "de",
+        undefined,
+        ids.map((id, n) => app(id, names[n] ?? id)),
+        ["search", "settings", "admin"],
+      );
+      const list = home()?.querySelector("ul");
+      if (!list) throw new Error("no tiles");
+      const named = [...list.querySelectorAll<HTMLElement>(".name")];
+      expect(named.map((n) => n.textContent)).toEqual([
+        ...names,
+        "Einstellungen",
+        "Verwaltung",
+      ]);
+      const tops = named.map((n) => n.getBoundingClientRect().top);
+      expect(
+        tops.filter((top) => top === tops[0]).length,
+      ).toBeGreaterThanOrEqual(least);
+      for (const name of named) {
+        const line = parseFloat(getComputedStyle(name).lineHeight);
+        const lines = Math.round(name.getBoundingClientRect().height / line);
+        // Only the longest may go on, and then between its syllables.
+        expect(lines, name.textContent).toBeLessThanOrEqual(
+          name.textContent === "Einstellungen" ? 2 : 1,
+        );
+        expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
+      }
+      expect(home()?.scrollWidth).toBe(home()?.clientWidth);
+    },
+  );
 
   it("a_household_app_opens_and_reuses_the_tables_window", async () => {
     const tables = {

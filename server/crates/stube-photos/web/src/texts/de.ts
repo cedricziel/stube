@@ -64,8 +64,10 @@ export const de: PhotosTexts = {
   },
   albumActions: {
     add: "Fotos hinzufügen",
+    addShort: "Hinzufügen",
     edit: "Album bearbeiten",
     share: "Album teilen",
+    shareShort: "Teilen",
     download: "Album herunterladen",
     leave: "Album verlassen",
   },
@@ -239,6 +241,7 @@ export const de: PhotosTexts = {
   },
   details: {
     label: "Fotoinfos",
+    close: "Fotoinfos schließen",
     loading: "Fotoinfos werden geladen",
     gone: "Die Fotoinfos sind nicht mehr verfügbar",
     failed: "Die Fotoinfos wurden nicht geladen",

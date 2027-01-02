@@ -55,6 +55,15 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 - **WHEN** a visitor opens a file or folder inside the shared folder
 - **THEN** the page's header keeps the name of the shared folder
 
+### Requirement: The list has room beside large text
+
+When the share page's header takes more than a quarter of the window, as with large text on a phone, its sentence on who shared this SHALL go away once the visitor has scrolled past it in the shown content, and come back at the top. The name SHALL stay. What the visitor reads SHALL NOT move when the sentence goes, and the end of a short list SHALL stay within reach.
+
+#### Scenario: Double text on a small phone
+
+- **WHEN** a visitor scrolls down a shared folder at 320 px with the text at double size, and later back to the top
+- **THEN** the sentence goes and the name stays; at the top the sentence shows again
+
 ### Requirement: The share page speaks the language of what it shows
 
 The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for shared files, folders, photos and upload links, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.

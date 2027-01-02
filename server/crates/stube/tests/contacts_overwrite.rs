@@ -650,6 +650,212 @@ async fn delete_without_a_condition() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changed_after_it_was_deleted() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = anna.book(&f, "shared");
+    let path = format!("{BOOK}back.vcf");
+    let newest = card_3("back-card", "Newest Name");
+    create_dav(&anna.phone, &path, &newest);
+    assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+
+    // The older copy arrives after the deletion. What was deleted stays in reach.
+    let older = card_3("back-card", "Older Name");
+    let reply = put_without_condition(&anna.phone, &path, &older);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    let rows = listed(&f, &anna, &shared);
+    let items = rows.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{rows}");
+    assert_eq!(items[0]["name"], "Newest Name");
+    assert_eq!(items[0]["reason"], "replaced");
+
+    let deletion = items[0]["id"].as_str().unwrap();
+    let restored = f.rest_with_headers(
+        &anna.rest,
+        "POST",
+        &format!(
+            "/api/contacts/v1/books/{}/deletions/{deletion}/restore",
+            last(&shared)
+        ),
+        &[
+            ("Content-Type", "application/json".to_owned()),
+            ("Idempotency-Key", format!("\"{}\"", Uuid::now_v7())),
+        ],
+        None,
+    );
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, newest);
+    let kept = kept_for(&f, "back.vcf").await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].payload, older);
+    f.stop().await;
+}
+
+/// Writes a contact whose note has an escaped semicolon, deletes it and sends it once more as
+/// Thunderbird does, with a second backslash. Returns what was deleted and what was sent.
+fn deleted_with_semicolon(phone: &Phone, path: &str) -> (String, String) {
+    let note = |text: &str| card_3_with("gone-card", "Gone", &format!("NOTE:{text}\r\n"));
+    let deleted = note(r"Tea\; milk");
+    create_dav(phone, path, &deleted);
+    assert_eq!(delete_without_condition(phone, path).status, 204);
+    (deleted, note(r"Tea\\; milk"))
+}
+
+fn assert_stored_as_sent(phone: &Phone, path: &str, sent: &str) {
+    let reply = put_without_condition(phone, path, sent);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    assert!(reply.headers.contains_key("etag"), "{:?}", reply.headers);
+    assert_eq!(phone.send("GET", path, &[], "").text, sent);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn semicolon_stays_after_a_deletion() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let path = format!("{BOOK}gone.vcf");
+    let (deleted, sent) = deleted_with_semicolon(&anna.phone, &path);
+    let reply = put_without_condition(&anna.phone, &path, &sent);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    assert!(
+        !reply.headers.contains_key("etag"),
+        "the repaired text differs from the sent bytes: {:?}",
+        reply.headers
+    );
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, deleted);
+
+    // The last deletion decides, not an older one.
+    let real = deleted.replace(r"Tea\;", r"C:\\; and\;");
+    let etag = card_row(&f, "gone.vcf", None).await.unwrap().etag;
+    let changed = anna
+        .phone
+        .send("PUT", &path, &[("If-Match", &quoted(etag)), VCARD], &real);
+    assert_eq!(changed.status, 204, "{}", changed.text);
+    assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    assert_stored_as_sent(&anna.phone, &path, &real);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn real_backslash_stays_in_a_new_contact() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    // Another contact that was deleted says nothing about this one.
+    deleted_with_semicolon(&anna.phone, &format!("{BOOK}gone.vcf"));
+    let new = card_3_with("new-card", "New", "NOTE:C:\\\\; and \\; more\r\n");
+    assert_stored_as_sent(&anna.phone, &format!("{BOOK}new.vcf"), &new);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unseen_deletion_changes_nothing() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let club = anna.add(&f, "Club");
+    let path = format!("{}gone.vcf", people::folder(&club));
+    let (_, sent) = deleted_with_semicolon(&anna.phone, &path);
+
+    // Who cannot write there gets the answer for a contact that never was there.
+    let viewer = Person::new(&f, f.new_member().await).await;
+    share(&anna, &f, &club, &viewer, "viewer");
+    let outsider = Person::new(&f, f.new_member().await).await;
+    let never = format!("{}never.vcf", people::folder(&club));
+    for (who, status) in [(&viewer, 403), (&outsider, 404)] {
+        let gone = put_without_condition(&who.phone, &path, &sent);
+        assert_eq!(gone.status, status, "{}", gone.text);
+        let other = card_3_with("never-card", "Never", "");
+        assert_same_answer(&gone, &put_without_condition(&who.phone, &never, &other));
+    }
+
+    // An editor since after the deletion does not learn of it, also not by what is stored.
+    let editor = Person::new(&f, f.new_member().await).await;
+    share(&anna, &f, &club, &editor, "editor");
+    assert_stored_as_sent(&editor.phone, &path, &sent);
+
+    // Another book and another household have their own deletions.
+    let shared_path = format!("{BOOK}gone.vcf");
+    let (_, sent) = deleted_with_semicolon(&anna.phone, &shared_path);
+    let second = anna.add(&f, "Second");
+    let second_path = format!("{}gone.vcf", people::folder(&second));
+    assert_stored_as_sent(&anna.phone, &second_path, &sent);
+    f.join_other().await;
+    let away = f.token(
+        "user",
+        "core:read core:write contacts:read contacts:write",
+        "/api",
+        f.other,
+    );
+    let put = bearer_dav(&f, &away, "PUT", &shared_path, &[VCARD], &sent);
+    assert_eq!(put.status, 201, "{}", put.text);
+    assert!(put.headers.contains_key("etag"), "{:?}", put.headers);
+    let read = bearer_dav(&f, &away, "GET", &shared_path, &[], "");
+    assert_eq!(read.text, sent);
+    f.stop().await;
+}
+
+/// What can come back, which REST and the assistant both say.
+fn listed(f: &Fixture, who: &Person, book: &str) -> Value {
+    let rest = who.send(
+        f,
+        "GET",
+        &format!("/api/contacts/v1/books/{}/deletions", last(book)),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let tool = who.tool(f, "list_deletions", &json!({"book": book}));
+    assert_eq!(
+        tool.structured()["items"],
+        rest.body["items"],
+        "{}",
+        tool.text
+    );
+    rest.body["items"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_again_after_it_was_deleted() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = anna.book(&f, "shared");
+    let path = format!("{BOOK}same.vcf");
+    let text = card_3("same-card", "Same");
+    create_dav(&anna.phone, &path, &text);
+    assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    let reply = put_without_condition(&anna.phone, &path, &text);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    // Both say the same, so there is nothing to bring back.
+    assert_eq!(listed(&f, &anna, &shared), json!([]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_versions_count_towards_the_limit() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = anna.book(&f, "shared");
+    let path = format!("{BOOK}often.vcf");
+    for round in 0..22 {
+        let text = card_3("often-card", &format!("Round {round}"));
+        let reply = put_without_condition(&anna.phone, &path, &text);
+        assert_eq!(reply.status, 201, "{}", reply.text);
+        assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    }
+    let reply = put_without_condition(&anna.phone, &path, &card_3("often-card", "Last"));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    let rows = listed(&f, &anna, &shared);
+    let names: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["name"])
+        .collect();
+    assert_eq!(names.len(), 20, "{names:?}");
+    assert_eq!(names[0], "Round 21");
+    assert_eq!(names[19], "Round 2");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn delete_of_nothing_is_404() {
     let f = enabled().await;
     let anna = Person::new(&f, f.account).await;

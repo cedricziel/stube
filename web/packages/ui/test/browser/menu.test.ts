@@ -43,6 +43,39 @@ describe("MenuButton", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("keeps_the_keyboard_inside_an_app", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = host.attachShadow({ mode: "open" });
+    const onselect = vi.fn();
+    const target = root.appendChild(document.createElement("div"));
+    render(MenuHarness, { target, props: { onselect } });
+    const button = root.querySelector("button");
+    const inside = () => root.activeElement?.textContent.trim();
+    button?.focus();
+
+    await userEvent.keyboard("{ArrowDown}");
+    await vi.waitFor(() => {
+      expect(inside()).toBe("Rename");
+    });
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => {
+      expect(button?.getAttribute("aria-expanded")).toBe("false");
+    });
+    expect(root.activeElement).toBe(button);
+    await userEvent.keyboard("{ArrowUp}");
+    await vi.waitFor(() => {
+      expect(inside()).toBe("Delete");
+    });
+    // Where a dialog that the choice opens goes back to.
+    let back: Element | null = null;
+    onselect.mockImplementation(() => (back = root.activeElement));
+    await userEvent.keyboard("{Enter}");
+    expect(onselect).toHaveBeenCalledWith("delete");
+    expect(back).toBe(button);
+    expect(root.activeElement).toBe(button);
+    host.remove();
+  });
+
   it("click_selects_and_outside_click_closes", async () => {
     const onselect = vi.fn();
     render(MenuHarness, { onselect });

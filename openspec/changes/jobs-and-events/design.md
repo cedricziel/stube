@@ -597,6 +597,7 @@ Nothing lands on disk. Jobs and the event log are operational state in Postgres,
   - The pool enforces `statement_timeout = 30s` and `idle_in_transaction_session_timeout = 60s`.
   - Handlers never hold a transaction across a job.
   - `stube_events_sequencer_lag_seconds` alerts at 30 s.
+  - The log warns after 60 s, at most every 10 minutes, without naming the other program.
   - The deployment docs recommend a dedicated Postgres cluster, not one shared with other applications.
   - Read-only transactions have no xid and do not hold the horizon.
 - [Xid order is not causal order] → stated in the spec; `subjectversion` covers per-object order; `StateChange` relies on commit-ordered `/changes`.

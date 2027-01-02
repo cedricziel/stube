@@ -58,6 +58,8 @@ An anchor is a small JSON document: a format number and the change state of ever
 
 An anchor holds IDs and states, never names.
 
+The files lie in folders named after the place. Its identifier names an account and a household, which was 327 characters on a real Mac, and a name holds at most 255 bytes. A long identifier is therefore split into folders inside each other. The system lists again at once when an anchor expired, so the extension only says so when it can hand out a new one. While the server cannot be reached or nothing can be stored, it reports that error instead and the system waits before it asks again.
+
 The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens or comes back to the front, and once a minute while it runs, also behind other windows on the Mac. The server has no event stream yet; once it has one, Hub can signal from it instead of by the clock. There is no push through Apple, because that would tell Apple when a household changes files.
 
 ### Open in Hub

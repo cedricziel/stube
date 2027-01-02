@@ -311,12 +311,17 @@ test("a calendar offers what its button does, and nothing more for one of the ho
   expect(offered()).toEqual([
     "Share calendar",
     "Rename or change colour",
+    "Recently deleted",
     "Save as a file",
     "Delete calendar",
   ]);
   await userEvent.keyboard("{Escape}");
   await rightClick(view.getByText("Household"));
-  expect(offered()).toEqual(["Change colour for you", "Save as a file"]);
+  expect(offered()).toEqual([
+    "Change colour for you",
+    "Recently deleted",
+    "Save as a file",
+  ]);
   await userEvent.keyboard("{Escape}");
 
   await rightClick(view.getByText("Club"));
@@ -324,6 +329,19 @@ test("a calendar offers what its button does, and nothing more for one of the ho
   expect((await view.findByRole("dialog")).textContent).toContain(
     "Delete “Club”?",
   );
+});
+
+test("the menu key opens the menu of a calendar", async () => {
+  const { view } = await start(dentist());
+  const box = view.getByRole("checkbox", { name: "Household" });
+  box.focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  expect(named()).toBe("Actions for Household");
+  expect(offered()).toEqual([
+    "Change colour for you",
+    "Recently deleted",
+    "Save as a file",
+  ]);
 });
 
 /** The same page, with the hours of a day or a week. */

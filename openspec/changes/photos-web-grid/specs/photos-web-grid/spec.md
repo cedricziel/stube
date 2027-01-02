@@ -180,12 +180,22 @@ A tile whose thumbnail is still being made SHALL show a calm placeholder instead
 
 ### Requirement: The top of an album
 
-The web album page SHALL open with a wide cover carrying the album's title and, from the first page on, one line with the dates and the numbers of photos and videos. Its space SHALL be kept while unknown, and unknown SHALL NOT be said as zero. The cover is about 256 px high; at 480 px and below 200 px, with the people under it. Its text SHALL keep a contrast of 4.5:1, over a white photo too. An album without a cover that can be shown SHALL have a plain accent surface.
+The web album page SHALL open with a cover across the page, with the album's title and, from the first page on, one line with the dates, written out, and the numbers of photos and videos. Its space SHALL be kept while unknown, and unknown SHALL NOT be said as zero. The cover is 256 px high; up to 480 px wide 200 px, with the people beside Select. Its text SHALL keep a contrast of 4.5:1. An album without a cover that can be shown SHALL have a low, calm one. Select SHALL end the line under it.
 
 #### Scenario: A shared album
 
 - **WHEN** its owner opens an album of 2 photos and 1 video that other people can view
 - **THEN** the cover shows the title, the dates, "2 photos, 1 video" and their initials
+
+#### Scenario: No cover
+
+- **WHEN** a person opens an album without photos
+- **THEN** the title stands on a surface lower than a cover, not on an empty picture
+
+#### Scenario: Dates written out
+
+- **WHEN** a person who reads German opens an album of 12 to 19 July 2026
+- **THEN** the cover says "12.–19. Juli 2026"
 
 #### Scenario: More to come
 

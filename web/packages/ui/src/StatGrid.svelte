@@ -20,27 +20,33 @@
   } = $props();
 </script>
 
-<div class="grid cols-{columns}">
+<div class="grid" style:--columns={columns}>
   {#each stats as stat (stat.label)}<Stat {...stat} {variant} />{/each}
 </div>
 
 <style>
+  /* As many columns as asked for, and fewer where the words grow too wide for them. The half
+     pixel keeps a rounded width from losing a column. */
   .grid {
+    --count: var(--columns);
     display: grid;
     gap: var(--space-3);
-  }
-  .cols-2 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .cols-3 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .cols-4 {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(
+      auto-fill,
+      minmax(
+        max(
+          min(calc(120px * max(1, var(--text-scale, 1))), 100%),
+          calc(
+            (100% - var(--space-3) * (var(--count) - 1)) / var(--count) - 0.5px
+          )
+        ),
+        1fr
+      )
+    );
   }
   @media (max-width: 720px) {
     .grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      --count: 2;
     }
   }
 </style>

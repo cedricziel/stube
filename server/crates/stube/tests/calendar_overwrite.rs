@@ -440,6 +440,99 @@ async fn event_delete_without_a_condition() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changed_after_it_was_deleted() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = shared_id(&f);
+    let path = format!("{COLLECTION}back.ics");
+    let newest = event_ical("back-event", "Newest Name", "LOCATION:Hall\r\n");
+    create_dav(&anna.phone, &path, &newest);
+    assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+
+    // The older copy arrives after the deletion. What was deleted stays in reach.
+    let older = event_ical("back-event", "Older Name", "");
+    let reply = put_without_condition(&anna.phone, &path, &older);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    let rows = listed(&f, &anna, &shared);
+    let items = rows.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{rows}");
+    assert_eq!(items[0]["name"], "Newest Name");
+    assert_eq!(items[0]["reason"], "replaced");
+
+    let deletion = items[0]["id"].as_str().unwrap();
+    let restored = restore_rest(&f, &anna, &shared, deletion);
+    assert_eq!(restored.status, 200, "{}", restored.text);
+    assert_eq!(anna.phone.send("GET", &path, &[], "").text, newest);
+    let kept = kept_for(&f, "back.ics").await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].payload, older);
+    f.stop().await;
+}
+
+/// What can come back, which REST and the assistant both say.
+fn listed(f: &Fixture, who: &Person, calendar: &str) -> Value {
+    let rest = who.rest(
+        f,
+        "GET",
+        &format!("/calendars/{}/deletions", last(calendar)),
+        "",
+        &Value::Null,
+    );
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let tool = who.tool(f, "list_deletions", &json!({"calendar": calendar}));
+    assert_eq!(
+        tool.structured()["items"],
+        rest.body["items"],
+        "{}",
+        tool.text
+    );
+    rest.body["items"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_again_after_it_was_deleted() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = shared_id(&f);
+    let path = format!("{COLLECTION}same.ics");
+    let text = event_ical("same-event", "Same", "");
+    create_dav(&anna.phone, &path, &text);
+    assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    let reply = put_without_condition(&anna.phone, &path, &text);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    // Both say the same, so there is nothing to bring back.
+    assert_eq!(listed(&f, &anna, &shared), json!([]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_versions_count_towards_the_limit() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account).await;
+    let shared = shared_id(&f);
+    let path = format!("{COLLECTION}often.ics");
+    for round in 0..22 {
+        let text = event_ical("often-event", &format!("Round {round}"), "");
+        let reply = put_without_condition(&anna.phone, &path, &text);
+        assert_eq!(reply.status, 201, "{}", reply.text);
+        assert_eq!(delete_without_condition(&anna.phone, &path).status, 204);
+    }
+    let reply = put_without_condition(&anna.phone, &path, &event_ical("often-event", "Last", ""));
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    let rows = listed(&f, &anna, &shared);
+    let names: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["name"])
+        .collect();
+    assert_eq!(names.len(), 20, "{names:?}");
+    assert_eq!(names[0], "Round 21");
+    assert_eq!(names[19], "Round 2");
+    f.stop().await;
+}
+
 struct WaitingOutbound(stube_egress::Egress);
 
 impl HttpOutbound for WaitingOutbound {

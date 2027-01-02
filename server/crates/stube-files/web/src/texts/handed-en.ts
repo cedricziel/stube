@@ -42,7 +42,7 @@ export const handed = {
     saved: (count: number, folder: string) =>
       `${files(count)} saved to ${folder}.`,
     noneSaved: "Nothing was saved.",
-    tryNamed: (name: string) => `Try ${name} again`,
+    tryNamed: (name: string) => `Try again: ${name}`,
     done: "Saved",
     cancelled: "Cancelled",
     uploaded: (name: string) => `${name} uploaded`,

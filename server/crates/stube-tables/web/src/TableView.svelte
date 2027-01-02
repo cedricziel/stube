@@ -5,13 +5,14 @@
     Button,
     Dialog,
     EmptyState,
+    MenuButton,
     ProblemView,
     Select,
-    Spinner,
     Table,
     TextField,
     tooOldToRepeat,
     unanswered,
+    type MenuItem,
     type TableColumn,
     type TableSort,
   } from "@stube/ui";
@@ -389,6 +390,74 @@
       pendingRemove = undefined;
     };
   });
+
+  /** What the owner can do about the app of this table. */
+  function appItem(): MenuItem {
+    if (publication.kind === "unknown")
+      return {
+        id: "app",
+        label: t.app.checking,
+        disabled: true,
+        onselect: () => undefined,
+      };
+    if (publication.kind === "failed")
+      return {
+        id: "app",
+        label: t.app.checkAgain,
+        onselect: onpublicationretry,
+      };
+    if (publication.app)
+      return {
+        id: "app",
+        label: t.app.remove,
+        onselect: () => {
+          removeFailed = "";
+          confirmRemove = true;
+        },
+      };
+    return {
+      id: "app",
+      label: t.app.publish,
+      onselect: () => {
+        publishing = true;
+      },
+    };
+  }
+  /** What is rarely wanted, as behind the same button in Hub. */
+  const more = $derived<MenuItem[]>([
+    {
+      id: "refresh",
+      label: t.buttons.refresh,
+      disabled: refreshing,
+      onselect: onrefresh,
+    },
+    ...(owner
+      ? [
+          {
+            id: "rename",
+            label: t.table.rename,
+            onselect: () => {
+              schema = { kind: "rename-table" };
+            },
+          },
+          {
+            id: "share",
+            label: t.buttons.share,
+            onselect: () => {
+              sharing = true;
+            },
+          },
+        ]
+      : []),
+    {
+      id: "export",
+      label: t.table.export,
+      onselect: () => {
+        exporting = true;
+      },
+    },
+    ...(owner ? [appItem()] : []),
+  ]);
 </script>
 
 <div class="view">
@@ -406,23 +475,6 @@
       <h2>{table.title}</h2>
     </div>
     <div class="actions">
-      <Button
-        variant="quiet"
-        loading={refreshing}
-        onclick={() => {
-          onrefresh();
-        }}
-      >
-        {t.buttons.refresh}
-      </Button>
-      <Button
-        variant="quiet"
-        onclick={() => {
-          exporting = true;
-        }}
-      >
-        {t.table.export}
-      </Button>
       {#if owner && table.fields.length > 0}
         <Button
           variant="quiet"
@@ -435,49 +487,6 @@
           {t.table.columns}
         </Button>
       {/if}
-      {#if owner}
-        <Button
-          onclick={() => {
-            schema = { kind: "rename-table" };
-          }}
-        >
-          {t.table.rename}
-        </Button>
-        <Button
-          onclick={() => {
-            sharing = true;
-          }}
-        >
-          {t.buttons.share}
-        </Button>
-        {#if publication.kind === "unknown"}
-          <Spinner size="sm" label={t.app.checking} />
-        {:else if publication.kind === "failed"}
-          <Button variant="quiet" onclick={onpublicationretry}>
-            {t.app.checkAgain}
-          </Button>
-        {:else if publication.app}
-          <Button
-            variant="quiet"
-            aria-label={t.app.removeThis(publication.app.name)}
-            onclick={() => {
-              removeFailed = "";
-              confirmRemove = true;
-            }}
-          >
-            {t.app.remove}
-          </Button>
-        {:else}
-          <Button
-            variant="quiet"
-            onclick={() => {
-              publishing = true;
-            }}
-          >
-            {t.app.publish}
-          </Button>
-        {/if}
-      {/if}
       {#if writer}
         <Button
           variant="primary"
@@ -488,6 +497,7 @@
           {t.table.newRow}
         </Button>
       {/if}
+      <MenuButton label={t.buttons.more} icon="more" items={more} />
     </div>
   </header>
 
@@ -762,7 +772,9 @@
     margin: 0;
   }
   h2 {
+    min-width: 0;
     overflow-wrap: anywhere;
+    hyphens: auto;
     font: var(--type-title);
     letter-spacing: var(--type-title-tracking);
   }
@@ -783,11 +795,17 @@
     min-width: 0;
   }
   .filter {
-    display: grid;
-    grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: end;
     gap: var(--space-2);
     min-width: 0;
+  }
+  .filter > :global(.select) {
+    flex: 0 1 14rem;
+  }
+  .filter > :global(.field) {
+    flex: 1 1 10rem;
   }
   .compact-sort {
     display: none;
@@ -802,6 +820,7 @@
   }
   @media (max-width: 720px) {
     .filter {
+      display: grid;
       grid-template-columns: minmax(0, 1fr);
     }
     .compact-sort {

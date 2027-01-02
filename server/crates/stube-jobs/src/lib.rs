@@ -58,6 +58,7 @@ pub mod dispatch;
 mod enqueue;
 pub mod events;
 mod execution;
+mod held_back;
 pub mod lanes;
 pub mod maintenance;
 mod matched;

@@ -2260,6 +2260,7 @@
               }}
               phones={compact ? foot : undefined}
               tabs={compact && albumsAllowed ? albumTabs : undefined}
+              sidebar={members && pageWidth > 720}
               phonesFirst={phoneStatus?.attention ?? false}
             />
           {/snippet}

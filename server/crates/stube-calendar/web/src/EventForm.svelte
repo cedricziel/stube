@@ -915,7 +915,7 @@
     /* Large text needs more room, so the time goes below its date earlier. */
     grid-template-columns: repeat(
       auto-fit,
-      minmax(min(calc(9rem * max(1, var(--text-scale, 1))), 100%), 1fr)
+      minmax(min(calc(144px * max(1, var(--text-scale, 1))), 100%), 1fr)
     );
     align-items: start;
     gap: var(--space-3);
@@ -950,7 +950,9 @@
     padding-top: var(--space-4);
     border-top: 1px solid var(--line);
   }
-  @container calendar (inline-size < 560px) {
+  /* On a small phone with large text, measured in its own size, the buttons are in lines of their
+     own and would cover most of the form: they stay at its end. */
+  @container calendar (inline-size < 560px) and (inline-size >= 12em) {
     /* The page has a padding, which the line covers too. */
     .pinned .actions {
       position: sticky;

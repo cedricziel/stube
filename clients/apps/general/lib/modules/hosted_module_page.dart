@@ -79,7 +79,7 @@ class _HostedModulePageState extends State<HostedModulePage> {
       HostTheme(
         scheme: theme.brightness == Brightness.dark ? 'dark' : 'light',
         contrast: MediaQuery.highContrastOf(context) ? 'more' : 'normal',
-        reducedMotion: MediaQuery.disableAnimationsOf(context),
+        reducedMotion: reducedMotionOf(context),
         // Nobody has looked yet at what the web view of Android does with the text size itself.
         textScale: defaultTargetPlatform == TargetPlatform.iOS
             ? MediaQuery.textScalerOf(context).scale(16) / 16

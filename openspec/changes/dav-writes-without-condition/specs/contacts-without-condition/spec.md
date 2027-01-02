@@ -70,6 +70,16 @@ there, and SHALL keep the version before in the same transaction.
 - **WHEN** Thunderbird changes the nickname of a contact whose note holds a semicolon, three times
 - **THEN** the note reads as before
 
+#### Scenario: A semicolon in a note of a deleted contact
+
+- **WHEN** a contact whose note holds a semicolon is deleted and Thunderbird then sends its copy
+- **THEN** the contact is there again and its note reads as before
+
+#### Scenario: A backslash in a note of a new contact
+
+- **WHEN** a contact that the caller cannot restore in that book is added with a backslash before a semicolon
+- **THEN** it is stored as sent
+
 #### Scenario: Already gone
 
 - **WHEN** a client deletes without a condition what is not there

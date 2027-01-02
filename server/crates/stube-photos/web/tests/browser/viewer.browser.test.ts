@@ -80,7 +80,8 @@ describe("Photos viewer browser behavior", () => {
       .getByRole("button", { name: "Next photo" })
       .getBoundingClientRect();
     expect(next.bottom).toBeLessThanOrEqual(innerHeight);
-    expect(stage.bottom).toBeLessThanOrEqual(next.top);
+    expect(next.top).toBeGreaterThanOrEqual(stage.top);
+    expect(next.bottom).toBeLessThanOrEqual(stage.bottom);
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
     expect(dialog.textContent).toContain("3 of 4 loaded");
     await userEvent.keyboard("{Escape}");

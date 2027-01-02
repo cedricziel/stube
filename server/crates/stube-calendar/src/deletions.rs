@@ -336,28 +336,6 @@ async fn take_kept(store: &mut Store, place: Place, deletion: Uuid) -> Result<Ke
     .ok_or_else(unavailable)
 }
 
-/// Turns what was deleted of an event into earlier versions of it once the event is back. A
-/// list leaves out a deletion whose event is there, and a later version would be lost.
-/// `SKIP LOCKED` is for the same reason as in `kept`.
-async fn keep_as_replaced(store: &mut Store, place: Place, uid: &str) -> Result<(), Problem> {
-    sqlx::query(
-        "UPDATE kept_events SET reason='replaced'
-         WHERE household_id=$1 AND id IN (
-           SELECT id FROM kept_events
-           WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2
-             AND uid=$3 AND reason='deleted'
-           FOR UPDATE SKIP LOCKED
-         )",
-    )
-    .bind(store.tx.household().uuid())
-    .bind(place.column())
-    .bind(uid)
-    .execute(store.tx.conn())
-    .await
-    .map_err(database_error)?;
-    Ok(())
-}
-
 async fn lock_current(
     store: &mut Store,
     place: Place,
@@ -480,7 +458,7 @@ async fn restore_into_calendar(
             crate::search::Words::of(&kept.payload),
         )
         .await?;
-    keep_as_replaced(store, place, &kept.uid).await?;
+    kept::returned(&mut store.tx, place, &kept.uid, &kept.payload).await?;
     shown(place, id, etag, kept.payload.clone()).await
 }
 

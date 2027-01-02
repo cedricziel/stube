@@ -135,10 +135,8 @@ describe("The album's header on a phone", () => {
           unbroken(line, new RegExp(`${said}\\snew`)),
           `new at ${String(room)}`,
         ).toBe(true);
-        expect(
-          unbroken(line, /Dec\s30,\s2025.*Jul\s12,\s2026/),
-          `dates at ${String(room)}`,
-        ).toBe(true);
+        for (const date of [/December\s30,\s2025/, /July\s12,\s2026/])
+          expect(unbroken(line, date), `dates at ${String(room)}`).toBe(true);
       }
     },
   );

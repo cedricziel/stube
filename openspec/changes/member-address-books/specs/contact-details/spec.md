@@ -124,6 +124,11 @@ the bytes of every property it does not change.
 - **THEN** Save and Cancel stand at the end of the form and leave the screen to its fields
 - **AND** in the list a name too long for its row ends with dots inside it
 
+#### Scenario: Large text beside the list
+
+- **WHEN** a member whose text is twice the usual size opens a contact in a window less than 1,440 pixels wide
+- **THEN** the contact takes the place of the list, as in a window of less than 720 pixels with text of the usual size
+
 ### Requirement: Delete a contact
 
 `DELETE /api/contacts/v1/cards/{name}` with `If-Match` and `contacts_delete_card` SHALL

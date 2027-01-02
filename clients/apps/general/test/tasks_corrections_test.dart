@@ -17,6 +17,7 @@ import 'support/fixture.dart';
 import 'support/german_screen.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
+import 'support/refusing_client.dart';
 
 typedef _Row = Map<String, Object?>;
 
@@ -369,6 +370,11 @@ void main() {
   late _Server server;
   late AccountSessions sessions;
   late AccountSession session;
+  late RefusingClient refusing;
+  var signedOut = 0;
+
+  /// The language of the running app, which a test can change under an open page.
+  final spoken = ValueNotifier(StubeLanguage.english);
   setUp(() async {
     phone = await Phone.create();
     final home = HouseholdServer();
@@ -387,7 +393,9 @@ void main() {
       'content_reads': [],
     });
     server = _Server(home);
-    final signed = await signInTo(phone, server);
+    refusing = RefusingClient(server);
+    signedOut = 0;
+    final signed = await signInTo(phone, refusing);
     sessions = signed.sessions;
     session = signed.session;
   });
@@ -402,22 +410,28 @@ void main() {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
+    spoken.value = language;
     await t.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(textScale)),
-          child: StubeLanguageScope(language: language, child: child!),
+          child: ValueListenableBuilder(
+            valueListenable: spoken,
+            child: child,
+            builder: (_, language, child) =>
+                StubeLanguageScope(language: language, child: child!),
+          ),
         ),
         home: ModuleShell(
           session: session,
           sessions: sessions,
-          httpClient: server,
+          httpClient: refusing,
           webSession: WebSessionCleanup(FakeCookieStore()),
           openInBrowser: (_) => fail('browser handoff'),
           onSignInAgain: () {},
-          onSignedOut: (_, _) {},
+          onSignedOut: (_, _) => signedOut++,
         ),
       ),
     );
@@ -1283,6 +1297,171 @@ void main() {
         _sharedWith(server.me, role: change ? 'editor' : 'viewer'),
       );
     }
+
+    for (final (language, you, check, choose) in [
+      (StubeLanguage.german, 'du', 'Prüfe die Liste.', 'wähle noch einmal'),
+      (
+        StubeLanguage.germanFormal,
+        'Sie',
+        'Prüfen Sie die Liste.',
+        'wählen Sie noch einmal',
+      ),
+    ]) {
+      group('a change to German with $you under an open page', () {
+        Future<void> german(WidgetTester t) async {
+          spoken.value = language;
+          await t.pumpAndSettle();
+        }
+
+        Future<void> shareWithEveryone(WidgetTester t) async {
+          await go(t);
+          await tap(t, 'Share');
+          await tap(t, 'Everyone in the household');
+        }
+
+        testWidgets('says the success in German', (t) async {
+          await shareWithEveryone(t);
+          await tap(t, 'Can see');
+          await tap(t, 'Share');
+          expect(
+            find.text('Shared with everyone in the household.'),
+            findsOneWidget,
+          );
+          await german(t);
+          expect(
+            find.text('Die Liste ist jetzt mit allen im Haushalt geteilt.'),
+            findsOneWidget,
+          );
+          expect(
+            find.text('Shared with everyone in the household.'),
+            findsNothing,
+          );
+        });
+
+        for (final (status, words) in [(500, check), (412, choose)]) {
+          testWidgets('says the failure $status in German', (t) async {
+            server.shareStatus = status;
+            await shareWithEveryone(t);
+            await tap(t, 'Can see');
+            await tap(t, 'Share');
+            await german(t);
+            expect(find.textContaining(words), findsOneWidget);
+          });
+        }
+
+        testWidgets('says in German that nothing was read', (t) async {
+          await go(t);
+          refusing.forbids = (path) => path == '/api/v1/household/members';
+          await tap(t, 'Share');
+          await german(t);
+          expect(
+            find.text('Es konnte nicht geladen werden, wer diese Liste sieht.'),
+            findsOneWidget,
+          );
+        });
+
+        testWidgets('turns the open choices into German', (t) async {
+          await shareWithEveryone(t);
+          await german(t);
+          expect(find.text('Ansehen'), findsOneWidget);
+          expect(find.text('Ändern'), findsOneWidget);
+          // The page behind has the name in its row; the sheet has it as title.
+          expect(find.text('Everyone in the household'), findsNothing);
+          expect(find.text('Alle im Haushalt'), findsNWidgets(2));
+        });
+
+        testWidgets('turns the open question into German', (t) async {
+          await shareWithEveryone(t);
+          await tap(t, 'Can see');
+          await german(t);
+          expect(
+            find.textContaining('Alle im Haushalt außer Gästen'),
+            findsOneWidget,
+          );
+          expect(find.text('Abbrechen'), findsOneWidget);
+          expect(find.text('Teilen'), findsWidgets);
+          expect(find.text('Cancel'), findsNothing);
+          expect(find.textContaining('Everyone in'), findsNothing);
+        });
+      });
+    }
+
+    group('refused', () {
+      final stale = find.text('Couldn’t refresh. This may be out of date.');
+      final alex = find.byKey(const ValueKey('alex'));
+      bool members(String path) => path == '/api/v1/household/members';
+
+      Future<void> shown(WidgetTester t, Finder finder) => settleOrFail(
+        t,
+        done: () => finder.evaluate().isNotEmpty,
+        what: 'the expected widget',
+      );
+
+      Future<void> retry(WidgetTester t) async {
+        await t.ensureVisible(find.text('Retry'));
+        await t.tap(find.text('Retry'));
+        await t.pump();
+      }
+
+      /// Shares the list, and has the page's next read of the members refused.
+      Future<void> refused(WidgetTester t) async {
+        await go(t);
+        await tap(t, 'Share');
+        refusing.refuses = members;
+        await tap(t, 'Everyone in the household');
+        await tap(t, 'Can see');
+        // The refused read renews the token over real files: nothing settles at once.
+        await t.tap(find.text('Share'));
+        await t.pump();
+        await shown(t, stale);
+        await t.pumpAndSettle();
+      }
+
+      testWidgets('keeps who sees the list, and changes nothing', (t) async {
+        await refused(t);
+        expect(alex, findsOneWidget);
+        expect(find.text('Nobody yet'), findsOneWidget);
+        expect(t.widget<ListTile>(alex).onTap, isNull);
+
+        refusing.refuses = (_) => false;
+        await retry(t);
+        await settleOrFail(
+          t,
+          done: () => stale.evaluate().isEmpty,
+          what: 'the fresh read',
+        );
+        expect(find.text('Nobody yet'), findsNothing);
+        expect(t.widget<ListTile>(alex).onTap, isNotNull);
+      });
+
+      for (final status in [403, 404]) {
+        testWidgets('goes at once on $status', (t) async {
+          await refused(t);
+          refusing.refuses = (_) => false;
+          status == 403
+              ? refusing.forbids = members
+              : refusing.misses = members;
+          await retry(t);
+          await settleOrFail(
+            t,
+            done: () => alex.evaluate().isEmpty,
+            what: 'the list of people to go',
+          );
+          expect(stale, findsNothing);
+        });
+      }
+
+      testWidgets('goes when the sign-in has ended', (t) async {
+        await refused(t);
+        refusing
+          ..ended = true
+          ..refuses = (path) => path.startsWith('/api/');
+        await retry(t);
+        await settleOrFail(t, done: () => signedOut > 0, what: 'sign-out');
+        await t.pump(const Duration(seconds: 1));
+        expect(alex, findsNothing);
+      });
+    });
 
     testWidgets('names_who_gains_sight_and_how_many', (t) async {
       final semantics = t.ensureSemantics();

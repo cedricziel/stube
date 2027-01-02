@@ -23,6 +23,7 @@ export const de: Texts = {
   roles: { owner: "Eigene Tabelle", editor: "Ändern", reader: "Ansehen" },
 
   buttons: {
+    more: "Weitere Aktionen",
     cancel: "Abbrechen",
     close: "Schließen",
     save: "Speichern",
@@ -211,7 +212,6 @@ export const de: Texts = {
     checking: "Es wird nachgesehen, ob es eine App gibt",
     checkAgain: "Noch einmal nach der App sehen",
     remove: "App entfernen",
-    removeThis: (app) => `App „${app}“ entfernen`,
     removeAsk: (app) => `App „${app}“ entfernen?`,
     aboutRemove:
       "Die App verschwindet aus allen Startmenüs, und ihr Link führt nirgendwo mehr hin. Die Tabelle bleibt geteilt, wie sie ist.",

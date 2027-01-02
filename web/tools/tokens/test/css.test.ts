@@ -66,7 +66,7 @@ describe("tokens.css", () => {
     expect(
       block(
         more,
-        ':root[data-contrast="more"],\n:root[data-contrast="more"] [data-theme]',
+        ':root[data-contrast="more"],\n[data-contrast="more"] [data-theme]',
       ),
     ).toContain("--ink-muted: var(--ink);");
     expect(more).toContain(

@@ -26,6 +26,7 @@
     cell,
     actions,
     actionHeader = t.table.actions,
+    fit = false,
   }: {
     label: string;
     columns: readonly TableColumn<T>[];
@@ -51,6 +52,11 @@
     actions?: Snippet<[T]>;
     /** The trailing column's header; only used with `actions`. */
     actionHeader?: string;
+    /**
+     * For a parent that is as wide as the table. Such a table cannot go by its own width, so it
+     * keeps its columns in a wide window and scrolls in its frame.
+     */
+    fit?: boolean;
   } = $props();
   // Selection and the filter row only appear when the screen asks for them.
   const selectable = $derived(onSelectionChange !== undefined);
@@ -108,7 +114,7 @@
   }
 </script>
 
-<section class="frame" aria-label={label}>
+<section class={["frame", { fit }]} aria-label={label}>
   {#if selectable || filterable || onExport}<div class="actions">
       {#if selectable && selection.length}<span role="status">
           {t.table.selected(selection.length)}
@@ -146,7 +152,7 @@
                 </button>{:else}{column.header}{/if}
             </th>
           {/each}
-          {#if actions}<th scope="col">{actionHeader}</th>{/if}
+          {#if actions}<th scope="col" class="action">{actionHeader}</th>{/if}
         </tr>
         {#if filterable}<tr class="filters">
             {#if selectable}<td
@@ -197,7 +203,7 @@
                       row,
                     )}{/if}
                 </td>{/each}
-              {#if actions}<td>{@render actions(row)}</td>{/if}
+              {#if actions}<td class="action">{@render actions(row)}</td>{/if}
             </tr>
             {#if detailColumns.length}
               <tr class="detail">
@@ -257,9 +263,14 @@
 
 <style>
   .frame {
+    container: table / inline-size;
     min-width: 0;
     color: var(--ink);
     font: var(--type-body);
+  }
+  /* A container has no width of its own for a parent that asks for it. */
+  .frame.fit {
+    container: none;
   }
   .actions {
     display: flex;
@@ -316,6 +327,12 @@
   th {
     text-align: start;
   }
+  /* Words of the screen and numbers: their column is never narrower than one of them. */
+  thead th,
+  .align-end,
+  .action {
+    overflow-wrap: break-word;
+  }
   .align-end {
     text-align: end;
   }
@@ -367,6 +384,62 @@
     th[data-priority]:not([data-priority="1"]),
     td[data-priority]:not([data-priority="1"]) {
       display: none;
+    }
+  }
+  /* The same in a wider window where the table itself is narrow for its text: 360 pixels at the
+     usual size, and twice that with text of twice the size. */
+  @container table (inline-size < 24em) {
+    .detail:has(dd:not(:empty)) {
+      display: table-row;
+    }
+    .detail div:has(> dd:empty) {
+      display: none;
+    }
+    th[data-priority]:not([data-priority="1"]),
+    td[data-priority]:not([data-priority="1"]) {
+      display: none;
+    }
+  }
+  /* Large text on a small phone: not even the name and the action fit side by side. */
+  @container table (inline-size < 14em) {
+    table,
+    caption,
+    thead,
+    tbody,
+    tfoot,
+    .detail:has(dd:not(:empty)),
+    .detail > td {
+      display: block;
+    }
+    tr:not(.detail) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    tr {
+      border-bottom: 1px solid var(--line);
+    }
+    th,
+    td,
+    .sentinel {
+      border: 0;
+    }
+    .detail dl div {
+      flex-wrap: wrap;
+    }
+    td.action {
+      flex-basis: 100%;
+      padding-top: 0;
+    }
+    /* Above the names it would name nothing. */
+    th.action {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
   }
 </style>

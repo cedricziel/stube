@@ -68,6 +68,20 @@ The web list and grid SHALL show the preview in place of the icon for pictures, 
 - **WHEN** a preview request answers not found
 - **THEN** the icon stays and that row is not asked again
 
+### Requirement: Lines on a transparent ground can be seen
+
+In the dark theme the web SHALL show pictures on a grey ground, in the list, in the grid, on a share page and when opened, on which black lines and white lines both have a contrast of at least 3:1. In the light theme the window's own ground SHALL show through. The ground SHALL end where the picture ends, and SHALL NOT show around a picture without transparent parts.
+
+#### Scenario: A scan and a logo in the evening
+
+- **WHEN** a member with the dark theme sees or opens a PNG with black lines, or one with white lines, on a transparent ground
+- **THEN** the lines can be seen, and the rest of the window stays dark
+
+#### Scenario: A dark photo in the evening
+
+- **WHEN** the same member sees or opens a dark photo
+- **THEN** no light line is around it
+
 ### Requirement: The type of a file stays visible on its preview
 
 A preview SHALL keep the icon of the file's type at its corner, readable on light and dark pictures and in both themes. The icon SHALL cover at most a fifth of the preview. A PDF SHALL have an icon of its own, different from a text's, wherever Files shows its type. A screen reader SHALL hear the type of each file once.

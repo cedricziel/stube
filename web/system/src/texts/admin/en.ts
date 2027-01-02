@@ -132,7 +132,7 @@ export const en = {
     worksUntil: (when: string) => `A link works until ${when}`,
     runsServer: "Runs this server. Make their link on the server itself.",
     make: "Make link",
-    makeOne: (person: string) => `Make a recovery link for ${person}`,
+    makeOne: (person: string) => `Make link: ${person}`,
     makeQuestion: (person: string) => `Make a recovery link for ${person}?`,
     makeEffect: (username: string) =>
       `Whoever opens the link can take over the account ${username}, with everything it can see in Stube.`,
@@ -153,7 +153,7 @@ export const en = {
     copied: "Link copied.",
     copyFailed: "The link could not be copied. Select it and copy it.",
     revoke: "Revoke link",
-    revokeOne: (person: string) => `Revoke the link for ${person}`,
+    revokeOne: (person: string) => `Revoke link: ${person}`,
     revoked: (person: string) => `${person}'s recovery link no longer works.`,
   },
   apps: {
@@ -388,7 +388,7 @@ export const en = {
     goBackTo: (module: string) => `Go back to ${module}`,
     goBack: "Go back to this version",
     startAgainMenu: "Start again…",
-    startAgainOne: (module: string) => `Start ${module} again`,
+    startAgainOne: (module: string) => `Start again: ${module}`,
     startAgain: "Start again",
     stop: "Stop",
     stopOne: (module: string) => `Stop ${module}`,

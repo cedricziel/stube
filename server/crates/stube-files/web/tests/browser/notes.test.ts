@@ -36,6 +36,7 @@ afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
   document.documentElement.style.removeProperty("--text-scale");
+  document.documentElement.style.fontSize = "";
 });
 
 /** Synthetic notes in a window of this size. */
@@ -143,6 +144,26 @@ describe("Notes in a browser", () => {
     fits(el);
     await shot("wide");
   });
+
+  it.each([
+    [559, 1, false],
+    [560, 1, true],
+    [740, 1.5, false],
+    [740, 2, false],
+    [1200, 2, true],
+  ])(
+    "at_%s_px_and_text_times_%s_the_folders_are_beside_the_note_%s",
+    async (width, scale, beside) => {
+      document.documentElement.style.fontSize = `${String(16 * scale)}px`;
+      document.documentElement.style.setProperty("--text-scale", String(scale));
+      const { el } = await open(width, 640, notePath(PACKING));
+      await expect
+        .element(page.getByText(/Shoes and a rain jacket/))
+        .toBeVisible();
+      expect(el.querySelector('[role="tree"]') !== null).toBe(beside);
+      fits(el);
+    },
+  );
 
   it("a_phone_goes_from_folders_to_note_and_back", async () => {
     const { el } = await open(390, 760);

@@ -158,6 +158,8 @@ export interface CalendarSteps {
   readonly rename: (calendar: Calendar) => void;
   /** Another colour for this person alone. */
   readonly recolour: (calendar: Calendar) => void;
+  /** The events deleted from or replaced in this calendar. */
+  readonly recent: (calendar: Calendar) => void;
   readonly save: (calendar: Calendar) => void;
   readonly remove: (calendar: Calendar) => void;
   /** Asks Stube to read a subscribed calendar now. */
@@ -180,6 +182,7 @@ export function calendarActions(
     takeOver,
     rename,
     recolour,
+    recent,
     save,
     remove,
     refresh,
@@ -212,10 +215,22 @@ export function calendarActions(
         ];
   // It has no events to save, and each changes in its contact.
   if (calendar.birthdays) return colour;
-  if (calendar.kind !== "added") return [...colour, file];
+  const deleted: MenuItem[] = canChange(calendar)
+    ? [
+        {
+          id: "recent",
+          label: texts().recent.title,
+          onselect: () => {
+            recent(calendar);
+          },
+        },
+      ]
+    : [];
+  if (calendar.kind !== "added") return [...colour, ...deleted, file];
   if (!calendar.mine)
     return [
       ...colour,
+      ...deleted,
       file,
       ...(calendar.can_take_over
         ? [
@@ -291,6 +306,7 @@ export function calendarActions(
     },
     // An owner has one of their own only from a phone or an assistant.
     ...(calendar.calendar_colour ? colour : []),
+    ...deleted,
     file,
     {
       id: "delete",
