@@ -162,6 +162,9 @@ export const en = {
       `${String(count)} ${count === 1 ? "item" : "items"}`,
     sharedBy: (person: string) => `Shared by ${person}`,
     showAll: (app: string) => `Show all in ${app}`,
+    /** `null` where the number is not known. */
+    showEvery: (count: number | null) =>
+      count === null ? "Show all" : `Show all ${String(count)}`,
     more: "More results",
     moreAgain: "Try loading more results again",
     searching: "Searching",
