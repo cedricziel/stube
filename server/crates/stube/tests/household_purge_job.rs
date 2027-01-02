@@ -15,8 +15,12 @@ use stube_blobs::store::{BlobStore, StoreSettings};
 use stube_blobs::{Backend, BlobsConfig};
 use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
-use stube_sdk::HouseholdId;
 use stube_sdk::db::sqlx::{self, AssertSqlSafe, PgPool};
+use stube_sdk::scope::HouseholdTx;
+use stube_sdk::{
+    BoxFuture, Contributions, CoreProblem, HouseholdId, Manifest, Module, ModuleCtx, ModuleError,
+    Problem, PurgeHook,
+};
 
 struct Fixture {
     test_db: TestDb,
@@ -27,10 +31,10 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        Self::with(TestDb::migrated().await.unwrap()).await
+        Self::with(TestDb::migrated().await.unwrap(), vec![]).await
     }
 
-    async fn with(test_db: TestDb) -> Self {
+    async fn with(test_db: TestDb, modules: Vec<Box<dyn Module>>) -> Self {
         let db = test_db.db().clone();
         let sources = [stube_db::core_migrations(), stube_blobs::migrations()];
         migrate(&db, &sources).await.unwrap();
@@ -45,8 +49,13 @@ impl Fixture {
             .unwrap();
         let blobs = BlobStore::new(db.clone(), backend, StoreSettings::from(&config));
         blobs.check_storage().await.unwrap();
-        let contributions = Arc::new(stube::server::contributions_for(vec![]).unwrap());
-        let api = Api::new(db, blobs, contributions, Contexts::default());
+        let contexts = Contexts::default();
+        for module in &modules {
+            let context = stube_testkit::fakes::context(&module.manifest()).unwrap();
+            contexts.register(&context);
+        }
+        let contributions = Arc::new(stube::server::contributions_for(modules).unwrap());
+        let api = Api::new(db, blobs, contributions, contexts);
         Self {
             test_db,
             admin,
@@ -158,7 +167,7 @@ async fn time_starts_with_the_update_for_older_deletions() {
     .await
     .unwrap();
 
-    let f = Fixture::with(test_db).await;
+    let f = Fixture::with(test_db, vec![]).await;
     f.add_note(home).await;
     assert!(!f.run().await);
     assert_eq!(f.left(home).await, (true, 1, 0));
@@ -267,4 +276,61 @@ async fn the_log_names_no_content() {
         assert!(finished.contains(count), "{finished}");
     }
     log.holds_none_of(&["the millers", "dear diary", "holiday.jpg"]);
+}
+
+/// Deletes one note, or refuses while the household has none.
+struct Hook;
+
+impl PurgeHook for Hook {
+    fn purge<'a>(
+        &'a self,
+        _: &'a ModuleCtx,
+        tx: &'a mut HouseholdTx,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async move {
+            let household = tx.household();
+            let done = sqlx::query("DELETE FROM m_old.notes WHERE household_id = $1")
+                .bind(household)
+                .execute(tx.conn())
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+            if done.rows_affected() == 0 {
+                return Err(Problem::core(CoreProblem::Conflict));
+            }
+            Ok(())
+        })
+    }
+}
+
+struct Old;
+
+impl Module for Old {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("old", "1.0.0")
+            .contract("^1")
+            .default_enabled(true)
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        let hook: Box<dyn PurgeHook> = Box::new(Hook);
+        contributions.add(hook);
+        Ok(())
+    }
+}
+
+/// A module's own purge comes before the files and rows, and the household waits for it.
+#[tokio::test]
+async fn a_modules_own_purge_runs_first() {
+    let test_db = TestDb::migrated().await.unwrap();
+    let f = Fixture::with(test_db, vec![Box::new(Old)]).await;
+    let home = f.deleted("Home", 30).await;
+    sqlx::query("DELETE FROM m_old.notes")
+        .execute(&f.admin)
+        .await
+        .unwrap();
+    assert!(f.run().await);
+    assert_eq!(f.left(home).await, (true, 0, 2));
+    f.add_note(home).await;
+    assert!(!f.run().await);
+    assert_eq!(f.left(home).await, NOTHING);
 }
