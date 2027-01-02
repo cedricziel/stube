@@ -34,6 +34,9 @@ extension _Publication on Pair {
               [401, 403, 404].contains(result.status)) {
         throw SignedOut();
       }
+      if (result is UploadServerFailure && result.status == 507) {
+        return 'Upload pending. ${_full(result.scope)} It stays on this computer.';
+      }
       return result.retryable
           ? 'Upload pending'
           : 'Upload paused. Check file size and quota';

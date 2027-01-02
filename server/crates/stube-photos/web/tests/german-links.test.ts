@@ -26,14 +26,17 @@ const link = {
   expires_at: "2026-12-08T10:00:00Z",
 };
 
-function dialog(state: string, texts = de): void {
+function dialog(state: string, texts = de, may = true): void {
   const base = createTestContext({
     module: { id: "photos", version: "0.1.0" },
     route: "/",
   });
   const ctx = {
     ...base,
-    api: { ...base.api, fetch: () => Promise.resolve(json({ state })) },
+    api: {
+      ...base.api,
+      fetch: () => Promise.resolve(json({ state, allowed: may })),
+    },
   };
   render(PhotoLink, {
     props: { open: true, ctx, id: asset(1), motion: false },
@@ -83,6 +86,17 @@ describe("Links in German", () => {
     dialog("unknown", deFormal);
 
     expect(await screen.findByText(/Schließen Sie diesen Dialog/)).toBeTruthy();
+  });
+
+  it.each([
+    ["Du darfst", de],
+    ["Sie dürfen", deFormal],
+  ])("says_%s_when_a_photo_may_not_be_shared", async (who, texts) => {
+    dialog("ready", texts, false);
+
+    expect(
+      await screen.findByText(`${who} dieses Foto nicht per Link teilen.`),
+    ).toBeTruthy();
   });
 
   it("tries_again_on_the_shared_page_in_the_words_used_everywhere", () => {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { SharePanel, Spinner } from "@stube/ui";
+  import { allowed, SharePanel, Spinner } from "@stube/ui";
   import { fetchAsset } from "./asset.ts";
   import { linksTexts } from "./texts/links-en.ts";
 
@@ -25,9 +25,12 @@
     const asked = id;
     const gone = new AbortController();
     preview = null;
-    void fetchAsset(ctx.api, { id: asked }, gone.signal).then(
-      (details) => {
-        preview = { id: asked, state: details.state };
+    void Promise.all([
+      fetchAsset(ctx.api, { id: asked }, gone.signal),
+      allowed(ctx.api, "share", asked, gone.signal),
+    ]).then(
+      ([{ state }, may]) => {
+        preview = { id: asked, state: may ? state : "forbidden" };
       },
       (error: unknown) => {
         if (gone.signal.aborted) return;
@@ -66,6 +69,8 @@
   {/key}
 {:else if preview.state === "pending"}
   <p>{words.pending}</p>
+{:else if preview.state === "forbidden"}
+  <p>{words.forbidden}</p>
 {:else if preview.state === "failed"}
   <p>{words.unshowable}</p>
 {:else}

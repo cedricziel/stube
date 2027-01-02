@@ -107,9 +107,24 @@ void main() {
       expect(ImportRowWords.pause(null), 'Resume to try again.');
     });
 
-    test('a_storage_reason_with_its_scope_is_the_storage_reason', () {
+    test('a_storage_reason_with_its_scope_says_which_storage_is_full', () {
+      for (final (scope, said) in [
+        ('account', 'Your Stube storage is full. Free up space, then retry.'),
+        (
+          'household',
+          'Your household’s Stube storage is full. Ask the people in your '
+              'household to free up space, then retry.',
+        ),
+        (
+          'instance',
+          'The Stube server is full. Ask the person who runs your Stube to '
+              'make space, then retry.',
+        ),
+      ]) {
+        expect(ImportReasons.words('insufficient_storage:$scope'), said);
+      }
       expect(
-        ImportReasons.of('insufficient_storage:household'),
+        ImportReasons.of('insufficient_storage:quota'),
         same(ImportReasons.table['insufficient_storage']),
       );
     });
