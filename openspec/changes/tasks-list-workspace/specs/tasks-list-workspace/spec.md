@@ -78,6 +78,17 @@ new task SHALL stay in sight as one line; its other choices SHALL show while som
 - **THEN** only that box goes back, the page names the task with the reason, and the others go on
 - **AND** when a reply is lost instead, the others wait until the member chooses **Retry**
 
+#### Scenario: Another list while changes are sent
+
+- **WHEN** a member ticks a task and at once opens another list
+- **THEN** that list opens at once, and the changes that still wait are sent
+
+#### Scenario: The window closes while changes wait
+
+- **WHEN** a member closes the Tasks window of the web page before every tick was sent
+- **THEN** the page sends the rest, a toast names each task whose change was refused, and a lost reply offers **Retry** in its toast
+- **AND** the browser asks before it leaves the page only while something is unsent, and nothing more is sent once the member has no access
+
 #### Scenario: A task that nobody has
 
 - **WHEN** a weekly task is unassigned

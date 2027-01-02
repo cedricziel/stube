@@ -24,6 +24,7 @@ async function shop() {
     checked: false,
     revision: 1,
   }));
+  const trip = [{ id: "tent", label: "Tent", checked: false, revision: 1 }];
   const sent: { id: string; key: string; body: object }[] = [];
   const open: ((status: number) => void)[] = [];
   const reads = { count: 0 };
@@ -39,7 +40,7 @@ async function shop() {
             reject(new TypeError("Failed to fetch"));
             return;
           }
-          const item = items.find((one) => one.id === id);
+          const item = [...items, ...trip].find((one) => one.id === id);
           if (status === 200 && item) {
             item.checked = body.checked;
             item.revision++;
@@ -52,18 +53,22 @@ async function shop() {
     return Promise.resolve(
       Response.json({
         items: path.includes("/shopping?")
-          ? items.map((item) => ({ ...item }))
+          ? (path.includes("list_id=s") ? items : trip).map((item) => ({
+              ...item,
+            }))
           : path.includes("/lists") && !path.includes("deleted")
-            ? [{ id: "s", name: "Shopping", legacy: "shopping", revision: 1 }]
+            ? [
+                { id: "s", name: "Shopping", legacy: "shopping", revision: 1 },
+                { id: "t", name: "Trip", legacy: null, revision: 1 },
+              ]
             : [],
         next_cursor: null,
       }),
     );
   };
   const ctx = createTestContext({ route: "/shopping" });
-  const { container } = render(Root, {
-    ctx: { ...ctx, api: { ...ctx.api, fetch } },
-  });
+  const api = { ...ctx.api, fetch };
+  const { container, unmount } = render(Root, { ctx: { ...ctx, api } });
   const view = within(container);
   const box = (name: string) =>
     view.getByRole<HTMLInputElement>("checkbox", { name: `Complete ${name}` });
@@ -81,7 +86,37 @@ async function shop() {
   const tops = () =>
     names.map((name) => view.getByText(name).getBoundingClientRect().top);
   const ticked = () => names.filter((name) => box(name).checked);
-  return { view, box, sent, reply, reads, tops, ticked };
+  const toasts = ctx.calls.toast;
+  /** As the shell does: the page lives on without the window. */
+  const close = () => {
+    unmount();
+    ctx.window.close();
+  };
+  /** Another window of the same page. */
+  const openAgain = () =>
+    within(
+      render(Root, {
+        ctx: { ...createTestContext({ route: "/shopping" }), api },
+      }).container,
+    );
+  return {
+    view,
+    box,
+    sent,
+    reply,
+    reads,
+    tops,
+    ticked,
+    toasts,
+    close,
+    openAgain,
+  };
+}
+/** Whether the browser asks before the page goes. */
+function asks() {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 const ids = (sent: { id: string }[]) => sent.map(({ id }) => id);
 
@@ -186,3 +221,111 @@ test("the_keyboard_stays_at_its_place_in_the_list", async () => {
     expect(document.activeElement).toBe(box("Salt"));
   });
 });
+
+test("closing_the_window_still_sends_the_ticks_that_wait", async () => {
+  const { box, sent, reply, toasts, close } = await shop();
+  expect(asks()).toBe(false);
+  for (const name of ["Milk", "Bread", "Eggs"])
+    await userEvent.click(box(name));
+  close();
+  expect(asks()).toBe(true);
+  await reply();
+  await reply(409);
+  await waitFor(() => {
+    expect(ids(sent)).toEqual(["milk", "bread", "eggs"]);
+  });
+  expect(asks()).toBe(true);
+  await reply();
+  await waitFor(() => {
+    expect(asks()).toBe(false);
+  });
+  expect(toasts).toEqual([
+    {
+      message: expect.stringMatching(/^“Bread”: This list changed/) as string,
+      opts: { kind: "error" },
+    },
+  ]);
+});
+
+test("a_lost_reply_after_closing_can_be_sent_again_from_its_toast", async () => {
+  const { box, sent, reply, toasts, close } = await shop();
+  for (const name of ["Milk", "Bread"]) await userEvent.click(box(name));
+  close();
+  await reply(0);
+  await waitFor(() => {
+    expect(toasts[0]?.message).toBe(
+      "Couldn’t confirm the change to “Milk”. 1 more change waits.",
+    );
+  });
+  expect(ids(sent)).toEqual(["milk"]);
+  expect(toasts[0]?.opts?.action?.label).toBe("Retry");
+  toasts[0]?.opts?.action?.run();
+  await reply();
+  await reply();
+  await waitFor(() => {
+    expect(asks()).toBe(false);
+  });
+  expect(ids(sent)).toEqual(["milk", "milk", "bread"]);
+  expect(sent[1]).toEqual(sent[0]);
+});
+
+test("without_a_sign_in_the_ticks_that_wait_stop", async () => {
+  const { box, sent, reply, toasts, close } = await shop();
+  for (const name of ["Milk", "Bread"]) await userEvent.click(box(name));
+  close();
+  await reply(401);
+  await waitFor(() => {
+    expect(asks()).toBe(false);
+  });
+  expect(toasts.map(({ message }) => message)).toEqual([
+    "“Milk, Bread”: You cannot do this any more, so nothing was changed.",
+  ]);
+  expect(ids(sent)).toEqual(["milk"]);
+});
+
+test("a_window_opened_again_shows_the_ticks_that_wait", async () => {
+  const { box, reply, toasts, close, openAgain } = await shop();
+  for (const name of ["Milk", "Bread"]) await userEvent.click(box(name));
+  close();
+  const view = openAgain();
+  const bread = await view.findByRole<HTMLInputElement>("checkbox", {
+    name: "Complete Bread",
+  });
+  expect(bread.checked).toBe(true);
+  await reply();
+  await reply();
+  await view.findByText("Completed (2)");
+  expect(toasts).toEqual([]);
+});
+
+test.each([0, 1])(
+  "a_tap_on_another_list_works_with_%i_ticks_still_waiting",
+  async (waiting) => {
+    const { view, box, sent, reply, ticked } = await shop();
+    for (const name of ["Milk", "Bread"].slice(0, waiting + 1))
+      await userEvent.click(box(name));
+    await reply();
+    await waitFor(() => {
+      expect(sent).toHaveLength(waiting + 1);
+      expect(box("Milk").ariaDisabled).not.toBe("true");
+    });
+    const choose = async (name: string) => {
+      await userEvent.click(view.getByRole("combobox"));
+      await userEvent.click(view.getByRole("option", { name }));
+    };
+    await choose("Trip");
+    await view.findByText("Tent", undefined, { timeout: 400 });
+    if (!waiting) return;
+    await userEvent.click(box("Tent"));
+    // Back where the last one is still on its way.
+    await choose("Shopping");
+    await view.findByText("Jam");
+    expect(ticked()).toEqual(["Milk", "Bread"]);
+    await reply();
+    await waitFor(() => {
+      expect(ids(sent)).toEqual(["milk", "bread", "tent"]);
+    });
+    await reply();
+    await view.findByText("Completed (2)");
+  },
+);

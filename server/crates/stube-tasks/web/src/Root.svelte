@@ -30,7 +30,7 @@
   import { due as dueWords } from "./due.ts";
   import { pastedItems, refusal } from "./pasted.ts";
   import { texts } from "./texts/index.ts";
-  import { Ticks } from "./ticks.svelte.ts";
+  import { ticksOf, type Row } from "./ticks.svelte.ts";
 
   let {
     ctx,
@@ -46,10 +46,7 @@
   const uid = $props.id();
   const t = texts();
   type Schemas = components["schemas"];
-  type Item = Schemas["ShoppingItem"];
-  type Chore = Schemas["WeeklyChore"];
   type Member = Schemas["HouseholdMember"];
-  type Row = Item | Chore;
   /** A retry with the same key is the same request. */
   interface Once {
     "Idempotency-Key": string;
@@ -217,7 +214,6 @@
     return options.find((o) => o.value === id)?.label ?? t.task.unassigned;
   }
   function reset() {
-    ticks.clear();
     rows = undefined;
     editing = undefined;
     deleting = undefined;
@@ -296,24 +292,43 @@
   let conflict = $state(false);
   let saving = $state(false);
   let retry = $state.raw<Write>();
-  const ticks = new Ticks<Row>({
+  const host = {
     prepare: completion,
-    name: (row) => taskName(row),
-    isDone: (row) => isDone(row),
+    name: (row: Row) => taskName(row),
+    isDone: (row: Row) => isDone(row),
     refusal: whyNot,
-    unchanged: async (row) => {
-      await refresh(true);
-      return (
-        stale ||
-        !!rows?.some(
-          (one) => one.id === row.id && one.revision === row.revision,
-        )
-      );
+    unchanged: async (row: Row, list: string) => {
+      const same = (one: Row) =>
+        one.id === row.id && one.revision === row.revision;
+      if (!denied && list === selected?.id) {
+        await refresh(true);
+        return stale || !!rows?.some(same);
+      }
+      // The list is not open any more.
+      try {
+        return (await rowsOf(list)).some(same);
+      } catch {
+        return true;
+      }
     },
     read: () => refresh(),
-  });
+    sayRefused: (name: string, why: string) => {
+      ctx.toast(t.complete.refused(name, why), { kind: "error" });
+    },
+    sayLost: (name: string, waiting: number, run: () => void) => {
+      ctx.toast(t.complete.lost(name, waiting), {
+        kind: "error",
+        action: { label: t.state.retry, run },
+      });
+    },
+    denied: t.problems.denied,
+  };
+  // The windows of a page share their access to the server.
+  const ticks = untrack(() => ticksOf(ctx.api, host));
   const ticking = $derived(ticks.moving || !!ticks.lost);
-  const locked = $derived(saving || !!retry || ticking);
+  /** Another list opens only after this. It can open while ticks are sent. */
+  const busy = $derived(saving || !!retry);
+  const locked = $derived(busy || ticking);
   let reading = $state(false);
   const nameBlocked = $derived(
     locked || reading || stale || !title.trim() || nameTooLong,
@@ -336,6 +351,15 @@
         )
       : t.now.once(row.label, row.checked);
 
+  /** The person has no access any more. */
+  function lose() {
+    ticks.drop();
+    clear();
+  }
+  function leave() {
+    ticks.leave();
+    clear();
+  }
   function clear() {
     generation++;
     denied = true;
@@ -352,6 +376,7 @@
     asked: Promise<ApiAnswer<T>>,
     read?: number,
     ofLists = false,
+    others = lists.some(ofOther),
   ) {
     const superseded = () => read !== undefined && read !== generation;
     try {
@@ -363,13 +388,12 @@
       const status = error instanceof ProblemError ? error.status : 0;
       // A missing task or list is not lost access; only the lists themselves are.
       // A refused change can be about a list of somebody else. The next read tells.
-      const partly =
-        status === 403 && read === undefined && lists.some(ofOther);
+      const partly = status === 403 && read === undefined && others;
       if (
         ([401, 403].includes(status) && !partly) ||
         (status === 404 && ofLists)
       )
-        clear();
+        lose();
       throw error;
     }
   }
@@ -377,7 +401,7 @@
     read: (after: {
       cursor?: string;
     }) => Promise<ApiAnswer<{ items: T[]; next_cursor: string | null }>>,
-    current: number,
+    current?: number,
     ofLists = false,
   ) {
     const items: T[] = [];
@@ -393,10 +417,39 @@
     }
     return items;
   }
+  /** The tasks of a list; `current` is the generation of the read. */
+  async function rowsOf(
+    list_id: string,
+    current?: number,
+    signal?: AbortSignal,
+  ): Promise<Row[]> {
+    // The most rows the server gives at once.
+    const query = { list_id, limit: 200 };
+    const [simple, recurring] = await Promise.all([
+      pages(
+        (after) =>
+          client.GET("/api/tasks/v1/shopping", {
+            params: { query: { ...query, ...after } },
+            ...(signal && { signal }),
+          }),
+        current,
+      ),
+      pages(
+        (after) =>
+          client.GET("/api/tasks/v1/chores", {
+            params: { query: { ...query, ...after } },
+            ...(signal && { signal }),
+          }),
+        current,
+      ),
+    ]);
+    return [...simple, ...recurring];
+  }
   async function refresh(now = false) {
     // The list is read after the last tick. Until then no row moves.
     if (denied || (ticks.moving && !now)) return;
     const current = ++generation;
+    const made = ticks.made();
     reading = true;
     try {
       const { signal } = ctx;
@@ -426,25 +479,8 @@
         stale = false;
         return;
       }
-      // The most rows the server gives at once.
-      const query = { list_id: selected.id, limit: 200 };
-      const [simple, recurring, roster] = await Promise.all([
-        pages(
-          (after) =>
-            client.GET("/api/tasks/v1/shopping", {
-              params: { query: { ...query, ...after } },
-              signal,
-            }),
-          current,
-        ),
-        pages(
-          (after) =>
-            client.GET("/api/tasks/v1/chores", {
-              params: { query: { ...query, ...after } },
-              signal,
-            }),
-          current,
-        ),
+      const [items, roster] = await Promise.all([
+        rowsOf(selected.id, current, signal),
         // Nobody else can do a task in a list that only its owner sees.
         mine
           ? { items: [] }
@@ -454,7 +490,6 @@
             ),
       ]);
       if (current !== generation) return;
-      const items = [...simple, ...recurring];
       members = roster.items.filter((m) =>
         ["owner", "admin", "member"].includes(m.role),
       );
@@ -473,7 +508,7 @@
       const stay = placeOfFocus();
       rows = items;
       stale = false;
-      ticks.read((id) => items.some((row) => row.id === id), gone);
+      ticks.read(made, (id) => items.some((row) => row.id === id), gone);
       await tick();
       stay?.();
       if (current !== generation) return;
@@ -490,9 +525,12 @@
       if (current === generation) reading = false;
     }
   }
-  /** The change that the box of a task asks for, ready to be sent and sent again. */
+  /**
+   * The change that the box of a task asks for, ready to be sent and sent again. It does not end
+   * with the window.
+   */
   function completion(row: Row): () => Promise<Row> {
-    const { signal } = ctx;
+    const others = lists.some(ofOther);
     const params = {
       path: { id: row.id },
       header: { "Idempotency-Key": '"' + crypto.randomUUID() + '"' },
@@ -501,21 +539,19 @@
       const body = { checked: !row.checked, revision: row.revision };
       return () =>
         answered(
-          client.PUT("/api/tasks/v1/shopping/{id}/checked", {
-            params,
-            body,
-            signal,
-          }),
+          client.PUT("/api/tasks/v1/shopping/{id}/checked", { params, body }),
+          undefined,
+          false,
+          others,
         );
     }
     const body = { due_on: row.due_on, take_over: row.assignee === null };
     return () =>
       answered(
-        client.POST("/api/tasks/v1/chores/{id}/complete", {
-          params,
-          body,
-          signal,
-        }),
+        client.POST("/api/tasks/v1/chores/{id}/complete", { params, body }),
+        undefined,
+        false,
+        others,
       );
   }
   function whyNot(error: unknown): string | undefined {
@@ -531,6 +567,7 @@
       : t.state.invalid;
   }
   function check(row: Row) {
+    if (!selected) return;
     notice = undefined;
     message = "";
     conflict = false;
@@ -540,7 +577,7 @@
       generation++;
       reading = false;
     }
-    ticks.press(row);
+    ticks.press(row, selected.id);
   }
   /** A box that has the focus leaves with its row. The one that takes its place gets it. */
   function placeOfFocus() {
@@ -862,7 +899,7 @@
   }
   function lostRecent({ status }: ProblemError) {
     if (status !== 404) {
-      clear();
+      lose();
       return;
     }
     recent = false;
@@ -1135,26 +1172,27 @@
         route = next;
         return;
       }
-      if (locked) {
+      if (busy) {
         ctx.navigate(route, { replace: true });
         return;
       }
+      ticks.turn();
       reset();
       route = next;
-      void refresh();
+      void refresh(true);
     });
-    ctx.signal.addEventListener("abort", clear);
+    ctx.signal.addEventListener("abort", leave);
     let focused = ctx.window.focused;
     const unsubscribe = ctx.window.onStateChange((win) => {
       if (!focused && win.focused) void refresh();
       focused = win.focused;
     });
-    void refresh();
+    void refresh(true);
     return () => {
       stop();
       unsubscribe();
-      ctx.signal.removeEventListener("abort", clear);
-      clear();
+      ctx.signal.removeEventListener("abort", leave);
+      leave();
     };
   });
 </script>
@@ -1192,7 +1230,7 @@
                   ? undefined
                   : list.id}
                 aria-current={list.id === selected?.id ? "page" : undefined}
-                disabled={locked}
+                disabled={busy}
                 onclick={() => {
                   openList(list.id);
                 }}
@@ -1230,7 +1268,7 @@
                           : ""),
               }))}
               value={selected?.id}
-              disabled={locked}
+              disabled={busy}
               onchange={openList}
             />
           {/key}
