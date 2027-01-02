@@ -38,6 +38,12 @@ beside the list's name.
 - **THEN** its details say "Weekly · Sam · Today"
 - **AND** a list that only they see says "Weekly · Today"
 
+#### Scenario: A phone in another time zone
+
+- **WHEN** the device changes its time zone while Hub is open, and the member comes back to Hub
+- **THEN** the words follow the day of the device, also when the list cannot be read
+- **AND** where the device does not say its zone, the day is the one of Hub itself
+
 #### Scenario: Actions of the list
 
 - **WHEN** a member opens **More actions** with the keyboard

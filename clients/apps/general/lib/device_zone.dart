@@ -23,3 +23,7 @@ Future<DeviceZone?> deviceZone() async {
     return null;
   }
 }
+
+/// What the clock of a device in [zone] shows at [now], or [now] where the device does not say.
+DateTime deviceTime(DateTime now, DeviceZone? zone) =>
+    zone == null ? now : now.toUtc().add(zone.offset);

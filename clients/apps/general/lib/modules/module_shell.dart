@@ -1340,7 +1340,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final now = widget.now();
     final zone = await deviceZone();
     if (!current()) return;
-    final day = zone == null ? now : now.toUtc().add(zone.offset);
+    final day = deviceTime(now, zone);
     final api = sessionApiClient(
       session,
       httpClient: _http,
