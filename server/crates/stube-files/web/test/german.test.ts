@@ -1144,6 +1144,7 @@ it("the_formal_texts_never_say_du", () => {
   );
   const long = ({ save, rename, ticks, upload }: typeof du) => [
     ...space.map(upload.noSpace),
+    ...space.map(save.full),
     save.copied("x", true, true),
     save.changedCopied("x", "y", true),
     save.saved("x", true),
@@ -1198,12 +1199,17 @@ it("the_formal_texts_never_say_du", () => {
   const rest = (texts: typeof du) => ({
     ...texts,
     upload: { ...texts.upload, noSpace: undefined },
+    save: { ...texts.save, full: undefined },
   });
+  const versioned = ({ problems, ...texts }: typeof duVersions) => [
+    { ...texts, problems: { ...problems, full: undefined } },
+    space.map(problems.full),
+  ];
   expect(
     sayingDu([
       rest(du),
       long(du),
-      duVersions,
+      versioned(duVersions),
       duBills,
       duDialogs,
       duExporting,
@@ -1238,7 +1244,7 @@ it("the_formal_texts_never_say_du", () => {
     sayingDu([
       rest(formal),
       long(formal),
-      formalVersions,
+      versioned(formalVersions),
       formalBills,
       formalDialogs,
       formalExporting,
