@@ -2368,7 +2368,10 @@ class _TasksState extends State<_Tasks> {
           if (items != null &&
               (lists.any(isOwn) || lists.any(isChosen)) &&
               !(adds && editing == _Edit.create))
-            audience(tokens, chosen),
+            audience(tokens, chosen)
+          else if (items != null && !originalApi && editing == null && !looks)
+            // The name of the field moves up over its edge.
+            SizedBox(height: tokens.space3),
           if (items != null && editing != null) ...[
             if (changed != null) conflictNote(),
             Padding(

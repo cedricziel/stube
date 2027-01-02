@@ -870,6 +870,13 @@ void main() {
     expect(find.text('Only you'), findsNothing);
     expect(find.text('Shared with the household'), findsNothing);
   });
+  testWidgets('the field stands clear of the list without kinds', (t) async {
+    await open(t);
+    final list = t.getRect(find.byType(DropdownButton<String>).first);
+    final field = t.getRect(find.byType(TextField));
+    final space = StubeTheme.light().extension<StubeTokens>()!.space3;
+    expect(field.top - list.bottom, greaterThanOrEqualTo(space));
+  });
   testWidgets('forbidden discovery', (t) async {
     server.discovery = 403;
     await open(t);
