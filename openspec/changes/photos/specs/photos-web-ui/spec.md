@@ -353,6 +353,20 @@ The viewer SHALL show a photo or a video on the dark media ground in the light a
 - **WHEN** the preview of a photo with a placeholder has loaded
 - **THEN** only the dark ground is beside the photo
 
+### Requirement: A transparent picture can be seen
+
+A picture with transparent parts and dark lines SHALL lie on a light ground of exactly its own size in the viewer: as its blurred placeholder, as its preview and at actual size. Nothing beside it SHALL be light. An opaque photo SHALL show no light edge, also while it loads, and a picture with light lines SHALL stay on the dark ground.
+
+#### Scenario: A drawing
+
+- **WHEN** a member opens a PNG with black lines on a transparent ground
+- **THEN** the lines are on a light ground that ends where the picture ends, and the rest of the viewer stays dark
+
+#### Scenario: A white logo
+
+- **WHEN** a member opens a picture with white lines on a transparent ground
+- **THEN** the lines are on the dark ground
+
 ### Requirement: Canonical module-qualified routes open an asset and an album
 
 The bundle SHALL open the routes the Photos client surface publishes, module-relative: `/asset/{id}` shows that one asset in the viewer over the timeline, and `/album/{id}` shows that album as `/albums/{id}` does. `{id}` is the global id of the route's own kind as one path segment, read once. The old `/albums`, `/albums/{id}` and timeline paths SHALL keep working unchanged.
