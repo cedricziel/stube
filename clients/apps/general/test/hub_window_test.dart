@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/fixture.dart' show settle;
 import 'support/hub_window.dart';
+import 'support/task_list_menu.dart';
 
 void main() {
   late HubWindow hub;
@@ -175,9 +176,6 @@ void main() {
       StubeLanguage.german,
       (
         add: 'Hinzufügen',
-        newList: 'Neue Liste',
-        editList: 'Liste bearbeiten',
-        reload: 'Neu laden',
         again: 'Noch einmal versuchen',
         browser: 'Im Browser öffnen',
         signOut: 'Abmelden',
@@ -189,9 +187,6 @@ void main() {
       StubeLanguage.english,
       (
         add: 'Add',
-        newList: 'New list',
-        editList: 'Edit list',
-        reload: 'Refresh',
         again: 'Try again',
         browser: 'Open in browser',
         signOut: 'Sign out',
@@ -218,12 +213,14 @@ void main() {
         expect(add.width, lessThan(200));
         expect(add.left, greaterThan(field.right));
         expect(add.right, moreOrLessEquals(middle.right, epsilon: 1));
-        final actions = [
-          for (final word in [words.newList, words.editList, words.reload])
-            tester.getRect(labelled(TextButton, word)),
-        ];
-        expect(actions[1].left - actions[0].right, lessThan(24));
-        expect(actions[2].left - actions[1].right, lessThan(24));
+        final dots = find.descendant(
+          of: taskListMenu,
+          matching: find.byType(StubeIcon),
+        );
+        expect(
+          tester.getTopRight(dots).dx,
+          moreOrLessEquals(middle.right, epsilon: 1),
+        );
 
         // The wheel works beside the column too.
         expect(tester.getRect(find.byType(ListView)).width, page(tester).width);

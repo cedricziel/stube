@@ -569,27 +569,25 @@ void main() {
     testWidgets('answers in view of a person at the end of a long list', (
       t,
     ) async {
-      delete();
       server.items.addAll([
         for (var i = 1; i <= 30; i++)
           {'id': 'n$i', 'label': 'Task $i', 'checked': false, 'revision': 1},
       ]);
       await open(t);
-      final button = find.text('Recently deleted');
       await t.scrollUntilVisible(
-        button,
+        taskBox('Task 30'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('New list').hitTestable(), findsNothing);
-      await tap(t, 'Recently deleted');
+      await t.pumpAndSettle();
+      expect(taskListMenu.hitTestable(), findsNothing);
       server
         ..status = 404
         ..problem = 'not-found';
-      await press(t, find.text('Restore').first);
-      final late = find.text('“Mlik” cannot be restored any more.');
+      await press(t, taskBox('Task 30'));
+      final late = find.text('“Task 30”: That task was already removed.');
       expect(late.hitTestable(), findsOneWidget);
-      expect(find.text('New list').hitTestable(), findsNothing);
+      expect(taskListMenu.hitTestable(), findsNothing);
       expect(
         t
             .widget<Semantics>(
@@ -599,11 +597,6 @@ void main() {
             .liveRegion,
         isTrue,
       );
-      server.status = 200;
-      await tap(t, 'Recently deleted');
-      await press(t, find.text('Restore').first);
-      expect(find.text('Restored “Mlik”.').hitTestable(), findsOneWidget);
-      expect(find.text('New list').hitTestable(), findsNothing);
     });
 
     testWidgets('says when the server cannot tell', (t) async {
@@ -804,6 +797,31 @@ void main() {
     expect(add, findsNothing);
     await press(t, field);
     expect(t.getTopLeft(add).dy, greaterThan(t.getBottomLeft(weekly).dy));
+  });
+
+  testWidgets('a few words on a phone open who sees the list', (t) async {
+    final semantics = t.ensureSemantics();
+    server.kinds = true;
+    await open(t);
+    final sentence = find.textContaining('can see and edit this list.');
+    final words = find.text('Shared with the household');
+    Matcher said(bool open) => isSemantics(
+      isButton: true,
+      hasExpandedState: true,
+      isExpanded: open,
+      hasTapAction: true,
+    );
+    expect(sentence, findsNothing);
+    expect(whoSees('can see and edit this list.'), findsOneWidget);
+    expect(t.getSemantics(words), said(false));
+    await press(t, words);
+    expect(sentence, findsOneWidget);
+    expect(t.getSemantics(words), said(true));
+    // Another list starts with the few words again.
+    await select(t, 'Private');
+    expect(find.text('Only you'), findsOneWidget);
+    expect(find.textContaining('can see and edit'), findsNothing);
+    semantics.dispose();
   });
 
   testWidgets('a weekly task says when it is due', (t) async {
@@ -1149,10 +1167,7 @@ void main() {
       await select(t, 'Einkaufen');
       german();
       expect(find.text('Jede Woche · Sam · 29. Dez.'), findsOneWidget);
-      expect(
-        find.textContaining('Alle in diesem Haushalt außer Gästen'),
-        findsOneWidget,
-      );
+      expect(whoSees('Alle in diesem Haushalt außer Gästen'), findsOneWidget);
 
       await go(find.byTooltip('Bins bearbeiten'));
       expect(find.textContaining('Termin: '), findsOneWidget);
@@ -1801,7 +1816,7 @@ void main() {
       final semantics = t.ensureSemantics();
       await go(t);
       expect(
-        find.text('Only you can see and edit the tasks in this list.'),
+        whoSees('Only you can see and edit the tasks in this list.'),
         findsOneWidget,
       );
       await tap(t, 'Share');
@@ -1833,7 +1848,7 @@ void main() {
       });
       await t.pageBack();
       await t.pumpAndSettle();
-      expect(find.text('Shared with Alex.'), findsOneWidget);
+      expect(whoSees('Shared with Alex.'), findsOneWidget);
       semantics.dispose();
     });
 
@@ -1845,7 +1860,7 @@ void main() {
       ]);
       await go(t);
       expect(
-        find.text('Shared with everyone in this household except guests.'),
+        whoSees('Shared with everyone in this household except guests.'),
         findsOneWidget,
       );
       await tap(t, 'Share');
@@ -1900,9 +1915,15 @@ void main() {
       );
       expect(find.text('Mlik'), findsOneWidget);
       expect(find.text('Bins'), findsOneWidget);
-      for (final word in ['Add', 'Edit list', 'Share', 'Recently deleted']) {
+      for (final word in ['Add', 'Share']) {
         expect(find.text(word), findsNothing, reason: word);
       }
+      expect(await taskListActions(t), [
+        'New list',
+        'Refresh',
+        'Connect a phone',
+        'Leave list',
+      ]);
       expect(find.byType(Checkbox), findsNothing);
       expect(find.byTooltip('Edit Mlik'), findsNothing);
       await rightClick(t, find.text('Mlik'));
@@ -1916,7 +1937,7 @@ void main() {
         find.text('Alex shares this list with you. You can change the tasks.'),
         findsOneWidget,
       );
-      expect(find.text('Edit list'), findsNothing);
+      expect(await taskListActions(t), isNot(contains('Edit list')));
       expect(find.text('Share'), findsNothing);
       await press(t, taskBox('Mlik'));
       expect(server.writes, ['PUT shopping/milk/checked']);
@@ -1961,14 +1982,14 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Edit list'), findsNothing);
+      expect(await taskListActions(t), isNot(contains('Edit list')));
       await tap(t, 'Take over list');
       await press(t, find.widgetWithText(FilledButton, 'Take over list'));
       expect(server.writes, ['POST lists/house/take-over']);
       expect(find.text('The list “Move house” is yours now.'), findsOneWidget);
       expect(find.text('Take over list'), findsNothing);
       expect(find.text('Share'), findsOneWidget);
-      expect(find.text('Edit list'), findsOneWidget);
+      expect(await taskListActions(t), contains('Edit list'));
     });
 
     testWidgets('says_that_a_list_has_an_owner_by_now', (t) async {
@@ -2132,15 +2153,15 @@ void main() {
     testWidgets('a new list starts with only you', (t) async {
       final semantics = t.ensureSemantics();
       await open(t);
-      expect(find.text('Deleted lists'), findsNothing);
+      expect(await taskListActions(t), isNot(contains('Deleted lists')));
       await tap(t, 'New list');
       expect(find.textContaining('see and edit'), findsNothing);
       await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
       await create(t, 'Garden');
-      expect(find.text(onlyYou), findsOneWidget);
+      expect(whoSees(onlyYou), findsOneWidget);
       expect(server.bodies.last, {'name': 'Garden', 'kind': 'added'});
       // Its owner can rename and delete it, unlike Private.
-      expect(find.text('Edit list'), findsOneWidget);
+      expect(await taskListActions(t), contains('Edit list'));
       await tap(t, 'New list');
       await tap(t, 'Everyone in your household');
       await create(t, 'Party');
@@ -2177,8 +2198,8 @@ void main() {
       expect(find.text('5 tasks, until Jan 28, 2027'), findsOneWidget);
       await tap(t, 'Restore');
       expect(find.text('Restored the list “Move house”.'), findsOneWidget);
-      expect(find.text(onlyYou), findsOneWidget);
-      expect(find.text('Deleted lists'), findsNothing);
+      expect(whoSees(onlyYou), findsOneWidget);
+      expect(await taskListActions(t), isNot(contains('Deleted lists')));
       expect(server.writes, [
         'DELETE lists/house?revision=1',
         'POST lists/house/restore',
@@ -2206,7 +2227,7 @@ void main() {
     testWidgets('an older server makes lists for the household', (t) async {
       server.adds = false;
       await open(t);
-      expect(find.text('Deleted lists'), findsNothing);
+      expect(await taskListActions(t), isNot(contains('Deleted lists')));
       await tap(t, 'New list');
       expect(find.text('Only you'), findsNothing);
       expect(find.textContaining('Everyone in this household'), findsOneWidget);
@@ -2238,8 +2259,9 @@ void main() {
     expect(find.byTooltip('Edit Mlik'), findsNothing);
     expect(find.byTooltip('Edit Bins'), findsNothing);
     expect(find.text('Clear completed'), findsNothing);
-    expect(find.text('Edit list'), findsNothing);
-    expect(find.text('Rename'), findsOneWidget);
+    final actions = await taskListActions(t);
+    expect(actions, contains('Rename'));
+    expect(actions, isNot(contains('Edit list')));
   });
 
   /// Searches the household from Settings and taps the hit called [title].

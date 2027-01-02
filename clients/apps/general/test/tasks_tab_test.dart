@@ -440,7 +440,10 @@ void main() {
     /// Reads again while the server refuses the sign-in.
     Future<void> refuseAndRefresh(WidgetTester t) async {
       refusing.refuses = true;
-      await t.tap(find.text('Refresh'));
+      // A form that is open has no menu. Coming back to the app reads again too.
+      t.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await until(t, find.byType(MaterialBanner), 'the offer to sign in');
       await until(t, find.text(stale), 'what the page says about it');
     }
@@ -481,6 +484,7 @@ void main() {
       refusing
         ..refuses = true
         ..ended = true;
+      await reveal(t, 'Refresh');
       await t.tap(find.text('Refresh'));
       await until(
         t,
@@ -625,7 +629,6 @@ void main() {
       ),
     );
     final space = StubeTheme.light().extension<StubeTokens>()!.space2;
-    expect(field.top - button('Refresh').bottom, greaterThanOrEqualTo(space));
     expect(button('Create').top - field.bottom, greaterThanOrEqualTo(space));
   });
 
@@ -811,16 +814,16 @@ void main() {
     testWidgets('says who sees a new task', (t) async {
       final semantics = t.ensureSemantics();
       await open(t);
-      expect(find.text(everyone), findsOneWidget);
+      expect(whoSees(everyone), findsOneWidget);
       await select(t, 'Private');
-      expect(find.text(onlyYou), findsOneWidget);
-      expect(find.text(everyone), findsNothing);
-      expect(find.text('Edit list'), findsNothing);
+      expect(whoSees(onlyYou), findsOneWidget);
+      expect(whoSees(everyone), findsNothing);
+      expect(await taskListActions(t), isNot(contains('Edit list')));
       await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
       await expectLater(t, meetsGuideline(textContrastGuideline));
       // A new list is for the household, whatever list is open.
       await tap(t, 'New list');
-      expect(find.text(everyone), findsOneWidget);
+      expect(whoSees(everyone), findsOneWidget);
       semantics.dispose();
     });
 
@@ -850,8 +853,12 @@ void main() {
         ..guest = true
         ..denyRoster = true;
       await open(t);
-      expect(find.text(onlyYou), findsOneWidget);
-      expect(find.text('New list'), findsNothing);
+      expect(whoSees(onlyYou), findsOneWidget);
+      expect(await taskListActions(t), [
+        'Refresh',
+        'Recently deleted',
+        'Connect a phone',
+      ]);
       expect(find.text('Tasks unavailable'), findsNothing);
     });
   });
