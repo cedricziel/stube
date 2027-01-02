@@ -22,6 +22,15 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 - **WHEN** the owner opens Tables on the web at 320 pixels, also with text at twice its size
 - **THEN** the page does not scroll sideways, and an open table shows **New row**, **Columns** and **More actions**, which holds refreshing, renaming, sharing, exporting and the app
 
+#### Scenario: Rows first in a narrow window
+- **WHEN** a member opens a table on the web in a window too narrow for the filter on one line
+- **THEN** the rows are on the first screen, and the filter and the sort order wait behind **Filter and sort**
+- **AND** each that is set is named above the rows, such as "Price: 12.30", with a choice that removes it
+
+#### Scenario: A filter that finds nothing
+- **WHEN** no row matches the filter on the web
+- **THEN** the page says that no row matches, and does not call the table empty
+
 #### Scenario: Take a copy
 - **WHEN** a reader exports via either client or transport
 - **THEN** the archive contains the same authorized schema and records for an unchanged table

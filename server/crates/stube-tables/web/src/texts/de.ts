@@ -85,6 +85,7 @@ export const de: Texts = {
     empty: "Noch keine Zeilen",
     start: "Füge die erste Zeile hinzu.",
     noRows: "Diese Tabelle hat keine Zeilen.",
+    noMatch: "Keine passenden Zeilen",
   },
   filter: {
     label: "Filtern und sortieren",
@@ -96,6 +97,10 @@ export const de: Texts = {
     boolean: "ja oder nein",
     enterBoolean: "Gib „ja“ oder „nein“ ein.",
     clear: "Filter entfernen",
+    applied: (column, value) => `${column}: ${value}`,
+    sorted: (column, descending) =>
+      `Sortiert nach ${column}, ${descending ? "absteigend" : "aufsteigend"}`,
+    clearSort: "Sortierung entfernen",
     sort: "Sortieren nach",
     defaultOrder: "Standard",
     direction: "Reihenfolge",

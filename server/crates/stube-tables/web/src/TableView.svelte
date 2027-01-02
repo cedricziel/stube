@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
     Button,
     Dialog,
     EmptyState,
+    Icon,
+    IconButton,
     MenuButton,
     ProblemView,
     Select,
@@ -32,6 +35,7 @@
   import { displayCell, kindLabel, rowSummary } from "./model.ts";
   import {
     checkFilter,
+    filterWords,
     hasQuery,
     rowParams,
     type AppliedFilter,
@@ -129,6 +133,17 @@
     }
   });
 
+  let view = $state.raw<HTMLElement>();
+  let width = $state(0);
+  let controlsOpen = $state(false);
+  const phone = new MediaQuery("(max-width: 720px)");
+  /** Too little room for the filter on one line, or for the headings that sort. */
+  const narrow = $derived(
+    phone.current ||
+      (view !== undefined &&
+        width > 0 &&
+        width < 42 * parseFloat(getComputedStyle(view).fontSize)),
+  );
   const owner = $derived(table.role === "owner");
   const writer = $derived(table.role !== "reader");
   const queried = $derived(hasQuery(table.fields, appliedFilter, sort));
@@ -146,11 +161,39 @@
     { value: "ascending", label: t.filter.ascending },
     { value: "descending", label: t.filter.descending },
   ] as const;
+  /** What is set while the controls are out of sight, each with what removes it. */
+  const applied = $derived.by(() => {
+    if (!narrow) return [];
+    const filter = appliedFilter && filterWords(table.fields, appliedFilter);
+    const sorted =
+      sort && table.fields.find((field) => field.id === sort?.column);
+    return [
+      ...(filter
+        ? [{ words: filter, clear: t.filter.clear, remove: clearFilter }]
+        : []),
+      ...(sort && sorted
+        ? [
+            {
+              words: t.filter.sorted(
+                sorted.name,
+                sort.direction === "descending",
+              ),
+              clear: t.filter.clearSort,
+              remove: () => {
+                changeSort(null);
+              },
+            },
+          ]
+        : []),
+    ];
+  });
   const columns = $derived<TableColumn<Row>[]>(
     table.fields.map((field, index) => ({
       id: field.id,
       header: field.name,
       priority: index === 0 ? 1 : 99,
+      // The others are out of sight there, and its words above the table would move the heading.
+      sortable: !narrow,
       render: (row: Row) => displayCell(row.cells[field.id]),
     })),
   );
@@ -460,18 +503,16 @@
   ]);
 </script>
 
-<div class="view">
+<div class="view" bind:this={view} bind:clientWidth={width}>
   <header class="head">
     <div class="heading">
-      <Button
-        variant="quiet"
-        size="sm"
+      <IconButton
+        label={t.table.all}
+        icon="chevron-left"
         onclick={() => {
           ctx.navigate("/");
         }}
-      >
-        {t.table.all}
-      </Button>
+      />
       <h2>{table.title}</h2>
     </div>
     <div class="actions">
@@ -546,7 +587,27 @@
   {/if}
 
   {#if table.fields.length > 0}
-    <search class="controls" aria-label={t.filter.label} role="search">
+    {#if narrow}
+      <div>
+        <Button
+          id="table-filter-button"
+          aria-expanded={controlsOpen}
+          aria-controls="table-filter"
+          onclick={() => {
+            controlsOpen = !controlsOpen;
+          }}
+        >
+          {t.filter.label}
+        </Button>
+      </div>
+    {/if}
+    <search
+      class={["controls", { narrow }]}
+      id="table-filter"
+      aria-label={t.filter.label}
+      role="search"
+      hidden={narrow && !controlsOpen}
+    >
       <div class="filter">
         <Select
           label={t.filter.column}
@@ -595,6 +656,21 @@
         />
       </div>
     </search>
+    {#if applied.length}
+      <div class="applied">
+        {#each applied as { words, clear, remove } (clear)}
+          <Button
+            aria-label="{words}, {clear}"
+            onclick={() => {
+              view?.querySelector<HTMLElement>("#table-filter-button")?.focus();
+              remove();
+            }}
+          >
+            <span class="words">{words}</span><Icon name="close" size="sm" />
+          </Button>
+        {/each}
+      </div>
+    {/if}
   {/if}
 
   {#if readProblem}<p role="alert" class="alert">{readProblem}</p>{/if}
@@ -604,6 +680,7 @@
   {:else}
     <Table
       label={table.title}
+      labelHidden
       {columns}
       rows={rows ?? []}
       {sort}
@@ -615,11 +692,15 @@
       actionHeader={t.table.row}
     >
       {#snippet empty()}
-        <EmptyState
-          icon="grid"
-          title={t.table.empty}
-          description={writer ? t.table.start : t.table.noRows}
-        />
+        {#if appliedFilter}
+          <EmptyState icon="grid" title={t.table.noMatch} />
+        {:else}
+          <EmptyState
+            icon="grid"
+            title={t.table.empty}
+            description={writer ? t.table.start : t.table.noRows}
+          />
+        {/if}
       {/snippet}
       {#snippet actions(row: Row)}
         <Button
@@ -741,16 +822,10 @@
     box-sizing: border-box;
     display: grid;
     gap: var(--space-4);
-    min-height: 100%;
-    padding: var(--space-4);
+    align-content: start;
     color: var(--ink);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
-  }
-  @media (max-width: 480px) {
-    .view {
-      padding-inline: var(--space-3);
-    }
   }
   .head {
     display: flex;
@@ -761,7 +836,6 @@
   }
   .heading {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
@@ -794,6 +868,22 @@
     gap: var(--space-3);
     min-width: 0;
   }
+  .controls[hidden] {
+    display: none;
+  }
+  .applied {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .applied :global(button) {
+    max-width: 100%;
+  }
+  .words {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
   .filter {
     display: flex;
     flex-wrap: wrap;
@@ -818,14 +908,12 @@
   .controls :global(.select) {
     min-width: 0;
   }
-  @media (max-width: 720px) {
-    .filter {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .compact-sort {
-      display: grid;
-    }
+  .narrow .filter {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .narrow .compact-sort {
+    display: grid;
   }
   @media (max-width: 350px) {
     .compact-sort {
