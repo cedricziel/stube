@@ -22,7 +22,7 @@ The core SHALL store each household as an instance-level record with a UUIDv7 id
 
 ### Requirement: Household deletion is a soft delete
 
-Deleting a household SHALL set its deletion time and keep the record, so the data owners can purge the household's rows and blobs afterwards. A deleted household SHALL still accept household transactions for that purge.
+Deleting a household SHALL set its deletion time and keep the record, so that it can be restored until its data is purged (`household-deletion`). A deleted household SHALL still accept household transactions for that purge.
 
 #### Scenario: Household deleted
 

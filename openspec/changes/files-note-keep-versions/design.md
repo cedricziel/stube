@@ -116,8 +116,8 @@ Trash and restore keep the rows. Permanent deletion releases every reference and
 deletes the rows. A Files data purge does the same through the module purge.
 A member who leaves keeps their private rows hidden; nothing deletes them.
 
-Household deletion removes no Files data or blobs today (`blob-storage` task
-15.1 is open). Versions are ordinary Files rows and references, so they go when
+Household deletion removes no Files data or blobs today (`household-deletion`
+is open). Versions are ordinary Files rows and references, so they go when
 that lands.
 
 ## Migration and rollback

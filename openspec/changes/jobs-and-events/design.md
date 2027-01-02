@@ -6,7 +6,7 @@ See proposal.md for motivation. This is change 5 in the implementation order (af
 
 - core-foundation: `ModuleCtx`, host-minted `TxScope` and `ctx.begin(&scope)` returning `HouseholdTx`; `InstanceTx` (in `stube-db`, core crates only); the RLS helpers `core.enable_tenant_isolation`, `core.enable_instance_scope`, `core.current_household()`, `core.in_instance_scope()`; the typed `Contributions` registry; the `CoreModule` pseudo-module; capability declarations; `core.household_modules`; the forward-only migration runner; testcontainers support; and the pool defaults (`idle_in_transaction_session_timeout = 60s`, `statement_timeout = 30s`).
 - api-gateway: `RouteSpec`/`RouteMeta`, `Idempotency`, the sealed-cursor helper, problem responses, OpenAPI.
-- identity: `Principal`, the revoked-`sid` check, and the `household.deleted` and `membership.removed` events.
+- identity: `Principal`, the revoked-`sid` check, and the `membership.removed` event.
 - authorization: `Authz::check`, `core/household#manage`.
 
 The MCP job tools are specified here but land after mcp-host (tasks group 10).
@@ -244,7 +244,7 @@ Contribution records (`job-kind`, `recurring-job`, `event-type`, `event-subscrib
 
 ### D3. Enqueue
 
-1. Validate that the kind is registered. The registry is built at startup from every compiled-in module, so worker and server agree. The household comes from the `HouseholdTx`. If the kind's module is disabled for that household (`core.household_modules`, R51), enqueue fails with `module-disabled`. If the household is soft-deleted (`core.households.deleted_at` set), enqueue fails with `household-deleted` (D9).
+1. Validate that the kind is registered. The registry is built at startup from every compiled-in module, so worker and server agree. The household comes from the `HouseholdTx`. If the kind's module is disabled for that household (`core.household_modules`, R51), enqueue fails with `module-disabled`.
 2. Run `INSERT … ON CONFLICT (household_id, kind, dedup_key) WHERE dedup_key IS NOT NULL AND state IN ('scheduled','pending') DO NOTHING RETURNING id`. If no row comes back, select the existing id. A dedup no-op changes nothing, so it cannot shift the household's place in the fair order.
 3. Every job is inserted as `scheduled` with `run_at` = the requested time or `now()`, and gets its `vstart` (D4) at promotion. A `HouseholdTx` cannot see other households' pending jobs, so it cannot compute the queue-wide `head`; promotion runs in an `InstanceTx` that can, and claim loops promote before they claim, so a job due now is claimable at once.
 4. A job whose kind is unknown, whose kind belongs to another module, whose payload is not JSON or whose `max_attempts` is 0 is refused, and nothing is written.
@@ -452,7 +452,7 @@ Identity's hard delete of a household waits on this, with its 30-day floor. Rete
 1. It is older than `[jobs.events] retention` (7 d), or older than `max_retention` (30 d) when cursors still lag.
 2. Every subscriber whose `last_seen_at` is within the last day has `scanned ≥ p`, and its lane for h, if one exists, has `position ≥ p`.
 
-The `max_retention` override never applies to `dev.stube.core.household.deleted` or `dev.stube.core.module.purged` events: those are kept until every active subscriber's lane has passed them (R40). Each event dropped from a lagging lane increments `stube_events_dropped_total{subscriber}`. Lanes with `position = target` and no activity for `retention` are deleted.
+The `max_retention` override never applies to `dev.stube.core.module.purged` events: those are kept until every active subscriber's lane has passed them (R40). Each event dropped from a lagging lane increments `stube_events_dropped_total{subscriber}`. Lanes with `position = target` and no activity for `retention` are deleted.
 
 ### D8. SSE hub and wire format
 
@@ -508,25 +508,15 @@ data: {"@type":"Reauth"}
 
 **Emits** `dev.stube.core.job.dead-lettered`: subject `stube:core:job:<uuid>`, data `{kind, queue, attempt, error_code}`, admin-only and never sent on client SSE (R64). Declared through `CoreModule`.
 
-**Consumes** two events through `CoreModule` subscribers in **instance scope** (R40):
+**Consumes** one event through a `CoreModule` subscriber in **instance scope** (R40):
 
-- **`dev.stube.core.household.deleted`**, subscriber `core.jobs-household-purge`. In its delivery transaction it closes H's SSE streams with `reauth` and enqueues the instance job `core.jobs-household-purge` (dedup key `household:<H>`). That job, in batches of 1,000:
-  - cancels H's `scheduled` and `pending` household jobs (instance jobs are never touched, so other crates' purge jobs are safe);
-  - sets `cancel_requested` on H's `running` household jobs, so their next heartbeat fires `cancelled()` and D5 ends them `cancelled` (a `Retry` outcome no longer requeues them);
-  - deletes H's schedules;
-  - deletes H's finished jobs.
-
-  It then checks quiescence: if H still has a `scheduled`, `pending` or `running` household job, the purge job returns `Retry` (backoff 5 s, capped at 60 s, never dead-lettered, like instance lanes) and repeats the whole pass. It finishes only when H has none. A handler that already passed its cancel check and returns `Done` commits that last transaction; the next pass deletes its finished row.
-
-  Nothing new can start for H meanwhile. Enqueue (D3) and promotion fail closed once `core.households.deleted_at` is set, and the claim query (D5) skips H's household jobs, so a follow-up enqueued by a handler that read the household before the delete committed is caught by the next quiescence pass. Instance jobs (`household_id NULL`), including every crate's purge jobs for H, are unaffected.
-
-  H's events are **not** deleted: they age out through D7 retention, which keeps `household.deleted` until every subscriber has passed it. `core.events` has no FK to `core.households`, so the household row's hard delete does not cascade into the log.
+- **Household deleted.** No subscriber. The claim query and the scheduler skip a deleted household, and `household-deletion` deletes its jobs, schedules, events and lanes 30 days later.
 
 - **Module purge** (R51). M's jobs and schedules in H go **before** its data does, while M is off: the purge calls `stube_jobs::module_purge::remove_module_jobs` under M's lock (`HouseholdModulesStore::lock`). It deletes M's jobs, finished ones included, and schedules, sets `cancel_requested` on running jobs and returns their kinds; the purge deletes nothing else until none is left. It first locks all of M's job rows in H, so a claim or a finish in flight is waited for and no job changes state before the call returns. It locks them newest first, because a retrying finish holds its own row and then updates older ones with its dedup key. A handler calls `complete_in` last: an enqueue for M after it would wait for M's lock while the purge waits for the job's row, and PostgreSQL would abort one of the two. A job that ignores cancellation keeps the purge pending, which the purge logs. Nothing new appears meanwhile: M cannot be turned on while its purge is pending, and every enqueue and schedule firing for a module that is off fails with `ModuleDisabled`. Lane delivery and backfill pages take M's lock shared before running M's subscriber while M is on, so their writes cannot land behind the purge. Subscriber `core.jobs-module-purge`, on `dev.stube.core.module.purged`, moves the lanes of M's subscribers in H (matched by the `<M>.` prefix) up to just before the purge event instead of deleting them, because a lane also holds later events.
 
 `dev.stube.core.module.disabled` needs no handler here, and `module.enabled` needs one only for backfill subscribers (D12). Pending jobs resume on their own once the claim filter sees the module enabled. The lane loop always passes `dev.stube.core.*` events through, so a module's own subscriber receives `module.enabled` for its household and reconciles the events it skipped while disabled.
 
-Core job kinds: `core.event-redeliver`, `core.event-backfill`, `core.jobs-household-purge`, `core.events.prune`, `core.prune`. Household export (R56) runs as a job of the exporting crate. This change only provides the queue.
+Core job kinds: `core.event-redeliver`, `core.event-backfill`, `core.events.prune`, `core.prune`. Household export (R56) runs as a job of the exporting crate. This change only provides the queue.
 
 ### D10. Observability
 

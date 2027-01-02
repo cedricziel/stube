@@ -630,20 +630,6 @@ When an account's membership in a household is removed, the system SHALL move th
 - **WHEN** the move puts the owner above their account quota
 - **THEN** the move still happens, and only the owner's later uploads are rejected with 507 and problem type `urn:stube:problem:insufficient-storage`
 
-### Requirement: Household deletion purges its blobs
-
-When `dev.stube.core.household.deleted` is delivered, the system SHALL delete every object under `v1/<household_id>/`, the household's staging files, and all of its blob, reference, claim, charge, upload, quota and usage rows. Rerunning the purge SHALL succeed and change nothing.
-
-#### Scenario: Household deleted
-
-- **WHEN** household H, with 500 blobs and two open uploads, is deleted and the purge runs
-- **THEN** no object remains under `v1/<H>/`, no staging file for H remains, and no blob rows for H exist
-
-#### Scenario: Other households untouched
-
-- **WHEN** household H1 is purged and household H2 holds the same content
-- **THEN** H2's objects, rows and usage are unchanged
-
 ### Requirement: Module data purge releases its references
 
 When `dev.stube.core.module.purged` is delivered for a module and household, the system SHALL remove every reference owned by that module's objects in that household that was last written up to the purge, as if each owner had been released.

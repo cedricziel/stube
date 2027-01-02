@@ -1,0 +1,59 @@
+# Design
+
+## D1. One job, by the clock
+
+`core.household-purge` is a recurring instance job of the `stube` crate, next to the module purge. It runs once a day and works from `core.households`, not from an event. A missed run is made up by the next one, and no subscriber can hold it back.
+
+A household is due 30 days after the later of `deleted_at` and `tracked_since`. The second is a new column, `timestamptz NOT NULL DEFAULT now()`. Rows that exist at the update get the time of the update, so their 30 days start there. A newer household gets the time of its creation, which is before its deletion.
+
+30 days is a constant. `[identity] household_purge_after_days` goes: nothing ever read it, and the dialog could not say a number that the operator can change. The server refuses unknown settings at start, so an operator who set this one removes the line with the update. The guide for operators says so.
+
+**Why the wait also makes the purge simple.** No request, upload or job of the household is still running after 30 days. The claim query and the scheduler skip a deleted household today. So nothing has to be stopped first.
+
+## D2. What one purge does
+
+1. **Claim.** In one transaction, lock the household's row, check again that it is deleted and due, and set the new column `purge_started_at`. From here on it cannot be restored.
+2. **Modules.** Run the `PurgeHook` of each installed module that has one, for what it keeps outside the database.
+3. **Files.** Delete the prefix `v1/<household>/` in the blob store and the folder `<household>/` in staging. Stored files lie in a folder per household, so the same content in another household is another file.
+4. **Rows.** See D3.
+5. **The household's row.** It goes last. Foreign keys without a cascade refuse it while access or MCP rows exist.
+
+Every step can be repeated. After a crash the row is still there with `purge_started_at`, and the next run starts again from step 2. A failure of one household does not stop the others.
+
+Mounted folders: only Stube's rows about them go. The purge never calls a file operation on a mount. The mount's own setting can still list the household's ID, which says nothing about its content.
+
+## D3. Rows, by the catalog
+
+The sweep reads every table with a column `household_id` in the schema `core` and in every schema `m_*`. Tables that refer to others come first. The transaction depends on the policies of the table:
+
+- instance scope, when it may select and delete there. This includes the access audit, whose trigger refuses a household's own transaction;
+- otherwise a transaction of that household. Module tables, settings and records have no instance policy.
+
+Rows go in batches of 10,000, each with its own commit, because a long write holds back the events of the whole server (#1355). Tables that refer to themselves or to each other go in one statement.
+
+Deleting members and access rows writes new rows through triggers. So the sweep repeats until one pass finds every table empty. After ten passes it gives up, and the next run tries again.
+
+## D4. Undo
+
+Both commands run on the server's host, like `stube admin recovery-link`. `restore-household` clears `deleted_at` and sets `tracked_since` to now. Members, roles, files and settings are as they were, and everybody signs in again. It refuses an unknown household, one that is not deleted and one whose purge has started.
+
+Deletion revokes share links, app passwords, access tokens and open invitations in its own transaction, next to the sign-ins that it revokes today.
+
+## D5. Log
+
+One line when the purge of a household starts and one when it ends, with the household's ID and counts of rows, tables and files. No name and no content. A failure names the step and the table.
+
+## D6. Data
+
+Two columns on `core.households`, in schema-only migrations. To roll back, drop them; an older server ignores them. Nothing lands on disk. The change emits and consumes no events.
+
+Backups keep the data until they are replaced. Restoring an older backup brings the household back as it was in it.
+
+## D7. What this replaces
+
+| Change | Was | Now |
+| --- | --- | --- |
+| `identity` 28, `files` 17.3, `api-gateway` 20, `blob-storage` 15.1 | Own purge, in part after the event | This job |
+| `authorization` 14.1, `jobs-and-events` 15.2 and 15.4 | Household half open | This job; the module halves are done |
+| `mcp-host` 8.3, `client-architecture` 11.3, `notifications-and-outbound` 12.3, `storage-connectors` 5.3 | Subscriber | This job |
+| `search-and-activity` 5.2, `notifications-and-outbound` 22.3 | Built, never triggered | Removed with task 5.3 |

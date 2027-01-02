@@ -451,8 +451,8 @@ Removing a membership SHALL delete that account's notifications and preferences 
 
 #### Scenario: Household deletion
 
-- **WHEN** household H is deleted
-- **THEN** no row of the three tables for H remains after the purge job, even if the job was interrupted once
+- **WHEN** the data of household H is deleted for good
+- **THEN** no row of the three tables for H remains
 
 #### Scenario: Module purge
 

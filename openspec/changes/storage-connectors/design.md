@@ -79,7 +79,7 @@ Attachments carry `household_id` and use `core.enable_tenant_isolation`; sources
 
 ### CloudEvents
 
-Emits `dev.stube.core.storage-source.created`, `.updated`, `.attached`, `.detached`, `.ready`, `.unavailable`, each with the source id and, where relevant, household id. Consumes `dev.stube.core.household.deleted` to purge attachments; no module event is required.
+Emits `dev.stube.core.storage-source.created`, `.updated`, `.attached`, `.detached`, `.ready`, `.unavailable`, each with the source id and, where relevant, household id. Consumes none; a deleted household's attachments go with `household-deletion`.
 
 ### Credentials and egress
 

@@ -211,7 +211,7 @@ Delivery SHALL run as job `core.mail-send` (queue `mail`, at most 6 attempts). `
 #### Scenario: Deleted household
 
 - **WHEN** a household is deleted while its messages are queued
-- **THEN** its outbox rows are removed by the purge job and no further attempt is made for it
+- **THEN** no further attempt is made, and its outbox rows go with the household's data
 
 ### Requirement: Admin mail status
 

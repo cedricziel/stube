@@ -225,7 +225,7 @@ Fingerprint (REST): SHA-256 over length-prefixed fields (u32 BE length, bytes): 
 
 Sealing (R29, R59): for `ReplaySealed` routes, `body` = `Sealer::derive("stube/idempotency/v1", household ‖ principal ‖ client ‖ key value).seal(plaintext, aad = PK)`; `derive` is HKDF-SHA256 over the current master key version, and the AEAD is the `Sealer`'s. The key value is never stored (only `key_hash`), so a dump plus the master key still cannot decrypt without the client's key. Headers of sealed responses are stored except `Location` when the route marks it secret (invitation URLs are returned in the body, so this does not arise today).
 
-Expiry: a gateway task deletes `expires_at < now()` rows in batches of 1000 every 10 min in an `InstanceTx`. Household purge (R40): a `dev.stube.core.household.deleted` subscriber deletes the household's rows in an `InstanceTx` (group 20).
+Expiry: a gateway task deletes `expires_at < now()` rows in batches of 1000 every 10 min in an `InstanceTx`. The rows of a deleted household go with `household-deletion`.
 
 ### 9. Conditional requests
 
@@ -312,7 +312,7 @@ CI: new job `api` (Rust + Dart, rust-cache) runs `make api-check`; `ci.needs` = 
 
 ### 16. Data, events, portability
 
-Owned tables: `core.idempotency_keys` (transient), `core.change_counters`, `core.change_log` (sync metadata). None is user content; all are excluded from exports (R56) and rebuildable or disposable. Nothing lands on disk at runtime; the repository gains `server/openapi.json`. CloudEvents emitted: none. Consumed: `dev.stube.core.household.deleted` (purge of all three tables, `InstanceTx`).
+Owned tables: `core.idempotency_keys` (transient), `core.change_counters`, `core.change_log` (sync metadata). None is user content; all are excluded from exports (R56) and rebuildable or disposable. Nothing lands on disk at runtime; the repository gains `server/openapi.json`. CloudEvents emitted: none. Consumed: none.
 
 ## Risks / Trade-offs
 

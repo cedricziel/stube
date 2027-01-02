@@ -14,7 +14,7 @@ Files and Photos both store large binary content, and Photos derives more (thumb
 - A "check before upload" endpoint reports a hash as present only when the caller's own account already references or claims it. Nothing about other members' content is revealed, and each account is charged for every blob it holds, so dedup leaves no trace in a member's own usage.
 - Range and conditional reads (RFC 9110), streaming with backpressure, periodic integrity scrubbing, and self-healing when a corrupt blob is uploaded again.
 - Storage quotas per household (set by the instance admin) and per account within a household (set by household owners and admins). Exceeding a quota returns 507; exceeding the size limit returns 413.
-- Background jobs for GC, upload expiry, scrubbing and manifest writing. Event subscribers purge a deleted household's blobs and move a departed member's charged usage to the household owner.
+- Background jobs for GC, upload expiry, scrubbing and manifest writing. An event subscriber moves a departed member's charged usage to the household owner.
 
 ## Capabilities
 
@@ -74,6 +74,6 @@ MCP adds one tool, `core_storage_usage` (read-only), which returns the same docu
 ## Impact
 
 - New crate `server/crates/stube-blobs`. New items in `stube-sdk` (`Blobs`, `BlobHash`, `BlobMeta`, `ByteRange`, `BlobError`, `ModuleCtx::blobs`).
-- New tables in schema `core`: `blobs`, `blob_refs`, `blob_claims`, `blob_charges`, `uploads`, `storage_quotas`, `storage_usage`. Event subscribers for `household.deleted`, `membership.removed` and `module.purged`. Export ZIPs (R56) are stored as ordinary blobs.
+- New tables in schema `core`: `blobs`, `blob_refs`, `blob_claims`, `blob_charges`, `uploads`, `storage_quotas`, `storage_usage`. Event subscribers for `membership.removed` and `module.purged`. Export ZIPs (R56) are stored as ordinary blobs.
 - New `[blobs]` section in `stube.toml`. New dependencies: `object_store` (features `aws`), `blake3`, `sha2`.
 - The OpenAPI document gains the endpoints above. The Dart client is regenerated and `stube_core` (Dart) gains a resumable upload client.

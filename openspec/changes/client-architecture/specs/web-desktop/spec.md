@@ -421,8 +421,8 @@ When a household is deleted, its desktop states SHALL be deleted; when a members
 
 #### Scenario: Household deleted
 
-- **WHEN** household H is deleted
-- **THEN** no desktop state row of H remains after its purge
+- **WHEN** the data of household H is deleted for good
+- **THEN** no desktop state row of H remains
 
 ### Requirement: Window geometry returns after a narrow viewport
 

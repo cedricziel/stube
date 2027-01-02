@@ -26,7 +26,7 @@ MCP tools added (both registered here by the `core` pseudo-module, read-only): `
 
 Problem types added: `urn:stube:problem:search:invalid-cursor`, `…:semantic-unavailable`, `…:unsupported-language`, `…:reindex-in-progress`. Configuration section `[search]`.
 
-Events: emits `dev.stube.core.activity.created` and `dev.stube.core.reindex.completed`; consumes `dev.stube.<module>.<type>.deleted`, `dev.stube.core.household.deleted` and `dev.stube.core.module.purged`.
+Events: emits `dev.stube.core.activity.created` and `dev.stube.core.reindex.completed`; consumes `dev.stube.<module>.<type>.deleted` and `dev.stube.core.module.purged`.
 
 ## Standards
 

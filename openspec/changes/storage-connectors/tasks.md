@@ -31,7 +31,7 @@
 
 - [ ] 5.1 Attach a source into a Files folder (create folder, enqueue scan, 201, detach deletes indexed rows only); prove with failing tests `attach::tests::creates_folder_and_scan`, `second_attach_is_409`, `detach_keeps_remote_data`, `retried_attach_replays`.
 - [ ] 5.2 Move Files' external mount scanner onto the connector contract while keeping `files.mount-scan`, availability states and events; prove with failing tests `scan::tests::new_file_indexed`, `removed_file_marked`, `unavailable_source_keeps_rows`, `scan_resumes_from_cursor`.
-- [ ] 5.3 Emit `dev.stube.core.storage-source.*` events and purge attachments on `household.deleted`; prove with failing tests `events::tests::created_has_source_id`, `detached_purges_rows`, `household_delete_removes_attachments`.
+- [ ] 5.3 Emit `dev.stube.core.storage-source.*` events; prove with failing tests `events::tests::created_has_source_id`, `detached_purges_rows`. A deleted household's attachments go with `household-deletion`.
 
 ## 6. Kernel mount supervisor for SMB and NFS
 
