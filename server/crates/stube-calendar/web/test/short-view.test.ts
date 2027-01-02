@@ -244,3 +244,18 @@ test("the_address_of_an_event_opens_the_short_view", async () => {
     expect(document.activeElement).toBe(row);
   });
 });
+
+test("delete_stands_at_the_end_or_at_the_start_of_its_own_line", async () => {
+  const { view, click, button } = open();
+  await click();
+  const edit = await view.findByRole("button", { name: "Edit" });
+  const box = (item: HTMLElement) => item.getBoundingClientRect();
+  const row = edit.parentElement;
+  if (!row) throw new Error("no row");
+  const last = button("Delete event");
+  expect(box(last).right).toBeCloseTo(box(row).right, 0);
+
+  row.style.inlineSize = `${String(box(last).width + 20)}px`;
+  expect(box(last).top).toBeGreaterThan(box(edit).bottom - 1);
+  expect(box(last).left).toBeCloseTo(box(edit).left, 0);
+});
