@@ -119,7 +119,7 @@ describe("The Photos frame", () => {
   async function filters() {
     await userEvent.click(screen.getByRole("button", { name: "Filter" }));
     return waitFor(() => {
-      const found = screen.getAllByRole("menuitem");
+      const found = screen.getAllByRole("menuitemradio");
       expect(found).toHaveLength(5);
       return found;
     });

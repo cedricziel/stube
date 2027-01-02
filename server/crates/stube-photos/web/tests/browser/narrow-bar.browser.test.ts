@@ -141,8 +141,8 @@ const inside = (width: number) => {
 };
 const radio = (name: string) =>
   screen.getByRole<HTMLInputElement>("radio", { name });
-const item = (name: string) => screen.getByRole("menuitem", { name });
-const items = () => screen.queryAllByRole("menuitem");
+const item = (name: string) => screen.getByRole("menuitemradio", { name });
+const items = () => screen.queryAllByRole("menuitemradio");
 const chip = (name: string) => named(`${name} – Filter entfernen`);
 
 describe("the bar of Photos on a narrow page", () => {
@@ -203,6 +203,13 @@ describe("the bar of Photos on a narrow page", () => {
       "Videos",
       "Favoriten",
       "Archiv",
+    ]);
+    expect(items().map((entry) => entry.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "false",
+      "false",
+      "false",
+      "false",
     ]);
     expect(firstTileTop()).toBe(top);
 

@@ -4,6 +4,7 @@ import { page, userEvent } from "vitest/browser";
 import "../../../tokens/dist/tokens.css";
 import { axeViolations } from "../axe.ts";
 import MenuHarness from "./MenuHarness.svelte";
+import MenuRadioHarness from "./MenuRadioHarness.svelte";
 
 const focused = (): string | null | undefined =>
   document.activeElement?.textContent.trim();
@@ -167,5 +168,60 @@ describe("MenuButton", () => {
     const { container } = render(MenuHarness, { onselect: () => undefined });
     await userEvent.click(screen.getByRole("button", { name: "Actions" }));
     expect(await axeViolations(container)).toEqual([]);
+  });
+});
+
+describe("A menu with one choice among its items", () => {
+  const button = () => screen.getByRole("button", { name: "Show" });
+  const radios = () => screen.getAllByRole("menuitemradio");
+  const checked = () =>
+    radios().map((item) => [
+      item.textContent.trim(),
+      item.getAttribute("aria-checked"),
+    ]);
+
+  it("says_which_one_is_chosen_in_a_group", async () => {
+    render(MenuRadioHarness);
+
+    await userEvent.click(button());
+
+    expect(checked()).toEqual([
+      ["All", "false"],
+      ["Photos", "true"],
+      ["Videos", "false"],
+    ]);
+    const group = screen.getByRole("group");
+    expect(radios().every((item) => group.contains(item))).toBe(true);
+    // A command beside the choice stays a command, outside the group.
+    expect(
+      group.contains(screen.getByRole("menuitem", { name: "Refresh" })),
+    ).toBe(false);
+    // The tick is the sign for the eye, and only the chosen one has it.
+    expect(radios().map((item) => item.querySelector("svg") !== null)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it("is_walked_and_chosen_by_keyboard", async () => {
+    const onselect = vi.fn();
+    render(MenuRadioHarness, { onselect });
+    button().focus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(focused()).toBe("All");
+    await userEvent.keyboard("{ArrowUp}");
+    expect(focused()).toBe("Refresh");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(focused()).toBe("Videos");
+    await userEvent.keyboard(" ");
+
+    expect(onselect).toHaveBeenCalledWith("videos");
+    expect(document.activeElement).toBe(button());
+    await userEvent.keyboard("{Enter}v");
+    expect(focused()).toBe("Videos");
+    expect(document.activeElement?.getAttribute("aria-checked")).toBe("true");
   });
 });
