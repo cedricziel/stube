@@ -90,8 +90,8 @@ The Music window SHALL offer albums (artwork grid), artists (grouped by initial)
 
 #### Scenario: Live update
 
-- **WHEN** a new album is indexed while the albums view is open
-- **THEN** the view shows it after the client event `dev.stube.music.album.created` arrives, without a manual reload
+- **WHEN** a new album is indexed, or an album gets its cover, while the albums view is open and visible
+- **THEN** the view shows it within about a minute without a manual reload and keeps the member's place, and it asks nothing while the page is hidden or the window minimized
 
 ### Requirement: Persistent mini-player as a background surface
 

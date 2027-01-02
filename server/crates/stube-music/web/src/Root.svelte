@@ -410,8 +410,8 @@
    * loses their place, and goes only when the server refuses it.
    */
   async function refresh() {
-    if (loading) return;
-    if (problem || (!detail && !rows.length)) return load();
+    if (loading || !collection) return;
+    if (problem || file || (id && !detail)) return load();
     const current = ++generation;
     try {
       if (id) {
@@ -514,8 +514,15 @@
       if (state.focused) back();
     });
     window.addEventListener("focus", back);
+    // Covers and songs also arrive while somebody only looks.
+    const timer = setInterval(() => {
+      if (problem || document.hidden || ctx.window.state === "minimized")
+        return;
+      void refresh();
+    }, 60_000);
     return () => {
       generation++;
+      clearInterval(timer);
       off();
       unfocus();
       window.removeEventListener("focus", back);
