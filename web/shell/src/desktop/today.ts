@@ -49,20 +49,28 @@ async function appointments(
   const today = dayOf(now);
   const tomorrow = new Date(now);
   tomorrow.setDate(now.getDate() + 1);
-  const { data } = await client.GET("/api/calendar/v1/occurrences", {
-    params: {
-      query: {
-        from: today,
-        to: dayOf(tomorrow),
-        time_zone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
-        shown: true,
-        limit: PAGE,
+  const day = {
+    from: today,
+    to: dayOf(tomorrow),
+    time_zone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    shown: true,
+    limit: PAGE,
+  };
+  const found: Schemas["CalendarOccurrence"][] = [];
+  let cursor: string | null = null;
+  do {
+    const { data }: { data: Schemas["CalendarOccurrences"] } = await client.GET(
+      "/api/calendar/v1/occurrences",
+      {
+        params: { query: { ...day, ...(cursor ? { cursor } : {}) } },
+        signal,
       },
-    },
-    signal,
-  });
-  // Nobody can rely on a day with holes.
-  if (data.incomplete) return [];
+    );
+    // Nobody can rely on a day with holes.
+    if (data.incomplete) return [];
+    found.push(...data.items);
+    cursor = data.next_cursor;
+  } while (cursor);
   const clock = new Intl.DateTimeFormat(locale, { timeStyle: "short" });
   const when = (event: Schemas["CalendarOccurrence"]): string => {
     if (event.birthday) return t.birthday;
@@ -73,7 +81,7 @@ async function appointments(
       ? t.until(clock.format(new Date(event.end)))
       : clock.format(new Date(event.start));
   };
-  return data.items
+  return found
     .filter(
       (event) =>
         event.cancelled !== true &&
@@ -175,18 +183,21 @@ const KEPT_FOR_TASKS = 2;
 
 /**
  * Five at most, two of them for tasks. What is there already stays as it is, and what comes
- * later gets the rows that are left.
+ * later gets the rows that are left. `waits` keeps the two for tasks that have not answered.
  */
 export function arrange(
   before: readonly Group[],
   come: readonly (readonly [Kind, readonly Entry[]])[],
+  waits = false,
 ): Group[] {
   const groups = [...before];
   let free = ROWS - groups.reduce((sum, { shown }) => sum + shown.length, 0);
   const waiting = come
     .filter(([, entries]) => entries.length)
     .sort(([a], [b]) => a.localeCompare(b));
-  const tasks = waiting.find(([kind]) => kind === "tasks")?.[1].length ?? 0;
+  const tasks = waits
+    ? KEPT_FOR_TASKS
+    : (waiting.find(([kind]) => kind === "tasks")?.[1].length ?? 0);
   for (const [kind, entries] of waiting) {
     const kept = kind === "calendar" ? Math.min(KEPT_FOR_TASKS, tasks) : 0;
     const shown = entries.slice(0, Math.max(0, free - kept));

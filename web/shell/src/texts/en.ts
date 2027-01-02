@@ -1,4 +1,5 @@
 import type { SnapZone } from "../wm/index.ts";
+import { upToNine } from "./up-to-nine.ts";
 
 /** The desktop's texts in English, grouped by where they show. */
 export const en = {
@@ -33,11 +34,11 @@ export const en = {
       line: (events: number, tasks: number, overdue: boolean) =>
         `Today: ${[
           ...(events
-            ? [`${String(events)} ${events === 1 ? "event" : "events"}`]
+            ? [`${upToNine(events)} ${events === 1 ? "event" : "events"}`]
             : []),
           ...(tasks
             ? [
-                `${String(tasks)} ${tasks === 1 ? "task" : "tasks"} ${overdue ? "overdue" : "due"}`,
+                `${upToNine(tasks)} ${tasks === 1 ? "task" : "tasks"} ${overdue ? "overdue" : "due"}`,
               ]
             : []),
         ].join(", ")}`,

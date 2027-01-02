@@ -124,7 +124,9 @@
     // What shows already stays until the whole answer.
     await (today.length ? all : Promise.race([all, hold]));
     const first = found.length;
-    const groups = arrange([], found.slice(0, first));
+    const waits =
+      kinds.includes("tasks") && !found.some(([kind]) => kind === "tasks");
+    const groups = arrange([], found.slice(0, first), waits);
     show(groups);
     if (first < kinds.length)
       void all.then(() => {

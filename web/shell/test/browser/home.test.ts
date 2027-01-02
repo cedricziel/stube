@@ -1175,6 +1175,130 @@ describe("Home: today", () => {
     },
   );
 
+  it.each(
+    [320, 1280].flatMap((width) => [
+      [width, "calendar and tasks"] as const,
+      [width, "calendar"] as const,
+      [width, "tasks"] as const,
+    ]),
+  )("many_entries_move_no_tile at %s px with %s", async (width, which) => {
+    await document.fonts.load('450 13px "Atkinson Hyperlegible Next"');
+    const thirty = Array.from({ length: 30 }, (_, n) => n);
+    const { respond } = day({
+      events: thirty.map((n) =>
+        event(n, `Event ${String(n)}`, "18:30", "20:00"),
+      ),
+      lists: [thirty.map((n) => chore(n, "Bins", "2027-03-10"))],
+    });
+    const on = ["files", ...which.split(" and ")];
+    await show(
+      width,
+      "de",
+      respond,
+      modules.filter(({ id }) => on.includes(id)),
+    );
+    const tile = () => home()?.querySelector("li button");
+    const before = top(tile());
+    await there();
+    expect(line()?.textContent.trim()).toBe(
+      {
+        "calendar and tasks": "Heute: 9+ Termine, 9+ Aufgaben überfällig",
+        calendar: "Heute: 9+ Termine",
+        tasks: "Heute: 9+ Aufgaben überfällig",
+      }[which],
+    );
+    expect(top(tile())).toBe(before);
+    // Alone, it has to fit what is kept for it too.
+    const kept = line()?.parentElement;
+    expect(line()?.offsetWidth).toBeLessThanOrEqual(kept?.offsetWidth ?? 0);
+    expect(line()?.offsetHeight).toBe(kept?.offsetHeight);
+    const all = which === "calendar and tasks" ? "27" : "25";
+    if (which !== "tasks")
+      await expect
+        .element(page.getByRole("button", { name: `Noch ${all} in Calendar` }))
+        .toBeVisible();
+  });
+
+  it("all_pages_of_the_day_are_read", async () => {
+    const pages = (last: object | null) => (url: URL) => {
+      if (!url.pathname.endsWith("/occurrences")) return undefined;
+      if (url.searchParams.get("cursor") !== "more")
+        return Promise.resolve(
+          Response.json({
+            items: [event(1, "Breakfast", "08:00", "09:00")],
+            next_cursor: "more",
+            incomplete: false,
+          }),
+        );
+      return Promise.resolve(
+        last
+          ? Response.json({
+              items: [event(2, "Choir", "18:30", "20:00")],
+              next_cursor: null,
+              ...last,
+            })
+          : new Response(null, { status: 503 }),
+      );
+    };
+    const lists = [[chore(13, "Bins", "2027-03-10")]];
+    const shown = async (last: object | null) => {
+      if (view) await unmount(view);
+      const answer = pages(last);
+      await show(1280, "en", day({ lists, answer }).respond, modules);
+      await there();
+      return entryWords();
+    };
+    const bins = "Bins Overdue · Mar 10";
+    expect(await shown({ incomplete: false })).toEqual(["Choir 6:30 PM", bins]);
+    expect(await shown({ incomplete: true })).toEqual([bins]);
+    expect(await shown(null)).toEqual([bins]);
+  });
+
+  it.each([
+    ["three tasks", 3],
+    ["no task", 0],
+  ])("late_tasks_find_their_two_places_kept: %s", async (_, count) => {
+    let tasks: (() => void) | undefined;
+    const answer = (url: URL) =>
+      url.pathname.endsWith("/due")
+        ? new Promise<Response>((done) => {
+            tasks = () => {
+              done(
+                Response.json({
+                  items: Array.from({ length: count }, (_, n) => ({
+                    ...chore(n, "Bins", "2027-03-10"),
+                    list_id: uuid(50),
+                    list_name: "Chores",
+                  })),
+                  next_cursor: null,
+                }),
+              );
+            };
+          })
+        : undefined;
+    const events = [1, 2, 3, 4, 5, 6].map((n) =>
+      event(n, `Event ${String(n)}`, "18:30", "20:00"),
+    );
+    await show(1280, "en", day({ events, answer }).respond, modules);
+    await there();
+    const choirs = ["Event 1 6:30 PM", "Event 2 6:30 PM", "Event 3 6:30 PM"];
+    expect(entryWords()).toEqual(choirs);
+    const more = page.getByRole("button", { name: "3 more in Calendar" });
+    await expect.element(more).toBeVisible();
+    const places = entries().map(top);
+
+    tasks?.();
+    await settled();
+    await vi.waitFor(() => {
+      expect(entryWords()).toEqual([
+        ...choirs,
+        ...Array<string>(Math.min(2, count)).fill("Bins Overdue · Mar 10"),
+      ]);
+    });
+    expect(entries().slice(0, 3).map(top)).toEqual(places);
+    await expect.element(more).toBeVisible();
+  });
+
   it("the_line_leads_to_the_list", async () => {
     const events = [1, 2, 3, 4, 5].map((n) =>
       event(n, "Choir", "18:30", "20:00"),
@@ -1211,7 +1335,7 @@ describe("Home: today", () => {
       "Today",
       "Pick up where you left off",
     ]);
-    expect(line()?.textContent.trim()).toBe("Today: 1 event, 30 tasks overdue");
+    expect(line()?.textContent.trim()).toBe("Today: 1 event, 9+ tasks overdue");
     const tasks = asked.filter(({ pathname }) => pathname.includes("/tasks/"));
     expect(tasks).toHaveLength(1);
   });

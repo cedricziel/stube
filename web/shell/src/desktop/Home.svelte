@@ -44,10 +44,10 @@
     };
   });
   const has = (id: string) => apps.some((app) => app.id === id);
-  /** The longest words there usually are; their room is kept, so that nothing moves. */
+  /** The longest words there can be; their room is kept, so that nothing moves. */
   const room = $derived(
     has("calendar") || has("tasks")
-      ? t.home.today.line(has("calendar") ? 8 : 0, has("tasks") ? 8 : 0, true)
+      ? t.home.today.line(has("calendar") ? 10 : 0, has("tasks") ? 10 : 0, true)
       : undefined,
   );
   let root = $state<HTMLElement>();
