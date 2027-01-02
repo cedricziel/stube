@@ -137,6 +137,7 @@ async fn finish_retry(
     assert_eq!(run_job_id(w, run).await, Some(job));
     assert_eq!(execution_key(w, job).await, key);
 
+    hold_job(w, job).await;
     let before_replay = snapshot(w, run).await;
     let replay = if winner_rest {
         retry_rest(w, &w.user, run, Some(&rest_key))
@@ -159,6 +160,7 @@ async fn finish_retry(
     assert_eq!(run_retries(w, run).await, 1);
     assert_eq!(run_job_id(w, run).await, Some(job));
 
+    release_job(w, job).await;
     let worker = Worker::start(&w.f);
     let finished = w.wait_job_terminal(run).await;
     worker.stop().await;
