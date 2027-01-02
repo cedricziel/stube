@@ -46,9 +46,11 @@ To watch a stock column and add a shopping item when it runs low, see [Add to th
 
 ## Filter and sort rows
 
-On the web choose a column under **Filter column**, enter **Filter value** and wait briefly for the grid to update. Select **Clear filter** to show all rows again. A **Boolean** filter takes true or false. A **Date** field uses the date control.
+On the web the rows come first in a narrow window, such as on a phone: select **Filter and sort** to open the controls. What is set stays above the rows, such as **Price: 12.30**; select it to remove it.
 
-On the web select a column heading to sort by it. Select the heading again to reverse. In a narrow window use **Sort by** and **Sort direction**. **Default order** is the original row order.
+Choose a column under **Filter column**, enter **Filter value** and wait briefly for the grid to update. Select **Clear filter** to show all rows again. A **Boolean** filter takes true or false. A **Date** field uses the date control.
+
+On the web select a column heading to sort by it. Select the heading again to reverse. In a narrow window use **Filter and sort**, then **Sort by** and **Sort direction**. **Default order** is the original row order.
 
 In Hub select **Filter**, choose a column chip, enter **Value** and select **Apply**. For a **Boolean** column choose **Yes** or **No** instead of entering a value. After applying, the chip names the column, such as **Filtered: Price**. Select **Clear filter** to remove it. Select **Sort**, choose **Default order** or a column, then **Ascending** or **Descending**, and select **Apply**. The chip then reads, for example, **Sorted: Price**.
 

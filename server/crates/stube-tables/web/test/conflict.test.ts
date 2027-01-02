@@ -421,6 +421,7 @@ test("web_refresh_reloads_rows_with_query_and_keeps_draft", async () => {
         method === "GET" && path === `/api/tables/v1/tables/${tableId}/rows`,
     );
 
+  await fireEvent.click(view.getByRole("button", { name: "Filter and sort" }));
   await fireEvent.click(view.getByRole("combobox", { name: "Filter column" }));
   await fireEvent.click(view.getByRole("option", { name: "Name" }));
   await fireEvent.input(view.getByLabelText("Filter value"), {

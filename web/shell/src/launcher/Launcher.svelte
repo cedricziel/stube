@@ -53,9 +53,14 @@
   const finger = new MediaQuery("(pointer: coarse)");
 
   const ALBUM = "photos/album";
-  /** Results and albums asked for at first, and how many "More results" adds to each. */
-  const FIRST = { results: 8, albums: 4 };
+  const PHOTO = "photos/asset";
+  /** What is asked for at first; of photos one page, so that their number is known. */
+  const FIRST = { results: 8, albums: 4, photos: 100 };
+  /** How many "More results" adds. */
   const STEP = 20;
+  const LARGEST_PAGE = 100;
+  /** The photos that stand beside everything else, before "Show all". */
+  const BESIDE = 4;
   /** Stands before a path\'s last folder, its spaces included. */
   const MARK = " › ";
   const id = $props.id();
@@ -65,6 +70,10 @@
   let results = $state<Hit[]>([]);
   /** Albums whose name matches, asked for on their own so photos cannot crowd them out. */
   let albums = $state<Hit[]>([]);
+  /** Every photo found, empty while only those among the results are known. */
+  let photos = $state<Hit[]>([]);
+  let morePhotos = $state(false);
+  let moreAlbums = $state(false);
   let pending = $state(false);
   let failure = $state("");
   /** How much of the results is shown, and whether the search has any beyond that. */
@@ -82,8 +91,13 @@
   const moduleApp = (id: string) => apps.find((app) => app.module?.id === id);
   const appName = (id: string) =>
     moduleApp(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
-  /** The apps that returned something, in the order of their best hit. */
-  const answered = $derived([...new Set([...results, ...albums].map(appOf))]);
+  /**
+   * The apps that returned something, in the order of their best hit. Photos that only their own
+   * search found stand after the others.
+   */
+  const answered = $derived([
+    ...new Set([...results, ...albums, ...photos].map(appOf)),
+  ]);
   const filters = $derived(
     ["all", ...answered].map((value) => ({
       value,
@@ -97,7 +111,12 @@
     group: string;
     /** The module the group belongs to, for its tile. */
     app?: string;
-    item: LauncherApp | Hit | { showAll: LauncherApp } | { more: true };
+    item:
+      | LauncherApp
+      | Hit
+      | { showAll: LauncherApp }
+      | { photos: number | null }
+      | { more: true };
   }
   const matches = $derived(filterApps(apps, query));
   /** One letter asks for nothing. */
@@ -122,8 +141,13 @@
           app: appOf(hit),
         })),
       ...answered.filter(shown).flatMap((id) => {
-        const found = results.filter((hit) => appOf(hit) === id);
-        if (!found.length) return [];
+        const among = results.filter((hit) => appOf(hit) === id);
+        const every = id === "photos" && photos.length > 0;
+        if (!among.length && !every) return [];
+        const beside = every && only === "all";
+        const found = every
+          ? photos.slice(0, beside ? BESIDE : undefined)
+          : among;
         const group = appName(id);
         const rows = found.map((hit) => ({
           ...hitOption(hit, group),
@@ -131,6 +155,16 @@
         }));
         // Files is the one app with a full list of results to hand the words to.
         const all = id === "files" ? moduleApp(id) : undefined;
+        if (beside && (photos.length > BESIDE || morePhotos))
+          return [
+            ...rows,
+            {
+              key: `all:${id}`,
+              group,
+              app: id,
+              item: { photos: morePhotos ? null : photos.length },
+            },
+          ];
         return all
           ? [
               ...rows,
@@ -138,13 +172,18 @@
             ]
           : rows;
       }),
-      ...(hasMore
+      ...((
+        only === "photos" && photos.length > 0
+          ? morePhotos || moreAlbums
+          : hasMore
+      )
         ? [{ key: "more", group: "", item: { more: true } as const }]
         : []),
     ];
   });
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
+  const goesOn = $derived(options.some((option) => option.key === "more"));
 
   const client = $derived(createApiClient<paths>(shell.api));
   const fresh = () => new Details(shell.api, shell.locale, new SvelteMap());
@@ -152,7 +191,7 @@
   /** The pictures that did not load; their rows show the app's icon instead. */
   let broken = $state<readonly string[]>([]);
   const detailOf = (hit: Hit) => ({
-    line: details.of(hit).line,
+    ...details.of(hit),
     picture: details.picture(hit),
   });
 
@@ -167,13 +206,19 @@
     };
   };
 
-  /** The first `want` hits, following the search's cursor past its largest page. */
+  /**
+   * The first `want` hits that count, and those read before them, following the search's cursor.
+   * `counts` is asked for once the first page is here.
+   */
   async function hits(
     params: { query: string; type?: string },
     want: number,
     signal: AbortSignal,
+    counts: Promise<(hit: Hit) => boolean> = Promise.resolve(() => true),
   ): Promise<{ items: Hit[]; more: boolean }> {
     const items: Hit[] = [];
+    let missing = want;
+    let limit = want;
     let cursor: string | null = null;
     do {
       const {
@@ -184,16 +229,23 @@
         params: {
           query: {
             ...params,
-            limit: String(Math.min(want - items.length, 100)),
+            limit: String(Math.min(limit, LARGEST_PAGE)),
             ...(cursor ? { cursor } : {}),
           },
         },
         signal,
         failure: t.launcher.unavailable,
       });
-      items.push(...page.items);
       cursor = page.items.length ? (page.next_cursor ?? null) : null;
-    } while (cursor !== null && items.length < want);
+      const counted = await counts;
+      for (const hit of page.items) {
+        // A wide page can hold more than is wanted.
+        if (missing === 0 && counted(hit)) return { items, more: true };
+        items.push(hit);
+        if (counted(hit)) missing -= 1;
+      }
+      limit = page.items.every(counted) ? missing : LARGEST_PAGE;
+    } while (cursor !== null && missing > 0);
     return { items, more: cursor !== null };
   }
 
@@ -202,18 +254,37 @@
    * access check and one withdrawn since the last answer is gone.
    */
   async function ask(text: string, want: typeof FIRST, signal: AbortSignal) {
-    const [found, named] = await Promise.all([
-      hits({ query: text }, want.results, signal),
-      // The group is an addition: without it the other results still show.
-      hits({ query: text, type: ALBUM }, want.albums, signal).catch(
-        (error: unknown) => {
-          // Albums already shown must not stay unchecked.
-          if (signal.aborted || albums.length) throw error;
-          return { items: [], more: false };
-        },
+    // The groups are an addition: without them the other results still show.
+    const group = (type: string, limit: number, shown: readonly Hit[]) =>
+      hits({ query: text, type }, limit, signal).catch((error: unknown) => {
+        // What is already shown must not stay unchecked.
+        if (signal.aborted || shown.length) throw error;
+        return { items: [], more: false };
+      });
+    const pictured = moduleApp("photos")
+      ? group(PHOTO, want.photos, photos)
+      : Promise.resolve({ items: [], more: false });
+    const [found, named, pictures] = await Promise.all([
+      // Photos with a list of their own take no other result's place.
+      hits(
+        { query: text },
+        want.results,
+        signal,
+        pictured.then(
+          ({ items }) =>
+            (hit: Hit) =>
+              items.length === 0 || hit.type !== PHOTO,
+          // Said by `pictured` itself below.
+          () => () => true,
+        ),
       ),
+      group(ALBUM, want.albums, albums),
+      pictured,
     ]);
     signal.throwIfAborted();
+    photos = pictures.items.filter((hit) => hit.type === PHOTO);
+    morePhotos = pictures.more;
+    moreAlbums = named.more;
     albums = named.items.filter((hit) => hit.type === ALBUM);
     results = found.items.filter((hit) => hit.type !== ALBUM);
     hasMore = found.more || named.more;
@@ -249,10 +320,17 @@
     const { signal } = run;
     more = "loading";
     const before = options.map((option) => option.key);
+    const among = only === "photos" && photos.length > 0;
     try {
       await ask(
         query.trim(),
-        { results: wanted.results + STEP, albums: wanted.albums + STEP },
+        {
+          ...wanted,
+          albums: wanted.albums + STEP,
+          ...(among
+            ? { photos: wanted.photos + FIRST.photos }
+            : { results: wanted.results + STEP }),
+        },
         signal,
       );
     } catch {
@@ -268,9 +346,20 @@
     active =
       next < 0 ? Math.max(0, Math.min(active, options.length - 1)) : next;
     more = "idle";
-    ended = !hasMore;
+    ended = !goesOn;
     await tick();
     reveal();
+  }
+
+  /** Shows every photo in place of the first few, and goes on at the first new one. */
+  function showPhotos(): void {
+    const next = photos[BESIDE]?.id;
+    only = "photos";
+    active = Math.max(
+      0,
+      options.findIndex((option) => option.key === next),
+    );
+    void tick().then(reveal);
   }
 
   function reveal(): void {
@@ -283,6 +372,9 @@
     const text = query.trim();
     results = [];
     albums = [];
+    photos = [];
+    morePhotos = false;
+    moreAlbums = false;
     only = "all";
     failure = "";
     hasMore = false;
@@ -308,7 +400,10 @@
     };
   });
 
-  let chosen: Exclude<Option["item"], { more: true }> | null = null;
+  let chosen: Exclude<
+    Option["item"],
+    { more: true } | { photos: number | null }
+  > | null = null;
   /** The words as they were when a full list was asked for; closing clears the field. */
   let chosenQuery = "";
 
@@ -316,6 +411,10 @@
     if (!option) return;
     if ("more" in option.item) {
       void loadMore();
+      return;
+    }
+    if ("photos" in option.item) {
+      showPhotos();
       return;
     }
     chosen = option.item;
@@ -461,6 +560,8 @@
           <span class="all">
             {more === "failed" ? t.launcher.moreAgain : t.launcher.more}
           </span>
+        {:else if "photos" in item}
+          <span class="all">{t.launcher.showEvery(item.photos)}</span>
         {:else if "showAll" in item}
           <span class="all">{t.launcher.showAll(item.showAll.name)}</span>
         {:else if "deep_link" in item}
@@ -487,6 +588,7 @@
                 <img
                   src={detail.picture}
                   alt=""
+                  loading="lazy"
                   onerror={() => {
                     broken = [...broken, item.id];
                   }}
@@ -526,6 +628,9 @@
               <span class="snippet">{found}</span>
             {/if}
           </span>
+          {#if detail.length}
+            <span class="length">{detail.length}</span>
+          {/if}
         {:else}
           <AppTile app={item.module?.id ?? item.id} icon={item.icon} small />
           {item.name}
@@ -544,7 +649,7 @@
       <p class="empty">{failure}</p>
     {:else if !options.length}
       <p class="empty">{t.launcher.noMatch(query.trim())}</p>
-    {:else if ended}
+    {:else if ended && !goesOn}
       <p class="empty">{t.launcher.end}</p>
     {/if}
     {#if reading && searched && !pending && !failure && (only === "all" || only === "photos")}
@@ -643,10 +748,10 @@
 
   ul {
     display: grid;
-    /* Five tiles beside each other in the panel, three on a phone. */
+    /* Four tiles beside each other in the panel, two on a phone. */
     grid-template-columns: repeat(
       auto-fill,
-      minmax(calc(var(--space-16) * 2 - var(--space-3)), 1fr)
+      minmax(calc(var(--space-16) * 2 + var(--space-3)), 1fr)
     );
     column-gap: var(--space-2);
     margin: 0;
@@ -763,6 +868,15 @@
     display: grid;
     min-inline-size: 0;
     gap: var(--space-1);
+  }
+
+  .length {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    font-variant-numeric: tabular-nums;
   }
 
   .hit span {

@@ -85,6 +85,8 @@ export const en = {
     empty: "No rows yet",
     start: "Add a row to start this table.",
     noRows: "This table has no rows.",
+    /** In place of the rows when the filter finds none. */
+    noMatch: "No matching rows",
   },
   filter: {
     label: "Filter and sort",
@@ -97,6 +99,11 @@ export const en = {
     boolean: "true or false",
     enterBoolean: "Enter true or false.",
     clear: "Clear filter",
+    /** What is filtered and sorted, where the controls are out of sight. */
+    applied: (column: string, value: string) => `${column}: ${value}`,
+    sorted: (column: string, descending: boolean) =>
+      `Sorted by ${column}, ${descending ? "descending" : "ascending"}`,
+    clearSort: "Clear sort",
     sort: "Sort by",
     defaultOrder: "Default order",
     direction: "Sort direction",

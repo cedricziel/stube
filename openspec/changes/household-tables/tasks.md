@@ -37,6 +37,8 @@ Requires: structured-records group 6 ("Portable snapshot"); household-tables gro
 - [x] 5.1 Fail `web_inventory_schema_and_rows` before adding discovery, table and column editing, grid and row detail.
 - [x] 5.2 Fail `web_filter_sort_share_export_and_revoke` and `web_stale_edit_keeps_draft` before completing controls and resync.
 
+- [x] 5.3 Fail `a_phone_shows_rows_before_anything_is_asked`, `a_phone_says_what_is_filtered_and_sorted` and `a_filter_that_finds_nothing_does_not_call_the_table_empty` before moving the filter and the sort order of a narrow window behind one button.
+
 ## 6. Maintain inventory in Hub
 
 - [x] 6.1 Fail `hub_inventory_compact_and_wide` before wiring discovery, table and field management, row editing and queries in Hub.

@@ -245,8 +245,10 @@
       <p role="status">
         {#if current}
           <span class="title">{current.title}</span>
-          <span>{current.artists}</span>
-          {#if waiting}<span>{t.loading}</span>{/if}
+          <span class="by">
+            <span>{current.artists}</span>
+            {#if waiting}<span>{t.loading}</span>{/if}
+          </span>
         {/if}
       </p>
     </div>
@@ -258,6 +260,7 @@
         onclick={previous}
       />
       <IconButton
+        class="main"
         label={paused ? t.play : t.pause}
         icon={paused ? "play" : "pause"}
         size="lg"
@@ -391,10 +394,25 @@
     inline-size: var(--space-12);
   }
   [role="status"] {
+    flex: 1;
     min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A long title stands whole in its row above, and must not make the player taller. */
+  .by {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-2);
+    gap: var(--space-2);
+  }
+  /* The note gives no width to a long name. */
+  .by > :nth-child(2) {
+    flex: none;
+  }
+  .title,
+  .by > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   span {
     color: var(--ink-muted);
@@ -413,7 +431,18 @@
   .transport {
     grid-area: transport;
     display: flex;
+    align-items: center;
     gap: var(--space-4);
+  }
+  .transport > :global(.main) {
+    inline-size: calc(var(--control-lg) + var(--space-2));
+    block-size: calc(var(--control-lg) + var(--space-2));
+    border-radius: var(--radius-full);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .transport > :global(.main:hover) {
+    background: var(--accent-hover);
   }
   .seek {
     grid-area: seek;
@@ -481,6 +510,9 @@
     }
     .cover {
       display: none;
+    }
+    .by {
+      flex-wrap: wrap;
     }
   }
   [hidden] {
