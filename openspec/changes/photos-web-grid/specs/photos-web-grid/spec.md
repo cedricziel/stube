@@ -20,6 +20,11 @@ The web timeline SHALL group a month's items by the day they were taken, under a
 - **THEN** the headings of the month and the day have the room their text needs, and no photo covers them
 - **AND** a month whose full name does not fit keeps one line and its year with a short name, while a screen reader says the full one
 
+#### Scenario: A day whose title is wider than the window
+
+- **WHEN** the text is so large that the title of a day does not fit on its line
+- **THEN** it shows the short name of the month, and its weekday and number stay whole
+
 ### Requirement: The place is kept
 
 The timeline SHALL give a month whose items are not yet read a height estimated from its count. When the real height is known, what the member sees SHALL stay where it is.

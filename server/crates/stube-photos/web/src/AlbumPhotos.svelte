@@ -53,6 +53,7 @@
   import AddToAlbum from "./AddToAlbum.svelte";
   import Download from "./Download.svelte";
   import MorePhotos from "./MorePhotos.svelte";
+  import DayHeading from "./DayHeading.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import SelectionBar from "./SelectionBar.svelte";
   import Viewer from "./Viewer.svelte";
@@ -66,7 +67,7 @@
     type Selection,
   } from "./selection.ts";
   import { corners, layoutMonth, neighbour } from "./rows.ts";
-  import { dayHead, dayLabel, tileId, type TimelineAsset } from "./timeline.ts";
+  import { dayHead, tileId, type TimelineAsset } from "./timeline.ts";
   import { hasDays, keepDays, prefersDays } from "./album-days.ts";
   import { callerId } from "./members.ts";
 
@@ -1201,17 +1202,14 @@
     >
       {#if grouped}
         {#each laid.days as day (day.first)}
-          <!-- For the eye: every photo's own name says its day. -->
-          <div
-            class="day"
-            aria-hidden="true"
-            style:top="{day.top}px"
-            style:height="{day.height}px"
-          >
-            <h3 style:line-height="{heading}px">
-              {dayLabel(day.date, windowTexts.locale, years)}
-            </h3>
-          </div>
+          <DayHeading
+            date={day.date}
+            locale={windowTexts.locale}
+            year={years}
+            top={day.top}
+            height={day.height}
+            line={heading}
+          />
         {/each}
       {/if}
       {#each items as asset, index (asset.id)}
@@ -1327,23 +1325,6 @@
     outline: none;
   }
   /* What Download says hangs below this, over the photos. */
-  .day {
-    position: absolute;
-    inset-inline: 0;
-    pointer-events: none;
-  }
-  .day h3 {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
-    margin: 0;
-    overflow: hidden;
-    background: var(--surface);
-    font: var(--type-body);
-    font-weight: bold;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
   .chosen {
     position: relative;
     container-type: inline-size;

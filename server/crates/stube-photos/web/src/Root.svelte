@@ -28,7 +28,7 @@
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
-  import AssetLink from "./AssetLink.svelte";
+  import DayHeading from "./DayHeading.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import {
     between,
@@ -104,7 +104,6 @@
   import {
     fetchBucketContents,
     dayHead,
-    dayLabel,
     fetchBuckets,
     monthLabel,
     tileId,
@@ -2297,20 +2296,25 @@
       </Lazy>
     {/if}
     {#if assetRoute}
-      <AssetLink
-        id={assetRoute.kind === "detail" ? assetRoute.id : null}
-        api={ctx.api}
-        locale={ctx.session.locale}
-        signal={ctx.signal}
-        bind:status={assetStatus}
-        openFile={(id: string) => ctx.objects.open(id)}
-        canDownload={ctx.session.kind !== "link"}
-        canAddToAlbum={albumsAllowed}
-        onclose={() => {
-          if (toPerson) toPerson = false;
-          else ctx.navigate("/", { replace: true });
-        }}
-      />
+      <Lazy load={() => import("./AssetLink.svelte")}>
+        {#snippet children(AssetLink)}
+          <AssetLink.default
+            {Viewer}
+            id={assetRoute.kind === "detail" ? assetRoute.id : null}
+            api={ctx.api}
+            locale={ctx.session.locale}
+            signal={ctx.signal}
+            bind:status={assetStatus}
+            openFile={(id: string) => ctx.objects.open(id)}
+            canDownload={ctx.session.kind !== "link"}
+            canAddToAlbum={albumsAllowed}
+            onclose={() => {
+              if (toPerson) toPerson = false;
+              else ctx.navigate("/", { replace: true });
+            }}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
     <div
       class="pane"
@@ -2602,20 +2606,14 @@
                     style:height="{rows?.height ?? 0}px"
                   >
                     {#each rows?.days ?? [] as day (day.date)}
-                      <!-- For the eye: every photo's own name says its day. -->
-                      <div
-                        class="day"
-                        aria-hidden="true"
-                        style:top="{day.top}px"
-                        style:height="{day.height}px"
-                      >
-                        <h3
-                          style:inset-block-start="{monthHead}px"
-                          style:line-height="{heading}px"
-                        >
-                          {dayLabel(day.date, texts.locale)}
-                        </h3>
-                      </div>
+                      <DayHeading
+                        date={day.date}
+                        locale={texts.locale}
+                        top={day.top}
+                        height={day.height}
+                        line={heading}
+                        under={monthHead}
+                      />
                     {/each}
                     {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
                       {const index = $derived(firstItem + offset)}
@@ -3124,22 +3122,6 @@
   .months > span {
     display: grid;
     inline-size: max-content;
-  }
-  .day {
-    position: absolute;
-    inset-inline: 0;
-    pointer-events: none;
-  }
-  .day h3 {
-    position: sticky;
-    z-index: 1;
-    margin: 0;
-    overflow: hidden;
-    background: var(--surface);
-    font: var(--type-body);
-    font-weight: bold;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .tile-canvas {
     position: relative;
