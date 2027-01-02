@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/files_link.dart';
 import 'package:general/incoming_links.dart';
+import 'package:general/modules/hosted_module_page.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_module_page.dart';
+import 'package:general/open_link_page.dart';
 import 'package:general/private_link.dart';
 import 'package:general/texts/de.dart';
 import 'package:general/texts/en.dart';
@@ -354,6 +356,57 @@ void main() {
     expect(mount.pendingPath, path);
     expect(launched, isEmpty);
   });
+
+  for (final (app, path) in [
+    ('tasks', '/lists/stube:tasks:list:${uuid}03?task=${uuid}04'),
+    ('calendar', '/event/${uuid}05?day=2026-12-24'),
+  ]) {
+    testWidgets('a_pasted_address_opens_its_item: $app', (tester) async {
+      server.modules[homeId]!.addAll([
+        withRoutes(navModule('tasks', 'Tasks', icon: 'list'), [
+          '/tasks/lists/{id}',
+        ]),
+        withRoutes(navModule('calendar', 'Calendar', icon: 'calendar'), [
+          '/calendar/event/{id}',
+        ]),
+      ]);
+      await openShell(tester);
+      Future<void> paste(String address) async {
+        final frame = tester.widget<StubeScaffold>(find.byType(StubeScaffold));
+        frame.onSelected(frame.destinations.length - 1);
+        await idle(tester);
+        await tester.ensureVisible(find.text('Open a link'));
+        await tester.pump();
+        await tester.tap(find.text('Open a link'));
+        await idle(tester);
+        await tester.enterText(find.byType(TextField), address);
+        await tester.tap(find.widgetWithText(FilledButton, 'Open'));
+        await idle(tester);
+        await idle(tester);
+      }
+
+      await paste('$home/app/$app$path&x=1');
+      expect(find.byType(OpenLinkPage), findsOneWidget);
+      await tester.pageBack();
+      await idle(tester);
+
+      await paste('$home/app/$app$path');
+      expect(find.byType(OpenLinkPage), findsNothing);
+      expect(
+        app == 'tasks'
+            ? tester
+                  .widget<NativeModulePage>(find.byType(NativeModulePage))
+                  .mount
+                  .pendingPath
+            : tester
+                  .widget<HostedModulePage>(find.byType(HostedModulePage))
+                  .mount
+                  .route,
+        path,
+      );
+      expect(launched, isEmpty);
+    });
+  }
 
   testWidgets('shortcut_refuses_undeclared_pages', (tester) async {
     server.modules[homeId]![0] = withRoutes(server.modules[homeId]![0], [
