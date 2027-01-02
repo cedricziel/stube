@@ -30,6 +30,7 @@
   import Lazy from "./Lazy.svelte";
   import { showInFiles } from "./asset.ts";
   import DayHeading from "./DayHeading.svelte";
+  import FilterButton from "./FilterButton.svelte";
   import PhotoLink from "./PhotoLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import {
@@ -912,13 +913,11 @@
   /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
   let pageWidth = $state(0);
   const compact = $derived(pageWidth > 0 && pageWidth <= 720);
-  /** Where the word Upload does not fit beside the tabs, its icon stands for it. A translation is longer. */
+  /** Where the word Upload does not fit beside the filter, its icon stands for it. A translation is longer. */
   const slim = $derived(
-    pageWidth > 0 &&
-      // People is a further tab, where it is offered.
-      pageWidth < (translated() ? 440 : 390) + (faces ? 50 : 0),
+    pageWidth > 0 && pageWidth < (translated() ? 440 : 390),
   );
-  /** On a phone the tabs move closer together and Select is an icon, before Upload becomes one. */
+  /** On a phone Select is an icon, before Upload becomes one. */
   const close = $derived(slim || (pageWidth > 0 && pageWidth < 420));
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
@@ -946,7 +945,8 @@
   const KINDS: readonly { value: string; label: string }[] = (
     ["all", "photo", "video"] as const
   ).map((value) => ({ value, label: texts.timeline.kinds[value] }));
-  let views: HTMLElement | undefined = $state();
+  let filterButton: { button(): HTMLElement | null | undefined } | undefined =
+    $state();
   /** The media type the route filters by; anything but a video or photo means every kind. */
   const mediaKind = $derived.by(() => {
     const raw = route.query.get("kind");
@@ -991,10 +991,10 @@
         : texts.nav.timeline,
   );
 
-  /** Where the focus goes when the grid has gone: the sidebar's current view, or the chosen pill. */
+  /** Where the focus goes when the grid has gone: the sidebar's current view, or the filter button. */
   const viewControl = (): HTMLElement | null =>
     (compact
-      ? views?.querySelector<HTMLElement>("input:checked")
+      ? filterButton?.button()
       : page?.querySelector<HTMLElement>(
           "nav[data-photos-sections] [aria-current='page']",
         )) ?? null;
@@ -2362,7 +2362,6 @@
             narrow: compact,
             slim,
             tight: pageWidth > 0 && pageWidth < 340,
-            close,
             crowded: pageWidth > 0 && pageWidth < 370,
           },
         ]}
@@ -2416,11 +2415,13 @@
             {@render timelineTabs()}
             <!-- The tabs stand where the title was; a screen reader still hears which view this is. -->
             <h1 class="unseen">{placeTitle}</h1>
+            <!-- The buttons of the photos have a line of their own. -->
+            <span class="line-end"></span>
           {:else}
             <h1>{placeTitle}</h1>
           {/if}
           {#if members && !compact && !narrowed}
-            <div class="pills" bind:this={views}>
+            <div class="pills">
               <RadioGroup
                 variant="chips"
                 legend={texts.timeline.mediaType}
@@ -2428,6 +2429,20 @@
                 value={mediaKind}
                 name="photos-kind"
                 onchange={showKind}
+              />
+            </div>
+          {/if}
+          {#if members && compact && !narrowed}
+            <div class="filters">
+              <FilterButton
+                bind:this={filterButton}
+                options={[
+                  ...KINDS,
+                  { value: "favourites", label: texts.sidebar.favourites },
+                  { value: "archive", label: texts.sidebar.archive },
+                ]}
+                value={favourites || archive ? view : mediaKind}
+                onchange={showFilter}
               />
             </div>
           {/if}
@@ -2440,6 +2455,7 @@
             {#if members}
               <span class="normal" bind:this={selectToggle}>
                 <Button
+                  size={compact ? "sm" : "md"}
                   aria-pressed={selecting}
                   class={close ? "slim-button" : ""}
                   title={close ? texts.timeline.select : undefined}
@@ -2456,6 +2472,7 @@
             {#if canUpload && !narrowed}
               <Button
                 variant="primary"
+                size={compact ? "sm" : "md"}
                 class={slim ? "slim-button" : ""}
                 title={texts.timeline.upload}
                 onclick={() => picker?.click()}
@@ -2476,22 +2493,6 @@
               />
             {/if}
           </div>
-          {#if members && compact && !narrowed}
-            <div class="pills filters" bind:this={views}>
-              <RadioGroup
-                variant="chips"
-                legend={texts.timeline.show}
-                options={[
-                  ...KINDS,
-                  { value: "favourites", label: texts.sidebar.favourites },
-                  { value: "archive", label: texts.sidebar.archive },
-                ]}
-                value={favourites || archive ? view : mediaKind}
-                name="photos-view"
-                onchange={showFilter}
-              />
-            </div>
-          {/if}
         </div>
         {#if selecting}
           <div class="over">
@@ -2914,29 +2915,16 @@
     flex-wrap: nowrap;
   }
   .filters {
+    min-inline-size: 0;
+  }
+  /* Breaks the line. The margin takes back the gap that it adds. */
+  .line-end {
     flex-basis: 100%;
-    min-width: 0;
+    margin-block-start: calc(-1 * var(--space-1));
   }
-  /* All five stay whole on a phone: closer together, and on a second line where even that is not
-     enough. */
-  .filters :global(.group) {
-    flex-wrap: wrap;
-    min-width: 0;
-    gap: var(--space-1);
-  }
-  .filters :global(label) {
-    padding-inline: var(--space-2);
-  }
-  /* So that all five stay on one line at 360 px, and the photos start higher. */
-  .crowded .filters :global(label) {
+  /* Four sections in German fit on one line of the smallest phones only closer together. */
+  .crowded > .normal > :global([data-photos-sections] button) {
     padding-inline: var(--space-1);
-  }
-  /* The tabs move closer together, so that the buttons stay beside them. */
-  .close > .normal > :global([data-photos-sections] button) {
-    padding-inline: var(--space-1);
-  }
-  .crowded .filters :global(.group) {
-    gap: calc(var(--space-1) / 2);
   }
   h1 {
     margin: 0;

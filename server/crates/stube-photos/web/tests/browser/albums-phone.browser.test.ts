@@ -136,8 +136,9 @@ describe("Photos tabs at phone width", () => {
     ...navEl().querySelectorAll<HTMLElement>("button"),
     ...[...document.querySelectorAll<HTMLElement>("button")].filter(
       (b) =>
-        ["Select", "Upload", "New album"].includes(b.textContent.trim()) &&
-        b.checkVisibility(),
+        ["Filter", "Select", "Upload", "New album"].includes(
+          b.textContent.trim(),
+        ) && b.checkVisibility(),
     ),
   ];
   function expectWhole(width: number) {
@@ -228,19 +229,23 @@ describe("Photos tabs at phone width", () => {
     );
 
   for (const width of [360, 389]) {
-    it(`the_title_line_is_one_row_and_upload_an_icon_at_${String(width)}px`, async () => {
+    it(`the_buttons_are_one_row_under_the_tabs_and_upload_an_icon_at_${String(width)}px`, async () => {
       const { element } = await openAt(width, "/", 60, 120);
       await waitFor(() => {
         expect(options().length).toBeGreaterThan(0);
         expect(upload().checkVisibility()).toBe(true);
       });
       const tabs = navEl().getBoundingClientRect();
-      for (const button of controls().filter((b) => !b.closest("nav"))) {
-        const box = button.getBoundingClientRect();
-        expect(
-          Math.abs((box.top + box.bottom) / 2 - (tabs.top + tabs.bottom) / 2),
-        ).toBeLessThanOrEqual(2);
-      }
+      const buttons = controls()
+        .filter((b) => !b.closest("nav"))
+        .map((b) => b.getBoundingClientRect());
+      expect(buttons).toHaveLength(3);
+      for (const box of buttons)
+        expect(box.top).toBeGreaterThanOrEqual(tabs.bottom);
+      expect(
+        new Set(buttons.map((box) => Math.round(box.top + box.height / 2)))
+          .size,
+      ).toBe(1);
       // The name stays for a screen reader, the word takes no room, and the target stays whole.
       expect(word()?.getBoundingClientRect().width).toBeLessThanOrEqual(1);
       expect(upload().querySelector("svg")).not.toBeNull();
@@ -287,7 +292,7 @@ describe("Photos tabs at phone width", () => {
   });
 
   for (const route of ["/", "/albums"]) {
-    it(`a_count_of_new_albums_keeps_one_title_line_at_390px_on_${route === "/" ? "the_timeline" : "albums"}`, async () => {
+    it(`a_count_of_new_albums_moves_no_button_at_390px_on_${route === "/" ? "the_timeline" : "albums"}`, async () => {
       await openAt(390, route, 60, 120);
       await waitFor(() => {
         expect(
@@ -309,11 +314,14 @@ describe("Photos tabs at phone width", () => {
 
       for (const button of beside()) {
         const box = button.getBoundingClientRect();
-        const offset = Math.abs(
-          (box.top + box.bottom) / 2 - (tabs.top + tabs.bottom) / 2,
-        );
-        expect(offset).toBeLessThanOrEqual(2);
-        expect(box.left).toBeGreaterThanOrEqual(tabs.right);
+        // The timeline's buttons have a line of their own; the albums' share the tabs'.
+        if (route === "/") expect(box.top).toBeGreaterThanOrEqual(tabs.bottom);
+        else {
+          expect(
+            Math.abs((box.top + box.bottom) / 2 - (tabs.top + tabs.bottom) / 2),
+          ).toBeLessThanOrEqual(2);
+          expect(box.left).toBeGreaterThanOrEqual(tabs.right);
+        }
       }
       expectWhole(390);
     });
@@ -451,15 +459,33 @@ describe("Photos in German on a phone", () => {
     }
   }
 
-  it("the_timeline_title_line_is_one_row_at_390px_with_room_to_spare", async () => {
+  /** The timeline's buttons: one line of their own, under the tabs. */
+  async function under(...labels: string[]) {
+    await waitFor(() => {
+      for (const label of labels) expect(byText(label)).toBeDefined();
+    });
+    const tabs = navEl().getBoundingClientRect();
+    const boxes = labels.map((label) =>
+      (byText(label) as HTMLElement).getBoundingClientRect(),
+    );
+    for (const box of boxes) {
+      expect(box.top).toBeGreaterThanOrEqual(tabs.bottom);
+      expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+    }
+    expect(
+      new Set(boxes.map((box) => Math.round(box.top + box.height / 2))).size,
+    ).toBe(1);
+  }
+
+  it("the_timeline_buttons_are_one_row_at_390px_with_room_to_spare", async () => {
     await openAt(380, "/", 6, 0, "de");
-    await beside("Auswählen", "Hochladen");
+    await under("Filter", "Auswählen", "Hochladen");
     expect(byText("Hochladen")?.querySelector("svg")).not.toBeNull();
   });
 
-  it("select_stays_beside_the_tabs_at_320px_with_room_to_spare_where_nothing_can_be_uploaded", async () => {
+  it("select_stays_beside_the_filter_at_320px_with_room_to_spare_where_nothing_can_be_uploaded", async () => {
     await openAt(310, "/", 6, 0, "de", false);
-    await beside("Auswählen");
+    await under("Filter", "Auswählen");
   });
 
   it("the_albums_title_line_is_one_row_at_390px", async () => {
@@ -468,23 +494,6 @@ describe("Photos in German on a phone", () => {
     expect(byText("Neues Album")?.getBoundingClientRect().width).toBeLessThan(
       60,
     );
-  });
-
-  it("all_five_filters_are_on_one_line_at_320px_with_room_to_spare", async () => {
-    await openAt(310, "/", 6, 0, "de");
-    const chips = () => [
-      ...document.querySelectorAll<HTMLElement>(".filters label"),
-    ];
-    await waitFor(() => {
-      expect(chips()).toHaveLength(5);
-    });
-    expect(
-      new Set(
-        chips().map((chip) => Math.round(chip.getBoundingClientRect().top)),
-      ).size,
-    ).toBe(1);
-    for (const chip of chips())
-      expect(chip.getBoundingClientRect().right).toBeLessThanOrEqual(310);
   });
 
   it.each([320, 390])(
@@ -520,46 +529,6 @@ describe("Photos in German on a phone", () => {
       };
       inView(all()[2]);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-    },
-  );
-
-  // 380 is the 390 phone with its 10 px to spare.
-  it.each([380, 390])(
-    "the_filters_keep_their_normal_spacing_at_%ipx",
-    async (width) => {
-      await openAt(width, "/", 6, 0, "de");
-      const chips = () => [
-        ...document.querySelectorAll<HTMLElement>(".filters label"),
-      ];
-      await waitFor(() => {
-        expect(chips()).toHaveLength(5);
-      });
-      const firstChip = () => {
-        const [chip] = chips();
-        if (!chip) throw new Error("no filter");
-        return chip;
-      };
-      const [first, second] = chips().map((chip) =>
-        chip.getBoundingClientRect(),
-      );
-      const step = parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue(
-          "--space-1",
-        ),
-      );
-      expect((second?.left ?? 0) - (first?.right ?? 0)).toBeCloseTo(step, 0);
-      expect(parseFloat(getComputedStyle(firstChip()).paddingLeft)).toBeCloseTo(
-        2 * step,
-        0,
-      );
-      expect(
-        new Set(
-          chips().map((chip) => Math.round(chip.getBoundingClientRect().top)),
-        ).size,
-      ).toBe(1);
-      expect(chips()[4]?.getBoundingClientRect().right).toBeLessThanOrEqual(
-        width,
-      );
     },
   );
 

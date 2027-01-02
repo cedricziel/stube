@@ -34,7 +34,7 @@ The sidebar SHALL end with one line that leads to Phone backups. It SHALL say th
 
 ### Requirement: Narrow window
 
-At 720 px or less there SHALL be no sidebar. The Timeline and Albums tabs SHALL take the title's place, on one line with Select and Upload from 360 px (see "Tabs on a phone"). All, Photos, Videos, Favourites and Archive SHALL each be whole: on one line at 390 px, and on a further line where they do not fit. Phone backups SHALL be on the Albums tab, after the albums, or before them when a phone needs a look.
+At 720 px or less there SHALL be no sidebar. With the usual text size, at most two lines of buttons SHALL stand above the first photo from 320 px: the sections on the first (see "Tabs on a phone"), and Filter, the filter that is on, Select and Upload on the second. Phone backups SHALL be on the Albums tab, after the albums, or before them when a phone needs a look.
 
 #### Scenario: Phone width
 
@@ -44,18 +44,37 @@ At 720 px or less there SHALL be no sidebar. The Timeline and Albums tabs SHALL 
 #### Scenario: A common phone
 
 - **WHEN** the timeline is open at 360 px
-- **THEN** Upload and "New album" show as their icon and keep their words as their name, the tabs and buttons are on one line, and the first photo starts within 160 px
+- **THEN** Upload shows as its icon and keeps its word as its name, Filter, Select and Upload are on one line under the sections, and the first photo starts within 160 px
+
+#### Scenario: Double text size
+
+- **WHEN** the timeline is open at 320 px with double text size
+- **THEN** the buttons take further lines, and every one stays on the page
+
+### Requirement: Filters on a phone
+
+In a narrow window, All, Photos, Videos, Favourites and Archive SHALL be behind one "Filter" button, as a menu that marks the one in use. While a filter other than All is on, a button beside Filter SHALL name it and remove it with one press, and the focus SHALL then go to Filter. Opening the menu SHALL NOT move the photos. A wide window keeps the All, Photos and Videos pills.
+
+#### Scenario: Showing only videos
+
+- **WHEN** the member chooses Videos from Filter at 320 px
+- **THEN** the grid shows the videos, "Videos" stands beside Filter, and the photos start where they did
+
+#### Scenario: Back to everything
+
+- **WHEN** the member presses "Videos" beside Filter
+- **THEN** the whole timeline is shown and no filter stands there
 
 ### Requirement: Tabs on a phone
 
-On a phone Photos SHALL have no bar of its own below the content. The tabs SHALL keep their names, Timeline and Albums, on the timeline and on the list of albums; the marked filter names the view, and a heading for screen readers says it. An opened album SHALL have no tabs.
+On a phone Photos SHALL have no bar of its own below the content. The sections SHALL be the shared section bar and keep their names on every screen that has them; below 370 px they MAY stand closer together. The filter that is on names the view, and a heading for screen readers says it. An opened album SHALL have no tabs.
 
 #### Scenario: Favourites
 
 - **WHEN** the member shows Favourites at 390 px
-- **THEN** the first tab still reads Timeline and is current, and the heading says Favourites
+- **THEN** the first tab still reads Timeline and is current, "Favourites" stands beside Filter, and the heading says Favourites
 
 #### Scenario: Narrowest phone
 
 - **WHEN** the timeline or the list of albums is shown at 320 px
-- **THEN** both tabs and the buttons beside them are whole, on a second line where one is too short
+- **THEN** every section and button is whole

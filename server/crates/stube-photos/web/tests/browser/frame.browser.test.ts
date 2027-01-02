@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { waitFor } from "@testing-library/svelte";
+import { screen, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
@@ -109,29 +109,37 @@ describe("The Photos frame", () => {
     const app = page1()?.getBoundingClientRect();
 
     expect(sidebar()).toBeNull();
-    expect(pills().map((pill) => pill.textContent)).toEqual([
-      "All",
-      "Photos",
-      "Videos",
-      "Favourites",
-      "Archive",
-    ]);
-    expect(
-      new Set(pills().map((pill) => pill.getBoundingClientRect().top)).size,
-    ).toBe(1);
     expect(
       (tiles()[0]?.getBoundingClientRect().top ?? 999) - (app?.top ?? 0),
     ).toBeLessThanOrEqual(160);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 
+  /** Opens the filters of a narrow window and gives them. */
+  async function filters() {
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+    return waitFor(() => {
+      const found = screen.getAllByRole("menuitem");
+      expect(found).toHaveLength(5);
+      return found;
+    });
+  }
+
   it("no_filter_is_cut_off_on_a_phone", async () => {
     await openAt(390);
 
-    for (const pill of pills()) {
-      const box = pill.getBoundingClientRect();
+    const found = await filters();
+    expect(found.map((item) => item.textContent.trim())).toEqual([
+      "All",
+      "Photos",
+      "Videos",
+      "Favourites",
+      "Archive",
+    ]);
+    for (const item of found) {
+      const box = item.getBoundingClientRect();
       expect(box.left).toBeGreaterThanOrEqual(0);
-      expect(box.right).toBeLessThanOrEqual(390 - 12);
+      expect(box.right).toBeLessThanOrEqual(390);
     }
   });
 
@@ -140,8 +148,8 @@ describe("The Photos frame", () => {
     const title = () => document.querySelector("header.topbar h1")?.textContent;
     expect(title()).toBe("Timeline");
 
-    const favourites = pills().find(
-      (pill) => pill.textContent === "Favourites",
+    const favourites = (await filters()).find(
+      (item) => item.textContent.trim() === "Favourites",
     );
     if (!favourites) throw new Error("no Favourites filter");
     await userEvent.click(favourites);

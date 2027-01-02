@@ -147,7 +147,7 @@ describe("Photos Archive in a real browser", () => {
     });
   });
 
-  it("archive_last_item_by_keyboard_focuses_view_radio", async () => {
+  it("archive_last_item_by_keyboard_focuses_the_filter_button", async () => {
     start([tile(1)]);
     const listbox = await screen.findByRole("listbox", {
       name: "Photo timeline",
@@ -169,7 +169,7 @@ describe("Photos Archive in a real browser", () => {
     });
     await waitFor(() => {
       expect(document.activeElement).toBe(
-        screen.getByRole("radio", { name: "All" }),
+        screen.getByRole("button", { name: "Filter" }),
       );
     });
     await waitFor(() => {
