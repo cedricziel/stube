@@ -105,6 +105,22 @@ new task SHALL stay in sight as one line; its other choices SHALL show while som
 - **WHEN** a member clicks into the empty field for a new task and then on a task below
 - **THEN** **Repeat weekly** appears below the field, and the click reaches the task it was aimed at before the choices close
 
+### Requirement: Few controls above the tasks in Hub
+
+In the native Tasks screen of Hub the field for a new task and its button SHALL be one row, and its
+other choices SHALL show while somebody uses it.
+
+#### Scenario: A new task
+
+- **WHEN** a member opens a list on a phone
+- **THEN** **Add** stands beside the field and cannot be used while the field is empty
+- **AND** **Repeat weekly** shows once they are in the field or have typed something
+
+#### Scenario: Large text
+
+- **WHEN** the text is at least one and a half times the usual size
+- **THEN** the field has the whole row, and **Add** comes below it once somebody uses the field
+
 ### Requirement: Tick off a task in its row in Hub
 
 In the native Tasks screen of Hub each task, single or weekly, SHALL be one row: a checkbox named

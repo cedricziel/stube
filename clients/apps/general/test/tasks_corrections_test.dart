@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
@@ -12,7 +12,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'support/chip_labels.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/german_screen.dart';
@@ -20,6 +19,7 @@ import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'support/refusing_client.dart';
 import 'support/task_box.dart';
+import 'support/task_list_menu.dart';
 import 'support/tasks_at.dart';
 
 typedef _Row = Map<String, Object?>;
@@ -396,6 +396,7 @@ void main() {
 
   /// The language of the running app, which a test can change under an open page.
   final spoken = ValueNotifier(StubeLanguage.english);
+  final scale = ValueNotifier(1.0);
   setUp(() async {
     phone = await Phone.create();
     final home = HouseholdServer();
@@ -433,12 +434,17 @@ void main() {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     spoken.value = language;
+    scale.value = textScale;
     await t.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: TextScaler.linear(textScale)),
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: scale,
+          builder: (context, scale, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
           child: ValueListenableBuilder(
             valueListenable: spoken,
             child: child,
@@ -478,7 +484,11 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  Future<void> tap(WidgetTester t, String label) => press(t, find.text(label));
+  Future<void> tap(WidgetTester t, String label) async {
+    await reveal(t, label);
+    await press(t, find.text(label));
+  }
+
   Future<void> edit(WidgetTester t, String name) =>
       press(t, find.byTooltip('Edit $name'));
   Future<void> name(WidgetTester t, String value) =>
@@ -759,6 +769,84 @@ void main() {
       }
       expect(find.text('Whoever completes it takes it over.'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a new task has one row until somebody uses it', (t) async {
+    final add = find.widgetWithText(FilledButton, 'Add');
+    final weekly = find.text('Repeat weekly');
+    bool enabled() => t.widget<FilledButton>(add).enabled;
+    await open(t);
+    final field = find.byType(TextField);
+    expect(t.getCenter(add).dy, t.getCenter(field).dy);
+    expect(t.getTopLeft(add).dx, greaterThan(t.getTopRight(field).dx));
+    expect(enabled(), isFalse);
+    expect(weekly, findsNothing);
+
+    await press(t, field);
+    await press(t, weekly);
+    expect(find.text('Choose first due date'), findsOneWidget);
+    await press(t, weekly);
+    expect(weekly, findsOneWidget, reason: 'its field still has the focus');
+    await t.enterText(field, 'Rice');
+    await t.pump();
+    expect(enabled(), isTrue);
+    FocusManager.instance.primaryFocus!.unfocus();
+    await t.pumpAndSettle();
+    expect(weekly, findsOneWidget, reason: 'something was typed');
+    await t.enterText(field, ' ');
+    FocusManager.instance.primaryFocus!.unfocus();
+    await t.pumpAndSettle();
+    expect(enabled(), isFalse);
+    expect(weekly, findsNothing);
+
+    // The rows move up under the pointer as it leaves the empty field.
+    await press(t, field);
+    final pointer = await t.startGesture(
+      t.getCenter(taskBox('Mlik')),
+      kind: PointerDeviceKind.mouse,
+    );
+    FocusManager.instance.primaryFocus!.unfocus();
+    await t.pump();
+    expect(weekly, findsNothing);
+    await pointer.up();
+    await t.pumpAndSettle();
+    expect(server.writes, ['PUT shopping/milk/checked']);
+    await t.pumpWidget(const SizedBox());
+
+    // Large text leaves the field no room beside the button.
+    await open(t, textScale: 2);
+    expect(add, findsNothing);
+    await press(t, field);
+    expect(t.getTopLeft(add).dy, greaterThan(t.getBottomLeft(weekly).dy));
+  });
+
+  testWidgets('the field takes more words without a tap as its form changes', (
+    t,
+  ) async {
+    await open(t);
+    await press(t, find.byType(TextField));
+    Future<void> type(String text) async {
+      expect(t.testTextInput.hasAnyClients, isTrue, reason: text);
+      t.testTextInput.enterText(text);
+      await t.pumpAndSettle();
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        text,
+      );
+    }
+
+    await type('Rice\nBread');
+    await type('Rice\nBread\nEggs');
+    await press(t, find.text('Cancel'));
+    await type('Salt');
+    await type('Salt\nTea');
+    await press(t, find.text('Add 2 tasks'));
+    await type('Oil');
+    for (final size in [2.0, 1.0]) {
+      scale.value = size;
+      await t.pumpAndSettle();
+      await type('Oil $size');
     }
   });
 
@@ -1044,12 +1132,21 @@ void main() {
   });
 
   testWidgets('the_weekly_choice_is_whole_with_large_text', (t) async {
-    await open(t, language: StubeLanguage.german, textScale: 2);
-    t.view.physicalSize = const Size(320, 844);
-    await t.pumpAndSettle();
-    expect(find.text('Jede Woche wiederholen'), findsOneWidget);
-    expectWholeChips(t);
-    expect(t.takeException(), isNull);
+    for (final (width, scale) in [(320.0, 2.0), (360.0, 2.0), (320.0, 1.4)]) {
+      await open(t, language: StubeLanguage.german, textScale: scale);
+      t.view.physicalSize = Size(width, 844);
+      await t.pumpAndSettle();
+      await reveal(t, 'Jede Woche wiederholen');
+      final words = t.renderObject<RenderBox>(
+        find.text('Jede Woche wiederholen'),
+      );
+      expect(
+        words.size.height,
+        greaterThanOrEqualTo(words.getMaxIntrinsicHeight(words.size.width)),
+      );
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    }
   });
 
   for (final (language, textScale) in [
@@ -1070,7 +1167,12 @@ void main() {
         german();
       }
 
-      Future<void> say(String label) => go(find.text(label).last);
+      Future<void> say(String label) async {
+        await reveal(t, label);
+        german();
+        await go(find.text(label).last);
+      }
+
       Finder button(String label) => find.widgetWithText(FilledButton, label);
 
       server
@@ -1120,6 +1222,7 @@ void main() {
       expect(find.text('„Mlik“ wurde gelöscht.'), findsOneWidget);
       await say('Löschen rückgängig machen');
 
+      await t.enterText(find.byType(TextField).first, 'Blumen');
       await say('Jede Woche wiederholen');
       await go(button('Hinzufügen'));
       expect(

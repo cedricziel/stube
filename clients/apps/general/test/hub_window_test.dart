@@ -214,11 +214,10 @@ void main() {
         final middle = column(tester);
         final field = tester.getRect(find.byType(TextField));
         expect(field.left, moreOrLessEquals(middle.left, epsilon: 1));
-        expect(field.right, moreOrLessEquals(middle.right, epsilon: 1));
-
         final add = tester.getRect(labelled(FilledButton, words.add));
         expect(add.width, lessThan(200));
-        expect(add.left, field.left);
+        expect(add.left, greaterThan(field.right));
+        expect(add.right, moreOrLessEquals(middle.right, epsilon: 1));
         final actions = [
           for (final word in [words.newList, words.editList, words.reload])
             tester.getRect(labelled(TextButton, word)),
@@ -317,11 +316,6 @@ void main() {
       testWidgets('a_phone_keeps_its_wide_buttons', (tester) async {
         hub.refusesPages = true;
         await hub.open(tester, size: phoneSize, dark: dark, language: language);
-        await hub.show(tester, 'tasks');
-        expect(
-          tester.getSize(labelled(FilledButton, words.add)).width,
-          phoneSize.width - 32,
-        );
         await hub.show(tester, 'files');
         expect(
           tester.getSize(labelled(FilledButton, words.again)).width,

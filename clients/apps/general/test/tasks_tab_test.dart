@@ -24,6 +24,7 @@ import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'support/task_box.dart';
+import 'support/task_list_menu.dart';
 import 'support/tasks_at.dart';
 
 class _Server extends NativeServer {
@@ -353,6 +354,7 @@ void main() {
   }
 
   Future<void> tap(WidgetTester t, String label) async {
+    await reveal(t, label);
     await t.ensureVisible(find.text(label));
     await t.tap(find.text(label));
     await t.pumpAndSettle();
@@ -827,11 +829,11 @@ void main() {
     ) async {
       await open(t);
       await select(t, 'Private');
+      await t.enterText(find.byType(TextField).first, 'Bins');
       await tap(t, 'Repeat weekly');
       expect(find.text('Assigned to'), findsNothing);
       await tap(t, 'Add');
       expect(find.text('Enter a task and date.'), findsOneWidget);
-      await t.enterText(find.byType(TextField).first, 'Bins');
       await pickDate(t, '12/29/2026');
       await tap(t, 'Add');
       expect(server.assignedTo, 'own');
