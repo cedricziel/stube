@@ -21,6 +21,7 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
+use stube_sdk::search::SearchSource;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
     AccountId, Contributions, CoreProblem, FieldError, GlobalId, IdempotencyMode, LinePlace,
@@ -159,7 +160,7 @@ impl Api {
             .iter()
             .flat_map(|(_, _, group)| group.iter().cloned())
             .collect();
-        let visible = self.visible(&scope, principal, &candidates).await?;
+        let visible = self.visible(&scope, principal, "view", &candidates).await?;
         let mut summaries: BTreeMap<GlobalId, ObjectSummary> = BTreeMap::new();
         for (module, resolver, group) in groups {
             let visible_ids: Vec<GlobalId> = group
@@ -177,37 +178,41 @@ impl Api {
                 .get(module)
                 .cloned()
                 .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
-            let asked: BTreeSet<&GlobalId> = visible_ids.iter().collect();
-            match resolver.resolve(&ctx, &scope, &visible_ids).await {
-                Ok(found) => {
-                    for summary in found {
-                        if accepts(&summary, &asked) {
-                            summaries.insert(summary.id.clone(), summary);
+            // A module is never asked for more at once than `POST /objects/resolve` takes.
+            for ids_at_once in visible_ids.chunks(MAX_RESOLVE_IDS) {
+                let asked: BTreeSet<&GlobalId> = ids_at_once.iter().collect();
+                match resolver.resolve(&ctx, &scope, ids_at_once).await {
+                    Ok(found) => {
+                        for summary in found {
+                            if accepts(&summary, &asked) {
+                                summaries.insert(summary.id.clone(), summary);
+                            }
                         }
                     }
-                }
-                // A viewable row that no longer exists makes the batch `not-found`; retry
-                // the ids one at a time so the surviving objects still resolve.
-                Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {
-                    for id in &visible_ids {
-                        let asked = BTreeSet::from([id]);
-                        match resolver
-                            .resolve(&ctx, &scope, std::slice::from_ref(id))
-                            .await
-                        {
-                            Ok(found) => {
-                                for summary in found {
-                                    if accepts(&summary, &asked) {
-                                        summaries.insert(summary.id.clone(), summary);
+                    // A viewable row that no longer exists makes the batch `not-found`; retry
+                    // the ids one at a time so the surviving objects still resolve.
+                    Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {
+                        for id in ids_at_once {
+                            let asked = BTreeSet::from([id]);
+                            match resolver
+                                .resolve(&ctx, &scope, std::slice::from_ref(id))
+                                .await
+                            {
+                                Ok(found) => {
+                                    for summary in found {
+                                        if accepts(&summary, &asked) {
+                                            summaries.insert(summary.id.clone(), summary);
+                                        }
                                     }
                                 }
+                                Err(error)
+                                    if error.type_uri() == CoreProblem::NotFound.type_uri() => {}
+                                Err(error) => return Err(internal(&error)),
                             }
-                            Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {}
-                            Err(error) => return Err(internal(&error)),
                         }
                     }
+                    Err(error) => return Err(internal(&error)),
                 }
-                Err(error) => return Err(internal(&error)),
             }
         }
         self.name_owners(&scope, principal, &mut summaries).await;
@@ -220,6 +225,58 @@ impl Api {
             }
         }
         Ok((items, not_found))
+    }
+
+    /// Those of `ids` that `principal` can open, of every type that the core can show, with the
+    /// read scope of their module.
+    ///
+    /// A resolver comes first. Only a type without one is read through the summaries that
+    /// `search` has for it. Search checks access before it asks them, so this does too, except
+    /// for a type with an audience, whose summaries check it themselves.
+    ///
+    /// # Errors
+    ///
+    /// As [`Api::resolve`].
+    pub(crate) async fn openable(
+        &self,
+        search: &stube_search::ApiHandle,
+        principal: &Principal,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        let in_scope = |id: &&GlobalId| {
+            stube_mcp::catalog::satisfies(principal.scopes(), &format!("{}:read", id.module()))
+        };
+        let ids: Vec<GlobalId> = ids.iter().filter(in_scope).cloned().collect();
+        let (mut open, others) = self.resolve_summaries(principal, &ids).await?;
+        let scope = TxScope::from_principal(principal)?;
+        let mut asked = Vec::new();
+        for (module, source) in self.0.contributions.get::<SearchSource>() {
+            if source.summaries.is_none() || self.resolver(&source.type_name).is_some() {
+                continue;
+            }
+            let of_type =
+                |id: &&GlobalId| format!("{}/{}", id.module(), id.type_name()) == source.type_name;
+            let group: Vec<GlobalId> = others.iter().filter(of_type).cloned().collect();
+            if group.is_empty()
+                || !self
+                    .0
+                    .household_modules
+                    .is_enabled(scope.household(), module)
+                    .await?
+            {
+                continue;
+            }
+            if source.audience.is_empty() {
+                let permission = &source.permission;
+                asked.extend(self.visible(&scope, principal, permission, &group).await?);
+            } else {
+                asked.extend(group);
+            }
+        }
+        for ids_at_once in asked.chunks(MAX_RESOLVE_IDS) {
+            open.extend(search.search_summaries(principal, ids_at_once).await?);
+        }
+        Ok(open)
     }
 
     /// Adds the owner's name to what lies in somebody else's space, for a person who may see
@@ -311,6 +368,7 @@ impl Api {
         &self,
         scope: &TxScope,
         principal: &Principal,
+        permission: &str,
         ids: &[GlobalId],
     ) -> Result<BTreeSet<GlobalId>, Problem> {
         if ids.is_empty() {
@@ -321,7 +379,7 @@ impl Api {
         let answers = match self
             .0
             .authz
-            .check_batch(&mut tx, principal, "view", &objects)
+            .check_batch(&mut tx, principal, permission, &objects)
             .await
         {
             Ok(answers) => answers,

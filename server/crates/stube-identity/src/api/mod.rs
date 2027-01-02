@@ -493,7 +493,8 @@ fn account_problem(error: AccountError) -> Problem {
         | AccountError::CredentialInUse
         | AccountError::LastInstanceAdmin
         | AccountError::NeverSignsIn
-        | AccountError::DeletedJustNow => {
+        | AccountError::DeletedJustNow
+        | AccountError::PurgeStarted => {
             Problem::core(CoreProblem::Conflict).with_detail(error.to_string())
         }
         AccountError::LastOwner { household } => Problem::core(CoreProblem::Conflict)

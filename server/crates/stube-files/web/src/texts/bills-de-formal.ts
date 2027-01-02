@@ -1,3 +1,4 @@
+import { upload } from "./upload-de-formal.ts";
 import { bills as du } from "./bills-de.ts";
 import type { BillsTexts } from "./bills-en.ts";
 
@@ -25,6 +26,7 @@ export const bills: BillsTexts = {
       "Es wurde kein Text erkannt. Versuchen Sie es mit einem schärferen Bild oder geben Sie die Wörter selbst ein.",
     encrypted:
       "In „Eigene Dateien“ kommen nur das verschlüsselte Foto und der verschlüsselte Text. Bewahren Sie eine Kopie Ihres Schlüssels auf.",
+    full: (problem) => upload.noSpace(problem),
     part: (folder) =>
       `Vielleicht liegt in „Eigene Dateien/${folder}“ nur ein Teil der Rechnung. Sehen Sie dort nach. Wenn Sie noch einmal speichern, entsteht ein neuer Ordner.`,
     failed:

@@ -36,7 +36,7 @@ pub(crate) enum Colour {
 }
 
 /// A tag as the caller sees it.
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub(crate) struct Tag {
     /// `stube:core:tag:<uuid>`.
     pub id: String,
@@ -104,7 +104,7 @@ pub(crate) enum Replay<'a> {
 
 impl Replay<'_> {
     /// `status` and `body` are what the route answers. None is a deletion.
-    async fn save(
+    pub(crate) async fn save(
         &self,
         tx: &mut HouseholdTx,
         status: u16,
@@ -132,10 +132,10 @@ impl Replay<'_> {
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct Row {
-    id: Uuid,
-    owner_id: Option<Uuid>,
+#[derive(Clone, sqlx::FromRow)]
+pub(crate) struct Row {
+    pub(crate) id: Uuid,
+    pub(crate) owner_id: Option<Uuid>,
     name: String,
     colour: Option<Colour>,
     created_by: Uuid,
@@ -143,10 +143,10 @@ struct Row {
 
 /// One caller in one household transaction.
 pub(crate) struct Tags {
-    tx: HouseholdTx,
-    account: AccountId,
+    pub(crate) tx: HouseholdTx,
+    pub(crate) account: AccountId,
     /// May `edit` the household, which guests may not.
-    member: bool,
+    pub(crate) member: bool,
     manages: bool,
 }
 
@@ -176,7 +176,7 @@ impl Tags {
 
     /// The tags that exist for the caller, or the one called `id` of them: their private ones
     /// and those of the household.
-    async fn seen(&mut self, id: Option<Uuid>) -> Result<Vec<Row>, Problem> {
+    pub(crate) async fn seen(&mut self, id: Option<Uuid>) -> Result<Vec<Row>, Problem> {
         sqlx::query_as(
             "SELECT id, owner_id, name, colour, created_by FROM core.tags \
              WHERE household_id = $1 AND (owner_id IS NULL OR owner_id = $2) \
@@ -196,7 +196,7 @@ impl Tags {
             || self.member && (self.manages || row.created_by == self.account.uuid())
     }
 
-    fn shown(&self, row: Row) -> Tag {
+    pub(crate) fn shown(&self, row: Row) -> Tag {
         Tag {
             can_change: self.can_change(&row),
             id: format!("stube:core:tag:{}", row.id),
@@ -206,7 +206,7 @@ impl Tags {
         }
     }
 
-    async fn find(&mut self, id: &str) -> Result<Row, Problem> {
+    pub(crate) async fn find(&mut self, id: &str) -> Result<Row, Problem> {
         let unknown = || Problem::core(CoreProblem::NotFound);
         let id: GlobalId = id.parse().map_err(|_| unknown())?;
         if id.module() != "core" || id.type_name() != "tag" {
@@ -238,7 +238,7 @@ impl Tags {
         }
         let owner = (!new.household).then(|| self.account.uuid());
         let key = name_key(&name);
-        self.one_at_a_time(owner).await?;
+        self.name_alone(owner).await?;
         self.name_is_free(owner, &key, None).await?;
         self.room_for_one(owner).await?;
         let row: Row = sqlx::query_as(
@@ -268,7 +268,7 @@ impl Tags {
         let name = change.name.as_deref().map(checked).transpose()?;
         let key = name.as_deref().map(name_key);
         if let Some(key) = &key {
-            self.one_at_a_time(row.owner_id).await?;
+            self.name_alone(row.owner_id).await?;
             self.name_is_free(row.owner_id, key, Some(row.id)).await?;
         }
         let row: Option<Row> = sqlx::query_as(
@@ -308,7 +308,7 @@ impl Tags {
 
     /// The name of a tag and whether the household has it, or none when the caller does not
     /// see it.
-    pub(crate) async fn named(mut self, id: &str) -> Option<(String, bool)> {
+    pub(crate) async fn named(&mut self, id: &str) -> Option<(String, bool)> {
         let row = self.find(id).await.ok()?;
         Some((row.name, row.owner_id.is_none()))
     }
@@ -322,9 +322,14 @@ impl Tags {
 
     /// Lets one request at a time name a tag of `owner`. So none breaks a unique index, whose
     /// error would write the name to the log of the database.
-    async fn one_at_a_time(&mut self, owner: Option<Uuid>) -> Result<(), Problem> {
+    async fn name_alone(&mut self, owner: Option<Uuid>) -> Result<(), Problem> {
         let owner = owner.unwrap_or_default();
-        let lock = format!("tags:{}:{owner}", self.tx.household().uuid());
+        self.one_at_a_time(&owner.to_string()).await
+    }
+
+    /// Lets one request at a time in this household do `what`, until it ends.
+    pub(crate) async fn one_at_a_time(&mut self, what: &str) -> Result<(), Problem> {
+        let lock = format!("tags:{}:{what}", self.tx.household().uuid());
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(lock)
             .execute(self.tx.conn())
@@ -392,7 +397,7 @@ fn name_key(name: &str) -> String {
     caseless::default_case_fold_str(&same).nfkc().collect()
 }
 
-fn failed(error: &sqlx::Error) -> Problem {
+pub(crate) fn failed(error: &sqlx::Error) -> Problem {
     stube_sdk::database::note(error);
     let code = error
         .as_database_error()

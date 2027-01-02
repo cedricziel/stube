@@ -189,6 +189,10 @@ A link to one photo, `https://<your server>/app/photos/asset/<photo id>`, opens 
 
 The same address works in a [phone shortcut](general-links.md). The link gives nobody access: if the album or photo was deleted or belongs to someone else, Hub says **Not found**.
 
+## Open the address of a task or an appointment
+
+Copy the address of a list in Tasks or of an appointment in Calendar from your browser's address bar. In Hub choose **Settings → Open a link**, paste it and choose **Open**. If the address ends in `?task=…`, Hub goes to that task in the list. If it ends in `?day=…`, Hub shows the appointment on that day. Hub refuses an address with anything else after the `?`.
+
 ## Open a Files link
 
 If someone sends you a link to a folder or file in your household's Files, open it in Hub instead of the browser: choose **Settings**, then **Open a link**, paste the link and choose **Open**. The link has to look like `https://<your server>/app/files/folder/…` or `…/file/…`, copied from Files on the server you are signed in to (see [Copy a link to a folder or file](#copy-a-link-to-a-folder-or-file)). Hub shows the folder or file in the **Files** tab, and Back returns to where you were in Files.

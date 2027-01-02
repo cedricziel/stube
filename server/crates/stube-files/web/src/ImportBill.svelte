@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { ModuleContext } from "@stube/sdk";
+  import { ProblemError, type ModuleContext } from "@stube/sdk";
+  import { INSUFFICIENT_STORAGE } from "@stube/upload";
   import { Button, TextField } from "@stube/ui";
   import { fileBill } from "./file-bill.ts";
   import { billsTexts } from "./texts/bills.ts";
@@ -84,8 +85,15 @@
         },
       );
       if (!signal.aborted) finish(saved);
-    } catch {
-      error = folder ? t.part(folder) : t.failed;
+    } catch (refused) {
+      if (
+        refused instanceof ProblemError &&
+        refused.type === INSUFFICIENT_STORAGE
+      )
+        error = folder
+          ? `${t.full(refused)} ${t.part(folder)}`
+          : t.full(refused);
+      else error = folder ? t.part(folder) : t.failed;
     } finally {
       busy = false;
     }

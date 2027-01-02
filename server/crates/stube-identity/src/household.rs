@@ -270,8 +270,9 @@ impl HouseholdStore {
     ///
     /// # Errors
     ///
-    /// [`AccountError::NotFound`] for an unknown or active household, or
-    /// [`AccountError::DeletedJustNow`] within five minutes of the deletion.
+    /// [`AccountError::NotFound`] for an unknown or active household,
+    /// [`AccountError::DeletedJustNow`] within five minutes of the deletion, or
+    /// [`AccountError::PurgeStarted`] once the deletion of its data has started.
     pub async fn restore(
         &self,
         household: HouseholdId,
@@ -279,15 +280,19 @@ impl HouseholdStore {
     ) -> Result<String, AccountError> {
         let mut tx = self.db.instance_tx().await?;
         // The database's time on both sides.
-        let deleted: Option<(String, bool)> = sqlx::query_as(
-            "SELECT name, deleted_at <= now() - make_interval(secs => $2) FROM core.households \
+        let deleted: Option<(String, bool, bool)> = sqlx::query_as(
+            "SELECT name, deleted_at <= now() - make_interval(secs => $2), \
+                    purge_started_at IS NOT NULL FROM core.households \
              WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
         )
         .bind(household)
         .bind(RESTORE_AFTER.as_seconds_f64())
         .fetch_optional(tx.conn())
         .await?;
-        let (name, over) = deleted.ok_or(AccountError::NotFound)?;
+        let (name, over, purge_started) = deleted.ok_or(AccountError::NotFound)?;
+        if purge_started {
+            return Err(AccountError::PurgeStarted);
+        }
         if !over {
             return Err(AccountError::DeletedJustNow);
         }
@@ -300,7 +305,7 @@ impl HouseholdStore {
         Ok(name)
     }
 
-    /// The deleted households, newest deletion first.
+    /// The deleted households that can still come back, newest deletion first.
     ///
     /// # Errors
     ///
@@ -308,7 +313,8 @@ impl HouseholdStore {
     pub async fn deleted(&self) -> Result<Vec<DeletedHousehold>, AccountError> {
         let mut tx = self.db.instance_tx().await?;
         let rows: Vec<(HouseholdId, String, OffsetDateTime)> = sqlx::query_as(
-            "SELECT id, name, deleted_at FROM core.households WHERE deleted_at IS NOT NULL \
+            "SELECT id, name, deleted_at FROM core.households \
+             WHERE deleted_at IS NOT NULL AND purge_started_at IS NULL \
              ORDER BY deleted_at DESC, id DESC",
         )
         .fetch_all(tx.conn())

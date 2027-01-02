@@ -47,6 +47,7 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 - [x] 9.1 `a task result opens its list` and `a shown list is replaced by the searched one` cover Hub search routing and revoked access.
 - [ ] 9.2 Run the focused checks, the verify skill and every applicable required CI check.
+- [x] 9.3 `a_task_in_its_list_and_an_appointment_on_its_day_are_read`, `any_other_query_is_refused` and `a_pasted_address_opens_its_item` cover pasted addresses of tasks and appointments in Hub.
 
 ## 10. Client review fixes
 

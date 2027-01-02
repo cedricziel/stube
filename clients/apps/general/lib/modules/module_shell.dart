@@ -1967,6 +1967,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           hostsFiles: _hostsFiles,
           hostsPhotos: _hostsPhotos,
           hostsMusic: _hostsMusic,
+          namesItem: (text) => _itemOf(text) != null,
           appNameForAddress: (text) {
             final app = _appForAddress(text);
             return app == null
@@ -2002,6 +2003,21 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 ModalRoute.of(context)!.popped.then((_) {
                   if (household != null && _isCurrentHousehold(household)) {
                     _showPhotos(path);
+                  }
+                }),
+              );
+              return null;
+            }
+            if (_itemOf(text) case final page?) {
+              if (!_hostsWeb(page.module) &&
+                  !widget.nativeModules.containsKey(page.module)) {
+                return says.appHasNoTab;
+              }
+              // As above: this page closes itself next.
+              unawaited(
+                ModalRoute.of(context)!.popped.then((_) async {
+                  if (household != null && _isCurrentHousehold(household)) {
+                    await _showPage(page);
                   }
                 }),
               );
@@ -2273,6 +2289,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         ? null
         : page;
   }
+
+  /// The list in Tasks or the appointment in Calendar that [text] names.
+  ({String module, String path})? _itemOf(String text) => itemPage(
+    text,
+    widget.session.server.origin,
+    _modules.value ?? const <ModuleItem>[],
+  );
 
   /// Selects the app of [page] and shows its path. False when Hub has no tab that can.
   Future<bool> _showPage(({String module, String path}) page) async {

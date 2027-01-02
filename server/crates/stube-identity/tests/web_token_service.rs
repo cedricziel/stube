@@ -14,6 +14,7 @@ use common::oauth::{
 };
 use http::{Method, StatusCode};
 use stube_identity::accounts::Accounts;
+use stube_identity::household::HouseholdStore;
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
 use stube_identity::tokens::verify::Resource;
 use stube_identity::web::{WebGrant, WebTokenError, WebTokenService};
@@ -340,6 +341,30 @@ async fn handoff_refuses_an_account_that_left_the_household() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    assert_invalid_grant(&s.handoff(&["core:read"]).await);
+}
+
+#[tokio::test]
+async fn a_handoff_ends_with_its_household_and_an_undo_does_not_renew_it() {
+    let s = setup().await;
+    let web = s.handoff(&["core:read"]).await.unwrap();
+    let web_refresh = web.refresh_token.unwrap();
+    assert!(s.accepted(web.access_token.expose()).await);
+    let store = HouseholdStore::new(s.fx.db().clone());
+
+    store.delete(s.household, s.now()).await.unwrap();
+    assert!(!s.accepted(web.access_token.expose()).await);
+    assert_invalid_grant(&s.handoff(&["core:read"]).await);
+
+    let mut tx = s.fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.households SET deleted_at = deleted_at - interval '5 minutes'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    store.restore(s.household, s.now()).await.unwrap();
+    assert!(!s.accepted(web.access_token.expose()).await);
+    assert_invalid_grant(&s.service.refresh(web_refresh.expose()).await);
     assert_invalid_grant(&s.handoff(&["core:read"]).await);
 }
 

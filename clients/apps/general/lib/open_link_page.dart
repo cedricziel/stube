@@ -30,6 +30,7 @@ class OpenLinkPage extends StatefulWidget {
     required this.appNameForAddress,
     this.hostsPhotos = false,
     this.hostsMusic = false,
+    this.namesItem,
     this.sharedText,
     super.key,
   });
@@ -42,6 +43,9 @@ class OpenLinkPage extends StatefulWidget {
 
   /// Whether this household can open track links in Music.
   final bool hostsMusic;
+
+  /// Whether a text is the address of a task list or an appointment that Hub can open.
+  final bool Function(String text)? namesItem;
 
   /// The enabled tab matching this exact address on the signed-in server.
   final String? Function(String text) appNameForAddress;
@@ -154,6 +158,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
         photosLinkPath(address, widget.serverOrigin) != null) {
       return address;
     }
+    if (widget.namesItem?.call(address) ?? false) return address;
     if (!widget.hostsFiles) return null;
     final (file, _) = FilesLink.parse(address, widget.serverOrigin);
     return file == null ? null : address;

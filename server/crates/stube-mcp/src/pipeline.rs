@@ -336,9 +336,11 @@ pub fn success(output: &Output) -> CallToolResult {
 /// The tool-level error result: the problem in the text block and in `_meta`.
 #[must_use]
 pub fn failure(problem: &Problem) -> CallToolResult {
-    let mut result = CallToolResult::error(vec![ContentBlock::text(
-        problem.detail().unwrap_or_else(|| problem.title()),
-    )]);
+    let text = problem
+        .detail()
+        .or_else(|| full_storage(problem))
+        .unwrap_or_else(|| problem.title());
+    let mut result = CallToolResult::error(vec![ContentBlock::text(text)]);
     let mut meta = MetaObject::new();
     meta.insert(
         PROBLEM_META.to_owned(),
@@ -346,6 +348,24 @@ pub fn failure(problem: &Problem) -> CallToolResult {
     );
     result.meta = Some(meta);
     result
+}
+
+/// Which storage an `insufficient-storage` with a `scope` found full, in the words the
+/// apps use. A client that shows only the text would otherwise not learn it.
+fn full_storage(problem: &Problem) -> Option<&'static str> {
+    if problem.type_uri() != CoreProblem::InsufficientStorage.type_uri() {
+        return None;
+    }
+    match problem.extensions().get("scope")?.as_str()? {
+        "account" => Some(
+            "Your storage is full. Delete files for good or ask a household admin for more space.",
+        ),
+        "household" => {
+            Some("This household's storage is full. Ask a household admin for more space.")
+        }
+        "instance" => Some("The server is out of space. Ask whoever runs it to make room."),
+        _ => None,
+    }
 }
 
 /// The type `stube-search` answers with when the worker that reads the query is away.
@@ -697,6 +717,32 @@ mod tests {
 
     fn problem_meta(result: &CallToolResult) -> &Value {
         &result.meta.as_ref().unwrap()[PROBLEM_META]
+    }
+
+    #[test]
+    fn a_tool_that_finds_no_room_says_which_storage_is_full() {
+        let text = |problem: &Problem| {
+            let result = failure(problem);
+            result.content[0].as_text().unwrap().text.clone()
+        };
+        let full = || Problem::core(CoreProblem::InsufficientStorage);
+        for (scope, words) in [
+            ("account", "Your storage is full."),
+            ("household", "This household's storage is full."),
+            ("instance", "The server is out of space."),
+        ] {
+            let said = text(&full().with_extension("scope", scope));
+            assert!(said.starts_with(words), "{scope}: {said}");
+        }
+        assert_eq!(text(&full()), full().title());
+        assert_eq!(
+            text(&full().with_extension("scope", "moon")),
+            full().title()
+        );
+        let detailed = full()
+            .with_extension("scope", "household")
+            .with_detail("the import needs 3 MB more");
+        assert_eq!(text(&detailed), "the import needs 3 MB more");
     }
 
     #[test]

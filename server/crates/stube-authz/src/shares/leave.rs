@@ -13,7 +13,9 @@ use stube_sdk::principal::Role;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{CoreProblem, FieldError, ModuleCtx, Principal, Problem, TxScope};
 
-use super::{audience, format_optional, module_enabled, parse_share_id, refuse_link, update};
+use super::{
+    audience, enabled_modules, format_optional, is_on, parse_share_id, refuse_link, update,
+};
 use crate::events;
 use crate::http::Api;
 use crate::schema::HOUSEHOLD;
@@ -63,6 +65,8 @@ pub async fn leave(
     let tuple = parse_share_id(id).ok_or_else(missing)?;
     let account = principal.account_id().ok_or_else(missing)?.uuid();
     let scope = TxScope::from_principal(principal)?;
+    // Asked first: a miss of its cache takes a connection of its own.
+    let modules = enabled_modules(ctx, household).await?;
     let mut tx = ctx.begin(&scope).await?;
     write::lock_household(tx.conn(), household).await?;
     let row = update::stored(&mut tx, api, household, tuple).await?;
@@ -74,7 +78,7 @@ pub async fn leave(
         || row
             .expires_at
             .is_some_and(|at| at <= OffsetDateTime::now_utc())
-        || !module_enabled(ctx, household, &key.object).await?
+        || !is_on(&modules, &key.object)
     {
         return Err(missing());
     }

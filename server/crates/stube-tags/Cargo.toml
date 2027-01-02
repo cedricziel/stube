@@ -11,13 +11,14 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
-axum = { workspace = true, default-features = false }
+axum = { workspace = true, default-features = false, features = ["query"] }
 caseless = { workspace = true }
 serde = { workspace = true }
 serde_json.workspace = true
-sqlx = { workspace = true, features = ["derive", "postgres", "uuid"] }
+sqlx = { workspace = true, features = ["derive", "postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
+tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
 unicode-normalization = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }

@@ -1,3 +1,4 @@
+import { upload } from "./upload-de.ts";
 import type { PaperworkTexts } from "./paperwork-en.ts";
 
 const pages = (count: number): string =>
@@ -75,6 +76,8 @@ export const paperwork: PaperworkTexts = {
     whoUnknown: "Noch nicht bekannt, wer sehen kann, was hier liegt",
     notMade: (folder, why) =>
       `Der Ordner „${folder}“ konnte nicht erstellt werden. ${why === null ? "Die Verbindung ist abgebrochen." : `Der Server meldet: „${why}“`}`,
+    notMadeFull: (folder, problem) =>
+      `Der Ordner „${folder}“ konnte nicht erstellt werden. ${upload.noSpace(problem)}`,
     folderThere: (folder) =>
       `Den Ordner „${folder}“ gibt es schon. Prüfe, wer ihn sehen kann, und füge den Brief dann noch einmal hinzu.`,
     add: "Brief hinzufügen",
