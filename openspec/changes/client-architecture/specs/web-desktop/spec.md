@@ -264,12 +264,17 @@ Where the results of a search hold photos, the launcher SHALL show the first fou
 
 ### Requirement: A search result says more about what was found
 
-The launcher SHALL show the subtitle the search sends, such as where a file lies. It SHALL show photos with their picture and date, and albums with cover, count and who shared them, asking the owning module only for results in view and only for what this person may see. Results SHALL show at once, and rows SHALL NOT move when details arrive.
+The launcher SHALL show the subtitle the search sends, such as where a file lies. It SHALL show photos with their picture and date, albums with cover, count and who shared them, and songs with their length, asking the owning module only for results in view and only for what this person may see. Results SHALL show at once, and rows SHALL NOT move when details arrive.
 
 #### Scenario: A long path
 
 - **WHEN** a file's path is longer than its row
 - **THEN** the folders in the middle are cut and the last folder stays readable
+
+#### Scenario: The length of a song
+
+- **WHEN** a song of three minutes and 42 seconds is found
+- **THEN** its row shows its artist and album at once, and 3:42 at its end when Music has answered
 
 #### Scenario: Details are refused
 

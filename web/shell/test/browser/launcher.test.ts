@@ -1236,3 +1236,65 @@ describe("launcher photos", () => {
     expect(status()).toBe("");
   });
 });
+
+describe("launcher songs", () => {
+  const song = {
+    id: "stube:music:track:0190aa00-0000-7000-8000-000000000007",
+    type: "music/track",
+    title: "Wellen",
+    icon: "music",
+    deep_link: "/music/track/7",
+    snippet: "",
+    subtitle: "Ida Nord · Lieder vom Meer",
+  };
+  const songRow = () => at("[role=option]");
+  /** Music finds a track by its full ID only. */
+  const asksFor = (url: string) =>
+    decodeURIComponent(url).endsWith(`/api/music/v1/tracks/${song.id}`);
+
+  it.each([
+    [222_000, "3:42"],
+    [3_723_400, "1:02:03"],
+    [59_600, "0:59"],
+  ])("says_how_long_a_song_of_%i_ms_is", async (duration_ms, length) => {
+    let reply: (() => void) | undefined;
+    showLauncher(
+      (url) =>
+        asksFor(url)
+          ? new Promise((resolve) => {
+              reply = () => {
+                resolve(Response.json({ duration_ms }));
+              };
+            })
+          : answer([], [song])(url),
+      withModules,
+    );
+    typeQuery("Wellen");
+    await expect.poll(() => reply).toBeDefined();
+    const before = songRow().getBoundingClientRect().height;
+    reply?.();
+
+    await expect.poll(() => texts("[role=option] .length")).toEqual([length]);
+    expect(texts("[role=option]")[0]).toContain("Ida Nord · Lieder vom Meer");
+    expect(songRow().getBoundingClientRect().height).toBe(before);
+    const end = at(".length").getBoundingClientRect().right;
+    expect(songRow().getBoundingClientRect().right - end).toBeLessThan(20);
+  });
+
+  it.each([
+    ["is_not_known", () => Response.json({ duration_ms: null })],
+    ["cannot_be_read", () => new Response("{}", { status: 403 })],
+  ])("keeps_the_row_when_the_length_%s", async (_, reply) => {
+    const asked = vi.fn(reply);
+    showLauncher(
+      (url) =>
+        asksFor(url) ? Promise.resolve(asked()) : answer([], [song])(url),
+      withModules,
+    );
+    typeQuery("Wellen");
+    await expect.poll(() => asked.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(texts("[role=option]")[0]).toBe("Wellen Ida Nord · Lieder vom Meer");
+  });
+});

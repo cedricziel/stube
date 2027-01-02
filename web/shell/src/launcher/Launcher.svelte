@@ -186,7 +186,7 @@
   /** The pictures that did not load; their rows show the app's icon instead. */
   let broken = $state<readonly string[]>([]);
   const detailOf = (hit: Hit) => ({
-    line: details.of(hit).line,
+    ...details.of(hit),
     picture: details.picture(hit),
   });
 
@@ -623,6 +623,9 @@
               <span class="snippet">{found}</span>
             {/if}
           </span>
+          {#if detail.length}
+            <span class="length">{detail.length}</span>
+          {/if}
         {:else}
           <AppTile app={item.module?.id ?? item.id} icon={item.icon} small />
           {item.name}
@@ -860,6 +863,15 @@
     display: grid;
     min-inline-size: 0;
     gap: var(--space-1);
+  }
+
+  .length {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    font-variant-numeric: tabular-nums;
   }
 
   .hit span {
