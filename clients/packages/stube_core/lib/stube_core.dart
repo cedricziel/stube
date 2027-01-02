@@ -96,5 +96,6 @@ export 'src/server_storage.dart';
 export 'src/sharing_client.dart';
 export 'src/sign_out.dart';
 export 'src/step_up.dart' hide endStepUpLeftover;
+export 'src/today.dart';
 export 'src/token_manager.dart';
 export 'src/webview_handoff_client.dart';

@@ -24,6 +24,7 @@ import WatchConnectivity
     if FilesPlaceHandler.isIncluded {
       filesPlace = FilesPlaceHandler(messenger: engineBridge.applicationRegistrar.messenger())
     }
+    registerZone(messenger: engineBridge.applicationRegistrar.messenger())
     PageHandoff.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
     if WCSession.isSupported() {
       watch = WatchHandler()
@@ -45,6 +46,15 @@ import WatchConnectivity
       continue: userActivity,
       restorationHandler: restorationHandler
     )
+  }
+
+  /// Tells Dart the name of the zone the device is in now, which Dart cannot find out itself.
+  private func registerZone(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "dev.stube.general/zone", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      result(
+        call.method == "name" ? TimeZone.autoupdatingCurrent.identifier : FlutterMethodNotImplemented)
+    }
   }
 
   /// Keeps the app's own folder (the server list and the accounts' records:

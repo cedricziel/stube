@@ -25,3 +25,41 @@ Hub SHALL start on a Home tab, first in the bar, with a greeting, the date, the 
 
 - **WHEN** an album or file is no longer shared with the member and Home is read again
 - **THEN** it is not shown
+
+### Requirement: Today on Home
+
+Below the tiles Home SHALL list what today still holds: the appointments of the calendars the person shows, and the tasks due today or earlier that are theirs or that nobody is assigned to, their own first. At most five SHALL show, two places kept for tasks, with the number left and the way to the app. A half that cannot be read, or an incomplete calendar answer, SHALL be left out without a message. Each read SHALL use the time zone the device is in then.
+
+#### Scenario: More than fits
+
+- **WHEN** five appointments are still to come today and three tasks are due
+- **THEN** three appointments and two tasks show, with the way to two more in Calendar and one more in Tasks
+
+#### Scenario: An older server
+
+- **WHEN** the server does not know the route for due tasks, or the tasks read returns 403 `urn:stube:problem:forbidden`
+- **THEN** the appointments show alone and no message appears
+
+#### Scenario: The member travels
+
+- **WHEN** the device changes its time zone and Home is read again
+- **THEN** the appointments are those of the day in the new zone, at its times
+
+#### Scenario: The zone is unknown
+
+- **WHEN** the device does not say its time zone
+- **THEN** the due tasks show and the appointments are left out
+
+### Requirement: The line about today in Hub
+
+Under the date Home SHALL say how many appointments and tasks today holds, more than nine of a kind as "9+", and following it SHALL lead to the list, also for a screen reader. Its room SHALL be kept, so that nothing moves when Today fills in.
+
+#### Scenario: Today fills in late
+
+- **WHEN** Today arrives after the greeting
+- **THEN** the tiles stay where they are
+
+#### Scenario: Nothing today
+
+- **WHEN** nothing is left today and no task is due
+- **THEN** neither the list nor the line shows
