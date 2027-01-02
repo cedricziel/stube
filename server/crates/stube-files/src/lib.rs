@@ -208,6 +208,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "missing_nodes",
         sql: include_str!("../migrations/0026_missing_nodes.sql"),
     },
+    Migration {
+        version: 27,
+        name: "nodes_parent",
+        sql: include_str!("../migrations/0027_nodes_parent.sql"),
+    },
 ];
 
 /// The Files module.

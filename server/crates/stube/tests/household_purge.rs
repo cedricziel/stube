@@ -207,6 +207,24 @@ async fn sweep_leaves_the_other_household() {
     assert!(households.get(f.other).await.unwrap().is_some());
 }
 
+/// Rows that refer to each other go in one statement, so PostgreSQL looks for the children
+/// of each deleted row. Without an index that takes hours for a large household.
+#[tokio::test]
+async fn a_table_that_refers_to_itself_has_an_index_for_it() {
+    let mut f = Fixture::new().await;
+    let missing: Vec<String> = sqlx::query_scalar(
+        "SELECT con.conrelid::regclass::text || ' ' || con.conname FROM pg_constraint con \
+         WHERE con.contype = 'f' AND con.conrelid = con.confrelid AND NOT EXISTS ( \
+           SELECT 1 FROM pg_index i WHERE i.indrelid = con.conrelid AND i.indisvalid \
+             AND (i.indkey::int2[])[0:cardinality(con.conkey) - 1] @> con.conkey \
+             AND (i.indpred IS NULL OR pg_get_expr(i.indpred, i.indrelid) ~ '^\\(\\w+ IS NOT NULL\\)$'))",
+    )
+    .fetch_all(&mut f.admin)
+    .await
+    .unwrap();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
 #[tokio::test]
 async fn sweep_refuses_an_active_household() {
     let mut f = Fixture::new().await;
