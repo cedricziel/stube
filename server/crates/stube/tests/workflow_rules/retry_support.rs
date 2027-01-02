@@ -91,6 +91,32 @@ pub(crate) async fn job_json(w: &World, job: Uuid) -> Option<Value> {
     text.map(|text| serde_json::from_str(&text).unwrap())
 }
 
+/// Puts a retried Job an hour ahead. A retry leaves it due now, and the server's job
+/// maintenance turns a due Job `pending` at any moment, also between two snapshots.
+pub(crate) async fn hold_job(w: &World, job: Uuid) {
+    let admin = w.f.admin_pool().await;
+    sqlx::query(
+        "UPDATE core.jobs SET state = 'scheduled', run_at = now() + interval '1 hour', \
+                updated_at = now() WHERE id = $1",
+    )
+    .bind(job)
+    .execute(&admin)
+    .await
+    .unwrap();
+    admin.close().await;
+}
+
+/// Makes a held Job due again.
+pub(crate) async fn release_job(w: &World, job: Uuid) {
+    let admin = w.f.admin_pool().await;
+    sqlx::query("UPDATE core.jobs SET run_at = now(), updated_at = now() WHERE id = $1")
+        .bind(job)
+        .execute(&admin)
+        .await
+        .unwrap();
+    admin.close().await;
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Snapshot {
     pub(crate) run: Value,
