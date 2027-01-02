@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/device_zone.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:http/http.dart' as http;
@@ -884,6 +885,52 @@ void main() {
       expect(find.text('Jede Woche · Sam · $german'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('a weekly task is due by the day of the phone', (t) async {
+    // Dart can keep the zone that Hub started in.
+    now = DateTime(2026, 12, 28, 23, 30);
+    Duration? ahead = const Duration(hours: 9);
+    final messages = t.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(
+        deviceZoneChannel,
+        (_) async => switch (ahead) {
+          final ahead? => {
+            'name': 'Asia/Tokyo',
+            'offset': (now.timeZoneOffset + ahead).inSeconds,
+          },
+          null => null,
+        },
+      );
+    addTearDown(
+      () => messages.setMockMethodCallHandler(deviceZoneChannel, null),
+    );
+    Future<void> comeBack() async {
+      t.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+    }
+
+    await open(t);
+    expect(find.text('Weekly · Sam · Today'), findsOneWidget);
+    await edit(t, 'Bins');
+    await press(t, find.textContaining('Due date:'));
+    expect(
+      t.widget<CalendarDatePicker>(find.byType(CalendarDatePicker)).currentDate,
+      DateTime(2026, 12, 29),
+    );
+    await press(t, find.text('Cancel').last);
+    await press(t, find.text('Cancel'));
+
+    // The day is right without the server too.
+    server.broken = true;
+    ahead = const Duration(hours: 33);
+    await comeBack();
+    expect(find.text('Weekly · Sam · Overdue · Dec 29'), findsOneWidget);
+    ahead = null;
+    await comeBack();
+    expect(find.text('Weekly · Sam · Tomorrow'), findsOneWidget);
   });
 
   group('several ticks', () {

@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../device_zone.dart';
 import '../texts/hub_texts.dart';
 import '../texts/list_share_texts.dart';
 import '../texts/tasks_texts.dart';
@@ -281,6 +282,10 @@ class _TasksState extends State<_Tasks> {
   bool tookOverChange = false;
   bool refreshAgain = false;
   late final AppLifecycleListener lifecycle;
+
+  /// Where the device was when the list was last read.
+  DeviceZone? zone;
+  DateTime get now => deviceTime(widget.now(), zone);
 
   /// A path the app asked to show, until the lists have been read.
   String? wanted;
@@ -605,8 +610,15 @@ class _TasksState extends State<_Tasks> {
     stale = false;
   }
 
+  /// Apart from the lists, as the day is another one without a connection too.
+  Future<void> learnZone() async {
+    final current = await deviceZone();
+    if (mounted && current != zone) setState(() => zone = current);
+  }
+
   /// Without [now] it leaves the rows where they are while ticks are on their way.
   Future<void> refresh({String? message, bool now = false}) async {
+    unawaited(learnZone());
     if (ticks.moving && !now) return;
     if (busy) {
       refreshAgain = true;
@@ -1738,6 +1750,7 @@ class _TasksState extends State<_Tasks> {
     final picked = await showDatePicker(
       context: context,
       initialDate: current,
+      currentDate: now,
       firstDate: current != null && current.isBefore(first) ? current : first,
       lastDate: current != null && current.isAfter(last) ? current : last,
       barrierLabel: StubeTranslated.materialOf(context)
@@ -2268,7 +2281,7 @@ class _TasksState extends State<_Tasks> {
                   children: [
                     dueWords(
                       chore.dueOn,
-                      now: widget.now(),
+                      now: now,
                       says: says,
                       dates: MaterialLocalizations.of(context),
                       theme: Theme.of(context),
