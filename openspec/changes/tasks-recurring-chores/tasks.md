@@ -27,3 +27,7 @@ Use the same SDK 1.17 transactional replay as shopping group 3, including author
 
 - [x] 5.1 `weekly_chore_on_two_phones` and `denied_chore_clears_names` prove the mobile view, picker, completion and refresh. Update UI guidance and user instructions.
 - [ ] 5.2 Run the synthetic two-phone proof across a date boundary, focused tests, web checks, make check, verify and all applicable required CI checks.
+
+## 6. What is due in all lists
+
+- [x] 6.1 One read of what is due up to a day, for Home; prove with `due_tasks_come_from_every_list_that_the_caller_sees`, `due_tasks_go_on_after_the_limit` and `due_tasks_are_there_before_anybody_opened_the_lists` in `task_shared.rs`. Regenerate clients with make api-client.
