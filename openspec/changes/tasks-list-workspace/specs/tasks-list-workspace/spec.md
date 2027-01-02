@@ -151,6 +151,11 @@ that was not sent yet.
 - **WHEN** the server says that the person has no access any more
 - **THEN** nothing more is sent
 
+#### Scenario: Another sign-in or household
+
+- **WHEN** the person signs out or switches the household, the sign-in ends or Tasks is turned off while ticks wait
+- **THEN** nothing more is sent, and no late answer shows the name of a task
+
 ### Requirement: German names for the first lists
 
 With German texts the web and the Tasks screen of the Hub phone app SHALL show German names for
