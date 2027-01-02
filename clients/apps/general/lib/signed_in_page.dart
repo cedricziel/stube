@@ -198,11 +198,10 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
           ),
         if (failed != null)
           Padding(
-            padding: EdgeInsets.fromLTRB(
-              tokens.space4,
-              0,
-              tokens.space4,
-              tokens.space3,
+            padding: EdgeInsets.only(
+              left: tokens.space4,
+              right: tokens.space4,
+              bottom: tokens.space3,
             ),
             child: failed,
           ),
@@ -216,11 +215,10 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
     final says = HubTexts.of(context);
     final name = widget.session.record.name?.trim() ?? '';
     // Where the words of the cards start.
-    final beside = EdgeInsets.fromLTRB(
-      tokens.space6,
-      tokens.space4,
-      tokens.space6,
-      0,
+    final beside = EdgeInsets.only(
+      left: tokens.space6,
+      top: tokens.space4,
+      right: tokens.space6,
     );
     return StubeTranslated(
       child: Scaffold(
