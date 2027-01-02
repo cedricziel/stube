@@ -13,7 +13,7 @@ beforeAll(async () => {
     import("../../src/EditAlbumDialog.svelte"),
   ]);
 });
-import { editButton, editOpener, pressEdit } from "./album-head.ts";
+import { MORE, moreButton, pressEdit } from "./album-head.ts";
 
 const ID = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -189,7 +189,7 @@ const closed = () =>
 async function openDialog() {
   await waitFor(
     () => {
-      expect(() => editButton().element()).not.toThrow();
+      expect(() => moreButton().element()).not.toThrow();
     },
     { timeout: 10_000 },
   );
@@ -241,7 +241,7 @@ describe.each([
     });
     const opener = document.activeElement as HTMLElement;
     expect(opener.getAttribute("aria-label") ?? opener.textContent.trim()).toBe(
-      editOpener(width),
+      MORE,
     );
   });
 

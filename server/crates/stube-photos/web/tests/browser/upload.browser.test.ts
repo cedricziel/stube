@@ -42,7 +42,7 @@ async function openAt(width: number, shared: string[] = []) {
 
 const button = (name: string): HTMLButtonElement | undefined =>
   [...document.querySelectorAll("button")].find(
-    (b) => b.textContent.trim() === name,
+    (b) => (b.ariaLabel ?? b.textContent.trim()) === name,
   );
 
 const picker = (): HTMLInputElement => {

@@ -6,6 +6,7 @@ import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 import { removeInViewer } from "./remove-in-viewer.ts";
+import { back, focusedAfterBack } from "./album-head.ts";
 
 const ALBUM = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -187,7 +188,7 @@ async function removeSecondPhoto(): Promise<void> {
   await removeInViewer();
 }
 
-async function backToTheList(): Promise<void> {
+async function backToTheList(width: number): Promise<void> {
   await waitFor(() => {
     expect(viewer()).not.toBeNull();
   });
@@ -195,9 +196,7 @@ async function backToTheList(): Promise<void> {
   await waitFor(() => {
     expect(viewer()).toBeNull();
   });
-  await userEvent.click(
-    page.getByRole("button", { name: "Back to Albums", exact: true }),
-  );
+  await userEvent.click(back(width));
   await waitFor(() => {
     expect(tile()).not.toBeNull();
   });
@@ -228,7 +227,7 @@ describe.each([
       expect(server.posts).toHaveLength(1);
     });
 
-    await backToTheList();
+    await backToTheList(width);
 
     // No number while the read that follows the removal is out; the placeholder fits too.
     await waitFor(() => {
@@ -240,7 +239,7 @@ describe.each([
       expect(countText()).toBe("9 items");
     });
     fits();
-    expect(document.activeElement).toBe(tile());
+    expect(document.activeElement).toBe(focusedAfterBack(width, tile()));
     expect(statusText()).toBe("");
   });
 
@@ -252,7 +251,7 @@ describe.each([
       expect(server.posts).toHaveLength(1);
     });
 
-    await backToTheList();
+    await backToTheList(width);
 
     expect(countText()).toBe("Updating count…");
     fits();

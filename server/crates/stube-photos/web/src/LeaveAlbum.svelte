@@ -2,13 +2,11 @@
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, Spinner } from "@stube/ui";
-  import { photosTexts } from "./texts/index.ts";
   import { countAdded, leave, reach, type Reach } from "./leave.ts";
   import { albumPageTexts } from "./texts/album-en.ts";
   import { callerId } from "./members.ts";
 
-  /** "Leave album" for an album someone shared with the member, and the question it asks first. */
-  const labels = photosTexts().albumActions;
+  /** The question that "Leave album" asks first, for an album someone shared with the member. */
   const texts = albumPageTexts().leave;
   let {
     api,
@@ -17,7 +15,6 @@
     title,
     notShown = 0,
     behind = false,
-    button = true,
     onleft,
   }: {
     api: ApiAccess;
@@ -29,8 +26,6 @@
     notShown?: number | null | undefined;
     /** The album's owner left the household, so nobody can share it again. */
     behind?: boolean;
-    /** Off where the page's menu asks for it instead. */
-    button?: boolean;
     /** No share gives the member the album any more. */
     onleft: () => void;
   } = $props();
@@ -50,13 +45,13 @@
     error instanceof ProblemError ? error.title : texts.failed;
 
   export async function ask(): Promise<void> {
-    // With no button to spin, the dialog is what says that an answer is on its way.
-    if (!button) open = true;
+    // The page's menu asks, so the dialog is what says that an answer is on its way.
+    open = true;
     if (checking) return;
     checking = true;
     notice = null;
     asked = null;
-    const cancelled = () => !button && !open;
+    const cancelled = () => !open;
     try {
       const found = await reach(api, id, signal);
       if (left() || cancelled()) return;
@@ -70,7 +65,6 @@
       if (left() || cancelled()) return;
       lost = added === "some" ? added : added - (notShown ?? 0);
       asked = found;
-      open = true;
     } catch (error) {
       if (left()) return;
       notice = failed(error);
@@ -97,9 +91,6 @@
   }
 </script>
 
-{#if button}<Button loading={checking} onclick={ask}>
-    {labels.leave}
-  </Button>{/if}
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
 <Dialog

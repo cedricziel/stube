@@ -11,6 +11,7 @@ import {
   problem,
 } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
+import { chooseAction } from "./album-action-helpers.ts";
 
 polyfillDialog();
 Object.assign(HTMLElement.prototype, {
@@ -97,9 +98,7 @@ describe("Photos for a German account", () => {
           init?.method === "PATCH" ? answer() : undefined,
       });
 
-      await fireEvent.click(
-        await screen.findByRole("button", { name: "Album bearbeiten" }),
-      );
+      await chooseAction("Album bearbeiten");
       const dialog = within(
         await screen.findByRole("dialog", { name: "Album bearbeiten" }),
       );

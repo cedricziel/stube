@@ -37,8 +37,11 @@ export const en = {
   /** What can be done with an album. */
   albumActions: {
     add: "Add photos",
+    /** What the button shows where there is little room; `add` is still its name. */
+    addShort: "Add",
     edit: "Edit album",
     share: "Share",
+    shareShort: "Share",
     download: "Download album",
     leave: "Leave album",
   },
