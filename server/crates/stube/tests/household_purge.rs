@@ -161,6 +161,16 @@ impl Fixture {
     async fn delete_home(&self) {
         let households = Households::new(self.db().clone());
         households.soft_delete(self.home).await.unwrap();
+        let mut tx = self.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "UPDATE core.households SET deleted_at = now() - interval '30 days', \
+                    tracked_since = now() - interval '30 days' WHERE id = $1",
+        )
+        .bind(self.home)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
         household_purge::start(self.db(), self.home).await.unwrap();
     }
 

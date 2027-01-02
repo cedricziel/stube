@@ -121,7 +121,14 @@ async fn list(db: Db) -> ExitCode {
     }
     let mut out = std::io::stdout().lock();
     for h in deleted {
-        let line = writeln!(out, "{}  {}  {}", h.id.uuid(), h.deleted_at.date(), h.name);
+        let line = writeln!(
+            out,
+            "{}  {}  {}  {}",
+            h.id.uuid(),
+            h.deleted_at.date(),
+            h.name,
+            h.last_day
+        );
         if let Err(error) = line {
             return fail(error);
         }

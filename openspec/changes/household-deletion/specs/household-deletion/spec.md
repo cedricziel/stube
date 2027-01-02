@@ -54,7 +54,7 @@ A deletion that stops halfway SHALL go on at the next run until nothing is left.
 
 ### Requirement: Whoever runs the server can undo a deletion
 
-Until the deletion of its data starts, a command on the server's host SHALL bring a deleted household back with its members, roles and data. There SHALL be no other way to undo it. A command SHALL list the deleted households with the day from which each can no longer come back.
+Until the deletion of its data starts, a command on the server's host SHALL bring a deleted household back with its members, roles and data. There SHALL be no other way to undo it. A command SHALL list the deleted households with the last day on which each can come back.
 
 #### Scenario: Undo
 

@@ -15,8 +15,9 @@ In `deploy/compose`, list the deleted households:
 docker compose exec stube stube admin deleted-households
 ```
 
-Each line has the household's ID, the day it was deleted and its name. Bring
-one back with its ID:
+Each line has the household's ID, the day it was deleted, its name and the
+last day on which you can bring it back. Days are in UTC. Bring a household
+back with its ID:
 
 ```sh
 docker compose exec stube stube admin restore-household ID

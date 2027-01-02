@@ -111,3 +111,17 @@ fn a_worker_refuses_the_queues_of_the_server() {
         assert!(output.contains(&refusal), "{output}");
     }
 }
+
+#[test]
+fn an_old_purge_setting_is_ignored_with_a_warning() {
+    for value in ["0", "65536", "\"soon\"", "[1, 2]"] {
+        let config = format!(
+            "[identity]\nhousehold_purge_after_days = {value}\n[database]\nconnect_timeout = \"1s\"\n"
+        );
+        let (code, output) = refused(&[], &config);
+        assert_eq!(code, Some(1), "{value}: {output}");
+        let ok = !output.contains("invalid configuration")
+            && output.matches("has no effect and can be removed").count() == 1;
+        assert!(ok, "{value}: {output}");
+    }
+}

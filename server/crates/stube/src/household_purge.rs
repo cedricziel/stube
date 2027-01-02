@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use stube_db::{Db, DbError, InstanceTx, ModuleTxSource};
+use stube_identity::household::PURGE_AFTER_DAYS;
 use stube_sdk::HouseholdId;
 use stube_sdk::db::sqlx::{self, AssertSqlSafe, PgConnection};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource as _};
@@ -10,7 +11,8 @@ use stube_sdk::scope::{HouseholdTx, TxScope, TxSource as _};
 /// Rows per transaction: a long write holds back the events of the whole server (#1355).
 const BATCH: u64 = 1_000;
 const MAX_PASSES: u32 = 10;
-const JOB: &str = "core.household-purge";
+/// The job and transaction scope that purges a household.
+pub const JOB: &str = "core.household-purge";
 
 /// What a sweep deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,19 +66,43 @@ struct Table {
     instance: bool,
 }
 
-/// Marks `household` as being purged, so it can no longer be restored.
+/// The deleted households whose data is due for deletion, oldest first.
 ///
 /// # Errors
 ///
-/// [`PurgeError::NotDeleted`] unless the household exists and is deleted, or
+/// [`PurgeError::Db`] when the database fails.
+pub async fn due(db: &Db) -> Result<Vec<HouseholdId>, PurgeError> {
+    let mut tx = db.instance_tx().await?;
+    let rows = sqlx::query_scalar(
+        "SELECT id FROM core.households WHERE deleted_at IS NOT NULL \
+         AND (purge_started_at IS NOT NULL OR greatest(deleted_at, tracked_since) <= \
+              now() - make_interval(days => $1)) \
+         ORDER BY greatest(deleted_at, tracked_since), id",
+    )
+    .bind(PURGE_AFTER_DAYS)
+    .fetch_all(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
+/// Marks `household` as being purged, so it can no longer be restored. Only a
+/// deleted household whose 30 days are over, or one whose purge started, is marked.
+///
+/// # Errors
+///
+/// [`PurgeError::NotDeleted`] unless the household exists, is deleted and is due, or
 /// [`PurgeError::Db`] when the database fails.
 pub async fn start(db: &Db, household: HouseholdId) -> Result<(), PurgeError> {
     let mut tx = db.instance_tx().await?;
     let marked = sqlx::query(
         "UPDATE core.households SET purge_started_at = coalesce(purge_started_at, now()) \
-         WHERE id = $1 AND deleted_at IS NOT NULL",
+         WHERE id = $1 AND deleted_at IS NOT NULL \
+           AND (purge_started_at IS NOT NULL OR greatest(deleted_at, tracked_since) <= \
+                now() - make_interval(days => $2))",
     )
     .bind(household)
+    .bind(PURGE_AFTER_DAYS)
     .execute(tx.conn())
     .await?;
     tx.commit().await?;

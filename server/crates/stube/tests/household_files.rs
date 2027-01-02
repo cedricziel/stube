@@ -70,6 +70,14 @@ async fn a_mounted_folder_keeps_its_files() {
         .soft_delete(f.home)
         .await
         .unwrap();
+    sqlx::query(
+        "UPDATE core.households SET deleted_at = now() - interval '30 days', \
+         tracked_since = now() - interval '30 days' WHERE id = $1",
+    )
+    .bind(f.home)
+    .execute(&pool)
+    .await
+    .unwrap();
     household_purge::start(f.db(), f.home).await.unwrap();
     let config = BlobsConfig::default();
     let backend = Backend::open(&config, &f.data_dir()).await.unwrap();

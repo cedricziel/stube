@@ -1290,6 +1290,9 @@ pub async fn serve(
         schemas,
         ..
     } = loaded;
+    if identity_config.legacy_purge_setting {
+        tracing::warn!("[identity] household_purge_after_days has no effect and can be removed");
+    }
     let order = registry.resolve(&modules_config)?;
     let (table, engines, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
     let discovery = discovery(&core, &order, &mcp, &query_spaces, &source_types)?;
