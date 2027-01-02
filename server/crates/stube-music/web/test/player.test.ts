@@ -1,4 +1,5 @@
 import "../../../../../web/packages/tokens/dist/tokens.css";
+import type { Playing } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { within } from "@testing-library/dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -596,4 +597,51 @@ test("music_tells_the_browser_nothing_about_a_track_that_is_gone", async () => {
   await ui.findByText("This track is no longer available to you.");
   expect(shown()).toBeNull();
   expect(navigator.mediaSession.playbackState).toBe("none");
+});
+
+/** What the window last told its host about the song. */
+const lastPlaying = ({ calls }: ReturnType<typeof open>["ctx"]) =>
+  calls.window.filter(([name]) => name === "setPlaying").at(-1)?.[1] as
+    Playing | null | undefined;
+
+test("the_host_is_told_what_plays_and_can_steer_it", async () => {
+  const { ctx, press, playing, audio } = open({ artwork: "0193" });
+  const told = () => lastPlaying(ctx);
+  await vi.waitFor(() => {
+    expect(told()).toBeNull();
+  });
+  await press("Play album");
+  await playing(1);
+  await vi.waitFor(() => {
+    expect(told()).toMatchObject({
+      title: "Moss",
+      by: "Orchid Relay",
+      cover: new URL("/api/music/v1/artwork/0193?size=128", location.href).href,
+      paused: false,
+    });
+  });
+  told()?.toggle();
+  await vi.waitFor(() => {
+    expect(told()?.paused).toBe(true);
+  });
+  expect(audio().paused).toBe(true);
+  told()?.next?.();
+  await playing(2);
+  expect(told()?.title).toBe("Fern");
+  told()?.next?.();
+  await playing(3);
+  expect(told()).not.toHaveProperty("next");
+});
+
+test("the_album_of_the_song_stays_when_the_host_asks_for_it", async () => {
+  const { ctx, press, playing } = open();
+  await press("Play album");
+  await playing(1);
+  const show = () => lastPlaying(ctx)?.show();
+  show();
+  expect(ctx.route.path).toBe("/album/" + album.id);
+
+  ctx.navigate("/artists");
+  show();
+  expect(ctx.route.path).toBe("/track/" + id("track", 1));
 });

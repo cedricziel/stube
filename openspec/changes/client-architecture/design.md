@@ -143,6 +143,7 @@ interface WindowHandle {
   readonly state: "normal" | "maximized" | "minimized";
   setTitle(title: string): void;
   setBadge(count: number | null): void;
+  setPlaying?(playing: Playing | null): void; // from 1.7.0: { title, by, cover, paused, toggle(), next?(), show() }
   focus(): void;
   close(): void;
   onStateChange(cb): Unsubscribe;
@@ -370,6 +371,8 @@ Web Push: Settings → Notifications → "Notify me on this device" asks for per
 ### D12. Background surfaces and the mini-player host
 
 A bundle declares background surfaces (`backgrounds: [{ id: "player", slot: "mini-player", title: "Music player" }]`) and exports their mount functions under `backgrounds`. `ctx.background.start("player", input)` from any window of the module mounts the surface in the shell's mini-player host if it is not running, or passes `input` to `surface.onInput` if it is. The surface keeps running after every window of its module closes, until it calls `surface.close()`, the module's `ctx.background.stop`, or the person dismisses it. One surface occupies the slot; a start from another module replaces the current surface (its `signal` aborts, `unmount` runs). A declaration with `autostart: true` is mounted by the shell at boot, without input and without a window, after the manifest loads; the surface decides whether to show anything (Music restores a saved queue, or closes itself when there is none). At most one bundle per household may declare `autostart` on the `mini-player` slot; when several enabled modules do, the first in dock order wins and the others are logged. The slot is for playback only. The host sits in the dock on `glow-soft` while anything plays (height `size.dock`) on the desktop and above the bottom bar in compact mode, is an F6 region with the surface's `title` as its label, and survives window changes but not a full reload (household switch, update).
+
+Until that host exists, a window that plays tells the shell with `ctx.window.setPlaying` (1.7.0) what it plays, and the shell draws the small player itself: in the dock on the desktop, above the bottom bar in compact mode while another app or Home is in front. The sound stays in the window and ends with it. The background surface stays planned and replaces this for Music when it lands.
 
 ### D13. Drag and drop
 

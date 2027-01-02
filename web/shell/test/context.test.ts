@@ -1,5 +1,5 @@
-import type { ModuleContext, Route, WindowHandle } from "@stube/sdk";
-import { describe, expect, it, vi } from "vitest";
+import type { ModuleContext, Playing, Route, WindowHandle } from "@stube/sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ManifestModule } from "../src/boot/types.ts";
 import {
   createModuleContext,
@@ -46,6 +46,116 @@ function setup() {
   };
   return { windows, toasts, contextOf };
 }
+
+const song = (title = "Moss", cover: string | null = null): Playing => ({
+  title,
+  by: "Orchid Relay",
+  cover,
+  paused: false,
+  toggle: vi.fn(),
+  show: vi.fn(),
+});
+
+describe("what a window plays", () => {
+  it("shows_on_a_desktop_as_long_as_there_is_a_song", () => {
+    const { windows, contextOf } = setup();
+    const id = windows.open(notes) ?? "";
+    const ctx = contextOf(id);
+    expect(windows.playing).toBeNull();
+    ctx.window.setPlaying?.(song());
+    expect(windows.playing).toMatchObject({ id, sound: { title: "Moss" } });
+    windows.open(files);
+    expect(windows.playing?.id).toBe(id);
+    ctx.window.setPlaying?.(null);
+    expect(windows.playing).toBeNull();
+  });
+
+  it("shows_on_a_phone_only_while_its_window_is_not_in_front", () => {
+    const { windows, contextOf } = setup();
+    windows.setCompact(true);
+    const id = windows.open(notes) ?? "";
+    contextOf(id).window.setPlaying?.(song());
+    expect(windows.playing).toBeNull();
+    windows.showHome();
+    expect(windows.playing?.id).toBe(id);
+    windows.focus(id);
+    expect(windows.playing).toBeNull();
+    windows.open(files);
+    expect(windows.playing?.id).toBe(id);
+  });
+
+  it("ends_with_its_window_without_a_word_from_the_module", async () => {
+    const { windows, contextOf } = setup();
+    const id = windows.open(notes) ?? "";
+    const ctx = contextOf(id);
+    ctx.window.setPlaying?.(song());
+    await windows.close(id);
+    expect(windows.playing).toBeNull();
+    ctx.window.setPlaying?.(song());
+    expect(windows.playing).toBeNull();
+  });
+
+  it("ends_when_the_module_ends_or_is_turned_off", () => {
+    const { windows, contextOf } = setup();
+    const id = windows.open(notes) ?? "";
+    const mounted = new AbortController();
+    const ctx = contextOf(id, mounted.signal);
+    ctx.window.setPlaying?.(song());
+    mounted.abort();
+    expect(windows.playing).toBeNull();
+    ctx.window.setPlaying?.(song());
+    expect(windows.playing).toBeNull();
+
+    const again = contextOf(id);
+    again.window.setPlaying?.(song());
+    expect(windows.playing).not.toBeNull();
+    windows.turnOff("notes");
+    expect(windows.playing).toBeNull();
+    again.window.setPlaying?.(song());
+    expect(windows.playing).toBeNull();
+  });
+
+  it("is_not_ended_by_an_earlier_mount_or_another_window", () => {
+    const { windows, contextOf } = setup();
+    const id = windows.open(notes) ?? "";
+    const earlier = new AbortController();
+    contextOf(id, earlier.signal).window.setPlaying?.(song("Fern"));
+    contextOf(id).window.setPlaying?.(song("Moss"));
+    earlier.abort();
+    const other = contextOf(windows.open(files) ?? "");
+    other.window.setPlaying?.(null);
+    expect(windows.playing?.sound.title).toBe("Moss");
+  });
+
+  it("takes_a_cover_only_from_this_server", () => {
+    const location = new URL("https://stube.test/app/music");
+    vi.stubGlobal("location", location);
+    const { windows, contextOf } = setup();
+    const ctx = contextOf(windows.open(notes) ?? "");
+    const shown = (cover: string) => {
+      ctx.window.setPlaying?.(song("Moss", cover));
+      return windows.playing?.cover;
+    };
+    const own = `${location.origin}/api/music/v1/artwork/1?size=128`;
+    expect(shown(own)).toBe(own);
+    expect(shown("/api/music/v1/artwork/1")).toBe(
+      `${location.origin}/api/music/v1/artwork/1`,
+    );
+    for (const foreign of [
+      "https://example.org/cover.png",
+      "//example.org/cover.png",
+      "data:image/gif;base64,x",
+      `blob:${location.origin}/1`,
+      "javascript:alert(1)",
+      "http://[",
+    ])
+      expect(shown(foreign), foreign).toBeNull();
+    expect(windows.playing?.sound.title).toBe("Moss");
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+});
 
 describe("module context", () => {
   it("desktop_geometry_returns_after_narrow_resize", () => {

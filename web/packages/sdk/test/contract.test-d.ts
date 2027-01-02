@@ -7,6 +7,7 @@ import {
   type ModuleContext,
   type UploadClaim,
   type MountHandle,
+  type Playing,
   type WindowHandle,
 } from "@stube/sdk";
 
@@ -41,7 +42,7 @@ describe("web contract", () => {
   });
 
   it("contract_version_is_string", () => {
-    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.6.0">();
+    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.7.0">();
     expectTypeOf<typeof CONTRACT_VERSION>().toExtend<string>();
     expectTypeOf<ModuleContext["contractVersion"]>().toEqualTypeOf<string>();
   });
@@ -73,6 +74,14 @@ describe("web contract", () => {
     expectTypeOf<
       NonNullable<ModuleContext["objects"]["saveText"]>
     >().returns.resolves.toEqualTypeOf<{ readonly saved: boolean }>();
+  });
+
+  it("set_playing_is_an_optional_window_member", () => {
+    expectTypeOf<WindowHandle>().toHaveProperty("setPlaying");
+    expectTypeOf<NonNullable<WindowHandle["setPlaying"]>>()
+      .parameter(0)
+      .toEqualTypeOf<Playing | null>();
+    expectTypeOf<Omit<WindowHandle, "setPlaying">>().toExtend<WindowHandle>();
   });
 
   it("progress_accepts_null_to_end", () => {

@@ -784,7 +784,16 @@
       if (!opened) asked = undefined;
     }}
   />
-  <Player bind:this={player} {ctx} onnow={(next?: Now) => (now = next)} />
+  <Player
+    bind:this={player}
+    {ctx}
+    onnow={(next?: Now) => (now = next)}
+    onshow={(track: string) => {
+      // What shows it already stays as they left it.
+      if (id !== track && !albumTracks.some((item) => item.id === track))
+        ctx.navigate("/track/" + track);
+    }}
+  />
 </section>
 
 <style>
