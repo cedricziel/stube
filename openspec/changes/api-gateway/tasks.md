@@ -118,8 +118,7 @@ Requires: authorization group 3 ("Tuple store, RLS and writes")
 
 Requires: jobs-and-events group 13 ("Router and delivery lanes")
 
-- [ ] 20.1 `dev.stube.core.household.deleted` subscriber deleting the household's rows from `core.idempotency_keys`, `core.change_counters` and `core.change_log` in an `InstanceTx`; failing test `household_deleted_event_purges_gateway_rows`.
-- [ ] 20.2 Run `make check` and the project `verify` skill; both pass.
+Replaced by `household-deletion` group 3.
 
 ## 21. Limit requests without a valid credential separately (scope `server`)
 

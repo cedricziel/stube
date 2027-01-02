@@ -31,7 +31,7 @@ MCP: this change adds no MCP tools or resources. `core_whoami` (served by `mcp-h
 
 ## Dependencies
 
-Implementation order (R1): `core-foundation` (1), `api-gateway` (2), then this change (3). Household-management task groups require `authorization` (4) group 7; the share-link issuer requires `authorization` group 1; event emission and household purge require `jobs-and-events` (5) groups 10, 11 and 6; the MCP consent hook requires `mcp-host` (6) group 1. Groups are owned by `authorization`, not this change.
+Implementation order (R1): `core-foundation` (1), `api-gateway` (2), then this change (3). Household-management task groups require `authorization` (4) group 7; the share-link issuer requires `authorization` group 1; event emission requires `jobs-and-events` (5) groups 10 and 11; the MCP consent hook requires `mcp-host` (6) group 1. Groups are owned by `authorization`, not this change.
 
 ## Standards
 

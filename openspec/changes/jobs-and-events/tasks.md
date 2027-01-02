@@ -177,25 +177,13 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 - [ ] 15.1 Add `core.events.prune` with `retention`/`max_retention`, batches of 1,000, and the lifecycle-event exemption (D7). Prove with failing tests:
   - `prune_deletes_events_past_retention_behind_all_lanes`
   - `lagging_lane_keeps_events_until_max_retention`
-  - `household_deleted_event_kept_past_max_retention_until_all_lanes_pass`
+  - `module_purged_event_kept_past_max_retention_until_all_lanes_pass`
   - `stale_subscriber_stops_blocking_after_a_day`
   - `dropped_events_counted`
-- [ ] 15.2 Add the instance-scope subscribers `core.jobs-household-purge` and `core.jobs-module-purge`, which hand off to deduplicated instance jobs that work in batches (D9, R69). Prove with failing tests:
-  - `purge_delivery_enqueues_one_deduplicated_job_on_redelivery`
-  - `household_deleted_cancels_household_jobs_and_schedules`
-  - `household_deleted_keeps_instance_purge_jobs`
-  - `household_deleted_keeps_its_events_for_lagging_subscribers`
-  - `household_row_hard_delete_keeps_events`
-  - `module_purged_deletes_only_that_modules_jobs`
+- [x] 15.2 Purge a module's jobs and lanes (D9, R69). The household half is replaced by `household-deletion` group 3.
 
-  Done so far: the module half, which is a function the module purge calls (`remove_module_jobs`) and the lane subscriber `core.jobs-module-purge`, with no instance job (D9). Proved by `module_purged_deletes_only_that_modules_jobs`, `module_purge_asks_running_jobs_to_stop_and_keeps_them`, `a_dedup_key_used_before_a_purge_starts_a_new_job_after_it`, `module_purged_moves_only_that_modules_lanes`, `a_delivery_that_waited_for_a_purge_skips_the_module_it_turned_off`, `a_backfill_page_that_waited_for_a_purge_delivers_nothing`, `a_job_that_succeeds_while_the_purge_waits_leaves_no_row`, `a_job_retried_while_the_purge_waits_leaves_no_row`, `a_job_returned_to_pending_while_the_purge_waits_leaves_no_row` and `a_retry_that_supersedes_an_older_job_does_not_deadlock_with_a_purge`. The household half is open.
-- [ ] 15.4 Make the household purge quiesce H's jobs: set `cancel_requested` on running household jobs, fail enqueue with `household-deleted` and skip promotion and claim once `core.households.deleted_at` is set, and repeat the purge pass until no scheduled, pending or running household job of H remains (D3, D5, D9). Prove with failing tests:
-  - `household_deleted_requests_cancel_of_running_jobs`
-  - `running_job_retry_after_household_deleted_ends_cancelled`
-  - `enqueue_in_deleted_household_fails_household_deleted`
-  - `claim_skips_jobs_of_deleted_household`
-  - `purge_repeats_until_racing_follow_up_is_cancelled`
-  - `instance_purge_job_for_deleted_household_still_runs`
+  The module half is a function the module purge calls (`remove_module_jobs`) and the lane subscriber `core.jobs-module-purge`, with no instance job (D9). Proved by `module_purged_deletes_only_that_modules_jobs`, `module_purge_asks_running_jobs_to_stop_and_keeps_them`, `a_dedup_key_used_before_a_purge_starts_a_new_job_after_it`, `module_purged_moves_only_that_modules_lanes`, `a_delivery_that_waited_for_a_purge_skips_the_module_it_turned_off`, `a_backfill_page_that_waited_for_a_purge_delivers_nothing`, `a_job_that_succeeds_while_the_purge_waits_leaves_no_row`, `a_job_retried_while_the_purge_waits_leaves_no_row`, `a_job_returned_to_pending_while_the_purge_waits_leaves_no_row` and `a_retry_that_supersedes_an_older_job_does_not_deadlock_with_a_purge`.
+- 15.4 is replaced by `household-deletion`: 30 days after the deletion no job of the household is running.
 - [ ] 15.3 Add `Events::lanes_passed` (R68) and make retention use the same predicate. Prove with failing tests:
   - `lanes_passed_true_when_all_matching_lanes_passed`
   - `lanes_passed_false_with_one_lagging_lane`

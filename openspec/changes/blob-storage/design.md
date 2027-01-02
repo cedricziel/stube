@@ -11,7 +11,7 @@ See proposal.md for motivation. Today `stube-sdk` has only `Module`/`Manifest`/`
   - `TxScope`, `HouseholdTx` and `InstanceTx` (R21), and the RLS helpers (R22).
   - Forward-only migrations in schema `core` (R23).
   - The `core` pseudo-module through which core crates contribute (R26), and the export contract (R56).
-- identity: `Principal` (R20) and `core.memberships`. It emits `dev.stube.core.household.deleted` and `dev.stube.core.membership.removed` (R13, R39, R40).
+- identity: `Principal` (R20) and `core.memberships`. It emits `dev.stube.core.membership.removed` (R13, R39, R40).
 - authorization: `Authz::check` and `core/household#manage` (R8).
 - api-gateway: `RouteSpec`/`RouteMeta { scope, extra_scopes, body_limit, streaming, idempotency, … }` (R28), the `Idempotency` trait (R29), OpenAPI and the Dart client.
 - jobs-and-events: the `JobKind` and `RecurringJob` contributions, the `Events` outbox, and `EventSubscriber`.
@@ -522,9 +522,9 @@ Contributed through the `core` pseudo-module (R25, R26). The events below are em
 - `dev.stube.core.upload.completed`: subject `stube:core:upload:<id>`, data `{blake3, size, media_type, account}`.
 - `dev.stube.core.blob.corrupted`: subject `stube:core:household:<id>`, data `{blake3, size, state, owners[]}`.
 
-Subscribers are idempotent by event `id`. The two purge subscribers run in the `DeliveryTx` and do one thing there: enqueue the instance job `core.blobs.purge-household` with dedup key `blobs-purge:<household_id>` for a deleted household and `blobs-purge:<household_id>:<module>:<event_id>` for a purged module (R69). They never delete anything inside the delivery. Like every instance-scope subscriber, they never dead-letter; they retry with capped backoff (R69).
+Subscribers are idempotent by event `id`. The module purge subscriber runs in the `DeliveryTx` and does one thing there: enqueue the instance job `core.blobs.purge-household` with dedup key `blobs-purge:<household_id>:<module>:<event_id>` (R69). It never deletes anything inside the delivery. Like every instance-scope subscriber, it never dead-letters; it retries with capped backoff (R69).
 
-- **`dev.stube.core.household.deleted`.** Enqueue `core.blobs.purge-household { household_id }`.
+- **Household deleted.** No subscriber: `household-deletion` deletes the objects by their prefix, and the rows.
 - **`dev.stube.core.membership.removed`** (one `HouseholdTx` from the delivered event's `TxScope`). Move the departed account's charges to the household owner, meaning the `owner` membership with the earliest `created_at`:
   - Insert the owner's charges with `ON CONFLICT DO NOTHING`, adding to the owner's usage only for new rows.
   - Delete the departed account's charges, claims, quota and usage rows.
@@ -535,12 +535,8 @@ Subscribers are idempotent by event `id`. The two purge subscribers run in the `
 
 - **`dev.stube.core.module.purged`** (R51). Enqueue `core.blobs.purge-household { household, module, before }`, where `before` is the `created_at` of the purge's `core.events` row, so the database clock that stamps `blob_refs.updated_at` also sets the cutoff. The key includes the event id because a later purge of the same module has a later cutoff and needs its own job.
 
-The job `core.blobs.purge-household` is an instance job (R40). Each batch is its own transaction, and a rerun after a crash or retry is a no-op. Like its subscribers, the job is never dead-lettered (R69): its attempts are unlimited. Household mode uses `InstanceTx` and resumes from a cursor stored in its payload.
+The job `core.blobs.purge-household` is an instance job (R40). Each batch is its own transaction, and a rerun after a crash or retry is a no-op. Like its subscribers, the job is never dead-lettered (R69): its attempts are unlimited.
 
-- **Household mode** (no `module`). Repeat until nothing is left:
-  1. Take a batch of 1000 blobs. Under each blob's advisory lock, delete the object, then the rows (`blob_refs`, `blob_claims`, `blob_charges`, `blobs`), and commit.
-  2. Delete the household's staging files, uploads, quotas and usage rows.
-  3. Delete `manifest.jsonl`, `household.json` and the `v1/<household_id>/` prefix.
 - **Module mode.** Release the module's references with `updated_at <= before`, in batches of 1000 blobs (`release` semantics: ordered `FOR UPDATE`, `unreferenced_since`, charge removal). Each batch commits on its own in a `HouseholdTx` of that household, and the references that are left are the cursor. The job runs after the purge has committed, so the owner may have turned the module on again; references written or renewed since then stay. `updated_at` is therefore the time of the write (`clock_timestamp()`), not the transaction's start, which can precede the purge. Accepted trade-off: the cutoff is the start of the purge transaction, so a write between that start and its commit counts as later and is kept. GC later deletes the bytes.
 
 Jobs (`RecurringJob`, instance scope):

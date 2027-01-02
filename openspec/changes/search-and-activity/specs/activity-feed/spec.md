@@ -272,11 +272,11 @@ The core SHALL delete activities whose `published` is older than `[search] activ
 
 ### Requirement: Household and module purges remove activities
 
-The core SHALL delete all activities of a household when `dev.stube.core.household.deleted` is delivered, and all activities of a module in a household in the transaction that purges the module's data.
+The core SHALL delete all activities of a household with the household's data (`household-deletion`), and all activities of a module in a household in the transaction that purges the module's data.
 
 #### Scenario: Deleted household purged
 
-- **WHEN** a household is deleted and its deletion event is processed
+- **WHEN** the data of a deleted household is removed
 - **THEN** no activity of that household remains stored
 
 #### Scenario: Module data purged

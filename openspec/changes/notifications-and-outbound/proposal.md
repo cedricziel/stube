@@ -51,7 +51,7 @@ MCP tools added: `core_list_notifications`, `core_mark_notifications_read`, `cor
 
 Problem types added: `urn:stube:problem:egress:{destination-not-allowed,upstream-failed,upstream-timeout,response-too-large,too-many-redirects,busy}`, `urn:stube:problem:mail:{not-configured,delivery-failed}`, `urn:stube:problem:notify:{web-push-not-configured,subscription-limit}`. Configuration sections `[http_outbound]`, `[mail]`, `[notify]`.
 
-CloudEvents: emits `dev.stube.core.notification.created`, `.read`, `.dismissed`; consumes `dev.stube.core.share.created`, `dev.stube.core.membership.created`, `dev.stube.core.membership.removed`, `dev.stube.core.household.deleted`, `dev.stube.core.module.purged` and `dev.stube.*.*.deleted`.
+CloudEvents: emits `dev.stube.core.notification.created`, `.read`, `.dismissed`; consumes `dev.stube.core.share.created`, `dev.stube.core.membership.created`, `dev.stube.core.membership.removed`, `dev.stube.core.module.purged` and `dev.stube.*.*.deleted`.
 
 ## Standards
 

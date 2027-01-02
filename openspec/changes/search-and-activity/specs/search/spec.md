@@ -480,14 +480,9 @@ Search settings and reindex SHALL NOT be exposed as MCP tools. They are househol
 
 ### Requirement: Household deletion purges its index
 
-When `dev.stube.core.household.deleted` is delivered, the core SHALL delete all search documents, tombstones, embeddings, pending submissions, settings and reindex runs of that household, independently of the household's jobs.
+All search documents, tombstones, embeddings, pending submissions, settings and reindex runs of a deleted household SHALL go with its data (`household-deletion`).
 
 #### Scenario: Deleted household purged
 
-- **WHEN** a household is deleted and its deletion event is processed
-- **THEN** no row of that household remains in any search table, even if its pending jobs were cancelled
-
-#### Scenario: Redelivered household deletion
-
-- **WHEN** the same household deletion event is delivered twice
-- **THEN** the second delivery succeeds and changes nothing
+- **WHEN** the data of a deleted household is removed
+- **THEN** no row of that household remains in any search table
