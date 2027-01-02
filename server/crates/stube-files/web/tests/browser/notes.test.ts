@@ -9,6 +9,8 @@ import {
   notesServer,
   openNotes,
 } from "../../test/notes-server.ts";
+// Loaded here, not while a test waits for it.
+import "./note-code.ts";
 
 const TRIPS = folderId(2);
 const HOUSE = folderId(3);

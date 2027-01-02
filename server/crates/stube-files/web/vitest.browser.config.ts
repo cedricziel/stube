@@ -25,6 +25,8 @@ export default defineProject({
       "@codemirror/view",
       "@lezer/markdown",
       "pdfjs-dist/legacy/build/pdf.mjs",
+      "pdfjs-dist/legacy/build/pdf.renderer.mjs",
+      "pdfjs-dist/legacy/build/pdf.worker.mjs",
     ],
   },
   test: {
