@@ -11,13 +11,13 @@ Open **Tasks** on the web. The sidebar groups your lists by who sees them:
 - **Shared with some people**: lists that you or somebody else shared with chosen people. The line under the name says with whom, and whether you can only look at the tasks.
 - **Shared with the household**: everyone except guests can read these lists. Everyone can also edit them, unless somebody shared their own list with **Can see**.
 
-The line under the name of a list says who sees it. Shopping and Chores keep their existing tasks. You can rename either one.
+The line under the name of a list says who sees it. In a narrow window it is short, and selecting it opens the whole sentence. Shopping and Chores keep their existing tasks. You can rename either one.
 
 To add an item to a shared list automatically when stock in a Tables inventory runs low, see [Add to the shopping list when stock runs low](workflows.md).
 
 1. Choose **New list** and type a name such as **Summer trip**. Under **Who sees it**, keep **Only you** or choose **Everyone in your household**, then select **Create**. You can [share a list of your own](#share-a-list-with-chosen-people) later. A list for everyone stays that way, but you can move its tasks to another list.
-2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
-3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**. A weekly task in a list that only you see is always yours, so it asks for no member.
+2. Enter **Pack sunscreen** in the field **What needs doing?** and press Enter or select **Add**.
+3. In the same list, enter **Water the plants**, select **Repeat weekly**, which appears below the field while you use it, choose the first due date and a household member, then select **Add**. A weekly task in a list that only you see is always yours, so it asks for no member.
 4. Switch lists in the sidebar or use the list picker at the top of a narrow window. To change the current list’s name, choose **More actions** (**⋯**) beside it, then **Edit list**.
 
 ![The list Summer trip with two one-time tasks, a weekly task for Grace and a completed one](images/tasks/list.png)
@@ -32,7 +32,7 @@ You can have 20 lists of your own besides **Private**. The names Private and Hou
 
 ## Add a whole shopping list
 
-After you press Enter, the field is ready for the next task. To add many at once, copy a list from a note or a message and paste it into **Task**. Each line becomes a task, and marks such as **-** or **[ ]** at the start are left out, so a line that was already ticked becomes an open task. Correct the lines if you need to, then select **Add 12 tasks**. You can add up to 100 at once. If one line is too long, nothing is added and the page names the line.
+After you press Enter, the field is ready for the next task. To add many at once, copy a list from a note or a message and paste it into the same field. Each line becomes a task, and marks such as **-** or **[ ]** at the start are left out, so a line that was already ticked becomes an open task. Correct the lines if you need to, then select **Add 12 tasks**. You can add up to 100 at once. If one line is too long, nothing is added and the page names the line.
 
 ![Five pasted lines, and the button Add 5 tasks](images/tasks/paste.png)
 
@@ -50,9 +50,9 @@ Only you can share, rename or delete the list. Someone you shared it with by nam
 
 ## Finish a task
 
-Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to put it back.
+Tick the box in front of the task. A one-time task moves to **Completed**. Clear its box there to put it back.
 
-A weekly task stays on the list. Its line says **Overdue**, **Today** or **Tomorrow** in place of the date when that applies. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you.
+A weekly task stays on the list. Its line says **Overdue**, **Today** or **Tomorrow** in place of the date when that applies. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, whoever completes it takes it over: ticking its box records this occurrence and assigns the next one to you.
 
 Changes appear when you return to the window, or choose **More actions**, then **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed what you are editing, the form keeps what you typed and shows the current value: select **Save** again, or **Cancel**. After any other conflict, check the refreshed list before acting again. If refresh fails, reconnect and choose **Refresh** before relying on the list.
 
@@ -60,7 +60,7 @@ Changes appear when you return to the window, or choose **More actions**, then *
 
 These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-tasks-in-stube-hub).
 
-- To fix a mistake, select the **…** button beside a task (**Edit** and the task’s name). Change the name and select **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
+- To fix a mistake, select the **⋯** button at the end of a task (**Edit** and the task’s name). Change the name and select **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
 - To put a task into another list, open it the same way, select **Move to …** and choose the list. If that changes who sees the task, Tasks says so and asks first. A weekly task becomes yours if its member cannot use the new list, or if nobody has it.
 
   ![The question before the weekly task Water the plants moves from Summer trip to Private](images/tasks/move.png)

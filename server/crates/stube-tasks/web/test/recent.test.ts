@@ -101,7 +101,7 @@ test("restores what a phone deleted", async () => {
   expect(heading.getBoundingClientRect().height).toBeLessThan(40);
   await click("Restore Milk");
   await view.findByText("Restored “Milk”.");
-  await view.findByRole("button", { name: "Complete Milk" });
+  await view.findByRole("checkbox", { name: "Complete Milk" });
   expect(view.queryByRole("dialog")).toBeNull();
   expect(state.deletions).toEqual([cleared]);
 });

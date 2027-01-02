@@ -114,7 +114,9 @@ export const de: Texts = {
     done: "Erledigen",
     takeOver: "Übernehmen und erledigen",
     undo: "Wieder öffnen",
-    named: (action, name) => `${name}: ${action}`,
+    named: (name, takeOver) =>
+      `${name} ${takeOver ? "übernehmen und erledigen" : "erledigen"}`,
+    takes: "Wer sie erledigt, übernimmt sie.",
     onPhone: (done) =>
       done
         ? "In der Erinnerungs- oder Kalender-App wieder öffnen."

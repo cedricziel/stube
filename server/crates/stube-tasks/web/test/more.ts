@@ -25,7 +25,11 @@ export async function press(view: View, name: string | RegExp) {
     await fireEvent.click(
       await view.findByRole("button", { name: "More actions" }),
     );
-  const found = await view.findByRole(inMenu ? "menuitem" : "button", { name });
+  const box = typeof name === "string" && name.startsWith("Complete ");
+  const found = await view.findByRole(
+    inMenu ? "menuitem" : box ? "checkbox" : "button",
+    { name },
+  );
   await enabled(found);
   await fireEvent.click(found);
 }

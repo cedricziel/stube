@@ -43,11 +43,38 @@ beside the list's name.
 - **WHEN** a member opens a list without tasks
 - **THEN** the page says in its middle that the list is empty, and a screen reader is told
 
-#### Scenario: Large text on a narrow phone
+#### Scenario: Who sees a list on a phone
 
-- **WHEN** a member whose text is twice the usual size opens a list in a window 320 px wide
+- **WHEN** a member opens a list on a phone, also with text twice the usual size
 - **THEN** it says who sees the list in the few words of its group, such as "Shared with the household"
-- **AND** a screen reader still reads the whole sentence
+- **AND** choosing these words opens the whole sentence, which a screen reader reads with them
+
+### Requirement: Tick off a task in its row
+
+On the web each task SHALL be one row: a checkbox named after the task, its title with who does it
+and when right below, and the button to edit it. By touch the checkbox SHALL take at least 44 by
+44 px. It SHALL show the saved state again after a refused or unconfirmed change. The field for a
+new task SHALL stay in sight as one line; its other choices SHALL show while somebody uses it.
+
+#### Scenario: Tick off a weekly task
+
+- **WHEN** a member ticks a weekly task
+- **THEN** the task moves on by a week as **Complete** does, and its box is empty again
+
+#### Scenario: A refused change
+
+- **WHEN** the server refuses the change, or its reply is lost
+- **THEN** the box shows what it showed before, and the page says what happened
+
+#### Scenario: A task that nobody has
+
+- **WHEN** a weekly task is unassigned
+- **THEN** its row says that whoever completes it takes it over
+
+#### Scenario: Choices of a new task
+
+- **WHEN** a member clicks into the empty field for a new task and then on a task below
+- **THEN** **Repeat weekly** appears below the field, and the click reaches the task it was aimed at before the choices close
 
 ### Requirement: German names for the first lists
 

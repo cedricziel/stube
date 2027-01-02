@@ -16,3 +16,7 @@ Chromium with a fresh disposable server and synthetic household at each size pas
 - [x] 2.2 Show the same German names on the Hub phone app's Tasks screen; prove with the app test `a_first_list_has_its_german_name_and_is_not_renamed_by_it`.
 - [x] 2.3 Show these names in search results on the web and in Hub; prove with `an_untouched_first_list_is_found_under_its_german_name`, the launcher test `a_first_list_has_its_%s_name` and the app test `search_names_an_untouched_first_list_in_german`.
 - [ ] 2.4 Show these names on the Watch, which still uses the stored ones.
+
+## 3. A task in one row
+
+- [x] 3.1 Put a checkbox before each task and its details right below the title, keep the field for a new task to one line and shorten on a phone who sees the list. Start with `box_title_and_menu_share_a_row_with_who_and_when_below`, `a_refused_tick_is_taken_back` and `a_new_task_is_one_line_until_somebody_is_at_it` in `rows.test.ts`. Update the household guide and its pictures.
