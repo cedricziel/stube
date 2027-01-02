@@ -76,6 +76,8 @@
   /** The next page did not come. It waits for a click then, so that it is not asked for again and again. */
   let stalled = $state(false);
   let generation = 0;
+  /** The generation of the refresh that waits for its answer. */
+  let refreshing = 0;
   let player: PlayerHandle;
   let now = $state.raw<Now>();
   const searching = $derived(
@@ -412,7 +414,7 @@
   async function refresh() {
     if (loading || !collection) return;
     if (problem || file || (id && !detail)) return load();
-    const current = ++generation;
+    const current = (refreshing = ++generation);
     try {
       if (id) {
         const found = await one();
@@ -434,6 +436,8 @@
       cursor = next;
     } catch (error) {
       if (current === generation && refusal(error)) fail(error);
+    } finally {
+      if (refreshing === current) refreshing = 0;
     }
   }
 
@@ -518,7 +522,8 @@
     const timer = setInterval(() => {
       if (problem || document.hidden || ctx.window.state === "minimized")
         return;
-      void refresh();
+      // Asking again would drop an answer that is slow to come.
+      if (refreshing !== generation) void refresh();
     }, 60_000);
     return () => {
       generation++;

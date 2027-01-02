@@ -357,6 +357,43 @@ test("an empty library fills by itself without showing that it loads", async () 
   await ui.findByText("Album 1");
 });
 
+test("an answer that takes longer than the next look is still shown", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const answers: (() => void)[] = [];
+  let slow = false;
+  const { ctx, ui } = open("/albums", {
+    [LIST]: async () => {
+      if (slow) await new Promise<void>((done) => answers.push(done));
+      return Response.json({
+        items: [album(1), ...(slow ? [album(2)] : [])],
+        next_cursor: null,
+      });
+    },
+  });
+  await ui.findByText("Album 1");
+  slow = true;
+  const before = lists(ctx).length;
+  vi.advanceTimersByTime(60_000);
+  await vi.waitFor(() => {
+    expect(answers).toHaveLength(1);
+  });
+
+  // The answer comes after 90 seconds, and the list is not asked for again before.
+  vi.advanceTimersByTime(90_000);
+  expect(lists(ctx)).toHaveLength(before + 1);
+  answers[0]?.();
+  await ui.findByText("Album 2");
+
+  vi.advanceTimersByTime(60_000);
+  expect(lists(ctx)).toHaveLength(before + 2);
+  // Somebody who comes back does not wait for that one.
+  window.dispatchEvent(new Event("focus"));
+  expect(lists(ctx)).toHaveLength(before + 3);
+  answers[1]?.();
+  vi.advanceTimersByTime(60_000);
+  expect(lists(ctx)).toHaveLength(before + 3);
+});
+
 test("a page that failed stays as it is until somebody asks again", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const { ctx, ui } = open("/albums", { [LIST]: () => refused(404) });
