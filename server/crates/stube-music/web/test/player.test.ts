@@ -1,4 +1,5 @@
 import "../../../../../web/packages/tokens/dist/tokens.css";
+import type { Playing } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { within } from "@testing-library/dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -22,6 +23,7 @@ const stream = (n: number) =>
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
+  vi.restoreAllMocks();
 });
 
 interface Options {
@@ -29,6 +31,9 @@ interface Options {
   broken?: readonly number[];
   status?: () => number | Promise<number>;
   route?: string;
+  artwork?: string;
+  /** The songs of the list belong to no album. */
+  single?: boolean;
 }
 
 function open({
@@ -36,6 +41,8 @@ function open({
   broken = [],
   status = () => 200,
   route = "/album/" + album.id,
+  artwork,
+  single = false,
 }: Options = {}) {
   const head = async () => new Response(null, { status: await status() });
   const ctx = createTestContext({
@@ -44,10 +51,18 @@ function open({
     api: {
       ["GET /api/music/v1/albums/" + album.id]: {
         ...album,
+        artwork,
         discs: [{ number: 1, tracks }],
       },
       "GET /api/music/v1/artists": { items: [] },
-      "GET /api/music/v1/tracks": { items: tracks },
+      "GET /api/music/v1/tracks": {
+        items: tracks.map((item) => ({
+          ...item,
+          album: single
+            ? null
+            : { id: id("album", 2), title: "Salt Road", artwork: null },
+        })),
+      },
       [stream(1)]: head,
       [stream(2)]: head,
       [stream(3)]: head,
@@ -56,6 +71,7 @@ function open({
   const clip = silence(seconds);
   (ctx.api as { mediaUrl(path: string): string }).mediaUrl = (path) => {
     const n = Number(/5b1(\d)\/stream$/.exec(path)?.[1]);
+    if (!n) return new URL(path, location.href).href;
     return broken.includes(n)
       ? `data:audio/wav;base64,bm90IGF1ZGlv#${String(n)}`
       : `${clip}#${String(n)}`;
@@ -379,7 +395,8 @@ test("music_space_does_only_what_the_focused_control_does", async () => {
   await press("Play Moss");
   await playing(1);
   await userEvent.click(player().getByRole("button", { name: "Pause" }));
-  const search = ui.getByLabelText<HTMLInputElement>("Track title");
+  await press("Search tracks");
+  const search = await ui.findByLabelText<HTMLInputElement>("Track title");
   search.focus();
   await userEvent.keyboard("a b");
   expect(search.value).toBe("a b");
@@ -459,3 +476,225 @@ test.each(["row", "player"])(
     });
   },
 );
+
+/** What the browser would do with its media keys and on the lock screen. */
+function mediaKeys() {
+  const actions = new Map<string, MediaSessionActionHandler>();
+  vi.spyOn(navigator.mediaSession, "setActionHandler").mockImplementation(
+    (action, handler) => {
+      if (handler) actions.set(action, handler);
+      else actions.delete(action);
+    },
+  );
+  const position = vi.spyOn(navigator.mediaSession, "setPositionState");
+  return {
+    actions,
+    position,
+    press: (
+      action: MediaSessionAction,
+      details: Partial<MediaSessionActionDetails> = {},
+    ) => {
+      const handler = actions.get(action);
+      if (!handler) throw new Error("nobody listens to " + action);
+      handler({ action, ...details });
+    },
+  };
+}
+
+const shown = () => {
+  const now = navigator.mediaSession.metadata;
+  return now && [now.title, now.artist, now.album];
+};
+
+test("music_tells_the_browser_what_plays", async () => {
+  const { press, playing, close } = open({
+    artwork: id("artwork", 1),
+  });
+  expect(shown()).toBeNull();
+  await press("Play album");
+  await playing(1);
+  await vi.waitFor(() => {
+    expect(shown()).toEqual(["Moss", "Orchid Relay", "Copper Arc"]);
+    expect(navigator.mediaSession.playbackState).toBe("playing");
+  });
+  expect(
+    navigator.mediaSession.metadata?.artwork.map(({ src }) => src),
+  ).toEqual([expect.stringContaining("/artwork/" + id("artwork", 1))]);
+
+  await press("Next track");
+  await playing(2);
+  await vi.waitFor(() => {
+    expect(shown()?.[0]).toBe("Fern");
+  });
+
+  await close();
+  closers.length = 0;
+  expect(shown()).toBeNull();
+  expect(navigator.mediaSession.playbackState).toBe("none");
+});
+
+test("music_tells_the_browser_the_album_of_a_track_in_a_list", async () => {
+  const { press, playing } = open({ route: "/tracks" });
+  await press("Play Sage");
+  await playing(3);
+  await vi.waitFor(() => {
+    expect(shown()).toEqual(["Sage", "Orchid Relay", "Salt Road"]);
+  });
+});
+
+test("music_media_keys_steer_the_player", async () => {
+  const keys = mediaKeys();
+  const { audio, press, playing, close } = open();
+  await press("Play Fern");
+  await playing(2);
+
+  keys.press("pause");
+  await vi.waitFor(() => {
+    expect(audio().paused).toBe(true);
+    expect(navigator.mediaSession.playbackState).toBe("paused");
+  });
+  keys.press("play");
+  await playing(2);
+  keys.press("seekto", { seekTime: 7 });
+  await vi.waitFor(() => {
+    expect(audio().currentTime).toBeGreaterThanOrEqual(7);
+    const last = keys.position.mock.lastCall?.[0];
+    expect(last?.duration).toBeCloseTo(20, 0);
+    expect(last?.position).toBeGreaterThanOrEqual(7);
+  });
+  keys.press("previoustrack");
+  await vi.waitFor(() => {
+    expect(audio().currentTime).toBeLessThan(3);
+  });
+  await playing(2);
+  keys.press("previoustrack");
+  await playing(1);
+  keys.press("nexttrack");
+  await playing(2);
+  keys.press("nexttrack");
+  await playing(3);
+  // Nothing comes after the last one, so the browser offers no such button.
+  await vi.waitFor(() => {
+    expect([...keys.actions.keys()].sort()).toEqual([
+      "pause",
+      "play",
+      "previoustrack",
+      "seekto",
+    ]);
+  });
+
+  await close();
+  closers.length = 0;
+  expect([...keys.actions.keys()]).toEqual([]);
+  expect(keys.position.mock.lastCall).toEqual([]);
+});
+
+test("music_tells_the_browser_nothing_about_a_track_that_is_gone", async () => {
+  let code = 200;
+  const { ui, press, playing } = open({ status: () => code });
+  await press("Play Moss");
+  await playing(1);
+  await vi.waitFor(() => {
+    expect(shown()?.[0]).toBe("Moss");
+  });
+  code = 404;
+  window.dispatchEvent(new Event("focus"));
+  await ui.findByText("This track is no longer available to you.");
+  expect(shown()).toBeNull();
+  expect(navigator.mediaSession.playbackState).toBe("none");
+});
+
+/** What the window last told its host about the song. */
+const lastPlaying = ({ calls }: ReturnType<typeof open>["ctx"]) =>
+  calls.window.filter(([name]) => name === "setPlaying").at(-1)?.[1] as
+    Playing | null | undefined;
+
+test("the_host_is_told_what_plays_and_can_steer_it", async () => {
+  const { ctx, press, playing, audio } = open({ artwork: "0193" });
+  const told = () => lastPlaying(ctx);
+  await vi.waitFor(() => {
+    expect(told()).toBeNull();
+  });
+  await press("Play album");
+  await playing(1);
+  await vi.waitFor(() => {
+    expect(told()).toMatchObject({
+      title: "Moss",
+      by: "Orchid Relay",
+      cover: new URL("/api/music/v1/artwork/0193?size=128", location.href).href,
+      paused: false,
+    });
+  });
+  told()?.toggle();
+  await vi.waitFor(() => {
+    expect(told()?.paused).toBe(true);
+  });
+  expect(audio().paused).toBe(true);
+  told()?.next?.();
+  await playing(2);
+  expect(told()?.title).toBe("Fern");
+  told()?.next?.();
+  await playing(3);
+  expect(told()).not.toHaveProperty("next");
+});
+
+test("the_song_is_in_view_on_its_album_when_the_host_asks_for_it", async () => {
+  const { ctx, el, ui, press, playing } = open();
+  el.style.height = "340px";
+  await press("Play Sage");
+  await playing(3);
+  const show = () => lastPlaying(ctx)?.show();
+  const inView = () =>
+    vi.waitFor(() => {
+      const row = ui.getByText("Sage", { selector: ".track *" });
+      const song = row.closest(".track")?.getBoundingClientRect();
+      const view = el.querySelector(".view")?.getBoundingClientRect();
+      if (!song || !view) throw new Error("no list");
+      expect(row.closest(".held")).not.toBeNull();
+      expect(song.top).toBeGreaterThanOrEqual(view.top);
+      expect(song.bottom).toBeLessThanOrEqual(view.bottom + 0.5);
+    });
+
+  ctx.navigate("/artists");
+  await vi.waitFor(() => {
+    expect(el.querySelector(".track")).toBeNull();
+  });
+  show();
+  expect(ctx.route.path).toBe("/album/" + album.id);
+  await inView();
+
+  // The album is open already, at its top.
+  el.querySelector(".view")?.scrollTo(0, 0);
+  const opened = ctx.calls.navigate.length;
+  show();
+  await inView();
+  expect(ctx.calls.navigate).toHaveLength(opened);
+});
+
+test("a_song_without_an_album_opens_by_itself_when_the_host_asks_for_it", async () => {
+  const { ctx, press, playing } = open({ route: "/tracks", single: true });
+  await press("Play Sage");
+  await playing(3);
+  ctx.navigate("/artists");
+  lastPlaying(ctx)?.show();
+  expect(ctx.route.path).toBe("/track/" + id("track", 3));
+});
+
+test("the_big_button_keeps_its_light_icon_under_the_pointer", async () => {
+  const { player, press, playing } = open();
+  await press("Play album");
+  await playing(1);
+  const button = player().getByRole("button", { name: "Pause" });
+  const style = getComputedStyle(button);
+  await userEvent.unhover(button);
+  await vi.waitFor(() => {
+    expect(button.getAnimations()).toHaveLength(0);
+  });
+  const { color, backgroundColor } = style;
+  await userEvent.hover(button);
+  await vi.waitFor(() => {
+    expect(style.backgroundColor).not.toBe(backgroundColor);
+    expect(button.getAnimations()).toHaveLength(0);
+  });
+  expect(style.color).toBe(color);
+});

@@ -4,7 +4,16 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import type { Fields } from "../src/form.ts";
 import { inWords } from "../src/reminders.ts";
-import { calendar, Fake, id, newEvent, occurrence, own } from "./fake.ts";
+import {
+  calendar,
+  edit,
+  Fake,
+  id,
+  newEvent,
+  occurrence,
+  own,
+  toCalendar,
+} from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -66,6 +75,7 @@ async function open(
     fireEvent.click(view.getByRole("button", { name }));
   if (stored) {
     await fireEvent.click(await view.findByRole("button", { name: "Choir" }));
+    await edit(view);
     if (choose) {
       await view.findByRole("dialog");
       await press(choose);
@@ -80,7 +90,8 @@ async function open(
   };
   const save = async () => {
     await press("Save");
-    await view.findByRole("grid");
+    if (stored) await toCalendar(view);
+    else await view.findByRole("grid");
     return fake.bodies[0];
   };
   const tick = () =>

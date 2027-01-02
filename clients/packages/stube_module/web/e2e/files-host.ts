@@ -34,7 +34,7 @@ export function filesHostPage(options: HostPageOptions = {}): string {
     bridge: hostScript(),
     importMap,
     config: {
-      contractVersion: options.contractVersion ?? "1.6.0",
+      contractVersion: options.contractVersion ?? "1.7.0",
       folderArchives: true,
       ...(options.saveText === false ? {} : { saveText: true }),
       module: { id: options.app ?? "files", version: "0.1.0" },

@@ -71,7 +71,7 @@ async function show(
     },
   );
   // Pictures that load: the card leaves out those that do not.
-  vi.spyOn(shell.api, "mediaUrl").mockImplementation((path) =>
+  vi.spyOn(shell.quietApi, "mediaUrl").mockImplementation((path) =>
     path.includes(uuid(666)) ? "data:image/gif;base64,x" : `${gif}#${path}`,
   );
   view = mount(App, {
@@ -492,6 +492,41 @@ describe("Home: recently changed files", () => {
 
     expect(home()?.querySelector("[data-recent]")).toBeNull();
     expect(tiles()).toContain("Files");
+  });
+
+  it("home_never_asks_for_access", async () => {
+    let asked = 0;
+    const shell = await show(1280, "en", (url) => {
+      const photos = url.pathname.startsWith("/api/photos/");
+      if (!photos && url.pathname !== "/api/v1/search") return undefined;
+      asked += 1;
+      const scope = photos ? "photos:read" : "files:read";
+      return Promise.resolve(
+        Response.json(
+          { type: "urn:stube:problem:forbidden", status: 403 },
+          {
+            status: 403,
+            headers: {
+              "content-type": "application/problem+json",
+              "www-authenticate": `Bearer error="insufficient_scope", scope="${scope}"`,
+            },
+          },
+        ),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(asked).toBeGreaterThan(1);
+    });
+    await settled();
+
+    expect(shell.reauthRequest()).toBeNull();
+    expect(tiles()).toEqual(["Files", "Photos", "Settings"]);
+
+    // An app that somebody opened does ask.
+    void shell.api.fetch("/api/photos/v1/albums");
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.purpose).toBe("scope");
+    });
   });
 
   it("a_household_switch_drops_late_files", async () => {

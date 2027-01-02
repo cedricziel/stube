@@ -25,7 +25,7 @@ A column keeps its type after it is created. When a table has columns, both clie
 
 When Stube is in German, numbers have a decimal comma and dates start with the day. The same row reads 12,30 and 05.01.2027. In Hub you also type a date that way, for example 5.1.2027. Leave out separators for thousands: enter 1234,50.
 
-To change a row select **Open** on the web (its accessible name is **Open row Drill**) or select the row in Hub. The editor is **Row details**. Change fields and select **Save**. Clear a text, date or decimal field to blank its cell. To delete a row select **Delete row**, then **Delete** to confirm or **Keep row** to keep it. Deleting cannot be undone.
+To change a row, select it, on the web or in Hub. With the keyboard on the web, go to its first value, which a screen reader calls **Open row Drill**, and press Enter. The editor is **Row details**. Change fields and select **Save**. Clear a text, date or decimal field to blank its cell. To delete a row select **Delete row**, then **Delete** to confirm or **Keep row** to keep it. Deleting cannot be undone.
 
 To see changes from another person select **Refresh** or return to the window. In an open table **Refresh**, **Share** and **Export** are behind **More actions** (⋮, on the web ⋯) at the top. On the web the grid shows columns in order; in a narrow window it keeps the first column and lists the other values beneath each row. In Hub a narrow screen leads each row with its first filled value and lists the other values beneath it.
 
@@ -46,9 +46,11 @@ To watch a stock column and add a shopping item when it runs low, see [Add to th
 
 ## Filter and sort rows
 
-On the web choose a column under **Filter column**, enter **Filter value** and wait briefly for the grid to update. Select **Clear filter** to show all rows again. A **Boolean** filter takes true or false. A **Date** field uses the date control.
+On the web the rows come first in a narrow window, such as on a phone: select **Filter and sort** to open the controls. What is set stays above the rows, such as **Price: 12.30**; select it to remove it.
 
-On the web select a column heading to sort by it. Select the heading again to reverse. In a narrow window use **Sort by** and **Sort direction**. **Default order** is the original row order.
+Choose a column under **Filter column**, enter **Filter value** and wait briefly for the grid to update. Select **Clear filter** to show all rows again. A **Boolean** filter takes true or false. A **Date** field uses the date control.
+
+On the web select a column heading to sort by it. Select the heading again to reverse. In a narrow window use **Filter and sort**, then **Sort by** and **Sort direction**. **Default order** is the original row order.
 
 In Hub select **Filter**, choose a column chip, enter **Value** and select **Apply**. For a **Boolean** column choose **Yes** or **No** instead of entering a value. After applying, the chip names the column, such as **Filtered: Price**. Select **Clear filter** to remove it. Select **Sort**, choose **Default order** or a column, then **Ascending** or **Descending**, and select **Apply**. The chip then reads, for example, **Sorted: Price**.
 

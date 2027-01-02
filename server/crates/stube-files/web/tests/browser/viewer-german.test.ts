@@ -11,6 +11,11 @@ import Viewer from "../../src/Viewer.svelte";
 import { fileId, filesContext, node } from "../../test/fixtures.ts";
 import WithTexts from "../../test/WithTexts.svelte";
 import { largeText } from "../../../../../../web/packages/ui/test/large-text.ts";
+// Loaded here, not while a test waits for it.
+import "../../src/LetterView.svelte";
+import "../../src/PdfView.svelte";
+import "../../src/document-text.ts";
+import "../../src/texts/de.ts";
 
 afterEach(() => {
   cleanup();

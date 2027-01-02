@@ -4213,6 +4213,77 @@ class DiscoveryModule {
   };
 }
 
+class DueChore {
+  const DueChore({
+    required this.assignee,
+    required this.dueOn,
+    this.hasPhoneNotes,
+    required this.id,
+    required this.listId,
+    required this.listName,
+    this.repeatsOnPhone,
+    this.revision,
+    required this.title,
+  });
+
+  factory DueChore.fromJson(Map<String, dynamic> json) => DueChore(
+    assignee: json['assignee'] == null ? null : json['assignee'] as String,
+    dueOn: json['due_on'] as String,
+    hasPhoneNotes: json['has_phone_notes'] == null
+        ? null
+        : json['has_phone_notes'] as bool,
+    id: json['id'] as String,
+    listId: json['list_id'] as String,
+    listName: json['list_name'] as String,
+    repeatsOnPhone: json['repeats_on_phone'] == null
+        ? null
+        : json['repeats_on_phone'] as bool,
+    revision: json['revision'] == null ? null : json['revision'] as int,
+    title: json['title'] as String,
+  );
+
+  final String? assignee;
+  final String dueOn;
+  final bool? hasPhoneNotes;
+  final String id;
+  final String listId;
+  final String listName;
+  final bool? repeatsOnPhone;
+  final int? revision;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'assignee': assignee,
+    'due_on': dueOn,
+    if (hasPhoneNotes != null) 'has_phone_notes': hasPhoneNotes!,
+    'id': id,
+    'list_id': listId,
+    'list_name': listName,
+    if (repeatsOnPhone != null) 'repeats_on_phone': repeatsOnPhone!,
+    if (revision != null) 'revision': revision!,
+    'title': title,
+  };
+}
+
+class DueChorePage {
+  const DueChorePage({required this.items, required this.nextCursor});
+
+  factory DueChorePage.fromJson(Map<String, dynamic> json) => DueChorePage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => DueChore.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<DueChore> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
+}
+
 class EditChore {
   const EditChore({
     required this.assignee,

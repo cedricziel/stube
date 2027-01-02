@@ -2,6 +2,7 @@ import type { Texts } from "./index.ts";
 
 /** Music in German with "du". */
 export const de: Texts = {
+  app: "Musik",
   library: "Musiksammlung",
   views: {
     label: "Sammlung",
@@ -12,6 +13,8 @@ export const de: Texts = {
   tracks: (count) => `${String(count)} Titel`,
   play: "Abspielen",
   playAlbum: "Album abspielen",
+  back: "Zurück",
+  various: "Verschiedene Künstler",
   playOne: (title) => (title ? `„${title}“ abspielen` : "Titel abspielen"),
   pauseOne: (title) => (title ? `„${title}“ anhalten` : "Titel anhalten"),
   open: "Öffnen",
@@ -21,13 +24,15 @@ export const de: Texts = {
     "Das Album konnte nicht abgespielt werden. Versuche es noch einmal.",
   title: "Name des Titels",
   find: "Suchen",
+  search: "Titel suchen",
+  endSearch: "Suche schließen",
   loading: "Musik wird geladen",
   loadFailed: "Die Musik konnte nicht geladen werden",
   moreFailed: "Weitere Einträge konnten nicht geladen werden.",
   more: "Mehr anzeigen",
   noTrack: "Titel nicht verfügbar",
   noPage: "Seite nicht verfügbar",
-  chooseView: "Wähle oben Alben, Künstler oder Titel, um weiterzumachen.",
+  chooseView: "Wähle Alben, Künstler oder Titel, um weiterzumachen.",
   appearsOn: "Auch zu hören auf",
   disc: (number) => `CD ${String(number)}`,
   empty: {

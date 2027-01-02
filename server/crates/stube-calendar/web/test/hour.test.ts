@@ -3,7 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { pressAndHold } from "../../../../../web/packages/ui/test/browser/touch.ts";
 import { emptyDraft } from "../src/form.ts";
-import { calendar, Fake, newEvent, occurrence, own } from "./fake.ts";
+import { calendar, edit, Fake, newEvent, occurrence, own } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -251,6 +251,7 @@ test.each(["saved", "moved"])("shows an event after it is %s", async (how) => {
     return Response.json({ ...fake.days[0], etag: '"new"' });
   };
   await fireEvent.click(view.getByRole("button", { name: /^Dentist/ }));
+  await edit(view);
   await view.findByRole("form", { name: "Dentist" });
   if (how === "saved") {
     const [start] = view.container.querySelectorAll("input[type=time]");
@@ -263,6 +264,8 @@ test.each(["saved", "moved"])("shows an event after it is %s", async (how) => {
     const dialog = await view.findByRole("dialog");
     await fireEvent.click(within(dialog).getByRole("button", { name }));
   }
+  await view.findByRole("article", { name: "Dentist" });
+  await fireEvent.click(view.getByRole("button", { name: "Close" }));
   const row = await view.findByRole("button", { name: /^Dentist, 22/ });
   await waitFor(() => {
     inView(row);

@@ -9,6 +9,7 @@ import {
   action,
   calendar,
   club,
+  edit,
   events,
   Fake,
   newEvent,
@@ -159,6 +160,7 @@ test("is no choice for a new event, a move or an import", async () => {
   await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
 
   await fireEvent.click(await view.findByRole("button", { name: "Practice" }));
+  await edit(view);
   const opened = await view.findByRole("form", { name: "Practice" });
   await fireEvent.click(
     within(opened).getByRole("button", { name: "Move to …" }),

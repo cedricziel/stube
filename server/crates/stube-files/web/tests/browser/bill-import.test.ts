@@ -13,6 +13,10 @@ import {
   problem,
 } from "../../test/fixtures.ts";
 import { fakeServer } from "../../test/upload-server.ts";
+// Loaded here, not while a test waits for it.
+import "../../src/Bills.svelte";
+import "../../src/NoteEditor.svelte";
+import "../../src/write/Writer.svelte";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {

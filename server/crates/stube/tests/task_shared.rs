@@ -786,3 +786,105 @@ async fn deleted_list_loses_its_shares() {
     assert_eq!(listed(&f, &ben, &club), None);
     f.stop().await;
 }
+
+/// The due weekly tasks as REST and MCP both show them: name, list and who does it.
+fn due(f: &Fixture, who: &Person) -> Vec<[Value; 3]> {
+    let listed = who.send(f, "GET", "/chores/due?by=2027-01-05", Value::Null);
+    let tool = who.tool(f, "list_due_chores", &json!({"by": "2027-01-05"}));
+    assert_eq!(tool.structured(), &listed, "{}", tool.text);
+    assert_eq!(listed["next_cursor"], Value::Null);
+    let rows = listed["items"].as_array().unwrap().iter();
+    rows.map(|row| ["title", "list_name", "assignee"].map(|key| row[key].clone()))
+        .collect()
+}
+
+/// One read has what is due in every list that the caller can see, and in no other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn due_tasks_come_from_every_list_that_the_caller_sees() {
+    let f = setup().await;
+    let (anna, ben) = (member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club")["id"].clone();
+    let later = json!({"title": "Later", "due_on": "2027-01-06", "assignee": anna.account});
+    anna.send(&f, "POST", "/chores", later);
+    let early = json!({"title": "Early", "due_on": "2026-12-30", "assignee": ben.account});
+    anna.send(&f, "POST", "/chores", early);
+    anna.chore(&f, "Shop", ben.account, &anna.lists[0]);
+    anna.chore(&f, "Own", anna.account, &anna.lists[2]);
+    anna.chore(&f, "Lawn", anna.account, &club);
+    let gone = anna.chore(&f, "Gone", anna.account, &club);
+    let path = format!("/chores/{}?revision=0", text(&gone["id"]));
+    anna.send(&f, "DELETE", &path, Value::Null);
+
+    let row = |title: &str, list: &str, who: &Person| json!([title, list, who.account]);
+    let shared = [row("Early", "Chores", &ben), row("Shop", "Shopping", &ben)];
+    let own = [row("Own", "Private", &anna), row("Lawn", "Club", &anna)];
+    assert_eq!(json!(due(&f, &anna)), json!([&shared[..], &own].concat()));
+    assert_eq!(json!(due(&f, &ben)), json!(shared));
+    let share = let_in(&f, &anna, &club, &account(&ben), "viewer");
+    let seen = [&shared[..], &own[1..]].concat();
+    assert_eq!(json!(due(&f, &ben)), json!(seen));
+
+    // Who can only see the list does not do its tasks any more.
+    end(&f, &anna, &share);
+    let share = let_in(&f, &anna, &club, &account(&ben), "editor");
+    anna.chore(&f, "Hedge", ben.account, &club);
+    end(&f, &anna, &share);
+    let hedge = json!(["Hedge", "Club", null]);
+    assert_eq!(json!(due(&f, &anna).last()), hedge);
+
+    // A guest has only their own, and another household knows none of them.
+    let_in(&f, &anna, &club, &account(&ben), "viewer");
+    ben.chore(&f, "Mine", ben.account, &ben.lists[2]);
+    role(&f, &ben, "guest").await;
+    let mine = row("Mine", "Private", &ben);
+    assert_eq!(json!(due(&f, &ben)), json!([mine]));
+    f.join_other().await;
+    let foreign = f.token("user", "tasks:read", "/api", f.other);
+    let path = format!("{API}/chores/due?by=2027-01-05");
+    let none = f.rest(&foreign, "GET", &path, None);
+    assert_eq!((none.status, &none.body["items"]), (200, &json!([])));
+    f.stop().await;
+}
+
+/// It says when there is more, and goes on in the order of the days.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn due_tasks_go_on_after_the_limit() {
+    let f = setup().await;
+    let anna = member(&f).await;
+    for (title, day) in [
+        ("C", "2027-01-05"),
+        ("A", "2026-12-29"),
+        ("B", "2027-01-04"),
+    ] {
+        let weekly = json!({"title": title, "due_on": day, "assignee": anna.account});
+        anna.send(&f, "POST", "/chores", weekly);
+    }
+    let path = "/chores/due?by=2027-01-05&limit=2";
+    let first = anna.send(&f, "GET", path, Value::Null);
+    let titles = |page: &Value| json!([page["items"][0]["title"], page["items"][1]["title"]]);
+    assert_eq!(titles(&first), json!(["A", "B"]));
+    assert_eq!(first["items"][0]["list_id"], anna.lists[1]);
+    let path = format!("{path}&cursor={}", text(&first["next_cursor"]));
+    let last = anna.send(&f, "GET", &path, Value::Null);
+    assert_eq!(titles(&last), json!(["C", null]));
+    assert_eq!(last["next_cursor"], Value::Null);
+    for path in ["/chores/due", "/chores/due?by=2027-02-30"] {
+        let wrong = anna.rest(&f, "GET", path, Value::Null);
+        assert_eq!(wrong.problem(), "urn:stube:problem:validation", "{path}");
+    }
+    f.stop().await;
+}
+
+/// The first read of a household's tasks, before anybody opened its lists, misses none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn due_tasks_are_there_before_anybody_opened_the_lists() {
+    let f = setup().await;
+    let user = f.token("user", "tasks:read tasks:write", "/api", f.home);
+    let weekly = json!({"title": "Bins", "due_on": "2027-01-05", "assignee": f.account});
+    let made = f.rest(&user, "POST", &format!("{API}/chores"), Some(weekly));
+    assert_eq!(made.status, 201, "{}", made.text);
+    let path = format!("{API}/chores/due?by=2027-01-05");
+    let found = f.rest(&user, "GET", &path, None);
+    assert_eq!(found.body["items"][0]["title"], "Bins", "{}", found.text);
+    f.stop().await;
+}

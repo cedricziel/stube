@@ -57,7 +57,39 @@ SHALL name who sees the chosen one before saving.
 #### Scenario: Can see only
 
 - **WHEN** B opens an event of a calendar that B can only see
-- **THEN** its details are shown without Save, Delete or Move, and the calendar is not offered for new events
+- **THEN** its details are shown without Edit, Delete or Move, and the calendar is not offered for new events
+
+### Requirement: Read an event before changing it
+
+An event that a person opens, or its address, SHALL show its title, when it is, its calendar and
+who sees it, and its place, repeat, reminders and notes when they are set. What is not set SHALL
+be left out. A time zone SHALL be named only when its clock differs from the device. Edit SHALL
+open the form, and saving or cancelling the form SHALL lead back to the event.
+
+#### Scenario: Open an event
+
+- **WHEN** a member chooses an event without a place and with a reminder
+- **THEN** it shows its time, its calendar and the reminder, says nothing about a place, and offers Edit, Close and Delete event
+
+#### Scenario: Another time zone
+
+- **WHEN** a member in Berlin opens an event that is set in New York time
+- **THEN** it shows the time in Berlin and below it the time in New York with that zone
+
+#### Scenario: One day of a repeating event
+
+- **WHEN** a member chooses a day of a repeating event
+- **THEN** that day opens at once and says how the event repeats, and Edit asks which days to change
+
+#### Scenario: After the form
+
+- **WHEN** a member saves, moves or cancels in the form, or goes Back from it
+- **THEN** the event is shown again with what is stored now, and Close or Back leads to the calendar
+
+#### Scenario: An event that Stube cannot read
+
+- **WHEN** a member opens an event whose fields cannot be read, in a calendar that they can change
+- **THEN** the page opens that offers only deletion
 
 ### Requirement: Choose a view
 

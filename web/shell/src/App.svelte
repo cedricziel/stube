@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Booted } from "./boot/boot.ts";
   import type { DesktopState } from "./desktop/persist.ts";
   import ReauthDialog from "./context/ReauthDialog.svelte";
@@ -35,7 +35,7 @@
   import { DynamicApps } from "./launcher/dynamic.ts";
   import Launcher from "./launcher/Launcher.svelte";
   import { ShellKeys } from "./keys/keys.ts";
-  import { cycleRegion } from "./keys/regions.ts";
+  import { cycleRegion, dockControlAfter } from "./keys/regions.ts";
   import ShortcutOverview from "./keys/ShortcutOverview.svelte";
   import { dockItems, nameOf } from "./dock/dock.ts";
   import { type LoaderOptions, ModuleLoader } from "./loader/loader.ts";
@@ -95,6 +95,18 @@
       }),
     ),
   );
+
+  const playing = $derived(shell.windows.playing);
+  // Before the small player goes, while it still has the focus that would go with it.
+  $effect.pre(() => {
+    if (playing) return;
+    const player = document.querySelector("[data-playing]");
+    if (!player?.contains(document.activeElement)) return;
+    const next = dockControlAfter(player);
+    void tick().then(() => {
+      if (document.activeElement === document.body) next?.focus();
+    });
+  });
 
   /** The name the dock shows for a module that reports progress. */
   function moduleName(id: string): string {
@@ -211,7 +223,7 @@
             {#snippet parts()}
               {#await import("./desktop/Parts.svelte") then { default: Parts }}
                 <Parts
-                  api={shell.api}
+                  api={shell.quietApi}
                   household={booted.session.household_id}
                   locale={shell.locale}
                   photos={apps.some((app) => app.id === "photos")}
@@ -255,7 +267,29 @@
       </Desktop>
     </div>
   </div>
+  {#snippet player()}
+    {#if playing}
+      {#await import("./dock/MiniPlayer.svelte") then { default: MiniPlayer }}
+        <MiniPlayer
+          sound={playing.sound}
+          cover={playing.cover}
+          app={moduleName(shell.windows.get(playing.id)?.module.id ?? "")}
+          place={compact.current
+            ? "phone"
+            : position === "bottom"
+              ? "dock"
+              : "side"}
+          onshow={() => {
+            const { id, sound } = playing;
+            shell.windows.focus(id);
+            sound.show();
+          }}
+        />
+      {/await}
+    {/if}
+  {/snippet}
   {#snippet end(captioned: boolean)}
+    {#if !captioned}{@render player()}{/if}
     <ProgressTray progress={shell.progress} {moduleName} {captioned} />
     <NotificationTray
       {captioned}
@@ -278,6 +312,7 @@
     />
   {/snippet}
   {#if compact.current}
+    {@render player()}
     <BottomBar
       windows={shell.windows}
       onhome={() => {
@@ -342,7 +377,7 @@
   }
 
   .dock-bottom {
-    grid-template: "area" 1fr "dock" auto / 1fr;
+    grid-template: "area" 1fr "playing" auto "dock" auto / 1fr;
   }
 
   .dock-left {

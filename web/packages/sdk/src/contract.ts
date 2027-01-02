@@ -1,5 +1,5 @@
 /**
- * The web module contract (design D3), version 1.6.0: what a module bundle exports and what
+ * The web module contract (design D3), version 1.7.0: what a module bundle exports and what
  * every host (web shell, share page, mobile webview) hands it.
  */
 
@@ -243,6 +243,21 @@ export interface BaseContext {
 
 export type WindowState = "normal" | "maximized" | "minimized";
 
+/** The song a window plays, for the host to show outside that window (from 1.7.0). */
+export interface Playing {
+  readonly title: string;
+  readonly by: string;
+  /** From `ctx.api.mediaUrl`; the host shows no cover from another address. */
+  readonly cover: string | null;
+  readonly paused: boolean;
+  /** Pauses, or plays on. */
+  toggle(): void;
+  /** Absent at the last one. */
+  next?(): void;
+  /** Called after the host brought the window to the front. */
+  show(): void;
+}
+
 export interface WindowHandle {
   /** `w_<uuidv7>`, stable across reloads. */
   readonly id: string;
@@ -251,6 +266,11 @@ export interface WindowHandle {
   readonly state: WindowState;
   setTitle(title: string): void;
   setBadge(count: number | null): void;
+  /**
+   * From 1.7.0, present only where the host has a place for it. `null` takes the song back; the
+   * host does so itself when the window or the mount ends.
+   */
+  setPlaying?(playing: Playing | null): void;
   focus(): void;
   close(): void;
   onStateChange(cb: (window: WindowHandle) => void): Unsubscribe;

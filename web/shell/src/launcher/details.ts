@@ -30,6 +30,8 @@ export type Hit = Pick<
 export interface Detail {
   readonly line?: string | undefined;
   readonly picture?: string | undefined;
+  /** How long a song plays, at the end of its row. */
+  readonly length?: string | undefined;
 }
 
 type Api = Pick<ModuleContext["api"], "fetch" | "mediaUrl">;
@@ -48,8 +50,10 @@ interface Ask {
 }
 
 interface Kind {
-  /** A picture tile, or a card with a cover; a type not listed is a plain row. */
-  readonly shape: "tile" | "card";
+  /** A picture tile, or a card with a cover; anything else is a plain row. */
+  readonly shape?: "tile" | "card";
+  /** Whether the answer adds to the line the search sent, instead of standing in for it. */
+  readonly adds?: true;
   /** A picture known from the hit alone, shown before anything is asked. */
   picture?(hit: Hit, api: Api): string;
   detail(hit: Hit, ask: Ask): Promise<Detail>;
@@ -117,9 +121,33 @@ const album: Kind = {
   },
 };
 
+/** Milliseconds as `m:ss`, with hours in front once there are any, as the Music player says it. */
+function clock(ms: number): string {
+  const whole = Math.floor(ms / 1000);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  const start = hours ? `${String(hours)}:${two(minutes)}` : String(minutes);
+  return `${start}:${two(whole % 60)}`;
+}
+
+const song: Kind = {
+  adds: true,
+  async detail(hit, ask) {
+    const { duration_ms } = await ask.get(hit.id, (client, signal) =>
+      client.GET("/api/music/v1/tracks/{id}", {
+        params: { path: { id: hit.id } },
+        signal,
+      }),
+    );
+    return duration_ms ? { length: clock(duration_ms) } : {};
+  },
+};
+
 const KINDS: Readonly<Record<string, Kind>> = {
   "photos/asset": photo,
   "photos/album": album,
+  "music/track": song,
 };
 
 export const shapeOf = (type: string): Kind["shape"] | null =>
@@ -163,7 +191,9 @@ export class Details {
 
   of(hit: Hit): Detail {
     const line = resultLine(hit, this.#locale);
-    return this.#found.get(hit.id) ?? (line ? { line } : {});
+    const sent = line ? { line } : {};
+    const found = this.#found.get(hit.id);
+    return KINDS[hit.type]?.adds ? { ...sent, ...found } : (found ?? sent);
   }
 
   picture(hit: Hit): string | null {
@@ -180,7 +210,7 @@ export class Details {
   /** Asks about a hit that is on screen. */
   want(hit: Hit): void {
     const kind = KINDS[hit.type];
-    if (!kind || hit.subtitle) return;
+    if (!kind || (hit.subtitle && !kind.adds)) return;
     if (this.#found.has(hit.id) || this.#wanted.has(hit.id)) return;
     this.#wanted.add(hit.id);
     void this.#ask(hit, kind);

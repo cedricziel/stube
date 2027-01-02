@@ -165,8 +165,9 @@ test.each([
       repeats_on_phone: true,
       checked,
     });
-    const complete = await view.findByRole<HTMLButtonElement>("button", {
-      name: `${word} Present`,
+    const complete = await view.findByRole<HTMLInputElement>("checkbox", {
+      name: "Complete Present",
+      checked,
     });
     await waitFor(() => {
       expect(
@@ -201,7 +202,7 @@ test("keeps a weekly task with a week that only the phone knows", async () => {
       repeats_on_phone: true,
     },
   );
-  const complete = await view.findByRole<HTMLButtonElement>("button", {
+  const complete = await view.findByRole<HTMLInputElement>("checkbox", {
     name: /^Complete.* Bins$/,
   });
   const edit = view.getByRole<HTMLButtonElement>("button", {

@@ -62,13 +62,13 @@ fn invalid(path: &str) -> Problem {
     Problem::validation([FieldError::new(path, "Enter a valid weekly assignment.")])
 }
 
-fn date(value: &str) -> Result<Date, Problem> {
+pub(crate) fn date(value: &str, path: &str) -> Result<Date, Problem> {
     use stube_sdk::time::format_description::parse_borrowed;
     let fmt = parse_borrowed::<2>("[year]-[month]-[day]").map_err(|e| Problem::internal(&e))?;
     Date::parse(value, &fmt)
         .ok()
         .filter(|d| d.year() > 0 && value.len() == 10 && d.to_string() == value)
-        .ok_or_else(|| invalid("/due_on"))
+        .ok_or_else(|| invalid(path))
 }
 
 /// The change of the date in the phone's text.
@@ -111,7 +111,7 @@ impl Store {
         list_id: Option<Uuid>,
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
-        let due = date(due_on)?;
+        let due = date(due_on, "/due_on")?;
         self.changeable(list_id)?;
         if !self.people(ctx, list_id).await?.contains(&assignee) {
             return Err(invalid("/assignee"));
@@ -162,7 +162,7 @@ impl Store {
                 .fetch_one(self.tx.conn())
                 .await
                 .map_err(failed)?;
-        let expected = date(due_on)?;
+        let expected = date(due_on, "/due_on")?;
         let needs_takeover = !allowed.contains(&account);
         if expected != current || take_over != needs_takeover {
             return Err(Problem::core(CoreProblem::Conflict));
@@ -173,7 +173,7 @@ impl Store {
             stube_sdk::AccountId::from_uuid(account).map_err(|e| Problem::internal(&e))?
         };
         let next = match self.next_week(id).await? {
-            Some(day) => date(&day.to_string())?,
+            Some(day) => date(&day.to_string(), "/due_on")?,
             None => current
                 .checked_add(stube_sdk::time::Duration::days(7))
                 .filter(|d| d.year() <= 9999)
@@ -217,7 +217,7 @@ impl Store {
         revision: i64,
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
-        let due = date(due_on)?;
+        let due = date(due_on, "/due_on")?;
         let found = self.task(Kind::Chore, id).await;
         let list = found.as_ref().ok().and_then(|task| task.list);
         let allowed = self.people(ctx, list).await?;

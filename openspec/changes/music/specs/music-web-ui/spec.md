@@ -90,8 +90,8 @@ The Music window SHALL offer albums (artwork grid), artists (grouped by initial)
 
 #### Scenario: Live update
 
-- **WHEN** a new album is indexed while the albums view is open
-- **THEN** the view shows it after the client event `dev.stube.music.album.created` arrives, without a manual reload
+- **WHEN** a new album is indexed, or an album gets its cover, while the albums view is open and visible
+- **THEN** the view shows it within about a minute without a manual reload and keeps the member's place, and it asks nothing while the page is hidden or the window minimized
 
 ### Requirement: Persistent mini-player as a background surface
 
@@ -119,17 +119,85 @@ The module SHALL register a background surface `player` that the shell keeps for
 
 ### Requirement: Mini-player controls
 
-The mini-player SHALL show artwork, title and artist and offer play/pause, previous, next, seek with elapsed and remaining time, volume, shuffle, repeat, a queue popover and an action that opens or focuses a Music window at the current track, and SHALL integrate with the Media Session API for operating-system media controls.
+The mini-player SHALL show artwork, title and artist and offer play/pause, previous, next, seek with elapsed and remaining time, volume, shuffle, repeat, a queue popover and an action that opens or focuses a Music window at the current track's album, and SHALL integrate with the Media Session API for operating-system media controls.
 
 #### Scenario: Open in Music
 
 - **WHEN** no Music window is open and the member activates the mini-player's title
-- **THEN** a Music window opens at the current track
+- **THEN** a Music window opens at the album of the current track, with the track marked and in view, or at the track when it has no album
 
 #### Scenario: Media keys
 
 - **WHEN** the member presses the keyboard's next-track media key
 - **THEN** the next track in the queue plays
+
+### Requirement: Albums, artists and songs are found as in Photos
+
+A wide Music window SHALL have a sidebar with Albums, Artists and Tracks and a bar with the name of the page. A narrow one SHALL have the switch of web Photos in that bar instead. The bar SHALL offer the search for tracks from every page; with text so large that few words fit on a line, the bar SHALL scroll with the page. The window SHALL be named after the open album, artist or track.
+
+#### Scenario: Search from any page
+
+- **WHEN** a member chooses the search in the bar while looking at artists
+- **THEN** the tracks show with the cursor in the search field
+- **WHEN** they close the search or press Escape
+- **THEN** the field goes, all tracks show again and the search button has the focus
+
+#### Scenario: A narrow page
+
+- **WHEN** a member opens Music at 320 px
+- **THEN** the switch and the search stand on one line, and a screen reader still hears the name of the page
+
+#### Scenario: An open album
+
+- **WHEN** a member opens an album
+- **THEN** the window and its place among the open apps are named "Music" and the album's title
+
+### Requirement: An album shows what it is and leads back
+
+The page of an album SHALL show its square cover, never cropped further, to the left of its title, its artist, the year, the number of songs and their total length, with "Play album" as the main action. An album without an artist on all its songs SHALL say so. An opened album, artist or track SHALL have a way back in the bar. The player SHALL keep title and artists on one line each, and its play button SHALL be its largest.
+
+#### Scenario: A phone
+
+- **WHEN** a member plays an album at 320 px
+- **THEN** the cover is smaller and still beside the words, at least three songs with titles of one or two lines show above the player, and a song names its artists only if they differ from the album's
+
+#### Scenario: Back to where they came from
+
+- **WHEN** a member opens an album from an artist's page and chooses the way back twice
+- **THEN** they see the artist, and then the artists
+
+#### Scenario: Opened by its address
+
+- **WHEN** a member opens an album by its address and chooses the way back
+- **THEN** they see the albums
+
+### Requirement: Songs are listed as files are
+
+The rows of songs and artists SHALL be as low as those of the web file list, with at least 44 px by touch. A song's row SHALL show its title, its artists and, when known, its length at the end; in an album also its number. A wide window SHALL show the artists in a column of their own, a narrow one below the title. Pictures of artists SHALL be round. The chosen view SHALL be marked as in the albums of web Photos, not as a main action.
+
+#### Scenario: An album's songs
+
+- **WHEN** a member opens an album in a wide window
+- **THEN** each song is one line with number, title, artists and length, and the titles start at the same place
+
+#### Scenario: A song without a length
+
+- **WHEN** the length of a song is not known
+- **THEN** its row ends without one
+
+### Requirement: The browser's own controls know the song
+
+While the player in the Music window holds a track, it SHALL tell the browser its title, artists, album and cover, whether it plays and where it is, and follow the browser's play, pause, previous, next and seek actions. Next SHALL be offered only while another track follows. The browser SHALL be told nothing once the window closes, the session ends or the member may no longer hear the track.
+
+#### Scenario: Keys of a headset
+
+- **WHEN** music plays behind another window and the member presses pause and then next on a headset
+- **THEN** the track pauses, and then the next one plays and is named
+
+#### Scenario: The Music window closes
+
+- **WHEN** the member closes the Music window
+- **THEN** the music stops, and the lock screen names no track and offers no buttons
 
 ### Requirement: Player in the Music window
 
@@ -174,6 +242,20 @@ Until the background surface exists, the Music window SHALL open as wide as the 
 
 - **WHEN** an album has a single disc
 - **THEN** the album page shows no disc heading
+
+### Requirement: The song outside the Music window
+
+Until the background surface exists, the Music window SHALL tell its host what it plays, so that the host can show it beside other apps, pause it and go on to the next track. Closing the window ends the music. When the host asks for the song, the window SHALL stay as it is if it shows the song or its album, and otherwise open the track's page.
+
+#### Scenario: Another app in front
+
+- **WHEN** a song plays and the member opens Files
+- **THEN** title, cover and a pause button stay in sight: in the dock on the desktop, above the bottom bar on a phone
+
+#### Scenario: Back to the album
+
+- **WHEN** the window shows the song's album, scrolled down, and the member chooses the song outside it
+- **THEN** the window comes to the front where the member left it
 
 ### Requirement: The row of the track the player holds
 

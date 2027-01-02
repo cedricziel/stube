@@ -11,6 +11,8 @@ import {
   notesServer,
   openNotes,
 } from "../../test/notes-server.ts";
+// Loaded here, not while a test waits for it.
+import "./note-code.ts";
 
 const NOTE = fileId(10);
 const TEXT = `# Garden in May

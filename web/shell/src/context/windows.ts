@@ -5,6 +5,7 @@
 import { texts } from "../texts/index.ts";
 import type {
   Intent,
+  Playing,
   Unsubscribe,
   WindowState as HandleState,
 } from "@stube/sdk";
@@ -91,6 +92,13 @@ export function ownRoute(moduleId: string, route: string | undefined): string {
   return toQualifiedPath(moduleId, "/");
 }
 
+export interface PlayingWindow {
+  readonly id: string;
+  readonly sound: Playing;
+  /** The song's cover, once it is known to come from this server. */
+  readonly cover: string | null;
+}
+
 export class Windows {
   #desktop: wm.Desktop;
   /** The notice that offers to open a route anyway, by app. */
@@ -105,6 +113,7 @@ export class Windows {
     readonly windows: readonly wm.WindowState[];
   } | null = null;
   #replacing = false;
+  #playing: PlayingWindow | null = null;
   /** A phone shows Home over the windows, which stay as they are. */
   #home = false;
   readonly #changes = new Set<() => void>();
@@ -154,6 +163,32 @@ export class Windows {
     this.#track();
     const top = this.#front();
     return top && this.#entries.get(top.id);
+  }
+
+  /**
+   * The song to show beside the windows, and the window that plays it. A phone shows one app at a
+   * time, which shows its own song itself.
+   */
+  get playing(): PlayingWindow | null {
+    this.#track();
+    return this.#compact && this.#front()?.id === this.#playing?.id
+      ? null
+      : this.#playing;
+  }
+
+  /** The last song set is the one shown. */
+  setPlaying(id: string, sound: Playing, cover: string | null): void {
+    const entry = this.#entries.get(id);
+    if (!entry || entry.turnedOff) return;
+    this.#playing = { id, sound, cover };
+    this.#emit();
+  }
+
+  /** Takes `sound` back, unless another song took its place. */
+  endPlaying(sound: Playing | null): void {
+    if (!this.#playing || this.#playing.sound !== sound) return;
+    this.#playing = null;
+    this.#emit();
   }
 
   /** Sets the window in front aside on a phone, until a window is opened or focused. */
@@ -407,6 +442,7 @@ export class Windows {
     this.keepPlace(id);
     if (!this.#entries.delete(id)) return true;
     if (this.#adjust?.id === id) this.#adjust = null;
+    if (this.#playing?.id === id) this.#playing = null;
     this.#listeners.delete(id);
     this.#states.delete(id);
     this.#setDesktop(wm.close(this.#desktop, id));
@@ -457,8 +493,10 @@ export class Windows {
   turnOff(moduleId: string): void {
     this.#turnedOff.add(moduleId);
     for (const entry of this.#entries.values())
-      if (entry.module.id === moduleId && !entry.turnedOff)
+      if (entry.module.id === moduleId && !entry.turnedOff) {
+        if (this.#playing?.id === entry.id) this.#playing = null;
         this.#patch(entry.id, { turnedOff: true });
+      }
   }
 
   setTitle(id: string, title: string): void {

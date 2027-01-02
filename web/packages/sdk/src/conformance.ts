@@ -85,6 +85,7 @@ const NESTED = {
     state: "string",
     setTitle: "function",
     setBadge: "function",
+    setPlaying: "function~",
     focus: "function",
     close: "function",
     onStateChange: "function",

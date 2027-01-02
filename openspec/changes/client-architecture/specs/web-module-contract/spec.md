@@ -137,6 +137,25 @@ The web shell, the share page and the mobile General app SHALL implement every `
 - **WHEN** a host that has `ctx.objects.save` shows its save dialog and the person dismisses it
 - **THEN** the call resolves `{ saved: false }`, and the bundle shows neither a success nor an error
 
+### Requirement: A host may show what a window plays
+
+`ctx.window.setPlaying(playing)` MAY be present from 1.7.0. A host with it SHALL show the last song set outside its window: title, artist, cover, pause and, while there is one, the next song. A full-screen host SHALL do so only while that window is not in front. It SHALL take the song back on `null`, when the window or mount ends and when the module is turned off, and SHALL load a cover only from its own origin. A host without a place for it SHALL leave the member out.
+
+#### Scenario: The window goes without a word
+
+- **WHEN** a window that plays a song is closed, or its module ends or is turned off, and never calls `setPlaying(null)`
+- **THEN** the host shows the song no longer, and focus that was on it moves to the next control of the dock
+
+#### Scenario: A cover from elsewhere
+
+- **WHEN** a module sets a cover with an address of another server
+- **THEN** the host shows a placeholder and requests nothing from that server
+
+#### Scenario: Back to the song
+
+- **WHEN** the person chooses the song's title or cover
+- **THEN** the host brings the window to the front and calls `show`
+
 ### Requirement: A host may save text a page made
 
 `ctx.objects.saveText({ name, type: "text/csv", text })` MAY be present from 1.6.0, separate from ID-only `ctx.objects.save`. A host with it SHALL check the recent tap when called, then await `text()`, accept only `text/csv` up to 1 MiB of UTF-8, save it as a `.csv` in its own dialog, and resolve `{ saved: boolean }`, false on cancel quietly. The page SHALL NOT supply a path. A host without that dialog SHALL leave the member out; presence is the member, never the version.

@@ -4230,6 +4230,78 @@
         ],
         "type": "object"
       },
+      "DueChore": {
+        "properties": {
+          "assignee": {
+            "description": "Global account ID from the household member list.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_on": {
+            "format": "date",
+            "type": "string"
+          },
+          "has_phone_notes": {
+            "description": "True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves.",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "list_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "list_name": {
+            "type": "string"
+          },
+          "repeats_on_phone": {
+            "description": "True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here.",
+            "type": "boolean"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "due_on",
+          "assignee",
+          "list_id",
+          "list_name"
+        ],
+        "type": "object"
+      },
+      "DueChorePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DueChore"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Only when more are due.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "EditChore": {
         "additionalProperties": false,
         "properties": {
@@ -30204,6 +30276,95 @@
           {
             "oidc": [
               "tasks:write"
+            ]
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/tasks/v1/chores/due": {
+      "get": {
+        "operationId": "listDueChores",
+        "parameters": [
+          {
+            "description": "The last day to look at, as YYYY-MM-DD. What was due before it is there too.",
+            "in": "query",
+            "name": "by",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DueChorePage"
+                }
+              }
+            },
+            "description": "Weekly chores due up to that day in every list that the caller can see, the longest due first"
+          },
+          "400": {
+            "description": "No valid day"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "tasks:read"
             ]
           }
         ],

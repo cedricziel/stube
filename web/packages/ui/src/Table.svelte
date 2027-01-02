@@ -1,5 +1,6 @@
 <script lang="ts" generics="T">
   import type { Snippet } from "svelte";
+  import Icon from "./Icon.svelte";
   import { uiTexts } from "./texts/index.ts";
   import type { TableColumn, TableSort } from "./types.ts";
 
@@ -7,6 +8,7 @@
 
   let {
     label,
+    labelHidden = false,
     columns,
     rows,
     sort = null,
@@ -26,9 +28,14 @@
     cell,
     actions,
     actionHeader = t.table.actions,
+    onopen,
+    openLabel,
+    opening,
     fit = false,
   }: {
     label: string;
+    /** For a screen whose heading right above names the table already; it is still read aloud. */
+    labelHidden?: boolean;
     columns: readonly TableColumn<T>[];
     rows: readonly T[];
     sort?: TableSort;
@@ -52,6 +59,12 @@
     actions?: Snippet<[T]>;
     /** The trailing column's header; only used with `actions`. */
     actionHeader?: string;
+    /** Opens a row, at its first value and with the pointer anywhere on it. */
+    onopen?: (row: T) => void;
+    /** What the first value is called then, such as "Open row Drill"; it shows when that is empty. */
+    openLabel?: (row: T) => string;
+    /** The key of the row that is on its way. */
+    opening?: string | undefined;
     /**
      * For a parent that is as wide as the table. Such a table cannot go by its own width, so it
      * keeps its columns in a wide window and scrolls in its frame.
@@ -105,6 +118,26 @@
         : { column: id, direction: "ascending" },
     );
   }
+  /** A pointer anywhere on a row does what its first value does, and gives it the focus. */
+  function openAnywhere(body: HTMLElement) {
+    const press = ({ target }: MouseEvent) => {
+      if (!(target instanceof Element)) return;
+      if (target.closest("button, a, input, label, select")) return;
+      // They marked some words.
+      if (getSelection()?.isCollapsed === false) return;
+      const row = target.closest("tr");
+      const first = row?.classList.contains("detail")
+        ? row.previousElementSibling
+        : row;
+      const open = first?.querySelector<HTMLElement>("button.open");
+      open?.focus();
+      open?.click();
+    };
+    body.addEventListener("click", press);
+    return () => {
+      body.removeEventListener("click", press);
+    };
+  }
   function toggle(key: string) {
     onSelectionChange?.(
       selection.includes(key)
@@ -131,7 +164,7 @@
     </div>{/if}
   <div class="scroll">
     <table>
-      <caption>{label}</caption>
+      <caption class={{ "visually-hidden": labelHidden }}>{label}</caption>
       <thead>
         <tr>
           {#if selectable}<th scope="col">{t.table.select}</th>{/if}
@@ -148,7 +181,12 @@
                     toggleSort(column.id);
                   }}
                 >
-                  {column.header}
+                  {column.header}{#if sort?.column === column.id}<Icon
+                      name={sort.direction === "ascending"
+                        ? "chevron-up"
+                        : "chevron-down"}
+                      size="sm"
+                    />{/if}
                 </button>{:else}{column.header}{/if}
             </th>
           {/each}
@@ -173,7 +211,7 @@
               </td>{/each}{#if actions}<td></td>{/if}
           </tr>{/if}
       </thead>
-      <tbody>
+      <tbody {@attach openAnywhere}>
         {#if error}<tr>
             <td colspan={span}>{@render error()}</td>
           </tr>
@@ -185,7 +223,7 @@
               {#if empty}{@render empty()}{:else}{t.table.none}{/if}
             </td>
           </tr>
-        {:else}{#each rows as row (rowKey(row))}<tr>
+        {:else}{#each rows as row (rowKey(row))}<tr class={{ opens: onopen }}>
               {#if selectable}<td>
                   <input
                     aria-label={t.table.selectRow}
@@ -195,18 +233,32 @@
                       toggle(rowKey(row));
                     }}
                   />
-                </td>{/if}{#each columns as column (column.id)}<td
+                </td>{/if}{#each columns as column, index (column.id)}<td
                   data-priority={column.priority ?? 99}
                   class="align-{column.align ?? 'start'}"
                 >
-                  {#if cell}{@render cell(column, row)}{:else}{column.render(
+                  {#if onopen && index === 0}
+                    {const text = $derived(column.render(row))}
+                    <button
+                      type="button"
+                      class="open"
+                      aria-label={openLabel?.(row)}
+                      aria-busy={opening === rowKey(row) || undefined}
+                      onclick={() => {
+                        onopen(row);
+                      }}
+                    >
+                      {text || openLabel?.(row)}
+                    </button>
+                  {:else if cell}{@render cell(
+                      column,
                       row,
-                    )}{/if}
+                    )}{:else}{column.render(row)}{/if}
                 </td>{/each}
               {#if actions}<td class="action">{@render actions(row)}</td>{/if}
             </tr>
             {#if detailColumns.length}
-              <tr class="detail">
+              <tr class={["detail", { opens: onopen }]}>
                 <td colspan={span}>
                   <dl>
                     {#each detailColumns as column (column.id)}
@@ -293,6 +345,31 @@
     outline: none;
     box-shadow: var(--focus-ring);
   }
+  th button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    text-align: start;
+  }
+  .opens {
+    cursor: pointer;
+  }
+  .opens:hover,
+  .opens:hover + .detail,
+  .opens:has(+ .detail:hover) {
+    background: var(--surface-hover);
+  }
+  button.open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: var(--type-body-strong);
+    text-align: inherit;
+    overflow-wrap: anywhere;
+    cursor: inherit;
+  }
   .scroll {
     max-height: 100%;
     overflow: auto;
@@ -343,6 +420,7 @@
     position: absolute;
     width: 1px;
     height: 1px;
+    padding: 0;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
@@ -381,6 +459,10 @@
     .detail div:has(> dd:empty) {
       display: none;
     }
+    /* One row, which opens as one. */
+    .opens:has(+ .detail dd:not(:empty)) > td {
+      border: 0;
+    }
     th[data-priority]:not([data-priority="1"]),
     td[data-priority]:not([data-priority="1"]) {
       display: none;
@@ -394,6 +476,10 @@
     }
     .detail div:has(> dd:empty) {
       display: none;
+    }
+    /* One row, which opens as one. */
+    .opens:has(+ .detail dd:not(:empty)) > td {
+      border: 0;
     }
     th[data-priority]:not([data-priority="1"]),
     td[data-priority]:not([data-priority="1"]) {
@@ -419,6 +505,9 @@
     tr {
       border-bottom: 1px solid var(--line);
     }
+    .opens:has(+ .detail dd:not(:empty)) {
+      border: 0;
+    }
     th,
     td,
     .sentinel {
@@ -426,6 +515,9 @@
     }
     .detail dl div {
       flex-wrap: wrap;
+    }
+    td:has(> .open) {
+      flex: 1;
     }
     td.action {
       flex-basis: 100%;

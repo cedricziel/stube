@@ -18,6 +18,9 @@ import {
   openNotes,
 } from "../../test/notes-server.ts";
 import { saveNow, textOf, write } from "../../test/writing.ts";
+// Loaded here, not while a test waits for it.
+import "./note-code.ts";
+import "../../src/notes/join.ts";
 
 const GARDEN = fileId(11);
 const PATH = notePath(GARDEN);

@@ -137,8 +137,8 @@ test("opens a task list in German", async () => {
   screen.getByRole("button", { name: "Privat" });
   screen.getByText(meta("Jede Woche · Anna · 5. Jan."));
   screen.getByRole("heading", { name: "Erledigt (1)" });
-  screen.getByRole("button", { name: "Milch: Erledigen" });
-  screen.getByRole("button", { name: "Brot: Wieder öffnen" });
+  screen.getByRole("checkbox", { name: "Milch erledigen", checked: false });
+  screen.getByRole("checkbox", { name: "Brot erledigen", checked: true });
   expect(await axeViolations(el)).toEqual([]);
 });
 

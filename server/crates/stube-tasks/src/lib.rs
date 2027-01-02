@@ -25,6 +25,7 @@ pub mod chores;
 mod corrections;
 mod dav;
 mod deletions;
+mod due;
 mod lists;
 mod moves;
 pub mod phone;

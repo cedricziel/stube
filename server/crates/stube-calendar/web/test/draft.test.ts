@@ -1,7 +1,16 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Fields } from "../src/form.ts";
-import { action, calendar, Fake, id, occurrence, newEvent } from "./fake.ts";
+import {
+  action,
+  calendar,
+  edit,
+  Fake,
+  id,
+  newEvent,
+  occurrence,
+  toCalendar,
+} from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -58,6 +67,7 @@ async function open(what: "new" | "day", ...answers: (number | Response)[]) {
   if (what === "new") await newEvent(view);
   else {
     await press("Choir");
+    await edit(view);
     await view.findByRole("dialog");
     await press("Only this day");
   }
@@ -144,7 +154,7 @@ test.each([
   expect(value("Title")).toBe("Big choir");
   expect(view.getByLabelText("Title").closest("fieldset:disabled")).toBeNull();
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.sent).toHaveLength(2);
 });
 
@@ -269,10 +279,11 @@ test("a title-only change keeps the chosen day", async () => {
   };
   await action(view, "Refresh");
   await fireEvent.click(await view.findByRole("button", { name: "Trip" }));
+  await edit(view);
   await view.findByRole("form");
   await type("Title", "Long trip");
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(view.getByRole("gridcell", { selected: true }).textContent).toContain(
     "17",
   );
@@ -435,10 +446,11 @@ test.each(["W. Europe Standard Time", "Mein Berlin"])(
     };
     await action(view, "Refresh");
     await fireEvent.click(await view.findByRole("button", { name: "Call" }));
+    await edit(view);
     await view.findByRole("form");
     await type("Starts on", "2027-03-18");
     await press("Save");
-    await view.findByRole("grid");
+    await toCalendar(view);
     expect(fake.bodies).toHaveLength(1);
     expect(
       view.getByRole("gridcell", { selected: true }).textContent,

@@ -170,7 +170,7 @@ void main() {
       json,
       isNot(matches(RegExp('token|secret|cookie|csrf', caseSensitive: false))),
     );
-    expect(_config.toJson()['contractVersion'], '1.6.0');
+    expect(_config.toJson()['contractVersion'], '1.7.0');
   });
 
   test('save_text_is_a_marker_in_the_config_only_when_offered', () {

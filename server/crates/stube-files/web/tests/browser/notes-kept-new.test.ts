@@ -12,6 +12,8 @@ import {
   openNotes,
 } from "../../test/notes-server.ts";
 import { saveNow, write } from "../../test/writing.ts";
+// Loaded here, not while a test waits for it.
+import "./note-code.ts";
 
 const WAIT = { timeout: 5000 };
 const FIRST = "# Shopping\n\n- Milk";

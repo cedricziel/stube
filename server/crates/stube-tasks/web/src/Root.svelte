@@ -23,19 +23,14 @@
     provideUiTexts,
     type UiTexts,
   } from "@stube/ui";
-  import {
-    changes,
-    completeWord,
-    listName,
-    onPhone,
-    type Menus,
-  } from "./item-actions.ts";
+  import { changes, listName, onPhone, type Menus } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
   import Recent from "./Recent.svelte";
   import TaskEditor from "./TaskEditor.svelte";
   import { due as dueWords } from "./due.ts";
   import { pastedItems, refusal } from "./pasted.ts";
   import { texts } from "./texts/index.ts";
+  import { ticksOf, type Row } from "./ticks.svelte.ts";
 
   let {
     ctx,
@@ -51,10 +46,7 @@
   const uid = $props.id();
   const t = texts();
   type Schemas = components["schemas"];
-  type Item = Schemas["ShoppingItem"];
-  type Chore = Schemas["WeeklyChore"];
   type Member = Schemas["HouseholdMember"];
-  type Row = Item | Chore;
   /** A retry with the same key is the same request. */
   interface Once {
     "Idempotency-Key": string;
@@ -192,6 +184,8 @@
   let changed = $state("");
   let focusNext = $state<string>();
   let notice = $state.raw<Notice>();
+  /** The list whose sentence about who sees it is open on a phone. */
+  let told = $state<string>();
   let message = $state("");
   /** The task that `message` says is gone. */
   let missing: string | undefined;
@@ -245,6 +239,13 @@
   }
   let rows = $state<Row[]>();
   let label = $state("");
+  /** Somebody is at the field for a new task, which shows its choices. */
+  let adding = $state(false);
+  let adder: HTMLElement | undefined = $state();
+  /** After the click: what it was aimed at does not move away under it. */
+  function leaveAdder(event: Event) {
+    if (!event.composedPath().includes(adder as EventTarget)) adding = false;
+  }
   /** Several tasks pasted at once, one on each line. */
   let many = $state<string>();
   const items = $derived(many === undefined ? [] : pastedItems(many));
@@ -269,7 +270,7 @@
     if (blocked || !selected || !items.length || tooMuch) return;
     const { signal } = ctx;
     const body = { labels: items, list_id: selected.id };
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/shopping/batch", {
           params: { header },
@@ -291,13 +292,49 @@
   let conflict = $state(false);
   let saving = $state(false);
   let retry = $state.raw<Write>();
-  const locked = $derived(saving || !!retry);
+  const host = {
+    prepare: completion,
+    name: (row: Row) => taskName(row),
+    isDone: (row: Row) => isDone(row),
+    refusal: whyNot,
+    unchanged: async (row: Row, list: string) => {
+      const same = (one: Row) =>
+        one.id === row.id && one.revision === row.revision;
+      if (!denied && list === selected?.id) {
+        await refresh(true);
+        return stale || !!rows?.some(same);
+      }
+      // The list is not open any more.
+      try {
+        return (await rowsOf(list)).some(same);
+      } catch {
+        return true;
+      }
+    },
+    read: () => refresh(),
+    sayRefused: (name: string, why: string) => {
+      ctx.toast(t.complete.refused(name, why), { kind: "error" });
+    },
+    sayLost: (name: string, waiting: number, run: () => void) => {
+      ctx.toast(t.complete.lost(name, waiting), {
+        kind: "error",
+        action: { label: t.state.retry, run },
+      });
+    },
+    denied: t.problems.denied,
+  };
+  // The windows of a page share their access to the server.
+  const ticks = untrack(() => ticksOf(ctx.api, host));
+  const ticking = $derived(ticks.moving || !!ticks.lost);
+  /** Another list opens only after this. It can open while ticks are sent. */
+  const busy = $derived(saving || !!retry);
+  const locked = $derived(busy || ticking);
   let reading = $state(false);
   const nameBlocked = $derived(
     locked || reading || stale || !title.trim() || nameTooLong,
   );
   let generation = 0;
-  const blocked = $derived(!rows || reading || saving || !!retry || stale);
+  const blocked = $derived(!rows || reading || locked || stale);
   // The target stays disabled until the read that follows a change ends.
   $effect(() => {
     if (!focusNext || blocked) return;
@@ -314,6 +351,15 @@
         )
       : t.now.once(row.label, row.checked);
 
+  /** The person has no access any more. */
+  function lose() {
+    ticks.drop();
+    clear();
+  }
+  function leave() {
+    ticks.leave();
+    clear();
+  }
   function clear() {
     generation++;
     denied = true;
@@ -330,6 +376,7 @@
     asked: Promise<ApiAnswer<T>>,
     read?: number,
     ofLists = false,
+    others = lists.some(ofOther),
   ) {
     const superseded = () => read !== undefined && read !== generation;
     try {
@@ -341,13 +388,12 @@
       const status = error instanceof ProblemError ? error.status : 0;
       // A missing task or list is not lost access; only the lists themselves are.
       // A refused change can be about a list of somebody else. The next read tells.
-      const partly =
-        status === 403 && read === undefined && lists.some(ofOther);
+      const partly = status === 403 && read === undefined && others;
       if (
         ([401, 403].includes(status) && !partly) ||
         (status === 404 && ofLists)
       )
-        clear();
+        lose();
       throw error;
     }
   }
@@ -355,7 +401,7 @@
     read: (after: {
       cursor?: string;
     }) => Promise<ApiAnswer<{ items: T[]; next_cursor: string | null }>>,
-    current: number,
+    current?: number,
     ofLists = false,
   ) {
     const items: T[] = [];
@@ -371,9 +417,39 @@
     }
     return items;
   }
-  async function refresh() {
-    if (denied) return;
+  /** The tasks of a list; `current` is the generation of the read. */
+  async function rowsOf(
+    list_id: string,
+    current?: number,
+    signal?: AbortSignal,
+  ): Promise<Row[]> {
+    // The most rows the server gives at once.
+    const query = { list_id, limit: 200 };
+    const [simple, recurring] = await Promise.all([
+      pages(
+        (after) =>
+          client.GET("/api/tasks/v1/shopping", {
+            params: { query: { ...query, ...after } },
+            ...(signal && { signal }),
+          }),
+        current,
+      ),
+      pages(
+        (after) =>
+          client.GET("/api/tasks/v1/chores", {
+            params: { query: { ...query, ...after } },
+            ...(signal && { signal }),
+          }),
+        current,
+      ),
+    ]);
+    return [...simple, ...recurring];
+  }
+  async function refresh(now = false) {
+    // The list is read after the last tick. Until then no row moves.
+    if (denied || (ticks.moving && !now)) return;
     const current = ++generation;
+    const made = ticks.made();
     reading = true;
     try {
       const { signal } = ctx;
@@ -403,25 +479,8 @@
         stale = false;
         return;
       }
-      // The most rows the server gives at once.
-      const query = { list_id: selected.id, limit: 200 };
-      const [simple, recurring, roster] = await Promise.all([
-        pages(
-          (after) =>
-            client.GET("/api/tasks/v1/shopping", {
-              params: { query: { ...query, ...after } },
-              signal,
-            }),
-          current,
-        ),
-        pages(
-          (after) =>
-            client.GET("/api/tasks/v1/chores", {
-              params: { query: { ...query, ...after } },
-              signal,
-            }),
-          current,
-        ),
+      const [items, roster] = await Promise.all([
+        rowsOf(selected.id, current, signal),
         // Nobody else can do a task in a list that only its owner sees.
         mine
           ? { items: [] }
@@ -431,7 +490,6 @@
             ),
       ]);
       if (current !== generation) return;
-      const items = [...simple, ...recurring];
       members = roster.items.filter((m) =>
         ["owner", "admin", "member"].includes(m.role),
       );
@@ -447,8 +505,13 @@
         )
           row.assignee = null;
       }
+      const stay = placeOfFocus();
       rows = items;
       stale = false;
+      ticks.read(made, (id) => items.some((row) => row.id === id), gone);
+      await tick();
+      stay?.();
+      if (current !== generation) return;
       // Removed elsewhere while being edited: there is no row left to hold the form.
       if (edited && !items.some((row) => row.id === edited?.id)) {
         missing = edited.id;
@@ -462,36 +525,89 @@
       if (current === generation) reading = false;
     }
   }
-  function submit(item?: Row) {
+  /**
+   * The change that the box of a task asks for, ready to be sent and sent again. It does not end
+   * with the window.
+   */
+  function completion(row: Row): () => Promise<Row> {
+    const others = lists.some(ofOther);
+    const params = {
+      path: { id: row.id },
+      header: { "Idempotency-Key": '"' + crypto.randomUUID() + '"' },
+    };
+    if ("checked" in row) {
+      const body = { checked: !row.checked, revision: row.revision };
+      return () =>
+        answered(
+          client.PUT("/api/tasks/v1/shopping/{id}/checked", { params, body }),
+          undefined,
+          false,
+          others,
+        );
+    }
+    const body = { due_on: row.due_on, take_over: row.assignee === null };
+    return () =>
+      answered(
+        client.POST("/api/tasks/v1/chores/{id}/complete", { params, body }),
+        undefined,
+        false,
+        others,
+      );
+  }
+  function whyNot(error: unknown): string | undefined {
+    const { status = 0, errors = [] } =
+      error instanceof ProblemError ? error : {};
+    if (status === 404) return gone;
+    if (status === 403) return t.problems.denied;
+    if (status === 409) return t.state.conflict;
+    if (status < 400 || status >= 500 || [408, 425, 429].includes(status))
+      return undefined;
+    return errors[0]?.pointer === "/assignee"
+      ? t.problems.assignee
+      : t.state.invalid;
+  }
+  function check(row: Row) {
+    if (!selected) return;
+    notice = undefined;
+    message = "";
+    conflict = false;
+    invalid = false;
+    if (reading) {
+      // What it would show is from before this tick.
+      generation++;
+      reading = false;
+    }
+    ticks.press(row, selected.id);
+  }
+  /** A box that has the focus leaves with its row. The one that takes its place gets it. */
+  function placeOfFocus() {
+    const page = root?.getRootNode() as Document | ShadowRoot | undefined;
+    const held = page?.activeElement?.closest<HTMLElement>("li[data-item]");
+    const list = held?.parentElement;
+    if (!held || !list || !page?.activeElement?.matches("[type=checkbox]"))
+      return undefined;
+    const ids = [...list.children].map(
+      (li) => (li as HTMLElement).dataset["item"],
+    );
+    const at = ids.indexOf(held.dataset["item"]);
+    return () => {
+      if (held.isConnected) return;
+      const near = [...ids.slice(at + 1), ...ids.slice(0, at).reverse()];
+      for (const id of [...near, ids[at]]) {
+        const row = root?.querySelector(`li[data-item="${id ?? ""}"]`);
+        // The other rows that are left are in the same list as before.
+        if (!row || (id !== ids[at] && row.parentElement !== list)) continue;
+        row
+          .querySelector<HTMLElement>("[type=checkbox]")
+          ?.focus({ preventScroll: true });
+        return;
+      }
+    };
+  }
+  function add() {
     if (blocked || !selected) return;
     const { signal } = ctx;
     const list_id = selected.id;
-    if (item && "checked" in item) {
-      const body = { checked: !item.checked, revision: item.revision };
-      send(
-        (header) =>
-          client.PUT("/api/tasks/v1/shopping/{id}/checked", {
-            params: { path: { id: item.id }, header },
-            body,
-            signal,
-          }),
-        { item, gone },
-      );
-      return;
-    }
-    if (item) {
-      const body = { due_on: item.due_on, take_over: item.assignee === null };
-      send(
-        (header) =>
-          client.POST("/api/tasks/v1/chores/{id}/complete", {
-            params: { path: { id: item.id }, header },
-            body,
-            signal,
-          }),
-        { item, gone },
-      );
-      return;
-    }
     const text = label.trim();
     const person = mine ? ctx.session.accountId : assignee;
     if (!text) return;
@@ -508,7 +624,7 @@
     };
     if (!weekly) {
       const body = { label: text, list_id };
-      send(
+      void send(
         (header) =>
           client.POST("/api/tasks/v1/shopping", {
             params: { header },
@@ -521,7 +637,7 @@
     }
     if (!due || !person) return;
     const body = { title: text, due_on: due, assignee: person, list_id };
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/chores", {
           params: { header },
@@ -560,7 +676,7 @@
         assignee: draft.assignee ?? ctx.session.accountId ?? "",
         revision,
       };
-      send(
+      void send(
         (header) =>
           client.PUT("/api/tasks/v1/chores/{id}", {
             params: { ...params, header },
@@ -571,7 +687,7 @@
       );
     } else {
       const body = { label: draft.name, revision };
-      send(
+      void send(
         (header) =>
           client.PUT("/api/tasks/v1/shopping/{id}", {
             params: { ...params, header },
@@ -612,7 +728,7 @@
             params: { ...params, header },
             signal,
           });
-    send(remove, {
+    void send(remove, {
       item: row,
       gone,
       focus: "[data-undo]",
@@ -674,7 +790,7 @@
       },
     };
     if ("title" in row)
-      send(
+      void send(
         (header) =>
           client.POST("/api/tasks/v1/chores/{id}/move", {
             params: { ...params, header },
@@ -684,7 +800,7 @@
         write,
       );
     else
-      send(
+      void send(
         (header) =>
           client.POST("/api/tasks/v1/shopping/{id}/move", {
             params: { ...params, header },
@@ -709,7 +825,7 @@
   function clearCompleted() {
     if (!selected) return;
     const list = selected.id;
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/shopping/clear-completed", {
           params: { header },
@@ -742,7 +858,7 @@
         params: { path: { id: deletion }, header },
         signal: ctx.signal,
       });
-    send(restore, {
+    void send(restore, {
       gone: t.problems.undoGone,
       done: () => false,
     });
@@ -757,7 +873,7 @@
   }
   function restoreList(list: List) {
     restoring = false;
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/lists/{id}/restore", {
           params: { path: { id: list.id }, header },
@@ -783,7 +899,7 @@
   }
   function lostRecent({ status }: ProblemError) {
     if (status !== 404) {
-      clear();
+      lose();
       return;
     }
     recent = false;
@@ -798,7 +914,7 @@
         params: { path: { id }, query: { revision }, header },
         signal: ctx.signal,
       });
-    send(remove, {
+    void send(remove, {
       list: true,
       gone: t.problems.listAlreadyGone,
       done: () => {
@@ -822,7 +938,7 @@
         params: { path: { id }, header },
         signal: ctx.signal,
       });
-    send(end, {
+    void send(end, {
       gone: t.problems.notShared,
       done: () => {
         notice = { text: t.did.left(list.name) };
@@ -834,7 +950,7 @@
   }
   function takeOver({ id, name }: List) {
     taking = undefined;
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/lists/{id}/take-over", {
           params: { path: { id }, header },
@@ -855,7 +971,7 @@
     const name = title.trim();
     const made = kind;
     if (editing === "new")
-      send(
+      void send(
         (header) =>
           client.POST("/api/tasks/v1/lists", {
             params: { header },
@@ -875,7 +991,7 @@
       editing = undefined;
     } else {
       const { id, revision } = editing;
-      send(
+      void send(
         (header) =>
           client.PUT("/api/tasks/v1/lists/{id}", {
             params: { path: { id }, header },
@@ -908,7 +1024,7 @@
     notice = undefined;
     focusNext = undefined;
     const header = { "Idempotency-Key": '"' + crypto.randomUUID() + '"' };
-    void save({
+    return save({
       ...write,
       send: async () => {
         const reply = await answered(ask(header));
@@ -1056,26 +1172,27 @@
         route = next;
         return;
       }
-      if (saving || retry) {
+      if (busy) {
         ctx.navigate(route, { replace: true });
         return;
       }
+      ticks.turn();
       reset();
       route = next;
-      void refresh();
+      void refresh(true);
     });
-    ctx.signal.addEventListener("abort", clear);
+    ctx.signal.addEventListener("abort", leave);
     let focused = ctx.window.focused;
     const unsubscribe = ctx.window.onStateChange((win) => {
       if (!focused && win.focused) void refresh();
       focused = win.focused;
     });
-    void refresh();
+    void refresh(true);
     return () => {
       stop();
       unsubscribe();
-      ctx.signal.removeEventListener("abort", clear);
-      clear();
+      ctx.signal.removeEventListener("abort", leave);
+      leave();
     };
   });
 </script>
@@ -1083,6 +1200,12 @@
 <svelte:document
   onvisibilitychange={() => {
     if (!document.hidden) void refresh();
+  }}
+/>
+<svelte:window
+  onclick={leaveAdder}
+  onkeyup={(event: KeyboardEvent) => {
+    if (event.key === "Tab") leaveAdder(event);
   }}
 />
 <section aria-label={t.page} bind:this={root} {@attach formAboveKeyboard}>
@@ -1107,7 +1230,7 @@
                   ? undefined
                   : list.id}
                 aria-current={list.id === selected?.id ? "page" : undefined}
-                disabled={locked}
+                disabled={busy}
                 onclick={() => {
                   openList(list.id);
                 }}
@@ -1145,7 +1268,7 @@
                           : ""),
               }))}
               value={selected?.id}
-              disabled={locked}
+              disabled={busy}
               onchange={openList}
             />
           {/key}
@@ -1257,7 +1380,29 @@
               size="sm"
             />
             <span>
-              <span class="sentence">
+              <span class="short">
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  aria-expanded={told === selected.id}
+                  aria-describedby="{uid}-seen"
+                  onclick={() => {
+                    told = told === selected.id ? undefined : selected.id;
+                  }}
+                >
+                  {t.groups[
+                    mine ? "you" : isChosen(selected) ? "people" : "household"
+                  ]}
+                  <Icon
+                    name={told === selected.id ? "chevron-up" : "chevron-down"}
+                    size="sm"
+                  />
+                </Button>
+              </span>
+              <span
+                id="{uid}-seen"
+                class={["sentence", { told: told === selected.id }]}
+              >
                 {#if mine}
                   {t.audience.you(!looks)}
                 {:else if isChosen(selected)}
@@ -1267,11 +1412,6 @@
                 {:else}
                   {t.audience.edit(!!(own.length || chosen.length))}
                 {/if}
-              </span>
-              <span class="short" aria-hidden="true">
-                {t.groups[
-                  mine ? "you" : isChosen(selected) ? "people" : "household"
-                ]}
               </span>
               {#if ownerless(selected)}
                 {t.audience.ownerless(looks && !mine, !!selected.can_take_over)}
@@ -1347,10 +1487,12 @@
         {:else if selected && !looks}
           <form
             data-new
+            bind:this={adder}
+            onfocusin={() => (adding = true)}
             onpaste={(e) => void paste(e)}
             onsubmit={(e) => {
               e.preventDefault();
-              if (many === undefined) submit();
+              if (many === undefined) add();
               else addMany();
             }}
           >
@@ -1378,6 +1520,7 @@
               <div class="grow">
                 <TextField
                   label={t.task.label}
+                  hideLabel
                   placeholder={t.task.placeholder}
                   maxlength={200}
                   disabled={blocked}
@@ -1393,38 +1536,41 @@
               >
                 {t.task.add}
               </Button>
-              <div class="details">
-                <Checkbox
-                  label={t.task.weekly}
-                  disabled={blocked}
-                  bind:checked={weekly}
-                />
-                {#if weekly}
-                  <TextField
-                    type="date"
-                    label={t.task.due}
-                    min="0001-01-01"
-                    max="9999-12-31"
-                    required
+              {#if adding || weekly || label.trim()}
+                <div class="details">
+                  <Checkbox
+                    label={t.task.weekly}
                     disabled={blocked}
-                    bind:value={due}
+                    bind:checked={weekly}
                   />
-                  {#if !mine}
-                    <Select
-                      label={t.task.assigned}
-                      {options}
+                  {#if weekly}
+                    <TextField
+                      type="date"
+                      label={t.task.due}
+                      min="0001-01-01"
+                      max="9999-12-31"
+                      required
                       disabled={blocked}
-                      bind:value={assignee}
+                      bind:value={due}
                     />
+                    {#if !mine}
+                      <Select
+                        label={t.task.assigned}
+                        {options}
+                        disabled={blocked}
+                        bind:value={assignee}
+                      />
+                    {/if}
                   {/if}
-                {/if}
-              </div>
+                </div>
+              {/if}
             {/if}
           </form>
         {:else if !selected && !reading && !stale}
           <p>{t.lists.choose}</p>
         {/if}
-        <div role="status">
+        <!-- While somebody ticks, no line may come here and move the rows. -->
+        <div role="status" class={{ unseen: ticks.moving }}>
           {#if notice && (!notice.list || notice.list === selected?.id)}
             <p>
               {notice.text}
@@ -1444,7 +1590,21 @@
               {/if}
             </p>
           {/if}
-          {#if retry && !saving}{t.state.unconfirmed}
+          {#each ticks.refused as { id, name, why } (id)}
+            <p>{t.complete.refused(name, why)}</p>
+          {/each}
+          {#if ticks.lost}{t.complete.lost(
+              taskName(ticks.lost.row),
+              ticks.waiting,
+            )}
+            <Button
+              onclick={() => {
+                ticks.retry();
+              }}
+            >
+              {t.state.retry}
+            </Button>
+          {:else if retry && !saving}{t.state.unconfirmed}
             <Button
               onclick={() => {
                 if (retry) void save(retry);
@@ -1452,8 +1612,8 @@
             >
               {t.state.retry}
             </Button>
-          {:else if saving}{t.state.saving}{:else if reading}{t.state
-              .refreshing}
+          {:else if saving || ticks.moving}{t.state.saving}{:else if reading}{t
+              .state.refreshing}
           {:else if invalid}{t.state.invalid}
           {:else if message}{message}
           {:else if conflict}{t.state.conflict}
@@ -1493,7 +1653,6 @@
                 {const title = $derived(
                   "title" in item ? item.title : item.label,
                 )}
-                {const action = $derived(completeWord(item))}
                 <li
                   data-item={looks || edited?.id === item.id
                     ? undefined
@@ -1532,6 +1691,34 @@
                       oncancel={() => void closeEditor()}
                     />
                   {:else}
+                    {const why = $derived(
+                      item.repeats_on_phone
+                        ? onPhone(item)
+                        : "assignee" in item && item.assignee === null
+                          ? t.complete.takes
+                          : undefined,
+                    )}
+                    {#if !looks}
+                      <Checkbox
+                        label={t.complete.named(
+                          title,
+                          why === t.complete.takes,
+                        )}
+                        hideLabel
+                        checked={ticks.shows(item.id) ?? done}
+                        held={ticks.holds(item.id)}
+                        disabled={saving ||
+                          !!retry ||
+                          stale ||
+                          !!editing ||
+                          !!edited ||
+                          !!item.repeats_on_phone}
+                        aria-describedby={why && `${uid}-why-${item.id}`}
+                        onchange={() => {
+                          check(item);
+                        }}
+                      />
+                    {/if}
                     <span class={{ done }}>
                       <b>{title}</b>
                       {#if "title" in item}
@@ -1548,43 +1735,22 @@
                           {t.task.due_on(
                             mine ? undefined : name(item.assignee),
                           )}<em class={when.tone}>{when.text}</em>
-                        </small>{/if}{#if item.repeats_on_phone && !looks}<small
-                          id="{uid}-phone-{item.id}"
+                        </small>{/if}{#if why && !looks}<small
+                          id="{uid}-why-{item.id}"
                         >
-                          {onPhone(item)}
+                          {why}
                         </small>{/if}
                     </span>
                     {#if !looks}
-                      <div class="actions">
-                        <Button
-                          variant="quiet"
-                          disabled={blocked ||
-                            !!editing ||
-                            !!edited ||
-                            !!item.repeats_on_phone}
-                          aria-label={t.complete.named(action, title)}
-                          aria-describedby={item.repeats_on_phone
-                            ? `${uid}-phone-${item.id}`
-                            : undefined}
-                          onclick={() => {
-                            submit(item);
-                          }}
-                        >
-                          <Icon
-                            name={done ? "undo" : "check"}
-                            size="sm"
-                          />{action}
-                        </Button>
-                        <IconButton
-                          icon="more"
-                          label={t.editNamed(title)}
-                          data-edit={item.id}
-                          disabled={blocked || !!editing || !!edited}
-                          onclick={() => {
-                            editTask(item);
-                          }}
-                        />
-                      </div>
+                      <IconButton
+                        icon="more"
+                        label={t.editNamed(title)}
+                        data-edit={item.id}
+                        disabled={blocked || !!editing || !!edited}
+                        onclick={() => {
+                          editTask(item);
+                        }}
+                      />
                     {/if}
                   {/if}
                 </li>
@@ -1765,7 +1931,7 @@
       current={selected}
       busy={locked || !!editing || !!edited}
       ready={!blocked}
-      complete={submit}
+      complete={check}
       edit={editTask}
       move={movesTo}
       remove={deleteTask}
@@ -1883,6 +2049,7 @@
     padding: 0;
   }
   li {
+    gap: var(--space-3);
     border-top: 1px solid var(--line);
     padding-block: var(--space-2);
   }
@@ -1890,23 +2057,22 @@
     flex: 1;
     min-width: 0;
   }
-  li > span {
-    flex-basis: 7rem;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-inline-start: auto;
-  }
   small {
     display: block;
+    margin-block: var(--space-1) 0;
   }
   b {
     font-weight: inherit;
   }
   .short {
     display: none;
+  }
+  .unseen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .completed {
     display: flex;
@@ -1954,40 +2120,18 @@
       padding: var(--space-4);
       overflow: visible;
     }
-    li {
-      flex-wrap: wrap;
-    }
-    /* The line under a weekly task has the whole width, below the buttons too. */
-    li:has(> .actions) > span {
-      display: contents;
-    }
-    li:has(> .actions) > span > b {
-      flex: 1 1 7rem;
-      min-width: 0;
-    }
-    li > .actions {
-      order: 1;
-    }
-    li > span > small {
-      order: 2;
-      flex-basis: 100%;
-      /* Up into the room that the buttons take below the title. */
-      margin-block: calc(-1 * var(--space-2)) 0;
-    }
-  }
-  /* Measured in the text's own size: large text on a phone, where the sentence fills the
-     screen. The groups' words say it instead, and a screen reader still gets the sentence. */
-  @container (max-width: 17em) {
-    .sentence {
-      position: absolute;
-      inline-size: 1px;
-      block-size: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
+    /* The groups' words say it, and the button opens the sentence. */
     .short {
-      display: inline;
+      display: block;
+      /* The words stand where the sentence does, and the room for a finger is around them. */
+      margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2))
+        calc(-1 * var(--space-3));
+    }
+    .short :global(button) {
+      text-align: start;
+    }
+    .sentence:not(.told) {
+      display: none;
     }
   }
 </style>

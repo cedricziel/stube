@@ -4,6 +4,8 @@ import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/fonts.css";
 import { fileId } from "../../test/fixtures.ts";
 import { filled, notePath, openNotes } from "../../test/notes-server.ts";
+// Loaded here, not while a test waits for it.
+import "./note-code.ts";
 
 const capture = import.meta.env["VITE_CAPTURE"] as string | undefined;
 const cleanup: (() => unknown)[] = [];

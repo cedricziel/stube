@@ -197,6 +197,9 @@ test.skipIf(
     const press = (name: string) =>
       berlin.page.getByRole("button", { name, exact: true }).click();
     await press("Practice pickup");
+    // It opens to be read, and "Edit" asks for which days.
+    await berlin.page.getByRole("article", { name: "Practice pickup" }).waitFor();
+    await press("Edit");
     await press("Only this day");
     await berlin.page.getByText("Only Sunday, March 28, 2027").waitFor();
     await berlin.page.getByLabel("Starts at").fill("11:00");
@@ -219,6 +222,7 @@ test.skipIf(
       "11:00",
     );
     await press("Save");
+    await press("Close");
     await berlin.page.getByText("Changed", { exact: true }).waitFor();
     expect(await berlin.page.locator("time").textContent()).toContain("11:00");
     expect(change).toEqual({
@@ -262,6 +266,7 @@ test.skipIf(
     expect(await page.locator("time").textContent()).toContain("9:00");
     // From this day on: the form is about the series, and Back closes the question first.
     await press("Practice pickup");
+    await press("Edit");
     await press("This and all following days");
     await berlin.page.getByText(/^This and all following days, from Sunday, March 28, 2027/).waitFor();
     await berlin.page.getByLabel("Title").fill("Walk home");
@@ -273,6 +278,7 @@ test.skipIf(
     expect(await berlin.page.getByLabel("Title").inputValue()).toBe("Walk home");
     losing = false;
     await press("Save");
+    await press("Close");
     await day(berlin.page, /March 28, 2027, 1 event/).waitFor();
     expect(change).toEqual({
       title: "Walk home",
@@ -281,11 +287,13 @@ test.skipIf(
     });
     // The whole series goes to the private calendar.
     await press("Practice pickup");
+    await press("Edit");
     await press("All days");
     await press("Move to Private");
     const move = berlin.page.getByRole("dialog");
     await move.getByText("The others will no longer see it.").waitFor();
     await move.getByRole("button", { name: "Move to Private" }).click();
+    await press("Close");
     // Month names the calendars of each day, but only to screen readers.
     await berlin.page.getByText("Private", { exact: true }).filter({ visible: true }).first().waitFor();
     expect(taken).toEqual({ calendar: own });

@@ -29,6 +29,7 @@ const refused = (status: number) =>
 
 let close: (() => Promise<void>) | undefined;
 afterEach(async () => {
+  vi.useRealTimers();
   await close?.();
 });
 
@@ -67,7 +68,8 @@ function cover(ui: { getByText: (text: string) => HTMLElement }, name: string) {
 }
 const picture = (n: number, size: number) =>
   `/api/music/v1/artwork/${id("artwork", n)}?size=${String(size)}`;
-const tiles = (el: HTMLElement) => el.querySelectorAll("li > button").length;
+const tiles = (el: HTMLElement) =>
+  el.querySelectorAll(".view li > button").length;
 
 /** `count` albums in pages of 50, or of the limit asked for. */
 function shelf(
@@ -290,6 +292,114 @@ test("coming back keeps the albums and the place until the answer", async () => 
   await back();
   expect(tiles(el)).toBe(0);
   await ui.findByText("Not found");
+});
+
+test("new covers come into an open list by themselves, and it stays where it is", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let drawn = false;
+  const { ctx, el, ui } = open("/albums", {
+    [LIST]: () =>
+      Response.json({
+        items: Array.from({ length: 50 }, (_, n) => ({
+          ...album(n + 1),
+          artwork: drawn ? id("artwork", 9) : null,
+        })),
+        next_cursor: null,
+      }),
+  });
+  await ui.findByText("Album 1");
+  expect(cover(ui, "Album 2")).toBeNull();
+  const view = el.querySelector(".view");
+  view?.scrollTo(0, 300);
+  const before = lists(ctx).length;
+
+  drawn = true;
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  vi.advanceTimersByTime(60_000);
+  expect(lists(ctx)).toHaveLength(before);
+
+  hidden.mockRestore();
+  vi.advanceTimersByTime(60_000);
+  await vi.waitFor(() => {
+    expect(cover(ui, "Album 2")).toBe(picture(9, 300));
+  });
+  expect(lists(ctx)).toHaveLength(before + 1);
+  expect(view?.scrollTop).toBe(300);
+});
+
+test("an empty library fills by itself without showing that it loads", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let items: unknown[] = [];
+  let answer: (() => void) | undefined;
+  const { ctx, el, ui } = open("/albums", {
+    [LIST]: async () => {
+      if (items.length) await new Promise<void>((done) => (answer = done));
+      return Response.json({ items, next_cursor: null });
+    },
+  });
+  await vi.waitFor(() => {
+    expect(lists(ctx)).toHaveLength(1);
+    ui.getByText(/^No albums/);
+  });
+  const before = el.innerHTML;
+  items = [album(1)];
+  (ctx.window as { state: string }).state = "minimized";
+  vi.advanceTimersByTime(60_000);
+  expect(lists(ctx)).toHaveLength(1);
+
+  (ctx.window as { state: string }).state = "normal";
+  vi.advanceTimersByTime(60_000);
+  await vi.waitFor(() => {
+    expect(answer).toBeDefined();
+  });
+  expect(el.innerHTML).toBe(before);
+  answer?.();
+  await ui.findByText("Album 1");
+});
+
+test("an answer that takes longer than the next look is still shown", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const answers: (() => void)[] = [];
+  let slow = false;
+  const { ctx, ui } = open("/albums", {
+    [LIST]: async () => {
+      if (slow) await new Promise<void>((done) => answers.push(done));
+      return Response.json({
+        items: [album(1), ...(slow ? [album(2)] : [])],
+        next_cursor: null,
+      });
+    },
+  });
+  await ui.findByText("Album 1");
+  slow = true;
+  const before = lists(ctx).length;
+  vi.advanceTimersByTime(60_000);
+  await vi.waitFor(() => {
+    expect(answers).toHaveLength(1);
+  });
+
+  // The answer comes after 90 seconds, and the list is not asked for again before.
+  vi.advanceTimersByTime(90_000);
+  expect(lists(ctx)).toHaveLength(before + 1);
+  answers[0]?.();
+  await ui.findByText("Album 2");
+
+  vi.advanceTimersByTime(60_000);
+  expect(lists(ctx)).toHaveLength(before + 2);
+  // Somebody who comes back does not wait for that one.
+  window.dispatchEvent(new Event("focus"));
+  expect(lists(ctx)).toHaveLength(before + 3);
+  answers[1]?.();
+  vi.advanceTimersByTime(60_000);
+  expect(lists(ctx)).toHaveLength(before + 3);
+});
+
+test("a page that failed stays as it is until somebody asks again", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const { ctx, ui } = open("/albums", { [LIST]: () => refused(404) });
+  await ui.findByText("Not found");
+  vi.advanceTimersByTime(60_000);
+  expect(lists(ctx)).toHaveLength(1);
 });
 
 /** Scrolls to the 100th of 150 and opens it; answers where the list stood. */

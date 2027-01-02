@@ -6,6 +6,7 @@ import type { Calendar } from "../src/api.ts";
 import {
   action,
   club,
+  edit,
   events,
   Fake,
   id,
@@ -625,6 +626,7 @@ test("keeps what was typed when I cannot change the calendar any more", async ()
   const fake = of(ANNA);
   const view = fake.open();
   await fireEvent.click(await view.findByRole("button", { name: "Chess" }));
+  await edit(view);
   const title = await view.findByLabelText("Title");
   await fireEvent.input(title, { target: { value: "Chess night" } });
   fake.event = () => Fake.problem(403, "Forbidden");

@@ -7,6 +7,8 @@ import {
   notesServer,
   openNotes,
 } from "../../test/notes-server.ts";
+// Loaded here, not while a test waits for it.
+import "./note-code.ts";
 
 // The editor looks once, when it is loaded, whether it runs on an iPhone.
 vi.hoisted(() => {

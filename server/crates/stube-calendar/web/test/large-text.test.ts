@@ -5,7 +5,7 @@ import "../../../../../web/packages/tokens/dist/fonts.css";
 import { largeText } from "../../../../../web/packages/ui/test/large-text.ts";
 import { touch } from "../../../../../web/packages/ui/test/browser/touch.ts";
 import { loadTexts } from "../src/texts/index.ts";
-import { Fake, newEvent, occurrence } from "./fake.ts";
+import { calendar, Fake, newEvent, occurrence } from "./fake.ts";
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -203,4 +203,45 @@ test("a_new_event_is_a_plus_only_where_its_words_do_not_fit_beside_the_steps", a
     expect(add().querySelector("svg")).not.toBeNull();
   });
   beside();
+});
+
+test("the_words_of_an_event_go_below_their_name_where_both_do_not_fit", async () => {
+  await page.viewport(320, 740);
+  await loadTexts("de");
+  const fake = new Fake();
+  fake.days = [
+    occurrence("Chorprobe", "2027-03-17T19:30:00", "2027-03-17T21:00:00"),
+  ];
+  const at = (time: string) => ({
+    date_time: `2027-03-17T${time}:00`,
+    time_zone: "Europe/Berlin",
+  });
+  fake.event = () =>
+    Response.json({
+      etag: '"one"',
+      ical: "",
+      has_reminder: true,
+      event: {
+        calendar,
+        title: "Chorprobe",
+        start: at("19:30"),
+        end: at("21:00"),
+        repeat: { frequency: "weekly", interval: 1, weekdays: ["we"] },
+        reminders: [{ id: 0, minutes_before_start: 60 }],
+        location: "Gemeindehaus",
+        notes: null,
+      },
+    });
+  const view = fake.open("de");
+  document.body.style.margin = "0";
+  view.container.style.width = "320px";
+  await fireEvent.click(await view.findByRole("button", { name: /Chorprobe/ }));
+  const article = await view.findByRole("article");
+  const [name, value] = [find(article, "dt"), find(article, "dd")];
+  expect(box(value).left).toBeGreaterThan(box(name).right);
+  largeBrowserFont();
+  await waitFor(() => {
+    expect(box(value).top).toBeGreaterThanOrEqual(box(name).bottom);
+    expect(box(value).left).toBe(box(name).left);
+  });
 });
