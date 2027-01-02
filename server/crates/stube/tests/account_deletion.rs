@@ -5,13 +5,16 @@
     reason = "test helpers outside #[test] functions fail loudly on setup errors"
 )]
 
+#[path = "common/full_schema.rs"]
+mod full_schema;
+
 use std::collections::BTreeSet;
 
-use stube_db::migrate::{MigrationSource, migrate};
+use full_schema::migrate_full_schema;
 use stube_db::testing::TestDb;
 use stube_identity::accounts::{Accounts, NewAccount};
 use stube_sdk::db::sqlx::{self, AssertSqlSafe, Connection as _};
-use stube_sdk::{AccountId, HouseholdId, Module, Role};
+use stube_sdk::{AccountId, HouseholdId, Role};
 
 /// Every foreign key that references `core.accounts` on main. The test compares this
 /// list with `pg_constraint`, so a new reference fails here until the test fills a row.
@@ -35,51 +38,6 @@ const REFERENCES: [(&str, &str); 18] = [
     ("core.web_handoffs", "account_id"),
     ("core.web_sessions", "account_id"),
 ];
-
-fn module_sources() -> Vec<MigrationSource> {
-    let modules: Vec<Box<dyn Module>> = vec![
-        #[cfg(feature = "calendar")]
-        Box::new(stube_calendar::Calendar::default()),
-        #[cfg(feature = "contacts")]
-        Box::new(stube_contacts::Contacts::default()),
-        #[cfg(feature = "files")]
-        Box::new(stube_files::Files::default()),
-        #[cfg(feature = "music")]
-        Box::new(stube_music::Music::default()),
-        #[cfg(feature = "photos")]
-        Box::new(stube_photos::Photos::with_intelligence(
-            stube_photos::reading::Reading::build,
-        )),
-        #[cfg(feature = "tables")]
-        Box::new(stube_tables::Tables::default()),
-        #[cfg(feature = "tasks")]
-        Box::new(stube_tasks::Tasks::default()),
-        #[cfg(feature = "workflows")]
-        Box::new(stube_workflows::Workflows::default()),
-    ];
-    modules
-        .iter()
-        .map(|module| MigrationSource::module(module.manifest().id, module.migrations()))
-        .collect()
-}
-
-async fn migrate_full_schema(db: &stube_db::Db) {
-    let mut sources = vec![
-        stube_db::core_migrations(),
-        stube_identity::migrations(),
-        stube_web::migrations(),
-        stube_authz::migrations(),
-        stube_jobs::migrations(),
-        stube_search::migrations(),
-        stube_gateway::migrations(),
-        stube_blobs::migrations(),
-        stube_thumbnails::migrations(),
-        stube_mcp::migrations(),
-        stube_notify::migrations(),
-    ];
-    sources.extend(module_sources());
-    migrate(db, &sources).await.unwrap();
-}
 
 async fn foreign_keys_to_accounts(admin: &mut sqlx::PgConnection) -> Vec<(String, String)> {
     sqlx::query_as(

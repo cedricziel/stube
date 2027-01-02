@@ -31,7 +31,7 @@ dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Ffiles%2Ffolde
 
 The address of one of your Photos albums, `https://<your server>/app/photos/albums/<id>`, works the same way and opens the album in the **Photos** tab.
 
-On an iPhone, the address of a page in another app works too. Examples are a note, a contact or a list in Tasks. Copy it from your browser's address bar and leave out everything from the `?` on. The app must be turned on for your household and have a tab in Hub.
+On an iPhone, the address of a page in another app works too. Examples are a note, a contact or a list in Tasks. Copy it from your browser's address bar and leave out everything from the `?` on. Only a task (`?task=…`) and the day of an appointment (`?day=…`) may stay. The app must be turned on for your household and have a tab in Hub.
 
 Use exactly this form. Hub refuses `dev.stube.general://open?…`, a second `url`, any other parameter, a `#` part and a web address longer than 2048 characters. It accepts only letters, digits, `-`, `.`, `_`, `~` and `%XX` after `url=`, so an address that is not encoded, or that uses `+` for a space, is refused. Write the scheme in lower case: only an iPhone also accepts capitals, because it hands Hub the link as you wrote it.
 

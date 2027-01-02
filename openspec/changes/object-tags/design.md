@@ -79,10 +79,17 @@ because it needs extra rules for types without an edit right.
 
 ### D3. What can have a tag
 
-Every object that the core can show. The service asks the function that search uses to render
-its hits: the module's `SearchSummaries` for a type that has them, and the resolver for every
-other. This moves out of `stube/src/search.rs` and gets this second user. A module declares
-nothing, so a new module has tags from its first day.
+Every object that the core can show. The service asks the type's resolver, which the core calls
+only for what the caller may `view`. A type without one (contacts, events, people in photos) is
+read through the module's `SearchSummaries`. A module declares nothing, so a new module has tags
+from its first day.
+
+Tags do not share the function that renders search hits. Search checks access before it renders,
+and the summaries of photos and albums check nothing themselves, so asking them for an ID that a
+caller sends would name a hidden photo. Search would also refuse a photo that the caller sees only
+through an album. So the resolver comes first, and for a type without one the core checks the
+permission of its search source first, except for a source with an audience, whose summaries check
+it. The caller's `<module>:read` scope is asked for every ID.
 
 An object that is unknown, cannot be opened or lies in a module that is off gets the same
 answer: it is in `not_found`. In a request for several objects, the others are still changed,
@@ -150,6 +157,11 @@ time, and goes on until the page is full or no row is left. A page is short only
 one. A cursor names the last item that the page shows, and exists only when another item that
 the caller can open follows. So a tag with 3,000 hidden items answers like one without items.
 Cursors are sealed and bound to the tag, the caller and `type`.
+
+After a step with fewer than 10 items that the caller can open, the next step checks 1,000, the
+most that one check of access takes. Most of the time of a step does not depend on its size: with
+20,000 hidden items, steps of 100 ran into the limit of 5 seconds in a debug build, and with long
+steps the whole list took 0.6 seconds. A module still gets at most 100 IDs at once.
 
 The walk is bounded by the limits of D1 and by 5 seconds. After that the whole request fails
 with `internal` and a log line without IDs. It never returns a part of a page.

@@ -22,9 +22,9 @@ Scope `core`. About 490 lines. A person or an assistant makes, lists, changes an
 
 Scope `core`. Two stacked pull requests: put on and read, then the list. Requires: object-tags group 1 ("Make a tag"). An assistant tags files and folders and finds them again.
 
-- [ ] 2.1 Start with `a_hit_and_a_tagged_item_render_alike`. Move the rendering of search hits into one function with two users.
-- [ ] 2.2 Start with `view_is_enough_to_tag`, `an_object_out_of_reach_answers_like_an_unknown_one`, `a_missing_module_scope_hides_its_objects`, `a_guest_puts_no_household_tag`, `two_people_do_not_see_each_others_tags`, `a_retry_changes_nothing`, `the_limit_counts_only_my_own_items` and `assignments_rest_mcp_parity`. Add `GET` and `POST /tag-assignments` and their tools.
-- [ ] 2.3 Start with `a_household_tag_tells_nothing_of_a_private_file`, `an_ended_share_ends_the_item`, `pages_and_cursors_are_the_same_with_and_without_hidden_items`, `a_foreign_cursor_is_refused` and `tagged_rest_mcp_parity`. Add `GET /tags/{id}/objects` and its tool. Record the time for a tag with 20,000 hidden items.
+- [x] 2.1 Start with `a_type_that_only_search_knows_is_checked_first` and `a_contact_has_tags_for_who_sees_its_book`. Add the function that shows what the caller can open: the resolver first, then the search summaries after an access check. The rendering of search hits stays as it is (design D3).
+- [x] 2.2 Start with `view_is_enough_to_tag`, `an_object_out_of_reach_answers_like_an_unknown_one`, `a_missing_module_scope_hides_its_objects`, `a_guest_puts_no_household_tag`, `two_people_do_not_see_each_others_tags`, `a_retry_changes_nothing`, `the_limit_counts_only_my_own_items` and `assignments_rest_mcp_parity`. Add `GET` and `POST /tag-assignments` and their tools.
+- [x] 2.3 Start with `a_household_tag_tells_nothing_of_a_private_file`, `an_ended_share_ends_the_item`, `pages_and_cursors_are_the_same_with_and_without_hidden_items`, `a_foreign_cursor_is_refused` and `tagged_rest_mcp_parity`. Add `GET /tags/{id}/objects` and its tool. Record the time for a tag with 20,000 hidden items.
 
 ## 3. The same tags on a file and its photo, and after a move
 

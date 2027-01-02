@@ -33,6 +33,7 @@ pub(crate) struct CoreTools {
     search: stube_search::ApiHandle,
     instance: crate::household_jobs::InstanceApiHandle,
     notify: stube_notify::http::ApiHandle,
+    tags: stube_tags::ApiHandle,
     settings: crate::settings::ApiHandle,
     activity_public_url: String,
 }
@@ -56,6 +57,7 @@ impl CoreTools {
         search: stube_search::ApiHandle,
         instance: crate::household_jobs::InstanceApiHandle,
         notify: stube_notify::http::ApiHandle,
+        tags: stube_tags::ApiHandle,
         settings: crate::settings::ApiHandle,
         activity_public_url: String,
     ) -> Self {
@@ -67,6 +69,7 @@ impl CoreTools {
             search,
             instance,
             notify,
+            tags,
             settings,
             activity_public_url,
         }
@@ -213,7 +216,7 @@ impl CoreTools {
         action: &str,
         args: Value,
     ) -> Result<Value, Problem> {
-        stube_tags::tools::call(self.context()?, ctx, action, args).await
+        stube_tags::tools::call(self.context()?, &self.tags, ctx, action, args).await
     }
 
     /// Answers one core tool call.

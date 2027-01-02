@@ -247,6 +247,29 @@ it("a_lost_connection_is_not_told_as_an_answer_of_the_server", async () => {
   );
 });
 
+it("a_folder_that_finds_no_room_says_which_storage_is_full", async () => {
+  const server = fakeServer();
+  const send = server.api.fetch.bind(server.api);
+  server.api.fetch = (path, init) =>
+    path === "/api/files/v1/folders"
+      ? Promise.resolve(
+          problem(
+            507,
+            "urn:stube:problem:insufficient-storage",
+            "Insufficient storage",
+            { scope: "household" },
+          ),
+        )
+      : send(path, init);
+  files({}, { server });
+  await openDialog();
+  await addPages(1);
+  await click("Add letter");
+  await says(
+    "The folder Paperwork could not be made. This household's storage is full. Ask a household admin for more space.",
+  );
+});
+
 it("pages_can_be_moved_and_removed", async () => {
   files();
   await openDialog();

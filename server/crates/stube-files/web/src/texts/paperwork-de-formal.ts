@@ -1,3 +1,4 @@
+import { upload } from "./upload-de-formal.ts";
 import { paperwork as du } from "./paperwork-de.ts";
 import type { PaperworkTexts } from "./paperwork-en.ts";
 
@@ -32,6 +33,8 @@ export const paperwork: PaperworkTexts = {
     noName: "Geben Sie einen Namen ein.",
     noFolder: "Wählen Sie einen Ordner.",
     onlyYou: "Nur Sie können sehen, was hier liegt",
+    notMadeFull: (folder, problem) =>
+      `Der Ordner „${folder}“ konnte nicht erstellt werden. ${upload.noSpace(problem)}`,
     folderThere: (folder) =>
       `Den Ordner „${folder}“ gibt es schon. Prüfen Sie, wer ihn sehen kann, und fügen Sie den Brief dann noch einmal hinzu.`,
     notNoted: (name, typed) =>

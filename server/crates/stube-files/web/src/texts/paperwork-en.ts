@@ -1,3 +1,6 @@
+import type { ProblemError } from "@stube/sdk";
+import { upload } from "./upload-en.ts";
+
 const pages = (count: number): string =>
   count === 1 ? "1 page" : `${String(count)} pages`;
 
@@ -85,6 +88,9 @@ export const paperwork = {
       why === null
         ? `The folder ${folder} could not be made. The connection was lost.`
         : `The folder ${folder} could not be made: ${why}`,
+    /** `notMade` when there is no room for it. */
+    notMadeFull: (folder: string, problem: ProblemError): string =>
+      `The folder ${folder} could not be made. ${upload.noSpace(problem)}`,
     folderThere: (folder: string) =>
       `There is a folder ${folder} already. Check who can see it, then add the letter again.`,
     add: "Add letter",

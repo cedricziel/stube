@@ -258,6 +258,9 @@ pub enum AccountError {
          try again in 5 minutes"
     )]
     DeletedJustNow,
+    /// The deletion of the household's data has started, so it cannot come back.
+    #[error("the household cannot be restored any more, because deleting its data has started")]
+    PurgeStarted,
     /// The event of the change could not be written, so the change did not commit.
     #[error("the event of the change could not be written")]
     Event(#[source] stube_sdk::events::EventError),

@@ -39,6 +39,7 @@ void main() {
     double scale = 1,
     bool dark = false,
     StubeLanguage? language,
+    String? full,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -72,6 +73,7 @@ void main() {
                       return result.future;
                     },
                     stop: () => stops++,
+                    fullScope: () => full,
                     close: () => exits++,
                   ),
                 ),
@@ -197,6 +199,37 @@ void main() {
       expect(find.textContaining(words), findsOneWidget);
       expect(find.text('Send'), findsNothing);
       expect(sent, [original]);
+    });
+  }
+
+  for (final (language, scope, words) in [
+    (
+      null,
+      'household',
+      "Your edit stays on this Mac. This household's storage is full. Ask a "
+          'household admin for more space.',
+    ),
+    (
+      null,
+      null,
+      'Your edit stays on this Mac. There is no space left for this upload. '
+          'Ask a household admin.',
+    ),
+    (
+      StubeLanguage.german,
+      'instance',
+      'Deine Änderung bleibt auf diesem Mac. ',
+    ),
+  ]) {
+    testWidgets('an_edit_without_room_says_why ${language?.tag} $scope', (
+      tester,
+    ) async {
+      await open(tester, language: language, full: scope);
+      await tester.tap(find.text(language == null ? 'Send' : 'Senden'));
+      result.complete(EditOutcome.noSpace);
+      await tester.pumpAndSettle();
+      expect(find.textContaining(words), findsOneWidget);
+      expect(find.textContaining('could not confirm'), findsNothing);
     });
   }
 

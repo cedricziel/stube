@@ -1253,6 +1253,32 @@ async fn an_undo_waits_and_ends_what_was_saved_meanwhile() {
 }
 
 #[tokio::test]
+async fn restore_refuses_a_household_whose_purge_started() {
+    let f = Fixture::new().await;
+    let store = HouseholdStore::new(f.db().clone());
+    let households = Households::new(f.db().clone());
+    let home = f.household("Home").await;
+    households.soft_delete(home).await.unwrap();
+    wait_for_undo(&f).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.households SET purge_started_at = now() WHERE id = $1")
+        .bind(home)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let refused = store.restore(home, f.now()).await;
+    assert!(
+        matches!(refused, Err(AccountError::PurgeStarted)),
+        "{refused:?}"
+    );
+    assert_eq!(store.deleted().await.unwrap(), Vec::new());
+    let row = households.get(home).await.unwrap().unwrap();
+    assert!(row.deleted_at.is_some());
+}
+
+#[tokio::test]
 async fn restore_refuses_an_active_or_unknown_household() {
     let f = Fixture::new().await;
     let store = HouseholdStore::new(f.db().clone());

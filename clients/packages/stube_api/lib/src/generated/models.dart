@@ -12208,6 +12208,58 @@ class Tag {
   };
 }
 
+/// Tags to put on objects and to take off them.
+class TagAssignmentChange {
+  const TagAssignmentChange({this.add, required this.objects, this.remove});
+
+  factory TagAssignmentChange.fromJson(Map<String, dynamic> json) =>
+      TagAssignmentChange(
+        add: json['add'] == null
+            ? null
+            : (json['add'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+        objects: (json['objects'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        remove: json['remove'] == null
+            ? null
+            : (json['remove'] as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+      );
+
+  final List<String>? add;
+  final List<String> objects;
+  final List<String>? remove;
+  Map<String, dynamic> toJson() => {
+    if (add != null) 'add': add!.map((item) => item).toList(),
+    'objects': objects.map((item) => item).toList(),
+    if (remove != null) 'remove': remove!.map((item) => item).toList(),
+  };
+}
+
+/// The tags on some objects.
+class TagAssignments {
+  const TagAssignments({required this.items, required this.notFound});
+
+  factory TagAssignments.fromJson(Map<String, dynamic> json) => TagAssignments(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => TaggedObject.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    notFound: (json['not_found'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final List<TaggedObject> items;
+  final List<String> notFound;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'not_found': notFound.map((item) => item).toList(),
+  };
+}
+
 /// What changes about a tag. What is left out stays as it is.
 class TagChange {
   const TagChange({this.colour, this.name});
@@ -12271,6 +12323,58 @@ class TagList {
   final List<Tag> items;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// Something that has a tag.
+class TaggedItem {
+  const TaggedItem({required this.object});
+
+  factory TaggedItem.fromJson(Map<String, dynamic> json) => TaggedItem(
+    object: SummaryDto.fromJson(json['object'] as Map<String, dynamic>),
+  );
+
+  final SummaryDto object;
+  Map<String, dynamic> toJson() => {'object': object.toJson()};
+}
+
+/// One page of what has a tag.
+class TaggedList {
+  const TaggedList({required this.items, this.nextCursor});
+
+  factory TaggedList.fromJson(Map<String, dynamic> json) => TaggedList(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => TaggedItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<TaggedItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// An object and the tags on it that the caller sees.
+class TaggedObject {
+  const TaggedObject({required this.object, required this.tags});
+
+  factory TaggedObject.fromJson(Map<String, dynamic> json) => TaggedObject(
+    object: json['object'] as String,
+    tags: (json['tags'] as List<dynamic>)
+        .map((item) => Tag.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final String object;
+  final List<Tag> tags;
+  Map<String, dynamic> toJson() => {
+    'object': object,
+    'tags': tags.map((item) => item.toJson()).toList(),
   };
 }
 

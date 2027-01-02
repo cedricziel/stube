@@ -181,6 +181,7 @@ assert doc["info"]["version"], doc
 assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
 assert doc["paths"]["/api/v1/tags"]["post"]["operationId"] == "createTag", doc
+assert doc["paths"]["/api/v1/tag-assignments"]["post"]["operationId"] == "changeTagAssignments", doc
 assert doc["paths"]["/api/tables/v1/tables"]["post"]["operationId"] == "createTable"
 assert doc["paths"]["/api/tables/v1/tables/{id}/fields"]["post"]["operationId"] == "addTableField"
 assert doc["paths"]["/api/tables/v1/apps"]["get"]["operationId"] == "listTableApps", doc
@@ -369,6 +370,14 @@ curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/jso
 curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/json' -d '{"name":"Flat"}' \
   "$tag" | grep -q '^401$'
 curl -s -o /dev/null -w '%{http_code}' -X DELETE "$tag" | grep -q '^401$'
+# And reading and changing the tags on objects.
+on="http://127.0.0.1:$port/api/v1/tag-assignments"
+folder="stube:files:folder:0190aa00-0000-7000-8000-000000000001"
+curl -s -o /dev/null -w '%{http_code}' "$on?objects=$folder" | grep -q '^401$'
+curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
+  -d "{\"objects\":[\"$folder\"]}" "$on" | grep -q '^401$'
+# And listing what has a tag.
+curl -s -o /dev/null -w '%{http_code}' "$tag/objects" | grep -q '^401$'
 # Music artist, album, track and cover reads require a signed-in household reader.
 for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
   tracks/0190aa00-0000-7000-8000-000000000001/lyrics \

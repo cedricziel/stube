@@ -48,6 +48,9 @@ enum EditOutcome {
 
   /// Transfer was denied, interrupted, declined or stopped.
   retained,
+
+  /// The server had no room. [ReviewedEdit.fullScope] says whose.
+  noSpace,
 }
 
 /// The owner serializes attempts per binding and retains the draft until
@@ -82,6 +85,11 @@ final class ReviewedEdit {
   final _stopped = Completer<void>();
 
   (OfflineDraft, FilesNode)? _verified;
+
+  /// Which storage the last attempt found full: one of [knownQuotaScopes], or
+  /// null when the server did not say.
+  String? get fullScope => _fullScope;
+  String? _fullScope;
 
   /// Save the observed version before retiring this exact draft.
   Future<void> commitTo(MacJournal journal) async {
@@ -142,6 +150,7 @@ final class ReviewedEdit {
     Future<Directory> Function()? recovery,
     bool resolvingConflict = false,
   }) async {
+    _fullScope = null;
     try {
       var pending = await OfflineDraft.restore(_base);
       final superseded =
@@ -204,6 +213,7 @@ final class ReviewedEdit {
           pending ??
           await OfflineDraft.stage(_base, _folder, _document, local.bytes);
       var sent = false;
+      var full = false;
       final allowed = await draft.withApproval(
         _client,
         active: _active,
@@ -231,8 +241,13 @@ final class ReviewedEdit {
                 onProgress: _onProgress,
               );
           sent = result is UploadCompleted || result is UploadAlreadyPresent;
+          if (result case UploadServerFailure(status: 507, :final scope)) {
+            full = true;
+            _fullScope = scope;
+          }
         },
       );
+      if (full && _active()) return EditOutcome.noSpace;
       if (!allowed || !sent || !_active()) return EditOutcome.retained;
       if (!await _unchanged(review) || !_active()) return EditOutcome.review;
       final body = utf8.encode(draft.body);
@@ -250,6 +265,10 @@ final class ReviewedEdit {
           abortTrigger: _stopped.future,
         ),
       );
+      if (response?.statusCode == 507) {
+        _fullScope = _scopeOf(response!.body);
+        return _active() ? EditOutcome.noSpace : EditOutcome.retained;
+      }
       if (!_active() || response?.statusCode != 200) {
         return EditOutcome.retained;
       }
@@ -261,6 +280,17 @@ final class ReviewedEdit {
           EditOutcome.review;
     } on Exception {
       return EditOutcome.retained;
+    }
+  }
+
+  // A 507 stays one when its problem document cannot be read.
+  String? _scopeOf(String body) {
+    try {
+      final problem = jsonDecode(body);
+      final scope = problem is Map ? problem['scope'] : null;
+      return knownQuotaScopes.contains(scope) ? scope as String : null;
+    } on Exception {
+      return null;
     }
   }
 

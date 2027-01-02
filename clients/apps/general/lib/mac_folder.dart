@@ -604,6 +604,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
             : null,
         close: _closeReview,
         stop: () => _attempt?.stop(),
+        fullScope: () => _attempt?.fullScope,
         send: (approved, progress) =>
             _sending = _exclusive(() => _send(approved, progress)),
       );

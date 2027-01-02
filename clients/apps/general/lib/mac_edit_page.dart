@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/reviewed_edit.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'sharing/share_upload.dart' show ShareProblem;
 import 'texts/hub_texts.dart';
-import 'texts/mac_texts.dart';
 
 /// One account-scoped review.
 /// The sender must compare the approved review with the controller's fresh
@@ -18,6 +18,7 @@ class MacEditPage extends StatefulWidget {
     required this.stop,
     required this.close,
     this.showSibling,
+    this.fullScope,
     this.canSend = true,
     super.key,
   });
@@ -27,6 +28,9 @@ class MacEditPage extends StatefulWidget {
 
   /// Start one foreground attempt and report server-confirmed offsets.
   final Future<EditOutcome> Function(EditConsent, ValueChanged<int>) send;
+
+  /// Which storage the last attempt found full, when the server said.
+  final String? Function()? fullScope;
 
   /// Cancel the current attempt, keeping any uncertain draft.
   final VoidCallback stop;
@@ -104,17 +108,25 @@ class _MacEditPageState extends State<MacEditPage> {
     setState(() => _outcome = EditOutcome.retained);
   }
 
-  String _message(MacTexts says) => switch (_outcome) {
-    final outcome? => says.outcome(outcome),
-    null when _cancel == null => says.replaces,
-    null when _bytes == 0 => says.preparing,
-    null => says.sending(_bytes),
-  };
+  String _message(HubTexts hub) {
+    final says = hub.mac;
+    return switch (_outcome) {
+      // Why, in the words of every other upload that found no room.
+      EditOutcome.noSpace =>
+        '${says.outcome(EditOutcome.noSpace)} '
+            '${hub.transfers.shareProblem(ShareProblem.quota, scope: widget.fullScope?.call())}',
+      final outcome? => says.outcome(outcome),
+      null when _cancel == null => says.replaces,
+      null when _bytes == 0 => says.preparing,
+      null => says.sending(_bytes),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final says = HubTexts.ofScreen(context).mac;
+    final hub = HubTexts.ofScreen(context);
+    final says = hub.mac;
     return Scaffold(
       body: StubeActionPage(
         key: ValueKey(_revision),
@@ -156,7 +168,7 @@ class _MacEditPageState extends State<MacEditPage> {
               Semantics(liveRegion: true, child: Text(says.copyNotShown)),
             if (widget.canSend &&
                 (!_showFailed || _cancel != null || _outcome != null))
-              Semantics(liveRegion: true, child: Text(_message(says))),
+              Semantics(liveRegion: true, child: Text(_message(hub))),
           ],
         ),
         actions: [
