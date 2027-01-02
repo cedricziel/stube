@@ -923,3 +923,441 @@ describe("Home: the photos card", () => {
     expect(open).toHaveBeenCalledWith(album(1).id);
   });
 });
+
+/** An event on the 17th, from `start` to `end`. */
+const event = (n: number, title: string, start: string, end: string) => ({
+  id: `stube:calendar:event:${uuid(n)}`,
+  calendar: `stube:calendar:calendar:${uuid(90)}`,
+  etag: '"1"',
+  title,
+  place: null as string | null,
+  start: new Date(`2027-03-17T${start}`).toISOString(),
+  end: new Date(`2027-03-17T${end}`).toISOString(),
+  all_day: false,
+  repeats: false,
+  first: false,
+  changed: false,
+  recurrence_id: null,
+  too_often: false,
+});
+const chore = (
+  n: number,
+  title: string,
+  due_on: string,
+  assignee: string | null = "a",
+) => ({ id: uuid(n), title, due_on, assignee, revision: 1 });
+
+interface Day {
+  events?: unknown[];
+  incomplete?: boolean;
+  /** The tasks of each list. */
+  lists?: ReturnType<typeof chore>[][];
+  /** Answers in place of the above. */
+  answer?: (url: URL) => Promise<Response> | undefined;
+}
+function day({ events = [], incomplete = false, lists = [], answer }: Day) {
+  const asked: URL[] = [];
+  const respond = (url: URL) => {
+    asked.push(url);
+    const own = answer?.(url);
+    if (own) return own;
+    const list = (items: unknown[], more = {}) =>
+      Promise.resolve(Response.json({ items, next_cursor: null, ...more }));
+    switch (url.pathname) {
+      case "/api/v1/me/households":
+        return list([{ id: "h", name: "Ziel", current: true }]);
+      case "/api/calendar/v1/occurrences":
+        return list(events, { incomplete });
+      case "/api/tasks/v1/chores/due": {
+        const by = url.searchParams.get("by") ?? "";
+        return list(
+          lists
+            .flatMap((tasks, n) =>
+              tasks.map((task) => ({
+                ...task,
+                list_id: uuid(50 + n),
+                list_name: `List ${String(n)}`,
+              })),
+            )
+            .filter(({ due_on }) => due_on <= by)
+            .sort((a, b) => a.due_on.localeCompare(b.due_on)),
+        );
+      }
+    }
+    return undefined;
+  };
+  return { asked, respond };
+}
+const entries = () => [
+  ...(home()?.querySelectorAll<HTMLButtonElement>("[data-today] li button") ??
+    []),
+];
+const entryWords = () =>
+  entries().map((row) => row.textContent.replace(/\s+/g, " ").trim());
+const line = () => home()?.querySelector<HTMLButtonElement>(".today button");
+const there = async () => {
+  await vi.waitFor(() => {
+    expect(entries().length).toBeGreaterThan(0);
+  }, 3000);
+};
+const top = (item: Element | null | undefined) =>
+  item?.getBoundingClientRect().top;
+
+describe("Home: today", () => {
+  const modules = ["calendar", "contacts", "files", "tasks"].map((name) =>
+    app(name, name.charAt(0).toUpperCase() + name.slice(1)),
+  );
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 2, 17, 12, 0));
+  });
+
+  it("today_shows_what_is_left_and_what_is_due", async () => {
+    const { asked, respond } = day({
+      events: [
+        event(1, "Breakfast", "08:00", "09:00"),
+        { ...event(2, "Called off", "13:00", "14:00"), cancelled: true },
+        {
+          ...event(5, "Spring break", "00:00", "00:00"),
+          start: "2027-03-15",
+          end: "2027-03-20",
+          all_day: true,
+        },
+        event(4, "Meeting", "11:30", "13:00"),
+      ],
+      lists: [
+        [
+          chore(10, "Water the plants", "2027-03-17"),
+          chore(11, "Next week", "2027-03-24"),
+          chore(12, "Robin's", "2027-03-10", "stube:core:account:other"),
+        ],
+        [],
+        [
+          chore(13, "Bins", "2027-03-10"),
+          chore(14, "Stairs", "2027-03-01", null),
+        ],
+      ],
+    });
+    const shell = await show(1280, "en", respond, modules);
+    await there();
+
+    expect(entryWords()).toEqual([
+      "Spring break All day",
+      "Meeting 11:30 AM",
+      "Bins Overdue · Mar 10",
+      "Water the plants Due today",
+      "Stairs Overdue · Mar 1 · assigned to nobody",
+    ]);
+    expect(line()?.textContent.trim()).toBe("Today: 2 events, 3 tasks due");
+    const read = asked.find((url) => url.pathname.includes("occurrences"));
+    expect(Object.fromEntries(read?.searchParams ?? [])).toMatchObject({
+      from: "2027-03-17",
+      to: "2027-03-18",
+      shown: "true",
+    });
+
+    const open = vi.spyOn(shell.objects, "open").mockResolvedValue();
+    entries()[1]?.click();
+    entries()[2]?.click();
+    expect(
+      open.mock.calls.map(([to]) => (to as { deep_link: string }).deep_link),
+    ).toEqual([
+      `/calendar/event/${uuid(4)}?day=2027-03-17`,
+      `/tasks/lists/stube:tasks:list:${uuid(52)}`,
+    ]);
+  });
+
+  it("nothing_today_shows_nothing_and_an_app_that_is_off_is_not_asked", async () => {
+    const { asked, respond } = day({
+      events: [event(1, "Breakfast", "08:00", "09:00")],
+      lists: [[chore(11, "Next week", "2027-03-24")]],
+    });
+    await show(1280, "en", respond, modules);
+    await vi.waitFor(() => {
+      expect(asked.some(({ pathname }) => pathname.endsWith("/due"))).toBe(
+        true,
+      );
+    });
+    await settled();
+    expect(home()?.querySelector("[data-today]")).toBeNull();
+    expect(line()).toBeNull();
+    if (view) await unmount(view);
+
+    asked.length = 0;
+    await show(1280, "en", respond, [app("files", "Files")]);
+    await settled();
+    expect(asked.some(({ pathname }) => /calendar|tasks/.test(pathname))).toBe(
+      false,
+    );
+    expect(home()?.querySelector(".today")).toBeNull();
+  });
+
+  it("one_half_that_fails_or_has_holes_leaves_the_other", async () => {
+    const lists = [[chore(13, "Bins", "2027-03-10")]];
+    const events = [event(3, "Choir", "18:30", "20:00")];
+    await show(
+      1280,
+      "en",
+      day({ events, lists, incomplete: true }).respond,
+      modules,
+    );
+    await there();
+    expect(entryWords()).toEqual(["Bins Overdue · Mar 10"]);
+    expect(line()?.textContent.trim()).toBe("Today: 1 task overdue");
+    if (view) await unmount(view);
+
+    const answer = (url: URL) =>
+      url.pathname.startsWith("/api/tasks/")
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : undefined;
+    await show(1280, "en", day({ events, lists, answer }).respond, modules);
+    await there();
+    expect(entryWords()).toEqual(["Choir 6:30 PM"]);
+    expect(document.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it.each([
+    [1280, 1],
+    [320, 1],
+    [320, 2],
+  ])(
+    "nothing_moves_when_today_comes_late at %s px and text times %s",
+    async (width, scale) => {
+      await document.fonts.load('450 13px "Atkinson Hyperlegible Next"');
+      document.documentElement.style.fontSize = `${String(16 * scale)}px`;
+      largeText(scale);
+      let calendar: (() => void) | undefined;
+      const answer = (url: URL) =>
+        url.pathname === "/api/calendar/v1/occurrences"
+          ? new Promise<Response>((done) => {
+              calendar = () => {
+                done(
+                  Response.json({
+                    items: [1, 2, 3, 4, 5, 6].map((n) =>
+                      event(n, `Event ${String(n)}`, "18:30", "20:00"),
+                    ),
+                    next_cursor: null,
+                    incomplete: false,
+                  }),
+                );
+              };
+            })
+          : undefined;
+      const lists = [[1, 2, 3].map((n) => chore(n, "Bins", "2027-03-10"))];
+      const shell = await show(
+        width,
+        "de",
+        day({ lists, answer }).respond,
+        modules,
+      );
+      const tile = () => home()?.querySelector("li button");
+      const before = top(tile());
+      await there();
+      // The tasks came without the slow calendar.
+      expect(entryWords()).toHaveLength(3);
+      expect(top(tile())).toBe(before);
+      const first = top(entries()[0]);
+
+      calendar?.();
+      await vi.waitFor(() => {
+        expect(entries()).toHaveLength(5);
+      });
+      expect(top(tile())).toBe(before);
+      expect(top(entries()[0])).toBe(first);
+      expect(entryWords().slice(3)).toEqual(["Event 1 18:30", "Event 2 18:30"]);
+      const open = vi.spyOn(shell.objects, "open").mockResolvedValue();
+      await page.getByRole("button", { name: "Noch 4 in Calendar" }).click();
+      expect(open.mock.calls[0]?.[0]).toMatchObject({ deep_link: "/calendar" });
+      expect(line()?.textContent.trim()).toBe(
+        "Heute: 6 Termine, 3 Aufgaben überfällig",
+      );
+      expect(home()?.scrollWidth).toBeLessThanOrEqual(width);
+    },
+  );
+
+  it.each(
+    [320, 1280].flatMap((width) => [
+      [width, "calendar and tasks"] as const,
+      [width, "calendar"] as const,
+      [width, "tasks"] as const,
+    ]),
+  )("many_entries_move_no_tile at %s px with %s", async (width, which) => {
+    await document.fonts.load('450 13px "Atkinson Hyperlegible Next"');
+    const thirty = Array.from({ length: 30 }, (_, n) => n);
+    const { respond } = day({
+      events: thirty.map((n) =>
+        event(n, `Event ${String(n)}`, "18:30", "20:00"),
+      ),
+      lists: [thirty.map((n) => chore(n, "Bins", "2027-03-10"))],
+    });
+    const on = ["files", ...which.split(" and ")];
+    await show(
+      width,
+      "de",
+      respond,
+      modules.filter(({ id }) => on.includes(id)),
+    );
+    const tile = () => home()?.querySelector("li button");
+    const before = top(tile());
+    await there();
+    expect(line()?.textContent.trim()).toBe(
+      {
+        "calendar and tasks": "Heute: 9+ Termine, 9+ Aufgaben überfällig",
+        calendar: "Heute: 9+ Termine",
+        tasks: "Heute: 9+ Aufgaben überfällig",
+      }[which],
+    );
+    expect(top(tile())).toBe(before);
+    // Alone, it has to fit what is kept for it too.
+    const kept = line()?.parentElement;
+    expect(line()?.offsetWidth).toBeLessThanOrEqual(kept?.offsetWidth ?? 0);
+    expect(line()?.offsetHeight).toBe(kept?.offsetHeight);
+    const all = which === "calendar and tasks" ? "27" : "25";
+    if (which !== "tasks")
+      await expect
+        .element(page.getByRole("button", { name: `Noch ${all} in Calendar` }))
+        .toBeVisible();
+  });
+
+  it("all_pages_of_the_day_are_read", async () => {
+    const pages = (last: object | null) => (url: URL) => {
+      if (!url.pathname.endsWith("/occurrences")) return undefined;
+      if (url.searchParams.get("cursor") !== "more")
+        return Promise.resolve(
+          Response.json({
+            items: [event(1, "Breakfast", "08:00", "09:00")],
+            next_cursor: "more",
+            incomplete: false,
+          }),
+        );
+      return Promise.resolve(
+        last
+          ? Response.json({
+              items: [event(2, "Choir", "18:30", "20:00")],
+              next_cursor: null,
+              ...last,
+            })
+          : new Response(null, { status: 503 }),
+      );
+    };
+    const lists = [[chore(13, "Bins", "2027-03-10")]];
+    const shown = async (last: object | null) => {
+      if (view) await unmount(view);
+      const answer = pages(last);
+      await show(1280, "en", day({ lists, answer }).respond, modules);
+      await there();
+      return entryWords();
+    };
+    const bins = "Bins Overdue · Mar 10";
+    expect(await shown({ incomplete: false })).toEqual(["Choir 6:30 PM", bins]);
+    expect(await shown({ incomplete: true })).toEqual([bins]);
+    expect(await shown(null)).toEqual([bins]);
+  });
+
+  it.each([
+    ["three tasks", 3],
+    ["no task", 0],
+  ])("late_tasks_find_their_two_places_kept: %s", async (_, count) => {
+    let tasks: (() => void) | undefined;
+    const answer = (url: URL) =>
+      url.pathname.endsWith("/due")
+        ? new Promise<Response>((done) => {
+            tasks = () => {
+              done(
+                Response.json({
+                  items: Array.from({ length: count }, (_, n) => ({
+                    ...chore(n, "Bins", "2027-03-10"),
+                    list_id: uuid(50),
+                    list_name: "Chores",
+                  })),
+                  next_cursor: null,
+                }),
+              );
+            };
+          })
+        : undefined;
+    const events = [1, 2, 3, 4, 5, 6].map((n) =>
+      event(n, `Event ${String(n)}`, "18:30", "20:00"),
+    );
+    await show(1280, "en", day({ events, answer }).respond, modules);
+    await there();
+    const choirs = ["Event 1 6:30 PM", "Event 2 6:30 PM", "Event 3 6:30 PM"];
+    expect(entryWords()).toEqual(choirs);
+    const more = page.getByRole("button", { name: "3 more in Calendar" });
+    await expect.element(more).toBeVisible();
+    const places = entries().map(top);
+
+    tasks?.();
+    await settled();
+    await vi.waitFor(() => {
+      expect(entryWords()).toEqual([
+        ...choirs,
+        ...Array<string>(Math.min(2, count)).fill("Bins Overdue · Mar 10"),
+      ]);
+    });
+    expect(entries().slice(0, 3).map(top)).toEqual(places);
+    await expect.element(more).toBeVisible();
+  });
+
+  it("the_line_leads_to_the_list", async () => {
+    const events = [1, 2, 3, 4, 5].map((n) =>
+      event(n, "Choir", "18:30", "20:00"),
+    );
+    await show(320, "en", day({ events }).respond, modules);
+    await there();
+    line()?.focus();
+    await userEvent.keyboard("{Enter}");
+    const title = home()?.querySelector("[data-today] h2");
+    expect(document.activeElement).toBe(title);
+    const at = title?.getBoundingClientRect();
+    expect(at?.top).toBeGreaterThanOrEqual(0);
+    expect(at?.bottom).toBeLessThan(700);
+  });
+
+  it("today_comes_before_the_files_and_asks_once_for_the_tasks_of_all_lists", async () => {
+    const lists = Array.from({ length: 30 }, (_, n) => [
+      chore(n, "Bins", "2027-03-10"),
+    ]);
+    const { asked, respond } = day({
+      events: [event(3, "Choir", "18:30", "20:00")],
+      lists,
+      answer: (url) =>
+        url.pathname === "/api/v1/search"
+          ? Promise.resolve(Response.json({ items: [hit(1)] }))
+          : undefined,
+    });
+    await show(1280, "en", respond, modules);
+    await there();
+    await loaded();
+    const parts = [...(home()?.querySelectorAll(".parts section") ?? [])];
+    expect(entryWords()).toHaveLength(5);
+    expect(parts.map((part) => part.querySelector("h2")?.textContent)).toEqual([
+      "Today",
+      "Pick up where you left off",
+    ]);
+    expect(line()?.textContent.trim()).toBe("Today: 1 event, 9+ tasks overdue");
+    const tasks = asked.filter(({ pathname }) => pathname.includes("/tasks/"));
+    expect(tasks).toHaveLength(1);
+  });
+
+  it("tasks_beyond_the_first_answer_are_there_too", async () => {
+    const due = (n: number, assignee: string) => ({
+      ...chore(n, "Bins", "2027-03-10", assignee),
+      list_id: uuid(50),
+      list_name: "Chores",
+    });
+    const answer = (url: URL) => {
+      if (!url.pathname.endsWith("/due")) return undefined;
+      const more = url.searchParams.get("cursor") === "more";
+      return Promise.resolve(
+        Response.json({
+          items: [more ? due(2, "a") : due(1, "stube:core:account:other")],
+          next_cursor: more ? null : "more",
+        }),
+      );
+    };
+    await show(1280, "en", day({ answer }).respond, modules);
+    await there();
+    expect(entryWords()).toEqual(["Bins Overdue · Mar 10"]);
+  });
+});

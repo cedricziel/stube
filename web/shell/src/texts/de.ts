@@ -1,5 +1,6 @@
 import type { SnapZone } from "../wm/index.ts";
 import type { Texts } from "./index.ts";
+import { upToNine } from "./up-to-nine.ts";
 
 /** The desktop's texts in German with "du"; `de-formal.ts` has those that differ with "Sie". */
 export const de: Texts = {
@@ -27,6 +28,28 @@ export const de: Texts = {
       line: (count: number, album: string) =>
         `${String(count)} neu in ${album}`,
       open: "Album öffnen",
+    },
+    today: {
+      title: "Heute",
+      line: (events, tasks, overdue) =>
+        `Heute: ${[
+          ...(events
+            ? [`${upToNine(events)} ${events === 1 ? "Termin" : "Termine"}`]
+            : []),
+          ...(tasks
+            ? [
+                `${upToNine(tasks)} ${tasks === 1 ? "Aufgabe" : "Aufgaben"} ${overdue ? "überfällig" : "fällig"}`,
+              ]
+            : []),
+        ].join(", ")}`,
+      more: (count, app) => `Noch ${String(count)} in ${app}`,
+      allDay: "Ganztägig",
+      until: (time) => `Bis ${time}`,
+      birthday: "Geburtstag",
+      untitled: "Termin ohne Titel",
+      overdue: "Überfällig",
+      due: "Heute fällig",
+      nobody: "niemand eingetragen",
     },
     recent: "Mach weiter, wo du warst",
     changed: (age: string) => `Geändert ${age}`,

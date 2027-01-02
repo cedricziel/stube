@@ -42,9 +42,47 @@ Home SHALL be shown at once, and what is read later SHALL NOT move the tiles. Ho
 - **WHEN** the member switches household while Home is reading
 - **THEN** nothing of the old household stays or appears
 
+### Requirement: Today on Home
+
+Home SHALL list what today still holds: the appointments of the calendars the person shows, and the tasks due today or earlier that are theirs or that nobody is assigned to, their own first. At most five SHALL show, two places kept for tasks until these have answered, with the number left and the way to the app. A part that cannot be read, or an incomplete calendar answer, SHALL be left out without a message. Tasks of every list the person can see SHALL count, however many lists there are.
+
+#### Scenario: More than fits
+
+- **WHEN** five appointments are still to come today and three tasks are due
+- **THEN** three appointments and two tasks show, with the way to two more in Calendar and one more in Tasks
+
+#### Scenario: Tasks answer late
+
+- **WHEN** the appointments show and the tasks answer after them, with some due or with none
+- **THEN** at most three appointments show meanwhile and stay where they are, the tasks get the places left, and with none due the three stay until the next read
+
+#### Scenario: A task of nobody
+
+- **WHEN** a due task's assignee has left the household
+- **THEN** it shows after the member's own tasks and says that nobody is assigned
+
+#### Scenario: Tasks cannot be read
+
+- **WHEN** the tasks read fails, or returns 403 `urn:stube:problem:forbidden`
+- **THEN** the appointments show alone and no message appears
+
+#### Scenario: Nothing today
+
+- **WHEN** nothing is left today and no task is due
+- **THEN** neither the list nor the line beside the date shows
+
+### Requirement: The line about today
+
+Beside the date Home SHALL say how many appointments and tasks today holds, more than nine of a kind as "9+", and following it SHALL lead to the list, also for keyboard and screen reader. Its room SHALL be kept, so that nothing moves when it fills in; only a narrow page MAY keep an empty line for it.
+
+#### Scenario: The line fills in
+
+- **WHEN** the line arrives after the greeting at 320 px or 1280 px
+- **THEN** the tiles stay where they are
+
 ### Requirement: Parts of Home do not move
 
-A part that arrives while another is showing SHALL go after it. The recent files SHALL wait at most one second for the photos, so that the photos come first. A click on the pictures of the photos part SHALL open the album, without a further stop for keyboard or screen reader.
+A part that arrives while another is showing SHALL go after it. Today SHALL come first, then the photos, then the recent files, each waiting at most one second for those before it. A click on the pictures of the photos part SHALL open the album, without a further stop for keyboard or screen reader.
 
 #### Scenario: Photos arrive late
 
