@@ -48,12 +48,15 @@ import WatchConnectivity
     )
   }
 
-  /// Tells Dart the name of the zone the device is in now, which Dart cannot find out itself.
+  /// Tells Dart the zone the device is in now. Dart cannot find out its name itself.
   private func registerZone(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: "dev.stube.general/zone", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
+      let zone = TimeZone.autoupdatingCurrent
       result(
-        call.method == "name" ? TimeZone.autoupdatingCurrent.identifier : FlutterMethodNotImplemented)
+        call.method == "now"
+          ? ["name": zone.identifier, "offset": zone.secondsFromGMT()] as [String: Any]
+          : FlutterMethodNotImplemented)
     }
   }
 

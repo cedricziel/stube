@@ -36,12 +36,15 @@ import 'package:stube_ui/stube_ui.dart';
 import '../backup_health.dart';
 import '../checked_copy.dart';
 import '../connect_phone_page.dart';
+import '../device_zone.dart';
 import '../dynamic_apps.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
 import '../files_place.dart';
 import '../files_place_page.dart';
 import '../home/home_page.dart';
+import '../home/home_parts.dart';
+import '../home/home_today.dart';
 import '../household_members_page.dart';
 import '../household_search_page.dart';
 import '../household_switcher.dart';
@@ -230,9 +233,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   bool _recentStale = false;
   bool _photosStale = false;
   bool _appsStale = false;
+  bool _todayStale = false;
   final _homeStale = ValueNotifier(false);
+  final _homeParts = HomeParts();
 
-  /// The households [_recent] and [_newPhotos] were read for.
+  /// The households [_today], [_recent] and [_newPhotos] were read for.
+  String? _todayFor;
   String? _recentFor;
   String? _photosFor;
   Route<void>? _accountRoute;
@@ -242,6 +248,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   NavigatorState? _navigator;
   StubeProblem? _problem;
   String _open = _homeId;
+
+  /// What is on today on Home; [_todayRun] drops the answer of an earlier read.
+  final _today = ValueNotifier<HomeToday?>(null);
+  int _todayRun = 0;
 
   /// The files Home lists; [_recentRun] drops the answer of an earlier read.
   final _recent = ValueNotifier<List<RecentFile>>(const []);
@@ -556,6 +566,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _paired = null;
       _modulesFresh = false;
       _forgetDynamicApps(notify: false);
+      _dropToday();
       _dropRecent();
       _dropNewPhotos();
       _readPlace();
@@ -811,6 +822,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _newPhotosRun++;
     _newPhotos.dispose();
     _homeStale.dispose();
+    _homeParts.dispose();
+    _today.dispose();
     super.dispose();
   }
 
@@ -899,6 +912,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (!mounted || _signingOut || _switching != null) return;
     if (!_hostsPhotos) {
       _dropNewPhotos();
+      _markHome(answered: HomePart.photos);
       return _photosCount.clear();
     }
     final session = widget.session;
@@ -936,12 +950,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               _photosFor == household) {
             _newPhotosRun++;
             _photosStale = true;
-            _markHome();
+            _markHome(answered: HomePart.photos);
           } else if (count == null) {
             // Unconfirmed: the card goes rather than show what may no longer be shared.
             _newPhotosRun++;
             _newPhotos.value = null;
-            _markHome();
+            _markHome(answered: HomePart.photos);
           } else {
             _newestAlbum = newest;
             if (_open != _homeId) return count;
@@ -1104,6 +1118,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _behind = null;
     setState(() => _open = next);
     if (next == _homeId) {
+      _homeParts.begin();
+      unawaited(_loadToday());
       unawaited(_loadRecent());
       // What was seen in Photos since is gone from the card.
       _countPhotos(throttled: false);
@@ -1142,19 +1158,30 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _markHome();
   }
 
-  void _markHome() => _homeStale.value =
-      (_recentStale && _recent.value.isNotEmpty) ||
-      (_photosStale && _newPhotos.value != null) ||
-      (_appsStale && _dynamicApps.isNotEmpty);
+  void _markHome({HomePart? answered}) {
+    _homeParts.update({
+      if (_today.value != null) HomePart.today,
+      if (_newPhotos.value != null) HomePart.photos,
+      if (_recent.value.isNotEmpty) HomePart.files,
+    }, answered: answered);
+    _homeStale.value =
+        (_todayStale && _today.value != null) ||
+        (_recentStale && _recent.value.isNotEmpty) ||
+        (_photosStale && _newPhotos.value != null) ||
+        (_appsStale && _dynamicApps.isNotEmpty);
+  }
 
-  void _retryHome() {
-    unawaited(_loadRecent());
+  /// Reads Home again while it shows; done when its two lists were read.
+  Future<void> _readHomeAgain() {
+    _homeParts.begin(moving: false);
+    final lists = Future.wait([_loadToday(), _loadRecent()]);
     _countPhotos(throttled: false);
     if (_modules.value case final modules? when _modulesFresh) {
       _refreshDynamicApps(modules);
     } else {
       unawaited(_refresh());
     }
+    return lists;
   }
 
   void _dropDynamicApps({bool notify = true}) {
@@ -1287,6 +1314,91 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       !_ended &&
       !session.tokens.serverConfirmedRevocation;
 
+  void _dropToday() {
+    _todayRun++;
+    _today.value = null;
+    _todayStale = false;
+    _markHome();
+  }
+
+  /// Reads what is on today. A half that fails is left out, and a refused one keeps the day.
+  Future<void> _loadToday() async {
+    final session = widget.session;
+    final household = session.tokens.household;
+    final calendar = _hostsCalendar;
+    final tasks = _hostsTasks;
+    final known = household != null && (calendar || tasks);
+    if (!known || household != _todayFor) _dropToday();
+    if (!known) return _markHome(answered: HomePart.today);
+    _todayFor = household;
+    final run = ++_todayRun;
+    bool current() =>
+        mounted &&
+        run == _todayRun &&
+        identical(session, widget.session) &&
+        session.tokens.household == household;
+    final now = widget.now();
+    final zone = await deviceZone();
+    if (!current()) return;
+    final day = zone == null ? now : now.toUtc().add(zone.offset);
+    final api = sessionApiClient(
+      session,
+      httpClient: _http,
+      isCurrent: current,
+      onAuthenticationFailure: _endSession,
+    );
+    var refused = false;
+    Future<List<T>> half<T>(Future<List<T>> reading) async {
+      try {
+        return await reading;
+      } on Object catch (error) {
+        refused = refused || _refusedOnly(error, session);
+        return [];
+      }
+    }
+
+    final (events, due) = await (
+      half<TodayEvent>(
+        calendar && zone != null
+            ? todaysEvents(api, now: now, day: day, timeZone: zone.name)
+            : Future.value(const []),
+      ),
+      half<TodayTask>(
+        tasks
+            ? todaysTasks(api, accountId: session.record.accountId, day: day)
+            : Future.value(const []),
+      ),
+    ).wait;
+    if (!current()) return;
+    _todayStale = refused && _today.value != null;
+    if (!_todayStale) {
+      _today.value = events.isEmpty && due.isEmpty
+          ? null
+          : HomeToday(events: events, tasks: due);
+    }
+    _markHome(answered: HomePart.today);
+  }
+
+  void _openTodaysEvent(TodayEvent event) {
+    _tabChoices++;
+    final contact = event.birthday && _hostsContacts
+        ? contactPath(event.id)
+        : null;
+    final path = eventPath(event.id, '?day=${event.day}');
+    if (contact != null) {
+      unawaited(_showWebRoute('contacts', contact));
+    } else if (path != null) {
+      unawaited(_showWebRoute('calendar', path));
+    } else {
+      _selectDestination('calendar');
+    }
+  }
+
+  void _openTodaysTask(TodayTask task) {
+    _tabChoices++;
+    _showTasks('/lists/stube:tasks:list:${task.listId}');
+  }
+
   void _dropRecent() {
     _recentRun++;
     _recent.value = const [];
@@ -1300,7 +1412,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (!_hostsFiles || household == null || household != _recentFor) {
       _dropRecent();
     }
-    if (!_hostsFiles || household == null) return;
+    if (!_hostsFiles || household == null) {
+      return _markHome(answered: HomePart.files);
+    }
     _recentFor = household;
     final run = ++_recentRun;
     final session = widget.session;
@@ -1319,7 +1433,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     } on Object catch (error) {
       if (current() && _refusedOnly(error, session)) {
         _recentStale = true;
-        _markHome();
+        _markHome(answered: HomePart.files);
         return;
       }
       // The part stays away; the greeting and the apps do not depend on it.
@@ -1327,7 +1441,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (!current()) return;
     _recentStale = false;
     _recent.value = found;
-    _markHome();
+    _markHome(answered: HomePart.files);
   }
 
   void _dropNewPhotos() {
@@ -1350,7 +1464,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (album == null || household == null) {
       _newPhotos.value = null;
       _photosStale = false;
-      _markHome();
+      _markHome(answered: HomePart.photos);
       return;
     }
     bool current() =>
@@ -1381,7 +1495,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         shown != null &&
         (news == null || shown.albumId == album.id)) {
       _photosStale = true;
-      _markHome();
+      _markHome(answered: HomePart.photos);
       return;
     }
     _photosStale = false;
@@ -1394,7 +1508,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             changedAt: album.changedAt,
             news: news,
           );
-    _markHome();
+    _markHome(answered: HomePart.photos);
   }
 
   Future<void> _openRecent(RecentFile file) async {
@@ -2078,6 +2192,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _accountWork++;
     _modulesFresh = false;
     _forgetDynamicApps();
+    _dropToday();
     _dropRecent();
     _dropNewPhotos();
     _dropNotices();
@@ -2453,10 +2568,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       unawaited(widget.webSession.settle());
       unawaited(_refresh());
       _readPlace();
+      if (_open == _homeId) _homeParts.begin();
       // On Home the card must not outlive the access behind it, so the count is read anew.
       _countPhotos(throttled: _open != _homeId);
       // Read apart from the app list: a file no longer shared must leave even if that fails.
       if (_open == _homeId && _switching == null && !_signingOut) {
+        unawaited(_loadToday());
         unawaited(_loadRecent());
       }
       unawaited(_discovery?.refresh(DiscoveryTrigger.foreground));
@@ -2733,7 +2850,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (outcome != HouseholdSwitch.switched) {
       _startNotices();
       if (_open == _homeId) {
+        _homeParts.begin();
         _countPhotos(throttled: false);
+        unawaited(_loadToday());
         unawaited(_loadRecent());
       }
     }
@@ -2811,6 +2930,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _retireMounts(notify: false);
     _modules.value = null;
     if (!refused) {
+      _dropToday();
       _dropRecent();
       _dropNewPhotos();
     }
@@ -2837,6 +2957,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     var open = _open;
     final wasOpen = _open;
     final hadFiles = _hostsFiles;
+    final hadToday = (_hostsCalendar, _hostsTasks);
     if (open != _homeId &&
         open != _settingsId &&
         !found.any((m) => m.id == open)) {
@@ -2865,13 +2986,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     _deliverShared();
     _deliverSharedFiles();
+    final entered = before == null || wasOpen != _open;
+    if (_open == _homeId && entered) _homeParts.begin();
     _countPhotos();
     _startNotices();
     _refreshDynamicApps(items);
-    // Read the files when what Home shows changes; a return reads them on its own.
-    if (_open == _homeId &&
-        (before == null || wasOpen != _open || hadFiles != _hostsFiles)) {
+    // Read a list when what Home shows changes; a return reads them on its own.
+    if (_open == _homeId && (entered || hadFiles != _hostsFiles)) {
       unawaited(_loadRecent());
+    }
+    if (_open == _homeId &&
+        (entered || hadToday != (_hostsCalendar, _hostsTasks))) {
+      unawaited(_loadToday());
     }
   }
 
@@ -3091,6 +3217,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           onShownAgain: () => unawaited(notices.count(throttled: true)),
         ),
     ];
+    String? nameOf(String id) => [
+      for (final module in modules)
+        if (module.id == id) module.name,
+    ].firstOrNull;
     final home = HomePage(
       name: account.name?.trim() ?? '',
       now: widget.now,
@@ -3115,7 +3245,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         ),
       ],
       stale: _homeStale,
-      onRetry: _retryHome,
+      onRetry: () => unawaited(_readHomeAgain()),
+      onRefresh: _readHomeAgain,
+      parts: _homeParts,
+      today: _today,
+      todayApps: (
+        calendar: _hostsCalendar ? nameOf('calendar') : null,
+        tasks: _hostsTasks ? nameOf(_tasksId) : null,
+      ),
+      openEvent: _openTodaysEvent,
+      openTask: _openTodaysTask,
+      openApp: _selectDestination,
       photos: _newPhotos,
       openAlbum: (photos) => _showPhotos('/album/${photos.albumId}'),
       recent: _recent,

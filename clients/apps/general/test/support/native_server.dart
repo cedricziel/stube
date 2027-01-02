@@ -37,6 +37,14 @@ class NativeServer extends http.BaseClient {
   /// Whether the server has ended the account's sign-in: reads answer 401 and a refresh is refused.
   bool revoked = false;
 
+  /// What Calendar and Tasks say about today, a status to refuse one of them, and the reads.
+  List<Map<String, Object?>> occurrences = [];
+  List<Map<String, Object?>> dueTasks = [];
+  int? occurrencesStatus;
+  int? dueTasksStatus;
+  Completer<void>? holdToday;
+  final todayReads = <Uri>[];
+
   /// A status for the manifest or the session, or null to answer.
   int? manifestStatus;
   int? sessionStatus;
@@ -535,6 +543,19 @@ class NativeServer extends http.BaseClient {
               'thumb_v': 'v1',
             },
           ],
+        }, request);
+      case '/api/calendar/v1/occurrences':
+      case '/api/tasks/v1/chores/due':
+        todayReads.add(request.url);
+        final events = path.contains('calendar');
+        final items = events ? occurrences : dueTasks;
+        final status = events ? occurrencesStatus : dueTasksStatus;
+        if (holdToday case final held?) await held.future;
+        if (status != null) return _problem(status, request);
+        return _json({
+          'items': items,
+          'next_cursor': null,
+          if (events) 'incomplete': false,
         }, request);
       case '/api/v1/search':
         (request.url.queryParameters.containsKey('query') ? searches : browses)

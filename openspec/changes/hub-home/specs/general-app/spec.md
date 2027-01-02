@@ -54,7 +54,7 @@ Below the tiles Home SHALL list what today still holds: the appointments of the 
 
 Under the date Home SHALL say how many appointments and tasks today holds, more than nine of a kind as "9+", and following it SHALL lead to the list, also for a screen reader. Its room SHALL be kept, so that nothing moves when Today fills in.
 
-#### Scenario: Today fills in late
+#### Scenario: The line fills in
 
 - **WHEN** Today arrives after the greeting
 - **THEN** the tiles stay where they are
@@ -63,3 +63,12 @@ Under the date Home SHALL say how many appointments and tasks today holds, more 
 
 - **WHEN** nothing is left today and no task is due
 - **THEN** neither the list nor the line shows
+
+### Requirement: Parts of Hub's Home do not move
+
+A part of Home that arrives while another is showing SHALL go after it. Today SHALL come first, then the photos, then the recent files, each waiting at most one second for those before it. Home SHALL be read again on return to it, on return to the app and on a pull.
+
+#### Scenario: Today arrives late
+
+- **WHEN** the recent files are showing and Today arrives after them
+- **THEN** Today goes after the files and the file rows stay where they are

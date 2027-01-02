@@ -26,8 +26,13 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.stube.general/zone")
             .setMethodCallHandler { call, result ->
                 // Dart cannot find out the name of the zone itself.
-                if (call.method == "name") result.success(TimeZone.getDefault().id)
-                else result.notImplemented()
+                if (call.method == "now") {
+                    val zone = TimeZone.getDefault()
+                    val offset = zone.getOffset(System.currentTimeMillis()) / 1000
+                    result.success(mapOf("name" to zone.id, "offset" to offset))
+                } else {
+                    result.notImplemented()
+                }
             }
         documentPicker = DocumentPicker(this, flutterEngine.dartExecutor.binaryMessenger)
         val shared = SharedText(flutterEngine.dartExecutor.binaryMessenger, appLinkDomain())

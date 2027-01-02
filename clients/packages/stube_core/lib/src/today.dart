@@ -72,16 +72,18 @@ String _day(DateTime at) =>
     '${at.day.toString().padLeft(2, '0')}';
 
 /// What the calendars this person shows still have for today: whole days and birthdays first,
-/// then by start. The day and the times are those of [timeZone], an IANA name. Empty when the
+/// then by start. [day] is today in [timeZone], an IANA name, and the times are by its clock.
+/// Dart's own clock may still be in the zone the app started in. Empty when the
 /// server left something out, because nobody can rely on a day with holes.
 Future<List<TodayEvent>> todaysEvents(
   StubeClient api, {
   required DateTime now,
+  required DateTime day,
   required String timeZone,
 }) async {
   final calendar = CalendarApi(api);
-  final today = _day(now);
-  final tomorrow = _day(DateTime(now.year, now.month, now.day + 1));
+  final today = _day(day);
+  final tomorrow = _day(DateTime(day.year, day.month, day.day + 1));
   final found = <CalendarOccurrence>[];
   final cursors = <String>{};
   String? cursor;
@@ -137,15 +139,15 @@ TodayEvent _event(CalendarOccurrence event, String today) {
 /// The time as written, without its offset: that is what a clock in the asked zone shows.
 DateTime _clock(String time) => DateTime.parse(time.substring(0, 19));
 
-/// The tasks that are due by today: those of [accountId], then those that nobody was given,
+/// The tasks that are due by [day], which is today: those of [accountId], then those that nobody was given,
 /// which nobody else would be told about. Each keeps the server's order. A server that does
 /// not know the question answers with a problem, which is thrown.
 Future<List<TodayTask>> todaysTasks(
   StubeClient api, {
   required String accountId,
-  required DateTime now,
+  required DateTime day,
 }) async {
-  final today = _day(now);
+  final today = _day(day);
   // Every page: a task that is missing without a word would be missed.
   final found = await TasksApi(api)
       .listDueChoresAll(by: today, limit: 200)
