@@ -81,7 +81,7 @@ On the web, right-click a task or a list to open its actions. On a touch screen,
 
 ## Find a task
 
-Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. On the web, the list opens at the task you selected and marks it. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results. Deleted tasks and those in lists that only you see do not appear.
+Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. The list opens at the task you selected and marks it. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results. Deleted tasks and those in lists that only you see do not appear.
 
 ## Use your lists in the app for reminders
 

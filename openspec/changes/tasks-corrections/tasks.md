@@ -56,4 +56,4 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 ## 11. The address of a task
 
 - [x] 11.1 Web: `address.test.ts` covers the row in view, the mark, the focus and what has no row; `a_task_opens_at_its_row` in `objects.test.ts` covers search and `today_shows_what_is_left_and_what_is_due` covers Home.
-- [ ] 11.2 Hub: the native Tasks screen does the same, from Home and from search.
+- [x] 11.2 Hub: the native Tasks screen does the same. `a_found_task_is_in_view_and_marked`, `the_keyboard_goes_on_from_the_found_task`, `a_touch_on_the_found_task_still_does_what_it_says`, `a_list_opens_as_usual_without_a_task_to_show` and `a_task_being_changed_keeps_its_place` cover the row and search; `an_event_opens_its_short_view_and_a_task_its_list` covers Home.

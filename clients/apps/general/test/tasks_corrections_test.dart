@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
@@ -2117,4 +2117,142 @@ void main() {
     expect(shown(t), 'home');
     expect(find.text('Retry the unconfirmed change first.'), findsOneWidget);
   });
+
+  final found = find.byKey(const ValueKey('found-task'));
+
+  /// The task whose row is marked.
+  String? marked(WidgetTester t) {
+    if (found.evaluate().isEmpty) return null;
+    if (t.widget<Material>(found).color!.a == 0) return null;
+    final tile = find.descendant(of: found, matching: find.byType(ListTile));
+    return (t.widget<ListTile>(tile).title! as Text).data;
+  }
+
+  /// Tasks enough to fill several screens, the last of them done.
+  void many() => server.items.addAll([
+    for (var at = 0; at < 40; at++)
+      {'id': 't$at', 'label': 'Task $at', 'checked': at == 39, 'revision': 1},
+  ]);
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('a_found_task_is_in_view_and_marked at $scale', (t) async {
+      final semantics = t.ensureSemantics();
+      final focused = <Object?>[];
+      t.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(
+        SystemChannels.accessibility,
+        (message) async {
+          if (message case {'type': 'focus', 'nodeId': final int id}) {
+            focused.add(id);
+          }
+          return null;
+        },
+      );
+      many();
+      server.hits = [
+        {..._hit('item', 'Task 30', '/tasks/shopping'), 'id': _item('t30')},
+        {..._hit('chore', 'Bins', '/tasks/shopping'), 'id': _chore('bins')},
+      ];
+      await open(t, textScale: scale);
+      for (final title in ['Task 30', 'Bins']) {
+        await searchFor(t, title);
+
+        expect(marked(t), title);
+        final row = t.getRect(found);
+        final page = t.getRect(find.byType(ListView).last);
+        expect(row.top, greaterThanOrEqualTo(page.top));
+        expect(row.bottom, lessThanOrEqualTo(page.bottom));
+        expect(focused.last, t.getSemantics(find.text(title).last).id);
+
+        // The next touch ends it, and no row moves.
+        final before = t.getRect(find.text(title).last);
+        final touch = await t.startGesture(
+          page.centerLeft + const Offset(4, 0),
+        );
+        await touch.up();
+        await t.pump();
+        expect(marked(t), isNull);
+        expect(t.getRect(find.text(title).last), before);
+      }
+      expect(t.takeException(), isNull);
+      t.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(
+        SystemChannels.accessibility,
+        null,
+      );
+      semantics.dispose();
+    });
+  }
+
+  testWidgets('the_keyboard_goes_on_from_the_found_task', (t) async {
+    many();
+    server.hits = [
+      {..._hit('item', 'Task 30', '/tasks/shopping'), 'id': _item('t30')},
+    ];
+    await open(t);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await searchFor(t, 'Task 30');
+    await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    expect(marked(t), 'Task 30');
+
+    await t.sendKeyEvent(LogicalKeyboardKey.tab);
+    await t.pumpAndSettle();
+
+    expect(marked(t), isNull);
+    final at = FocusManager.instance.primaryFocus!.context!;
+    expect(at.findAncestorWidgetOfExactType<TextButton>(), isNotNull);
+    expect(
+      at.findAncestorWidgetOfExactType<ListTile>()?.title,
+      isA<Text>().having((title) => title.data, 'words', 'Task 30'),
+    );
+  });
+
+  testWidgets('a_touch_on_the_found_task_still_does_what_it_says', (t) async {
+    many();
+    server.hits = [
+      {..._hit('item', 'Task 30', '/tasks/shopping'), 'id': _item('t30')},
+    ];
+    await open(t);
+    await searchFor(t, 'Task 30');
+
+    await t.tap(find.descendant(of: found, matching: find.text('Done')));
+    await t.pumpAndSettle();
+
+    expect(
+      server.items.singleWhere((row) => row['id'] == 't30')['checked'],
+      isTrue,
+    );
+    expect(marked(t), isNull);
+  });
+
+  testWidgets('a_list_opens_as_usual_without_a_task_to_show', (t) async {
+    many();
+    server.hits = [
+      {..._hit('item', 'Task 39', '/tasks/shopping'), 'id': _item('t39')},
+      {..._hit('item', 'Deleted', '/tasks/shopping'), 'id': _item('gone')},
+    ];
+    await open(t);
+    for (final title in ['Task 39', 'Deleted']) {
+      await searchFor(t, title);
+      expect(shown(t), 'home');
+      expect(marked(t), isNull);
+      expect(find.text('Mlik'), findsOneWidget);
+      expect(find.byType(StubeMessageBlock), findsNothing);
+    }
+  });
+
+  testWidgets('a_task_being_changed_keeps_its_place', (t) async {
+    many();
+    server.hits = [
+      {..._hit('item', 'Task 30', '/tasks/shopping'), 'id': _item('t30')},
+    ];
+    await open(t);
+    await edit(t, 'Mlik');
+    await searchFor(t, 'Task 30');
+
+    expect(marked(t), isNull);
+    expect(find.widgetWithText(TextField, 'Mlik'), findsOneWidget);
+  });
 }
+
+String _item(String id) => 'stube:tasks:item:$id';
+String _chore(String id) => 'stube:tasks:chore:$id';
