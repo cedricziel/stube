@@ -13,14 +13,14 @@ use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::{
-    EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, typed_handler,
+    EnqueueRequest, ErrorCode, JobCtx, JobError, JobKind, JobOutcome, JobPayload, typed_handler,
 };
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::{
     Components, Content, ObjectBuilder, Ref, Required, Response as ApiResponse, Schema, Type,
 };
 use stube_sdk::route::{RouteMeta, ScopeLevel};
-use stube_sdk::scope::TxScope;
+use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::search::{
     DocumentPage, DocumentSource, Facet, FacetFilter, IndexDocument, MAX_BODY_BYTES, Search,
     SearchHit, SearchPage, SearchQuery, SearchSource,
@@ -664,7 +664,7 @@ impl Place {
     }
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, sqlx::FromRow, Clone, PartialEq)]
 struct SearchRow {
     id: Uuid,
     kind: String,
@@ -680,11 +680,11 @@ struct SearchRow {
 }
 
 async fn page_rows(
-    tx: &mut stube_sdk::HouseholdTx,
+    tx: &mut HouseholdTx,
     after: Uuid,
     kind: Kind,
 ) -> Result<Vec<SearchRow>, Problem> {
-    stube_sdk::db::sqlx::query_as::<_, SearchRow>(
+    sqlx::query_as::<_, SearchRow>(
         "SELECT id, kind, name, version, space_id, origin, size, media_type, blob_hash, \
                 created_at, modified_at FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id > $1 AND kind = $2 \
@@ -899,22 +899,10 @@ async fn index_node(
     scope: &TxScope,
     request: IndexRequest,
 ) -> Result<(), Problem> {
+    let search = ctx.search().map_err(|error| Problem::internal(&error))?;
     let mut tx = ctx.begin(scope).await?;
-    // FOR SHARE waits for a writer that bumped the version but has not committed: its
-    // enqueue found this job pending and added none, so a read of the old version would
-    // lose the wake-up.
-    let row = stube_sdk::db::sqlx::query_as::<_, SearchRow>(
-        "SELECT id, kind, name, version, space_id, origin, size, media_type, blob_hash, \
-                created_at, modified_at FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = $1 FOR SHARE",
-    )
-    .bind(request.id.uuid())
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    let Some(row) = row else {
-        ctx.search()
-            .map_err(|error| Problem::internal(&error))?
+    let Some(node) = read_node(&mut tx, request.id.uuid()).await? else {
+        search
             .remove(
                 &mut tx,
                 &request.id,
@@ -925,38 +913,84 @@ async fn index_node(
         tx.commit().await?;
         return Ok(());
     };
-    let kind = Kind::parse(&row.kind)?;
-    let id = GlobalId::from_parts("files", kind.segment(), row.id)
+    let kind = Kind::parse(&node.row.kind)?;
+    let id = GlobalId::from_parts("files", kind.segment(), node.row.id)
         .map_err(|error| Problem::internal(&error))?;
-    let live = Chain::load(&mut tx, row.id)
-        .await?
-        .is_some_and(|chain| chain.is_live());
-    if live && !is_mac_helper(&row.name) {
-        // The lock above keeps the values at the version of the row.
-        let paperwork = crate::paperwork::load(&mut tx, &[row.id])
-            .await?
-            .remove(&row.id);
-        let Indexed { document, lost } = document(ctx, scope, row, paperwork).await?;
-        report_lost(u64::from(lost));
-        ctx.search()
-            .map_err(|error| Problem::internal(&error))?
-            .index(&mut tx, document)
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-    } else {
-        ctx.search()
-            .map_err(|error| Problem::internal(&error))?
+    if !node.live || is_mac_helper(&node.row.name) {
+        search
             .remove(
                 &mut tx,
                 &id,
-                removal_revision(row.version.max(request.revision))
+                removal_revision(node.row.version.max(request.revision))
                     .map_err(|error| Problem::internal(&error))?,
             )
             .await
             .map_err(|error| Problem::internal(&error))?;
+        tx.commit().await?;
+        return Ok(());
+    }
+    tx.commit().await?;
+    // Outside a transaction: reading the file takes connections of its own, and a writer of
+    // the node need not wait for it.
+    let Indexed { document, lost } =
+        document(ctx, scope, node.row.clone(), node.paperwork.clone()).await?;
+    let mut tx = ctx.begin(scope).await?;
+    if read_node(&mut tx, node.row.id).await?.as_ref() == Some(&node) {
+        report_lost(u64::from(lost));
+        search
+            .index(&mut tx, document)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    } else {
+        // What was read no longer holds, and not every change need have asked for a run.
+        // Where the change's own job still waits, this is merged into it.
+        let again = index_request(&request.id, request.revision)
+            .map_err(|error| Problem::internal(&error))?;
+        ctx.jobs()
+            .map_err(|error| Problem::internal(&error))?
+            .enqueue(&mut tx, again)
+            .await
+            .map_err(JobError::into_problem)?;
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// What a node's document is made of, as one transaction saw it.
+#[derive(PartialEq)]
+struct Node {
+    row: SearchRow,
+    live: bool,
+    paperwork: Option<Paperwork>,
+}
+
+/// The node `id` as it is now, or `None` once it is gone.
+async fn read_node(tx: &mut HouseholdTx, id: Uuid) -> Result<Option<Node>, Problem> {
+    // FOR SHARE waits for a writer that bumped the version but has not committed: its
+    // enqueue found this job pending and added none, so a read of the old version would
+    // lose the wake-up.
+    let row = sqlx::query_as::<_, SearchRow>(
+        "SELECT id, kind, name, version, space_id, origin, size, media_type, blob_hash, \
+                created_at, modified_at FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1 FOR SHARE",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let live = Chain::load(tx, row.id)
+        .await?
+        .is_some_and(|chain| chain.is_live());
+    // The lock above keeps the values at the version of the row.
+    let paperwork = crate::paperwork::load(tx, &[row.id]).await?.remove(&row.id);
+    Ok(Some(Node {
+        row,
+        live,
+        paperwork,
+    }))
 }
 
 #[derive(Debug, thiserror::Error)]

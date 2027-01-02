@@ -45,7 +45,12 @@ use uuid::Uuid;
 
 /// A database with the core's and Files' migrations applied.
 pub async fn migrated() -> TestDb {
-    let test_db = TestDb::new().await.unwrap();
+    migrated_on(5).await
+}
+
+/// [`migrated`] with a pool of `connections`.
+pub async fn migrated_on(connections: u32) -> TestDb {
+    let test_db = TestDb::with_max_connections(connections).await.unwrap();
     migrate(
         test_db.db(),
         &[
@@ -368,6 +373,17 @@ pub fn context_with_recorders(
     blobs: Arc<dyn Blobs>,
     section: serde_json::Value,
 ) -> (ModuleCtx, Arc<RecordedEvents>, Arc<RecordedJobs>) {
+    context_recording(db, blobs, section, Arc::new(TestSearch))
+}
+
+/// [`context_with_recorders`] whose documents go to `search`.
+#[must_use]
+pub fn context_recording(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    section: serde_json::Value,
+    search: Arc<dyn Search>,
+) -> (ModuleCtx, Arc<RecordedEvents>, Arc<RecordedJobs>) {
     let events = Arc::new(RecordedEvents::default());
     let jobs = Arc::new(RecordedJobs::default());
     let manifest: Manifest = stube_files::Files::default().manifest();
@@ -395,7 +411,7 @@ pub fn context_with_recorders(
     .service::<dyn Events>(Capability::Events, events_service)
     .service::<dyn Activity>(Capability::Activity, Arc::new(TestActivity))
     .service::<()>(Capability::Mcp, Arc::new(()))
-    .service::<dyn Search>(Capability::Search, Arc::new(TestSearch))
+    .service::<dyn Search>(Capability::Search, search)
     .service::<dyn stube_sdk::scratch::Scratch>(
         Capability::Scratch,
         Arc::new(stube_testkit::fakes::TempScratch::new()),
