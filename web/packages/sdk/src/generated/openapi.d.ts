@@ -3944,6 +3944,22 @@ export interface paths {
         patch: operations["updateTag"];
         trace?: never;
     };
+    "/api/v1/tags/{id}/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTagged"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ui/desktop": {
         parameters: {
             query?: never;
@@ -8604,6 +8620,17 @@ export interface components {
          * @enum {string}
          */
         TagColour: "red" | "orange" | "green" | "teal" | "blue" | "purple" | "grey";
+        /** @description Something that has a tag. */
+        TaggedItem: {
+            object: components["schemas"]["SummaryDto"];
+        };
+        /** @description One page of what has a tag. */
+        TaggedList: {
+            /** @description What the caller can open, the newest tagged first. */
+            items: components["schemas"]["TaggedItem"][];
+            /** @description The cursor of the next page; null on the last page. */
+            next_cursor?: string | null;
+        };
         /** @description An object and the tags on it that the caller sees. */
         TaggedObject: {
             /** @description The global ID of the object. */
@@ -29951,6 +29978,81 @@ export interface operations {
             };
             /** @description Invalid request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTagged: {
+        parameters: {
+            query?: {
+                /** @description The next_cursor of the page before */
+                cursor?: string;
+                /** @description The length of the page, 1 to 200; 50 without it */
+                limit?: number;
+                /** @description Only objects of this type, such as files/file */
+                type?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The tag's full ID, `stube:core:tag:<uuid>`; the UUID alone is not found */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What has the tag, without what the caller cannot open */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaggedList"];
+                };
+            };
+            /** @description The type or the cursor is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The tag does not exist for the caller */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

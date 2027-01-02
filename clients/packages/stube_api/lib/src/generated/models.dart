@@ -12326,6 +12326,39 @@ class TagList {
   };
 }
 
+/// Something that has a tag.
+class TaggedItem {
+  const TaggedItem({required this.object});
+
+  factory TaggedItem.fromJson(Map<String, dynamic> json) => TaggedItem(
+    object: SummaryDto.fromJson(json['object'] as Map<String, dynamic>),
+  );
+
+  final SummaryDto object;
+  Map<String, dynamic> toJson() => {'object': object.toJson()};
+}
+
+/// One page of what has a tag.
+class TaggedList {
+  const TaggedList({required this.items, this.nextCursor});
+
+  factory TaggedList.fromJson(Map<String, dynamic> json) => TaggedList(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => TaggedItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<TaggedItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 /// An object and the tags on it that the caller sees.
 class TaggedObject {
   const TaggedObject({required this.object, required this.tags});
