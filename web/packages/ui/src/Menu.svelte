@@ -41,18 +41,16 @@
   } = $props();
 
   let menu: HTMLElement | undefined = $state();
-  const iconed = $derived(items.some((item) => item.icon));
+  const iconed = $derived(
+    items.some((item) => item.icon ?? item.checked !== undefined),
+  );
   let restore = false;
   const typeAhead = new TypeAhead();
 
-  const entries = (): HTMLElement[] =>
-    menu
-      ? [
-          ...menu.querySelectorAll<HTMLElement>(
-            "[role=menuitem]:not(:disabled)",
-          ),
-        ]
-      : [];
+  // Every button of the menu is an item of one kind or the other.
+  const entries = (): HTMLElement[] => [
+    ...(menu?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? []),
+  ];
 
   /** What has the focus in the menu's own tree: a module is in a shadow root. */
   const focused = (): Element | null =>
@@ -167,9 +165,13 @@
     {#if item.danger && i > 0 && !items[i - 1]?.danger}
       <div class="separator" role="separator"></div>
     {/if}
+    {const icon = $derived(
+      item.checked ? "check" : item.checked === false ? undefined : item.icon,
+    )}
     <button
       type="button"
-      role="menuitem"
+      role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+      aria-checked={item.checked}
       tabindex="-1"
       aria-keyshortcuts={item.hint}
       class={{ danger: item.danger }}
@@ -179,7 +181,7 @@
         item.onselect();
       }}
     >
-      {#if item.icon}<Icon name={item.icon} size="sm" />
+      {#if icon}<Icon name={icon} size="sm" />
       {:else if iconed}<span class="no-icon"></span>{/if}
       {item.label}
       {#if item.hint}<span class="hint" aria-hidden="true">
@@ -269,7 +271,7 @@
       display: none;
     }
   }
-  [role="menuitem"] {
+  button {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -284,12 +286,12 @@
     text-align: start;
     cursor: pointer;
   }
-  [role="menuitem"]:hover:not(:disabled),
-  [role="menuitem"]:focus-visible {
+  button:hover:not(:disabled),
+  button:focus-visible {
     outline: none;
     background: var(--surface-hover);
   }
-  [role="menuitem"]:disabled {
+  button:disabled {
     color: var(--ink-disabled);
     cursor: not-allowed;
   }
@@ -302,7 +304,7 @@
     background: var(--line);
   }
   @media (pointer: coarse) {
-    [role="menuitem"] {
+    button {
       min-height: var(--touch-target);
     }
   }
