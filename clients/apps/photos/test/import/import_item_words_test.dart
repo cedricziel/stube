@@ -171,7 +171,11 @@ void main() {
 
     test('a_storage_reason_with_a_scope_reads_as_the_storage_reason', () {
       final r = read('held', reason: 'insufficient_storage:household');
-      expect(r.detail, 'Not enough space in Stube. Free some, then retry.');
+      expect(
+        r.detail,
+        'Your household’s Stube storage is full. Ask the people in your '
+        'household to free up space, then retry.',
+      );
     });
 
     test('a_reason_the_app_does_not_know_never_shows_its_code', () {

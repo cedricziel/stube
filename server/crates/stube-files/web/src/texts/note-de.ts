@@ -119,7 +119,10 @@ export const note: NoteTexts = {
       `Dein Text ist vielleicht schon in „${title}“, aber Stube hat das nie bestätigt. Er ist noch hier, in der Liste der Notizen.`,
     gone: "Du kannst diese Notiz nicht mehr öffnen.",
     viewOnly: "Du kannst diese Notiz ansehen, aber nicht ändern.",
-    full: "Es ist nicht genug Speicherplatz frei.",
+    full: (problem) =>
+      problem.extensions["scope"] === undefined
+        ? "Es ist nicht genug Speicherplatz frei."
+        : upload.noSpace(problem),
     other: (title) => `Der Server meldet: „${title}“`,
   },
   rescue: {

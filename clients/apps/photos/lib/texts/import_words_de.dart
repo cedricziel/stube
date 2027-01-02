@@ -333,6 +333,18 @@ class GermanImportWords extends ImportWords {
       'In Stube ist nicht genug Platz. Schaffe Platz und versuche es dann noch einmal.',
       'In Stube ist nicht genug Platz. Schaffen Sie Platz und versuchen Sie es dann noch einmal.',
     ),
+    'insufficient_storage:account' => _say(
+      'Dein Speicher in Stube ist voll. Gib Speicher frei und versuche es dann noch einmal.',
+      'Ihr Speicher in Stube ist voll. Geben Sie Speicher frei und versuchen Sie es dann noch einmal.',
+    ),
+    'insufficient_storage:household' => _say(
+      'Der Speicher eures Haushalts in Stube ist voll. Bitte die Leute in deinem Haushalt, Platz zu schaffen, und versuche es dann noch einmal.',
+      'Der Speicher Ihres Haushalts in Stube ist voll. Bitten Sie die Personen in Ihrem Haushalt, Platz zu schaffen, und versuchen Sie es dann noch einmal.',
+    ),
+    'insufficient_storage:instance' => _say(
+      'Der Stube-Server ist voll. Bitte die Person, die dein Stube betreibt, Platz zu schaffen, und versuche es dann noch einmal.',
+      'Der Stube-Server ist voll. Bitten Sie die Person, die Ihr Stube betreibt, Platz zu schaffen, und versuchen Sie es dann noch einmal.',
+    ),
     'sign_in_required' || 'access' => _say(
       'Melde dich wieder an, dann geht es weiter.',
       'Melden Sie sich wieder an, dann geht es weiter.',

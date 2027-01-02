@@ -207,6 +207,24 @@ export function dayText(taken: string, locale?: string): string {
       }).format(day);
 }
 
+/** The heading of a day, "Sun 12 July"; with its year where nothing above it says the year. */
+export const dayLabel = (
+  date: string,
+  locale: string | undefined,
+  year = false,
+  month: "long" | "short" = "long",
+): string =>
+  new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    day: "numeric",
+    month,
+    ...(year && { year: "numeric" }),
+  }).format(new Date(`${date}T12:00:00`));
+
+/** The height of a day's heading in px, for a line of body text of `line` px. */
+export const dayHead = (spaceUnit: number, line: number): number =>
+  Math.max(spaceUnit / 2, Math.ceil(line * 1.1) + 4);
+
 /**
  * What an asset is called: its kind and when it was taken, to the minute, in the viewer's locale.
  * Without a capture date it is the day the timeline shows it under, never a time.

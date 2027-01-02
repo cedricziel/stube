@@ -78,8 +78,11 @@ Future<void> watchOnce(Pair pair) async {
       }
       rethrow;
     }
+    final full = spaceWords(error);
     stdout.writeln(
-      error is StubeProblem
+      full != null
+          ? '$full Edits stay on this computer. Will retry.'
+          : error is StubeProblem
           ? 'Server unavailable. Will retry.'
           : 'Offline. Edits pending. Will retry.',
     );

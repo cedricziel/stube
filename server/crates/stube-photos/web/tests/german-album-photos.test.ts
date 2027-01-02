@@ -56,6 +56,7 @@ describe("The photos of an album in German", () => {
       "Auswählen",
       "Zu Album hinzufügen",
       "Zu Favoriten F",
+      "In Dateien öffnen",
       "Aus Album entfernen",
     ])
       expect(offered()).toContain(label);
