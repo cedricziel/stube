@@ -5,5 +5,5 @@ open_clip_torch==2.32.0
 transformers==5.27.1
 huggingface_hub==2.8.0
 tokenizers==0.23.3
-onnx==1.22.0
+onnx==1.24.0
 onnxruntime==1.32.0
