@@ -20,12 +20,14 @@
     summary,
     customEmpty = false,
     onFiltersChange,
+    onopen,
   }: {
     rows?: readonly Row[];
     loading?: boolean;
     summary?: { scope: string; cells: Readonly<Record<string, string>> };
     customEmpty?: boolean;
     onFiltersChange?: (filters: Record<string, string>) => void;
+    onopen?: (row: Row) => void;
   } = $props();
 
   const columns: TableColumn<Row>[] = [
@@ -69,6 +71,7 @@
   }}
   {...summary ? { summary } : {}}
   {loading}
+  {...onopen ? { onopen, openLabel: (row: Row) => `Open ${row.name}` } : {}}
   selection={selected}
   onSelectionChange={(value: readonly string[]) => (selected = value)}
   onExport={() => (exported = true)}

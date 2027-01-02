@@ -689,7 +689,9 @@
       hasMore={nextCursor !== null && !moreFailed}
       onLoadMore={() => void loadRows(false)}
       rowKey={(row: Row) => row.id}
-      actionHeader={t.table.row}
+      onopen={(row: Row) => void openRow(row)}
+      openLabel={(row: Row) => t.table.openThis(rowSummary(row, table.fields))}
+      {opening}
     >
       {#snippet empty()}
         {#if appliedFilter}
@@ -701,16 +703,6 @@
             description={writer ? t.table.start : t.table.noRows}
           />
         {/if}
-      {/snippet}
-      {#snippet actions(row: Row)}
-        <Button
-          variant="quiet"
-          loading={opening === row.id}
-          aria-label={t.table.openThis(rowSummary(row, table.fields))}
-          onclick={() => void openRow(row)}
-        >
-          {t.table.open}
-        </Button>
       {/snippet}
     </Table>
   {/if}

@@ -27,6 +27,11 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 - **THEN** the rows are on the first screen, and the filter and the sort order wait behind **Filter and sort**
 - **AND** each that is set is named above the rows, such as "Price: 12.30", with a choice that removes it
 
+#### Scenario: Open a row
+- **WHEN** a member presses a row anywhere on the web, or its first value with the keyboard
+- **THEN** the row opens, and closing it returns the focus to its first value
+- **AND** no column holds only a button, and a row without a first value shows "Open row" and what the row is called
+
 #### Scenario: A filter that finds nothing
 - **WHEN** no row matches the filter on the web
 - **THEN** the page says that no row matches, and does not call the table empty
