@@ -68,6 +68,7 @@ The default image follows the `main` branch. Before you keep anything important 
 
 - [Let people sign in with an account they already have](docs/sign-in-providers.md)
 - [Help someone who is locked out](docs/operations/account-recovery.md)
+- [Bring back a deleted household](docs/operations/deleted-household.md)
 - [Free disk space nothing uses any more](docs/unused-file-cleanup.md)
 
 ## How it's built

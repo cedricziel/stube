@@ -25,6 +25,18 @@ pub struct HouseholdInfo {
     pub version: i64,
 }
 
+/// A household that is deleted, as whoever runs the server lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DeletedHousehold {
+    /// The household's id.
+    pub id: HouseholdId,
+    /// Its name.
+    pub name: String,
+    /// When it was deleted.
+    pub deleted_at: OffsetDateTime,
+}
+
 /// A member as the household lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -243,6 +255,58 @@ impl HouseholdStore {
         end_access(&mut tx, household, now).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Brings a deleted household back and ends every way in to it again, so
+    /// nothing left from a deletion before this rule works. Returns its name.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotFound`] for an unknown or active household.
+    pub async fn restore(
+        &self,
+        household: HouseholdId,
+        now: OffsetDateTime,
+    ) -> Result<String, AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        let name: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM core.households WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
+        )
+        .bind(household)
+        .fetch_optional(tx.conn())
+        .await?;
+        let name = name.ok_or(AccountError::NotFound)?;
+        end_access(&mut tx, household, now).await?;
+        sqlx::query("UPDATE core.households SET deleted_at = NULL WHERE id = $1")
+            .bind(household)
+            .execute(tx.conn())
+            .await?;
+        tx.commit().await?;
+        Ok(name)
+    }
+
+    /// The deleted households, newest deletion first.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::Db`] when the database fails.
+    pub async fn deleted(&self) -> Result<Vec<DeletedHousehold>, AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        let rows: Vec<(HouseholdId, String, OffsetDateTime)> = sqlx::query_as(
+            "SELECT id, name, deleted_at FROM core.households WHERE deleted_at IS NOT NULL \
+             ORDER BY deleted_at DESC, id DESC",
+        )
+        .fetch_all(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, name, deleted_at)| DeletedHousehold {
+                id,
+                name,
+                deleted_at,
+            })
+            .collect())
     }
 
     /// The members of `household`, by display name.
