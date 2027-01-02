@@ -29,7 +29,7 @@ The sweep reads every table with a column `household_id` in the schema `core` an
 - instance scope, when it may select and delete there. This includes the access audit, whose trigger refuses a household's own transaction;
 - otherwise a transaction of that household. Module tables, settings and records have no instance policy.
 
-Rows go in batches of 10,000, each with its own commit, because a long write holds back the events of the whole server (#1355). Tables that refer to themselves or to each other go in one statement.
+Rows go in batches of 1,000, each with its own commit, because a long write holds back the events of the whole server (#1355). Tables that refer to themselves or to each other go in one statement, which may take ten minutes instead of the usual 30 seconds. Such a table needs an index on the column that refers to it, or the check of the foreign key reads the whole household for each row; `m_files.nodes` gets one. 200,000 files and folders then take about 8 seconds.
 
 Deleting members and access rows writes new rows through triggers. So the sweep repeats until one pass finds every table empty. After ten passes it gives up, and the next run tries again.
 

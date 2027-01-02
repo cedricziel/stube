@@ -351,6 +351,7 @@ void main() {
           ['/calendar/agenda', '/calendar/event/{id}', '/calendar/subscribe'],
           const <String>[],
         ),
+        ('tasks', ['/tasks/lists/{id}'], const <String>[]),
       ])
         ModuleItem.fromJson({
           ...navModule(id, id),
@@ -380,6 +381,60 @@ void main() {
         module: 'calendar',
         path: '/subscribe',
       ));
+    });
+
+    const id = '0190aa00-0000-7000-8000-000000000001';
+    const list = '/lists/stube:tasks:list:$id';
+
+    test('a_task_in_its_list_and_an_appointment_on_its_day_are_read', () {
+      for (final path in [list, '$list?task=$id']) {
+        for (final text in [path, path.replaceAll(':', '%3A')]) {
+          final found = page('$origin/app/tasks$text');
+          expect(found?.module, 'tasks');
+          expect(Uri.decodeComponent(found!.path), path);
+          expect(itemPage('$origin/app/tasks$text', origin, modules), found);
+        }
+      }
+      for (final path in ['/event/$id', '/event/$id?day=2028-02-29']) {
+        expect(page('$origin/app/calendar$path'), (
+          module: 'calendar',
+          path: path,
+        ));
+        expect(
+          itemPage('$origin/app/calendar$path', origin, modules)?.path,
+          path,
+        );
+      }
+      // Another page of an app is none of the two.
+      expect(itemPage('$origin/app/calendar/agenda', origin, modules), isNull);
+    });
+
+    test('any_other_query_is_refused', () {
+      for (final path in [
+        'tasks$list?',
+        'tasks$list?task=',
+        'tasks$list?task=milk',
+        'tasks$list?task=stube:tasks:item:$id',
+        'tasks$list?task=$id&q=tax',
+        'tasks$list?q=tax&task=$id',
+        'tasks$list?task=$id&task=$id',
+        'tasks$list?task=$id#x',
+        'tasks$list#x?task=$id',
+        'tasks$list?task=$id%0A',
+        'tasks$list?day=2028-02-29',
+        'tasks/lists/home?task=$id',
+        'calendar/event/$id?day=',
+        'calendar/event/$id?day=2027-02-29',
+        'calendar/event/$id?day=2027-13-01',
+        'calendar/event/$id?day=2027-1-1',
+        'calendar/event/$id?day=2027-01-01T00:00',
+        'calendar/event/$id?task=$id',
+        'calendar/event/mine?day=2028-02-29',
+        'calendar/agenda?day=2028-02-29',
+      ]) {
+        expect(page('$origin/app/$path'), isNull, reason: path);
+      }
+      expect(page('https://other.example.org/app/tasks$list?task=$id'), isNull);
     });
 
     test('other_addresses_are_not_pages', () {

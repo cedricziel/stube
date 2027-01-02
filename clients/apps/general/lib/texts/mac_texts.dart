@@ -473,6 +473,7 @@ class EnglishMacTexts extends MacTexts {
       'Files received the reviewed copy. A newer edit remains on this Mac.',
     EditOutcome.review => 'Review both copies before sending again. Your local edit is still on this Mac.',
     EditOutcome.retained => 'Your edit stays on this Mac. Hub could not confirm whether Files received it. Check both copies before sending again.',
+    EditOutcome.noSpace => 'Your edit stays on this Mac.',
   };
   @override
   String unreadableNote(String name) =>

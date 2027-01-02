@@ -47,7 +47,7 @@ pub(crate) const CORE_DB_0010: Migration = Migration {
     sql: include_str!("../migrations/0010_backup_recorder.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 16] = [
+static CORE_DB_MIGRATIONS: [Migration; 17] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -119,6 +119,11 @@ static CORE_DB_MIGRATIONS: [Migration; 16] = [
         version: 16,
         name: "module_packages",
         sql: include_str!("../migrations/0016_module_packages.sql"),
+    },
+    Migration {
+        version: 17,
+        name: "household_purge_started",
+        sql: include_str!("../migrations/0017_household_purge_started.sql"),
     },
 ];
 

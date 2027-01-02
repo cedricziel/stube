@@ -3896,6 +3896,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tag-assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readTagAssignments"];
+        put?: never;
+        post: operations["changeTagAssignments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tags": {
         parameters: {
             query?: never;
@@ -3926,6 +3942,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["updateTag"];
+        trace?: never;
+    };
+    "/api/v1/tags/{id}/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTagged"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/ui/desktop": {
@@ -8561,6 +8593,22 @@ export interface components {
             /** @description Its name. */
             name: string;
         };
+        /** @description Tags to put on objects and to take off them. */
+        TagAssignmentChange: {
+            /** @description The IDs of the tags to put on all of them. */
+            add?: string[];
+            /** @description 1 to 100 global IDs of objects of any kind. */
+            objects: string[];
+            /** @description The IDs of the tags to take off all of them. */
+            remove?: string[];
+        };
+        /** @description The tags on some objects. */
+        TagAssignments: {
+            /** @description The objects that the caller can open, in the order of the request. */
+            items: components["schemas"]["TaggedObject"][];
+            /** @description The others, whether they exist or not. */
+            not_found: string[];
+        };
         /** @description What changes about a tag. What is left out stays as it is. */
         TagChange: {
             colour?: components["schemas"]["TagColour"] | null;
@@ -8572,6 +8620,24 @@ export interface components {
          * @enum {string}
          */
         TagColour: "red" | "orange" | "green" | "teal" | "blue" | "purple" | "grey";
+        /** @description Something that has a tag. */
+        TaggedItem: {
+            object: components["schemas"]["SummaryDto"];
+        };
+        /** @description One page of what has a tag. */
+        TaggedList: {
+            /** @description What the caller can open, the newest tagged first. */
+            items: components["schemas"]["TaggedItem"][];
+            /** @description The cursor of the next page; null on the last page. */
+            next_cursor?: string | null;
+        };
+        /** @description An object and the tags on it that the caller sees. */
+        TaggedObject: {
+            /** @description The global ID of the object. */
+            object: string;
+            /** @description The caller's private tags and those of the household, by name. */
+            tags: components["schemas"]["Tag"][];
+        };
         /** @description The caller's private tags and those of the household, by name. */
         TagList: {
             /** @description All of them. */
@@ -29482,6 +29548,155 @@ export interface operations {
             };
         };
     };
+    readTagAssignments: {
+        parameters: {
+            query: {
+                /** @description 1 to 100 global IDs of any kind, with commas between */
+                objects: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tags on each object */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagAssignments"];
+                };
+            };
+            /** @description Not 1 to 100 global IDs */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeTagAssignments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagAssignmentChange"];
+            };
+        };
+        responses: {
+            /** @description The tags on each object now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagAssignments"];
+                };
+            };
+            /** @description The objects or tags are not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A guest uses private tags only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A tag does not exist for the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has 5,000 items under one tag */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listTags: {
         parameters: {
             query?: never;
@@ -29763,6 +29978,81 @@ export interface operations {
             };
             /** @description Invalid request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTagged: {
+        parameters: {
+            query?: {
+                /** @description The next_cursor of the page before */
+                cursor?: string;
+                /** @description The length of the page, 1 to 200; 50 without it */
+                limit?: number;
+                /** @description Only objects of this type, such as files/file */
+                type?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The tag's full ID, `stube:core:tag:<uuid>`; the UUID alone is not found */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What has the tag, without what the caller cannot open */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaggedList"];
+                };
+            };
+            /** @description The type or the cursor is not valid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The tag does not exist for the caller */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

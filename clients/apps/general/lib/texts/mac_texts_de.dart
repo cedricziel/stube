@@ -286,6 +286,10 @@ class GermanMacTexts extends MacTexts {
       'Deine Änderung bleibt auf diesem Mac. Hub weiß nicht, ob sie in Dateien angekommen ist. Sieh dir beide Fassungen an, bevor du noch einmal sendest.',
       'Ihre Änderung bleibt auf diesem Mac. Hub weiß nicht, ob sie in Dateien angekommen ist. Sehen Sie sich beide Fassungen an, bevor Sie noch einmal senden.',
     ),
+    EditOutcome.noSpace => _say(
+      'Deine Änderung bleibt auf diesem Mac.',
+      'Ihre Änderung bleibt auf diesem Mac.',
+    ),
   };
   @override
   String unreadableNote(String name) =>

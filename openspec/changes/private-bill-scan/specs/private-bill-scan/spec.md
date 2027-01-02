@@ -91,6 +91,7 @@ Files SHALL accept a JPEG or PNG and text from the device's offline text recogni
 
 - **WHEN** a guarded write fails or access is revoked
 - **THEN** Files stops and identifies the potentially incomplete folder
+- **AND** when the server answered `insufficient-storage`, Files says which storage is full, in the words of an upload
 - **AND** a replay with the same Idempotency-Key uses Files replay and a fresh attempt creates a new folder without overwriting the first
 
 ### Requirement: Recognize the selected image on this device

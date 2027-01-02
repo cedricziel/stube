@@ -76,6 +76,7 @@ async fn retry_keyed_replay_hides_after_access_ends_and_refuses_another_run() {
     // Access ends; the same key still answers only the hidden run and starts nothing.
     let revision = table.collection_revision().await;
     table.set_reader(&principal, revision, false).await;
+    hold_job(&w, first_job).await;
     let before = snapshot(&w, first).await;
     let replay = retry_rest(&w, &user, first, Some(key));
     assert_status(&replay, 200);

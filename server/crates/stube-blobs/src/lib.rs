@@ -20,6 +20,7 @@ pub mod handle;
 pub mod layout;
 pub mod marker;
 pub mod orphans;
+mod purge;
 pub mod read;
 mod refs;
 pub mod reservation;
