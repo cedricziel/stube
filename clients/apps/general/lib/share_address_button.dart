@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -21,7 +23,9 @@ mixin AddressSharing<T extends StatefulWidget> on State<T> {
     key: key ?? ValueKey(address),
     builder: (button) => IconButton(
       tooltip: label ?? HubTexts.ofScreen(button).shareAddress(appName),
-      onPressed: enabled && !_sharing ? () => _share(button, address) : null,
+      onPressed: enabled && !_sharing
+          ? () => unawaited(shareAddress(button, address))
+          : null,
       icon: const Icon(Icons.share),
     ),
   );
@@ -41,7 +45,9 @@ mixin AddressSharing<T extends StatefulWidget> on State<T> {
         )
       : null;
 
-  Future<void> _share(BuildContext button, String address) async {
+  /// Opens the system share sheet for [address], anchored to [button]. Does nothing while another
+  /// one is open.
+  Future<void> shareAddress(BuildContext button, String address) async {
     if (_sharing) return;
     final box = button.findRenderObject() as RenderBox;
     setState(() {

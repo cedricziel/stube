@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules_index.dart';
@@ -34,12 +35,11 @@ ModuleItem _module(
   version: version,
 );
 
-ModuleHostMode _browserOnly(ModuleItem module) => ModuleHostMode.browser;
-
 Future<void> _pump(
   WidgetTester tester, {
   required List<ModuleItem> modules,
-  ModuleHostMode Function(ModuleItem)? hostModeOf,
+  bool Function(ModuleItem)? opensInHub,
+  ValueChanged<ModuleItem>? openInHub,
   Uri? origin,
   ModuleBrowserLauncher? launch,
   Future<void> Function(ModuleItem)? turnOn,
@@ -61,7 +61,8 @@ Future<void> _pump(
       body: ModulesIndex(
         modules: modules,
         serverOrigin: origin ?? _origin,
-        hostModeOf: hostModeOf ?? _browserOnly,
+        opensInHub: opensInHub ?? (_) => false,
+        openInHub: openInHub,
         openInBrowser: launch ?? (url) async => true,
         turnOn: turnOn,
       ),
@@ -71,6 +72,14 @@ Future<void> _pump(
 
 Finder _openButton(String module) =>
     find.bySemanticsLabel('Open $module in browser');
+
+/// Opens the menu of [app] and chooses [action] in it.
+Future<void> _choose(WidgetTester tester, String app, String action) async {
+  await tester.tap(find.byTooltip('Actions for $app'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(action));
+  await tester.pumpAndSettle();
+}
 
 Finder _turnOn(String module) => find.bySemanticsLabel('Turn on $module');
 
@@ -88,7 +97,7 @@ void main() {
     );
     expect(find.text('No modules are turned on'), findsNothing);
     expect(find.text('Calendar'), findsOneWidget);
-    expect(_openButton('calendar'), findsNothing);
+    expect(find.byTooltip('Actions for Calendar'), findsNothing);
 
     await tester.tap(_turnOn('Calendar'));
     await tester.pump();
@@ -132,7 +141,8 @@ void main() {
       turnOn: (_) async =>
           throw const StubeProblem(type: 'x', title: 'Denied', status: 403),
     );
-    await tester.tap(find.text('Im Browser öffnen'));
+    await tester.tap(find.text('Dateien'));
+    await tester.pump();
     await tester.tap(find.text('Einschalten'));
     await tester.pump();
 
@@ -144,12 +154,9 @@ void main() {
       unorderedEquals([
         'Apps filtern',
         'Dateien',
-        'Browser · Version 1.0',
-        startsWith('https://'),
-        'Im Browser öffnen',
+        'Öffnet im Browser',
         'Die App Dateien konnte nicht im Browser geöffnet werden.',
         'Noch einmal versuchen',
-        'Kurzbefehl-Link kopieren',
         'Kalender',
         'In diesem Haushalt ausgeschaltet',
         'Einschalten',
@@ -251,10 +258,10 @@ void main() {
     await tester.enterText(field, '  COrD ');
     await tester.pump();
     expect(find.text('Records'), findsOneWidget);
-    expect(find.byTooltip('Copy Files address'), findsNothing);
+    expect(find.text('Files'), findsNothing);
     await tester.enterText(field, 'MUSIC');
     await tester.pump();
-    expect(find.byTooltip('Copy Records address'), findsOneWidget);
+    expect(find.text('Records'), findsOneWidget);
     expect(find.text('musicbox'), findsNothing);
     await tester.tap(find.byTooltip('Clear module filter'));
     await tester.pump();
@@ -277,8 +284,8 @@ void main() {
     await tester.enterText(find.byType(TextField), 'music');
     await tester.pumpAndSettle();
     final copy = find.descendant(
-      of: find.byTooltip('Copy Music address'),
-      matching: find.byIcon(Icons.copy),
+      of: find.byTooltip('Actions for Music'),
+      matching: find.byType(StubeIcon),
     );
     final button = Focus.of(tester.element(copy));
     button.requestFocus();
@@ -306,7 +313,7 @@ void main() {
     await tester.pump();
     await _pump(tester, modules: [files]);
     expect(find.text('No matching modules'), findsOneWidget);
-    expect(find.byTooltip('Share Music address'), findsNothing);
+    expect(find.byTooltip('Actions for Music'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(find.text('Files'), findsOneWidget);
@@ -349,14 +356,14 @@ void main() {
       launch: (_) async => fail('Share must not open the browser'),
     );
     mounting = false;
-    final share = find.byTooltip('Share Music address');
     final rect = tester.getRect(
-      find.ancestor(of: share, matching: find.byType(IconButton)),
+      find.ancestor(
+        of: find.byTooltip('Actions for Music'),
+        matching: find.byType(PopupMenuButton<VoidCallback>),
+      ),
     );
-    expect(calls, isEmpty);
-    await tester.tap(share);
-    await tester.tap(find.byTooltip('Share Files address'));
-    await tester.pump();
+    await _choose(tester, 'Music', 'Share link');
+    await _choose(tester, 'Files', 'Share link');
     expect(calls.single.method, 'share');
     expect(calls.single.arguments, {
       'text': 'https://home.example.org:8443/app/music',
@@ -369,8 +376,7 @@ void main() {
     await tester.pumpAndSettle();
     final error = find.text("Couldn't open the share sheet. Try again.");
     expect(error, findsOneWidget);
-    await tester.tap(share);
-    await tester.pumpAndSettle();
+    await _choose(tester, 'Music', 'Share link');
     expect(calls, hasLength(2));
     expect(error, findsNothing);
     expect(clipboard, isEmpty);
@@ -401,14 +407,11 @@ void main() {
       textScale: 2,
     );
     expect(calls, isEmpty);
-    final copy = find.text('Copy shortcut link');
-    await tester.tap(copy);
-    await tester.pumpAndSettle();
+    await _choose(tester, 'Photos', 'Copy shortcut link');
     expect(find.text("Couldn't copy the shortcut link."), findsOneWidget);
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    await tester.tap(copy);
-    await tester.pumpAndSettle();
+    await _choose(tester, 'Photos', 'Copy shortcut link');
     expect(find.text('Shortcut link copied'), findsOneWidget);
     expect(calls, hasLength(2));
     for (final call in calls) {
@@ -432,12 +435,21 @@ void main() {
         _module('../files', name: 'Invalid'),
       ],
     );
+    expect(find.byTooltip('Actions for Invalid'), findsNothing);
+    await tester.tap(find.byTooltip('Actions for notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy link'), findsOneWidget);
     expect(find.text('Copy shortcut link'), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
     await _pump(
       tester,
       modules: [_module('photos', name: 'Photos')],
       origin: Uri.parse('https://${'a' * 2048}.example.org'),
     );
+    await tester.tap(find.byTooltip('Actions for Photos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy link'), findsOneWidget);
     expect(find.text('Copy shortcut link'), findsNothing);
   });
 
@@ -457,10 +469,8 @@ void main() {
       modules: [_module('notes', name: 'Notes')],
       launch: (_) async => fail('Copy must not launch Notes'),
     );
-    expect(find.byTooltip('Copy Notes address'), findsOneWidget);
     expect(calls, isEmpty);
-    await tester.tap(find.text('Copy shortcut link'));
-    await tester.pumpAndSettle();
+    await _choose(tester, 'Notes', 'Copy shortcut link');
     expect(calls.single.method, 'Clipboard.setData');
     final args = calls.single.arguments as Map<Object?, Object?>;
     final inbox = SharedLinkInbox();
@@ -473,7 +483,9 @@ void main() {
   testWidgets('desktop_keeps_the_web_address_only', (tester) async {
     platform(TargetPlatform.linux);
     await _pump(tester, modules: [_module('photos', name: 'Photos')]);
-    expect(find.byTooltip('Copy Photos address'), findsOneWidget);
+    await tester.tap(find.byTooltip('Actions for Photos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy link'), findsOneWidget);
     expect(find.text('Copy shortcut link'), findsNothing);
   });
 
@@ -510,14 +522,11 @@ void main() {
     );
     mounting = false;
     expect(calls, isEmpty);
-    final copy = find.byTooltip('Copy Music address');
-    await tester.tap(copy);
-    await tester.pumpAndSettle();
+    await _choose(tester, 'Music', 'Copy link');
     expect(find.text("Couldn't copy the app address."), findsOneWidget);
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    await tester.tap(copy);
-    await tester.pumpAndSettle();
+    await _choose(tester, 'Music', 'Copy link');
     expect(find.text('App address copied'), findsOneWidget);
     expect(calls, hasLength(2));
     for (final call in calls) {
@@ -528,46 +537,62 @@ void main() {
     }
   });
 
-  testWidgets('index_lists_web_and_native_modules', (tester) async {
+  testWidgets('a_tap_opens_the_app_in_hub_where_hub_has_it', (tester) async {
+    final shown = <String>[];
+    final opened = <Uri>[];
     await _pump(
       tester,
       modules: [
         _module('photos', version: '0.4.2', name: 'Photos', icon: 'photos'),
-        _module('files', version: '1.2.0', name: 'Files'),
+        _module('recipes', version: '1.2.0', name: 'Recipes'),
+        _module('notes', nav: false),
       ],
-      hostModeOf: (module) =>
-          module.id == 'photos' ? ModuleHostMode.native : ModuleHostMode.web,
+      opensInHub: (module) => module.id != 'recipes',
+      openInHub: (module) => shown.add(module.id),
+      launch: (url) async {
+        opened.add(url);
+        return true;
+      },
+    );
+    // Only what a person can use: no version, no address and no way the app runs.
+    expect(
+      [
+        for (final text in tester.widgetList<Text>(
+          find.descendant(
+            of: find.byType(ListTile),
+            matching: find.byType(Text),
+          ),
+        ))
+          text.data,
+      ],
+      ['notes', 'Opens in browser', 'Photos', 'Recipes', 'Opens in browser'],
     );
 
-    expect(find.text('Files'), findsOneWidget);
-    expect(find.text('Web · Version 1.2.0'), findsOneWidget);
-    expect(find.text('https://home.example.org/app/files'), findsOneWidget);
-    expect(find.text('Photos'), findsOneWidget);
-    expect(find.text('Native · Version 0.4.2'), findsOneWidget);
-    expect(find.text('https://home.example.org/app/photos'), findsOneWidget);
-    // By name, as the web shell orders them.
-    expect(
-      tester.getTopLeft(find.text('Files')).dy,
-      lessThan(tester.getTopLeft(find.text('Photos')).dy),
-    );
-    expect(
-      find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'photos'),
-      findsOneWidget,
-    );
+    await tester.tap(find.text('Photos'));
+    await tester.pumpAndSettle();
+    expect(shown, ['photos']);
+    expect(opened, isEmpty);
+
+    await tester.tap(find.text('Recipes'));
+    await tester.tap(find.text('notes'));
+    await tester.pumpAndSettle();
+    expect(shown, ['photos']);
+    expect(opened.map((url) => url.path), ['/app/recipes', '/app/notes']);
+
+    await _choose(tester, 'Photos', 'Open in browser');
+    expect(opened.last.path, '/app/photos');
   });
 
-  testWidgets('a_module_the_app_cannot_host_is_listed_as_browser', (
-    tester,
-  ) async {
-    await _pump(
-      tester,
-      modules: [_module('files', name: 'Files')],
-      hostModeOf: _browserOnly,
+  testWidgets('a_right_click_offers_the_same_menu', (tester) async {
+    await _pump(tester, modules: [_module('files', name: 'Files')]);
+    await tester.tapAt(
+      tester.getCenter(find.text('Files')),
+      buttons: kSecondaryButton,
     );
-
-    expect(find.text('Browser · Version 1.0.0'), findsOneWidget);
-    expect(find.textContaining('Native'), findsNothing);
-    expect(find.textContaining('Web'), findsNothing);
+    await tester.pumpAndSettle();
+    for (final action in ['Open in browser', 'Copy link', 'Share link']) {
+      expect(find.text(action), findsOneWidget);
+    }
   });
 
   testWidgets('protocol_modules_have_distinct_icons', (tester) async {
@@ -581,9 +606,10 @@ void main() {
     final names = tester
         .widgetList<StubeIcon>(find.byType(StubeIcon))
         .map((icon) => icon.name);
-    expect(names, ['calendar', 'contacts']);
+    expect(names.where((name) => name != 'more'), ['calendar', 'contacts']);
     expect({
-      ...names.map(StubeIcon.sourceOf),
+      for (final name in names)
+        if (name != 'more') StubeIcon.sourceOf(name),
       StubeIcon.sourceOf(StubeIcon.fallback),
     }, hasLength(3));
   });
@@ -617,7 +643,7 @@ void main() {
         },
       );
 
-      await tester.tap(_openButton('Files'));
+      await tester.tap(find.text('Files'));
       await tester.pump();
 
       expect(opened, [Uri.parse('https://home.example.org:8443/app/files')]);
@@ -638,7 +664,7 @@ void main() {
       launch: (url) async => ++attempts > 1,
     );
 
-    await tester.tap(_openButton('Files'));
+    await tester.tap(find.text('Files'));
     await tester.pump();
 
     expect(attempts, 1);
@@ -681,7 +707,7 @@ void main() {
       launch: (url) async => throw PlatformException(code: 'no_browser'),
     );
 
-    await tester.tap(_openButton('Files'));
+    await tester.tap(find.text('Files'));
     await tester.pump();
 
     expect(find.text("Files couldn't be opened in the browser."), findsOne);
@@ -699,9 +725,9 @@ void main() {
       },
     );
 
-    await tester.tap(_openButton('Files'));
+    await tester.tap(find.text('Files'));
     await tester.pump();
-    await tester.tap(_openButton('Files'), warnIfMissed: false);
+    await tester.tap(find.text('Files'), warnIfMissed: false);
     await tester.pump(const Duration(seconds: 2));
 
     expect(attempts, 1);
@@ -726,9 +752,8 @@ void main() {
     expect(find.text('Files'), findsOneWidget);
     expect(find.text('Music'), findsNothing);
     expect(find.textContaining('/app/music'), findsNothing);
-    expect(_openButton('Music'), findsNothing);
-    expect(find.byIcon(Icons.copy), findsOneWidget);
-    expect(find.byIcon(Icons.share), findsOneWidget);
+    expect(find.byTooltip('Actions for Files'), findsOneWidget);
+    expect(find.byTooltip('Actions for Music'), findsNothing);
     expect(opened, isEmpty);
   });
 
@@ -739,9 +764,9 @@ void main() {
 
         expect(find.text('Files'), findsOneWidget);
         expect(find.textContaining('/app/'), findsNothing);
-        expect(find.text('Open in browser'), findsNothing);
-        expect(find.byIcon(Icons.copy), findsNothing);
-        expect(find.byIcon(Icons.share), findsNothing);
+        expect(find.text('Opens in browser'), findsNothing);
+        expect(find.byTooltip('Actions for Files'), findsNothing);
+        expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNull);
       });
     }
 
@@ -760,9 +785,9 @@ void main() {
 
         expect(find.text('Files'), findsOneWidget);
         expect(find.textContaining('/app/'), findsNothing);
-        expect(find.text('Open in browser'), findsNothing);
-        expect(find.byIcon(Icons.copy), findsNothing);
-        expect(find.byIcon(Icons.share), findsNothing);
+        expect(find.text('Opens in browser'), findsNothing);
+        expect(find.byTooltip('Actions for Files'), findsNothing);
+        expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNull);
       });
     }
   });
@@ -790,7 +815,7 @@ void main() {
         ],
         launch: (url) async => false,
       );
-      await tester.tap(_openButton('Files'));
+      await tester.tap(find.text('Files'));
       await tester.pump();
 
       expect(tester.takeException(), isNull);
@@ -902,9 +927,7 @@ void main() {
       expect(find.textContaining('different household'), findsOneWidget);
     });
 
-    testWidgets('landing_keeps_version_mode_and_address_in_settings', (
-      tester,
-    ) async {
+    testWidgets('landing_shows_no_version_mode_or_address', (tester) async {
       await pumpLanding(
         tester,
         module: _module('files', name: 'Files', version: '7.8.9'),

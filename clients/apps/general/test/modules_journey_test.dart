@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/home/home_page.dart';
 import 'package:general/main.dart';
+import 'package:general/modules_index.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -118,6 +119,12 @@ void main() {
   Finder openButton(String name) =>
       find.bySemanticsLabel('Open $name in browser');
 
+  /// The row of an app in Settings → Apps.
+  Finder appRow(String name) => find.descendant(
+    of: find.byType(ModulesIndex),
+    matching: find.widgetWithText(ListTile, name),
+  );
+
   testWidgets('connect_sign_in_then_open_files_in_the_browser', (tester) async {
     await connectAndSignIn(tester);
 
@@ -129,7 +136,7 @@ void main() {
     expect(find.text('Home'), findsWidgets);
     expect(find.text('home.example.org'), findsOneWidget);
     expect(find.textContaining('different household'), findsOneWidget);
-    expect(find.text('Browser · Version 0.1.0'), findsNothing);
+    expect(find.textContaining('Version'), findsNothing);
     expect(find.text('https://home.example.org/app/files'), findsNothing);
 
     await tester.tap(openButton('Files'));
@@ -164,7 +171,7 @@ void main() {
 
     expect(launched, [Uri.parse('https://home.example.org/app/music')]);
     expect(
-      find.text('https://home.example.org/app/files'),
+      openButton('Files'),
       findsNothing,
       reason: 'only the selected module is shown',
     );
@@ -187,26 +194,14 @@ void main() {
       reason: 'a module that is off is not listed',
     );
     expect(
-      find.text('https://home.example.org/app/backups'),
-      findsOneWidget,
-      reason: 'an enabled module with no navigation entry is in the index',
-    );
-    expect(
       inBar('backups'),
       findsNothing,
       reason: 'it was never a destination',
     );
-    expect(
-      find.text('Browser · Version 0.1.0'),
-      findsWidgets,
-      reason: 'version and mode live in Settings → Modules',
-    );
 
-    await tester.ensureVisible(openButton('Photos'));
-    await tester.pumpAndSettle();
-    await tester.tap(openButton('Photos'));
+    await tester.tap(appRow('backups'));
     await tester.pump();
-    expect(launched, [Uri.parse('https://home.example.org/app/photos')]);
+    expect(launched, [Uri.parse('https://home.example.org/app/backups')]);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -227,11 +222,11 @@ void main() {
     await tester.pump();
     expect(server.moduleAuthorizations, hasLength(before + 1));
     expect(find.bySemanticsLabel('Refreshing apps'), findsOneWidget);
-    expect(openButton('Files'), findsOneWidget);
+    expect(appRow('Files'), findsOneWidget);
     gate.complete();
     await tester.pumpAndSettle();
-    expect(openButton('Files'), findsNothing);
-    expect(openButton('Notes'), findsOneWidget);
+    expect(appRow('Files'), findsNothing);
+    expect(appRow('Notes'), findsOneWidget);
     expect(refresh, findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -247,7 +242,7 @@ void main() {
     server.modules = [module('files', name: 'Files')];
     await tester.tap(find.byTooltip('Refresh apps'));
     await tester.pumpAndSettle();
-    expect(openButton('Files'), findsOneWidget);
+    expect(appRow('Files'), findsOneWidget);
   });
 
   testWidgets('refresh_apps_denied_closes_the_index', (tester) async {
@@ -257,7 +252,7 @@ void main() {
     await tester.tap(find.byTooltip('Refresh apps'));
     await tester.pumpAndSettle();
     expect(find.text('Modules'), findsNothing);
-    expect(openButton('Files'), findsNothing);
+    expect(appRow('Files'), findsNothing);
     expect(find.text('Sign in again'), findsOneWidget);
   });
 
@@ -291,15 +286,15 @@ void main() {
 
     await openModulesFromSettings(tester);
     expect(find.bySemanticsLabel('Turn on Photos'), findsOneWidget);
-    expect(openButton('Photos'), findsNothing);
-    expect(openButton('Music'), findsOneWidget);
+    expect(find.byTooltip('Actions for Photos'), findsNothing);
+    expect(appRow('Music'), findsOneWidget);
 
     // The module comes back with a new list: a fresh row, not the old failure.
     server.modules = [module('photos', name: 'Photos', icon: 'photos')];
     await backgroundAndBack(tester);
-    expect(openButton('Photos'), findsOneWidget);
+    expect(appRow('Photos'), findsOneWidget);
     expect(find.textContaining("couldn't be opened"), findsNothing);
-    expect(openButton('Music'), findsNothing);
+    expect(appRow('Music'), findsNothing);
   });
 
   testWidgets(
@@ -307,16 +302,15 @@ void main() {
     (tester) async {
       await connectAndSignIn(tester);
       await openModulesFromSettings(tester);
-      expect(openButton('Files'), findsOneWidget);
+      expect(appRow('Files'), findsOneWidget);
 
       server.modulesStatus = 403;
       await backgroundAndBack(tester);
 
       expect(find.byType(StubeProblemView), findsOneWidget);
       expect(find.text('Modules'), findsNothing, reason: 'the index is closed');
-      expect(openButton('Files'), findsNothing);
+      expect(appRow('Files'), findsNothing);
       expect(find.text('Open in browser'), findsNothing);
-      expect(find.text('https://home.example.org/app/files'), findsNothing);
       expect(launched, isEmpty);
 
       server.modulesStatus = 200;
@@ -355,11 +349,11 @@ void main() {
     await backgroundAndBack(tester);
 
     expect(find.text("Couldn't refresh your apps."), findsOneWidget);
-    expect(openButton('Files'), findsOneWidget, reason: 'the last good list');
+    expect(appRow('Files'), findsOneWidget, reason: 'the last good list');
 
     var attempts = 0;
     launcherAccepts = (_) => ++attempts > 1;
-    await tester.tap(openButton('Files'));
+    await tester.tap(appRow('Files'));
     await tester.pump();
     expect(find.text("Files couldn't be opened in the browser."), findsOne);
 
@@ -376,8 +370,8 @@ void main() {
     server.modules = [module('notes', name: 'Notes')];
     await tester.tap(find.byTooltip('Refresh apps'));
     await tester.pumpAndSettle();
-    expect(openButton('Notes'), findsOneWidget);
-    expect(openButton('Files'), findsNothing);
+    expect(appRow('Notes'), findsOneWidget);
+    expect(appRow('Files'), findsNothing);
   });
 
   testWidgets('a_first_list_that_cannot_load_offers_retry_then_the_actions', (
@@ -406,7 +400,7 @@ void main() {
     (tester) async {
       await connectAndSignIn(tester);
       await openModulesFromSettings(tester);
-      expect(openButton('Files'), findsOneWidget);
+      expect(appRow('Files'), findsOneWidget);
 
       server
         ..modulesStatus = 401

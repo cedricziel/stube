@@ -39,7 +39,7 @@ To inspect a shortcut, paste the complete `dev.stube.general:/open?url=…` link
 
 ## Open it from Shortcuts (iPhone)
 
-To jump to an app, go to **Settings → Modules** in Hub. Choose **Copy shortcut link** under the app, then paste it into the **Open URLs** action in Shortcuts. The link is already encoded. Hub selects the matching tab in your current household and keeps your place if it’s already open. For an app that runs in the browser, choose **Open in browser** to continue.
+To jump to an app, go to **Settings → Modules** in Hub. Tap **…** beside the app and choose **Copy shortcut link**, then paste it into the **Open URLs** action in Shortcuts. The link is already encoded. Hub selects the matching tab in your current household and keeps your place if it’s already open. For an app that runs in the browser, choose **Open in browser** to continue.
 
 To open a folder or file:
 
@@ -49,7 +49,7 @@ To open a folder or file:
 
 ## Open it from a shortcut (Android)
 
-For an app tab, choose **Settings → Modules → Copy shortcut link** under the app in Hub. Paste the result into a shortcut tool that can open a custom URL. No extra encoding is needed.
+For an app tab, open **Settings → Modules** in Hub, tap **…** beside the app and choose **Copy shortcut link**. Paste the result into a shortcut tool that can open a custom URL. No extra encoding is needed.
 
 Start the link with a home-screen shortcut or another tool that opens a link. Hub shows the web address on the **Open a link** screen, makes no request and opens nothing until you choose **Open**. Sharing the plain web address from another app works the same way (see [Your apps in Hub](general-modules.md#open-a-link-shared-from-another-app-android)).
 

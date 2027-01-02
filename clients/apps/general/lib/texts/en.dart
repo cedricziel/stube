@@ -324,13 +324,13 @@ class EnglishHubTexts extends HubTexts {
   String get openAlbum => 'Open album';
 
   @override
-  String get runsNative => 'Native';
+  String get rowOpensInBrowser => 'Opens in browser';
   @override
-  String get runsWeb => 'Web';
+  String actionsForApp(String app) => 'Actions for $app';
   @override
-  String get runsInBrowser => 'Browser';
+  String get copyLink => 'Copy link';
   @override
-  String appDetails(String mode, String version) => '$mode · Version $version';
+  String get shareLink => 'Share link';
   @override
   String get appList => 'Modules';
   @override
@@ -361,10 +361,6 @@ class EnglishHubTexts extends HubTexts {
       "$app's data is still being deleted. Turn it on when that has finished.";
   @override
   String turnOnFailed(String app) => "$app couldn't be turned on. Try again.";
-  @override
-  String get openInHub => 'Open in Hub';
-  @override
-  String openAppInHub(String app) => 'Open $app in Hub';
   @override
   String get openInBrowser => 'Open in browser';
   @override

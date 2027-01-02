@@ -202,10 +202,10 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 - **WHEN** the person is on the page of a module the app opens in the browser
 - **THEN** one short sentence says the browser signs in on its own and may be in a different household than Hub, so they check the household there before they upload or change anything; the page shows no household name, account name or other value the app did not read
 
-#### Scenario: The details stay in Settings → Modules
+#### Scenario: Settings → Modules offers the same way out
 
-- **WHEN** the person wants the module's version, how the app runs it or its full address
-- **THEN** Settings → Modules shows them on that module's row, with the same "Open in browser", failed-open message and "Try again" as the destination page
+- **WHEN** the person opens the module in the browser from Settings → Modules
+- **THEN** its row has the same failed-open message and "Try again" as the destination page
 
 #### Scenario: Actions stay usable
 
@@ -224,7 +224,7 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 
 ### Requirement: Module index
 
-Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively, as web content or only in the browser, and its link base (`<public_url>/app/<module>`). Each enabled module's row SHALL offer "Open in browser", which opens the link base in the platform browser. The mode shown is the mode the app actually has for the module; the screen never claims native or web support the app lacks.
+Settings SHALL contain a "Modules" screen with one row for each enabled module: its icon and name, without version, address or how the app runs it. A tap SHALL open the module's tab or, when the app has no page for it, its link base (`<public_url>/app/<module>`) in the platform browser, which the row then says with "Opens in browser". The row's menu "…" SHALL offer "Open in browser", "Copy link" and "Share link". A row SHALL never promise a page the app lacks.
 
 #### Scenario: Module that is off
 
@@ -239,17 +239,17 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 
 #### Scenario: Index lists web modules
 
-- **WHEN** files runs as web content and photos natively
-- **THEN** the Modules screen lists Files as "Web" and Photos as "Native", each with its version
+- **WHEN** the app can show files as web content and photos natively, whether or not their tabs were open before
+- **THEN** the Modules screen lists Files and Photos by name alone, and a tap on either opens its tab without a browser
 
 #### Scenario: Module the app cannot host
 
 - **WHEN** files is enabled but the app has neither a native package nor a web host for it
-- **THEN** the Modules screen lists Files as "Browser", shows its link base, and "Open in browser" opens `<public_url>/app/files` in the platform browser
+- **THEN** the Modules screen lists Files with "Opens in browser", and a tap opens `<public_url>/app/files` in the platform browser
 
 #### Scenario: Open in browser carries no credentials
 
-- **WHEN** the person taps "Open in browser" on any module
+- **WHEN** the person opens any module in the browser, by a tap on its row or from its menu
 - **THEN** the platform browser receives only `<public_url>/app/<module>` on the signed-in server's own origin, with no token, query or fragment, and the web app asks the person to sign in there if needed
 
 #### Scenario: The browser cannot be opened
@@ -276,27 +276,27 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 
 #### Scenario: Return to the only matching Hub tab from the keyboard
 
-- **WHEN** a person submits a nonblank module filter and the only matching row offers Open in Hub
+- **WHEN** a person submits a nonblank module filter and the app has a page for the only match
 - **THEN** Hub SHALL select that tab just as the row action does, preserving its position
 - **AND** an empty, ambiguous, missing, browser-only or stale result SHALL open nothing. Submitting the filter SHALL never launch a browser.
 
 #### Scenario: Copy an app address
 
-- **WHEN** a person chooses the copy button for an enabled app in Settings → Modules
-- **THEN** Hub SHALL write only the displayed canonical app URL to the clipboard and report success or failure without opening the app or browser
-- **AND** the button SHALL name the app and be absent when the address cannot be linked safely
+- **WHEN** a person chooses "Copy link" in the menu of an enabled app in Settings → Modules
+- **THEN** Hub SHALL write only the canonical app URL to the clipboard and report success or failure without opening the app or browser
+- **AND** the menu's button SHALL name the app and be absent when the address cannot be linked safely
 
 #### Scenario: Copy a mobile shortcut link
 
-- **WHEN** a person chooses Copy shortcut link for an enabled tab in Modules on iOS or Android
+- **WHEN** a person chooses "Copy shortcut link" in the menu of an enabled tab in Modules on iOS or Android
 - **THEN** Hub SHALL copy only its canonical app address encoded once in the private-use wrapper, report success or failure, and neither read the clipboard nor open a destination
 - **AND** Hub SHALL omit the action for apps without a tab or an address the private link reader accepts and on other platforms
 - **AND** opening a copied shortcut on Android SHALL still require review before selecting a tab
 
 #### Scenario: Send an app address
 
-- **WHEN** a person chooses Share for an enabled app with a safe web address in Modules
-- **THEN** Hub SHALL send only the displayed address as text to the system share sheet anchored to that app’s button
+- **WHEN** a person chooses "Share link" in the menu of an enabled app with a safe web address in Modules
+- **THEN** Hub SHALL send only that address as text to the system share sheet anchored to that app’s menu button
 - **AND** Hub SHALL ignore further share requests while the sheet is open, stay quiet on cancellation and allow retry after a platform failure
 - **AND** no clipboard operation, browser launch or access grant occurs
 
@@ -306,11 +306,11 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 - **THEN** Hub SHALL copy or share only the same canonical app address as Modules, without opening a browser or granting access
 - **AND** both actions SHALL name the app and be absent when its address cannot be linked safely
 
-#### Scenario: Open a running tab from Modules
+#### Scenario: Open a tab from Modules
 
-- **WHEN** a person chooses "Open in Hub" for a running Web or Native module in Settings → Modules
-- **THEN** Hub SHALL close the list and select the existing tab without resetting it or opening a browser
-- **AND** the action SHALL name the app for screen readers, remain separate from "Open in browser", and be unavailable for browser-only modules, missing tabs and stale account or household state
+- **WHEN** a person taps a module in Settings → Modules that the app has a page for
+- **THEN** Hub SHALL close the list and select the tab without resetting a running one or opening a browser
+- **AND** the tap SHALL do nothing for a missing tab and for stale account or household state
 
 #### Scenario: Actions follow the list
 
@@ -380,12 +380,12 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 #### Scenario: Files has no bundle the app can run
 
 - **WHEN** the manifest has no Files bundle, or one that needs a newer app
-- **THEN** the destination is the browser landing with its "Open in browser", Settings → Modules lists Files as "Browser" and nothing is loaded
+- **THEN** the destination is the browser landing with its "Open in browser", Settings → Modules says "Opens in browser" below Files and nothing is loaded
 
 #### Scenario: Settings tells the truth
 
 - **WHEN** the person opens Settings → Modules
-- **THEN** Files is "Web" only while its bundle is mounted, otherwise "Browser", Photos is "Native" only while its library is mounted (otherwise "Browser"), and every other module is "Browser"
+- **THEN** Files and Photos open in Hub unless their page found that it cannot show them, and a module without a page in Hub says "Opens in browser"
 
 #### Scenario: The last web session could not be removed
 
@@ -476,7 +476,7 @@ The General app SHALL show the Photos destination as the household's real Photos
 #### Scenario: Photos cannot be hosted natively
 
 - **WHEN** no Photos package is compiled in, the package's contract range does not admit the server's, or the manifest has no Photos entry
-- **THEN** the destination is the browser landing with its "Open in browser", Settings → Modules lists Photos as "Browser", and nothing is loaded
+- **THEN** the destination is the browser landing with its "Open in browser", Settings → Modules says "Opens in browser" below Photos, and nothing is loaded
 
 #### Scenario: Photos cannot load
 
