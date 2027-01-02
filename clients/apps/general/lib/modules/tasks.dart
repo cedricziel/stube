@@ -228,6 +228,9 @@ class _TasksState extends State<_Tasks> {
   final label = TextEditingController();
   final labelFocus = FocusNode();
 
+  /// Whether the form for a new task is in use.
+  bool adding = false;
+
   /// Whether the field holds several pasted tasks, one on each line.
   bool many = false;
   DateTime? due;
@@ -1893,14 +1896,17 @@ class _TasksState extends State<_Tasks> {
     ],
   );
 
-  /// The field for a new task, or for several pasted ones.
-  List<Widget> addForm(
+  /// The field for a new task, or for several pasted ones. What else a task can have shows while
+  /// somebody uses it.
+  Widget addForm(
     StubeTokens tokens,
     bool enabled,
     List<String> lines,
     String? refusal,
-  ) => [
-    TextField(
+  ) {
+    final large = stubeLargeText(context);
+    final used = adding || weekly || label.text.trim().isNotEmpty;
+    final field = TextField(
       controller: label,
       focusNode: labelFocus,
       enabled: enabled,
@@ -1917,63 +1923,99 @@ class _TasksState extends State<_Tasks> {
         errorText: refusal,
         errorMaxLines: 3,
       ),
-      onChanged: (text) {
+      onChanged: (text) => setState(() {
         if (many || text.contains('\n')) {
-          setState(() {
-            many = true;
-            weekly = false;
-          });
+          many = true;
+          weekly = false;
         }
-      },
+      }),
       onEditingComplete: many ? null : () {},
       onSubmitted: many || !idle ? null : (_) => add(),
-    ),
-    if (!many)
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: ChoiceChip(
-          label: ChipLabel(says.repeatWeekly),
-          selected: weekly,
-          onSelected: enabled
-              ? (value) => setState(() => weekly = value)
-              : null,
+    );
+    final button = FilledButton(
+      onPressed: idle && label.text.trim().isNotEmpty ? add : null,
+      child: Text(says.add()),
+    );
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) => setState(() => adding = focused),
+      // A tap on what belongs to the field does not take it the focus.
+      child: TextFieldTapRegion(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: tokens.space2,
+          children: [
+            if (many || large)
+              field
+            else
+              Row(
+                spacing: tokens.space2,
+                children: [
+                  Expanded(child: field),
+                  button,
+                ],
+              ),
+            if (!many && used && large)
+              // A chip cuts off the second line of words that fit it only without its padding.
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text(says.repeatWeekly),
+                value: weekly,
+                enabled: enabled,
+                onChanged: (value) => setState(() => weekly = value!),
+              )
+            else if (!many && used)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ChoiceChip(
+                  label: ChipLabel(says.repeatWeekly),
+                  selected: weekly,
+                  onSelected: enabled
+                      ? (value) => setState(() => weekly = value)
+                      : null,
+                ),
+              ),
+            if (weekly && !many) ...[
+              dateButton(
+                due,
+                enabled
+                    ? () => unawaited(pickDue(due, (day) => due = day))
+                    : null,
+                first: true,
+              ),
+              if (!mine)
+                assigneePicker(
+                  assignee,
+                  enabled ? (value) => setState(() => assignee = value) : null,
+                ),
+            ],
+            if (many)
+              Wrap(
+                spacing: tokens.space2,
+                alignment: WrapAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: enabled ? () => setState(clearDraft) : null,
+                    child: Text(says.cancel),
+                  ),
+                  FilledButton(
+                    onPressed: idle && lines.isNotEmpty && refusal == null
+                        ? addMany
+                        : null,
+                    child: Text(says.add(lines.length)),
+                  ),
+                ],
+              )
+            else if (large && used)
+              button,
+            const SizedBox(),
+          ],
         ),
       ),
-    if (weekly && !many) ...[
-      dateButton(
-        due,
-        enabled ? () => unawaited(pickDue(due, (day) => due = day)) : null,
-        first: true,
-      ),
-      if (!mine)
-        assigneePicker(
-          assignee,
-          enabled ? (value) => setState(() => assignee = value) : null,
-        ),
-    ],
-    SizedBox(height: tokens.space2),
-    if (many)
-      Wrap(
-        spacing: tokens.space2,
-        alignment: WrapAlignment.end,
-        children: [
-          TextButton(
-            onPressed: enabled ? () => setState(clearDraft) : null,
-            child: Text(says.cancel),
-          ),
-          FilledButton(
-            onPressed: idle && lines.isNotEmpty && refusal == null
-                ? addMany
-                : null,
-            child: Text(says.add(lines.length)),
-          ),
-        ],
-      )
-    else
-      ownWidth(
-        FilledButton(onPressed: idle ? add : null, child: Text(says.add())),
-      ),
-  ];
+    );
+  }
 
   Widget conflictNote() => Semantics(liveRegion: true, child: Text(changed!));
 
@@ -2263,7 +2305,7 @@ class _TasksState extends State<_Tasks> {
               ],
             ),
           ] else if (items != null) ...[
-            if (!looks) ...addForm(tokens, enabled, lines, refusal),
+            if (!looks) addForm(tokens, enabled, lines, refusal),
           ],
         ]),
         if (items != null && editing == null) ...[
