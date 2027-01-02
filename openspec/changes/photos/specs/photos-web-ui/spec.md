@@ -427,7 +427,12 @@ The viewer SHALL play an ordinary video from `GET /api/photos/v1/assets/{id}/ori
 
 ### Requirement: The viewer's controls stay in one row
 
-The viewer SHALL show its controls in one row. Where the viewer is too narrow for all of them as icons, it SHALL keep Info, "Favourite", "Share link", "More", Previous and Next, and "More" SHALL hold the others in this order: download, "Add to album", "Zoom", "Archive", then the album's own actions. A Live Photo SHALL keep its play button in place of Info, which goes behind "More". No control SHALL be missing at any width, and the keyboard SHALL work as on a wide viewer.
+The viewer SHALL show its controls in one row: beside the title on a wide viewer, under the picture on a phone. Where they do not fit as icons, it SHALL keep Info, "Favourite", "Share link" and "More", and "More" SHALL hold the others in this order: download, "Add to album", "Zoom", "Archive", the album's own actions. The album's actions SHALL show their words only where these fit. A Live Photo SHALL keep its play button in place of Info. No control SHALL be missing at any width or by keyboard.
+
+#### Scenario: A photo in a wide window
+
+- **WHEN** a member opens a photo in a window 1280 pixels wide
+- **THEN** the title and the controls are above the picture on one line, and nothing is under the picture
 
 #### Scenario: A photo on a phone
 
@@ -443,6 +448,15 @@ The viewer SHALL show its controls in one row. Where the viewer is too narrow fo
 
 - **WHEN** a member opens "Add to album" from "More" and closes it
 - **THEN** the focus is on "More"
+
+### Requirement: Previous and Next beside the picture
+
+The viewer SHALL show Previous and Next as round buttons at the two sides of the picture, halfway up: next to the picture on a wide viewer, over it on a phone. At the first and the last photo the button that leads nowhere SHALL stay in its place and say that it is off. Opening the viewer SHALL NOT put the focus on either.
+
+#### Scenario: Enter pressed twice
+
+- **WHEN** a member opens a photo with Enter on a phone-sized window and presses Enter again
+- **THEN** the same photo stays on screen
 
 ### Requirement: Photo zoom in the viewer
 
@@ -585,6 +599,15 @@ The preview viewer SHALL offer an "Info" toggle that opens a "Details" panel wit
 
 - **WHEN** the viewport is 720 px wide or less with the panel open
 - **THEN** the panel sits below the preview and the page does not scroll horizontally
+
+### Requirement: The info panel closes from within
+
+The viewer's "Details" panel SHALL have a heading and its own Close. Closing the panel there SHALL put the focus back on what opened it: Info, or "More" where Info is behind it.
+
+#### Scenario: Close in the panel
+
+- **WHEN** a member opens "Info" and presses Close in the panel
+- **THEN** the panel goes, the photo stays open, and the focus is on Info
 
 ### Requirement: Viewer
 
