@@ -32,6 +32,16 @@ const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
 const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const VIDEO_POSTER_SCALE: &str = "scale=w='min(3840,iw)':h='min(3840,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
 
+/// A finished photo whose pictures were made before transparent parts got a ground: its
+/// placeholder is transparent, which no placeholder is that [`Ground`] had a part in.
+macro_rules! lacks_ground {
+    () => {
+        "(state = 'ready' AND kind = 'photo' AND CASE WHEN length(thumbhash) > 2 \
+           THEN get_byte(thumbhash, 2) >= 128 ELSE false END)"
+    };
+}
+pub(crate) use lacks_ground;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct DerivePayload {
     pub(crate) asset: Uuid,
@@ -197,13 +207,14 @@ pub(crate) async fn derive(
             Option<i32>,
             Option<i32>,
         ),
-    >(
+    >(concat!(
         "UPDATE m_photos.assets SET tried_at = now() WHERE household_id = $1 AND id = $2 \
-         AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL \
-         AND origin = $4 \
-         RETURNING file_id, size, media_type, kind, content_version, file_etag, width, height, \
-         duration_ms",
-    )
+             AND content_version = $3 AND trashed_at IS NULL \
+             AND ((state IN ('pending', 'failed') AND origin = $4) OR ",
+        lacks_ground!(),
+        ") RETURNING file_id, size, media_type, kind, content_version, file_etag, width, \
+             height, duration_ms"
+    ))
     .bind(tx.household())
     .bind(payload.asset)
     .bind(payload.content_version)
@@ -369,19 +380,18 @@ pub(crate) async fn derive(
     if cancellation_requested(job) {
         return Err(DeriveFailure::Retry("cancelled"));
     }
-    let current: Option<(i64, Option<String>, String)> = sqlx::query_as(
-        "SELECT content_version, file_etag, state FROM m_photos.assets \
-         WHERE household_id = $1 AND id = $2 FOR UPDATE",
-    )
+    let current: Option<(i64, Option<String>, bool)> = sqlx::query_as(concat!(
+        "SELECT content_version, file_etag, state IN ('pending', 'failed') OR ",
+        lacks_ground!(),
+        " FROM m_photos.assets WHERE household_id = $1 AND id = $2 FOR UPDATE"
+    ))
     .bind(tx.household())
     .bind(payload.asset)
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| DeriveFailure::Retry("database"))?;
-    if !current.is_some_and(|(version, current_etag, state)| {
-        version == row.content_version
-            && current_etag == row.etag
-            && matches!(state.as_str(), "pending" | "failed")
+    if !current.is_some_and(|(version, current_etag, unfinished)| {
+        version == row.content_version && current_etag == row.etag && unfinished
     }) {
         lease
             .complete_in(&mut tx)
@@ -505,15 +515,16 @@ pub(crate) async fn derive(
                 .map_err(|_| DeriveFailure::Retry("blob-release"))?;
         }
     }
-    let revision: Option<i64> = sqlx::query_scalar(
+    let revision: Option<i64> = sqlx::query_scalar(concat!(
         "UPDATE m_photos.assets SET state = 'ready', error_code = NULL, waiting_tries = 0, \
          content_blake3 = CASE WHEN origin = 'external' THEN $3 ELSE COALESCE(content_blake3, $3) END, \
          file_etag = $6, thumbhash = $4, read_attempts = 0, \
          revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $5 \
-           AND state IN ('pending', 'failed') AND file_etag IS NOT DISTINCT FROM $6 \
-         RETURNING revision",
-    )
+           AND file_etag IS NOT DISTINCT FROM $6 AND (state IN ('pending', 'failed') OR ",
+        lacks_ground!(),
+        ") RETURNING revision"
+    ))
     .bind(tx.household())
     .bind(payload.asset)
     .bind(source_hash.as_bytes().as_slice())

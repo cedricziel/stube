@@ -27,6 +27,7 @@ const IDENTIFY_RECOVERY_SUBSCRIBER: &str = "photos.identify.recovery.v1";
 const ETAG_RECOVERY_SUBSCRIBER: &str = "photos.etag.recovery.v1";
 const HEIF_SIZE_RECOVERY_SUBSCRIBER: &str = "photos.heif.size.recovery.v1";
 const HEIC_DECODE_RECOVERY_SUBSCRIBER: &str = "photos.heic.decode.recovery.v2";
+const TRANSPARENT_RECOVERY_SUBSCRIBER: &str = "photos.transparent.recovery.v1";
 const HOME_SPACE_SUBSCRIBER: &str = "photos.space.accounts.v1";
 const SPACE_HYDRATION_SUBSCRIBER: &str = "photos.space.hydration.v1";
 const SPACE_HYDRATION_RESTORE_SUBSCRIBER: &str = "photos.space.hydration.restore.v1";
@@ -60,6 +61,7 @@ pub(crate) fn contribute(
     contributions.add(etag_recovery_subscriber(Arc::clone(&context)));
     contributions.add(heif_size_recovery_subscriber(Arc::clone(&context)));
     contributions.add(heic_decode_recovery_subscriber(Arc::clone(&context)));
+    contributions.add(transparent_recovery_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
     contributions.add(home_space_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
@@ -148,6 +150,17 @@ pub(crate) fn heic_decode_recovery_subscriber(
         HEIC_DECODE_RECOVERY_SUBSCRIBER,
         ["dev.stube.files.file.snapshot"],
         Arc::new(HeicDecodeRecovery(context)),
+    )
+    .backfill()
+}
+
+pub(crate) fn transparent_recovery_subscriber(
+    context: Arc<OnceLock<ModuleCtx>>,
+) -> EventSubscriber {
+    EventSubscriber::new(
+        TRANSPARENT_RECOVERY_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(TransparentRecovery(context)),
     )
     .backfill()
 }
@@ -264,6 +277,51 @@ impl EventHandler for HeicDecodeRecovery {
             .await
             .map_err(|error| storage_error(&error))?;
             if let Some((asset, content_version)) = revived {
+                crate::derive::enqueue_derive_again(ctx, tx, asset, content_version).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Makes the pictures again, once, of each finished photo with transparent parts whose
+/// pictures have no ground under them. The photo stays ready and keeps its old pictures until
+/// the new ones are stored, so nobody sees it wait, and a photo that fails keeps them for good.
+#[derive(Debug)]
+struct TransparentRecovery(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for TransparentRecovery {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let photo: Option<(Uuid, i64)> = sqlx::query_as(concat!(
+                "SELECT id, content_version FROM m_photos.assets \
+                 WHERE household_id = $1 AND file_id = $2 AND trashed_at IS NULL AND ",
+                crate::derive::lacks_ground!()
+            ))
+            .bind(tx.household())
+            .bind(event.subject.uuid())
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| storage_error(&error))?;
+            if let Some((asset, content_version)) = photo {
                 crate::derive::enqueue_derive_again(ctx, tx, asset, content_version).await?;
             }
             Ok(())
@@ -1751,6 +1809,7 @@ pub(crate) mod tests {
         heic_decode_recovery_subscriber, heif_size_recovery_subscriber,
         identify_recovery_subscriber, pairing_recovery_subscriber,
         space_hydration_restore_subscriber, space_hydration_subscriber,
+        transparent_recovery_subscriber,
     };
     use crate::intelligence::Hook;
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
@@ -5340,6 +5399,105 @@ pub(crate) mod tests {
             assert_eq!(state_of(db, home, asset).await, state, "{why}");
         }
         assert!(jobs.0.lock().unwrap().is_empty(), "no job for any of them");
+    }
+
+    /// A placeholder as the server stores it, of a picture with a line on `behind`.
+    fn placeholder(behind: [u8; 4]) -> Vec<u8> {
+        let pixels: Vec<u8> = (0..75)
+            .flat_map(|y| [if y == 20 { [0, 0, 0, 255] } else { behind }; 100])
+            .flatten()
+            .collect();
+        thumbhash::rgba_to_thumb_hash(100, 75, &pixels)
+    }
+
+    #[test]
+    fn transparent_recovery_has_its_own_snapshot_backfill_lane() {
+        let subscriber = transparent_recovery_subscriber(Arc::new(OnceLock::new()));
+
+        assert_eq!(subscriber.name, "photos.transparent.recovery.v1");
+        assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+    }
+
+    #[tokio::test]
+    async fn transparent_recovery_queues_only_finished_photos_without_a_ground() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let jobs = Arc::new(JobsRecorder::default());
+        let lane = |enabled| {
+            let context = Arc::new(OnceLock::new());
+            let events = Arc::new(EventRecorder::default());
+            context
+                .set(test_context(enabled, events, Arc::clone(&jobs)))
+                .unwrap();
+            transparent_recovery_subscriber(context).handler
+        };
+        let recovery = lane(true);
+        let (clear, opaque) = (placeholder([0; 4]), placeholder([255; 4]));
+
+        for (why, name, hash, also, wanted) in [
+            (
+                "transparent",
+                "a.png",
+                Some(&clear),
+                "state = 'ready'",
+                true,
+            ),
+            (
+                "mounted",
+                "b.png",
+                Some(&clear),
+                "origin = 'external'",
+                true,
+            ),
+            ("opaque", "c.png", Some(&opaque), "state = 'ready'", false),
+            (
+                "without a placeholder",
+                "d.png",
+                None,
+                "state = 'ready'",
+                false,
+            ),
+            ("pending", "e.png", Some(&clear), "state = 'pending'", false),
+            ("failed", "f.png", Some(&clear), "state = 'failed'", false),
+            (
+                "in the trash",
+                "g.png",
+                Some(&clear),
+                "trashed_at = now()",
+                false,
+            ),
+            ("a video", "h.mov", Some(&clear), "state = 'ready'", false),
+        ] {
+            let file = new_file();
+            let asset = seed_ready(db, home, &file, name, None).await;
+            let mut tx = begin(db, home).await;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE m_photos.assets SET thumbhash = $2, {also} WHERE id = $1"
+            )))
+            .bind(asset)
+            .bind(hash)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let before = untouched_columns(db, home, asset).await;
+            let event = identify_snapshot(home, &file, name);
+
+            deliver(db, lane(false).as_ref(), &event).await;
+            assert!(jobs.0.lock().unwrap().is_empty(), "{why}: Photos is off");
+            deliver(db, recovery.as_ref(), &event).await;
+
+            let job = (
+                "photos.derive.again".to_owned(),
+                json!({"asset": asset, "content_version": 1}),
+            );
+            let expected: Vec<_> = wanted.then_some(job).into_iter().collect();
+            assert_eq!(queued(&jobs), expected, "{why}");
+            assert_eq!(untouched_columns(db, home, asset).await, before, "{why}");
+            jobs.0.lock().unwrap().clear();
+        }
     }
 
     #[tokio::test]

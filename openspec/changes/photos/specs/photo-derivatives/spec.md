@@ -64,6 +64,25 @@ When a photo has transparent parts, Photos SHALL put one opaque ground under the
 - **WHEN** a PNG that has an alpha channel but no transparent part is indexed
 - **THEN** its pictures look as they would without the alpha channel
 
+### Requirement: Photos from before get a ground once
+
+After an update Photos SHALL make the pictures again, once, of each finished photo whose placeholder is transparent, behind new uploads. The photo SHALL stay finished and keep its old pictures until the new ones replace them, and SHALL never count as waiting or failed for it. If making them fails, the old pictures SHALL stay. Other photos SHALL NOT be touched.
+
+#### Scenario: Plan from before the update
+
+- **WHEN** a finished photo has a transparent placeholder and the server is updated
+- **THEN** it stays in the timeline with its old pictures, and later shows new ones with a ground at a new address
+
+#### Scenario: Pictures that cannot be made again
+
+- **WHEN** the original of such a photo cannot be decoded any more
+- **THEN** the photo keeps its old pictures and its state, and is not tried again
+
+#### Scenario: No transparent photos
+
+- **WHEN** the server is updated and every placeholder is opaque
+- **THEN** no photo is read and no work is queued
+
 ### Requirement: Derivatives are served with negotiation and immutable caching
 
 `GET /api/photos/v1/assets/{id}/thumbnail/{variant}` SHALL serve, to principals with `view`, the stored format best matching `Accept`, with `Vary: Accept` and the blob hash as `ETag`; with `v` equal to the hash prefix it SHALL be cacheable as `private, max-age=31536000, immutable`, else `private, no-cache`. A missing derivative SHALL answer 404 `urn:stube:problem:photos:derivative-unavailable` with `state` `pending` or `failed`.
