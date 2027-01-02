@@ -13,3 +13,4 @@
 ## 2. Filters behind one button (scope `photos`)
 
 - [x] 2.1 Two lines of buttons on a phone, with the filters in a menu; prove with `server/crates/stube-photos/web/tests/browser/narrow-bar.browser.test.ts` (`stands in two rows of buttons above the first picture`, `keeps the filters behind one button and the photos where they are`, `is walked in reading order`).
+- [x] 2.2 The menu says which filter is on; prove with `web/packages/ui/test/browser/menu.test.ts` (`says_which_one_is_chosen_in_a_group`, `is_walked_and_chosen_by_keyboard`).

@@ -51,6 +51,11 @@ export interface MenuItem {
   readonly id: string;
   readonly label: string;
   readonly icon?: IconName;
+  /**
+   * Makes the item one of a choice: a `menuitemradio`, ticked when true, in a group with the
+   * items beside it that have this too. The tick takes the place of an `icon`.
+   */
+  readonly checked?: boolean;
   readonly disabled?: boolean;
   /** Destructive: shown in the danger colour, after a separator from the rest. */
   readonly danger?: boolean;

@@ -33,7 +33,7 @@
     items={options.map((option) => ({
       id: option.value,
       label: option.label,
-      ...(option.value === value ? { icon: "check" as const } : {}),
+      checked: option.value === value,
       onselect: () => {
         onchange(option.value);
       },

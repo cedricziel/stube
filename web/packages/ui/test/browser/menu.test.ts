@@ -220,7 +220,10 @@ describe("A menu with one choice among its items", () => {
 
     expect(onselect).toHaveBeenCalledWith("videos");
     expect(document.activeElement).toBe(button());
-    await userEvent.keyboard("{Enter}v");
+    await userEvent.keyboard("{Enter}");
+    // The menu takes the focus a moment after it opens: a letter before that is lost.
+    await expect.poll(focused).toBe("All");
+    await userEvent.keyboard("v");
     expect(focused()).toBe("Videos");
     expect(document.activeElement?.getAttribute("aria-checked")).toBe("true");
   });

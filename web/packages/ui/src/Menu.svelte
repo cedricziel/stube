@@ -41,18 +41,25 @@
   } = $props();
 
   let menu: HTMLElement | undefined = $state();
-  const iconed = $derived(items.some((item) => item.icon));
+  const iconed = $derived(
+    items.some((item) => item.icon ?? item.checked !== undefined),
+  );
+  const radio = (item?: MenuItem): boolean => item?.checked !== undefined;
+  /** The items of one choice are one part, which becomes their group; every other item is its own. */
+  const parts = $derived.by(() => {
+    const parts: MenuItem[][] = [];
+    for (const item of items)
+      if (radio(item) && radio(parts.at(-1)?.[0])) parts.at(-1)?.push(item);
+      else parts.push([item]);
+    return parts;
+  });
   let restore = false;
   const typeAhead = new TypeAhead();
 
-  const entries = (): HTMLElement[] =>
-    menu
-      ? [
-          ...menu.querySelectorAll<HTMLElement>(
-            "[role=menuitem]:not(:disabled)",
-          ),
-        ]
-      : [];
+  // Every button of the menu is an item of one kind or the other.
+  const entries = (): HTMLElement[] => [
+    ...(menu?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? []),
+  ];
 
   /** What has the focus in the menu's own tree: a module is in a shadow root. */
   const focused = (): Element | null =>
@@ -163,29 +170,37 @@
     restore = false;
   }}
 >
-  {#each items as item, i (item.id)}
-    {#if item.danger && i > 0 && !items[i - 1]?.danger}
+  {#each parts as part, i (part[0]?.id)}
+    {#if part[0]?.danger && i > 0 && !parts[i - 1]?.[0]?.danger}
       <div class="separator" role="separator"></div>
     {/if}
-    <button
-      type="button"
-      role="menuitem"
-      tabindex="-1"
-      aria-keyshortcuts={item.hint}
-      class={{ danger: item.danger }}
-      disabled={item.disabled}
-      onclick={() => {
-        close(true);
-        item.onselect();
-      }}
-    >
-      {#if item.icon}<Icon name={item.icon} size="sm" />
-      {:else if iconed}<span class="no-icon"></span>{/if}
-      {item.label}
-      {#if item.hint}<span class="hint" aria-hidden="true">
-          {item.keyLabel ?? item.hint}
-        </span>{/if}
-    </button>
+    <div role={radio(part[0]) ? "group" : "none"}>
+      {#each part as item (item.id)}
+        {const icon = $derived(
+          item.checked ? "check" : radio(item) ? undefined : item.icon,
+        )}
+        <button
+          type="button"
+          role={radio(item) ? "menuitemradio" : "menuitem"}
+          aria-checked={item.checked}
+          tabindex="-1"
+          aria-keyshortcuts={item.hint}
+          class={{ danger: item.danger }}
+          disabled={item.disabled}
+          onclick={() => {
+            close(true);
+            item.onselect();
+          }}
+        >
+          {#if icon}<Icon name={icon} size="sm" />
+          {:else if iconed}<span class="no-icon"></span>{/if}
+          {item.label}
+          {#if item.hint}<span class="hint" aria-hidden="true">
+              {item.keyLabel ?? item.hint}
+            </span>{/if}
+        </button>
+      {/each}
+    </div>
   {/each}
 </div>
 
@@ -269,7 +284,7 @@
       display: none;
     }
   }
-  [role="menuitem"] {
+  button {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -284,12 +299,12 @@
     text-align: start;
     cursor: pointer;
   }
-  [role="menuitem"]:hover:not(:disabled),
-  [role="menuitem"]:focus-visible {
+  button:hover:not(:disabled),
+  button:focus-visible {
     outline: none;
     background: var(--surface-hover);
   }
-  [role="menuitem"]:disabled {
+  button:disabled {
     color: var(--ink-disabled);
     cursor: not-allowed;
   }
@@ -302,7 +317,7 @@
     background: var(--line);
   }
   @media (pointer: coarse) {
-    [role="menuitem"] {
+    button {
       min-height: var(--touch-target);
     }
   }

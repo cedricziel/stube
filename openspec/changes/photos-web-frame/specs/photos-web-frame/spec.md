@@ -53,12 +53,17 @@ At 720 px or less there SHALL be no sidebar. With the usual text size, at most t
 
 ### Requirement: Filters on a phone
 
-In a narrow window, All, Photos, Videos, Favourites and Archive SHALL be behind one "Filter" button, as a menu that marks the one in use. While a filter other than All is on, a button beside Filter SHALL name it and remove it with one press, and the focus SHALL then go to Filter. Opening the menu SHALL NOT move the photos. A wide window keeps the All, Photos and Videos pills.
+In a narrow window, All, Photos, Videos, Favourites and Archive SHALL be behind one "Filter" button, as a menu that ticks the one in use, "All" included, and says to a screen reader which one it is. While a filter other than All is on, a button beside Filter SHALL name it and remove it with one press, and the focus SHALL then go to Filter. Opening the menu SHALL NOT move the photos. A wide window keeps the All, Photos and Videos pills.
 
 #### Scenario: Showing only videos
 
 - **WHEN** the member chooses Videos from Filter at 320 px
 - **THEN** the grid shows the videos, "Videos" stands beside Filter, and the photos start where they did
+
+#### Scenario: Hearing which filter is on
+
+- **WHEN** a screen reader user opens Filter while nothing is filtered
+- **THEN** the five choices are radio items of one group, and "All" is the checked one
 
 #### Scenario: Back to everything
 
