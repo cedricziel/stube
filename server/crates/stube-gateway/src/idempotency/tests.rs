@@ -1059,12 +1059,13 @@ mod full_database {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use axum::routing::post;
+    use axum::routing::{get, post};
     use http::{Method, StatusCode};
     use stube_db::testing::TestDb;
     use stube_sdk::openapi::openapi::path::Operation;
+    use stube_sdk::principal::Jti;
     use stube_sdk::problem::{CoreProblem, Problem};
-    use stube_sdk::{ClientId, Idempotency, RouteSpec};
+    use stube_sdk::{ClientId, Idempotency, Principal, RouteMeta, RouteSpec, ScopeLevel};
 
     use crate::idempotency::PgIdempotency;
     use crate::testing::{
@@ -1081,6 +1082,89 @@ mod full_database {
                 .map_err(|e| Problem::internal(&e))?;
         }
         Ok(StatusCode::CREATED)
+    }
+
+    /// A guest reads that there is no room, and not whose storage is full: not on a link's
+    /// own routes, and not before there is a link, as when redeeming one.
+    #[tokio::test]
+    async fn only_a_member_is_told_which_storage_is_full() {
+        let test = TestDb::migrated().await.unwrap();
+        stube_db::migrate::migrate(test.db(), &[stube_identity::migrations()])
+            .await
+            .unwrap();
+        let household = stube_db::households::Households::new(test.db().clone())
+            .create("A")
+            .await
+            .unwrap()
+            .id;
+        let full = Arc::new(AtomicBool::new(true));
+        let module = TestModule::new("core", {
+            let db = test.db().clone();
+            move |c| {
+                for (path, scope) in [
+                    ("/listing", ScopeLevel::Read),
+                    ("/open", ScopeLevel::ExtraOnly),
+                ] {
+                    let (db, full) = (db.clone(), Arc::clone(&full));
+                    c.add(
+                        RouteSpec::new(
+                            1,
+                            Method::GET,
+                            path,
+                            get(move || save(db.clone(), Arc::clone(&full))),
+                            Operation::new(),
+                        )
+                        .with_meta(RouteMeta::rest(&Method::GET).with_scope(scope)),
+                    );
+                }
+            }
+        });
+        let member = crate::testing::user("alice", &["core:read"]).with_household_id(household);
+        let guest = Principal::mint_link(
+            "stube:core:link:018f0000-0000-7000-8000-000000000001"
+                .parse()
+                .unwrap(),
+            household,
+            Jti::new("link-1"),
+            ["core:read"].into_iter().collect(),
+        );
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(
+                FakeVerifier::default()
+                    .accept("alice", member)
+                    .accept("guest", guest),
+            ))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
+        let store: Arc<dyn Idempotency> =
+            Arc::new(PgIdempotency::new(test.db().clone(), crate::testing::sealer()).unwrap());
+        let app = with_error_rendering(
+            RouteTable::build(&contributions(vec![module]).unwrap())
+                .unwrap()
+                .router(
+                    &crate::testing::ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    &crate::testing::rate_limits(),
+                    &store,
+                ),
+        );
+
+        for (path, token, told) in [
+            ("/api/v1/listing", Some("Bearer alice"), true),
+            ("/api/v1/listing", Some("Bearer guest"), false),
+            ("/api/v1/open", None, false),
+        ] {
+            let headers: Vec<_> = token.map(|t| ("authorization", t)).into_iter().collect();
+            let (status, _, body) = send_body(app.clone(), "GET", path, &headers, "").await;
+            assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE, "{path}: {body}");
+            assert!(
+                body.contains(CoreProblem::InsufficientStorage.type_uri()),
+                "{body}"
+            );
+            assert_eq!(body.contains("scope"), told, "{path} {token:?}: {body}");
+        }
     }
 
     #[tokio::test]

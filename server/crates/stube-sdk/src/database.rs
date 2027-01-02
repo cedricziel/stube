@@ -8,6 +8,10 @@ use sqlx::postgres::PgDatabaseError;
 
 const DISK_FULL: &str = "53100";
 
+/// Marks a response that says which storage is full, which only a member may read.
+#[derive(Debug, Clone, Copy)]
+pub struct NamesFullStorage;
+
 tokio::task_local! {
     static FULL: Cell<bool>;
 }

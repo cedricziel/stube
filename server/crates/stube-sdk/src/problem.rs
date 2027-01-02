@@ -418,6 +418,13 @@ impl IntoResponse for Problem {
         // Serializing a map of strings and JSON values cannot fail.
         let body = serde_json::to_vec(&self).unwrap_or_default();
         let mut response = (self.0.status, body).into_response();
+        if self.0.type_ == CoreProblem::InsufficientStorage.type_uri()
+            && self.0.extensions.contains_key("scope")
+        {
+            response
+                .extensions_mut()
+                .insert(crate::database::NamesFullStorage);
+        }
         let headers = response.headers_mut();
         headers.extend(self.0.headers);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
