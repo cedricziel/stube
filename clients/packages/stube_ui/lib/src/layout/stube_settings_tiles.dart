@@ -173,32 +173,44 @@ class StubeSettingsGroup extends StatelessWidget {
   /// The rows.
   final List<Widget> children;
 
-  /// Whether the rows lie together on a card of their own, with a line between them. Pass only
-  /// rows that show: a hidden one would leave its line behind.
+  /// Whether the rows lie together on a card of their own, with a line between them. Only the
+  /// first row must always show; another may be empty for a while and then has no line.
   final bool card;
 
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
+    final scheme = Theme.of(context).colorScheme;
     final style = Theme.of(context).textTheme;
+    final margin = card ? tokens?.space2 ?? 0.0 : 0.0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (title case final heading?)
           Padding(
+            // The heading starts where the rows do, also those of a card.
             padding: EdgeInsets.fromLTRB(
+              (tokens?.space4 ?? 0) + margin,
               tokens?.space4 ?? 0,
-              tokens?.space4 ?? 0,
-              tokens?.space4 ?? 0,
+              (tokens?.space4 ?? 0) + margin,
               tokens?.space2 ?? 0,
             ),
-            child: Text(heading, style: style.labelLarge),
+            child: Semantics(
+              header: true,
+              child: Text(heading, style: style.labelLarge),
+            ),
           )
         else
           SizedBox(height: tokens?.space4 ?? 0),
         if (card)
           Card(
-            margin: EdgeInsets.symmetric(horizontal: tokens?.space2 ?? 0),
+            margin: EdgeInsets.symmetric(horizontal: margin),
+            elevation: 0,
+            color: scheme.surfaceContainerLowest,
+            shape: RoundedRectangleBorder(
+              side: BorderSide(color: scheme.outlineVariant),
+              borderRadius: BorderRadius.circular(tokens?.radiusLg ?? 0),
+            ),
             clipBehavior: Clip.antiAlias,
             // The rows ink on this surface, not on the page under the card.
             child: Material(
@@ -206,10 +218,15 @@ class StubeSettingsGroup extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  for (final (index, child) in children.indexed) ...<Widget>[
-                    if (index > 0) const Divider(height: 1),
-                    child,
-                  ],
+                  for (final (index, child) in children.indexed)
+                    index == 0
+                        ? child
+                        : CustomPaint(
+                            foregroundPainter: _LineAbove(
+                              scheme.outlineVariant,
+                            ),
+                            child: child,
+                          ),
                 ],
               ),
             ),
@@ -219,4 +236,20 @@ class StubeSettingsGroup extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The line between two rows of a card, which a row without any height does not have.
+class _LineAbove extends CustomPainter {
+  const _LineAbove(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.height == 0) return;
+    canvas.drawRect(Offset.zero & Size(size.width, 1), Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_LineAbove old) => old.color != color;
 }

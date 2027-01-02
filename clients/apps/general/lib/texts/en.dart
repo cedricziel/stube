@@ -83,6 +83,12 @@ class EnglishHubTexts extends HubTexts {
   String get unsavedTextLeft =>
       "You're signed out, but the unsaved text of your notes couldn't be deleted from this device. Sign in and out again to delete it.";
   @override
+  String get settingsOfYou => 'You';
+  @override
+  String get settingsOfHome => 'This home';
+  @override
+  String get settingsOfApp => 'Stube';
+  @override
   String get signedInUnnamed => "You're signed in";
   @override
   String signedInAs(String name) => 'Signed in as $name';

@@ -176,6 +176,56 @@ void main() {
     expect(find.textContaining('household'), findsNothing);
   });
 
+  testWidgets('rows_lie_in_three_groups_with_one_left_edge', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: SignedInPage(
+          session: session,
+          sessions: _Sessions(
+            phone.accounts,
+            const AccountSignedOut(revoked: true),
+          ),
+          onSignedOut: (_, _) {},
+          you: [StubeValueTile(icon: 'key', title: 'Sessions', onTap: () {})],
+          home: [StubeValueTile(icon: 'grid', title: 'Apps', onTap: () {})],
+          app: [
+            StubeValueTile(icon: 'language', title: 'Language', onTap: () {}),
+          ],
+        ),
+      ),
+    );
+
+    for (final (group, row) in [
+      ('You', 'Sessions'),
+      ('This home', 'Apps'),
+      ('Stube', 'Language'),
+    ]) {
+      expect(
+        find.descendant(
+          of: find.widgetWithText(StubeSettingsGroup, group),
+          matching: find.text(row),
+        ),
+        findsOneWidget,
+      );
+      final icon = find.descendant(
+        of: find.widgetWithText(StubeValueTile, row),
+        matching: find.byType(StubeIcon),
+      );
+      expect(
+        tester.getTopLeft(find.text(group)).dx,
+        tester.getTopLeft(icon.first).dx,
+      );
+    }
+    expect(
+      find.ancestor(
+        of: find.text('Sign out'),
+        matching: find.byType(StubeSettingsGroup),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('sign_out_asks_first_and_cancel_changes_nothing', (tester) async {
     final sessions = _Sessions(
       phone.accounts,
@@ -229,10 +279,7 @@ void main() {
           session: session,
           sessions: _Sessions(phone.accounts, gate.future),
           onSignedOut: (_, _) => fail('sign-out was blocked'),
-          household: TextButton(
-            onPressed: () {},
-            child: const Text('Household'),
-          ),
+          home: [TextButton(onPressed: () {}, child: const Text('Household'))],
         ),
       ),
     );

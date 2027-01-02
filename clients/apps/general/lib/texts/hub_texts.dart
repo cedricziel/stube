@@ -121,10 +121,19 @@ abstract class HubTexts {
   /// Signed out, but that text is still on the device.
   String get unsavedTextLeft;
 
-  /// The account's heading when it has no name.
+  /// The settings about the person.
+  String get settingsOfYou;
+
+  /// The settings about the household and its server.
+  String get settingsOfHome;
+
+  /// The settings about the app.
+  String get settingsOfApp;
+
+  /// The account's row when it has no name.
   String get signedInUnnamed;
 
-  /// The account's heading.
+  /// The account's row.
   String signedInAs(String name);
 
   /// The button while signing out.

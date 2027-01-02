@@ -294,25 +294,39 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     final problem = _problem;
     final notice = _notice;
     final retrying = _failedTarget;
+    // In Settings the words start where those of the rows do.
+    Widget beside(Widget child) => widget.compact
+        ? child
+        : Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.space4,
+              vertical: tokens.space2,
+            ),
+            child: child,
+          );
     final Widget row;
     if (widget.compact) {
       row = _name(households);
     } else if (households == null && problem != null) {
-      row = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Semantics(
-            liveRegion: true,
-            child: StubeMessageBlock.error(message: _says.householdsNotLoaded),
-          ),
-          TextButton(
-            onPressed: _mustSignInAgain ? widget.onSignInAgain : _refresh,
-            style: touchTarget(),
-            child: Text(
-              _mustSignInAgain ? _says.signInOnceMore : _says.tryAgain,
+      row = beside(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Semantics(
+              liveRegion: true,
+              child: StubeMessageBlock.error(
+                message: _says.householdsNotLoaded,
+              ),
             ),
-          ),
-        ],
+            TextButton(
+              onPressed: _mustSignInAgain ? widget.onSignInAgain : _refresh,
+              style: touchTarget(),
+              child: Text(
+                _mustSignInAgain ? _says.signInOnceMore : _says.tryAgain,
+              ),
+            ),
+          ],
+        ),
       );
     } else {
       final choices = (households?.length ?? 0) > 1;
@@ -344,34 +358,45 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         row,
-        if (_stale && !widget.compact) StubeStaleNotice(onRetry: _refresh),
+        if (_stale && !widget.compact)
+          beside(StubeStaleNotice(onRetry: _refresh)),
         if (_current case final current?
-            when !widget.compact && (_problem == null || _stale) && !_switching)
+            when !widget.compact &&
+                (_problem == null || _stale) &&
+                !_switching) ...[
+          const Divider(height: 1),
           StubeValueTile(
             icon: 'people',
             title: _says.householdMembers,
             value: _says.peopleAndRoles,
             onTap: () => widget.openMembers(current),
           ),
-        if (notice != null) ...<Widget>[
-          SizedBox(height: tokens.space2),
-          Semantics(
-            liveRegion: true,
-            child: StubeMessageBlock.error(message: notice),
-          ),
-          if (retrying != null)
-            TextButton(
-              onPressed: _switching || _stale
-                  ? null
-                  : _signInRequired
-                  ? widget.onSignInAgain
-                  : () => unawaited(_switch(retrying.id)),
-              style: touchTarget(),
-              child: Text(
-                _signInRequired ? _says.signInOnceMore : _says.tryAgain,
-              ),
-            ),
         ],
+        if (notice != null)
+          beside(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SizedBox(height: tokens.space2),
+                Semantics(
+                  liveRegion: true,
+                  child: StubeMessageBlock.error(message: notice),
+                ),
+                if (retrying != null)
+                  TextButton(
+                    onPressed: _switching || _stale
+                        ? null
+                        : _signInRequired
+                        ? widget.onSignInAgain
+                        : () => unawaited(_switch(retrying.id)),
+                    style: touchTarget(),
+                    child: Text(
+                      _signInRequired ? _says.signInOnceMore : _says.tryAgain,
+                    ),
+                  ),
+              ],
+            ),
+          ),
       ],
     );
   }

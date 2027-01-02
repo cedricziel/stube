@@ -30,6 +30,7 @@ class StubeActionPage extends StatefulWidget {
     required this.actions,
     this.follows = false,
     this.divided = false,
+    this.inset = true,
     super.key,
   });
 
@@ -48,6 +49,9 @@ class StubeActionPage extends StatefulWidget {
   /// long list that would otherwise look cut off there.
   final bool divided;
 
+  /// Whether the body gets the page's side margins. A body of settings groups brings its own.
+  final bool inset;
+
   @override
   State<StubeActionPage> createState() => _StubeActionPageState();
 }
@@ -65,7 +69,9 @@ class _StubeActionPageState extends State<StubeActionPage> {
       tapTargetSize: MaterialTapTargetSize.padded,
     );
     final words = Padding(
-      padding: EdgeInsets.all(tokens.space6),
+      padding: widget.inset
+          ? EdgeInsets.all(tokens.space6)
+          : EdgeInsets.only(bottom: tokens.space6),
       child: StubeReadable(child: widget.body),
     );
     final buttons = Padding(
