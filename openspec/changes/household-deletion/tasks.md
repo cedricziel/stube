@@ -22,7 +22,7 @@ Groups 2 to 6 are one PR each; groups 2 and 3 are two each, to stay small. Group
 ## 5. Switch it on
 
 - [x] 5.1 Start with `a_household_goes_after_30_days`, `it_stays_before_that`, `time_starts_with_the_update_for_older_deletions`, `an_interrupted_purge_finishes`, `one_failure_does_not_stop_the_others`, `a_purge_waits_for_a_storage_that_is_away`, `a_second_deletion_starts_the_30_days_again`, `an_old_purge_setting_is_ignored_with_a_warning` and `the_log_names_no_content`. Add `tracked_since`, the last day in the list of `deleted-households`, and the daily job, and ignore `household_purge_after_days`.
-- [ ] 5.2 Prove the whole with `a_deleted_household_leaves_nothing`: two households with the same person and the same content, one deleted. No row of any table contains its ID, neither of its folders exists, and the rows and files of the other are the same as before.
+- [x] 5.2 Prove the whole with `a_modules_own_purge_runs_first` and `a_deleted_household_leaves_nothing`: two households with the same person and the same content, one deleted. No row of any table contains its ID, neither of its folders exists, and the rows and files of the other are the same as before.
 - [x] 5.3 Remove the two subscribers that wait for `dev.stube.core.household.deleted`, and their jobs, in `stube-search` and `stube-notify`. Document the `ParityExemption`.
 
 ## 6. Say what happens
