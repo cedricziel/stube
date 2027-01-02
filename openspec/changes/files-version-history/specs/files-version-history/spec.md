@@ -23,6 +23,7 @@ Files SHALL retain exactly the most recent displaced contents of each managed Ho
 
 - **WHEN** a replacement cannot fit within quota
 - **THEN** it fails with 507 `urn:stube:problem:insufficient-storage` and both copies remain unchanged
+- **AND** the window says which storage the problem's `scope` names, what to do, and that nothing was changed
 
 #### Scenario: History stays private
 

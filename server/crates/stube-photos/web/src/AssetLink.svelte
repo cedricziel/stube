@@ -6,12 +6,13 @@
    */
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Button, ProblemView, Spinner } from "@stube/ui";
-  import Viewer from "./Viewer.svelte";
+  import type PhotoViewer from "./Viewer.svelte";
   import { fetchAsset, noCaptureDate, type AssetDetails } from "./asset.ts";
   import type { TimelineAsset } from "./timeline.ts";
   import { photosTexts } from "./texts/index.ts";
 
   let {
+    Viewer,
     id,
     api,
     locale,
@@ -22,6 +23,8 @@
     canAddToAlbum,
     onclose,
   }: {
+    /** Handed over: an import here would make the page load it as a file of its own at the start. */
+    Viewer: typeof PhotoViewer;
     /** The global asset id, `null` for a route that does not name one. */
     id: string | null;
     api: ApiAccess;

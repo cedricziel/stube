@@ -81,14 +81,17 @@ The client SHALL reconcile edits automatically while running, preserve pending w
 The Linux app SHALL let a member connect over HTTPS using the existing system browser PKCE flow with credentials kept in memory, select a managed Home folder, and confirm a new private local copy after reading retention and exclusions. It SHALL bind the journal to the origin and the member's account and household, report progress and check every 30 seconds while open.
 
 #### Scenario: Check an offline copy
+
 - **WHEN** a member confirms an eligible folder and later reconnects to the same Home
 - **THEN** the window shows the local location, verification results and conflicts, retaining both drafts and reusing pending request keys
 
 #### Scenario: Access ends
+
 - **WHEN** a check returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden` or HTTP 404 with type `urn:stube:problem:not-found`
 - **THEN** automatic checks stop, remote results disappear and local copies remain
 
 #### Scenario: Another Home
+
 - **WHEN** a different Home or server is connected
 - **THEN** the app neither reveals the previous journal nor transfers its contents
 
@@ -156,6 +159,15 @@ The Linux desktop transport SHALL coordinate token lookups in `BoundClient.forMa
 - **WHEN** an upload request's abort trigger or deadline completes while its token lookup is still running
 - **THEN** the transport sends no upload request after the trigger fires, preserves the upload draft and does not extend the uploader deadline
 
+### Requirement: Say when there is no room
+
+When the server answers 507, the Linux app SHALL say whether the person's, the household's or the server's storage is full, what to do, and that the edit stays on the computer. It SHALL keep retrying as before.
+
+#### Scenario: Upload without room
+
+- **WHEN** an upload of an edit returns 507 `urn:stube:problem:insufficient-storage`
+- **THEN** its line says the upload is pending, names the level from `scope` and keeps the pending copy
+
 ### Requirement: Stop on permanent failures and loss of access
 
 The Linux command and window SHALL stop automatic checks without sending when tokens are revoked or missing, the account or household changes, the local folder was replaced, a pending draft is corrupt, certificate verification fails, downloaded content fails verification without a proven new revision, or Files denies access.
@@ -175,10 +187,12 @@ The Linux command and window SHALL stop automatic checks without sending when to
 The client SHALL stop the current pass on upload denial and preserve queued document bytes outside the pairing before disconnecting.
 
 #### Scenario: An upload is denied
+
 - **WHEN** an upload returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden`
 - **THEN** no further items transfer and the client keeps the pending snapshot
 
 #### Scenario: Disconnect after another edit
+
 - **WHEN** the local document has been edited again since an upload was queued
 - **THEN** disconnect leaves the newer local file in place and retains the queued version as a private ordinary file without contacting Files
 
@@ -187,14 +201,17 @@ The client SHALL stop the current pass on upload denial and preserve queued docu
 A member SHALL be able to name a new folder directly inside their Linux home before pairing. The client SHALL refuse links, occupied names, ambiguous paths and replacements of the selected folder. It SHALL open the folder in the file manager only on a local user action.
 
 #### Scenario: Name the local copy
+
 - **WHEN** a member types a free local name and confirms
 - **THEN** the app creates a private folder there and makes verified files accessible in the file manager
 
 #### Scenario: Destination already exists or was replaced
+
 - **WHEN** the chosen name is occupied, linked or points at a different directory on return
 - **THEN** the app stops without adopting or sending any of its contents
 
 #### Scenario: Access denied before creation
+
 - **WHEN** Files refuses the listing with HTTP 404 and RFC 9457 type `urn:stube:problem:not-found`
 - **THEN** neither the requested directory nor a pairing journal is created
 
@@ -203,10 +220,12 @@ A member SHALL be able to name a new folder directly inside their Linux home bef
 The Linux window SHALL let the member save the current Files draft separately and publish the chosen local contents only after explicit confirmation against the reviewed version.
 
 #### Scenario: Another edit during review
+
 - **WHEN** a member saves a comparison copy and Files changes before confirmation
 - **THEN** the window requires a new comparison and preserves the local file and earlier comparison
 
 #### Scenario: Access revoked during review
+
 - **WHEN** comparison returns HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden`
 - **THEN** the window clears the comparison action and stops checks without downloading another copy
 
@@ -215,12 +234,14 @@ The Linux window SHALL let the member save the current Files draft separately an
 The window SHALL leave new files and folders outside a new pairing until the member confirms that eligible existing local documents and future additions will be sent. It SHALL show when this mode persists and explain how to stop it.
 
 #### Scenario: Approve additions
+
 - **WHEN** a member opens the choice and cancels
 - **THEN** the pairing remains unchanged
 - **WHEN** the member confirms on the laptop
 - **THEN** new eligible documents and folders sync in both directions after a fresh authorized listing
 
 #### Scenario: Denied while confirming
+
 - **WHEN** Files refuses the check with HTTP 403 and RFC 9457 type `urn:stube:problem:forbidden`
 - **THEN** the window stops without sending local additions
 

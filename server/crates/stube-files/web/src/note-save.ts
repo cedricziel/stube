@@ -520,7 +520,7 @@ function refusal(error: unknown, keyed: boolean, t: NoteTexts["save"]): Report {
       : error.status === 403
         ? t.viewOnly
         : error.type === INSUFFICIENT_STORAGE
-          ? t.full
+          ? t.full(error)
           : t.other(error.title);
   return {
     message: t.refused(why),
