@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.util.TimeZone
 
 class MainActivity : FlutterActivity() {
     private var documentPicker: DocumentPicker? = null
@@ -21,6 +23,12 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.stube.general/zone")
+            .setMethodCallHandler { call, result ->
+                // Dart cannot find out the name of the zone itself.
+                if (call.method == "name") result.success(TimeZone.getDefault().id)
+                else result.notImplemented()
+            }
         documentPicker = DocumentPicker(this, flutterEngine.dartExecutor.binaryMessenger)
         val shared = SharedText(flutterEngine.dartExecutor.binaryMessenger, appLinkDomain())
         sharedText = shared

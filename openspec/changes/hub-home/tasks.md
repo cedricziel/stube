@@ -15,3 +15,8 @@ Hub only, commit scope `app-files`. One group, one PR, in this order. All test d
 
 - [x] 3.1 The card shows the newest album with unseen photos and opens it; prove with `the_newest_album_with_new_photos_is_shown`, `no_new_photos_no_card`, `a_household_switch_drops_late_photos`, `new_photos_past_the_first_page_are_found`, `a_name_is_given_only_when_all_new_photos_were_read`, `new_photos_fill_the_card` and `a_late_count_does_not_bring_photos_back_once_turned_off`.
 - [x] 3.2 Run the `verify` skill, and every applicable required CI check passes.
+
+## 4. Today
+
+- [x] 4.1 The day's appointments, the due tasks and the device's time zone can be read; prove with `today_test.dart` in `stube_core`, `device_zone_test.dart::a_changed_zone_is_read_again` and `a_device_that_does_not_say_has_no_zone`.
+- [ ] 4.2 Home shows them below the tiles, with the line under the date; prove with `home_test.dart::today_lists_what_is_left_and_due`, `an_older_server_shows_the_appointments_alone`, `a_changed_zone_is_used`, `without_a_zone_only_the_appointments_are_missing`, `nothing_moves_when_today_fills_in` and `a_household_switch_drops_today`.

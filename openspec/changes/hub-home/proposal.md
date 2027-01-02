@@ -8,10 +8,11 @@ Hub opens into whichever app sorts first. A household member who picks up the ph
 
 - **Hub opens on Home.** A first tab greets the person, names the household with its switcher, and keeps the bell and the account.
 - **Apps at a glance.** One tile per app that is on, and Search.
+- **What is on today.** Appointments that are not over and tasks that are due, each one tap away.
 - **What is new.** The newest album with photos the person has not seen, and the files changed most recently.
 - A link, a share or a notice that opens something specific still goes straight there.
 
-Module or core: neither. This is the General app only. REST and MCP: no new or changed endpoint or tool; Home reads households, household modules, household members, albums, album assets and thumbnails. Where recently changed files come from is checked before that group; a new endpoint would be its own change. Web: the shell already has its desktop; no web change. Standard: none covers an app's start screen; activity is ActivityStreams, as served today.
+Module or core: neither. This is the General app only. REST and MCP: no new or changed endpoint or tool; Home reads households, household modules, household members, albums, album assets and thumbnails, the day's calendar occurrences and the tasks that are due. Where recently changed files come from is checked before that group; a new endpoint would be its own change. Web: the shell already has its desktop; no web change. Standard: none covers an app's start screen; activity is ActivityStreams, as served today.
 
 ## Capabilities
 
