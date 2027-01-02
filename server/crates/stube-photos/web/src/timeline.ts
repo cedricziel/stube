@@ -212,11 +212,12 @@ export const dayLabel = (
   date: string,
   locale: string | undefined,
   year = false,
+  month: "long" | "short" = "long",
 ): string =>
   new Intl.DateTimeFormat(locale, {
     weekday: "short",
     day: "numeric",
-    month: "long",
+    month,
     ...(year && { year: "numeric" }),
   }).format(new Date(`${date}T12:00:00`));
 
