@@ -11,7 +11,7 @@ use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
 use stube_jobs::KindRegistry;
-use stube_jobs::queue::{claim, promote_due};
+use stube_jobs::queue::{Claimed, claim, promote_due};
 use stube_sandbox::Failure;
 use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
@@ -23,6 +23,7 @@ use stube_sdk::{
     AccountId, HouseholdId, Jti, Principal, PrincipalKind, Thumbnail, ThumbnailSize, Thumbnails,
 };
 use stube_testkit::fakes::TempScratch;
+use tokio::sync::Mutex;
 
 use stube_sdk::{BlobError, ContentGrant};
 
@@ -252,6 +253,8 @@ struct Fixture {
     decoder: Arc<Writes>,
     renderer: Renderer,
     staging: tempfile::TempDir,
+    /// This test's own lines, so that no other test keeps it waiting.
+    lines: [Arc<Mutex<()>>; 2],
 }
 
 impl Fixture {
@@ -323,7 +326,14 @@ impl Fixture {
             decoder,
             renderer,
             staging,
+            lines: Default::default(),
         }
+    }
+
+    fn thumbnails(&self) -> ModuleThumbnails {
+        let mut thumbnails = ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz));
+        [thumbnails.guests, thumbnails.queueing] = self.lines.clone();
+        thumbnails
     }
 
     fn scope(&self) -> TxScope {
@@ -355,7 +365,7 @@ impl Fixture {
     }
 
     async fn ask(&self, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
-        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+        self.thumbnails()
             .request(&self.scope(), file, hash, "image/gif")
             .await
             .unwrap()
@@ -367,7 +377,7 @@ impl Fixture {
             .with_household_id(self.home)
             .with_account_id(account);
         let scope = TxScope::from_principal(&member).unwrap();
-        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+        self.thumbnails()
             .request(&scope, file, hash, "image/gif")
             .await
             .unwrap()
@@ -383,7 +393,7 @@ impl Fixture {
             .with_household_id(self.home)
             .with_account_id(account);
         let scope = TxScope::from_principal(&member).unwrap();
-        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+        self.thumbnails()
             .request_sized(&scope, file, hash, "image/heic", ThumbnailSize::Large)
             .await
             .unwrap()
@@ -406,13 +416,19 @@ impl Fixture {
         let link = GlobalId::from_parts("core", "share-link", Uuid::now_v7()).unwrap();
         let guest = Principal::mint_link(link, self.home, Jti::new("test"), Scopes::default());
         let scope = TxScope::from_principal(&guest).unwrap();
-        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+        self.thumbnails()
             .request_sized(&scope, file, hash, "image/heic", size)
             .await
     }
 
     /// The kind and the preview of the job the worker takes next.
     async fn next_job(&self) -> (String, Uuid) {
+        let job = self.claim_job().await;
+        let preview = self.row_of(job.id.uuid()).await;
+        (job.kind, preview)
+    }
+
+    async fn claim_job(&self) -> Claimed {
         let mut registry = KindRegistry::default();
         for kind in kinds(&ThumbnailsHandle::default()) {
             registry.register(CORE_ID, kind);
@@ -421,9 +437,69 @@ impl Fixture {
         promote_due(&mut tx).await.unwrap();
         let mut claimed = claim(&mut tx, QUEUE, &registry, 1).await.unwrap();
         tx.commit().await.unwrap();
-        let job = claimed.remove(0);
-        let payload: Payload = serde_json::from_str(&job.payload).unwrap();
-        (job.kind, payload.thumbnail)
+        claimed.remove(0)
+    }
+
+    /// The row that names job `job`.
+    async fn row_of(&self, job: Uuid) -> Uuid {
+        let mut tx = self.store.begin(&self.scope()).await.unwrap();
+        sqlx::query_scalar("SELECT id FROM core.thumbnails WHERE job_id = $1")
+            .bind(job)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    /// The preview the next job makes, and the one it had until its turn.
+    async fn next_turn(&self) -> (Uuid, Uuid) {
+        let job = self.claim_job().await;
+        let own = self.row_of(job.id.uuid()).await;
+        let made = self
+            .renderer
+            .turn(&self.scope(), job.id.uuid(), &job.kind)
+            .await
+            .unwrap();
+        (made.unwrap(), own)
+    }
+
+    /// The preview rows of `pictures` new small pictures a guest asks for, in order.
+    async fn queued_for_guest(&self, pictures: usize) -> Vec<(Uuid, (GlobalId, BlobHash))> {
+        let mut queued = Vec::new();
+        for picture in 0..pictures {
+            let file = self.file(photo(picture)).await;
+            let answer = self.answer_guest_at(&file, ThumbnailSize::Small).await;
+            assert_eq!(answer.unwrap(), Thumbnail::Pending);
+            let mut tx = self.store.begin(&self.scope()).await.unwrap();
+            let id = sqlx::query_scalar("SELECT id FROM core.thumbnails WHERE owner_id = $1")
+                .bind(file.0.uuid())
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            queued.push((id, file));
+        }
+        queued
+    }
+
+    /// Keeps rows `ids` on screen however long the test takes.
+    async fn on_screen(&self, ids: &[(Uuid, (GlobalId, BlobHash))]) {
+        for (id, _) in ids {
+            self.asked_ago(*id, -60).await;
+        }
+    }
+
+    /// Makes the last ask for row `id` `seconds` old.
+    async fn asked_ago(&self, id: Uuid, seconds: i32) {
+        let mut tx = self.store.begin(&self.scope()).await.unwrap();
+        sqlx::query(
+            "UPDATE core.thumbnails SET asked_at = now() - make_interval(secs => $2) \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(f64::from(seconds))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
 
     /// `account` asks for `pictures` new pictures.
@@ -1647,7 +1723,7 @@ impl Fixture {
     }
 
     async fn offer(&self, grant: &ContentGrant, image: &[u8]) -> Result<(), BlobError> {
-        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+        self.thumbnails()
             .offer(&self.scope(), grant, image.to_vec().into())
             .await
     }
@@ -1778,7 +1854,7 @@ async fn an_offer_leaves_a_failed_row_as_it_is() {
 
 impl Fixture {
     async fn ask_large(&self, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
-        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+        self.thumbnails()
             .request_sized(&self.scope(), file, hash, "image/gif", ThumbnailSize::Large)
             .await
             .unwrap()
@@ -1897,4 +1973,137 @@ async fn a_size_of_a_later_version_is_not_made() {
 
     assert_eq!(f.count(ROWS).await, 0);
     assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+}
+
+/// Rows that share their job with another.
+const SHARED: &str = "SELECT count(job_id) - count(DISTINCT job_id) FROM core.thumbnails";
+
+#[tokio::test]
+async fn a_picture_on_screen_is_made_before_those_scrolled_past() {
+    let f = Fixture::new().await;
+    let queued = f.queued_for_guest(4).await;
+    f.on_screen(&queued).await;
+    f.asked_ago(queued[0].0, 6).await;
+    f.asked_ago(queued[1].0, 6).await;
+
+    // Those on screen in their own order, then the others.
+    for (expected, _) in [&queued[2], &queued[3]] {
+        assert_eq!(f.next_turn().await.0, *expected);
+    }
+    assert_eq!(f.count(SHARED).await, 0);
+    let mut left = vec![f.next_turn().await.0, f.next_turn().await.0];
+    left.sort();
+    assert_eq!(left, [queued[0].0, queued[1].0]);
+    assert_eq!(f.count(ROWS).await, 4);
+}
+
+#[tokio::test]
+async fn a_picture_asked_again_after_seconds_is_still_made() {
+    let f = Fixture::new().await;
+    let queued = f.queued_for_guest(3).await;
+    let (slow, file) = &queued[0];
+    f.on_screen(&queued).await;
+
+    f.asked_ago(*slow, 8).await;
+    assert_eq!(f.next_turn().await.0, queued[1].0);
+    // Still on screen, and late to ask.
+    f.answer_guest_at(file, ThumbnailSize::Small).await.unwrap();
+
+    let mut next = vec![f.next_turn().await.0, f.next_turn().await.0];
+    next.sort();
+    assert_eq!(next, [*slow, queued[2].0]);
+}
+
+#[tokio::test]
+async fn a_guests_turn_never_goes_to_a_member_or_the_other_way() {
+    let f = Fixture::new().await;
+    let queued = f.queued_for_guest(1).await;
+    f.asked_ago(queued[0].0, 6).await;
+    f.scroll(AccountId::new(), 1).await;
+    let (made, own) = f.next_turn().await;
+    assert_eq!(made, own);
+
+    let (made, own) = f.next_turn().await;
+
+    assert_eq!((made, own), (queued[0].0, queued[0].0));
+}
+
+#[tokio::test]
+async fn a_fresh_picture_takes_the_place_of_the_one_unasked_longest() {
+    let f = Fixture::new().await;
+    let queued = f.queued_for_guest(30).await;
+    f.on_screen(&queued).await;
+    f.asked_ago(queued[3].0, 7).await;
+    f.asked_ago(queued[5].0, 12).await;
+
+    let file = f.file(photo(100)).await;
+    f.answer_guest_at(&file, ThumbnailSize::Small)
+        .await
+        .unwrap();
+
+    assert_eq!(f.count(JOBS).await, 30);
+    assert_eq!(f.count(ROWS).await, 30);
+    assert_eq!(f.count(SHARED).await, 0);
+    let mut tx = f.store.begin(&f.scope()).await.unwrap();
+    let gone: i64 = sqlx::query_scalar("SELECT count(*) FROM core.thumbnails WHERE id = $1")
+        .bind(queued[5].0)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(gone, 0);
+}
+
+#[tokio::test]
+async fn a_member_does_not_stand_in_the_guests_line() {
+    let f = Fixture::new().await;
+    let (new, other) = (f.file(photo(1)).await, f.file(photo(2)).await);
+    let thumbnails = f.thumbnails();
+    // A burst of guests is waiting for its turns.
+    let _guests = Arc::clone(&thumbnails.guests).lock_owned().await;
+    let member = Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+        .with_household_id(f.home)
+        .with_account_id(AccountId::new());
+    let member = TxScope::from_principal(&member).unwrap();
+    let link = GlobalId::from_parts("core", "share-link", Uuid::now_v7()).unwrap();
+    let guest = Principal::mint_link(link, f.home, Jti::new("test"), Scopes::default());
+    let guest = TxScope::from_principal(&guest).unwrap();
+
+    for (scope, (file, hash)) in [(&member, &new), (&guest, &other)] {
+        let answer = thumbnails.request(scope, file, hash, "image/gif");
+        let answer = tokio::time::timeout(Duration::from_secs(30), answer).await;
+        assert_eq!(answer.unwrap().unwrap(), Thumbnail::Pending);
+    }
+
+    assert_eq!(f.count(JOBS).await, 1);
+    assert_eq!(f.next_job().await.0, RENDER_JOB);
+}
+
+#[tokio::test]
+async fn members_and_guests_asking_at_once_stay_within_their_caps() {
+    let f = Fixture::new().await;
+    let account = AccountId::new();
+    let own = pictures(&f, 210).await;
+    let mut shared = Vec::new();
+    for picture in 0..40 {
+        shared.push(f.file(photo(picture)).await);
+    }
+
+    let members = own.iter().map(|file| f.ask_as(account, file));
+    let guests = shared
+        .iter()
+        .map(|file| f.answer_guest_at(file, ThumbnailSize::Small));
+    futures_util::future::join(
+        futures_util::future::join_all(members),
+        futures_util::future::join_all(guests),
+    )
+    .await;
+    // Some may have been told to ask again before their turn came.
+    for file in &own {
+        f.ask_as(account, file).await;
+    }
+    for file in &shared {
+        f.answer_guest_at(file, ThumbnailSize::Small).await.unwrap();
+    }
+
+    assert_eq!(f.count(JOBS).await, 230);
 }
