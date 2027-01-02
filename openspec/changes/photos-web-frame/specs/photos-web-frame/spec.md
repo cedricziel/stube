@@ -63,7 +63,7 @@ In a narrow window, All, Photos, Videos, Favourites and Archive SHALL be behind 
 #### Scenario: Hearing which filter is on
 
 - **WHEN** a screen reader user opens Filter while nothing is filtered
-- **THEN** the five choices are radio items of one group, and "All" is the checked one
+- **THEN** the five choices are radio items of the menu, and "All" is the checked one
 
 #### Scenario: Back to everything
 

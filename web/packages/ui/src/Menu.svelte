@@ -44,15 +44,6 @@
   const iconed = $derived(
     items.some((item) => item.icon ?? item.checked !== undefined),
   );
-  const radio = (item?: MenuItem): boolean => item?.checked !== undefined;
-  /** The items of one choice are one part, which becomes their group; every other item is its own. */
-  const parts = $derived.by(() => {
-    const parts: MenuItem[][] = [];
-    for (const item of items)
-      if (radio(item) && radio(parts.at(-1)?.[0])) parts.at(-1)?.push(item);
-      else parts.push([item]);
-    return parts;
-  });
   let restore = false;
   const typeAhead = new TypeAhead();
 
@@ -170,37 +161,33 @@
     restore = false;
   }}
 >
-  {#each parts as part, i (part[0]?.id)}
-    {#if part[0]?.danger && i > 0 && !parts[i - 1]?.[0]?.danger}
+  {#each items as item, i (item.id)}
+    {#if item.danger && i > 0 && !items[i - 1]?.danger}
       <div class="separator" role="separator"></div>
     {/if}
-    <div role={radio(part[0]) ? "group" : "none"}>
-      {#each part as item (item.id)}
-        {const icon = $derived(
-          item.checked ? "check" : radio(item) ? undefined : item.icon,
-        )}
-        <button
-          type="button"
-          role={radio(item) ? "menuitemradio" : "menuitem"}
-          aria-checked={item.checked}
-          tabindex="-1"
-          aria-keyshortcuts={item.hint}
-          class={{ danger: item.danger }}
-          disabled={item.disabled}
-          onclick={() => {
-            close(true);
-            item.onselect();
-          }}
-        >
-          {#if icon}<Icon name={icon} size="sm" />
-          {:else if iconed}<span class="no-icon"></span>{/if}
-          {item.label}
-          {#if item.hint}<span class="hint" aria-hidden="true">
-              {item.keyLabel ?? item.hint}
-            </span>{/if}
-        </button>
-      {/each}
-    </div>
+    {const icon = $derived(
+      item.checked ? "check" : item.checked === false ? undefined : item.icon,
+    )}
+    <button
+      type="button"
+      role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+      aria-checked={item.checked}
+      tabindex="-1"
+      aria-keyshortcuts={item.hint}
+      class={{ danger: item.danger }}
+      disabled={item.disabled}
+      onclick={() => {
+        close(true);
+        item.onselect();
+      }}
+    >
+      {#if icon}<Icon name={icon} size="sm" />
+      {:else if iconed}<span class="no-icon"></span>{/if}
+      {item.label}
+      {#if item.hint}<span class="hint" aria-hidden="true">
+          {item.keyLabel ?? item.hint}
+        </span>{/if}
+    </button>
   {/each}
 </div>
 

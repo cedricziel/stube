@@ -20,6 +20,5 @@
     radio("all", "All"),
     radio("photos", "Photos"),
     radio("videos", "Videos"),
-    { id: "refresh", label: "Refresh", onselect: () => undefined },
   ]}
 />

@@ -167,11 +167,15 @@ describe("MenuButton", () => {
   it("axe_clean", async () => {
     const { container } = render(MenuHarness, { onselect: () => undefined });
     await userEvent.click(screen.getByRole("button", { name: "Actions" }));
+    // A command is no choice, and says nothing about being checked.
+    expect(screen.queryAllByRole("menuitemradio")).toEqual([]);
+    for (const item of screen.getAllByRole("menuitem"))
+      expect(item.hasAttribute("aria-checked")).toBe(false);
     expect(await axeViolations(container)).toEqual([]);
   });
 });
 
-describe("A menu with one choice among its items", () => {
+describe("A menu of one choice", () => {
   const button = () => screen.getByRole("button", { name: "Show" });
   const radios = () => screen.getAllByRole("menuitemradio");
   const checked = () =>
@@ -180,7 +184,7 @@ describe("A menu with one choice among its items", () => {
       item.getAttribute("aria-checked"),
     ]);
 
-  it("says_which_one_is_chosen_in_a_group", async () => {
+  it("says_which_one_is_chosen", async () => {
     render(MenuRadioHarness);
 
     await userEvent.click(button());
@@ -190,12 +194,9 @@ describe("A menu with one choice among its items", () => {
       ["Photos", "true"],
       ["Videos", "false"],
     ]);
-    const group = screen.getByRole("group");
-    expect(radios().every((item) => group.contains(item))).toBe(true);
-    // A command beside the choice stays a command, outside the group.
-    expect(
-      group.contains(screen.getByRole("menuitem", { name: "Refresh" })),
-    ).toBe(false);
+    // The named menu is what groups them.
+    const menu = screen.getByRole("menu", { name: "Show" });
+    expect(radios().every((item) => item.parentElement === menu)).toBe(true);
     // The tick is the sign for the eye, and only the chosen one has it.
     expect(radios().map((item) => item.querySelector("svg") !== null)).toEqual([
       false,
@@ -213,7 +214,7 @@ describe("A menu with one choice among its items", () => {
     await userEvent.keyboard("{Enter}");
     expect(focused()).toBe("All");
     await userEvent.keyboard("{ArrowUp}");
-    expect(focused()).toBe("Refresh");
+    expect(focused()).toBe("Videos");
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(focused()).toBe("Videos");
     await userEvent.keyboard(" ");
