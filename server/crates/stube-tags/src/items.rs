@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use stube_sdk::authz::MAX_BATCH;
 use stube_sdk::{BoxFuture, CoreProblem, FieldError, GlobalId, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
 
@@ -20,6 +21,13 @@ pub(crate) const MAX_CHANGES: usize = 50;
 /// The most items that one person puts under one tag.
 const MAX_ITEMS: i64 = 5_000;
 
+/// Objects in pairs, as the function says.
+pub type Pairs<'a> = BoxFuture<'a, Result<Vec<(GlobalId, GlobalId)>, Problem>>;
+
+/// The objects that the caller can open, each with the one that its tags are on. That is its
+/// original, or itself when it is made from nothing. Nobody is told of an original.
+type Subjects = BTreeMap<GlobalId, GlobalId>;
+
 /// The objects that people can tag.
 pub trait Objects: Send + Sync {
     /// Those of `ids` that `principal` can open now, with the read scope of their module, each
@@ -29,6 +37,16 @@ pub trait Objects: Send + Sync {
         principal: &'a Principal,
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<(GlobalId, Value)>, Problem>>;
+
+    /// The type from which objects of `type_name` are made.
+    fn original_type(&self, type_name: &str) -> Option<&'static str>;
+
+    /// What those of `ids` are made from that are made from something, as `(object, original)`.
+    /// Checks no access.
+    fn originals<'a>(&'a self, principal: &'a Principal, ids: &'a [GlobalId]) -> Pairs<'a>;
+
+    /// What is made from `originals`, as `(original, object)`. Checks no access.
+    fn made_from<'a>(&'a self, principal: &'a Principal, originals: &'a [GlobalId]) -> Pairs<'a>;
 }
 
 /// The slot the server fills once the modules' resolvers exist.
@@ -52,12 +70,25 @@ impl ApiHandle {
         principal: &Principal,
         ids: &[GlobalId],
     ) -> Result<BTreeMap<GlobalId, Value>, Problem> {
-        let objects = self
-            .0
-            .get()
-            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
-        let open = objects.openable(principal, ids).await?;
-        Ok(open.into_iter().collect())
+        let mut open = BTreeMap::new();
+        for ids in ids.chunks(MAX_BATCH) {
+            open.extend(self.objects()?.openable(principal, ids).await?);
+        }
+        Ok(open)
+    }
+
+    pub(crate) fn objects(&self) -> Result<&dyn Objects, Problem> {
+        let objects = self.0.get().map(AsRef::as_ref);
+        objects.ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
+    async fn subjects(&self, principal: &Principal, ids: &[GlobalId]) -> Result<Subjects, Problem> {
+        let open = self.openable(principal, ids).await?.into_keys();
+        let open: Vec<GlobalId> = open.collect();
+        let originals = self.objects()?.originals(principal, &open).await?;
+        let mut subjects: Subjects = open.into_iter().map(|id| (id.clone(), id)).collect();
+        subjects.extend(originals);
+        Ok(subjects)
     }
 }
 
@@ -121,7 +152,7 @@ pub(crate) async fn read(
 ) -> Result<TagAssignments, Problem> {
     let ids = parsed(objects)?;
     // Before the transaction, because the resolvers open their own.
-    let open = handle.openable(principal, &ids).await?;
+    let open = handle.subjects(principal, &ids).await?;
     let mut tags = Tags::open(ctx, principal).await?;
     let answer = tags.on(&ids, &open).await?;
     tags.tx.commit().await?;
@@ -143,16 +174,15 @@ pub(crate) async fn change(
     if change.add.iter().any(|tag| change.remove.contains(tag)) {
         return refused("/remove", "has a tag that is also in add");
     }
-    let open = handle.openable(principal, &ids).await?;
+    let open = handle.subjects(principal, &ids).await?;
     let mut tags = Tags::open(ctx, principal).await?;
     let add = tags.usable(&change.add).await?;
     let remove = tags.usable(&change.remove).await?;
-    let subjects: Vec<String> = open.keys().map(ToString::to_string).collect();
     tags.one_at_a_time("items").await?;
     tags.keep([add.as_slice(), remove.as_slice()].concat())
         .await?;
-    tags.take_off(&remove, &subjects).await?;
-    tags.put_on(&add, &subjects).await?;
+    tags.take_off(&remove, &open).await?;
+    tags.put_on(&add, &open).await?;
     let answer = tags.on(&ids, &open).await?;
     replay.save(&mut tags.tx, 200, Some(&answer)).await?;
     tags.tx.commit().await?;
@@ -175,6 +205,10 @@ pub(crate) async fn again(
     } else {
         Err(Problem::core(CoreProblem::NotFound))
     }
+}
+
+fn texts<'a>(ids: impl Iterator<Item = &'a GlobalId>) -> Vec<String> {
+    ids.map(ToString::to_string).collect()
 }
 
 impl Tags {
@@ -211,14 +245,14 @@ impl Tags {
         }
     }
 
-    async fn take_off(&mut self, tags: &[Uuid], subjects: &[String]) -> Result<(), Problem> {
+    async fn take_off(&mut self, tags: &[Uuid], open: &Subjects) -> Result<(), Problem> {
         sqlx::query(
             "DELETE FROM core.tag_items \
              WHERE household_id = $1 AND tag_id = ANY($2) AND subject = ANY($3)",
         )
         .bind(self.tx.household().uuid())
         .bind(tags)
-        .bind(subjects)
+        .bind(texts(open.values()))
         .execute(self.tx.conn())
         .await
         .map_err(|error| failed(&error))?;
@@ -227,16 +261,18 @@ impl Tags {
 
     /// The limit counts only the caller's own items. One for the whole tag would tell how many
     /// items the others have.
-    async fn put_on(&mut self, tags: &[Uuid], subjects: &[String]) -> Result<(), Problem> {
+    async fn put_on(&mut self, tags: &[Uuid], open: &Subjects) -> Result<(), Problem> {
         sqlx::query(
-            "INSERT INTO core.tag_items (household_id, tag_id, subject, added_by) \
-             SELECT $1, tag, subject, $4 FROM unnest($2::uuid[]) tag, unnest($3::text[]) subject \
+            "INSERT INTO core.tag_items (household_id, tag_id, subject, added_by, shown_as) \
+             SELECT $1, tag, subject, $4, nullif(object, subject) \
+             FROM unnest($2::uuid[]) tag, unnest($3::text[], $5::text[]) items(subject, object) \
              ON CONFLICT DO NOTHING",
         )
         .bind(self.tx.household().uuid())
         .bind(tags)
-        .bind(subjects)
+        .bind(texts(open.values()))
         .bind(self.account.uuid())
+        .bind(texts(open.keys()))
         .execute(self.tx.conn())
         .await
         .map_err(|error| failed(&error))?;
@@ -259,19 +295,14 @@ impl Tags {
     }
 
     /// The tags on those `ids` that are `open`, among the tags that exist for the caller.
-    async fn on(
-        &mut self,
-        ids: &[GlobalId],
-        open: &BTreeMap<GlobalId, Value>,
-    ) -> Result<TagAssignments, Problem> {
+    async fn on(&mut self, ids: &[GlobalId], open: &Subjects) -> Result<TagAssignments, Problem> {
         let seen = self.seen(None).await?;
-        let subjects: Vec<String> = open.keys().map(ToString::to_string).collect();
         let pairs: Vec<(String, Uuid)> = sqlx::query_as(
             "SELECT subject, tag_id FROM core.tag_items \
              WHERE household_id = $1 AND subject = ANY($2) AND tag_id = ANY($3)",
         )
         .bind(self.tx.household().uuid())
-        .bind(&subjects)
+        .bind(texts(open.values()))
         .bind(seen.iter().map(|row| row.id).collect::<Vec<_>>())
         .fetch_all(self.tx.conn())
         .await
@@ -286,12 +317,13 @@ impl Tags {
         };
         for id in ids {
             let object = id.to_string();
-            if !open.contains_key(id) {
+            let Some(subject) = open.get(id) else {
                 answer.not_found.push(object);
                 continue;
-            }
-            let on = tagged.remove(&object).unwrap_or_default();
-            let on = seen.iter().filter(|row| on.contains(&row.id));
+            };
+            let on = tagged.get(&subject.to_string());
+            let on = |row: &&Row| on.is_some_and(|on| on.contains(&row.id));
+            let on = seen.iter().filter(on);
             let tags = on.cloned().map(|row: Row| self.shown(row)).collect();
             answer.items.push(TaggedObject { object, tags });
         }

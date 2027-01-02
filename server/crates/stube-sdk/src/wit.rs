@@ -21,6 +21,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("scratch", include_str!("../wit/scratch.wit")),
     ("search", include_str!("../wit/search.wit")),
     ("server-folders", include_str!("../wit/server-folders.wit")),
+    ("tags", include_str!("../wit/tags.wit")),
     ("thumbnails", include_str!("../wit/thumbnails.wit")),
     ("types", include_str!("../wit/types.wit")),
     ("wasm-module", include_str!("../wit/wasm-module.wit")),

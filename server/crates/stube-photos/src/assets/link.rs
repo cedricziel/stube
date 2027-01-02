@@ -66,47 +66,56 @@ impl ObjectResolver for AssetResolver {
         scope: &'a TxScope,
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
-        Box::pin(async move {
-            if matches!(scope.actor(), Actor::Principal(principal) if principal.kind() == PrincipalKind::Link)
-            {
-                return Ok(Vec::new());
-            }
-            let uuids: Vec<Uuid> = ids.iter().map(GlobalId::uuid).collect();
-            let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(
-                Uuid,
-                time::PrimitiveDateTime,
-                String,
-                String,
-                OffsetDateTime,
-            )> = sqlx::query_as(
-                "SELECT id, taken_local, file_name, media_type, updated_at \
-                       FROM m_photos.assets \
-                      WHERE household_id = core.current_household() AND id = ANY($1) \
-                        AND kind = 'photo' AND trashed_at IS NULL",
-            )
-            .bind(uuids)
-            .fetch_all(tx.conn())
-            .await
-            .map_err(|error| Problem::internal(&error))?;
-            tx.commit().await?;
-            rows.into_iter()
-                .map(|(id, taken, file_name, media_type, updated_at)| {
-                    let id = GlobalId::from_parts("photos", "asset", id)
-                        .map_err(|error| Problem::internal(&error))?;
-                    let deep_link = format!("/photos/asset/{id}");
-                    let mut summary = ObjectSummary::new(
-                        id,
-                        "photos/asset",
-                        download_name(taken, &file_name),
-                        "photos",
-                        updated_at,
-                        deep_link,
-                    );
-                    summary.mime = Some(media_type);
-                    Ok(summary)
-                })
-                .collect()
-        })
+        Box::pin(named(ctx, scope, ids, "photo"))
     }
+}
+
+/// The assets of `kind` among `ids`, named by their day and never by the owner's file name.
+pub(crate) async fn named(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    ids: &[GlobalId],
+    kind: &'static str,
+) -> Result<Vec<ObjectSummary>, Problem> {
+    if matches!(scope.actor(), Actor::Principal(principal) if principal.kind() == PrincipalKind::Link)
+    {
+        return Ok(Vec::new());
+    }
+    let uuids: Vec<Uuid> = ids.iter().map(GlobalId::uuid).collect();
+    let mut tx = ctx.begin(scope).await?;
+    let rows: Vec<(
+        Uuid,
+        time::PrimitiveDateTime,
+        String,
+        String,
+        OffsetDateTime,
+    )> = sqlx::query_as(
+        "SELECT id, taken_local, file_name, media_type, updated_at \
+               FROM m_photos.assets \
+              WHERE household_id = core.current_household() AND id = ANY($1) \
+                AND kind = $2 AND motion_of IS NULL AND trashed_at IS NULL",
+    )
+    .bind(uuids)
+    .bind(kind)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    rows.into_iter()
+        .map(|(id, taken, file_name, media_type, updated_at)| {
+            let id = GlobalId::from_parts("photos", "asset", id)
+                .map_err(|error| Problem::internal(&error))?;
+            let deep_link = format!("/photos/asset/{id}");
+            let mut summary = ObjectSummary::new(
+                id,
+                "photos/asset",
+                download_name(taken, &file_name),
+                "photos",
+                updated_at,
+                deep_link,
+            );
+            summary.mime = Some(media_type);
+            Ok(summary)
+        })
+        .collect()
 }

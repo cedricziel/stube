@@ -26,6 +26,7 @@ use crate::settings::{
 };
 use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
 use crate::surface::{ClientSurface, ClientSurfaceValidator};
+use crate::tag_subject::{TagSubject, TagSubjectValidator};
 use crate::well_known::{WellKnownClaim, WellKnownClaimValidator};
 
 /// Something a module adds to the core: a route, a tool, a well-known claim, …
@@ -217,6 +218,7 @@ impl Validators {
         validators.insert::<Box<dyn ContentSource>>(Box::new(ContentSourceValidator));
         validators.insert::<Box<dyn DateSource>>(Box::new(DateSourceValidator));
         validators.insert::<Box<dyn ObjectResolver>>(Box::new(ObjectResolverValidator));
+        validators.insert::<Box<dyn TagSubject>>(Box::new(TagSubjectValidator));
         validators.insert::<Box<dyn Exporter>>(Box::new(ExporterValidator));
         validators.insert::<Box<dyn Importer>>(Box::new(ExporterValidator));
         validators.insert::<Box<dyn PurgeHook>>(Box::new(PurgeHookValidator));

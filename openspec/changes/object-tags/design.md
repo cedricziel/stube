@@ -102,17 +102,23 @@ A member who tags a photo expects the tag on the file. So a tag is stored on the
 ```rust
 trait TagSubject { // contributed as Box<dyn TagSubject>
     fn object_type(&self) -> &'static str;                 // "photos/asset"
+    fn original_type(&self) -> &'static str;               // "files/file"
     fn originals(ctx, scope, ids) -> Vec<(GlobalId, GlobalId)>; // asset -> file
     fn made_from(ctx, scope, ids) -> Vec<(GlobalId, GlobalId)>; // file -> asset
+    fn unresolved(ctx, scope, ids) -> Vec<ObjectSummary>;  // none by default
 }
 ```
 
 Photos and Music contribute one. `subject` holds the file, and `shown_as` the object on which
-the tag was first put. Access is checked on the object that the caller names and never on the
+the tag was first put, or nothing when that is the file itself. Access is checked on the object that the caller names and never on the
 original: who sees a photo only through an album can tag it, and gets no ID of the file.
 
 The list shows each `subject` once: as `shown_as` when the caller can open that, otherwise as
 another form that they can open. `type=photos/asset` asks for that form.
+
+The resolver of Photos leaves videos out on purpose, so that nobody can make a link to one. A
+video can still have tags: `unresolved` gives the core its summary for tags only. The core asks
+for it only after the same check of `view` as for every other object.
 
 A household tag that a member puts on a photo in an album is then seen by everyone who can
 open the file. That is the meaning of a household tag.

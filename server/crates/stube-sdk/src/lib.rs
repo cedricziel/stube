@@ -50,6 +50,7 @@ pub mod server_folders;
 pub mod settings;
 pub mod snapshot;
 pub mod surface;
+pub mod tag_subject;
 pub mod thumbnails;
 pub mod web;
 pub mod web_contract;
@@ -152,6 +153,7 @@ pub use settings::{
     Settings, SettingsSchema, SettingsSchemaError,
 };
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
+pub use tag_subject::TagSubject;
 pub use thumbnails::{Thumbnail, ThumbnailSize, Thumbnails};
 pub use web_contract::WEB_CONTRACT_VERSION;
 pub use well_known::WellKnownClaim;
