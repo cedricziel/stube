@@ -78,6 +78,10 @@
       <p class="type-body muted">
         {t.data.exportAdvice}
       </p>
+      <p class="type-body">
+        <strong>{t.data.exportMissing}</strong>
+        {t.data.exportInstead}
+      </p>
       <Export {ctx} scope="household" label={t.data.exportAll} />
     </section>
     <section class="card danger">
@@ -106,6 +110,7 @@
   title={t.data.deleteQuestion(name)}
   description={t.data.deleteFinal}
 >
+  <p><strong>{t.data.exportMissing}</strong></p>
   <TextField label={t.data.typeToConfirm(name)} bind:value={typed} />
   {#if refusal}
     <p class="error" role="alert">{refusal}</p>

@@ -189,18 +189,22 @@ export const de: AdminTexts = {
     deleteDataOf: (app) => `Daten löschen: ${app}`,
     deleteQuestion: (app) => `Alle Daten von ${app} löschen?`,
     deleteEffect:
-      "Alles, was der Haushalt in dieser App gespeichert hat, wird endgültig gelöscht. Exportiere vorher, was du behalten möchtest.",
+      "Alles, was der Haushalt in dieser App gespeichert hat, wird endgültig gelöscht. Sichere vorher, was du behalten möchtest.",
     deleting: (app) => `Die Daten von ${app} werden gelöscht.`,
     typeToConfirm: (app) => `Gib zur Bestätigung ${app} ein`,
   },
   data: {
     export: "Export",
     exportAdvice:
-      "Ein ZIP-Archiv mit allem, was der Haushalt gespeichert hat. Es ist ohne Stube lesbar. Du kannst es 7 Tage lang herunterladen.",
+      "Ein ZIP-Archiv mit den Kalendern, Kontakten, Aufgaben und Abläufen, die dem Haushalt gehören. Es ist ohne Stube lesbar. Du kannst es 7 Tage lang herunterladen.",
+    exportMissing:
+      "Der Export enthält keine Dateien, Notizen, Fotos, Musik oder Tabellen und nichts, was Mitglieder privat aufbewahren.",
+    exportInstead:
+      "Jedes Mitglied muss die eigenen Dateien selbst sichern: Öffne Dateien, gehe zu „Eigene Dateien“ und wähle Details und dann „Als ZIP herunterladen“. In diesem ZIP sind auch Notizen, Fotos und Musik. Mache dasselbe für jeden geteilten Bereich. Öffne jede Tabelle und exportiere sie.",
     exportAll: "Haushalt exportieren",
     delete: "Haushalt löschen",
     deleteEffect:
-      "Löscht den Haushalt und alles darin, für alle Mitglieder. Exportiere ihn vorher, wenn du etwas behalten möchtest.",
+      "Löscht den Haushalt und alles darin, für alle Mitglieder. Sichere vorher, was du behalten möchtest.",
     deleteQuestion: (household) => `${household} löschen?`,
     deleteFinal:
       "Alle haben sofort keinen Zugriff mehr. Nach 30 Tagen werden alle Daten des Haushalts endgültig gelöscht. Bis dahin kann ihn zurückholen, wer den Server betreibt. Backups und Kopien auf Geräten werden nicht gelöscht.",

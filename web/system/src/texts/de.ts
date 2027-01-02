@@ -394,14 +394,18 @@ export const de: Texts = {
     intro: "Nimm eine Kopie deiner Daten mit oder lösche dein Konto.",
     export: "Export",
     exportAdvice:
-      "Ein ZIP-Archiv mit deinem Konto und allem, was du in diesem Haushalt gespeichert hast. Es ist ohne Stube lesbar. Du kannst es 7 Tage lang herunterladen.",
+      "Ein ZIP-Archiv mit deinem Konto und deinen eigenen Kalendern, Kontakten, Aufgaben und Tabellen in diesem Haushalt. Es ist ohne Stube lesbar. Du kannst es 7 Tage lang herunterladen.",
+    exportMissing:
+      "Der Export enthält keine Dateien, Notizen, Fotos oder Musik.",
+    exportInstead:
+      "Um sie zu sichern, öffne Dateien, gehe zu „Eigene Dateien“ und wähle Details und dann „Als ZIP herunterladen“. In diesem ZIP sind auch deine Notizen, Fotos und Musik.",
     exportMine: "Meine Daten exportieren",
     delete: "Konto löschen",
     deleteEffect:
       "Löscht dein Konto und meldet dich überall ab. Du verlässt alle Haushalte. Was du dort geteilt hast, bleibt im Haushalt. Wenn nur du einen Haushalt leitest, gib die Leitung vorher weiter oder lösche den Haushalt.",
     deleteQuestion: "Dein Konto löschen?",
     deleteFinal:
-      "Das lässt sich nicht rückgängig machen. Exportiere deine Daten vorher, wenn du sie behalten willst.",
+      "Das lässt sich nicht rückgängig machen. Sichere vorher, was du behalten möchtest.",
     deletePrivate:
       "Dein privater Kalender, deine privaten Kontakte, deine private Aufgabenliste und alle weiteren, die nur du siehst, werden sofort gelöscht, in jedem Haushalt. Was du davon teilst, bleibt für alle, die es sehen können.",
     typeToConfirm: (username) => `Gib zur Bestätigung ${username} ein`,

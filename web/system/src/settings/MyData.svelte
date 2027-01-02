@@ -62,6 +62,10 @@
     <p class="type-body muted">
       {t.data.exportAdvice}
     </p>
+    <p class="type-body">
+      <strong>{t.data.exportMissing}</strong>
+      {t.data.exportInstead}
+    </p>
     <Export {ctx} scope="account" label={t.data.exportMine} />
   </section>
   <section class="card danger">
@@ -92,6 +96,7 @@
   title={t.data.deleteQuestion}
   description={t.data.deleteFinal}
 >
+  <p><strong>{t.data.exportMissing}</strong></p>
   <p>
     {t.data.deletePrivate}
   </p>

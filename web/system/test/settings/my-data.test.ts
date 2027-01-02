@@ -54,6 +54,20 @@ describe("Settings: my data", () => {
     expect(bodies).toEqual([{ scope: "account" }]);
   });
 
+  it("the_page_and_the_question_say_what_the_export_leaves_out", async () => {
+    const user = userEvent.setup();
+    const { el } = openSettings({ route: "/data" });
+    const missing =
+      "The export does not contain files, notes, photos or music.";
+    await screen.findByRole("button", { name: "Export my data" });
+    expect(el.textContent).toContain(missing);
+    expect(el.textContent).toContain("To save those, open Files");
+    await user.click(
+      await screen.findByRole("button", { name: "Delete account" }),
+    );
+    expect(screen.getByRole("dialog").textContent).toContain(missing);
+  });
+
   it("delete_sent_only_after_typed_username", async () => {
     const user = userEvent.setup();
     const { ctx } = openSettings({

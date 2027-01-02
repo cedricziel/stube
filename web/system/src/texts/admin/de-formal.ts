@@ -39,15 +39,17 @@ export const deFormal: AdminTexts = {
   apps: {
     ...de.apps,
     deleteEffect:
-      "Alles, was der Haushalt in dieser App gespeichert hat, wird endgültig gelöscht. Exportieren Sie vorher, was Sie behalten möchten.",
+      "Alles, was der Haushalt in dieser App gespeichert hat, wird endgültig gelöscht. Sichern Sie vorher, was Sie behalten möchten.",
     typeToConfirm: (app) => `Geben Sie zur Bestätigung ${app} ein`,
   },
   data: {
     ...de.data,
     exportAdvice:
-      "Ein ZIP-Archiv mit allem, was der Haushalt gespeichert hat. Es ist ohne Stube lesbar. Sie können es 7 Tage lang herunterladen.",
+      "Ein ZIP-Archiv mit den Kalendern, Kontakten, Aufgaben und Abläufen, die dem Haushalt gehören. Es ist ohne Stube lesbar. Sie können es 7 Tage lang herunterladen.",
+    exportInstead:
+      "Jedes Mitglied muss die eigenen Dateien selbst sichern: Öffnen Sie Dateien, gehen Sie zu „Eigene Dateien“ und wählen Sie Details und dann „Als ZIP herunterladen“. In diesem ZIP sind auch Notizen, Fotos und Musik. Machen Sie dasselbe für jeden geteilten Bereich. Öffnen Sie jede Tabelle und exportieren Sie sie.",
     deleteEffect:
-      "Löscht den Haushalt und alles darin, für alle Mitglieder. Exportieren Sie ihn vorher, wenn Sie etwas behalten möchten.",
+      "Löscht den Haushalt und alles darin, für alle Mitglieder. Sichern Sie vorher, was Sie behalten möchten.",
     typeToConfirm: (household) => `Geben Sie zur Bestätigung ${household} ein`,
   },
   storage: {

@@ -164,18 +164,22 @@ export const en = {
     deleteDataOf: (app: string) => `Delete data of ${app}`,
     deleteQuestion: (app: string) => `Delete all data of ${app}?`,
     deleteEffect:
-      "Everything the household stored in this app is deleted for good. Export what you want to keep first.",
+      "Everything the household stored in this app is deleted for good. Save what you want to keep first.",
     deleting: (app: string) => `Deleting the data of ${app}.`,
     typeToConfirm: (app: string) => `Type ${app} to confirm`,
   },
   data: {
     export: "Export",
     exportAdvice:
-      "A ZIP archive of everything the household stored, readable without Stube. The download stays available for 7 days.",
+      "A ZIP archive of the calendars, contacts, tasks and workflows that belong to the household, readable without Stube. The download stays available for 7 days.",
+    exportMissing:
+      "The export does not contain files, notes, photos, music or tables, or what members keep private.",
+    exportInstead:
+      "Every member must save their own files: open Files, go to Home, then choose Details and Download ZIP. That ZIP holds notes, photos and music too. Do the same for each shared space. Open each table and export it.",
     exportAll: "Export household",
     delete: "Delete household",
     deleteEffect:
-      "Deletes the household and everything in it for every member. Export it first if you want to keep anything.",
+      "Deletes the household and everything in it for every member. Save what you want to keep first.",
     deleteQuestion: (household: string) => `Delete ${household}?`,
     deleteFinal:
       "Everybody loses access at once. After 30 days, all data of the household is deleted for good. Until then, whoever runs the server can bring it back. Backups and copies on devices are not deleted.",
