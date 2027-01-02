@@ -131,6 +131,20 @@ The mini-player SHALL show artwork, title and artist and offer play/pause, previ
 - **WHEN** the member presses the keyboard's next-track media key
 - **THEN** the next track in the queue plays
 
+### Requirement: Songs are listed as files are
+
+The rows of songs and artists SHALL be as low as those of the web file list, with at least 44 px by touch. A song's row SHALL show its title, its artists and, when known, its length at the end; in an album also its number. A wide window SHALL show the artists in a column of their own, a narrow one below the title. Pictures of artists SHALL be round. The chosen view SHALL be marked as in the albums of web Photos, not as a main action.
+
+#### Scenario: An album's songs
+
+- **WHEN** a member opens an album in a wide window
+- **THEN** each song is one line with number, title, artists and length, and the titles start at the same place
+
+#### Scenario: A song without a length
+
+- **WHEN** the length of a song is not known
+- **THEN** its row ends without one
+
 ### Requirement: The browser's own controls know the song
 
 While the player in the Music window holds a track, it SHALL tell the browser its title, artists, album and cover, whether it plays and where it is, and follow the browser's play, pause, previous, next and seek actions. Next SHALL be offered only while another track follows. The browser SHALL be told nothing once the window closes, the session ends or the member may no longer hear the track.
