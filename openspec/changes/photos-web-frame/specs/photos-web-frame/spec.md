@@ -51,6 +51,15 @@ At 720 px or less there SHALL be no sidebar. With the usual text size, at most t
 - **WHEN** the timeline is open at 320 px with double text size
 - **THEN** the buttons take further lines, and every one stays on the page
 
+### Requirement: Bar of a tablet
+
+Where the sidebar leaves little room beside it (a window of 721 to 900 px), the title, the filters, the month slider and the buttons SHALL take at most two lines, in German too, and the slider SHALL stay long enough to drag.
+
+#### Scenario: A tablet held upright
+
+- **WHEN** a member opens the timeline in German in a window 734 px wide
+- **THEN** the bar takes two lines
+
 ### Requirement: Filters on a phone
 
 In a narrow window, All, Photos, Videos, Favourites and Archive SHALL be behind one "Filter" button, as a menu that ticks the one in use, "All" included, and says to a screen reader which one it is. While a filter other than All is on, a button beside Filter SHALL name it and remove it with one press, and the focus SHALL then go to Filter. Opening the menu SHALL NOT move the photos. A wide window keeps the All, Photos and Videos pills.
