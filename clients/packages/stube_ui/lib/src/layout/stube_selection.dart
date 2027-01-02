@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../stube_icon.dart';
 import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
@@ -100,7 +101,7 @@ class StubeSelectionBar extends StatelessWidget {
               ? StubeTexts.ofScreen(context).back
               : StubeTexts.ofScreen(context).cancel,
           onPressed: onClose,
-          icon: Icon(back ? Icons.arrow_back : Icons.close),
+          icon: StubeIcon(back ? 'chevron-left' : 'close'),
         ),
         titleSpacing: 0,
         title: Semantics(liveRegion: true, child: Text(label)),
@@ -216,11 +217,7 @@ class StubeSelectionActions extends StatelessWidget {
                           child: Text(action.label),
                         ),
                     ],
-                    child: _face(
-                      context,
-                      const Icon(Icons.more_horiz),
-                      Text(more),
-                    ),
+                    child: _face(context, const StubeIcon('more'), Text(more)),
                   ),
                 ),
             ],

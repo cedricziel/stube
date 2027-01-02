@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
+import '../stube_icon.dart';
+
 /// Filters a loaded list. Escape and the clear button both reset the query.
 class StubeFilterField extends StatelessWidget {
   /// The list owner rebuilds with the current query on each change.
@@ -78,12 +80,12 @@ class StubeFilterField extends StatelessWidget {
         labelText: label,
         border: const UnderlineInputBorder(),
         isDense: slim,
-        prefixIcon: slim ? const Icon(Icons.search) : null,
+        prefixIcon: slim ? const StubeIcon('search') : null,
         suffixIcon: controller.text.isEmpty
             ? null
             : IconButton(
                 tooltip: clearTooltip,
-                icon: const Icon(Icons.close),
+                icon: const StubeIcon('close'),
                 onPressed: !enabled
                     ? null
                     : () => _clear(controller, onChanged),

@@ -335,7 +335,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
             IconButton(
               tooltip: _says.refreshHouseholds,
               onPressed: _switching ? null : _refresh,
-              icon: const Icon(Icons.refresh),
+              icon: const StubeIcon('refresh'),
             ),
         ],
       );

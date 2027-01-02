@@ -2158,7 +2158,13 @@ void main() {
       .length;
 
   Future<void> keyboardBackToAlbums(WidgetTester tester) async {
-    final back = Focus.of(tester.element(find.byIcon(Icons.arrow_back)));
+    final back = Focus.of(
+      tester.element(
+        find.byWidgetPredicate(
+          (w) => w is StubeIcon && w.name == 'chevron-left',
+        ),
+      ),
+    );
     back.requestFocus();
     await idle(tester);
     expect(back.hasPrimaryFocus, isTrue);
@@ -2177,7 +2183,13 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await idle(tester);
     expect(
-      Focus.of(tester.element(find.byIcon(Icons.arrow_back))).hasPrimaryFocus,
+      Focus.of(
+        tester.element(
+          find.byWidgetPredicate(
+            (w) => w is StubeIcon && w.name == 'chevron-left',
+          ),
+        ),
+      ).hasPrimaryFocus,
       isTrue,
     );
     final requests = askedButLinks();

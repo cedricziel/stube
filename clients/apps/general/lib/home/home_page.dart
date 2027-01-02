@@ -163,23 +163,20 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Material(
-            color: theme.colorScheme.surfaceContainerLow,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: tokens.space4,
-                  vertical: tokens.space2,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    const StubeIcon('household'),
-                    SizedBox(width: tokens.space2),
-                    Expanded(child: page.household),
-                    ...page.actions,
-                  ],
-                ),
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: tokens.space4,
+                vertical: tokens.space2,
+              ),
+              child: Row(
+                children: <Widget>[
+                  const StubeIcon('household'),
+                  SizedBox(width: tokens.space2),
+                  Expanded(child: page.household),
+                  ...page.actions,
+                ],
               ),
             ),
           ),

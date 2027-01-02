@@ -214,7 +214,9 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Remove'));
     await until(tester, () => shows(_goOn), 'the album to say it');
     // The photo stays chosen; the next tap is to open one.
-    await tester.tap(find.byIcon(Icons.close));
+    await tester.tap(
+      find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'close'),
+    );
     await tester.pumpAndSettle();
   }
 

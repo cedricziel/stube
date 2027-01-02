@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_tokens/stube_tokens.dart';
 
+import '../stube_icon.dart';
 import 'tokens.dart';
 
 /// Builds the Day and Evening `ThemeData` from `stube_tokens` (mobile-apps design D6).
@@ -68,6 +70,21 @@ abstract final class StubeTheme {
       inputDecorationTheme: const InputDecorationThemeData(
         border: OutlineInputBorder(),
       ),
+      // The way out of every bar, as on the web.
+      actionIconTheme: ActionIconThemeData(
+        backButtonIconBuilder: (context) => StubeIcon(
+          'chevron-left',
+          semanticLabel: _onAndroid(
+            MaterialLocalizations.of(context).backButtonTooltip,
+          ),
+        ),
+        closeButtonIconBuilder: (context) => StubeIcon(
+          'close',
+          semanticLabel: _onAndroid(
+            MaterialLocalizations.of(context).closeButtonTooltip,
+          ),
+        ),
+      ),
       // The accent is hard to read on a toast's inverse surface.
       snackBarTheme: SnackBarThemeData(
         actionTextColor: scheme.onInverseSurface,
@@ -106,6 +123,10 @@ abstract final class StubeTheme {
       extensions: <ThemeExtension<dynamic>>[tokens],
     );
   }
+
+  /// Android reads the name of a bar's button from its icon too, others only from the tooltip.
+  static String? _onAndroid(String name) =>
+      defaultTargetPlatform == TargetPlatform.android ? name : null;
 
   /// The type roles that Material's slots name, each built from a `stube_tokens` text role.
   static TextTheme _textTheme(Color ink) => TextTheme(

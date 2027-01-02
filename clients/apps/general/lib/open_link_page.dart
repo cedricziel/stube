@@ -267,7 +267,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
                     : IconButton(
                         tooltip: says.clearLink,
                         onPressed: _busy ? null : _clearLink,
-                        icon: const Icon(Icons.close),
+                        icon: const StubeIcon('close'),
                       ),
                 hintText: 'https://${widget.serverOrigin.host}/app/…',
                 error: error == null

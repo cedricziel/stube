@@ -145,7 +145,12 @@ void main() {
 
     await _show(tester, width: 400);
     final arrow = tester.widget<IconButton>(
-      find.widgetWithIcon(IconButton, Icons.arrow_back),
+      find.ancestor(
+        of: find.byWidgetPredicate(
+          (w) => w is StubeIcon && w.name == 'chevron-left',
+        ),
+        matching: find.byType(IconButton),
+      ),
     );
     expect(arrow.onPressed, isNull);
   });
