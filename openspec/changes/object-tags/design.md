@@ -158,6 +158,11 @@ one. A cursor names the last item that the page shows, and exists only when anot
 the caller can open follows. So a tag with 3,000 hidden items answers like one without items.
 Cursors are sealed and bound to the tag, the caller and `type`.
 
+After a step with fewer than 10 items that the caller can open, the next step checks 1,000, the
+most that one check of access takes. Most of the time of a step does not depend on its size: with
+20,000 hidden items, steps of 100 ran into the limit of 5 seconds in a debug build, and with long
+steps the whole list took 0.6 seconds. A module still gets at most 100 IDs at once.
+
 The walk is bounded by the limits of D1 and by 5 seconds. After that the whole request fails
 with `internal` and a log line without IDs. It never returns a part of a page.
 

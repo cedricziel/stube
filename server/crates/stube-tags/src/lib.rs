@@ -6,12 +6,13 @@ use stube_sdk::{Contributions, Migration, ModuleError};
 
 mod http;
 mod items;
+mod list;
 mod service;
 pub mod tools;
 
 pub use items::{ApiHandle, Objects};
 
-const MIGRATIONS: [Migration; 2] = [
+const MIGRATIONS: [Migration; 3] = [
     Migration {
         version: 1,
         name: "tags",
@@ -21,6 +22,11 @@ const MIGRATIONS: [Migration; 2] = [
         version: 2,
         name: "items",
         sql: include_str!("../migrations/0002_items.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "newest",
+        sql: include_str!("../migrations/0003_newest.sql"),
     },
 ];
 
@@ -36,7 +42,7 @@ pub fn contribute(
 ) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
     let handle = handle.clone();
     move |contributions| {
-        for route in http::routes(&handle) {
+        for route in http::tags().into_iter().chain(http::items(&handle)) {
             contributions.add(route);
         }
         for tool in tools::specs().map_err(|error| ModuleError(error.to_string()))? {

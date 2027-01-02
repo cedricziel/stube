@@ -693,6 +693,38 @@ class CoreApi {
     item: (json) => AccountQuota.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listTagged
+  Future<TaggedList> listTagged({
+    required String id,
+    String? type,
+    String? cursor,
+    int? limit,
+  }) => _client.get<TaggedList>(
+    '/api/v1/tags/${id}/objects',
+    query: {
+      'type': type?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => TaggedList.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listTagged, all pages.
+  Stream<TaggedItem> listTaggedAll({
+    required String id,
+    String? type,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/v1/tags/${id}/objects',
+    query: {
+      'type': type?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => TaggedItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listTags
   Future<TagList> listTags() => _client.get<TagList>(
     '/api/v1/tags',

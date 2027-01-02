@@ -7,9 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use stube_sdk::{
-    BoxFuture, CoreProblem, FieldError, GlobalId, ModuleCtx, ObjectSummary, Principal, Problem,
-};
+use serde_json::Value;
+use stube_sdk::{BoxFuture, CoreProblem, FieldError, GlobalId, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
 
 use crate::service::{Replay, Row, Tag, Tags, failed};
@@ -23,13 +22,13 @@ const MAX_ITEMS: i64 = 5_000;
 
 /// The objects that people can tag.
 pub trait Objects: Send + Sync {
-    /// Those of `ids` that `principal` can open now, with the read scope of their module. The
-    /// others are absent.
+    /// Those of `ids` that `principal` can open now, with the read scope of their module, each
+    /// with its summary as `SummaryDto` JSON. The others are absent.
     fn openable<'a>(
         &'a self,
         principal: &'a Principal,
         ids: &'a [GlobalId],
-    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>>;
+    ) -> BoxFuture<'a, Result<Vec<(GlobalId, Value)>, Problem>>;
 }
 
 /// The slot the server fills once the modules' resolvers exist.
@@ -48,17 +47,17 @@ impl ApiHandle {
         let _ = self.0.set(objects);
     }
 
-    async fn openable(
+    pub(crate) async fn openable(
         &self,
         principal: &Principal,
         ids: &[GlobalId],
-    ) -> Result<BTreeSet<GlobalId>, Problem> {
+    ) -> Result<BTreeMap<GlobalId, Value>, Problem> {
         let objects = self
             .0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
         let open = objects.openable(principal, ids).await?;
-        Ok(open.into_iter().map(|summary| summary.id).collect())
+        Ok(open.into_iter().collect())
     }
 }
 
@@ -148,7 +147,7 @@ pub(crate) async fn change(
     let mut tags = Tags::open(ctx, principal).await?;
     let add = tags.usable(&change.add).await?;
     let remove = tags.usable(&change.remove).await?;
-    let subjects: Vec<String> = open.iter().map(ToString::to_string).collect();
+    let subjects: Vec<String> = open.keys().map(ToString::to_string).collect();
     tags.one_at_a_time("items").await?;
     tags.keep([add.as_slice(), remove.as_slice()].concat())
         .await?;
@@ -263,10 +262,10 @@ impl Tags {
     async fn on(
         &mut self,
         ids: &[GlobalId],
-        open: &BTreeSet<GlobalId>,
+        open: &BTreeMap<GlobalId, Value>,
     ) -> Result<TagAssignments, Problem> {
         let seen = self.seen(None).await?;
-        let subjects: Vec<String> = open.iter().map(ToString::to_string).collect();
+        let subjects: Vec<String> = open.keys().map(ToString::to_string).collect();
         let pairs: Vec<(String, Uuid)> = sqlx::query_as(
             "SELECT subject, tag_id FROM core.tag_items \
              WHERE household_id = $1 AND subject = ANY($2) AND tag_id = ANY($3)",
@@ -287,7 +286,7 @@ impl Tags {
         };
         for id in ids {
             let object = id.to_string();
-            if !open.contains(id) {
+            if !open.contains_key(id) {
                 answer.not_found.push(object);
                 continue;
             }
