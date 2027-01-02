@@ -242,7 +242,6 @@ class _TasksState extends State<_Tasks> {
     send: sendTick,
     refusal: whyNot,
     unchanged: (row) async {
-      if (!mounted) return true;
       await refresh(now: true);
       return stale ||
           [...?shopping, ...chores].any(
@@ -251,16 +250,6 @@ class _TasksState extends State<_Tasks> {
           );
     },
     read: refresh,
-    unseen: (row, why) {
-      final name = nameOfTask(row);
-      // Shows nothing once the mount ended, so no name follows the person elsewhere.
-      widget.ctx.toast(
-        why == null
-            ? says.tickLost(name, ticks.waiting)
-            : says.tickRefused(name, why),
-        options: const host.ToastOptions(kind: host.ToastKind.error),
-      );
-    },
   );
 
   /// Said with the first read of a page that took over a waiting change.
@@ -289,7 +278,7 @@ class _TasksState extends State<_Tasks> {
   void initState() {
     super.initState();
     ticks.addListener(() => setState(() {}));
-    // The mount ends with the sign-in, the household and the app; a closed page alone does not.
+    // The mount ends with the sign-in, the household and the app.
     unawaited(widget.ctx.disposed.then((_) => ticks.drop()));
     takeLeft();
     lifecycle = AppLifecycleListener(
@@ -1082,7 +1071,7 @@ class _TasksState extends State<_Tasks> {
   String? whyNot(Object row, Object error) {
     if (error is! StubeProblem) return null;
     // A refused change can be about a list of somebody else. The next read tells.
-    if (mounted && !lists.any(ofOther)) deny(error);
+    if (!lists.any(ofOther)) deny(error);
     return switch (error.status) {
       403 => share.notAllowed,
       404 || 405 => says.taskGone,

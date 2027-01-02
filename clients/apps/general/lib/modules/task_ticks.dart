@@ -50,7 +50,6 @@ class TaskTicks<T> extends ChangeNotifier {
     required this.refusal,
     required this.unchanged,
     required this.read,
-    required this.unseen,
   });
 
   /// The list is read this long after the last answer, so no row moves under the next tick.
@@ -77,13 +76,10 @@ class TaskTicks<T> extends ChangeNotifier {
   /// Reads the list after the last answer.
   final Future<void> Function() read;
 
-  /// Says what went wrong after the page closed; without a reason the outcome is unknown.
-  final void Function(T row, String? why) unseen;
-
   List<TaskTick<T>> _all = [];
   Timer? _rest;
   bool _sending = false;
-  bool _gone = false;
+  bool _closed = false;
 
   /// What the server did not make, and why.
   Map<String, ({T row, String why})> refused = {};
@@ -176,7 +172,7 @@ class TaskTicks<T> extends ChangeNotifier {
   }
 
   void _tell() {
-    if (!_gone) notifyListeners();
+    if (!_closed) notifyListeners();
   }
 
   Future<void> _run() async {
@@ -194,7 +190,7 @@ class TaskTicks<T> extends ChangeNotifier {
       _tell();
     }
     _sending = false;
-    if (_gone || lost != null || _all.isEmpty && refused.isEmpty) return;
+    if (_closed || lost != null || _all.isEmpty && refused.isEmpty) return;
     _rest = Timer(rest, () {
       _rest = null;
       _tell();
@@ -211,28 +207,25 @@ class TaskTicks<T> extends ChangeNotifier {
         ..row = await send(tick.row, tick.key)
         .._state = _TickState.made;
     } on Object catch (error) {
-      final why = refusal(tick.row, error);
       // Dropped meanwhile.
       if (!_all.contains(tick)) return;
+      final why = refusal(tick.row, error);
       // Sent twice, a refusal can also mean that the first one is still being made.
       final unknown = why == null || tick._again && await unchanged(tick.row);
       if (!_all.contains(tick)) return;
       if (unknown) {
         tick._state = _TickState.lost;
-        if (_gone) unseen(tick.row, null);
         return;
       }
       _all.remove(tick);
-      if (_gone) return unseen(tick.row, why);
       refused[idOf(tick.row)] = (row: tick.row, why: why);
     }
   }
 
   @override
   void dispose() {
-    // What waits is still sent.
-    _gone = true;
-    _rest?.cancel();
+    _closed = true;
+    drop();
     super.dispose();
   }
 }
