@@ -1,3 +1,4 @@
+import { upload } from "./upload-de-formal.ts";
 import { versions as du } from "./versions-de.ts";
 import type { VersionsTexts } from "./versions-en.ts";
 
@@ -7,6 +8,10 @@ export const versions: VersionsTexts = {
   nothing: "Es gibt keine Versionen dieser Notiz, die Sie sehen können.",
   problems: {
     ...du.problems,
+    full: (problem) =>
+      problem.extensions["scope"] === undefined
+        ? du.problems.full(problem)
+        : `${upload.noSpace(problem)} Es wurde nichts geändert.`,
     changed:
       "Die Datei wurde geändert. Laden Sie die Versionen neu, bevor Sie eine wiederherstellen.",
     unsure:

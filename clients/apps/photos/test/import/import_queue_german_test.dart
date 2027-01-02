@@ -140,6 +140,13 @@ void main() {
         }
       }
       expect(
+        ImportReasons.words('insufficient_storage:instance', says: says),
+        'Der Stube-Server ist voll. '
+        '${says.formal ? 'Bitten Sie die Person, die Ihr' : 'Bitte die Person, die dein'} '
+        'Stube betreibt, Platz zu schaffen, und '
+        '${says.formal ? 'versuchen Sie' : 'versuche'} es dann noch einmal.',
+      );
+      expect(
         ImportReasons.words('insufficient_storage:quota', says: says),
         says.reason('insufficient_storage'),
       );

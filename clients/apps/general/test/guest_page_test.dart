@@ -137,6 +137,68 @@ void main() {
     });
   }
 
+  for (final (language, said) in [
+    (
+      StubeLanguage.english,
+      "This request can't take any more files right now. "
+          'Tell the person who sent you the link.',
+    ),
+    (
+      StubeLanguage.german,
+      'Diese Anfrage kann gerade keine weiteren Dateien annehmen. '
+          'Sag der Person Bescheid, die dir den Link geschickt hat.',
+    ),
+    (
+      StubeLanguage.germanFormal,
+      'Diese Anfrage kann gerade keine weiteren Dateien annehmen. '
+          'Sagen Sie der Person Bescheid, die Ihnen den Link geschickt hat.',
+    ),
+  ]) {
+    testWidgets('a_full_request_says_so_in_${language.name}', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => StubeLanguageScope(
+            language: language,
+            chosen: language,
+            child: child!,
+          ),
+          home: StubeTranslated(
+            child: GuestPage(
+              client: MockClient(
+                (request) async => request.url.path.endsWith('/$_folder')
+                    ? http.Response('{"scope":"instance"}', 507)
+                    : http.Response(
+                        jsonEncode({
+                          'submission_url':
+                              '/api/files/v1/submissions/$_folder',
+                          'access_token': 'guest',
+                        }),
+                        200,
+                      ),
+              ),
+              paste: () async => 'https://home.test/s/#$_secret',
+              pick: () async => (name: 'form.pdf', bytes: [1, 2]),
+            ),
+          ),
+        ),
+      );
+      Future<void> next() async {
+        await tester.tap(find.byType(FilledButton));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+      }
+
+      // Paste, confirm the server, choose and send.
+      await next();
+      await next();
+      await next();
+      await next();
+      expect(find.text(said), findsOneWidget);
+    });
+  }
+
   testWidgets('a picker read error offers choosing again without uploading', (
     tester,
   ) async {

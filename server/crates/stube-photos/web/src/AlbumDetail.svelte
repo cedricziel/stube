@@ -642,6 +642,7 @@
         {api}
         {signal}
         id={album.id}
+        sort={album.sort}
         {openFile}
         {onannounce}
         ontoast={(message: string) => {

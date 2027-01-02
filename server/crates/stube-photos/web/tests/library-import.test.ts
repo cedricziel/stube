@@ -478,6 +478,29 @@ describe("interruptions", () => {
     expect(server.created()).toHaveLength(3);
   });
 
+  it.each([
+    ["account", "Your Stube storage is full. Free up space, then continue."],
+    [
+      "household",
+      "This household's storage is full. Ask a household admin for more space.",
+    ],
+    [
+      "instance",
+      "The server is out of space. Ask whoever runs it to make room.",
+    ],
+  ])("says_which_storage_is_full for %s", async (scope, reason) => {
+    const made = await ready();
+    server.state.on = (call) =>
+      call.route === "POST /api/v1/uploads"
+        ? problem(507, {
+            type: "urn:stube:problem:insufficient-storage",
+            scope,
+          })
+        : null;
+    await made.start();
+    expect(made.view.reason).toBe(reason);
+  });
+
   it("one_refused_file_leaves_the_others", async () => {
     const made = await ready();
     server.state.on = (call) =>

@@ -138,9 +138,11 @@ class _GuestPageState extends State<GuestPage> {
         case GuestFailure.uncertain:
           _error = (says) => says.guestUncertain;
         case GuestFailure.refused:
+        case GuestFailure.full:
           _send = null;
           _name = null;
-          _error = (says) => says.guestRefused;
+          _error = (says) =>
+              failure == GuestFailure.full ? says.guestFull : says.guestRefused;
       }
     } catch (_) {
       _error = (says) => says.guestUnreadable;

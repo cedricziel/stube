@@ -24,6 +24,7 @@ function words(polite: boolean): LinksTexts {
       "Ein Link kann erstellt werden, sobald die Vorschau dieses Fotos fertig ist.",
     unshowable:
       "Dieses Foto kann nicht angezeigt werden und lässt sich deshalb nicht per Link teilen.",
+    forbidden: `${say("Du darfst", "Sie dürfen")} dieses Foto nicht per Link teilen.`,
     unchecked: `Das Foto konnte nicht geprüft werden. ${say("Schließe", "Schließen Sie")} diesen Dialog und ${say("versuche", "versuchen Sie")} es noch einmal.`,
     close: "Schließen",
   };
