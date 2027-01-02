@@ -213,9 +213,19 @@ The cover SHALL name the other people who can view the album, with up to four in
 
 ### Requirement: The grid of an album
 
-The photos of a web album page SHALL be laid out and marked as the timeline's are: rows with a 2 px gap, each photo in its own proportions where the grid is wide and squares where it is narrow, without day headings. The arrow keys SHALL follow the rows.
+The photos of a web album page SHALL be laid out and marked as the timeline's are: rows with a 2 px gap, each photo in its own proportions where the grid is wide and squares where it is narrow. The arrow keys SHALL follow the rows. Where the album is ordered by date and has more than one day, a person SHALL be able to choose between all photos together, as it starts, and days under headings worded as the timeline's. The choice SHALL be kept per person and device.
 
 #### Scenario: Two days in one row
 
 - **WHEN** a wide album holds a landscape and a portrait photo of different days
 - **THEN** they share a row, the landscape one wider
+
+#### Scenario: Day by day
+
+- **WHEN** a person chooses "Days" in an album of 12 and 13 July and opens another one later
+- **THEN** each day has its heading and its own rows, in the other album too
+
+#### Scenario: Several years
+
+- **WHEN** an album shown by days has photos of 2026 and 2027
+- **THEN** each heading says its year
