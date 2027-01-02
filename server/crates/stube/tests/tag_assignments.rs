@@ -110,6 +110,31 @@ impl Person {
         reply.body
     }
 
+    /// What has the tag, in pages of `limit`.
+    fn pages(&self, f: &Fixture, tag: &Value, limit: usize) -> Vec<Vec<Value>> {
+        let path = format!(
+            "/api/v1/tags/{}/objects?limit={limit}",
+            tag.as_str().unwrap()
+        );
+        let mut pages = Vec::new();
+        let mut cursor = String::new();
+        loop {
+            let page = f.rest(&self.rest, "GET", &format!("{path}{cursor}"), None);
+            assert_eq!(page.status, 200, "{}", page.text);
+            let items = page.body["items"].as_array().unwrap().iter();
+            pages.push(items.map(|item| item["object"]["id"].clone()).collect());
+            match page.body["next_cursor"].as_str() {
+                Some(next) => cursor = format!("&cursor={next}"),
+                None => return pages,
+            }
+        }
+    }
+
+    /// Everything that has the tag.
+    fn tagged(&self, f: &Fixture, tag: &Value) -> Vec<Value> {
+        self.pages(f, tag, 200).concat()
+    }
+
     /// The names of the tags on one object.
     fn names(&self, f: &Fixture, object: &Value) -> Vec<String> {
         let read = self.read(f, &[object]);
@@ -460,5 +485,162 @@ async fn a_type_that_only_search_knows_is_checked_first() {
     assert_eq!(anna.put(&f, &ours, &[&note])["not_found"], json!([]));
     assert_eq!(ben.put(&f, &ours, &[&note])["not_found"], json!([note]));
     assert_eq!(anna.names(&f, &note), ["Ours"]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tagged_rest_mcp_parity() {
+    let f = server().await;
+    let anna = Person::owner(&f);
+    let agent = f.token("agent", SCOPES, "/mcp", f.home);
+    let tag = anna.tag(&f, "Flat", false);
+    let (one, two) = (anna.folder(&f, "One"), anna.folder(&f, "Two"));
+    anna.put(&f, &tag, &[&one]);
+    anna.put(&f, &tag, &[&two]);
+
+    let path = format!("/api/v1/tags/{}/objects", tag.as_str().unwrap());
+    let rest = f.rest(&anna.rest, "GET", &path, None);
+    let tool = f.mcp_call(&agent, "core_list_tagged", &json!({"id": tag}));
+    assert_eq!(tool.structured(), &rest.body);
+    assert_eq!(rest.body["items"][0]["object"]["title"], "Two");
+    assert_eq!(anna.tagged(&f, &tag), [two.clone(), one]);
+
+    let call = json!({"id": tag, "type": "files/folder", "limit": 1});
+    let tool = f.mcp_call(&agent, "core_list_tagged", &call);
+    assert_eq!(tool.structured()["items"][0]["object"]["id"], two);
+    for (kind, count) in [("files/folder", 2), ("files/file", 0), ("files/fold", 0)] {
+        let some = f.rest(&anna.rest, "GET", &format!("{path}?type={kind}"), None);
+        assert_eq!(
+            some.body["items"].as_array().unwrap().len(),
+            count,
+            "{kind}"
+        );
+    }
+    let wrong = f.rest(&anna.rest, "GET", &format!("{path}?type=folder"), None);
+    assert_eq!(wrong.problem(), VALIDATION);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_household_tag_tells_nothing_of_a_private_file() {
+    let f = server().await;
+    let (anna, ben) = (Person::owner(&f), Person::member(&f).await);
+    let (private, shared) = (anna.folder(&f, "Secret"), anna.folder(&f, "Shared"));
+    anna.let_see(&f, &shared, &ben);
+    let (taxes, mine) = (anna.tag(&f, "Taxes", true), anna.tag(&f, "Mine", false));
+    anna.put(&f, &taxes, &[&private, &shared]);
+    anna.put(&f, &mine, &[&shared]);
+
+    assert_eq!(anna.tagged(&f, &taxes).len(), 2);
+    let list = |tag: &Value| {
+        let path = format!("/api/v1/tags/{}/objects?limit=1", tag.as_str().unwrap());
+        f.rest(&ben.rest, "GET", &path, None)
+    };
+    let seen = list(&taxes);
+    assert_eq!(seen.body["items"][0]["object"]["id"], shared);
+    assert_eq!(seen.body["next_cursor"], Value::Null);
+    assert!(!seen.text.contains("Secret"));
+    for tag in [mine, unknown("core:tag")] {
+        assert_eq!(list(&tag).problem(), NOT_FOUND);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_share_ends_the_item() {
+    let f = server().await;
+    let (anna, ben) = (Person::owner(&f), Person::member(&f).await);
+    let folder = anna.folder(&f, "Papers");
+    let share = anna.let_see(&f, &folder, &ben);
+    let tag = ben.tag(&f, "Mine", false);
+    ben.put(&f, &tag, &[&folder]);
+    assert_eq!(ben.names(&f, &folder), ["Mine"]);
+    assert_eq!(ben.tagged(&f, &tag).len(), 1);
+
+    let share = format!("/api/v1/shares/{}", share.as_str().unwrap());
+    assert_eq!(f.rest(&anna.rest, "DELETE", &share, None).status, 204);
+    assert_eq!(ben.tagged(&f, &tag), Vec::<Value>::new());
+
+    anna.let_see(&f, &folder, &ben);
+    assert_eq!(ben.tagged(&f, &tag), [folder]);
+    f.stop().await;
+}
+
+/// Puts `count` items that nobody can open under `tag`, between the others and after them.
+async fn hide(f: &Fixture, tag: &Value, count: i32) {
+    let tag = tag.as_str().unwrap().rsplit(':').next().unwrap();
+    let hidden: Vec<String> = (0..count)
+        .map(|_| format!("stube:files:folder:{}", Uuid::now_v7()))
+        .collect();
+    sqlx::query(
+        "INSERT INTO core.tag_items (household_id, tag_id, subject, added_by, added_at) \
+         SELECT $1, $2, subject, $1, '2026-01-01'::timestamptz + n * interval '1 minute' \
+         FROM unnest($3::text[]) WITH ORDINALITY hidden(subject, n)",
+    )
+    .bind(f.home)
+    .bind(Uuid::parse_str(tag).unwrap())
+    .bind(hidden)
+    .execute(&f.admin_pool().await)
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_and_cursors_are_the_same_with_and_without_hidden_items() {
+    let f = server().await;
+    let anna = Person::owner(&f);
+    let tag = anna.tag(&f, "Taxes", true);
+    for name in ["A", "B", "C", "D"] {
+        anna.put(&f, &tag, &[&anna.folder(&f, name)]);
+    }
+    // Spread over the time of the hidden items, two of them at the same moment.
+    f.admin_sql(&[
+        "UPDATE core.tag_items SET added_at = '2026-01-01'::timestamptz + place / 2 \
+         * interval '1000 minutes' + interval '5 seconds' FROM (SELECT subject AS s, \
+         row_number() OVER (ORDER BY subject) AS place FROM core.tag_items) places \
+         WHERE subject = s",
+    ])
+    .await;
+    let before: Vec<_> = [1, 2, 3, 4, 50]
+        .map(|limit| anna.pages(&f, &tag, limit))
+        .into();
+    assert_eq!(before[1].len(), 2);
+    assert_eq!(before[3].len(), 1);
+
+    hide(&f, &tag, 3_000).await;
+
+    let after: Vec<_> = [1, 2, 3, 4, 50]
+        .map(|limit| anna.pages(&f, &tag, limit))
+        .into();
+    assert_eq!(after, before);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_cursor_is_refused() {
+    let f = server().await;
+    let (anna, ben) = (Person::owner(&f), Person::member(&f).await);
+    let (one, two) = (anna.tag(&f, "One", true), anna.tag(&f, "Two", true));
+    for name in ["A", "B"] {
+        anna.put(&f, &one, &[&anna.folder(&f, name)]);
+    }
+    let list = |who: &Person, tag: &Value, query: &str| {
+        let path = format!("/api/v1/tags/{}/objects?{query}", tag.as_str().unwrap());
+        f.rest(&who.rest, "GET", &path, None)
+    };
+    let first = list(&anna, &one, "limit=1");
+    let cursor = format!("cursor={}", first.body["next_cursor"].as_str().unwrap());
+
+    assert_eq!(list(&anna, &one, &cursor).status, 200);
+    let typed = format!("type=files/folder&{cursor}");
+    for refused in [
+        list(&ben, &one, &cursor),
+        list(&anna, &two, &cursor),
+        list(&anna, &one, &typed),
+        list(&anna, &one, "cursor=nonsense"),
+    ] {
+        assert_eq!(refused.problem(), VALIDATION, "{}", refused.text);
+        assert_eq!(refused.status, 400);
+    }
     f.stop().await;
 }

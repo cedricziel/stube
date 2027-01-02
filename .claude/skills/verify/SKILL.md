@@ -376,6 +376,8 @@ folder="stube:files:folder:0190aa00-0000-7000-8000-000000000001"
 curl -s -o /dev/null -w '%{http_code}' "$on?objects=$folder" | grep -q '^401$'
 curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' \
   -d "{\"objects\":[\"$folder\"]}" "$on" | grep -q '^401$'
+# And listing what has a tag.
+curl -s -o /dev/null -w '%{http_code}' "$tag/objects" | grep -q '^401$'
 # Music artist, album, track and cover reads require a signed-in household reader.
 for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
   tracks/0190aa00-0000-7000-8000-000000000001/lyrics \

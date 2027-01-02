@@ -1562,9 +1562,26 @@ impl stube_tags::Objects for Taggable {
         &'a self,
         principal: &'a stube_sdk::Principal,
         ids: &'a [stube_sdk::GlobalId],
-    ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
-        Box::pin(self.objects.openable(&self.search, principal, ids))
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<(stube_sdk::GlobalId, Value)>, stube_sdk::Problem>>
+    {
+        Box::pin(async move {
+            let open = self.objects.openable(&self.search, principal, ids).await?;
+            summaries_as_json(open)
+        })
     }
+}
+
+/// Each summary as `SummaryDto` JSON, with the ID of its object.
+fn summaries_as_json(
+    summaries: Vec<stube_sdk::ObjectSummary>,
+) -> Result<Vec<(stube_sdk::GlobalId, Value)>, stube_sdk::Problem> {
+    let json = |summary: stube_sdk::ObjectSummary| {
+        let id = summary.id.clone();
+        serde_json::to_value(crate::objects::SummaryDto::from(summary))
+            .map(|summary| (id, summary))
+            .map_err(|error| stube_sdk::Problem::internal(&error))
+    };
+    summaries.into_iter().map(json).collect()
 }
 
 /// The names in the questions of the MCP host.
@@ -1642,15 +1659,7 @@ impl stube_notify::http::Subjects for ObjectCatalog {
     {
         Box::pin(async move {
             let (summaries, _) = self.0.resolve_summaries(principal, ids).await?;
-            summaries
-                .into_iter()
-                .map(|summary| {
-                    let id = summary.id.clone();
-                    serde_json::to_value(crate::objects::SummaryDto::from(summary))
-                        .map(|summary| (id, summary))
-                        .map_err(|error| stube_sdk::Problem::internal(&error))
-                })
-                .collect()
+            summaries_as_json(summaries)
         })
     }
 }

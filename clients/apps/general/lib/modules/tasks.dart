@@ -1066,22 +1066,20 @@ class _TasksState extends State<_Tasks> {
     ticks.press(row);
   }
 
-  Future<Object> sendTick(Object row, String key) => row is ShoppingItem
-      ? widget.api.put(
-          '/api/tasks/v1/shopping/${row.id}/checked',
-          body: {'checked': !row.checked, 'revision': row.revision},
-          idempotencyKey: key,
-          decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
-        )
-      : widget.api.post(
-          '/api/tasks/v1/chores/${idOf(row)}/complete',
-          body: {
-            'due_on': (row as WeeklyChore).dueOn,
-            'take_over': row.assignee == null,
-          },
-          idempotencyKey: key,
-          decode: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
-        );
+  Future<Object> sendTick(Object row, String key) {
+    final tasks = TasksApi(widget.api.forMutation(key));
+    if (row is ShoppingItem) {
+      return tasks.setShoppingChecked(
+        id: row.id,
+        body: SetShoppingChecked(checked: !row.checked, revision: row.revision),
+      );
+    }
+    final chore = row as WeeklyChore;
+    return tasks.completeChore(
+      id: chore.id,
+      body: CompleteChore(dueOn: chore.dueOn, takeOver: chore.assignee == null),
+    );
+  }
 
   /// Why the server refused a tick. Null when nobody knows what happened.
   String? whyNot(Object row, Object error) {

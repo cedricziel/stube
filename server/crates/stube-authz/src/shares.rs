@@ -429,6 +429,8 @@ pub async fn list(
         .transpose()?;
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let scope = TxScope::from_principal(principal)?;
+    // Asked first: a miss of its cache takes a connection of its own.
+    let modules = enabled_modules(ctx, household).await?;
     let mut tx = ctx.begin(&scope).await?;
     let rows = match (&query.object, &query.objects, query.subject.as_deref()) {
         (Some(object), None, None) => {
@@ -436,7 +438,7 @@ pub async fn list(
             if principal.kind() == PrincipalKind::Agent {
                 require_tool_read(&mut tx, household, principal, &object).await?;
             }
-            if !module_enabled(ctx, household, &object).await? {
+            if !is_on(&modules, &object) {
                 return Err(Problem::core(CoreProblem::NotFound));
             }
             api.engine()
@@ -448,15 +450,14 @@ pub async fn list(
         }
         (None, Some(raw), None) => {
             let asked = parse_objects(raw)?;
-            let mine = shareable(ctx, api, &mut tx, principal, household, asked).await?;
+            let mine = shareable(api, &mut tx, principal, &modules, asked).await?;
             shares_of_objects(&mut tx, api.engine(), household, &mine, after, limit).await?
         }
         (None, None, Some("me")) => {
             let subjects = crate::engine::expand(&mut tx, principal).await?;
-            let enabled = enabled_modules(ctx, household).await?;
             let pairs = share_pairs(api.engine());
             shares_for_me(
-                &mut tx, household, &subjects, &pairs, &enabled, after, limit,
+                &mut tx, household, &subjects, &pairs, &modules, after, limit,
             )
             .await?
         }
@@ -589,6 +590,11 @@ pub(crate) async fn revoke_grant(
         .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
     let tuple = parse_share_id(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
+    // Asked first: a miss of its cache takes a connection of its own.
+    let modules = match confirmed {
+        Some(_) => enabled_modules(ctx, household).await?,
+        None => Vec::new(),
+    };
     let mut tx = ctx.begin(&scope).await?;
     // Read under the lock: the tuple is removed by its role, which must be the one it has.
     write::lock_household(tx.conn(), household).await?;
@@ -598,7 +604,7 @@ pub(crate) async fn revoke_grant(
         let object = ObjectRef::from(&grant.object);
         crate::links::require_share_write(tx.conn(), household, principal, &object, "core_unshare")
             .await?;
-        if ToolType::of(&object).is_none() || !module_enabled(ctx, household, &object).await? {
+        if ToolType::of(&object).is_none() || !is_on(&modules, &object) {
             return Err(missing());
         }
         guard_object_writes(&mut tx, &object);
@@ -755,21 +761,19 @@ pub(crate) fn parse_objects(raw: &str) -> Result<Vec<ObjectRef>, Problem> {
 /// Of `asked`, the objects whose shares the caller may list, as for one object. The rest
 /// are dropped without a word, so that nothing tells them from objects that do not exist.
 pub(crate) async fn shareable(
-    ctx: &ModuleCtx,
     api: &Api,
     tx: &mut HouseholdTx,
     principal: &Principal,
-    household: HouseholdId,
+    modules: &[String],
     asked: Vec<ObjectRef>,
 ) -> Result<Vec<ObjectRef>, Problem> {
-    let enabled = enabled_modules(ctx, household).await?;
     let candidates: Vec<ObjectRef> = asked
         .into_iter()
         .filter(|object| {
             object
                 .type_name
                 .split_once('/')
-                .is_some_and(|(module, _)| enabled.iter().any(|one| one == module))
+                .is_some_and(|(module, _)| modules.iter().any(|one| one == module))
                 && !share_relations(api.engine(), object).is_empty()
         })
         .collect();
@@ -1141,6 +1145,15 @@ pub(crate) async fn module_enabled(
         return Ok(true);
     }
     ctx.household_modules().is_enabled(household, module).await
+}
+
+/// [`module_enabled`] for a caller that holds a transaction and read
+/// [`enabled_modules`] before it.
+pub(crate) fn is_on(modules: &[String], object: &ObjectRef) -> bool {
+    object
+        .type_name
+        .split_once('/')
+        .is_none_or(|(module, _)| modules.iter().any(|one| one == module))
 }
 
 /// Makes the commit of `tx` refuse if the household turned the object's module off, so

@@ -1,5 +1,5 @@
-//! `GET` and `POST /api/v1/tags`, `PATCH` and `DELETE /api/v1/tags/{id}`, `GET` and `POST
-//! /api/v1/tag-assignments`.
+//! `GET` and `POST /api/v1/tags`, `PATCH` and `DELETE /api/v1/tags/{id}`, `GET
+//! /api/v1/tags/{id}/objects`, `GET` and `POST /api/v1/tag-assignments`.
 
 use std::collections::HashMap;
 
@@ -19,11 +19,13 @@ use stube_sdk::route::IdempotencyMode;
 use stube_sdk::{IdempotencyCompletion, ModuleCtx, Problem, RouteMeta, RouteSpec, StoredResponse};
 
 use crate::items::{self, ApiHandle, TagAssignmentChange, TagAssignments, TaggedObject};
+use crate::list::{self, ListQuery, TaggedItem, TaggedList};
 use crate::service::{Colour, NewTag, Replay, Tag, TagChange, TagList, Tags};
 
 const PATH: &str = "/tags";
 const ONE: &str = "/tags/{id}";
 const ON: &str = "/tag-assignments";
+const LISTED: &str = "/tags/{id}/objects";
 
 type Completion = Option<Extension<IdempotencyCompletion>>;
 
@@ -69,6 +71,18 @@ async fn remove(
     let tags = Tags::open(&ctx, &principal).await?;
     tags.delete(&id, replay(&completion)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn objects_of(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<String>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<TaggedList>, Problem> {
+    Ok(Json(
+        list::list(&ctx, &handle, &principal, &id, &query).await?,
+    ))
 }
 
 async fn read_on(
@@ -147,14 +161,14 @@ fn body(schema: &str) -> RequestBody {
     body
 }
 
-fn objects() -> Parameter {
-    let mut objects = Parameter::new("objects");
-    objects.parameter_in = ParameterIn::Query;
-    objects.required = Required::True;
-    objects.description = Some("1 to 100 global IDs of any kind, with commas between".to_owned());
-    let text = ObjectBuilder::new().schema_type(Type::String).build();
-    objects.schema = Some(Schema::Object(text).into());
-    objects
+fn query(name: &str, kind: Type, required: Required, description: &str) -> Parameter {
+    let mut query = Parameter::new(name);
+    query.parameter_in = ParameterIn::Query;
+    query.required = required;
+    query.description = Some(description.to_owned());
+    let schema = ObjectBuilder::new().schema_type(kind).build();
+    query.schema = Some(Schema::Object(schema).into());
+    query
 }
 
 fn id() -> Parameter {
@@ -168,7 +182,7 @@ fn id() -> Parameter {
     id
 }
 
-pub(crate) fn routes(handle: &ApiHandle) -> [RouteSpec; 6] {
+fn components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("TagColour", Colour::schema()),
@@ -176,13 +190,35 @@ pub(crate) fn routes(handle: &ApiHandle) -> [RouteSpec; 6] {
         ("TagList", TagList::schema()),
         ("NewTag", NewTag::schema()),
         ("TagChange", TagChange::schema()),
+        ("TaggedItem", TaggedItem::schema()),
+        ("TaggedList", TaggedList::schema()),
         ("TaggedObject", TaggedObject::schema()),
         ("TagAssignments", TagAssignments::schema()),
         ("TagAssignmentChange", TagAssignmentChange::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }
-    let operation = |name: &str| OperationBuilder::new().operation_id(Some(name)).tag("tags");
+    components
+}
+
+fn operation(name: &str) -> OperationBuilder {
+    OperationBuilder::new().operation_id(Some(name)).tag("tags")
+}
+
+fn route(
+    method: Method,
+    path: &'static str,
+    handler: MethodRouter<ModuleCtx>,
+    operation: OperationBuilder,
+) -> RouteSpec {
+    let meta = RouteMeta::rest(&method);
+    RouteSpec::new(1, method, path, handler, operation.build())
+        .with_meta(meta)
+        .with_components(components())
+}
+
+/// The routes for the tags themselves.
+pub(crate) fn tags() -> [RouteSpec; 4] {
     let changes = |name: &str| {
         operation(name)
             .parameter(id())
@@ -191,15 +227,6 @@ pub(crate) fn routes(handle: &ApiHandle) -> [RouteSpec; 6] {
     };
     let invalid = || problem("The name or the colour is not valid");
     let taken = || problem("The caller or the household has a tag with this name");
-    let route = |method: Method,
-                 path: &'static str,
-                 handler: MethodRouter<ModuleCtx>,
-                 operation: OperationBuilder| {
-        let meta = RouteMeta::rest(&method);
-        RouteSpec::new(1, method, path, handler, operation.build())
-            .with_meta(meta)
-            .with_components(components.clone())
-    };
     [
         route(
             Method::GET,
@@ -235,12 +262,57 @@ pub(crate) fn routes(handle: &ApiHandle) -> [RouteSpec; 6] {
             delete(remove),
             changes("deleteTag").response("204", Response::new("The tag is gone")),
         ),
+    ]
+}
+
+/// The routes for what has a tag.
+pub(crate) fn items(handle: &ApiHandle) -> [RouteSpec; 3] {
+    [
+        route(
+            Method::GET,
+            LISTED,
+            get(objects_of).layer(Extension(handle.clone())),
+            operation("listTagged")
+                .parameter(id())
+                .parameter(query(
+                    "type",
+                    Type::String,
+                    Required::False,
+                    "Only objects of this type, such as files/file",
+                ))
+                .parameter(query(
+                    "cursor",
+                    Type::String,
+                    Required::False,
+                    "The next_cursor of the page before",
+                ))
+                .parameter(query(
+                    "limit",
+                    Type::Integer,
+                    Required::False,
+                    "The length of the page, 1 to 200; 50 without it",
+                ))
+                .response(
+                    "200",
+                    answer(
+                        "What has the tag, without what the caller cannot open",
+                        "TaggedList",
+                    ),
+                )
+                .response("400", problem("The type or the cursor is not valid"))
+                .response("404", problem("The tag does not exist for the caller")),
+        ),
         route(
             Method::GET,
             ON,
             get(read_on).layer(Extension(handle.clone())),
             operation("readTagAssignments")
-                .parameter(objects())
+                .parameter(query(
+                    "objects",
+                    Type::String,
+                    Required::True,
+                    "1 to 100 global IDs of any kind, with commas between",
+                ))
                 .response("200", answer("The tags on each object", "TagAssignments"))
                 .response("400", problem("Not 1 to 100 global IDs")),
         ),

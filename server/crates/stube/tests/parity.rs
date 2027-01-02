@@ -46,6 +46,7 @@ const CASES: &[&str] = &[
     "core_update_tag",
     "core_delete_tag",
     // tag_assignments::assignments_rest_mcp_parity
+    "core_list_tagged",
     "core_read_tags",
     "core_tag_objects",
 ];
