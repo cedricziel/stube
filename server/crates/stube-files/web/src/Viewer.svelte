@@ -850,6 +850,12 @@
     max-block-size: 100%;
     object-fit: contain;
   }
+  /* White in every theme, for dark lines on a transparent ground. It ends a pixel inside the picture,
+     so that no light line shows around one without transparent parts. */
+  img {
+    background: linear-gradient(white, white) center / calc(100% - 2px)
+      calc(100% - 2px) no-repeat;
+  }
   .center {
     display: grid;
     place-items: center;
