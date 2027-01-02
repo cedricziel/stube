@@ -159,7 +159,13 @@ clients:
     results: [—, U, —, —, —, —, U]
   - app: digiKam
     workflow: Read exported XMP, IPTC and EXIF
-    results: [—, —, U, —, —, —, —]
+    results: [—, —, Partial, —, —, —, —]
+    evidence:
+      build: 29a0cd00298646828b3a16de45887a61698a0e05
+      version: digiKam 9.2.0 AppImage, reading of sidecar files turned on
+      os: Debian 12 amd64
+      date: "2027-01-02"
+      url: https://github.com/cedricziel/stube/issues/2635#issuecomment-8311951314
   - app: Stube Hub on iPhone
     workflow: DNS-SD and mDNS to HTTPS sign-in
     results: [U, U, —, —, —, —, U]

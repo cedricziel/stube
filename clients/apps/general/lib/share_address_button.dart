@@ -26,7 +26,7 @@ mixin AddressSharing<T extends StatefulWidget> on State<T> {
       onPressed: enabled && !_sharing
           ? () => unawaited(shareAddress(button, address))
           : null,
-      icon: const Icon(Icons.share),
+      icon: const StubeIcon('share'),
     ),
   );
 

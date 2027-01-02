@@ -137,7 +137,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
         IconButton(
           tooltip: HubTexts.of(context).notificationSettings,
           onPressed: _openSettings,
-          icon: const Icon(Icons.settings_outlined),
+          icon: const StubeIcon('settings'),
         ),
       ],
     ),
@@ -319,7 +319,7 @@ class _NoticeRow extends StatelessWidget {
         IconButton(
           tooltip: says.dismiss([notice.title, ?subject].join(', ')),
           onPressed: onDismiss,
-          icon: const Icon(Icons.close),
+          icon: const StubeIcon('close'),
         ),
       ],
     );

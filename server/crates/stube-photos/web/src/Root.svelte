@@ -2363,6 +2363,7 @@
             slim,
             tight: pageWidth > 0 && pageWidth < 340,
             crowded: pageWidth > 0 && pageWidth < 370,
+            squeezed: !compact && pageWidth > 0 && pageWidth < 780,
           },
         ]}
       >
@@ -2946,6 +2947,16 @@
   }
   .scrubbed {
     min-inline-size: calc(var(--space-16) * 2);
+  }
+  /* Beside the sidebar of a tablet the slider takes what Select and Upload leave, so that they stay
+     on its line. */
+  .squeezed > .normal > .scrubber {
+    flex: 1 1 calc(var(--space-16) * 3 + var(--space-2));
+  }
+  .squeezed > .normal > .scrubber input {
+    flex: 1;
+    min-inline-size: var(--space-16);
+    inline-size: 0;
   }
   .spoken {
     position: absolute;

@@ -1025,8 +1025,14 @@ void main() {
       await pumpLanding(tester, origin: Uri.parse('ftp://home.example.org'));
 
       expect(find.text('Files'), findsOneWidget);
-      expect(find.byIcon(Icons.copy), findsNothing);
-      expect(find.byIcon(Icons.share), findsNothing);
+      expect(
+        find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'copy'),
+        findsNothing,
+      );
+      expect(
+        find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'share'),
+        findsNothing,
+      );
       expect(find.text('Open in browser'), findsNothing);
     });
 

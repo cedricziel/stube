@@ -212,7 +212,7 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                       focusNode: header.backFocus,
                       tooltip: header.backLabel,
                       onPressed: header.onBack,
-                      icon: const Icon(Icons.arrow_back),
+                      icon: const StubeIcon('chevron-left'),
                     ),
                     Expanded(
                       child: bar > 0
