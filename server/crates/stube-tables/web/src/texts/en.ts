@@ -79,8 +79,6 @@ export const en = {
     moreFailed: "Could not load more rows",
     restFailed: "The rest of the rows could not be loaded.",
     openFailed: "Could not open the row",
-    row: "Row",
-    open: "Open",
     openThis: (row: string) => `Open row ${row}`,
     empty: "No rows yet",
     start: "Add a row to start this table.",

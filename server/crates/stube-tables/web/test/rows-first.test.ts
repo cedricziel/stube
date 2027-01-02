@@ -171,3 +171,52 @@ test("the_filter_stays_set_when_the_window_gets_narrow", async () => {
   await view.findByRole("button", { name: "Name: Drill, Filter entfernen" });
   expect(view.queryByRole("search")).toBeNull();
 });
+
+test.each([320, 1000])(
+  "a_row_opens_at_its_first_value_and_anywhere_on_it at %s",
+  async (width) => {
+    const { view, container } = await open(width);
+    const opener = await view.findByRole("button", {
+      name: "Zeile Drill öffnen",
+    });
+    // The value itself, in place of a column with nothing but "Öffnen".
+    expect(opener.textContent.trim()).toBe("Drill");
+    expect(view.queryByRole("columnheader", { name: "Zeile" })).toBeNull();
+    expect(view.queryByText("Öffnen")).toBeNull();
+    expect(await axeViolations(container)).toEqual([]);
+    fits();
+
+    opener.focus();
+    await userEvent.keyboard("{Enter}");
+    const dialog = await view.findByRole("dialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(dialog.isConnected && dialog.checkVisibility()).toBe(false);
+    });
+
+    // Another value of the row: below the first on a phone, beside it in a wide window.
+    const other = view
+      .getAllByText("12,30")
+      .find((value) => value.checkVisibility());
+    if (!other) throw new Error("no price");
+    await userEvent.click(other);
+    await view.findByRole("dialog");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(opener);
+    });
+  },
+);
+
+test("a_row_without_a_first_value_says_what_opens", async () => {
+  const { view } = await open(320, 1, [
+    {
+      ...drill,
+      cells: Object.fromEntries(
+        Object.entries(drill.cells).filter(([field]) => field !== nameField),
+      ),
+    },
+  ]);
+  const opener = await view.findByRole("button", { name: /^Zeile .+ öffnen$/ });
+  expect(opener.textContent.trim()).toMatch(/^Zeile .+ öffnen$/);
+});

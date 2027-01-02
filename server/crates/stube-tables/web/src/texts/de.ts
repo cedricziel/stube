@@ -79,8 +79,6 @@ export const de: Texts = {
     moreFailed: "Weitere Zeilen konnten nicht geladen werden",
     restFailed: "Die übrigen Zeilen konnten nicht geladen werden.",
     openFailed: "Die Zeile konnte nicht geöffnet werden",
-    row: "Zeile",
-    open: "Öffnen",
     openThis: (row) => `Zeile ${row} öffnen`,
     empty: "Noch keine Zeilen",
     start: "Füge die erste Zeile hinzu.",

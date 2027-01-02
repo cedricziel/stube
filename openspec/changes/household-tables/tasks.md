@@ -38,6 +38,7 @@ Requires: structured-records group 6 ("Portable snapshot"); household-tables gro
 - [x] 5.2 Fail `web_filter_sort_share_export_and_revoke` and `web_stale_edit_keeps_draft` before completing controls and resync.
 
 - [x] 5.3 Fail `a_phone_shows_rows_before_anything_is_asked`, `a_phone_says_what_is_filtered_and_sorted` and `a_filter_that_finds_nothing_does_not_call_the_table_empty` before moving the filter and the sort order of a narrow window behind one button.
+- [x] 5.4 Fail `a_row_opens_at_its_first_value_and_anywhere_on_it` and `a_row_without_a_first_value_says_what_opens` before the first value of a row takes the place of the column with **Open**.
 
 ## 6. Maintain inventory in Hub
 
