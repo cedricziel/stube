@@ -21,6 +21,7 @@
     onclose,
     fullscreen = false,
     fill = false,
+    tone = "surface",
     placement = "center",
     variant = "plain",
     locked = false,
@@ -42,6 +43,12 @@
     fullscreen?: boolean;
     /** With `fullscreen`: the content takes the height the title and the buttons leave, and no more. */
     fill?: boolean;
+    /**
+     * `media`: a picture or a video on the dark ground, with light words and buttons around it in
+     * either theme. The content keeps the page's theme; give `data-theme="dark"` to what lies on
+     * the ground.
+     */
+    tone?: "surface" | "media";
     /** Centred, or along the bottom edge the way a phone's action sheet sits. */
     placement?: "center" | "bottom";
     /**
@@ -54,6 +61,7 @@
   } = $props();
 
   const id = $props.id();
+  const around = $derived(tone === "media" ? "dark" : undefined);
   let dialog: HTMLDialogElement | undefined = $state();
   let cornerBox: HTMLElement | undefined = $state();
   let opener: Element | null = null;
@@ -185,6 +193,7 @@
       fill: fullscreen && fill,
       bottom: placement === "bottom",
       panel: variant === "panel",
+      media: tone === "media",
     },
   ]}
   data-low={low ? "" : undefined}
@@ -204,20 +213,22 @@
   }}
 >
   {#if open}
-    <div class="head">
+    <div class="head" data-theme={around}>
       <h2 id="{id}-title" class="title">{title}</h2>
       {#if corner}<div bind:this={cornerBox} class="corner">
           {@render corner()}
         </div>{/if}
     </div>
     {#if description !== undefined}
-      <p id="{id}-description" class="description">{description}</p>
+      <p id="{id}-description" class="description" data-theme={around}>
+        {description}
+      </p>
     {/if}
     {#if children}
       <div class="body">{@render children()}</div>
     {/if}
     {#if actions}
-      <div class="actions">{@render actions()}</div>
+      <div class="actions" data-theme={around}>{@render actions()}</div>
     {/if}
   {/if}
 </dialog>
@@ -249,6 +260,10 @@
     margin: 0;
     border: 0;
     border-radius: 0;
+  }
+  .dialog.media {
+    background: var(--media);
+    color: var(--on-media);
   }
   .dialog.fill[open] {
     display: flex;

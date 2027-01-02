@@ -298,7 +298,7 @@
 }
 
 :root[data-contrast="more"],
-:root[data-contrast="more"] [data-theme] {
+[data-contrast="more"] [data-theme] {
   --ink-muted: var(--ink);
   --line: var(--line-strong);
   --type-display: 700 calc(32px * var(--text-scale, 1))/1.25 var(--font-sans);

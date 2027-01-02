@@ -150,9 +150,13 @@ export class ModuleLoader {
     const container = document.createElement("div");
     container.className = "module";
     // Selectors cannot see the page's attributes from inside a shadow root, so motion is
-    // repeated here. Theme and contrast reach it as inherited token values instead; a
+    // repeated here, and contrast for what a module puts on a ground of its own with
+    // `data-theme`. Theme and contrast reach the rest as inherited token values; a
     // `data-theme` here would let the copied token sheet override the contrast set.
-    const unreflect = reflectTheme(ctx.theme, container, ["motion"]);
+    const unreflect = reflectTheme(ctx.theme, container, [
+      "contrast",
+      "motion",
+    ]);
     // The window may have closed while the bundle loaded.
     if (ctx.signal.aborted) unreflect();
     else ctx.signal.addEventListener("abort", unreflect, { once: true });

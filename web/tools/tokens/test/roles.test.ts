@@ -48,7 +48,7 @@ describe("roles", () => {
     expect(css).toContain("--snap-preview: var(--accent-soft);");
     expect(css).toContain("--touch-target: 44px;");
     expect(css).toMatch(
-      /:root\[data-contrast="more"\],\n:root\[data-contrast="more"\] \[data-theme\] \{[^}]*--ink-muted: var\(--ink\);/,
+      /:root\[data-contrast="more"\],\n\[data-contrast="more"\] \[data-theme\] \{[^}]*--ink-muted: var\(--ink\);/,
     );
   });
 });
