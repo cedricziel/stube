@@ -10,12 +10,15 @@ pub mod common;
 use common::Fixture;
 use common::api::Api;
 use common::oauth::{
-    Browser, TOOL, TOOL_REDIRECT, TokenAnswer, code_for, dynamic_client, exchange, refresh,
+    Browser, TOOL, TOOL_REDIRECT, TokenAnswer, code_for, dynamic_client, exchange, params, refresh,
 };
 use http::{Method, StatusCode};
 use serde_json::json;
+use stube_db::households::Households;
+use stube_identity::accounts::AccountError;
 use stube_identity::api::STEP_UP_MAX_AGE;
 use stube_identity::config::HouseholdCreation;
+use stube_identity::household::HouseholdStore;
 use stube_identity::invitations::Invitations;
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, Clients};
 use stube_identity::service_accounts::ServiceAccounts;
@@ -979,6 +982,23 @@ async fn secret_ok(f: &Fixture, client: &str, secret: &str) -> bool {
     let clients = Clients::new(f.db().clone(), f.clock.clone());
     clients.verify_secret(client, secret).await.unwrap()
 }
+async fn link_revoked(f: &Fixture, link: uuid::Uuid) -> bool {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let q = sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM core.share_links WHERE id = $1");
+    let revoked: bool = q.bind(link).fetch_one(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    revoked
+}
+
+/// Lets the wait before an undo pass, for every household that is deleted.
+async fn wait_for_undo(f: &Fixture) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.households SET deleted_at = deleted_at - interval '5 minutes'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
 
 const INSERT_LINK: &str = "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
      token_hash, expires_at, created_by) \
@@ -1120,6 +1140,138 @@ async fn another_households_links_and_passwords_stay() {
     let verifier = f.token_verifier(Resource::Api);
     let who = verifier.verify(&tokens.str("access_token")).await.unwrap();
     assert_eq!(who.household_id(), Some(other));
+}
+
+#[tokio::test]
+async fn restored_household_opens_again_for_its_members() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let store = HouseholdStore::new(f.db().clone());
+    let mut browser = Browser::new(&f);
+    browser.sign_in(&f, home.member).await;
+    let request = params(CLIENT.0, CLIENT.1, SCOPE);
+    f.clock.advance(time::Duration::seconds(2));
+    delete_home(&f, &api, &home).await;
+    f.clock.advance(time::Duration::seconds(2));
+    wait_for_undo(&f).await;
+    assert_eq!(store.restore(home.id, f.now()).await.unwrap(), "Home");
+    let asked = browser.authorize(&request).await;
+    assert!(asked.location.unwrap().starts_with("/login?"));
+    f.clock.advance(time::Duration::seconds(2));
+    browser.sign_in(&f, home.member).await;
+    let (_, tokens) = tokens(&f, &browser, home.id).await;
+    let verifier = f.token_verifier(Resource::Api);
+    let who = verifier.verify(&tokens.str("access_token")).await.unwrap();
+    assert_eq!(who.household_id(), Some(home.id));
+    assert_eq!(who.membership_role(), Some(Role::Member));
+}
+
+#[tokio::test]
+async fn restore_does_not_bring_links_or_app_passwords_back() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let ways = Ways::open(&f, home.id, home.member).await;
+    let services = ServiceAccounts::new(f.db().clone());
+    let service = services.create(home.id, Role::Member).await.unwrap();
+    let store = HouseholdStore::new(f.db().clone());
+    delete_home(&f, &api, &home).await;
+    wait_for_undo(&f).await;
+    store.restore(home.id, f.now()).await.unwrap();
+    ways.check(&f, false).await;
+    assert!(!secret_ok(&f, &service.client_id, &service.secret).await);
+    let rotated = services.rotate(home.id, service.id).await.unwrap();
+    assert!(secret_ok(&f, &service.client_id, &rotated.secret).await);
+    assert!(!secret_ok(&f, &service.client_id, &service.secret).await);
+    let old = f.household("Old").await;
+    let person = f.account("old").await;
+    f.member(old, person, "owner").await;
+    let old_ways = Ways::open(&f, old, person).await;
+    let leftover = uuid::Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let sql = "UPDATE core.households SET deleted_at = now() - interval '1 day' WHERE id = $1";
+    let q = sqlx::query(sql).bind(old);
+    q.execute(tx.conn()).await.unwrap();
+    let q = sqlx::query(INSERT_LINK)
+        .bind(leftover)
+        .bind(old)
+        .bind(person.uuid());
+    q.execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(!link_revoked(&f, leftover).await);
+    store.restore(old, f.now()).await.unwrap();
+    old_ways.check(&f, false).await;
+    assert!(link_revoked(&f, leftover).await);
+}
+
+#[tokio::test]
+async fn a_sign_in_code_from_before_does_not_work_after_the_undo() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let mut browser = Browser::new(&f);
+    browser.sign_in(&f, home.member).await;
+    let router = f.token_endpoint().await;
+    let code = code_for(&browser, CLIENT.0, CLIENT.1, SCOPE, home.id, &[]).await;
+    f.clock.advance(time::Duration::seconds(2));
+    delete_home(&f, &api, &home).await;
+    f.clock.advance(time::Duration::seconds(2));
+    let store = HouseholdStore::new(f.db().clone());
+    wait_for_undo(&f).await;
+    store.restore(home.id, f.now()).await.unwrap();
+    let refused = exchange(&router, CLIENT.0, CLIENT.1, &code).await;
+    assert_eq!(refused.error(), Some("invalid_grant"));
+}
+
+#[tokio::test]
+async fn an_undo_waits_and_ends_what_was_saved_meanwhile() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let store = HouseholdStore::new(f.db().clone());
+    delete_home(&f, &api, &home).await;
+    // As a request would that was accepted before the deletion.
+    let late = uuid::Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let insert = sqlx::query(INSERT_LINK).bind(late).bind(home.id);
+    let insert = insert.bind(home.member.uuid()).execute(tx.conn());
+    insert.await.unwrap();
+    tx.commit().await.unwrap();
+
+    let refused = store.restore(home.id, f.now()).await;
+    assert!(
+        matches!(refused, Err(AccountError::DeletedJustNow)),
+        "{refused:?}"
+    );
+    assert!(!link_revoked(&f, late).await);
+    assert_eq!(store.deleted().await.unwrap().len(), 1);
+
+    wait_for_undo(&f).await;
+    store.restore(home.id, f.now()).await.unwrap();
+    assert!(link_revoked(&f, late).await);
+}
+
+#[tokio::test]
+async fn restore_refuses_an_active_or_unknown_household() {
+    let f = Fixture::new().await;
+    let store = HouseholdStore::new(f.db().clone());
+    let active = f.household("Active").await;
+    let deleted = f.household("Deleted").await;
+    let households = Households::new(f.db().clone());
+    households.soft_delete(deleted).await.unwrap();
+    wait_for_undo(&f).await;
+    assert_eq!(store.restore(deleted, f.now()).await.unwrap(), "Deleted");
+    for id in [active, deleted, HouseholdId::new()] {
+        let refused = store.restore(id, f.now()).await;
+        assert!(matches!(refused, Err(AccountError::NotFound)), "{id}");
+    }
+    assert_eq!(store.deleted().await.unwrap(), Vec::new());
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let sql = "SELECT EXISTS (SELECT 1 FROM core.households WHERE deleted_at IS NOT NULL)";
+    let gone: bool = sqlx::query_scalar(sql).fetch_one(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(!gone);
 }
 
 /// Ends the wait of the one statement that waits for a lock, as the statement timeout does.

@@ -1,26 +1,10 @@
 //! `stube admin recovery-link`: the way back in from a shell on the server host.
-#![expect(
-    clippy::unwrap_used,
-    reason = "test helpers outside #[test] functions fail loudly on setup errors"
-)]
 
-use std::process::{Command, Output};
+#[path = "common/admin_cli.rs"]
+mod admin_cli;
 
+use admin_cli::admin;
 use stube_db::testing::TestDb;
-
-fn admin(url: &str, args: &[&str]) -> Output {
-    let dir = tempfile::tempdir().unwrap();
-    Command::new(env!("CARGO_BIN_EXE_stube"))
-        .arg("admin")
-        .args(args)
-        .current_dir(dir.path())
-        .env_clear()
-        .env("STUBE_DATABASE__URL", url)
-        .env("STUBE_SERVER__DATA_DIR", dir.path())
-        .env("STUBE_SERVER__PUBLIC_URL", "https://home.example")
-        .output()
-        .unwrap()
-}
 
 #[tokio::test]
 async fn an_unknown_name_prints_no_link() {

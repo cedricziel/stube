@@ -6,10 +6,18 @@
 use stube_db::households::{Households, normalize_name};
 use stube_db::{Db, InstanceTx};
 use stube_sdk::{AccountId, HouseholdId, Role};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use crate::accounts::{AccountError, AccountKind, parse_role};
 use crate::oauth::token::REVOKED_SID_KEEP;
+
+/// How long a deletion must be over before it can be undone. A request that was accepted
+/// before it may still save a share link or a password, and the undo must see that to end it.
+/// The gateway remembers an active household for 30 s (`STATUS_TTL`). Then the body, and
+/// after it the handler, each have the route's 30 s (`stube_sdk::route::DEFAULT_TIMEOUT`,
+/// which every route that makes one keeps), with the 30 s `statement_timeout` of a database
+/// wait between them. Pages have no route limit: they read the household after the form.
+const RESTORE_AFTER: Duration = Duration::minutes(5);
 
 /// A household that is not deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +31,18 @@ pub struct HouseholdInfo {
     pub created_at: OffsetDateTime,
     /// Bumped on every change; the entity tag of `/household`.
     pub version: i64,
+}
+
+/// A household that is deleted, as whoever runs the server lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DeletedHousehold {
+    /// The household's id.
+    pub id: HouseholdId,
+    /// Its name.
+    pub name: String,
+    /// When it was deleted.
+    pub deleted_at: OffsetDateTime,
 }
 
 /// A member as the household lists it.
@@ -243,6 +263,65 @@ impl HouseholdStore {
         end_access(&mut tx, household, now).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Brings a deleted household back and ends every way in to it again, so
+    /// nothing left from a deletion before this rule works. Returns its name.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotFound`] for an unknown or active household, or
+    /// [`AccountError::DeletedJustNow`] within five minutes of the deletion.
+    pub async fn restore(
+        &self,
+        household: HouseholdId,
+        now: OffsetDateTime,
+    ) -> Result<String, AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        // The database's time on both sides.
+        let deleted: Option<(String, bool)> = sqlx::query_as(
+            "SELECT name, deleted_at <= now() - make_interval(secs => $2) FROM core.households \
+             WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
+        )
+        .bind(household)
+        .bind(RESTORE_AFTER.as_seconds_f64())
+        .fetch_optional(tx.conn())
+        .await?;
+        let (name, over) = deleted.ok_or(AccountError::NotFound)?;
+        if !over {
+            return Err(AccountError::DeletedJustNow);
+        }
+        end_access(&mut tx, household, now).await?;
+        sqlx::query("UPDATE core.households SET deleted_at = NULL WHERE id = $1")
+            .bind(household)
+            .execute(tx.conn())
+            .await?;
+        tx.commit().await?;
+        Ok(name)
+    }
+
+    /// The deleted households, newest deletion first.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::Db`] when the database fails.
+    pub async fn deleted(&self) -> Result<Vec<DeletedHousehold>, AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        let rows: Vec<(HouseholdId, String, OffsetDateTime)> = sqlx::query_as(
+            "SELECT id, name, deleted_at FROM core.households WHERE deleted_at IS NOT NULL \
+             ORDER BY deleted_at DESC, id DESC",
+        )
+        .fetch_all(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, name, deleted_at)| DeletedHousehold {
+                id,
+                name,
+                deleted_at,
+            })
+            .collect())
     }
 
     /// The members of `household`, by display name.

@@ -252,6 +252,12 @@ pub enum AccountError {
     /// The account is a service account, so signing it out would lock it out.
     #[error("a service account never signs in, so it cannot be signed out")]
     NeverSignsIn,
+    /// The household was deleted too short a time ago to be brought back.
+    #[error(
+        "the household was deleted a moment ago, and requests may still be running: \
+         try again in 5 minutes"
+    )]
+    DeletedJustNow,
     /// The event of the change could not be written, so the change did not commit.
     #[error("the event of the change could not be written")]
     Event(#[source] stube_sdk::events::EventError),

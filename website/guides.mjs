@@ -32,6 +32,7 @@ export const groups = [
       "operations/late-updates.md",
       "sign-in-providers.md",
       "operations/account-recovery.md",
+      "operations/deleted-household.md",
       "unused-file-cleanup.md",
       "build-a-module.md",
     ],

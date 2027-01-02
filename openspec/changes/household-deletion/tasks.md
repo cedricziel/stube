@@ -9,7 +9,7 @@ Groups 2 to 6 are one PR each. Group 5 merges only when groups 2 and 6 are ready
 ## 2. Bring a deleted household back
 
 - [x] 2.1 Start with `deleting_a_household_revokes_what_opens_it`, `a_deleted_households_waiting_job_does_not_run` and `another_households_links_and_passwords_stay`. Revoke share links, app passwords, access tokens and open invitations in the transaction that deletes the household, and again when it is restored. Cover every other way in as well: service accounts, pending device sign-ins and handoffs, and connected assistants.
-- [ ] 2.2 Start with `restored_household_opens_again_for_its_members`, `restore_does_not_bring_links_or_app_passwords_back`, `restore_refuses_an_active_or_unknown_household` and `deleted_households_are_listed_with_their_day`. Add `stube admin deleted-households` and `stube admin restore-household <id>`, and describe them for whoever runs the server.
+- [x] 2.2 Start with `restored_household_opens_again_for_its_members`, `restore_does_not_bring_links_or_app_passwords_back`, `restore_refuses_an_active_or_unknown_household` and `deleted_households_are_listed_with_their_day`. Add `stube admin deleted-households` and `stube admin restore-household <id>`, and describe them for whoever runs the server.
 
 ## 3. Delete the rows
 
