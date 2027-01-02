@@ -21,6 +21,7 @@
     ProblemView,
     SharePanel,
     Spinner,
+    textGrowth,
     Toolbar,
   } from "@stube/ui";
   import { onDestroy, tick, untrack } from "svelte";
@@ -1091,6 +1092,8 @@
   /** The pane the toolbar gets: the window less the sidebar and the details. */
   let paneWidth = $state(0);
   let paneEl: HTMLElement | undefined = $state();
+  /** How much larger than usual the text is; the widths below already count it. */
+  let grown = $state(1);
   /** A window too narrow for two panes shows one, with phone rows and Back. */
   const compact = $derived(filesWidth > 0 && filesWidth < 560);
   /** Details leave no room for the sidebar here, so its places move to More. */
@@ -1117,9 +1120,10 @@
     const pane = paneEl;
     if (!files || !pane) return;
     const measure = () => {
-      const grown = fontGrowth();
-      filesWidth = files.clientWidth / grown;
-      paneWidth = pane.clientWidth / grown;
+      const font = fontGrowth();
+      filesWidth = files.clientWidth / font;
+      paneWidth = pane.clientWidth / font;
+      grown = textGrowth();
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -1127,6 +1131,33 @@
     observer.observe(pane);
     return () => {
       observer.disconnect();
+    };
+  });
+
+  /** Large text on a phone leaves few rows, so what stands below the list comes after its end. */
+  const past = $derived(menus && grown > 1.25);
+  // Another folder starts at its top.
+  $effect(() => {
+    if (past && shownFolder !== null) paneEl?.scrollTo({ top: 0 });
+  });
+  // A finger scrolls on past the list's end; the keys get there with its last item.
+  $effect(() => {
+    const pane = paneEl;
+    if (!past || !pane) return;
+    const follow = (): void => {
+      const active = pane
+        .querySelector("[aria-activedescendant]:focus")
+        ?.getAttribute("aria-activedescendant");
+      const item = active && pane.querySelector(`#${CSS.escape(active)}`);
+      if (!item) return;
+      const last = item.getAttribute("aria-posinset") === String(shown.length);
+      pane.scrollTop = last ? pane.scrollHeight : 0;
+    };
+    // The list moves to another item after this has heard the key.
+    const onkeydown = () => requestAnimationFrame(follow);
+    pane.addEventListener("keydown", onkeydown);
+    return () => {
+      pane.removeEventListener("keydown", onkeydown);
     };
   });
 
@@ -2084,7 +2115,7 @@
       }}
     />
     <section
-      class="main"
+      class={["main", { past }]}
       bind:this={paneEl}
       onfocusin={({ target }) => {
         if (target instanceof HTMLElement && !target.closest("[popover]"))
@@ -2261,10 +2292,7 @@
         </div>
       {/if}
       <div
-        class={[
-          "content",
-          { dropping, lined: view.kind === "folder" && shared.line !== "" },
-        ]}
+        class={["content", { dropping }]}
         hidden={searching !== null}
         {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
       >
@@ -2370,33 +2398,35 @@
             onmore={() => void listing?.more()}
             onselectall={() => void selectAll()}
           />
-          <!-- It comes after the rows; above them it would push them from under a press. -->
-          {#if shared.line}
-            <p class="shared-line" data-shared-line>{shared.line}</p>
-          {/if}
         {/if}
       </div>
-      <div class={["status", { gathering: gathering !== null }]}>
-        {#if view.kind === "folder" && searching === null}
-          <p data-summary>{summary}</p>
-          {#if gathering}
-            <Button
-              variant="quiet"
-              size="sm"
-              onclick={() => gathering?.abort()}
-            >
-              {w.cancel}
-            </Button>
-          {/if}
-          {#if menus && moveAction}
-            <Button variant="quiet" size="sm" onclick={moveAction.onselect}>
-              {moveAction.label}
-            </Button>
-          {:else if tight}
-            <span class="actions">{@render selectionActions("sm")}</span>
-          {/if}
+      <div class="foot">
+        <!-- It comes after the rows; above them it would push them from under a press. -->
+        {#if view.kind === "folder" && searching === null && shared.line}
+          <p class="shared-line" data-shared-line>{shared.line}</p>
         {/if}
-        <UploadPanel queue={uploads} />
+        <div class={["status", { gathering: gathering !== null }]}>
+          {#if view.kind === "folder" && searching === null}
+            <p data-summary>{summary}</p>
+            {#if gathering}
+              <Button
+                variant="quiet"
+                size="sm"
+                onclick={() => gathering?.abort()}
+              >
+                {w.cancel}
+              </Button>
+            {/if}
+            {#if menus && moveAction}
+              <Button variant="quiet" size="sm" onclick={moveAction.onselect}>
+                {moveAction.label}
+              </Button>
+            {:else if tight}
+              <span class="actions">{@render selectionActions("sm")}</span>
+            {/if}
+          {/if}
+          <UploadPanel queue={uploads} />
+        </div>
       </div>
       <NameDialog
         bind:open={naming}
@@ -2739,6 +2769,30 @@
     overflow-y: auto;
   }
 
+  /* Past the lower edge, and scrolled to after the last item. */
+  .main.past {
+    grid-template-rows: auto auto minmax(calc(var(--space-16) * 1.5), 1fr) 0;
+  }
+
+  /* What a person can press or watch there stays in view, and only the sentence goes. */
+  .main.past:has(.status :global(:is(.button, .uploads))) {
+    grid-template-rows:
+      auto auto minmax(calc(var(--space-16) * 1.5), 1fr)
+      auto 0;
+
+    .foot {
+      display: contents;
+    }
+
+    .status {
+      grid-row: 4;
+    }
+
+    .shared-line {
+      grid-row: 5;
+    }
+  }
+
   .bar {
     display: flex;
     align-items: center;
@@ -2812,11 +2866,6 @@
 
   .content {
     min-block-size: 0;
-  }
-
-  .content.lined {
-    display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
   }
 
   .shared-line {
