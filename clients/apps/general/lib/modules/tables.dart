@@ -1622,7 +1622,7 @@ class _TablesState extends State<_Tables> {
     List<HouseholdTable> tables,
   ) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    return ListView(
+    return StubeReadableList(
       padding: EdgeInsets.all(tokens.space4),
       children: [
         Wrap(
@@ -1719,7 +1719,7 @@ class _TablesState extends State<_Tables> {
     Widget page(Widget body) => _tablePage(context, copy, table, body);
     if (editing != null) {
       return page(
-        ListView(
+        StubeReadableList(
           padding: EdgeInsets.all(tokens.space4),
           children: [
             _noticeBlock(_noticeFor(copy)),

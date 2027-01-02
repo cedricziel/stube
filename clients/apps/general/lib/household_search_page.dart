@@ -191,7 +191,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
     return Scaffold(
       appBar: StubeAppBar(title: says.searchHousehold),
       body: SafeArea(
-        child: ListView(
+        child: StubeReadableList(
           padding: EdgeInsets.all(tokens.space4),
           children: [
             TextField(

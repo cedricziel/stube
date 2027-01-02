@@ -524,6 +524,35 @@ void main() {
     expect(offers.last!.path, '/app/tables');
   });
 
+  testWidgets('the_list_and_a_row_have_a_readable_width_and_a_table_has_all', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester, size: const Size(1300, 850));
+    await openTables(tester);
+    await settle(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+    );
+    final page = tester.getRect(find.byType(ListView).hitTestable());
+    expect(page.width, greaterThan(1100));
+    void readable(Finder what) {
+      final place = tester.getRect(what);
+      // The form of a row stands on a card of its own.
+      expect(place.width, inInclusiveRange(680, 720));
+      expect(place.center.dx, moreOrLessEquals(page.center.dx, epsilon: 1));
+    }
+
+    readable(find.byKey(ValueKey('table-${seed.tableId}')));
+
+    await openGrid(tester, seed);
+    final button = tester.getRect(find.widgetWithText(FilledButton, 'New row'));
+    expect(button.left, lessThan(page.left + 40));
+
+    await openRowEditor(tester, 'Drill');
+    readable(field('Price'));
+  });
+
   testWidgets('hub_inventory_compact_and_wide', (tester) async {
     final seed = await _seedInventory(server);
     await openHub(tester);
