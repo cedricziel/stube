@@ -196,6 +196,35 @@ describe("Saving a note in place", () => {
     },
   );
 
+  it.each([
+    [
+      "account",
+      "Your storage is full. Delete files for good or ask a household admin for more space.",
+    ],
+    [
+      "household",
+      "This household's storage is full. Ask a household admin for more space.",
+    ],
+    [
+      "instance",
+      "The server is out of space. Ask whoever runs it to make room.",
+    ],
+  ])("says_which_storage_is_full for %s", async (scope, message) => {
+    const { ui, server, type, save } = await edit();
+    server.state.fail = () =>
+      problem(507, "urn:stube:problem:insufficient-storage", "Full", { scope });
+    type("# Kept");
+    fireEvent.click(save());
+    expect(
+      await ui.findByText(
+        `${message} Nothing was saved. Your text is still here.`,
+      ),
+    ).toBeTruthy();
+    expect(textOf(ui.getByRole("textbox", { name: /^Text of/ }))).toBe(
+      "# Kept",
+    );
+  });
+
   it("saves_a_copy_on_purpose", async () => {
     const { ui, server, type } = await edit();
     type("# Beside");

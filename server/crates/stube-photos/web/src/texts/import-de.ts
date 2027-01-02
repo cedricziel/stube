@@ -169,6 +169,8 @@ function words(polite: boolean): ImportTexts {
           "Dein Speicher in Stube ist voll. Schaffe Platz und mache dann weiter.",
           "Ihr Speicher in Stube ist voll. Schaffen Sie Platz und machen Sie dann weiter.",
         ),
+        fullHousehold: `Der Speicher dieses Haushalts ist voll. ${say("Bitte", "Bitten Sie")} einen Admin des Haushalts um mehr Platz.`,
+        fullInstance: `Auf dem Server ist kein Platz mehr. ${say("Bitte", "Bitten Sie")} die Person, die ihn betreibt, Platz zu schaffen.`,
         tooLarge: "Zu groß für diesen Stube-Server",
         nothing: "In dieser Auswahl sind keine Fotos oder Videos.",
         empty: "Diese Datei ist leer",

@@ -45,7 +45,7 @@ In a wider window, an open album has one bar: a back arrow to **Albums**, the al
 
 **Current main, unreleased:** not part of Photos 0.1.0, Build 3.
 
-1. In an open album, press and hold a photo, or open **More actions** (⋮) and choose **Select photos**. In Library, press and hold a photo or choose **Select**. With a mouse, right-click a photo to select it or to act on it alone; with a keyboard, press Shift+F10 or the menu key.
+1. In an open album, press and hold a photo, or open **More actions** (⋮) and choose **Select photos**. In Library, press and hold a photo or choose **Select**. With a mouse, right-click a photo to select it or to act on it alone; with a keyboard, press Shift+F10 or the menu key. For a photo from your own library, **Show in Files** in that menu opens Files with it.
 2. Tap the photos.
 3. Below the photos, choose **Share**, **Add to album**, **Remove from album**, or, on iPhone and iPad and in Hub on a Mac, **Save ZIP**. A ZIP needs two or more photos.
 
@@ -104,6 +104,8 @@ Choose **Shared with me** above the list to see the albums other people in your 
 To keep a photo from a shared album or one of your own, open it and choose **Save to phone** (on an iPhone or iPad the button says so). The app says what the file can contain, then adds the original to this phone's photo library when you confirm.
 
 Videos work the same way: open one and choose **Save to phone**, or **Send copy** to hand the original to another app or person. A video goes unchanged, so it can include where and when it was taken. Videos over 2 GB cannot be saved or sent from the app; open Stube in a browser to download them.
+
+On the web, an album sorted by date with photos of more than one day also offers **All** and **Days** above its photos. **Days** puts each day under its own heading. Photos remembers your choice on this device, for every album.
 
 To stop seeing an album, open it, choose **More actions** (⋮), then **Leave album**, and confirm with **Leave**. This also works for an album shared with everyone in the household: you stop seeing it, and everyone else sees it as before. The owner can share it with you again by name. If the owner has left the household, nobody can, and the app says so before you confirm. A server that cannot yet do this says that the album cannot be left.
 

@@ -234,6 +234,11 @@ const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
 
 const isFull = (error: unknown): boolean =>
   error instanceof ProblemError && error.type === INSUFFICIENT_STORAGE;
+const fullNote = (error: ProblemError): string => {
+  const scope = error.extensions["scope"];
+  if (scope === "household") return NOTES.fullHousehold;
+  return scope === "instance" ? NOTES.fullInstance : NOTES.full;
+};
 function why(error: unknown): string {
   if (error instanceof Halt || error instanceof Unreadable)
     return error.message;
@@ -241,7 +246,7 @@ function why(error: unknown): string {
   if (error instanceof TooManyEntries) return NOTES.tooMany;
   if (!(error instanceof ProblemError)) return NOTES.lost;
   if (isSignedOut(error)) return SIGNED_OUT;
-  if (isFull(error)) return NOTES.full;
+  if (isFull(error)) return fullNote(error);
   return error.status === 413 ? NOTES.tooLarge : error.title;
 }
 

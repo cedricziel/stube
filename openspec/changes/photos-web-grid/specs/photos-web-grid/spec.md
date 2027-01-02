@@ -20,6 +20,11 @@ The web timeline SHALL group a month's items by the day they were taken, under a
 - **THEN** the headings of the month and the day have the room their text needs, and no photo covers them
 - **AND** a month whose full name does not fit keeps one line and its year with a short name, while a screen reader says the full one
 
+#### Scenario: A day whose title is wider than the window
+
+- **WHEN** the text is so large that the title of a day does not fit on its line
+- **THEN** it shows the short name of the month, and its weekday and number stay whole
+
 ### Requirement: The place is kept
 
 The timeline SHALL give a month whose items are not yet read a height estimated from its count. When the real height is known, what the member sees SHALL stay where it is.
@@ -63,12 +68,32 @@ In the timeline and in an album, a right click or a long press on an item, or th
 
 ### Requirement: What the menu offers
 
-The menu SHALL offer only the actions that exist there and that the person may do: Open, Select, Set as album cover, Add to album, Favourite or Unfavourite, Archive or Unarchive, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item. Key hints SHALL NOT show where nothing can hover.
+The menu SHALL offer only the actions that exist there and that the person may do: Open, Select, Set as album cover, Add to album, Favourite or Unfavourite, Archive or Unarchive, Share link for a still and Show in Files for what is the person's own, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item. Key hints SHALL NOT show where nothing can hover.
 
 #### Scenario: An album of one's own
 
 - **WHEN** the owner asks for the menu of a photo of theirs in an album
-- **THEN** it offers Open, Select, Set as album cover, Add to album, Favourite and Remove from album
+- **THEN** it offers Open, Select, Set as album cover, Add to album, Favourite, Share link, Show in Files and Remove from album
+
+#### Scenario: A link from the menu
+
+- **WHEN** a member chooses Share link in the menu of a photo
+- **THEN** the dialog of the viewer opens over the grid, and the grid has focus once it closes
+
+#### Scenario: A photo the member may not share
+
+- **WHEN** a member chooses Share link for a photo that was only shared with them to look at
+- **THEN** the dialog says that they can't share it by link and offers no link to make
+
+#### Scenario: The file of a photo
+
+- **WHEN** a member chooses Show in Files in the menu of a photo
+- **THEN** the file is looked up then, and Files opens with it
+
+#### Scenario: A file that cannot be opened
+
+- **WHEN** the file of the photo cannot be read or is not the member's to open
+- **THEN** a notice says so, and the member stays where they were
 
 #### Scenario: An album shared to look at
 
@@ -213,9 +238,19 @@ The cover SHALL name the other people who can view the album, with up to four in
 
 ### Requirement: The grid of an album
 
-The photos of a web album page SHALL be laid out and marked as the timeline's are: rows with a 2 px gap, each photo in its own proportions where the grid is wide and squares where it is narrow, without day headings. The arrow keys SHALL follow the rows.
+The photos of a web album page SHALL be laid out and marked as the timeline's are: rows with a 2 px gap, each photo in its own proportions where the grid is wide and squares where it is narrow. The arrow keys SHALL follow the rows. Where the album is ordered by date and has more than one day, a person SHALL be able to choose between all photos together, as it starts, and days under headings worded as the timeline's. The choice SHALL be kept per person and device.
 
 #### Scenario: Two days in one row
 
 - **WHEN** a wide album holds a landscape and a portrait photo of different days
 - **THEN** they share a row, the landscape one wider
+
+#### Scenario: Day by day
+
+- **WHEN** a person chooses "Days" in an album of 12 and 13 July and opens another one later
+- **THEN** each day has its heading and its own rows, in the other album too
+
+#### Scenario: Several years
+
+- **WHEN** an album shown by days has photos of 2026 and 2027
+- **THEN** each heading says its year

@@ -130,7 +130,10 @@ class _SyncAppState extends State<SyncApp> {
         folders = [];
         message = 'Check the HTTPS address, connection and Files access. Sign in to the same household to resume.';
       } else if (temporary) {
-        message = 'Offline or server busy. Edits may be pending. Retrying in 30 seconds.';
+        final full = spaceWords(error);
+        message = full == null
+            ? 'Offline or server busy. Edits may be pending. Retrying in 30 seconds.'
+            : '$full Edits stay on this computer. Retrying in 30 seconds.';
       } else {
         stopped = true;
         message = 'Stopped. Check access and local files. Copies remain on this computer.';
