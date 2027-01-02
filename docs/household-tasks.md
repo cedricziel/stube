@@ -89,7 +89,7 @@ Your lists can also be in **Reminders** on an iPhone, iPad or Mac, or in the app
 
 No one has tried this on a real device yet. The words on your device can differ.
 
-1. On the device itself, open **Tasks** in Hub or on the web, in Safari on an Apple device. Choose **Connect a phone** (on the web under **More actions**, in Hub below the tasks), then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
+1. On the device itself, open **Tasks** in Hub or on the web, in Safari on an Apple device. Choose **Connect a phone** (under **More actions**, the **…** beside the list’s name), then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
 2. Check the device name and the apps, then choose **Continue**. Every app that is on in your household is selected. On Apple devices, each one gets its own account. On Android, Calendar and Contacts share one account, and Tasks has another.
 3. Follow the next page. [Set up an iPhone, iPad or Mac](household-contacts.md#set-up-an-iphone-ipad-or-mac) explains the steps on Apple devices.
 
@@ -138,11 +138,11 @@ Sign in on a server with Tasks enabled. If you signed in before Hub supported Ta
 
 Named lists require a server build with [the Tasks list API (#1921)](https://github.com/cedricziel/stube/pull/1921). On older servers, Hub shows the original shopping items and weekly tasks together. You can still add and complete tasks.
 
-On a server with named lists, choose a list at the top. The picker groups your lists into **Only you**, **Shared with some people** and **Shared with the household**, and the line below it says who sees the open list. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+On a server with named lists, choose a list at the top. The picker groups your lists into **Only you**, **Shared with some people** and **Shared with the household**, and the line below it says who sees the open list. On a phone, tap these words for the details. What you need less often is behind **…** beside the list’s name. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
 
 ![The list picker in Hub with Private under Only you and Shopping under Shared with the household](images/tasks/hub-lists.png)
 
-- Tap **New list**, enter up to 80 characters, choose **Only you** or **Everyone in your household** under **Who sees it** and tap **Create**. An older server does not ask and makes the list for the household. Use **Edit list** and **Save** to change the selected list’s name.
+- Tap **…** beside the list’s name, then **New list**. Enter up to 80 characters, choose **Only you** or **Everyone in your household** under **Who sees it** and tap **Create**. An older server does not ask and makes the list for the household. To change the selected list’s name, tap **…**, **Edit list** and **Save**.
 - Enter a task and tap **Add**. Tick the box in front of a task to move it to **Completed** below the open and weekly tasks. Clear the box to return it to its original position. You can tick several tasks one after another without waiting. They move together after the last one is saved. If one cannot be saved, Hub names it and says why. After a lost answer the others wait until you tap **Retry**.
 - To add many tasks at once, paste a list with one task on each line into **Task** and tap **Add** with the number of tasks.
 
@@ -156,16 +156,16 @@ On a server with named lists, choose a list at the top. The picker groups your l
 
 - To remove a task, tap **…** and then **Delete**. **Undo delete** puts it back where it was.
 - **Clear completed** removes a list’s completed one-time tasks, and **Undo clear** puts them back.
-- To bring back a task later, tap **Recently deleted** below the tasks of its list and then **Restore**. This works for 30 days, also for a task that was deleted on a phone.
-- To share a list that you added, open it and tap **Share**. Tap a person or **Everyone in the household**, then **Can see** or **Can change**. Hub asks first and says how many tasks they will see. Tap somebody who has the list to change that, or to choose **Stop sharing**. To leave a list that somebody shared with you by name, tap **Leave list**.
-- To remove a list, tap **Edit list**, then **Delete list**. A shared list must hold no open or completed tasks first. A list that only you see goes with its tasks after a question, and **Deleted lists** brings it back for 30 days. The original two lists and **Private** stay.
+- To bring back a task later, open its list, tap **…** beside the list’s name, **Recently deleted** and then **Restore**. This works for 30 days, also for a task that was deleted on a phone.
+- To share a list that you added, open it and tap **Share**. Tap a person or **Everyone in the household**, then **Can see** or **Can change**. Hub asks first and says how many tasks they will see. Tap somebody who has the list to change that, or to choose **Stop sharing**. To leave a list that somebody shared with you by name, tap **…** beside its name and then **Leave list**.
+- To remove a list, tap **…** beside its name, **Edit list**, then **Delete list**. A shared list must hold no open or completed tasks first. A list that only you see goes with its tasks after a question, and **Deleted lists** in the same menu brings it back for 30 days. The original two lists and **Private** stay.
 
   ![Deleted lists in Hub with Move house, its 5 tasks, the last day and Restore](images/tasks/hub-deleted.png)
 
-- To see your lists in the app for reminders, tap **Connect a phone** below the tasks. [Use your lists in the app for reminders](#use-your-lists-in-the-app-for-reminders) has the steps. An older server cannot do this, and Hub says so.
-- To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do, **Move to …** included. The list **Private** has no menu, as its name stays.
-- A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
-- Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
+- To see your lists in the app for reminders, tap **…** beside the list’s name, then **Connect a phone**. [Use your lists in the app for reminders](#use-your-lists-in-the-app-for-reminders) has the steps. An older server cannot do this, and Hub says so.
+- To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do, **Move to …** included. This does nothing on the list **Private**, as its name stays.
+- A server without these corrections shows no **…** beside the tasks, and the menu of a list offers **Rename**.
+- Use **Retry** after an uncertain change and **Refresh** in the list’s menu to see someone else’s work.
 - If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed and Hub shows **Tasks unavailable**. When you have access again, tap **Try again**, or open the page or the app again.
 
 <!-- contributors -->

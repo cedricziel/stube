@@ -234,6 +234,9 @@ class _TasksState extends State<_Tasks> {
   /// Whether the form for a new task is in use.
   bool adding = false;
 
+  /// The list of which the page says at length who sees it.
+  String? told;
+
   /// Whether the field holds several pasted tasks, one on each line.
   bool many = false;
   DateTime? due;
@@ -1823,44 +1826,153 @@ class _TasksState extends State<_Tasks> {
     ];
   }
 
-  Widget audience(StubeTokens tokens) {
+  /// Who sees the open list, in a few words that open the sentence, and the button to share it.
+  Widget audience(StubeTokens tokens, _ListInfo? chosen) {
     // An older server makes a new list for the household, whatever list is open.
     final making = editing == _Edit.create;
     final only = mine && !making;
     final list = making ? null : openList;
     final all = list == null || !isChosen(list);
+    // What a person has to know about a list of somebody else stays in sight.
+    final foreign = list != null && (ownerless(list) || ofOther(list));
+    final short = !wide && !foreign && !making;
+    final large = stubeLargeText(context);
+    final theme = Theme.of(context);
+    final quiet = theme.colorScheme.onSurfaceVariant;
+    final words = theme.textTheme.bodyMedium!.copyWith(color: quiet);
+    final icon = StubeIcon(
+      only
+          ? 'lock'
+          : all
+          ? 'household'
+          : 'people',
+      color: quiet,
+    );
+    final sentence = list != null && ownerless(list)
+        ? share.ownerLeft(change: list.canChange, take: list.canTakeOver)
+        : list != null && ofOther(list)
+        ? share.sharedBy(names[list.owner], change: list.canChange, all: all)
+        : list != null && !only && list.kind == 'added'
+        ? share.sharedWith(all ? null : peopleOf(list))
+        : says.audience(onlyYou: only);
+    final open = short && told == list?.id;
+    final button = editing != null || chosen == null
+        ? null
+        : canShare(chosen)
+        ? TextButton(
+            onPressed: idle ? () => unawaited(shareList(chosen)) : null,
+            child: Text(share.share),
+          )
+        : chosen.canTakeOver
+        ? TextButton(
+            onPressed: idle ? () => unawaited(takeOver(chosen)) : null,
+            child: Text(share.takeOver),
+          )
+        : null;
     return Padding(
-      padding: EdgeInsets.only(bottom: tokens.space2),
-      child: Row(
+      // The name of the field moves up over its edge.
+      padding: EdgeInsets.only(top: tokens.space2, bottom: tokens.space3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          StubeIcon(
-            only
-                ? 'lock'
-                : all
-                ? 'household'
-                : 'people',
+          Row(
+            children: [
+              Expanded(
+                child: short
+                    ? Semantics(
+                        button: true,
+                        expanded: open,
+                        hint: open ? null : sentence,
+                        child: InkWell(
+                          onTap: () =>
+                              setState(() => told = open ? null : list?.id),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minHeight: kMinInteractiveDimension,
+                            ),
+                            child: Row(
+                              children: [
+                                icon,
+                                SizedBox(width: tokens.space2),
+                                Flexible(
+                                  child: Text(
+                                    only
+                                        ? says.onlyYou
+                                        : all
+                                        ? says.sharedLists
+                                        : share.someLists,
+                                    style: words,
+                                  ),
+                                ),
+                                StubeIcon(
+                                  open ? 'chevron-up' : 'chevron-down',
+                                  color: quiet,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : Row(
+                        children: [
+                          icon,
+                          SizedBox(width: tokens.space2),
+                          Expanded(child: Text(sentence, style: words)),
+                        ],
+                      ),
+              ),
+              if (!large) ?button,
+            ],
           ),
-          SizedBox(width: tokens.space2),
-          Expanded(
-            child: Text(
-              list != null && ownerless(list)
-                  ? share.ownerLeft(
-                      change: list.canChange,
-                      take: list.canTakeOver,
-                    )
-                  : list != null && ofOther(list)
-                  ? share.sharedBy(
-                      names[list.owner],
-                      change: list.canChange,
-                      all: all,
-                    )
-                  : list != null && !only && list.kind == 'added'
-                  ? share.sharedWith(all ? null : peopleOf(list))
-                  : says.audience(onlyYou: only),
-            ),
-          ),
+          if (open) Text(sentence, style: words),
+          if (large) ?button,
         ],
       ),
+    );
+  }
+
+  /// What is about the whole list and is used now and then.
+  Widget moreButton(_ListInfo? list) {
+    final danger = Theme.of(context).colorScheme.error;
+    PopupMenuItem<VoidCallback> entry(
+      String label,
+      VoidCallback run, {
+      bool Function()? can,
+      Color? color,
+    }) => PopupMenuItem(
+      // The menu can still be open when a change starts or the page is gone.
+      value: () {
+        if (mounted && (can?.call() ?? idle)) run();
+      },
+      enabled: can?.call() ?? idle,
+      child: Text(label, style: TextStyle(color: color)),
+    );
+    return PopupMenuButton<VoidCallback>(
+      icon: const StubeIcon('more'),
+      tooltip: StubeTexts.ofScreen(context).moreActions,
+      onSelected: (run) => run(),
+      itemBuilder: (_) => [
+        // A guest makes no list for the household.
+        if (lists.any((list) => !isFixed(list) && list.kind != 'added'))
+          entry(says.newList, () => beginEdit(_Edit.create)),
+        if (list == null || canName(list))
+          entry(editListWord, () => beginEdit(_Edit.rename)),
+        entry(says.refresh, () => unawaited(refresh()), can: () => !busy),
+        if (corrections && !looks)
+          entry(says.recentlyDeleted, () => unawaited(restoreRecent())),
+        if (deleted.isNotEmpty)
+          entry(says.deletedLists, () => unawaited(restoreList())),
+        entry(says.connectPhone, () => unawaited(connectPhone())),
+        if (list != null)
+          if (shares[objectOf(list)] case final id?) ...[
+            const PopupMenuDivider(),
+            entry(
+              share.leave,
+              () => unawaited(leaveList(list, id)),
+              color: danger,
+            ),
+          ],
+      ],
     );
   }
 
@@ -2195,80 +2307,53 @@ class _TasksState extends State<_Tasks> {
         vertical: tokens.space4,
       ),
       children: [
-        ...inset([
-          if (items != null && !originalApi && editing == null)
-            listMenu(
-              chosen,
-              readableChoice(
-                DropdownButton<String>(
-                  icon: const StubeIcon('chevron-down'),
-                  value: selected,
-                  itemHeight: null,
-                  isExpanded: true,
-                  items: listChoices(),
-                  onChanged: free
-                      ? (id) {
-                          if (id == null || id == selected) return;
-                          selected = id;
-                          clearDraft();
-                          ticks.turn();
-                          unawaited(refresh(now: true));
-                        }
-                      : null,
-                ),
-              ),
-            ),
-          Wrap(
-            alignment: wide ? WrapAlignment.start : WrapAlignment.spaceBetween,
-            spacing: wide ? tokens.space2 : 0,
-            children: [
-              if (items != null && !originalApi && editing == null) ...[
-                // A guest makes no list for the household.
-                if (lists.any((list) => !isFixed(list) && list.kind != 'added'))
-                  TextButton(
-                    onPressed: idle ? () => beginEdit(_Edit.create) : null,
-                    child: Text(says.newList),
-                  ),
-                if (chosen != null && canShare(chosen))
-                  TextButton(
-                    onPressed: idle ? () => unawaited(shareList(chosen)) : null,
-                    child: Text(share.share),
-                  ),
-                if (chosen != null && chosen.canTakeOver)
-                  TextButton(
-                    onPressed: idle ? () => unawaited(takeOver(chosen)) : null,
-                    child: Text(share.takeOver),
-                  ),
-                if (chosen == null || canName(chosen))
-                  TextButton(
-                    onPressed: idle ? () => beginEdit(_Edit.rename) : null,
-                    child: Text(editListWord),
-                  ),
-                if (chosen != null)
-                  if (shares[objectOf(chosen)] case final id?)
-                    TextButton(
-                      onPressed: idle
-                          ? () => unawaited(leaveList(chosen, id))
-                          : null,
-                      child: Text(share.leave),
+        if (items != null && !originalApi && editing == null)
+          Padding(
+            // Its button is above those of the tasks.
+            padding: const EdgeInsetsDirectional.only(start: _TaskRow.reach),
+            child: Row(
+              children: [
+                Expanded(
+                  child: listMenu(
+                    chosen,
+                    readableChoice(
+                      DropdownButton<String>(
+                        icon: const StubeIcon('chevron-down'),
+                        value: selected,
+                        itemHeight: null,
+                        isExpanded: true,
+                        items: listChoices(),
+                        onChanged: free
+                            ? (id) {
+                                if (id == null || id == selected) return;
+                                selected = id;
+                                clearDraft();
+                                ticks.turn();
+                                unawaited(refresh(now: true));
+                              }
+                            : null,
+                      ),
                     ),
-                if (deleted.isNotEmpty)
-                  TextButton(
-                    onPressed: idle ? () => unawaited(restoreList()) : null,
-                    child: Text(says.deletedLists),
                   ),
+                ),
+                moreButton(chosen),
               ],
-              TextButton(
+            ),
+          ),
+        ...inset([
+          if (items == null || originalApi)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
                 onPressed: busy ? null : refresh,
                 child: Text(says.refresh),
               ),
-            ],
-          ),
+            ),
           // The form of a new list asks who sees it.
           if (items != null &&
               (lists.any(isOwn) || lists.any(isChosen)) &&
               !(adds && editing == _Edit.create))
-            audience(tokens),
+            audience(tokens, chosen),
           if (items != null && editing != null) ...[
             if (changed != null) conflictNote(),
             Padding(
@@ -2344,23 +2429,6 @@ class _TasksState extends State<_Tasks> {
             for (final item in items)
               if (completed(item)) rowOf(item),
           ],
-          ...inset([
-            if (corrections && !looks)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton(
-                  onPressed: idle ? () => unawaited(restoreRecent()) : null,
-                  child: Text(says.recentlyDeleted),
-                ),
-              ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton(
-                onPressed: idle ? () => unawaited(connectPhone()) : null,
-                child: Text(says.connectPhone),
-              ),
-            ),
-          ]),
         ],
       ],
     );

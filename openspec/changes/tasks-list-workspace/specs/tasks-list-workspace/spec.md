@@ -108,7 +108,9 @@ new task SHALL stay in sight as one line; its other choices SHALL show while som
 ### Requirement: Few controls above the tasks in Hub
 
 In the native Tasks screen of Hub the field for a new task and its button SHALL be one row, and its
-other choices SHALL show while somebody uses it.
+other choices SHALL show while somebody uses it. The actions of the list that are used now and then
+SHALL be in **More actions** beside its name, and nothing SHALL stand below the tasks. Sharing the
+list, or taking it over, SHALL stay in sight.
 
 #### Scenario: A new task
 
@@ -120,6 +122,17 @@ other choices SHALL show while somebody uses it.
 
 - **WHEN** the text is at least one and a half times the usual size
 - **THEN** the field has the whole row, and **Add** comes below it once somebody uses the field
+
+#### Scenario: Actions of the list in Hub
+
+- **WHEN** a member opens **More actions**
+- **THEN** it offers only what they may do: New list, Edit list, Refresh, Recently deleted, Deleted lists, Connect a phone and, last, Leave list
+
+#### Scenario: Who sees the list in Hub
+
+- **WHEN** a member opens their own list or one of the household on a phone
+- **THEN** it says who sees the list in a few words that open the whole sentence, which a screen reader reads with them
+- **AND** for a list of somebody else the sentence stays in sight
 
 ### Requirement: Tick off a task in its row in Hub
 
