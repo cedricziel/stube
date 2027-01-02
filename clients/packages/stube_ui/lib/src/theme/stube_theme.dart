@@ -134,13 +134,19 @@ abstract final class StubeTheme {
     titleLarge: _style(StubeText.title, ink),
     titleMedium: _style(StubeText.heading, ink),
     bodyLarge: _style(StubeText.body, ink),
-    bodyMedium: _style(StubeText.bodyStrong, ink),
+    bodyMedium: _style(StubeText.body, ink),
     bodySmall: _style(StubeText.meta, ink),
     labelLarge: _style(StubeText.label, ink),
   );
 
   /// The bundled font's name. `TextStyle.package` would prefix the system fallbacks too.
   static String _family(String name) => 'packages/stube_ui/$name';
+
+  static FontWeight? _weight(StubeTextStyle role) => FontWeight.lerp(
+    FontWeight.w100,
+    FontWeight.w900,
+    (role.fontWeight - 100) / 800,
+  );
 
   static TextStyle _style(StubeTextStyle role, Color ink) => TextStyle(
     color: ink,
@@ -149,12 +155,17 @@ abstract final class StubeTheme {
         ? StubeFonts.monoFallback
         : StubeFonts.sansFallback,
     fontSize: role.fontSize,
-    fontWeight: FontWeight.lerp(
-      FontWeight.w100,
-      FontWeight.w900,
-      (role.fontWeight - 100) / 800,
-    ),
+    fontWeight: _weight(role),
     letterSpacing: role.letterSpacing,
     height: role.height,
+  );
+}
+
+/// The strong body text, for what must stand out in a page: a heading without a size of its own,
+/// a question before something ends, and a warning. Everything else is [TextTheme.bodyMedium].
+extension StubeStrongText on TextTheme {
+  /// [TextTheme.bodyMedium] in the strong weight of the tokens.
+  TextStyle get bodyStrong => bodyMedium!.copyWith(
+    fontWeight: StubeTheme._weight(StubeText.bodyStrong),
   );
 }

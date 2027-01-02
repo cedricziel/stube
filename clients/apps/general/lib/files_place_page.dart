@@ -55,10 +55,7 @@ class FilesPlacePage extends StatelessWidget {
                   ),
                 ),
               if (place.status != FilesPlaceStatus.ended)
-                StubeMessageBlock.info(
-                  message: says.filesPlaceEnds,
-                  plain: true,
-                ),
+                StubeMessageBlock.info(message: says.filesPlaceEnds),
             ],
           ),
           actions: [

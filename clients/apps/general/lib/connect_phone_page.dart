@@ -419,7 +419,10 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
         ),
       )
     else ...[
-      Text(_says.disconnectQuestion(phone.name, _others(phone))),
+      Text(
+        _says.disconnectQuestion(phone.name, _others(phone)),
+        style: Theme.of(context).textTheme.bodyStrong,
+      ),
       if (_disconnectFailure case final message?)
         StubeMessageBlock.error(message: message),
       if (_disconnecting)

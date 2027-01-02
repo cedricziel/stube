@@ -837,7 +837,7 @@ class _Headline extends StatelessWidget {
               words.unreadShared(
                 status.unreadSharedCount - status.mixedUpCount,
               ),
-              style: style.bodyMedium,
+              style: style.bodyStrong,
             ),
           ],
           // Below a headline about something else, else it is the headline above.
@@ -849,13 +849,13 @@ class _Headline extends StatelessWidget {
           ],
           if (selection?.known ?? false) ...<Widget>[
             SizedBox(height: tokens.space1),
-            Text(words.otherPhotosNotBackedUp, style: style.bodyMedium),
+            Text(words.otherPhotosNotBackedUp, style: style.bodyStrong),
           ],
           if (status.phase == PhotosBackupPhase.idle &&
               status.isAllConfirmed &&
               (range?.selectedAlbums ?? false)) ...<Widget>[
             SizedBox(height: tokens.space1),
-            Text(words.otherPhotosNotIncluded, style: style.bodyMedium),
+            Text(words.otherPhotosNotIncluded, style: style.bodyStrong),
           ],
           // With every headline that says something is backed up.
           if (status.phase == PhotosBackupPhase.idle &&
@@ -869,7 +869,7 @@ class _Headline extends StatelessWidget {
                 deviceWord(),
                 livePhotos: defaultTargetPlatform == TargetPlatform.iOS,
               ),
-              style: style.bodyMedium,
+              style: style.bodyStrong,
             ),
           ],
           if (start is BackupStartsOn &&
@@ -906,14 +906,14 @@ class _Headline extends StatelessWidget {
                     ),
                 deviceWord(),
               ),
-              style: style.bodyMedium,
+              style: style.bodyStrong,
             ),
           ],
           if (onlyUnconfirmed) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(
               words.keepUnconfirmed(status.sentCount, deviceWord()),
-              style: style.bodyMedium,
+              style: style.bodyStrong,
             ),
           ] else if (status.sentCount > 0 &&
               status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
@@ -928,7 +928,7 @@ class _Headline extends StatelessWidget {
             SizedBox(height: tokens.space2),
             Text(
               words.savedOnStube(saved, saved + waiting, waiting, deviceWord()),
-              style: style.bodyMedium,
+              style: style.bodyStrong,
             ),
             SizedBox(height: tokens.space3),
             _SavedBar(value: saved / (saved + waiting)),
@@ -944,7 +944,7 @@ class _Headline extends StatelessWidget {
                 status.stillToSend + status.failedCount,
                 deviceWord(),
               ),
-              style: style.bodyMedium,
+              style: style.bodyStrong,
             ),
             if (progress?.totalItems case final total?) ...<Widget>[
               SizedBox(height: tokens.space3),
