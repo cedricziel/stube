@@ -1071,7 +1071,7 @@ class _TasksState extends State<_Tasks> {
   String? whyNot(Object row, Object error) {
     if (error is! StubeProblem) return null;
     // A refused change can be about a list of somebody else. The next read tells.
-    if (!lists.any(ofOther)) deny(error);
+    if (mounted && !lists.any(ofOther)) deny(error);
     return switch (error.status) {
       403 => share.notAllowed,
       404 || 405 => says.taskGone,
