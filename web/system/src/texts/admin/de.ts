@@ -203,10 +203,11 @@ export const de: AdminTexts = {
       "Löscht den Haushalt und alles darin, für alle Mitglieder. Exportiere ihn vorher, wenn du etwas behalten möchtest.",
     deleteQuestion: (household) => `${household} löschen?`,
     deleteFinal:
-      "Alle Mitglieder haben sofort keinen Zugriff mehr, und alle Daten des Haushalts werden endgültig gelöscht.",
+      "Alle haben sofort keinen Zugriff mehr. Nach 30 Tagen werden alle Daten des Haushalts endgültig gelöscht. Bis dahin kann ihn zurückholen, wer den Server betreibt. Backups und Kopien auf Geräten werden nicht gelöscht.",
     typeToConfirm: (household) => `Gib zur Bestätigung ${household} ein`,
     deleted: (household) => `Der Haushalt ${household} wurde gelöscht.`,
-    accessEnds: "Die Mitglieder haben jetzt keinen Zugriff mehr.",
+    accessEnds:
+      "Die Mitglieder haben jetzt keinen Zugriff mehr. 30 Tage lang kann den Haushalt zurückholen, wer den Server betreibt.",
     toSignIn: "Zur Anmeldung",
   },
   storage: {

@@ -11,6 +11,7 @@ export const groups = [
       "invite-someone.md",
       "join-a-household.md",
       "app-permissions.md",
+      "delete-a-household.md",
     ],
   },
   {

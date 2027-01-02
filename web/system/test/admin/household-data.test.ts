@@ -1,6 +1,8 @@
 import { screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadAdminTexts } from "../../src/texts/admin/index.ts";
+import { loadTexts } from "../../src/texts/index.ts";
 import { axeViolations } from "../axe.ts";
 import { json, openAdmin, problem } from "./fixtures.ts";
 
@@ -182,6 +184,50 @@ describe("Admin: household data", () => {
     ).toBe("/");
     expect(ctx.calls.api).toContain("DELETE /api/v1/household");
   });
+
+  it.each([
+    [
+      "en",
+      "Delete household",
+      [
+        /loses access at once/,
+        /After 30 days, all data .* deleted for good/,
+        /whoever runs the server can bring it back/,
+        /Backups and copies on devices are not deleted/,
+      ],
+    ],
+    [
+      "de",
+      "Haushalt löschen",
+      [
+        /sofort keinen Zugriff/,
+        /Nach 30 Tagen werden alle Daten .* endgültig gelöscht/,
+        /kann ihn zurückholen, wer den Server betreibt/,
+        /Backups und Kopien auf Geräten werden nicht gelöscht/,
+      ],
+    ],
+  ])(
+    "the_dialog_says_30_days_and_who_can_undo (%s)",
+    async (locale, button, sentences) => {
+      const user = userEvent.setup();
+      const opened = openAdmin({
+        ...owner,
+        session: { ...owner.session, locale },
+        api,
+      });
+      const handle = await opened.handle;
+      try {
+        await user.click(await screen.findByRole("button", { name: button }));
+        const dialog = screen.getByRole("dialog");
+        for (const sentence of sentences)
+          expect(dialog.textContent).toMatch(sentence);
+      } finally {
+        await handle.unmount();
+        await loadTexts("en");
+        await loadAdminTexts("en");
+      }
+    },
+  );
 
   it("refused_delete_keeps_dialog_with_problem", async () => {
     const user = userEvent.setup();
