@@ -77,6 +77,18 @@ export async function newEvent(view: ReturnType<Fake["open"]>) {
   return view.findByRole("form", { name: "New event" });
 }
 
+/** From the short view of an event to its form, or to the question which days. */
+export async function edit(view: ReturnType<Fake["open"]>) {
+  await fireEvent.click(await view.findByRole("button", { name: "Edit" }));
+}
+
+/** From the short view back to the calendar, where the month is open. */
+export async function toCalendar(view: ReturnType<Fake["open"]>) {
+  await view.findByRole("article");
+  await fireEvent.click(view.getByRole("button", { name: "Close" }));
+  await view.findByRole("grid");
+}
+
 /** Chooses Import or Refresh, which are in the menu when the window is narrow. */
 export async function action(
   view: ReturnType<Fake["open"]>,

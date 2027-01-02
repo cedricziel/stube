@@ -165,3 +165,8 @@ About 150 lines of guide and results.
 
 - [x] 17.1 Start with "Week on a phone is a strip of seven days and the list of one", "a phone shows a kept work week as the week and keeps it for a wide window", "Day on a phone lists the day below the hours", "Import and Refresh are in the menu" and "a month of six weeks fits its window".
 - [x] 17.2 Keep the choice of view in one place in all views; start with "the view chips stay where they are in every view".
+
+## 18. Read an event before changing it
+
+- [x] 18.1 Start with `a_click_shows_what_is_set_and_changes_on_edit`, `another_time_zone_is_named_only_when_its_clock_differs`, `a_day_of_a_repeating_event_opens_at_once_and_edit_asks_which`, `saving_and_cancelling_lead_back_to_the_short_view`, `back_goes_from_the_form_to_the_short_view_to_the_calendar`, `who_may_only_look_gets_the_view_without_edit` and `the_address_of_an_event_opens_the_short_view`. An event opens as text with what is set, and Edit opens the form.
+- [x] 18.2 Extend `clients/packages/stube_module/web/e2e/calendar.test.ts` for Hub and the guide with a picture.

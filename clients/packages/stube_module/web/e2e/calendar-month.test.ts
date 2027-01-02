@@ -117,6 +117,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
   };
   const later = (time: string) => ({ date_time: `2027-03-17T${time}:00`, time_zone: zone });
   const from17 = { ...football, event: { ...football.event, start: later("17:30"), end: later("19:00") } };
+  const only17 = { ...from17, event: { ...from17.event, repeat: null } };
   for (const [scheme, width, height] of [
     ["light", 1180, 860],
     ["dark", 1180, 860],
@@ -173,7 +174,8 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
               ],
             },
           };
-        if (path.startsWith("/api/calendar/v1/events/")) return { body: query.has("and_following") ? from17 : football };
+        if (path.startsWith("/api/calendar/v1/events/")) 
+          return { body: query.has("and_following") ? from17 : query.has("recurrence_id") ? only17 : football };
         return undefined;
       },
     });
@@ -267,6 +269,9 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await shoot("deleted");
       await page.getByRole("button", { name: "Close" }).last().click();
       await page.getByRole("button", { name: "Football practice" }).click();
+      await page.getByRole("article", { name: "Football practice" }).waitFor();
+      await shoot("details");
+      await page.getByRole("button", { name: "Edit" }).click();
       await page.getByRole("dialog").waitFor();
       await shoot("which");
       await page.getByRole("button", { name: "This and all following days" }).click();
@@ -277,7 +282,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await shoot("delete-following");
       await page.getByRole("button", { name: "Cancel" }).last().click();
       await page.getByRole("button", { name: "Cancel" }).click();
-      await page.getByRole("button", { name: "Football practice" }).click();
+      await page.getByRole("button", { name: "Edit" }).click();
       await page.getByRole("button", { name: "All days" }).click();
       await page.getByRole("form").waitFor();
       await page.setViewportSize({ width: Math.min(width, 640), height: 1240 });
@@ -288,6 +293,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await shoot("move");
       await page.getByRole("button", { name: "Cancel" }).last().click();
       await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "Close" }).click();
       await page.getByRole("button", { name: "New event" }).click();
       await page.getByRole("radio", { name: "Private" }).waitFor();
       await shoot("new");

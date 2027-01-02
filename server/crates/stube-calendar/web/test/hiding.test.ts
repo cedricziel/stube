@@ -5,12 +5,14 @@ import {
   action,
   calendar,
   club,
+  edit,
   Fake,
   id,
   newEvent,
   occurrence,
   own,
   place,
+  toCalendar,
 } from "./fake.ts";
 
 beforeEach(async () => {
@@ -246,10 +248,12 @@ async function putInClub(how: "menu" | "form" | "import") {
   } else {
     if (how === "form") await fireEvent.click(dentist);
     else await userEvent.click(dentist, { button: "right" });
+    if (how === "form") await edit(view);
     if (how === "form") await press("Move to …");
     await press(how === "form" ? "Club" : "Move to Club", "menuitem");
     await view.findByRole("dialog");
     await press("Move to Club");
+    if (how === "form") await toCalendar(view);
   }
   return { fake, view };
 }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { de } from "../src/texts/de.ts";
 import { deFormal } from "../src/texts/de-formal.ts";
 import { en } from "../src/texts/en.ts";
-import { calendar, events, Fake, id, occurrence } from "./fake.ts";
+import { calendar, edit, events, Fake, id, occurrence } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-21T12:00:00") });
@@ -57,6 +57,7 @@ async function open(which: "All days" | "Only this day", ...answers: number[]) {
   await fireEvent.click(
     await view.findByRole("button", { name: "Practice pickup" }),
   );
+  await edit(view);
   await fireEvent.click(await view.findByRole("button", { name: which }));
   await view.findByRole("form");
   const ask = () => fireEvent.click(view.getByRole("button", { name: button }));

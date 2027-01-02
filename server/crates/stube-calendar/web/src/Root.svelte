@@ -235,18 +235,40 @@
   let problem = $state.raw<ProblemError>();
   /** A guest with one calendar has nothing to choose. */
   const beside = $derived(wide && !problem && places?.length !== 1);
-  /** The form is open, for a new event or for this one, or the import of a file. */
+  /** An event that is shown to read. */
+  interface Seen {
+    row: Occurrence;
+    days: Days;
+    /** One day of a repeating event was chosen: a change can be about more days. */
+    asks: boolean;
+    opened: Opened;
+    /** The whole event behind that day. */
+    series: Opened | undefined;
+    /** It was just saved, maybe to a place that is not in view behind this. */
+    saved?: boolean;
+  }
+  /**
+   * An event is open to read, or the form for a new event or for `opened`, or the import of a
+   * file. After the form of an event that was read, it is there to read again.
+   */
   let form = $state.raw<{
+    seen?: Seen;
     opened?: Opened;
     /** When a new event starts, if they pointed at a time. */
     start?: string | undefined;
     importing?: boolean;
   }>();
-  /** The calendar of the open event, when they can only see it. */
-  const readOnly = $derived(
+  /** The calendar of the open event. */
+  const openIn = $derived(
     places?.find(
-      (place) => !canChange(place) && place.id === form?.opened?.calendar,
+      ({ id }) => id === (form?.opened ?? form?.seen?.opened)?.calendar,
     ),
+  );
+  /** The open event, unless it is in the form. Who can only see it gets no form. */
+  const reading = $derived(
+    form?.opened && openIn && !canChange(openIn)
+      ? form.opened
+      : !form?.opened && form?.seen?.opened,
   );
   /** A route with its query, without a trailing question mark. */
   const routeOf = (path: string, query: URLSearchParams) =>
@@ -259,8 +281,8 @@
   /** Asked again after a wait, in which it may have opened. */
   const isOpen = () =>
     form !== undefined || (subscribing && listed !== undefined);
-  /** A repeating event that was chosen: one day of it, or all? */
-  let choosing = $state.raw<Occurrence>();
+  /** A repeating event that they want to change: one day of it, or all? */
+  let choosing = $state.raw<Seen>();
   /** The day whose events are listed, when not all fit on its hours. */
   let listing = $state<string>();
   /** A calendar gets a name: a new one, or this one. */
@@ -514,17 +536,13 @@
   }
 
   /** Marks the event of a link and brings it into view. */
-  async function mark(row: Occurrence, day: string) {
+  async function mark(row: Occurrence) {
     chosen = keyOf(row);
     await tick();
-    const shown = () =>
-      root?.querySelector<HTMLElement>('[data-event][aria-current="true"]');
-    if (!shown()) {
-      // It is one of those behind "+3".
-      listing = day;
-      await tick();
-    }
-    const target = shown();
+    // Not there when it is one of those behind "+3".
+    const target = root?.querySelector<HTMLElement>(
+      '[data-event][aria-current="true"]',
+    );
     target?.focus({ preventScroll: intoView(target) });
   }
 
@@ -649,7 +667,9 @@
       if (!target) return;
       link = undefined;
       notice = target.notice;
-      if (target.row) await mark(target.row, target.day);
+      if (!target.row) return;
+      await mark(target.row);
+      await pick(target.row);
     } catch (error) {
       if (current !== generation) return;
       const status = error instanceof ProblemError ? error.status : 0;
@@ -1164,28 +1184,115 @@
     });
   }
 
-  function pick(event: Occurrence) {
-    if (event.birthday) {
-      openContact(event);
-      return;
-    }
-    listing = undefined;
-    // Too many days to name one, or only one there is.
-    if (event.repeats && !event.too_often && event.recurrence_id)
-      choosing = event;
-    else void open(event, event.too_often ? "all" : "one");
-  }
+  const pick = (row: Occurrence) =>
+    open(row, row.too_often ? "all" : "one", true);
 
-  async function open(row: Occurrence, days: Days) {
+  async function open(row: Occurrence, days: Days, chosen = false) {
     if (row.birthday) {
       openContact(row);
       return;
     }
-    choosing = undefined;
     listing = undefined;
-    const opened = await look(row, days);
-    if (opened && !subscribing && ctx.route.path !== SUBSCRIBE)
-      openForm({ opened });
+    const seen = await see(row, days, chosen);
+    if (!seen || subscribing || ctx.route.path === SUBSCRIBE) return;
+    const { opened } = seen;
+    const place = places?.find(({ id }) => id === opened.calendar);
+    // Nothing to read, but it can be deleted.
+    if (!opened.event && place && canChange(place)) openForm({ opened });
+    else openForm({ seen });
+  }
+
+  /** Reads an event, and how it repeats when this is one day of it. */
+  async function see(
+    row: Occurrence,
+    days: Days,
+    chosen: boolean,
+  ): Promise<Seen | undefined> {
+    // Too many days to name one, or only one there is.
+    const part =
+      row.repeats &&
+      !row.too_often &&
+      row.recurrence_id !== null &&
+      days === "one";
+    const [opened, series] = await Promise.all([
+      look(row, days),
+      part
+        ? read(ctx, asked(row, "all")).catch(() => undefined)
+        : Promise.resolve(undefined),
+    ]);
+    return opened && { row, days, asks: part && chosen, opened, series };
+  }
+
+  /** The form of the event that they read. */
+  async function edit(seen: Seen, days = seen.days) {
+    choosing = undefined;
+    const opened =
+      days === seen.days
+        ? seen.opened
+        : days === "all" && seen.series
+          ? seen.series
+          : await look(seen.row, days);
+    if (form?.seen !== seen) return;
+    if (opened) {
+      form = { seen, opened };
+      return;
+    }
+    // What is said about it is on the page.
+    const said = notice;
+    await closed("closed");
+    if (!problem) notice = said;
+  }
+
+  /** What is read may be older than what the form showed after someone else was faster. */
+  async function readLater(seen: Seen) {
+    try {
+      const [opened, series] = await Promise.all([
+        read(ctx, asked(seen.row, seen.days)),
+        seen.series && read(ctx, asked(seen.row, "all")),
+      ]);
+      if (form?.seen === seen && !form.opened)
+        form = { seen: { ...seen, opened, series } };
+    } catch {
+      // The next change or refresh finds out.
+    }
+  }
+
+  /** Back to reading after the form. False when the calendar comes next. */
+  async function readAgain(
+    { seen, opened }: NonNullable<typeof form>,
+    result: Result,
+    day?: string,
+    id = opened?.id,
+  ) {
+    if (!seen || !opened || subscribing) return false;
+    if (result === "closed") {
+      const { path, query } = ctx.route;
+      if (path !== FORM) {
+        // Back. Any other way out leads on.
+        if (pendingSubscribe || routeOf(path, query) !== cameFrom) return false;
+        ctx.navigate(FORM);
+      }
+      form = { seen };
+      void readLater(seen);
+      return true;
+    }
+    if (result !== "saved" && result !== "moved") return false;
+    const before = form;
+    if (!(await reloadEvents()) || form !== before) return false;
+    const named = (id?: string) => found?.items.filter((row) => row.id === id);
+    const [rows = []] = [named(id), named(opened.id)].filter(
+      (all) => all?.length,
+    );
+    const row =
+      rows.find((row) => row.recurrence_id === seen.row.recurrence_id) ??
+      rows.find((row) => row.start.slice(0, 10) === (day ?? selected)) ??
+      rows[0];
+    const days = seen.days === "all" || row?.too_often ? "all" : "one";
+    const now = row && (await see(row, days, true));
+    if (!now?.opened.event || form !== before) return false;
+    form = { seen: { ...now, saved: true } };
+    ctx.toast(t.done[result]);
+    return true;
   }
 
   /** Reads an event. None when it cannot be opened, which the page then says. */
@@ -1280,8 +1387,11 @@
       ctx.navigate(SUBSCRIBE, { replace: ctx.route.path === FORM });
   }
 
+  /** The page behind the form when it opened. */
+  let cameFrom = "/";
   function openForm(what: NonNullable<typeof form>) {
     rememberHome();
+    cameFrom = home;
     out = false;
     form = what;
     ctx.navigate(FORM);
@@ -1350,7 +1460,9 @@
     /** What the event is called now. */
     id?: string,
   ) {
-    const { opened, importing } = form ?? {};
+    const { importing, seen } = form ?? {};
+    const opened = form?.opened ?? seen?.opened;
+    choosing = undefined;
     if (about instanceof ProblemError) {
       clear();
       refuse(about);
@@ -1360,6 +1472,8 @@
     // What a person just put somewhere is never hidden from them.
     void hiding.reveal(places?.find(({ id }) => id === calendar));
     if (result !== "closed") pendingSubscribe = false;
+    if (form?.seen && !reading && (await readAgain(form, result, about, id)))
+      return;
     await leaveForm();
     if (subscribing || pendingSubscribe) return;
     const loading = refresh();
@@ -1373,7 +1487,7 @@
       focusOn(opened);
     if (problem) return;
     const now = id ?? opened?.id;
-    if (now && (result === "saved" || result === "moved"))
+    if (now && (seen?.saved || result === "saved" || result === "moved"))
       reveal(now, opened?.recurrence);
     if (result === "gone" && opened) notice = gone(opened);
     else if (result === "saved" || result === "moved" || result === "deleted")
@@ -1598,12 +1712,23 @@
       done={(result: Result, denied?: ProblemError, calendar?: string) =>
         void closed(result, denied, calendar)}
     />
-  {:else if form?.opened && readOnly}
+  {:else if reading}
     <Details
       {ctx}
-      opened={form.opened}
-      place={readOnly}
+      opened={reading}
+      series={form?.seen?.series}
+      place={openIn}
       {zone}
+      {opening}
+      edit={() => {
+        if (form?.seen?.asks) choosing = form.seen;
+        else if (form?.seen) void edit(form.seen);
+      }}
+      removed={async (result: Outcome, denied?: ProblemError) => {
+        const opened = reading;
+        await leaveForm();
+        await acted(result === "done" ? "deleted" : "changed", opened, denied);
+      }}
       done={() => void closed("closed")}
     />
   {:else if form}
@@ -1881,7 +2006,7 @@
     </Dialog>
   {/if}
   {#if choosing}
-    {const event = $derived(choosing)}
+    {const seen = $derived(choosing)}
     <Dialog
       bind:open={
         () => true,
@@ -1889,19 +2014,19 @@
           if (!open) choosing = undefined;
         }
       }
-      title={event.title || t.untitled}
+      title={seen.opened.title}
       description={t.which.description}
     >
       <div class="which">
-        <Button variant="primary" onclick={() => void open(event, "one")}>
+        <Button variant="primary" onclick={() => void edit(seen)}>
           {t.which.one}
         </Button>
-        {#if continues(event, places ?? [])}
-          <Button onclick={() => void open(event, "following")}>
+        {#if continues(seen.row, places ?? [])}
+          <Button onclick={() => void edit(seen, "following")}>
             {t.which.following}
           </Button>
         {/if}
-        <Button onclick={() => void open(event, "all")}>{t.which.all}</Button>
+        <Button onclick={() => void edit(seen, "all")}>{t.which.all}</Button>
       </div>
       {#snippet actions()}
         <Button onclick={() => (choosing = undefined)}>{t.cancel}</Button>
