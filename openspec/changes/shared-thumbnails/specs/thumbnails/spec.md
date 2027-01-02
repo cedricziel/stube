@@ -99,7 +99,7 @@ A queued preview that nobody asked for during the last 15 seconds SHALL be dropp
 
 ### Requirement: What is on screen comes first
 
-A preview asked for in the last 5 seconds SHALL be made before one of the same priority that was not, and neither SHALL be dropped for that. A new preview without an account that a cap refuses SHALL take the place of the one of its household that was unasked longest, if for more than 5 seconds. A member's request SHALL NOT wait in turn behind more than one request without an account.
+A preview asked for in the last 5 seconds SHALL be made before one of the same priority that was not, and neither SHALL be dropped for that. A preview that is being tried again SHALL keep its turn, so that no other inherits its failed tries. A new preview without an account that a cap refuses SHALL take the place of the one of its household that was unasked longest, if for more than 5 seconds. A member's request SHALL NOT wait in turn behind more than one request without an account.
 
 #### Scenario: Scrolled past in a shared folder
 

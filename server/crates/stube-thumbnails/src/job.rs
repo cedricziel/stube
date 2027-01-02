@@ -140,7 +140,7 @@ impl JobHandler for Render {
             let (Some(renderer), Some(scope)) = (handle.0.get(), job.scope()) else {
                 return retry("not-ready");
             };
-            let turn = renderer.turn(&scope, job.job_id().uuid(), job.kind());
+            let turn = renderer.turn(&scope, job.job_id().uuid(), job.kind(), job.attempt());
             let thumbnail = match turn.await {
                 Ok(Some(thumbnail)) => thumbnail,
                 Ok(None) => return JobOutcome::Done,
@@ -339,8 +339,14 @@ impl Renderer {
 
     /// The waiting row that job `job` of kind `kind` makes now, if it still has one. A row
     /// that probably left the screen gives its turn to the next fresh one of the same kind
-    /// and takes that one's place in line.
-    pub(crate) async fn turn(&self, scope: &TxScope, job: Uuid, kind: &str) -> Step<Option<Uuid>> {
+    /// and takes that one's place in line, on the job's first try only.
+    pub(crate) async fn turn(
+        &self,
+        scope: &TxScope,
+        job: Uuid,
+        kind: &str,
+        attempt: u32,
+    ) -> Step<Option<Uuid>> {
         let mut tx = self.store.begin(scope).await.map_err(|_| "database")?;
         // One unasked for longer is dropped instead, which takes no turn.
         let own: Option<(Uuid, bool)> = sqlx::query_as(
@@ -359,7 +365,8 @@ impl Renderer {
         let Some((id, unseen)) = own else {
             return Ok(None);
         };
-        if !unseen {
+        // Tries are counted on the job, so only a first one may move to another row.
+        if !unseen || attempt > 1 {
             return Ok(Some(id));
         }
         let fresh: Option<(Uuid, Uuid)> = sqlx::query_as(

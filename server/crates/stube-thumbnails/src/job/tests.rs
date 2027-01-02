@@ -456,7 +456,7 @@ impl Fixture {
         let own = self.row_of(job.id.uuid()).await;
         let made = self
             .renderer
-            .turn(&self.scope(), job.id.uuid(), &job.kind)
+            .turn(&self.scope(), job.id.uuid(), &job.kind, 1)
             .await
             .unwrap();
         (made.unwrap(), own)
@@ -2106,4 +2106,22 @@ async fn members_and_guests_asking_at_once_stay_within_their_caps() {
     }
 
     assert_eq!(f.count(JOBS).await, 230);
+}
+
+#[tokio::test]
+async fn a_later_try_keeps_its_own_row() {
+    let f = Fixture::new().await;
+    let queued = f.queued_for_guest(2).await;
+    f.on_screen(&queued).await;
+    f.asked_ago(queued[0].0, 6).await;
+    let job = f.claim_job().await;
+
+    // A row that took the turn would inherit the failed tries.
+    let made = f
+        .renderer
+        .turn(&f.scope(), job.id.uuid(), &job.kind, 3)
+        .await
+        .unwrap();
+
+    assert_eq!(made, Some(queued[0].0));
 }

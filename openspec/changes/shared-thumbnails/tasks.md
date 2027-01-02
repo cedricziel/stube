@@ -49,4 +49,4 @@ Requires: shared-thumbnails group 5
 
 Requires: shared-thumbnails group 6
 
-- [x] 7.1 Make what is on screen before what was scrolled past, give an unwanted guest picture's place to a fresh one, and keep members out of the guests' line; prove with `a_picture_on_screen_is_made_before_those_scrolled_past`, `a_picture_asked_again_after_seconds_is_still_made`, `a_guests_turn_never_goes_to_a_member_or_the_other_way`, `a_fresh_picture_takes_the_place_of_the_one_unasked_longest`, `a_member_does_not_stand_in_the_guests_line` and `members_and_guests_asking_at_once_stay_within_their_caps`.
+- [x] 7.1 Make what is on screen before what was scrolled past, give an unwanted guest picture's place to a fresh one, and keep members out of the guests' line; prove with `a_picture_on_screen_is_made_before_those_scrolled_past`, `a_later_try_keeps_its_own_row`, `a_picture_asked_again_after_seconds_is_still_made`, `a_guests_turn_never_goes_to_a_member_or_the_other_way`, `a_fresh_picture_takes_the_place_of_the_one_unasked_longest`, `a_member_does_not_stand_in_the_guests_line` and `members_and_guests_asking_at_once_stay_within_their_caps`.
