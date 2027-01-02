@@ -9,7 +9,7 @@ async function show(
   width: number,
   cover:
     string | null = "stube:photos:asset:01a2b519-71ee-7348-8375-98a210f9ff25",
-): Promise<{ cover: DOMRect; people: DOMRect }> {
+): Promise<{ cover: DOMRect; people: Element | null }> {
   const container = document.createElement("div");
   container.style.width = `${String(width)}px`;
   document.body.replaceChildren(container);
@@ -26,6 +26,7 @@ async function show(
       contents: cover ? "Jul 12, 2026 · 2 photos" : "",
       people: ["Ada", "Bo"],
       everyone: false,
+      narrow: width <= 480,
     },
   });
   await new Promise((resolve) => setTimeout(resolve, 100));
@@ -34,21 +35,26 @@ async function show(
     if (!node) throw new Error(`no ${selector}`);
     return node.getBoundingClientRect();
   };
-  return { cover: box("[data-album-header]"), people: box(".people") };
+  return {
+    cover: box("[data-album-header]"),
+    people: container.querySelector("[data-album-people]"),
+  };
 }
 
-it("a_narrow_window_has_the_people_under_a_200_px_cover", async () => {
+it("a_narrow_window_has_a_200_px_cover_without_the_people", async () => {
   const { cover, people } = await show(358);
 
   expect(cover.height).toBe(200);
-  expect(people.top).toBeGreaterThanOrEqual(cover.bottom);
+  expect(people).toBeNull();
 });
 
 it("a_wide_window_has_the_people_on_a_256_px_cover", async () => {
   const { cover, people } = await show(900);
 
   expect(cover.height).toBe(256);
-  expect(people.bottom).toBeLessThanOrEqual(cover.bottom);
+  expect(people?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    cover.bottom,
+  );
 });
 
 it.each([358, 900])(

@@ -3,6 +3,7 @@ import { waitFor } from "@testing-library/svelte";
 import { page } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { largeText } from "../../../../../../web/packages/ui/test/large-text.ts";
 import { albumPath } from "../../src/albums.ts";
 import type { PhotosTexts } from "../../src/texts/index.ts";
 import { deFormal } from "../../src/texts/de-formal.ts";
@@ -61,24 +62,75 @@ it.each([320, 800, 1280])(
   },
 );
 
-it("actions_that_need_two_lines_stay_above_the_cover", async () => {
-  await show(320, {}, ["Album 1"], deFormal);
-  // As in a window, which is not as tall as the album.
-  const detail = one("[data-album-detail]");
-  detail.style.flex = "none";
-  detail.style.height = "300px";
-  const buttons = await waitFor(() => {
+/** The buttons above the cover, once all four are there. */
+const actions = (): Promise<HTMLElement[]> =>
+  waitFor(() => {
     const found = [
       ...document.querySelectorAll<HTMLElement>("[data-album-actions] button"),
     ].filter((button) => button.checkVisibility());
     expect(found).toHaveLength(4);
     return found;
   });
-  const cover = box("[data-album-header]");
-  for (const button of buttons)
-    expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      cover.top,
-    );
+
+it("a_phone_has_its_actions_on_one_line_in_german_too", async () => {
+  await show(320, {}, ["Album 1"], deFormal);
+  const buttons = await actions();
+  await document.fonts.ready;
+
+  expect(buttons.map((button) => button.textContent.trim())).toEqual([
+    "",
+    "Hinzufügen",
+    "Teilen",
+    "",
+  ]);
+  expect(buttons.map((button) => button.ariaLabel)).toEqual([
+    "Zurück zu den Alben",
+    "Fotos hinzufügen",
+    "Album teilen",
+    "Weitere Aktionen für das Album",
+  ]);
+  const tops = buttons.map((button) =>
+    Math.round(button.getBoundingClientRect().top),
+  );
+  expect(new Set(tops).size).toBe(1);
+});
+
+it("actions_that_need_two_lines_stay_above_the_cover", async () => {
+  largeText();
+  try {
+    await show(320, {}, ["Album 1"], deFormal);
+    // As in a window, which is not as tall as the album.
+    const detail = one("[data-album-detail]");
+    detail.style.flex = "none";
+    detail.style.height = "300px";
+    const buttons = await actions();
+    const cover = box("[data-album-header]");
+    for (const button of buttons)
+      expect(button.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        cover.top,
+      );
+  } finally {
+    document.documentElement.removeAttribute("style");
+  }
+});
+
+it("the_people_of_a_shared_album_and_select_share_a_line_on_a_phone", async () => {
+  await show(320, { audience: { everyone: true, accounts: [] } });
+  const people = await waitFor(() => one("[data-album-people]"));
+  const select = page
+    .getByRole("button", { name: "Select", exact: true })
+    .element()
+    .getBoundingClientRect();
+  const row = people.getBoundingClientRect();
+  const grid = box('[role="listbox"]');
+
+  expect(row.top + row.height / 2).toBeCloseTo(
+    select.top + select.height / 2,
+    0,
+  );
+  expect(row.left).toBe(grid.left);
+  expect(Math.round(select.right)).toBe(Math.round(grid.right));
+  expect(row.top).toBeGreaterThanOrEqual(box("[data-album-header]").bottom);
 });
 
 it("select_stands_at_the_end_of_the_line_under_the_cover", async () => {

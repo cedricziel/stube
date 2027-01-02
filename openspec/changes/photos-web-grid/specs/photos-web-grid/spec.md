@@ -180,7 +180,7 @@ A tile whose thumbnail is still being made SHALL show a calm placeholder instead
 
 ### Requirement: The top of an album
 
-The web album page SHALL open with a cover across the page, with the album's title and, from the first page on, one line with the dates, written out, and the numbers of photos and videos. Its space SHALL be kept while unknown, and unknown SHALL NOT be said as zero. The cover is 256 px high; up to 480 px wide 200 px, with the people under it. Its text SHALL keep a contrast of 4.5:1. An album without a cover that can be shown SHALL have a low, calm one. Select SHALL end the line under it.
+The web album page SHALL open with a cover across the page, with the album's title and, from the first page on, one line with the dates, written out, and the numbers of photos and videos. Its space SHALL be kept while unknown, and unknown SHALL NOT be said as zero. The cover is 256 px high; up to 480 px wide 200 px, with the people beside Select. Its text SHALL keep a contrast of 4.5:1. An album without a cover that can be shown SHALL have a low, calm one. Select SHALL end the line under it.
 
 #### Scenario: A shared album
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ALBUM_MS, keepFresh } from "./fresh.ts";
-  import { onMount, tick, untrack } from "svelte";
+  import { onMount, tick, untrack, type Snippet } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
@@ -102,6 +102,7 @@
     visit,
     oncount,
     oncovered,
+    beside,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -120,6 +121,8 @@
      * screen says and does nothing).
      */
     onstale: () => Promise<"changed" | "same" | "left">;
+    /** Stands at the start of the line that Select ends. */
+    beside?: Snippet | undefined;
     /** What an album without photos says. */
     empty: string;
     /** Whether the member may take a photo out: any from an album of their own, else what they added. */
@@ -1096,17 +1099,23 @@
   aria-busy={status === "loading" || undefined}
   onkeydown={onPageKeydown}
 >
-  {#if status === "ready" && pickable.length > 0}
+  {const selectable = $derived(status === "ready" && pickable.length > 0)}
+  {#if selectable || beside}
     <div class="select">
-      <Button
-        aria-pressed={selecting}
-        onclick={() => {
-          if (selecting) leaveSelecting();
-          else selecting = true;
-        }}
-      >
-        {windowTexts.selection.select}
-      </Button>
+      {@render beside?.()}
+      {#if selectable}
+        <span class="button">
+          <Button
+            aria-pressed={selecting}
+            onclick={() => {
+              if (selecting) leaveSelecting();
+              else selecting = true;
+            }}
+          >
+            {windowTexts.selection.select}
+          </Button>
+        </span>
+      {/if}
     </div>
   {/if}
   {#if selecting && selection.ids.size > 0}
@@ -1244,7 +1253,13 @@
 <style>
   .select {
     display: flex;
-    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+  /* At the end of the line, whoever else is on it. */
+  .button {
+    margin-inline-start: auto;
   }
   .photos {
     display: flex;

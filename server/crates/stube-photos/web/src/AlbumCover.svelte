@@ -1,6 +1,6 @@
 <script lang="ts">
   import { coverUrl } from "./albums.ts";
-  import { albumPageTexts } from "./texts/album-en.ts";
+  import AlbumPeople from "./AlbumPeople.svelte";
   import type { ApiAccess } from "@stube/sdk";
 
   /** The wide top of an album: its cover, its title, what is in it and who it is shared with. */
@@ -11,6 +11,7 @@
     contents,
     people,
     everyone,
+    narrow = false,
     heading = $bindable(),
   }: {
     api: ApiAccess;
@@ -21,39 +22,18 @@
     /** The names of the people the album is shared with, for those who may be told. */
     people: readonly string[];
     everyone: boolean;
+    /** Too narrow for the people on the picture: whoever shows the cover puts them elsewhere. */
+    narrow?: boolean;
     heading?: HTMLElement | undefined;
   } = $props();
 
-  const texts = albumPageTexts();
-  const SHOWN = 4;
-  let frame: HTMLElement | undefined = $state();
-  /** A narrow window has no room for the people on the picture. */
-  let narrow = $state(false);
-  $effect(() => {
-    const node = frame;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      narrow = node.clientWidth > 0 && node.clientWidth <= 480;
-    });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  });
   const source = $derived(cover ? coverUrl(api, cover, "preview") : null);
   /** The cover that could not be shown; another one is tried again. */
   let broken: string | null = $state(null);
   const pictured = $derived(source !== null && broken !== source);
-  const shared = $derived(
-    everyone
-      ? texts.withEveryone
-      : people.length > 0
-        ? texts.withPeople(people)
-        : "",
-  );
 </script>
 
-<div class={["frame", { narrow }]} bind:this={frame}>
+<div class={["frame", { narrow }]}>
   <div class="cover" data-album-header data-plain={pictured ? undefined : ""}>
     {#if pictured && source}
       <img
@@ -70,33 +50,10 @@
         <!-- Kept while unknown, so that nothing moves when it arrives. -->
         <p data-album-contents>{contents}</p>
       </div>
-      {#if !narrow}{@render audience()}{/if}
+      {#if !narrow}<AlbumPeople {people} {everyone} {pictured} />{/if}
     </div>
   </div>
-  {#if narrow}{@render audience()}{/if}
 </div>
-
-{#snippet audience()}
-  {#if shared}
-    <div class="people">
-      <span class="spoken">{shared}</span>
-      {#if everyone}
-        <span class="all" aria-hidden="true">{texts.everyone}</span>
-      {:else}
-        <span class="initials" aria-hidden="true">
-          {#each people.slice(0, SHOWN) as name, index (index)}
-            <span data-initial>
-              {String.fromCodePoint(name.codePointAt(0) ?? 63).toUpperCase()}
-            </span>
-          {/each}
-          {#if people.length > SHOWN}<span data-initial>
-              +{people.length - SHOWN}
-            </span>{/if}
-        </span>
-      {/if}
-    </div>
-  {/if}
-{/snippet}
 
 <style>
   .frame {
@@ -166,39 +123,9 @@
     letter-spacing: var(--type-body-tracking);
     min-height: 1lh;
   }
-  .initials {
-    display: flex;
-    gap: var(--space-1);
-  }
-  .initials > span,
-  .all {
-    display: grid;
-    place-items: center;
-    min-width: var(--control-md);
-    min-height: var(--control-md);
-    border-radius: var(--radius-full);
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
-  }
-  .all {
-    padding-inline: var(--space-3);
-  }
-  .spoken {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  /* An edge of its own, so that a chip shows on any picture in either theme. */
-  .cover:not([data-plain]) :is(.initials > span, .all) {
-    border: 1px solid var(--on-media);
-  }
-  .narrow > .people {
-    padding-inline: var(--space-6);
+  /* Large text on a phone leaves room for hardly more than a word. */
+  .narrow h1 {
+    hyphens: auto;
   }
   .narrow .cover {
     min-height: calc(var(--space-10) * 5);

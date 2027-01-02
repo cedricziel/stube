@@ -70,12 +70,12 @@ When a removal from an album, a favourite or an archive of the picked photos is 
 
 ### Requirement: Keep an album's actions few
 
-Above an open album, Photos web SHALL show **Add photos** and **Share** as buttons, and **Edit album**, **Download album** and **Leave album** in one menu named **More album actions**, each only for a member who may do it. **Back to Albums** SHALL be there only where no sidebar leads back, as an arrow below the compact breakpoint. A dialog opened from the menu SHALL return focus to the menu's button. The window SHALL be named after the album too.
+Above an open album, Photos web SHALL show **Add photos** and **Share** as buttons, and **Edit album**, **Download album** and **Leave album** in one menu named **More album actions**, each only for a member who may do it. **Back to Albums** SHALL be there only where no sidebar leads back. Below the compact breakpoint it is an arrow, and the actions stand on one line. A dialog opened from the menu SHALL return focus to the menu's button. The window SHALL be named after the album too.
 
 #### Scenario: The owner on a phone
 
-- **WHEN** A opens their album on a 390 px window
-- **THEN** there is one row with Back to Albums, Add photos, Share and More album actions, and the menu offers Edit album and Download album
+- **WHEN** A opens their album on a 320 px window
+- **THEN** there is one row with Back to Albums, Add, Share and More album actions, and the menu offers Edit album and Download album
 
 #### Scenario: The owner beside the sidebar
 

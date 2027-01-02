@@ -14,6 +14,7 @@
   import Download from "./Download.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
+  import AlbumPeople from "./AlbumPeople.svelte";
   import AlbumCover from "./AlbumCover.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
   import { albumActions, type AlbumStep } from "./album-actions.ts";
@@ -298,6 +299,8 @@
   /** Below the compact breakpoint the way back is an icon, and the row reaches into the margins. */
   let width = $state(0);
   const narrow = $derived(width > 0 && width < 496);
+  /** The cover has no room for the people the album is shared with. */
+  const slim = $derived(width > 0 && width <= 480);
   function measured(node: HTMLElement): (() => void) | undefined {
     if (typeof ResizeObserver === "undefined") return;
     const measure = (): void => {
@@ -469,6 +472,10 @@
   }
 </script>
 
+{#snippet audience()}
+  <AlbumPeople {people} everyone={album?.audience?.everyone === true} />
+{/snippet}
+
 <section
   bind:this={section}
   class="detail"
@@ -490,11 +497,12 @@
     {/if}
     {#if album && offered.includes("add") && offersAdding(album)}
       <Button
+        aria-label={labels.add}
         onclick={() => {
           adding = true;
         }}
       >
-        {labels.add}
+        {narrow ? labels.addShort : labels.add}
       </Button>
     {/if}
     {#if album && offered.includes("edit")}
@@ -504,6 +512,7 @@
           {ctx}
           id={album.id}
           title={album.title}
+          short={narrow}
           notShown={album.not_shown_to_others}
           adding={album.audience != null}
           onopen={() => {
@@ -565,6 +574,7 @@
         )}
         {people}
         everyone={album.audience?.everyone === true}
+        narrow={slim}
         bind:heading
       />
     </div>
@@ -654,6 +664,9 @@
         {onremovalstart}
         {onremovalsettled}
         empty={emptyText}
+        beside={slim && (people.length > 0 || album.audience?.everyone)
+          ? audience
+          : undefined}
         {mayRemove}
         {isOwn}
         {addedBy}
