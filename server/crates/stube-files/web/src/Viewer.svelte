@@ -850,6 +850,13 @@
     max-block-size: 100%;
     object-fit: contain;
   }
+  /* In the dark theme a grey on which both black and white lines on a transparent ground can be seen.
+     It ends a pixel inside the picture, so that no line shows around one without transparent parts. */
+  img {
+    --ground: light-dark(transparent, #8c8c8c);
+    background: linear-gradient(var(--ground), var(--ground)) center /
+      calc(100% - 2px) calc(100% - 2px) no-repeat;
+  }
   .center {
     display: grid;
     place-items: center;
