@@ -14,6 +14,9 @@ import {
   folderId,
   node,
 } from "../../test/fixtures.ts";
+// Loaded here, not while a test waits for it.
+import "../../src/LinkPages.svelte";
+import "../../src/PlaceList.svelte";
 
 const ROOT = node(HOME, "");
 const DOCS = node(

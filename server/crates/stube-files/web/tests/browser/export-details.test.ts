@@ -14,6 +14,8 @@ import {
   node,
 } from "../../test/fixtures.ts";
 import { axeViolations } from "../../test/axe.ts";
+// Loaded here, not while a test waits for it.
+import "../../src/FolderExport.svelte";
 
 afterEach(() => {
   vi.unstubAllGlobals();

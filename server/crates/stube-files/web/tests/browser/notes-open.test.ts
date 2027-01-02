@@ -9,6 +9,8 @@ import {
   notesServer,
   openNotes,
 } from "../../test/notes-server.ts";
+// Loaded here, not while a test waits for it.
+import "./note-code.ts";
 
 // The box's code arrives late, as over a slow connection.
 vi.mock("../../src/notes/OpenNote.svelte", async (original) => {
