@@ -45,8 +45,8 @@
     fill?: boolean;
     /**
      * `media`: a picture or a video on the dark ground, with light words and buttons around it in
-     * either theme. The content keeps the page's theme; give `data-theme="dark"` to what lies on
-     * the ground.
+     * either theme. The content keeps the page's theme and its dark or light words; give
+     * `data-theme="dark"` and `color: var(--ink)` to what lies on the ground.
      */
     tone?: "surface" | "media";
     /** Centred, or along the bottom edge the way a phone's action sheet sits. */
@@ -264,6 +264,9 @@
   .dialog.media {
     background: var(--media);
     color: var(--on-media);
+  }
+  .dialog.media > .body {
+    color: var(--ink);
   }
   .dialog.fill[open] {
     display: flex;

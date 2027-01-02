@@ -1456,6 +1456,7 @@
     display: grid;
     place-items: center;
     border-radius: var(--radius-md);
+    color: var(--ink);
     overflow: hidden;
     /* A sideways swipe is the viewer's; up and down and the pinch zoom stay the browser's. */
     touch-action: pan-y pinch-zoom;
