@@ -1396,7 +1396,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   void _openTodaysTask(TodayTask task) {
     _tabChoices++;
-    _showTasks('/lists/stube:tasks:list:${task.listId}');
+    _showTasks('/lists/stube:tasks:list:${task.listId}?task=${task.id}');
   }
 
   void _dropRecent() {
@@ -2332,14 +2332,21 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return item.snippet.replaceAll(RegExp('</?b>'), '') == name ? name : null;
   }
 
-  /// The path inside Tasks that a task hit opens: one of its lists.
-  String? _tasksPath(SearchItem item) =>
-      const {'tasks/list', 'tasks/item', 'tasks/chore'}.contains(item.type_)
-      ? _taskLink.firstMatch(item.deepLink)?.group(1)
-      : null;
+  /// The path inside Tasks that a hit opens: one of its lists, at the task that was found. The
+  /// server names only the list, because an older Hub knows no other path.
+  String? _tasksPath(SearchItem item) {
+    final list = _taskLink.firstMatch(item.deepLink)?.group(1);
+    return switch (item.type_) {
+      'tasks/list' => list,
+      'tasks/item' || 'tasks/chore' when list != null =>
+        '$list?task=${item.id.split(':').last}',
+      _ => null,
+    };
+  }
 
   static final _taskLink = RegExp(
-    r'^/tasks(/shopping|/chores|/lists/stube:tasks:list:[A-Za-z0-9-]+)$',
+    r'^/tasks(/shopping|/chores|/lists/stube:tasks:list:[A-Za-z0-9-]+)'
+    r'(?:\?task=[A-Za-z0-9-]+)?$',
   );
 
   /// Selects Tasks and shows the list [path] names.

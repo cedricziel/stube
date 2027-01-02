@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/semantics.dart' show FocusSemanticEvent;
+import 'package:flutter/services.dart' show KeyUpEvent;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' as host;
@@ -233,6 +235,19 @@ class _TasksState extends State<_Tasks> {
 
   /// A path the app asked to show, until the lists have been read.
   String? wanted;
+
+  /// The task that the path names beside its list, as `?task=<id>`, until its row is there.
+  String? sought;
+
+  /// The one that was shown last. Its row keeps the keyboard's place, and is [marked] until the
+  /// person does something.
+  String? found;
+  bool marked = false;
+
+  /// Whether the list builds every row, so that the one to show can be scrolled to.
+  bool arriving = false;
+  final foundTitle = GlobalKey();
+  final foundFocus = FocusNode();
   late final StreamSubscription<host.ModuleRoute> routes;
 
   @override
@@ -276,6 +291,7 @@ class _TasksState extends State<_Tasks> {
     taskName.dispose();
     label.dispose();
     labelFocus.dispose();
+    foundFocus.dispose();
     super.dispose();
   }
 
@@ -434,8 +450,8 @@ class _TasksState extends State<_Tasks> {
 
   /// Selects the list a route names, dropping what was typed for another one.
   void openWanted(List<_ListInfo> available) {
-    final path = wanted;
-    if (path == null) return;
+    if (wanted == null) return;
+    final [path, ...rest] = wanted!.split('?task=');
     wanted = null;
     if (retry != null) {
       notice = says.retryFirst;
@@ -450,19 +466,85 @@ class _TasksState extends State<_Tasks> {
         .firstOrNull;
     if (target == null) {
       notice = says.listGone;
-    } else if (target.id != selected) {
+      return;
+    }
+    if (target.id != selected) {
       selected = target.id;
       clearDraft();
       endEdit();
       endTask();
       dropRows();
     }
+    sought = rest.firstOrNull;
+  }
+
+  /// Marks the task that was asked for. One that is done or not there leaves the list as it is.
+  void find() {
+    final id = sought;
+    sought = null;
+    if (id == null || task != null || editing != null) return;
+    if (!shopping!.any((row) => row.id == id && !row.checked) &&
+        !chores.any((row) => row.id == id)) {
+      return;
+    }
+    found = id;
+    marked = true;
+    // The list has built all of its rows by then, for this one frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() => arriving = false);
+      final title = foundTitle.currentContext;
+      if (title == null) return;
+      unawaited(Scrollable.ensureVisible(title, alignment: 0.5));
+      foundFocus.requestFocus();
+      // While the page with the search results moves away, a screen reader knows no row here.
+      final over = ModalRoute.of(context)?.secondaryAnimation;
+      void tell([_]) {
+        if (over != null && !over.isDismissed) return;
+        over?.removeStatusListener(tell);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final RenderObject? place = foundTitle.currentContext
+              ?.findRenderObject();
+          if (marked) place?.sendSemanticsEvent(const FocusSemanticEvent());
+        });
+      }
+
+      over?.addStatusListener(tell);
+      tell();
+    });
+    arriving = true;
+  }
+
+  /// The next thing the person does ends the mark.
+  void unmark() {
+    sought = null;
+    if (marked) setState(() => marked = false);
+  }
+
+  Widget findable(String id, Widget row) {
+    if (id != found) return row;
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Focus(
+      focusNode: foundFocus,
+      child: Material(
+        key: const ValueKey('found-task'),
+        color: scheme.primaryContainer.withValues(alpha: marked ? 1 : 0),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.radiusSm),
+          side: marked ? BorderSide(color: scheme.primary) : BorderSide.none,
+        ),
+        child: row,
+      ),
+    );
   }
 
   /// Rows never show under a list they don't belong to.
   void dropRows() {
     shopping = null;
     chores = [];
+    found = null;
+    marked = false;
     loaded = null;
     stale = false;
   }
@@ -556,6 +638,7 @@ class _TasksState extends State<_Tasks> {
         // An unconfirmed change may be what removed it, and says so itself.
         if (retry == null) notice = says.taskGone;
       }
+      find();
     } catch (e) {
       if (!mounted) return;
       // A list deleted between two reads is stale, not lost access.
@@ -1895,7 +1978,10 @@ class _TasksState extends State<_Tasks> {
         : taskMenu(
             item,
             _ActionTile(
-              title: Text(item.label),
+              title: Text(
+                item.label,
+                key: item.id == found ? foundTitle : null,
+              ),
               subtitle: item.repeatsOnPhone == true
                   ? Text(says.onPhone(done: item.checked))
                   : null,
@@ -1913,6 +1999,9 @@ class _TasksState extends State<_Tasks> {
           );
 
     Widget list(double gutter) => ListView(
+      scrollCacheExtent: arriving
+          ? const ScrollCacheExtent.pixels(100000)
+          : null,
       padding: EdgeInsets.symmetric(
         horizontal: gutter,
         vertical: tokens.space4,
@@ -2028,39 +2117,45 @@ class _TasksState extends State<_Tasks> {
         ] else if (items != null) ...[
           if (!looks) ...addForm(tokens, enabled, lines, refusal),
           for (final item in items)
-            if (!completed(item)) itemTile(item),
+            if (!completed(item)) findable(item.id, itemTile(item)),
           for (final chore in chores)
             if (open(chore.id))
               taskForm(enabled)
             else
-              taskMenu(
-                chore,
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ListTile(
-                      title: Text(chore.title),
-                      subtitle: Text(
-                        [
-                          mine
-                              ? says.day(chore.dueOn)
-                              : '${names[chore.assignee] ?? says.unassigned} · ${says.day(chore.dueOn)}',
-                          if (chore.repeatsOnPhone == true && !looks)
-                            says.onPhone(done: false),
-                        ].join('\n'),
-                      ),
-                      trailing: corrections && !looks
-                          ? more(chore, chore.title)
-                          : null,
-                    ),
-                    if (!looks)
-                      TextButton(
-                        onPressed: idle && chore.repeatsOnPhone != true
-                            ? () => complete(chore)
+              findable(
+                chore.id,
+                taskMenu(
+                  chore,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ListTile(
+                        title: Text(
+                          chore.title,
+                          key: chore.id == found ? foundTitle : null,
+                        ),
+                        subtitle: Text(
+                          [
+                            mine
+                                ? says.day(chore.dueOn)
+                                : '${names[chore.assignee] ?? says.unassigned} · ${says.day(chore.dueOn)}',
+                            if (chore.repeatsOnPhone == true && !looks)
+                              says.onPhone(done: false),
+                          ].join('\n'),
+                        ),
+                        trailing: corrections && !looks
+                            ? more(chore, chore.title)
                             : null,
-                        child: Text(completeWord(chore)),
                       ),
-                  ],
+                      if (!looks)
+                        TextButton(
+                          onPressed: idle && chore.repeatsOnPhone != true
+                              ? () => complete(chore)
+                              : null,
+                          child: Text(completeWord(chore)),
+                        ),
+                    ],
+                  ),
                 ),
               ),
           if (items.any(completed)) ...[
@@ -2091,7 +2186,7 @@ class _TasksState extends State<_Tasks> {
               ),
             ),
             for (final item in items)
-              if (completed(item)) itemTile(item),
+              if (completed(item)) findable(item.id, itemTile(item)),
           ],
           if (corrections && !looks)
             Align(
@@ -2112,7 +2207,7 @@ class _TasksState extends State<_Tasks> {
       ],
     );
     // Status sits outside the scroll view, so it shows at any scroll position.
-    return LayoutBuilder(
+    final page = LayoutBuilder(
       builder: (context, bounds) {
         final gutter = StubeReadable.gutter(
           context,
@@ -2174,6 +2269,18 @@ class _TasksState extends State<_Tasks> {
           ],
         );
       },
+    );
+    return Listener(
+      onPointerDown: (_) => unmark(),
+      child: Focus(
+        canRequestFocus: false,
+        onKeyEvent: (_, event) {
+          // The key that opened the page may still be let go here.
+          if (event is! KeyUpEvent) unmark();
+          return KeyEventResult.ignored;
+        },
+        child: page,
+      ),
     );
   }
 }

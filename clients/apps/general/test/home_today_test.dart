@@ -237,7 +237,7 @@ void main() {
           .widget<NativeModulePage>(find.byType(NativeModulePage))
           .mount
           .pendingPath,
-      '/lists/stube:tasks:list:$_list',
+      startsWith('/lists/stube:tasks:list:$_list?task='),
     );
   });
 
