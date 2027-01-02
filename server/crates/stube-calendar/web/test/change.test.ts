@@ -4,7 +4,16 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import type { Fields } from "../src/form.ts";
 import type { Occurrence } from "../src/month.ts";
-import { calendar, events, Fake, id, local, occurrence } from "./fake.ts";
+import {
+  calendar,
+  edit,
+  events,
+  Fake,
+  id,
+  local,
+  occurrence,
+  toCalendar,
+} from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -100,6 +109,7 @@ function open({
     what: "Only this day" | "All days" | typeof FOLLOWING,
   ) => {
     await fireEvent.click(await title());
+    await edit(view);
     await view.findByRole("dialog");
     await press(what);
     await view.findByRole("form", { name: "Choir" });
@@ -128,7 +138,7 @@ test("asks for this day or the whole series", async () => {
   expect(view.queryByRole("combobox", { name: "Repeats" })).toBeNull();
   await type("Starts at", "20:00");
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.sent[0]?.init.method).toBe("PATCH");
   expect(header(0, "If-Match")).toBe('"one"');
   expect(header(0, "Idempotency-Key")).toBeTruthy();
@@ -145,7 +155,7 @@ test("asks for this day or the whole series", async () => {
   expect(value("Starts on")).toBe("2027-03-03");
   await type("Place", "Town hall");
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.bodies[1]).toEqual({ location: "Town hall" });
 });
 
@@ -178,12 +188,12 @@ test("changes this and all following days", async () => {
   await view.findByText(/^1 day was changed on its own/);
   await press("Cancel");
   await press("Discard");
-  await view.findByRole("grid");
+  await toCalendar(view);
 
   await choose(FOLLOWING);
   await type("Starts at", "20:00");
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.bodies).toEqual([
     {
       start: at("20:00"),
@@ -216,7 +226,7 @@ test("goes back from the question with what was typed", async () => {
   // The start as it was asks nothing, and the day keeps its change.
   await type("Starts at", "19:30");
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.bodies[1]).toEqual({
     title: "Band",
     notes: "Bring water",
@@ -228,6 +238,7 @@ test("goes back from the question with what was typed", async () => {
 test("the first day of a series has two choices", async () => {
   const { view, title } = open({ row: { first: true } });
   await fireEvent.click(await title());
+  await edit(view);
   await view.findByRole("dialog");
   expect(view.queryByRole("button", { name: FOLLOWING })).toBeNull();
   expect(view.getByRole("button", { name: "All days" })).toBeTruthy();
@@ -237,6 +248,8 @@ test("the choice of days works with the keyboard and fits a phone", async () => 
   const { view, title } = open();
   (await title()).focus();
   await userEvent.keyboard("{Enter}");
+  await view.findByRole("article");
+  await userEvent.keyboard("{Tab}{Enter}");
   const dialog = await view.findByRole("dialog");
   expect(dialog.scrollWidth).toBe(dialog.clientWidth);
   expect(await axeViolations(view.container)).toEqual([]);
@@ -264,6 +277,7 @@ test("says why a series cannot be split", async () => {
         )
       : answer(path, init);
   await fireEvent.click(await title());
+  await edit(view);
   await view.findByRole("dialog");
   await press(FOLLOWING);
   expect((await view.findByRole("alert")).textContent).toBe(detail);
@@ -275,10 +289,11 @@ test("opens an event without a repeat at once and sends nothing unchanged", asyn
     series: day,
   });
   await fireEvent.click(await title());
+  await edit(view);
   await view.findByRole("form", { name: "Choir" });
   expect(view.queryByRole("dialog")).toBeNull();
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.sent).toHaveLength(0);
 });
 
@@ -287,6 +302,7 @@ test("opens all of an event that repeats too often", async () => {
     row: { too_often: true, recurrence_id: null },
   });
   await fireEvent.click(await title());
+  await edit(view);
   await view.findByRole("form", { name: "Choir" });
   expect(view.getByText(/^All days of this event/)).toBeTruthy();
 });
@@ -301,7 +317,7 @@ test("keeps a repeat it cannot show", async () => {
   );
   await type("Title", "Big choir");
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.bodies[0]).toEqual({ title: "Big choir" });
 });
 
@@ -337,7 +353,7 @@ test("says how many changed days would be lost", async () => {
   await press("Save");
   await view.findByRole("dialog");
   await press("Save anyway");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.bodies.map((body) => body["discard_changed_days"])).toEqual([
     undefined,
     undefined,
@@ -365,7 +381,7 @@ test("shows the newer version after a conflict", async () => {
 
   await type("Title", "Choir and tea");
   await press("Save");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(header(1, "If-Match")).toBe('"newer"');
   expect(fake.bodies[1]).toEqual({
     title: "Choir and tea",
@@ -380,7 +396,7 @@ test("retries the same change", async () => {
   await press("Save");
   expect((await view.findByRole("alert")).textContent).toContain("only once");
   await press("Try again");
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.sent).toHaveLength(2);
   expect(fake.sent[1]).toEqual(fake.sent[0]);
 });

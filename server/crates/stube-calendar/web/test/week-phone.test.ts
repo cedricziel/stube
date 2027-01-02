@@ -80,8 +80,8 @@ test("an event of the list opens, and closes back to its row", async () => {
   const row = await view.findByRole("button", { name: /Training/ });
   row.focus();
   await userEvent.keyboard("{Enter}");
-  await view.findByRole("form", { name: "Training" });
-  await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+  await view.findByRole("article", { name: "Training" });
+  await fireEvent.click(view.getByRole("button", { name: "Close" }));
   await waitFor(() => {
     expect(document.activeElement?.textContent.trim()).toBe("Training");
   });

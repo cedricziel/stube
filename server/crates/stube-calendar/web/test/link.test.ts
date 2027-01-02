@@ -243,7 +243,7 @@ test("a link marks one day of a repeating event", async () => {
   );
 });
 
-test("a link to an event behind +n opens the list of the day", async () => {
+test("a link to an event behind +n opens it", async () => {
   await page.viewport(900, 740);
   const fake = household();
   fake.days = Array.from({ length: 10 }, (_, n) =>
@@ -258,10 +258,29 @@ test("a link to an event behind +n opens the list of the day", async () => {
       },
     ),
   );
-  const view = await follow(fake, "week", "2027-05-11");
-  const dialog = view.getByRole("dialog", { name: "Tuesday, 11 May 2027" });
-  expect(dialog.contains(document.activeElement)).toBe(true);
-  expect(focused()).toBe("Lesson 9");
+  const moment = (time: string) => ({
+    date_time: `2027-05-11T${time}:00`,
+    time_zone: "UTC",
+  });
+  fake.event = () =>
+    Response.json({
+      etag: '"now"',
+      has_reminder: false,
+      event: {
+        title: "Lesson 9",
+        start: moment("09:00"),
+        end: moment("10:00"),
+        repeat: null,
+        location: null,
+        notes: null,
+      },
+    });
+  fake.last = "week";
+  const view = fake.open("en-GB", `/event/${id}?day=2027-05-11`);
+  await view.findByRole("article", { name: "Lesson 9" });
+  expect(view.queryByRole("dialog")).toBeNull();
+  await fireEvent.click(view.getByRole("button", { name: "Close" }));
+  expect(await view.findByRole("region", { name: "Hours" })).toBeTruthy();
 });
 
 test("a link scrolls to an event above what was in view", async () => {

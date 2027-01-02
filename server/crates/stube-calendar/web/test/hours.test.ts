@@ -184,8 +184,8 @@ test("an event opens from the hours and gets the focus back", async () => {
     });
   const view = await openDay(fake);
   await fireEvent.click(view.getByRole("button", { name: /^Dentist/ }));
-  await view.findByRole("form");
-  await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+  await view.findByRole("article");
+  await fireEvent.click(view.getByRole("button", { name: "Close" }));
   await waitFor(() => {
     expect(document.activeElement?.getAttribute("aria-label")).toMatch(
       /^Dentist/,

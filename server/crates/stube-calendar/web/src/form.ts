@@ -349,6 +349,50 @@ export function inWords(
   return words;
 }
 
+/**
+ * When an event is by the clocks of this device, and what else to know about that: that it has
+ * no times, or what the clocks of its own time zone show when they differ.
+ */
+export function whenWords(
+  { start, end }: Pick<Fields, "start" | "end">,
+  locale: string,
+  device: string,
+): [when: string, note?: string] {
+  const t = texts();
+  const range = (from: number, to: number, timeZone: string, times = true) => {
+    const format = new Intl.DateTimeFormat(locale, {
+      dateStyle: "full",
+      ...(times ? { timeStyle: "short" } : {}),
+      timeZone,
+    });
+    return to > from ? format.formatRange(from, to) : format.format(from);
+  };
+  const wall = ({ date, date_time }: Moment) =>
+    Date.parse(date ? `${date}T00:00:00Z` : `${date_time ?? ""}Z`);
+  const [from, to] = [wall(start), wall(end)];
+  // The end of whole days is the day after the last one.
+  if (start.date)
+    return [range(from, to - 86_400_000, "UTC", false), t.time.allDay];
+  const theirs = start.time_zone;
+  // The same time everywhere.
+  if (!theirs) return [range(from, to, "UTC")];
+  const ends = end.time_zone ?? theirs;
+  const zones =
+    ends === theirs
+      ? t.fields.zoneTime(zoneName(theirs))
+      : t.fields.twoZones(zoneName(theirs), zoneName(ends));
+  const own = `${range(from, to, "UTC")} (${zones})`;
+  try {
+    const at = [instant(from, theirs), instant(to, ends)] as const;
+    const here = range(...at, device);
+    const same = clocks(at[0], device) === from && clocks(at[1], device) === to;
+    return same ? [here] : [here, own];
+  } catch {
+    // Another app may have named a zone that only it or the file knows.
+    return [own];
+  }
+}
+
 /** Some date on a day of the week: 2027-03-01 is a Monday. */
 export const onDay = (day: Weekday) =>
   `2027-03-0${String(weekdays.indexOf(day) + 1)}`;

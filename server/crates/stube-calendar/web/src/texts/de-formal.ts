@@ -25,7 +25,7 @@ export const deFormal: Texts = {
   },
   which: {
     ...de.which,
-    description: "Dieser Termin wiederholt sich. Was möchten Sie öffnen?",
+    description: "Dieser Termin wiederholt sich. Was möchten Sie ändern?",
   },
   menu: {
     ...de.menu,
