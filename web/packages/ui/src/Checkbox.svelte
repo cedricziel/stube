@@ -8,6 +8,7 @@
     checked = $bindable(false),
     indeterminate = $bindable(false),
     disabled = false,
+    held = false,
     swatch,
     onchange,
     "aria-describedby": describedBy,
@@ -21,6 +22,8 @@
     /** Mixed state, for "select all" over a partial selection. */
     indeterminate?: boolean;
     disabled?: boolean;
+    /** It cannot change now, and keeps the focus: what it asked for is being saved. */
+    held?: boolean;
     /** The box has this colour, which belongs to what the label names. The tick stays the sign. */
     swatch?: Swatch | undefined;
     onchange?: (checked: boolean) => void;
@@ -41,6 +44,10 @@
     bind:checked
     bind:indeterminate
     {disabled}
+    aria-disabled={held || undefined}
+    onclick={(event) => {
+      if (held) event.preventDefault();
+    }}
     aria-label={hideLabel ? label : undefined}
     aria-describedby={description ? `${id}-description` : describedBy}
     onchange={() => onchange?.(checked)}

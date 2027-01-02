@@ -50,11 +50,11 @@ Only you can share, rename or delete the list. Someone you shared it with by nam
 
 ## Finish a task
 
-Tick the box in front of the task. A one-time task moves to **Completed**. Clear its box there to put it back.
+Tick the box in front of the task. A one-time task moves to **Completed**. Clear its box there to put it back. You can tick several tasks one after another without waiting, for example in a shop with a slow connection. They move to **Completed** together after the last one is saved. If one cannot be changed, the page names it and the others still count. You can open another list or close the Tasks window meanwhile: the rest is still saved. Keep the browser page open until then. It asks before it closes while something is unsaved.
 
 A weekly task stays on the list. Its line says **Overdue**, **Today** or **Tomorrow** in place of the date when that applies. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, whoever completes it takes it over: ticking its box records this occurrence and assigns the next one to you.
 
-Changes appear when you return to the window, or choose **More actions**, then **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed what you are editing, the form keeps what you typed and shows the current value: select **Save** again, or **Cancel**. After any other conflict, check the refreshed list before acting again. If refresh fails, reconnect and choose **Refresh** before relying on the list.
+Changes appear when you return to the window, or choose **More actions**, then **Refresh**. If a reply is lost, use **Retry** in the same tab. Other tasks that you ticked wait until then. If someone else changed what you are editing, the form keeps what you typed and shows the current value: select **Save** again, or **Cancel**. After any other conflict, check the refreshed list before acting again. If refresh fails, reconnect and choose **Refresh** before relying on the list.
 
 ## Correct or remove a task
 

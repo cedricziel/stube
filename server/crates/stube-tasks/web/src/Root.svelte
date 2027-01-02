@@ -30,6 +30,7 @@
   import { due as dueWords } from "./due.ts";
   import { pastedItems, refusal } from "./pasted.ts";
   import { texts } from "./texts/index.ts";
+  import { ticksOf, type Row } from "./ticks.svelte.ts";
 
   let {
     ctx,
@@ -45,10 +46,7 @@
   const uid = $props.id();
   const t = texts();
   type Schemas = components["schemas"];
-  type Item = Schemas["ShoppingItem"];
-  type Chore = Schemas["WeeklyChore"];
   type Member = Schemas["HouseholdMember"];
-  type Row = Item | Chore;
   /** A retry with the same key is the same request. */
   interface Once {
     "Idempotency-Key": string;
@@ -188,7 +186,6 @@
   let notice = $state.raw<Notice>();
   /** The list whose sentence about who sees it is open on a phone. */
   let told = $state<string>();
-  let ticked = $state.raw<{ id: string; to: boolean }>();
   let message = $state("");
   /** The task that `message` says is gone. */
   let missing: string | undefined;
@@ -295,13 +292,49 @@
   let conflict = $state(false);
   let saving = $state(false);
   let retry = $state.raw<Write>();
-  const locked = $derived(saving || !!retry);
+  const host = {
+    prepare: completion,
+    name: (row: Row) => taskName(row),
+    isDone: (row: Row) => isDone(row),
+    refusal: whyNot,
+    unchanged: async (row: Row, list: string) => {
+      const same = (one: Row) =>
+        one.id === row.id && one.revision === row.revision;
+      if (!denied && list === selected?.id) {
+        await refresh(true);
+        return stale || !!rows?.some(same);
+      }
+      // The list is not open any more.
+      try {
+        return (await rowsOf(list)).some(same);
+      } catch {
+        return true;
+      }
+    },
+    read: () => refresh(),
+    sayRefused: (name: string, why: string) => {
+      ctx.toast(t.complete.refused(name, why), { kind: "error" });
+    },
+    sayLost: (name: string, waiting: number, run: () => void) => {
+      ctx.toast(t.complete.lost(name, waiting), {
+        kind: "error",
+        action: { label: t.state.retry, run },
+      });
+    },
+    denied: t.problems.denied,
+  };
+  // The windows of a page share their access to the server.
+  const ticks = untrack(() => ticksOf(ctx.api, host));
+  const ticking = $derived(ticks.moving || !!ticks.lost);
+  /** Another list opens only after this. It can open while ticks are sent. */
+  const busy = $derived(saving || !!retry);
+  const locked = $derived(busy || ticking);
   let reading = $state(false);
   const nameBlocked = $derived(
     locked || reading || stale || !title.trim() || nameTooLong,
   );
   let generation = 0;
-  const blocked = $derived(!rows || reading || saving || !!retry || stale);
+  const blocked = $derived(!rows || reading || locked || stale);
   // The target stays disabled until the read that follows a change ends.
   $effect(() => {
     if (!focusNext || blocked) return;
@@ -318,6 +351,15 @@
         )
       : t.now.once(row.label, row.checked);
 
+  /** The person has no access any more. */
+  function lose() {
+    ticks.drop();
+    clear();
+  }
+  function leave() {
+    ticks.leave();
+    clear();
+  }
   function clear() {
     generation++;
     denied = true;
@@ -334,6 +376,7 @@
     asked: Promise<ApiAnswer<T>>,
     read?: number,
     ofLists = false,
+    others = lists.some(ofOther),
   ) {
     const superseded = () => read !== undefined && read !== generation;
     try {
@@ -345,13 +388,12 @@
       const status = error instanceof ProblemError ? error.status : 0;
       // A missing task or list is not lost access; only the lists themselves are.
       // A refused change can be about a list of somebody else. The next read tells.
-      const partly =
-        status === 403 && read === undefined && lists.some(ofOther);
+      const partly = status === 403 && read === undefined && others;
       if (
         ([401, 403].includes(status) && !partly) ||
         (status === 404 && ofLists)
       )
-        clear();
+        lose();
       throw error;
     }
   }
@@ -359,7 +401,7 @@
     read: (after: {
       cursor?: string;
     }) => Promise<ApiAnswer<{ items: T[]; next_cursor: string | null }>>,
-    current: number,
+    current?: number,
     ofLists = false,
   ) {
     const items: T[] = [];
@@ -375,9 +417,39 @@
     }
     return items;
   }
-  async function refresh() {
-    if (denied) return;
+  /** The tasks of a list; `current` is the generation of the read. */
+  async function rowsOf(
+    list_id: string,
+    current?: number,
+    signal?: AbortSignal,
+  ): Promise<Row[]> {
+    // The most rows the server gives at once.
+    const query = { list_id, limit: 200 };
+    const [simple, recurring] = await Promise.all([
+      pages(
+        (after) =>
+          client.GET("/api/tasks/v1/shopping", {
+            params: { query: { ...query, ...after } },
+            ...(signal && { signal }),
+          }),
+        current,
+      ),
+      pages(
+        (after) =>
+          client.GET("/api/tasks/v1/chores", {
+            params: { query: { ...query, ...after } },
+            ...(signal && { signal }),
+          }),
+        current,
+      ),
+    ]);
+    return [...simple, ...recurring];
+  }
+  async function refresh(now = false) {
+    // The list is read after the last tick. Until then no row moves.
+    if (denied || (ticks.moving && !now)) return;
     const current = ++generation;
+    const made = ticks.made();
     reading = true;
     try {
       const { signal } = ctx;
@@ -407,25 +479,8 @@
         stale = false;
         return;
       }
-      // The most rows the server gives at once.
-      const query = { list_id: selected.id, limit: 200 };
-      const [simple, recurring, roster] = await Promise.all([
-        pages(
-          (after) =>
-            client.GET("/api/tasks/v1/shopping", {
-              params: { query: { ...query, ...after } },
-              signal,
-            }),
-          current,
-        ),
-        pages(
-          (after) =>
-            client.GET("/api/tasks/v1/chores", {
-              params: { query: { ...query, ...after } },
-              signal,
-            }),
-          current,
-        ),
+      const [items, roster] = await Promise.all([
+        rowsOf(selected.id, current, signal),
         // Nobody else can do a task in a list that only its owner sees.
         mine
           ? { items: [] }
@@ -435,7 +490,6 @@
             ),
       ]);
       if (current !== generation) return;
-      const items = [...simple, ...recurring];
       members = roster.items.filter((m) =>
         ["owner", "admin", "member"].includes(m.role),
       );
@@ -451,8 +505,13 @@
         )
           row.assignee = null;
       }
+      const stay = placeOfFocus();
       rows = items;
       stale = false;
+      ticks.read(made, (id) => items.some((row) => row.id === id), gone);
+      await tick();
+      stay?.();
+      if (current !== generation) return;
       // Removed elsewhere while being edited: there is no row left to hold the form.
       if (edited && !items.some((row) => row.id === edited?.id)) {
         missing = edited.id;
@@ -466,40 +525,84 @@
       if (current === generation) reading = false;
     }
   }
-  async function complete(row: Row) {
-    if (blocked) return;
-    const { signal } = ctx;
-    const params = { path: { id: row.id } };
-    const write = { item: row, gone };
+  /**
+   * The change that the box of a task asks for, ready to be sent and sent again. It does not end
+   * with the window.
+   */
+  function completion(row: Row): () => Promise<Row> {
+    const others = lists.some(ofOther);
+    const params = {
+      path: { id: row.id },
+      header: { "Idempotency-Key": '"' + crypto.randomUUID() + '"' },
+    };
     if ("checked" in row) {
       const body = { checked: !row.checked, revision: row.revision };
-      await send(
-        (header) =>
-          client.PUT("/api/tasks/v1/shopping/{id}/checked", {
-            params: { ...params, header },
-            body,
-            signal,
-          }),
-        write,
-      );
-    } else {
-      const body = { due_on: row.due_on, take_over: row.assignee === null };
-      await send(
-        (header) =>
-          client.POST("/api/tasks/v1/chores/{id}/complete", {
-            params: { ...params, header },
-            body,
-            signal,
-          }),
-        write,
-      );
+      return () =>
+        answered(
+          client.PUT("/api/tasks/v1/shopping/{id}/checked", { params, body }),
+          undefined,
+          false,
+          others,
+        );
     }
+    const body = { due_on: row.due_on, take_over: row.assignee === null };
+    return () =>
+      answered(
+        client.POST("/api/tasks/v1/chores/{id}/complete", { params, body }),
+        undefined,
+        false,
+        others,
+      );
   }
-  /** Its box shows what was asked until the answer is there, and then what the list says. */
-  async function check(row: Row) {
-    ticked = { id: row.id, to: !isDone(row) };
-    await complete(row);
-    ticked = undefined;
+  function whyNot(error: unknown): string | undefined {
+    const { status = 0, errors = [] } =
+      error instanceof ProblemError ? error : {};
+    if (status === 404) return gone;
+    if (status === 403) return t.problems.denied;
+    if (status === 409) return t.state.conflict;
+    if (status < 400 || status >= 500 || [408, 425, 429].includes(status))
+      return undefined;
+    return errors[0]?.pointer === "/assignee"
+      ? t.problems.assignee
+      : t.state.invalid;
+  }
+  function check(row: Row) {
+    if (!selected) return;
+    notice = undefined;
+    message = "";
+    conflict = false;
+    invalid = false;
+    if (reading) {
+      // What it would show is from before this tick.
+      generation++;
+      reading = false;
+    }
+    ticks.press(row, selected.id);
+  }
+  /** A box that has the focus leaves with its row. The one that takes its place gets it. */
+  function placeOfFocus() {
+    const page = root?.getRootNode() as Document | ShadowRoot | undefined;
+    const held = page?.activeElement?.closest<HTMLElement>("li[data-item]");
+    const list = held?.parentElement;
+    if (!held || !list || !page?.activeElement?.matches("[type=checkbox]"))
+      return undefined;
+    const ids = [...list.children].map(
+      (li) => (li as HTMLElement).dataset["item"],
+    );
+    const at = ids.indexOf(held.dataset["item"]);
+    return () => {
+      if (held.isConnected) return;
+      const near = [...ids.slice(at + 1), ...ids.slice(0, at).reverse()];
+      for (const id of [...near, ids[at]]) {
+        const row = root?.querySelector(`li[data-item="${id ?? ""}"]`);
+        // The other rows that are left are in the same list as before.
+        if (!row || (id !== ids[at] && row.parentElement !== list)) continue;
+        row
+          .querySelector<HTMLElement>("[type=checkbox]")
+          ?.focus({ preventScroll: true });
+        return;
+      }
+    };
   }
   function add() {
     if (blocked || !selected) return;
@@ -796,7 +899,7 @@
   }
   function lostRecent({ status }: ProblemError) {
     if (status !== 404) {
-      clear();
+      lose();
       return;
     }
     recent = false;
@@ -1069,26 +1172,27 @@
         route = next;
         return;
       }
-      if (saving || retry) {
+      if (busy) {
         ctx.navigate(route, { replace: true });
         return;
       }
+      ticks.turn();
       reset();
       route = next;
-      void refresh();
+      void refresh(true);
     });
-    ctx.signal.addEventListener("abort", clear);
+    ctx.signal.addEventListener("abort", leave);
     let focused = ctx.window.focused;
     const unsubscribe = ctx.window.onStateChange((win) => {
       if (!focused && win.focused) void refresh();
       focused = win.focused;
     });
-    void refresh();
+    void refresh(true);
     return () => {
       stop();
       unsubscribe();
-      ctx.signal.removeEventListener("abort", clear);
-      clear();
+      ctx.signal.removeEventListener("abort", leave);
+      leave();
     };
   });
 </script>
@@ -1126,7 +1230,7 @@
                   ? undefined
                   : list.id}
                 aria-current={list.id === selected?.id ? "page" : undefined}
-                disabled={locked}
+                disabled={busy}
                 onclick={() => {
                   openList(list.id);
                 }}
@@ -1164,7 +1268,7 @@
                           : ""),
               }))}
               value={selected?.id}
-              disabled={locked}
+              disabled={busy}
               onchange={openList}
             />
           {/key}
@@ -1465,7 +1569,8 @@
         {:else if !selected && !reading && !stale}
           <p>{t.lists.choose}</p>
         {/if}
-        <div role="status">
+        <!-- While somebody ticks, no line may come here and move the rows. -->
+        <div role="status" class={{ unseen: ticks.moving }}>
           {#if notice && (!notice.list || notice.list === selected?.id)}
             <p>
               {notice.text}
@@ -1485,7 +1590,21 @@
               {/if}
             </p>
           {/if}
-          {#if retry && !saving}{t.state.unconfirmed}
+          {#each ticks.refused as { id, name, why } (id)}
+            <p>{t.complete.refused(name, why)}</p>
+          {/each}
+          {#if ticks.lost}{t.complete.lost(
+              taskName(ticks.lost.row),
+              ticks.waiting,
+            )}
+            <Button
+              onclick={() => {
+                ticks.retry();
+              }}
+            >
+              {t.state.retry}
+            </Button>
+          {:else if retry && !saving}{t.state.unconfirmed}
             <Button
               onclick={() => {
                 if (retry) void save(retry);
@@ -1493,8 +1612,8 @@
             >
               {t.state.retry}
             </Button>
-          {:else if saving}{t.state.saving}{:else if reading}{t.state
-              .refreshing}
+          {:else if saving || ticks.moving}{t.state.saving}{:else if reading}{t
+              .state.refreshing}
           {:else if invalid}{t.state.invalid}
           {:else if message}{message}
           {:else if conflict}{t.state.conflict}
@@ -1586,13 +1705,18 @@
                           why === t.complete.takes,
                         )}
                         hideLabel
-                        checked={ticked?.id === item.id ? ticked.to : done}
-                        disabled={blocked ||
+                        checked={ticks.shows(item.id) ?? done}
+                        held={ticks.holds(item.id)}
+                        disabled={saving ||
+                          !!retry ||
+                          stale ||
                           !!editing ||
                           !!edited ||
                           !!item.repeats_on_phone}
                         aria-describedby={why && `${uid}-why-${item.id}`}
-                        onchange={() => void check(item)}
+                        onchange={() => {
+                          check(item);
+                        }}
                       />
                     {/if}
                     <span class={{ done }}>
@@ -1942,6 +2066,13 @@
   }
   .short {
     display: none;
+  }
+  .unseen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .completed {
     display: flex;
