@@ -38,7 +38,7 @@ Check your app or explore the [roadmap](roadmap.md).
 | LibreOffice Calc | Local ODS round trip | — | — | U | U | — | — | — | — |
 | Amperfy | OpenSubsonic playback | — | U | U | — | — | — | U | — |
 | Stube TV on Apple TV | OAuth device grant | — | U | — | — | — | — | U | — |
-| digiKam | Read exported XMP, IPTC and EXIF | — | — | U | — | — | — | — | — |
+| digiKam | Read exported XMP, IPTC and EXIF | — | — | Partial | — | — | — | — | [Stube 29a0cd00298646828b3a16de45887a61698a0e05, app digiKam 9.2.0 AppImage, reading of sidecar files turned on, Debian 12 amd64, 2027-01-02](https://github.com/cedricziel/stube/issues/2635#issuecomment-8311951314) |
 | Stube Hub on iPhone | DNS-SD and mDNS to HTTPS sign-in | U | U | — | — | — | — | U | — |
 
 ## Standards and integrations
