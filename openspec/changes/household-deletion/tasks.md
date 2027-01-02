@@ -1,6 +1,6 @@
 # Tasks
 
-Groups 2 to 6 are one PR each. Group 5 merges only when groups 2 and 6 are ready, so that nothing is deleted while the dialog says something else or nobody can undo it.
+Groups 2 to 6 are one PR each; groups 2 and 3 are two each, to stay small. Group 5 merges only when groups 2 and 6 are ready, so that nothing is deleted while the dialog says something else or nobody can undo it.
 
 ## 1. Plan
 
@@ -13,7 +13,7 @@ Groups 2 to 6 are one PR each. Group 5 merges only when groups 2 and 6 are ready
 
 ## 3. Delete the rows
 
-- [ ] 3.1 Start with `sweep_empties_every_table_with_a_household_id`, `sweep_leaves_the_other_household`, `sweep_refuses_an_active_household`, `sweep_covers_a_module_that_is_not_installed` and `restore_refuses_a_household_whose_purge_started`. Add `purge_started_at` and the sweep of D3. Nothing calls it yet.
+- [x] 3.1 Start with `sweep_empties_every_table_with_a_household_id`, `sweep_leaves_the_other_household`, `sweep_refuses_an_active_household`, `sweep_covers_a_module_that_is_not_installed` and `restore_refuses_a_household_whose_purge_started`. Add `purge_started_at` and the sweep of D3. Nothing calls it yet.
 
 ## 4. Delete the files
 
