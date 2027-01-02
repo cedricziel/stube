@@ -248,31 +248,26 @@ void main() {
     await idle(tester);
   }
 
-  String nameOfRow(WidgetTester tester, Element line) {
-    final row = find.ancestor(
-      of: find.byWidget(line.widget),
-      matching: find.byType(ModuleBrowserRow),
-    );
-    return ModuleBrowserRow.nameOf(
-      tester.widget<ModuleBrowserRow>(row.first).module,
-    );
-  }
-
-  /// Settings → Modules: each module's "Mode · Version" line, by the module's name.
-  Future<Map<String, String>> modes(WidgetTester tester) async {
+  /// What the list of apps in Settings says below each app.
+  Future<Map<String, String?>> modes(WidgetTester tester) async {
     await openSettings(tester);
     await tester.tap(find.text('Modules'));
     await idle(tester);
     return {
-      for (final element in find.textContaining(' · Version').evaluate())
-        nameOfRow(tester, element): (element.widget as Text).data!,
+      for (final row in tester.widgetList<ListTile>(
+        find.descendant(
+          of: find.byType(ModulesIndex),
+          matching: find.byType(ListTile),
+        ),
+      ))
+        (row.title! as Text).data!: (row.subtitle as Text?)?.data,
     };
   }
 
-  Future<void> closeModules(WidgetTester tester) async {
-    await tester.pageBack();
-    await idle(tester);
-  }
+  Finder appRow(String name) => find.descendant(
+    of: find.byType(ModulesIndex),
+    matching: find.widgetWithText(ListTile, name),
+  );
 
   bool opened() =>
       find.byKey(const ValueKey('fake-webview')).evaluate().isNotEmpty;
@@ -750,7 +745,7 @@ void main() {
       expect(launched, [Uri.parse('$home/app/files')]);
 
       final labels = await modes(tester);
-      expect(labels['Files'], 'Browser · Version 0.1.0');
+      expect(labels['Files'], 'Opens in browser');
     },
   );
 
@@ -773,11 +768,9 @@ void main() {
     final original = page();
     post('navigate', {'path': '/docs', 'replace': false}, id: 3);
     await modes(tester);
-    expect(find.text('Open in Hub'), findsOneWidget);
-    expect(find.text('Open in browser'), findsWidgets);
     final scripts = original.scripts.length;
     final loads = original.html.length;
-    await tester.tap(find.text('Open in Hub'));
+    await tester.tap(appRow('Files'));
     await idle(tester);
     expect(opened(), isTrue);
     expect(platform.controllers, hasLength(1));
@@ -841,39 +834,33 @@ void main() {
     await open(tester);
     await mountFiles(tester);
     await modes(tester);
-    final action = tester
-        .widget<TextButton>(find.widgetWithText(TextButton, 'Open in Hub'))
-        .onPressed!;
+    final action = tester.widget<ListTile>(appRow('Files')).onTap!;
     server.modules[homeId] = [
       navModule('recipes', 'Recipes', icon: 'file-text'),
     ];
     await tester.tap(find.byTooltip('Refresh apps'));
     await settle(tester, done: () => find.text('Files').evaluate().isEmpty);
-    expect(find.text('Open in Hub'), findsNothing);
+    expect(appRow('Files'), findsNothing);
     action();
     await idle(tester);
     expect(find.byType(ModulesIndex), findsOneWidget);
     expect(launched, isEmpty);
   });
 
-  testWidgets('settings_says_web_only_while_files_is_mounted', (tester) async {
+  testWidgets('apps_opens_files_in_hub_before_its_first_visit', (tester) async {
     await open(tester);
     await waitForPage(tester);
 
-    var labels = await modes(tester);
-    expect(
-      labels['Files'],
-      'Browser · Version 0.1.0',
-      reason: 'not mounted yet',
+    expect(await modes(tester), {'Files': null, 'Recipes': 'Opens in browser'});
+    await tester.tap(appRow('Files'));
+    await settleOrFail(
+      tester,
+      done: () => find.byType(ModulesIndex).evaluate().isEmpty,
+      what: 'the tab',
     );
-    expect(labels['Recipes'], 'Browser · Version 0.1.0');
-    await closeModules(tester);
-
-    await openFiles(tester);
     await mountFiles(tester);
-    labels = await modes(tester);
-    expect(labels['Files'], 'Web · Version 0.1.0');
-    expect(labels['Recipes'], 'Browser · Version 0.1.0');
+    expect(opened(), isTrue);
+    expect(launched, isEmpty);
   });
 
   testWidgets('cleanup_that_cannot_finish_loads_nothing_until_it_does', (

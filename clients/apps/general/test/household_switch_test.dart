@@ -616,8 +616,8 @@ void main() {
 
     await tester.tap(find.text('Modules'));
     await tester.pumpAndSettle();
-    expect(find.text('https://home.example.org/app/music'), findsOneWidget);
-    expect(find.text('https://home.example.org/app/files'), findsNothing);
+    expect(find.byTooltip('Actions for Music'), findsOneWidget);
+    expect(find.byTooltip('Actions for Files'), findsNothing);
     expect(server.modulesRequests(), 2);
   });
 

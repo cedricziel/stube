@@ -275,24 +275,19 @@ void main() {
     await idle(tester);
   }
 
-  Future<Map<String, String>> modes(WidgetTester tester) async {
+  /// What the list of apps in Settings says below each app.
+  Future<Map<String, String?>> modes(WidgetTester tester) async {
     await openSettings(tester);
     await tester.tap(find.text('Modules'));
     await idle(tester);
     return {
-      for (final element in find.textContaining(' · Version').evaluate())
-        ModuleBrowserRow.nameOf(
-          tester
-              .widget<ModuleBrowserRow>(
-                find
-                    .ancestor(
-                      of: find.byWidget(element.widget),
-                      matching: find.byType(ModuleBrowserRow),
-                    )
-                    .first,
-              )
-              .module,
-        ): (element.widget as Text).data!,
+      for (final row in tester.widgetList<ListTile>(
+        find.descendant(
+          of: find.byType(ModulesIndex),
+          matching: find.byType(ListTile),
+        ),
+      ))
+        (row.title! as Text).data!: (row.subtitle as Text?)?.data,
     };
   }
 
@@ -4682,27 +4677,32 @@ void main() {
     await openPhotos(tester);
     await modes(tester);
     final reads = server.libraryReads();
-    await tester.tap(find.text('Open in Hub'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ModulesIndex),
+        matching: find.text('Photos'),
+      ),
+    );
     await idle(tester);
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
     expect(server.libraryReads(), reads);
   });
 
-  testWidgets('settings_says_native_only_while_photos_is_mounted', (
+  testWidgets('apps_opens_photos_in_hub_before_its_first_visit', (
     tester,
   ) async {
     await open(tester);
 
-    var labels = await modes(tester);
-    expect(labels['Photos'], 'Browser · Version 0.1.0', reason: 'not opened');
+    expect(await modes(tester), {'Files': 'Opens in browser', 'Photos': null});
     expect(server.libraryReads(), 0, reason: 'nothing is read before the tab');
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-
-    await openPhotos(tester);
-    labels = await modes(tester);
-    expect(labels['Photos'], 'Native · Version 0.1.0');
-    expect(labels['Files'], 'Browser · Version 0.1.0');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ModulesIndex),
+        matching: find.text('Photos'),
+      ),
+    );
+    await idle(tester);
+    expect(find.byType(PhotosLibraryScreen), findsOneWidget);
   });
 }
 

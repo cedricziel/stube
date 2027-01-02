@@ -167,7 +167,7 @@ FILES_PAIRINGS_SHOTS="$PWD/docs/images/general-modules" \
 
 ## Open an app from its address
 
-Choose **Settings → Modules → Copy shortcut link** under an app with a tab. On iPhone, paste the result into **Open URLs** in Shortcuts. On Android, paste it into a shortcut tool that opens custom URLs. When you run it on Android, review the address and choose **Open** to return to the tab. Use **Copy address** for a regular web link.
+Open **Settings → Modules**, tap **…** beside an app with a tab and choose **Copy shortcut link**. On iPhone, paste the result into **Open URLs** in Shortcuts. On Android, paste it into a shortcut tool that opens custom URLs. When you run it on Android, review the address and choose **Open** to return to the tab. Use **Copy link** for a regular web link.
 
 To check a shortcut before using it, paste it into **Settings → Open a link** and choose **Review shortcut**. Hub shows the web address without opening it. Check the server and destination, then choose **Open** or go back to cancel.
 
@@ -217,7 +217,7 @@ Hub never reads your clipboard by itself. It only uses what you paste or share i
 
 On an iPhone or an Android phone, another app or a shortcut can build the link for you: see [Open a Files link in Hub from another app](general-links.md).
 
-**Settings → Modules** lists Files as "Web" only while it is open in Hub, and as "Browser" otherwise. Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
+Signing out or switching households closes Files and clears its notices. If someone turns Files off, Hub closes the page the next time it refreshes the app list, including when you return to Hub.
 
 ### Open a link shared from another app (Android)
 
@@ -377,7 +377,7 @@ To send a photo to another app, open it and choose **Send copy**. Choose **Previ
 
 To save a photo to your device’s library, use **Save to phone** (named after your device) in the standalone Stube Photos app.
 
-If your account has no access to Photos in this household, the page says so and offers **Check again**; there is no browser fallback, because the browser would not have more access. If Hub cannot reach the server it offers **Try again**, and **Sign in again** when your sign-in ended. When the server runs a Photos version this Hub cannot show, the tab is the **Open in browser** page, and Settings → Modules lists Photos as Browser. Settings → Modules lists Photos as Native while its library is open.
+If your account has no access to Photos in this household, the page says so and offers **Check again**; there is no browser fallback, because the browser would not have more access. If Hub cannot reach the server it offers **Try again**, and **Sign in again** when your sign-in ended. When the server runs a Photos version this Hub cannot show, the tab is the **Open in browser** page, and Settings → Modules says **Opens in browser** below Photos.
 
 ## Open an app in the browser
 
@@ -393,9 +393,13 @@ If the browser cannot open, the page says so. Choose **Try again** to repeat it.
 
 ## See every app
 
-Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. A household owner or admin also sees the apps that are off, after the others, with **Turn on**. To turn an app off, use **Admin → Apps** on the web. With several apps, type part of a name or module ID in **Filter modules** to narrow the list. If the only match offers **Open in Hub**, press Enter or tap **Go** on the keyboard to return to that tab. Browser links still require **Open in browser**. Press Escape in the field or on a result button to see all apps again. Focus stays on the button. This is where each app's version, how Hub runs it and its full address are. Choose **Open in Hub** on a Web or Native row to return to the running tab where you left it. Tap the share icon to send the app’s web address through another app, or tap the copy icon to paste the address yourself. Anyone who follows it still needs their own access. Each row also has **Open in browser**, which uses your browser’s own sign-in. Choose Back to return to Settings.
+Choose **Settings**, then **Modules**. The list shows every app your household has turned on, including apps that have no tab. A household owner or admin also sees the apps that are off, after the others, with **Turn on**. To turn an app off, use **Admin → Apps** on the web. With several apps, type part of a name or module ID in **Filter modules** to narrow the list. If one app is left and Hub can show it, press Enter or tap **Go** on the keyboard to open its tab. Press Escape in the field or on a result to see all apps again. Focus stays where it was.
 
-![Settings → Modules with Open in Hub and Open in browser for Files (real widgets, synthetic data)](images/general-modules/modules.png)
+Tap an app to open it in Hub. If its tab is already open, it is where you left it. An app that Hub cannot show says **Opens in browser**, and a tap opens it there with your browser’s own sign-in.
+
+Tap **…** beside an app for more: **Open in browser**, **Copy link**, **Share link** and, on a phone, **Copy shortcut link**. Anyone who follows a link still needs their own access. Choose Back to return to Settings.
+
+![Settings → Modules with one row for each app and … beside it (real widgets, synthetic data)](images/general-modules/modules.png)
 
 Choose **Refresh apps** at the top right to check for changes without leaving Hub. This works even when the list is empty. Hub also refreshes when you return to the app. If an app was turned off, its tab disappears. If your sign-in can no longer read the list, Hub asks you to sign in again and shows no app until you do.
 

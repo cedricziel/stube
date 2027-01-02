@@ -421,17 +421,17 @@ abstract class HubTexts {
   /// Opens that album.
   String get openAlbum;
 
-  /// How Hub runs an app itself, without a web page.
-  String get runsNative;
+  /// Below an app in the list of apps that Hub has no page for.
+  String get rowOpensInBrowser;
 
-  /// How Hub runs the web page of an app.
-  String get runsWeb;
+  /// The menu of an app in the list of apps.
+  String actionsForApp(String app);
 
-  /// An app that only a browser opens.
-  String get runsInBrowser;
+  /// Copies the address of an app.
+  String get copyLink;
 
-  /// How an app runs and its version.
-  String appDetails(String mode, String version);
+  /// Opens the system's share sheet with the address of an app.
+  String get shareLink;
 
   /// The title of the list of apps.
   String get appList;
@@ -474,12 +474,6 @@ abstract class HubTexts {
 
   /// [app] stayed off for another reason.
   String turnOnFailed(String app);
-
-  /// Shows a running app.
-  String get openInHub;
-
-  /// [openInHub] for a screen reader.
-  String openAppInHub(String app);
 
   /// Opens an app in the browser.
   String get openInBrowser;

@@ -339,13 +339,13 @@ class GermanHubTexts extends HubTexts {
   String get openAlbum => 'Album öffnen';
 
   @override
-  String get runsNative => 'Nativ';
+  String get rowOpensInBrowser => 'Öffnet im Browser';
   @override
-  String get runsWeb => 'Web';
+  String actionsForApp(String app) => 'Aktionen für $app';
   @override
-  String get runsInBrowser => 'Browser';
+  String get copyLink => 'Link kopieren';
   @override
-  String appDetails(String mode, String version) => '$mode · Version $version';
+  String get shareLink => 'Link teilen';
   @override
   String get appList => 'Apps';
   @override
@@ -378,10 +378,6 @@ class GermanHubTexts extends HubTexts {
   @override
   String turnOnFailed(String app) =>
       'Die App $app konnte nicht eingeschaltet werden. Versuche es noch einmal.';
-  @override
-  String get openInHub => 'In Hub öffnen';
-  @override
-  String openAppInHub(String app) => '$app in Hub öffnen';
   @override
   String get openInBrowser => 'Im Browser öffnen';
   @override

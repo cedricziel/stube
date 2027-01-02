@@ -265,7 +265,7 @@ void main() {
       expect(write.headers['idempotency-key'], isNotEmpty);
       expect(list.requests.last.method, 'GET', reason: 'the list is reread');
       expect(find.bySemanticsLabel('Turn on Calendar'), findsNothing);
-      expect(find.bySemanticsLabel('Open Calendar in browser'), findsOneWidget);
+      expect(find.byTooltip('Actions for Calendar'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(inBar('Calendar'), findsOneWidget);

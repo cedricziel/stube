@@ -129,8 +129,8 @@ void main() {
         ),
       ),
     );
-    // The search is Hub's own screen, so no page of an app has to be ready.
-    if (hosted && !search && !place) {
+    // The other screens are Hub's own, so no page of an app has to be ready.
+    if (upload) {
       await settle(
         tester,
         done: () =>
@@ -140,15 +140,14 @@ void main() {
       for (final (id, method, args) in [
         (1, 'session.verify', {'accountId': subject, 'householdId': homeId}),
         (2, 'ready', {'route': '/'}),
-        if (upload)
-          (
-            3,
-            'progress',
-            {
-              'taskId': 'files-upload',
-              'state': {'label': 'Uploading 3 photos', 'done': 1, 'total': 3},
-            },
-          ),
+        (
+          3,
+          'progress',
+          {
+            'taskId': 'files-upload',
+            'state': {'label': 'Uploading 3 photos', 'done': 1, 'total': 3},
+          },
+        ),
       ]) {
         platform.page.post(
           bridgeChannelName,
@@ -173,11 +172,13 @@ void main() {
       await tester.pumpAndSettle();
     }
     if (screen == 'modules') {
-      await tester.tap(find.text('Settings'));
+      await chooseSettings(tester);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Modules'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Modules'));
       await tester.pumpAndSettle();
-      expect(find.text('Open in Hub'), findsOneWidget);
+      expect(find.byTooltip('Actions for Files'), findsOneWidget);
     }
     if (place) {
       await chooseSettings(tester);

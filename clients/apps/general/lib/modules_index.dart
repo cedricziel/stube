@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -17,14 +19,7 @@ enum ModuleHostMode {
   web,
 
   /// Neither: the module is reachable only in the platform browser.
-  browser;
-
-  /// The word the module index shows.
-  String label(HubTexts says) => switch (this) {
-    native => says.runsNative,
-    web => says.runsWeb,
-    browser => says.runsInBrowser,
-  };
+  browser,
 }
 
 /// Opens [url] in the platform browser; true when the platform took it.
@@ -59,22 +54,69 @@ Uri? moduleAppUrl(Uri serverOrigin, String moduleId, [String path = '']) {
   );
 }
 
-/// How [ModuleBrowserAction] looks: a quiet text action inside a list row, or the one prominent
+/// Opens the link of one app in the platform browser, one attempt at a time, and knows whether
+/// the last one failed. A failure is forgotten when the link changes (mobile-apps D10).
+mixin _BrowserOpening<T extends StatefulWidget> on State<T> {
+  bool _opening = false;
+  Uri? _failedAt;
+
+  /// Whether [url] could not be opened the last time.
+  bool failed(Uri url) => _failedAt == url;
+
+  Future<void> openWith(ModuleBrowserLauncher launch, Uri url) async {
+    if (_opening) return;
+    setState(() {
+      _opening = true;
+      _failedAt = null;
+    });
+    var opened = false;
+    try {
+      opened = await launch(url);
+    } on Object {
+      opened = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _opening = false;
+      _failedAt = opened ? null : url;
+    });
+  }
+
+  /// Says that the browser did not open [name] and offers [retry].
+  List<Widget> failure(String name, VoidCallback? retry) {
+    final says = HubTexts.ofScreen(context);
+    return [
+      Semantics(
+        liveRegion: true,
+        child: StubeMessageBlock.error(message: says.notOpenedInBrowser(name)),
+      ),
+      TextButton(
+        onPressed: retry,
+        style: touchTarget(),
+        child: Semantics(
+          label: says.tryAgainWith(name),
+          excludeSemantics: true,
+          child: Text(says.tryAgain),
+        ),
+      ),
+    ];
+  }
+}
+
+/// How [ModuleBrowserAction] looks: a quiet text action beside another one, or the one prominent
 /// action of a page.
 enum ModuleBrowserActionVariant {
-  /// A text button, for a row that already carries the module's details.
+  /// A text button, for a page with a more important one.
   quiet,
 
   /// A filled button, for a page whose purpose is to open the module.
   primary,
 }
 
-/// "Open in browser" for one module, with its open attempt's state: opening, failed, try again.
+/// "Open in browser" on a page about one module, with a failed attempt and Try again.
 ///
-/// The index row and the destination landing share it, so both open, fail and retry the same way
-/// (mobile-apps D10). It offers nothing when [serverOrigin] or the module id cannot be linked
-/// safely, and it clears a failed-open message when the link changes. Needs the Stube theme above
-/// it.
+/// It offers nothing when [serverOrigin] or the module id cannot be linked safely. Needs the Stube
+/// theme above it.
 class ModuleBrowserAction extends StatefulWidget {
   /// Creates the action for [module] on the server at [serverOrigin].
   const ModuleBrowserAction({
@@ -105,98 +147,59 @@ class ModuleBrowserAction extends StatefulWidget {
   State<ModuleBrowserAction> createState() => _ModuleBrowserActionState();
 }
 
-class _ModuleBrowserActionState extends State<ModuleBrowserAction> {
-  bool _opening = false;
-  bool _failed = false;
-
-  Uri? get _link =>
-      moduleAppUrl(widget.serverOrigin, widget.module.id, widget.path);
-
-  @override
-  void didUpdateWidget(ModuleBrowserAction old) {
-    super.didUpdateWidget(old);
-    if (moduleAppUrl(old.serverOrigin, old.module.id, old.path) != _link) {
-      _failed = false;
-    }
-  }
-
-  Future<void> _open(Uri url) async {
-    setState(() {
-      _opening = true;
-      _failed = false;
-    });
-    var opened = false;
-    try {
-      opened = await widget.openInBrowser(url);
-    } on Object {
-      opened = false;
-    }
-    if (!mounted) return;
-    setState(() {
-      _opening = false;
-      _failed = !opened && url == _link;
-    });
-  }
-
+class _ModuleBrowserActionState extends State<ModuleBrowserAction>
+    with _BrowserOpening {
   @override
   Widget build(BuildContext context) {
-    final url = _link;
+    final url = moduleAppUrl(
+      widget.serverOrigin,
+      widget.module.id,
+      widget.path,
+    );
     if (url == null) return const SizedBox.shrink();
     final says = HubTexts.ofScreen(context);
     final name = ModuleBrowserRow.nameOf(widget.module, context);
-    final onPressed = _opening ? null : () => _open(url);
-    final label = Semantics(
+    final onPressed = _opening
+        ? null
+        : () => openWith(widget.openInBrowser, url);
+    final words = Semantics(
       label: says.openAppInBrowser(name),
       excludeSemantics: true,
       child: Text(says.openInBrowser),
     );
-    final primary = widget.variant == ModuleBrowserActionVariant.primary;
     return Column(
-      crossAxisAlignment: !primary
-          ? CrossAxisAlignment.start
-          : StubeScaffold.isWide(context)
+      crossAxisAlignment: StubeScaffold.isWide(context)
           ? CrossAxisAlignment.center
           : CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (primary)
-          FilledButton(onPressed: onPressed, style: touchTarget(), child: label)
-        else
-          TextButton(onPressed: onPressed, child: label),
-        if (_failed)
-          Semantics(
-            liveRegion: true,
-            child: StubeMessageBlock.error(
-              message: says.notOpenedInBrowser(name),
-            ),
-          ),
-        if (_failed)
-          TextButton(
+        switch (widget.variant) {
+          ModuleBrowserActionVariant.primary => FilledButton(
             onPressed: onPressed,
-            style: primary ? touchTarget() : null,
-            child: Semantics(
-              label: says.tryAgainWith(name),
-              excludeSemantics: true,
-              child: Text(says.tryAgain),
-            ),
+            style: touchTarget(),
+            child: words,
           ),
+          ModuleBrowserActionVariant.quiet => TextButton(
+            onPressed: onPressed,
+            style: touchTarget(),
+            child: words,
+          ),
+        },
+        if (failed(url)) ...failure(name, onPressed),
       ],
     );
   }
 }
 
-/// One module's name, icon, version, mode, link base and "Open in browser" action: the row of
-/// Settings → Modules (mobile-apps D10). The destination of a module the app cannot host yet is
-/// a [ModuleBrowserLanding], which leaves these details here.
-///
-/// The open attempt's state lives in its [ModuleBrowserAction], so a module that leaves the list
-/// takes its failed-open message with it. Needs the Stube theme above it.
-class ModuleBrowserRow extends StatelessWidget {
+/// One app in Settings → Apps (mobile-apps D10): a tap opens it in Hub, or in the browser where
+/// Hub has no page for it, which the row then says. The other ways to its address are in the menu
+/// "…". Needs the Stube theme above it.
+class ModuleBrowserRow extends StatefulWidget {
   /// Creates the row for [module] on the signed-in server at [serverOrigin].
   const ModuleBrowserRow({
     required this.module,
     required this.serverOrigin,
-    required this.mode,
-    required this.shareAction,
+    required this.share,
+    this.shareError,
     this.openInHub,
     required this.openInBrowser,
     super.key,
@@ -208,20 +211,17 @@ class ModuleBrowserRow extends StatelessWidget {
   /// The signed-in server's origin; the link stays on it.
   final Uri serverOrigin;
 
-  /// How the app runs the module.
-  final ModuleHostMode mode;
+  /// Shares the address, with the sheet anchored to the given button.
+  final void Function(BuildContext button, Uri url) share;
 
-  /// Builds the share button for a safe address.
-  final Widget Function(Uri) shareAction;
+  /// Says that the address could not be shared.
+  final Widget? shareError;
 
-  /// Returns to the running tab when one is available.
+  /// Opens the app's tab, or null when Hub has no page for it.
   final VoidCallback? openInHub;
 
   /// Opens the link in the platform browser.
   final ModuleBrowserLauncher openInBrowser;
-
-  static bool _canOpenInHub(ModuleItem module, ModuleHostMode mode) =>
-      mode != ModuleHostMode.browser && moduleDestination(module) != null;
 
   /// The name the module's navigation entry gives it, which the list repeats while the
   /// module is off, or its id.
@@ -244,62 +244,81 @@ class ModuleBrowserRow extends StatelessWidget {
       };
 
   @override
+  State<ModuleBrowserRow> createState() => _ModuleBrowserRowState();
+}
+
+class _ModuleBrowserRowState extends State<ModuleBrowserRow>
+    with _BrowserOpening {
+  final _more = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final module = widget.module;
     final says = HubTexts.ofScreen(context);
-    final name = nameOf(module, context);
-    final destination = moduleDestination(module);
-    final url = moduleAppUrl(serverOrigin, module.id);
-    final platform = Theme.of(context).platform;
+    final name = ModuleBrowserRow.nameOf(module, context);
+    final url = moduleAppUrl(widget.serverOrigin, module.id);
+    final inHub = widget.openInHub;
+    void browse() => unawaited(openWith(widget.openInBrowser, url!));
+    final phone = switch (Theme.of(context).platform) {
+      TargetPlatform.iOS || TargetPlatform.android => true,
+      _ => false,
+    };
     final shortcut =
-        (platform == TargetPlatform.iOS ||
-                platform == TargetPlatform.android) &&
+        phone &&
             module.enabled &&
-            destination != null &&
+            moduleDestination(module) != null &&
             url != null
         ? PrivateLink.shortcut(url)
         : null;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space4,
-        vertical: tokens.space2,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          _ModuleRowHeader(
-            icon: _iconOf(module),
-            name: name,
-            details: <String>[
-              says.appDetails(mode.label(says), module.version),
-              if (url != null) url.toString(),
-            ],
+    final actions = <StubeMenuAction>[
+      if (url != null) ...[
+        StubeMenuAction(label: says.openInBrowser, onSelected: browse),
+        StubeMenuAction(
+          label: says.copyLink,
+          onSelected: () => CopyAddressButton.copyAddress(
+            context,
+            url.toString(),
+            appName: name,
           ),
-          Wrap(
-            children: [
-              if (openInHub != null && _canOpenInHub(module, mode))
-                TextButton(
-                  onPressed: openInHub,
-                  child: Semantics(
-                    label: says.openAppInHub(name),
-                    excludeSemantics: true,
-                    child: Text(says.openInHub),
+        ),
+        StubeMenuAction(
+          label: says.shareLink,
+          onSelected: () => widget.share(_more.currentContext!, url),
+        ),
+      ],
+      if (shortcut != null)
+        StubeMenuAction(
+          label: says.copyShortcut,
+          onSelected: () =>
+              CopyAddressButton.copyAddress(context, shortcut, shortcut: true),
+        ),
+    ];
+    final failedHere = url != null && failed(url);
+    return _AppRow(
+      icon: ModuleBrowserRow._iconOf(module),
+      name: name,
+      detail: inHub == null && url != null ? says.rowOpensInBrowser : null,
+      onTap: inHub ?? (url == null || _opening ? null : browse),
+      actions: actions,
+      trailing: actions.isEmpty
+          ? null
+          : PopupMenuButton<VoidCallback>(
+              key: _more,
+              icon: const StubeIcon('more'),
+              tooltip: says.actionsForApp(name),
+              onSelected: (chosen) => chosen(),
+              itemBuilder: (_) => [
+                for (final action in actions)
+                  PopupMenuItem(
+                    value: action.onSelected,
+                    child: Text(action.label),
                   ),
-                ),
-              if (url != null)
-                CopyAddressButton(address: url.toString(), appName: name),
-              if (url != null) shareAction(url),
-              ModuleBrowserAction(
-                module: module,
-                serverOrigin: serverOrigin,
-                openInBrowser: openInBrowser,
-              ),
-              if (shortcut != null)
-                CopyAddressButton.shortcut(address: shortcut, appName: name),
-            ],
-          ),
-        ],
-      ),
+              ],
+            ),
+      below: [
+        if (failedHere) ...failure(name, _opening ? null : browse),
+        ?widget.shareError,
+      ],
     );
   }
 }
@@ -307,9 +326,8 @@ class ModuleBrowserRow extends StatelessWidget {
 /// The destination page of a module the app cannot host yet: its icon and name, the server it is
 /// on, one sentence that the browser signs in on its own, and a prominent "Open in browser".
 ///
-/// It shows only what the app read: [module], [serverName] and [serverOrigin]. The version, how
-/// the app runs the module and the full address are in Settings → Modules, on the module's
-/// [ModuleBrowserRow]. Needs the Stube theme above it.
+/// It shows only what the app read: [module], [serverName] and [serverOrigin]. Needs the Stube
+/// theme above it.
 class ModuleBrowserLanding extends StatefulWidget {
   /// Creates the landing for [module] on the server named [serverName] at [serverOrigin].
   const ModuleBrowserLanding({
@@ -420,41 +438,63 @@ class _ModuleBrowserLandingState extends State<ModuleBrowserLanding>
   }
 }
 
-/// The icon, name and quiet detail lines that head a module's row.
-class _ModuleRowHeader extends StatelessWidget {
-  const _ModuleRowHeader({
+/// One app: its icon, its name, at most one line below it, and what stands at its end.
+class _AppRow extends StatelessWidget {
+  const _AppRow({
     required this.icon,
     required this.name,
-    required this.details,
+    this.detail,
+    this.onTap,
+    this.actions = const [],
+    this.trailing,
+    this.below = const [],
   });
 
   final String icon;
   final String name;
-  final List<String> details;
+  final String? detail;
+  final VoidCallback? onTap;
+
+  /// What a right click or a press and hold offers, the same as the menu at the end.
+  final List<StubeMenuAction> actions;
+  final Widget? trailing;
+
+  /// What is said under the row, such as that the browser did not open.
+  final List<Widget> below;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final quiet = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    return MergeSemantics(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          StubeIcon(icon),
-          SizedBox(width: theme.extension<StubeTokens>()!.space3),
-          Expanded(
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final detail = this.detail;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        StubeItemMenu(
+          label: HubTexts.ofScreen(context).actionsForApp(name),
+          actions: () => actions,
+          hold: true,
+          controls: true,
+          child: ListTile(
+            leading: StubeIcon(icon),
+            title: Text(name),
+            subtitle: detail == null ? null : Text(detail),
+            contentPadding: EdgeInsetsDirectional.only(
+              start: tokens.space4,
+              end: tokens.space1,
+            ),
+            onTap: onTap,
+            trailing: trailing,
+          ),
+        ),
+        if (below.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(name, style: theme.textTheme.titleMedium),
-                for (final detail in details) Text(detail, style: quiet),
-              ],
+              children: below,
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 }
@@ -509,55 +549,48 @@ class _OffModuleRowState extends State<_OffModuleRow> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final error = _error;
     final says = HubTexts.ofScreen(context);
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space4,
-        vertical: tokens.space2,
+    final button = TextButton(
+      onPressed: _busy ? null : _turnOn,
+      child: Semantics(
+        label: says.turnOnApp(_name),
+        excludeSemantics: true,
+        child: Text(says.turnOn),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          _ModuleRowHeader(
-            icon: ModuleBrowserRow._iconOf(widget.module),
-            name: _name,
-            details: <String>[says.offForHousehold],
+    );
+    // At large text the words need the room of the button.
+    final large = stubeLargeText(context);
+    return _AppRow(
+      icon: ModuleBrowserRow._iconOf(widget.module),
+      name: _name,
+      detail: says.offForHousehold,
+      trailing: large ? null : button,
+      below: [
+        if (large) button,
+        if (error != null)
+          Semantics(
+            liveRegion: true,
+            child: StubeMessageBlock.error(message: error),
           ),
-          TextButton(
-            onPressed: _busy ? null : _turnOn,
-            child: Semantics(
-              label: says.turnOnApp(_name),
-              excludeSemantics: true,
-              child: Text(says.turnOn),
-            ),
-          ),
-          if (error != null)
-            Semantics(
-              liveRegion: true,
-              child: StubeMessageBlock.error(message: error),
-            ),
-        ],
-      ),
+      ],
     );
   }
 }
 
-/// Settings → Modules (mobile-apps design D10, guideline 4.7.4): every enabled module, as a
+/// Settings → Apps (mobile-apps design D10, guideline 4.7.4): every enabled module, as a
 /// [ModuleBrowserRow], and for a person who may manage them the modules that are off.
 ///
 /// [modules] is the household's module list from `GET /household/modules`, which names a module
 /// that is off only to such a person. It is listed when [turnOn] is given. An enabled module
-/// without a navigation entry is listed by its id. [hostModeOf] states
-/// what the app can actually do for each module, so the index never claims native or web support
-/// the app lacks. Needs the Stube theme above it.
+/// without a navigation entry is listed by its id. [opensInHub] states what the app can do for
+/// each module, so a row never promises a page that Hub lacks. Needs the Stube theme above it.
 class ModulesIndex extends StatefulWidget {
   /// Creates the index for the signed-in server at [serverOrigin].
   const ModulesIndex({
     required this.modules,
     required this.serverOrigin,
-    required this.hostModeOf,
+    required this.opensInHub,
     this.openInHub,
     this.openInBrowser = openInPlatformBrowser,
     this.turnOn,
@@ -570,10 +603,10 @@ class ModulesIndex extends StatefulWidget {
   /// The signed-in server's origin; links stay on it.
   final Uri serverOrigin;
 
-  /// How the app runs a module.
-  final ModuleHostMode Function(ModuleItem module) hostModeOf;
+  /// Whether Hub has a page for a module, which is asked only for one with a tab.
+  final bool Function(ModuleItem module) opensInHub;
 
-  /// Selects a running module without opening a browser.
+  /// Shows the tab of a module. Without it every app opens in the browser.
   final ValueChanged<ModuleItem>? openInHub;
 
   /// Opens a link in the platform browser; a test passes a fake.
@@ -599,17 +632,6 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
   /// turning it on is not offered (web Admin → Apps leaves it out too).
   static bool _isOffered(ModuleItem module) =>
       moduleName(module) != null || module.protocols.isNotEmpty;
-
-  Widget _shareAction(Uri url, ModuleItem module) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      shareAddressButton(
-        url.toString(),
-        appName: ModuleBrowserRow.nameOf(module, context),
-      ),
-      ?shareError(url.toString()),
-    ],
-  );
 
   @override
   Widget build(BuildContext context) {
@@ -647,13 +669,12 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
         )
         .toList();
     final open = widget.openInHub;
+    bool inHub(ModuleItem module) =>
+        moduleDestination(module) != null && widget.opensInHub(module);
     final target = query.isNotEmpty && matches.length == 1
         ? matches.single
         : null;
-    final canSubmit =
-        target != null &&
-        target.enabled &&
-        ModuleBrowserRow._canOpenInHub(target, widget.hostModeOf(target));
+    final canSubmit = target != null && target.enabled && inHub(target);
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return StubeFilterField.withEscape(
       controller: _filter,
@@ -695,11 +716,18 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
                 key: ValueKey<String>(module.id),
                 module: module,
                 serverOrigin: widget.serverOrigin,
-                shareAction: (url) => _shareAction(url, module),
-                mode: widget.hostModeOf(module),
-                openInHub: widget.openInHub == null
-                    ? null
-                    : () => widget.openInHub!(module),
+                share: (button, url) =>
+                    unawaited(shareAddress(button, url.toString())),
+                shareError: switch (moduleAppUrl(
+                  widget.serverOrigin,
+                  module.id,
+                )) {
+                  final url? => shareError(url.toString()),
+                  null => null,
+                },
+                openInHub: open != null && inHub(module)
+                    ? () => open(module)
+                    : null,
                 openInBrowser: widget.openInBrowser,
               ),
         ],

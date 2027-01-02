@@ -1739,7 +1739,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                   : ModulesIndex(
                       modules: modules,
                       serverOrigin: widget.session.server.origin,
-                      hostModeOf: _hostModeOf,
+                      opensInHub: (module) => !_opensInBrowser(module.id),
                       openInHub: household == null
                           ? null
                           : (module) {
@@ -1747,8 +1747,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                                   !context.mounted ||
                                   ModalRoute.isCurrentOf(context) != true ||
                                   !identical(modules, _modules.value) ||
-                                  _hostModeOf(module) ==
-                                      ModuleHostMode.browser) {
+                                  _opensInBrowser(module.id)) {
                                 return;
                               }
                               if (_selectTab(module)) navigator.pop();
