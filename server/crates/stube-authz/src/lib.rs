@@ -21,6 +21,8 @@ pub mod http;
 pub mod links;
 mod list;
 mod module;
+#[cfg(test)]
+mod one_connection;
 pub mod schema;
 mod service;
 pub mod shares;

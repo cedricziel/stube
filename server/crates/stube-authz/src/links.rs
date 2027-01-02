@@ -348,11 +348,10 @@ fn link_page(
 
 /// The types and ids of `query.objects` the caller may share, or `None` without `objects`.
 async fn many_objects(
-    ctx: &ModuleCtx,
     api: &Api,
     tx: &mut HouseholdTx,
     principal: &Principal,
-    household: HouseholdId,
+    modules: &[String],
     query: &LinkQuery,
 ) -> Result<Option<(Vec<String>, Vec<Uuid>)>, Problem> {
     let Some(raw) = &query.objects else {
@@ -365,7 +364,7 @@ async fn many_objects(
         )]));
     }
     let asked = crate::shares::parse_objects(raw)?;
-    let mine = crate::shares::shareable(ctx, api, tx, principal, household, asked).await?;
+    let mine = crate::shares::shareable(api, tx, principal, modules, asked).await?;
     Ok(Some(
         mine.into_iter()
             .map(|object| (object.type_name, object.id))
@@ -409,13 +408,15 @@ pub(crate) async fn list_visible(
     } = link_page(ctx, principal, query)?;
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
     let scope = TxScope::from_principal(principal)?;
+    // Asked first: a miss of its cache takes a connection of its own.
+    let mut enabled = crate::shares::enabled_modules(ctx, household).await?;
     let mut tx = ctx.begin(&scope).await?;
-    let many = many_objects(ctx, api, &mut tx, principal, household, query).await?;
+    let many = many_objects(api, &mut tx, principal, &enabled, query).await?;
     let objects = if many.is_some() {
         None
     } else if let Some(object) = &query.object {
         let object = crate::shares::parse_object(object)?;
-        if !crate::shares::module_enabled(ctx, household, &object).await? {
+        if !crate::shares::is_on(&enabled, &object) {
             return Err(Problem::core(CoreProblem::NotFound));
         }
         api.engine()
@@ -436,7 +437,6 @@ pub(crate) async fn list_visible(
         }
         None
     };
-    let mut enabled = crate::shares::enabled_modules(ctx, household).await?;
     enabled.retain(|module| visible(module));
     let mut rows: Vec<LinkRow> = sqlx::query_as(
         "SELECT id, object_type, object_id, relation, password_hash IS NOT NULL AS has_password, \
@@ -527,6 +527,8 @@ pub(crate) async fn revoke_with_replay(
         .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
     let link = parse_link_id(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
+    // Asked first: a miss of its cache takes a connection of its own.
+    let modules = crate::shares::enabled_modules(ctx, household).await?;
     let mut tx = ctx.begin(&scope).await?;
     // Household lock before link row lock, the order a purge takes them in.
     write::lock_household(tx.conn(), household).await?;
@@ -544,7 +546,7 @@ pub(crate) async fn revoke_with_replay(
         return Err(Problem::core(CoreProblem::NotFound));
     };
     let object = ObjectRef::new(row.object_type.clone(), row.object_id);
-    if !crate::shares::module_enabled(ctx, household, &object).await? {
+    if !crate::shares::is_on(&modules, &object) {
         return Err(Problem::core(CoreProblem::NotFound));
     }
     crate::shares::guard_object_writes(&mut tx, &object);
