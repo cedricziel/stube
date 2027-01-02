@@ -75,14 +75,15 @@
 
   /** Counts what they chose to hear. An album that answers after a later choice stays silent. */
   let choice = 0;
-  function play(tracks: Entry[], start = 0, artwork = detail?.artwork) {
+  function play(tracks: Entry[], start = 0, from = detail) {
     choice++;
     player.play(
       tracks.map((track) => ({
         id: track.id,
         title: track.title ?? "",
         artists: track.artists?.map((a) => a.name).join(", ") ?? "",
-        artwork: track.album?.artwork ?? artwork ?? null,
+        album: track.album?.title ?? (from?.discs ? from.title : "") ?? "",
+        artwork: track.album?.artwork ?? from?.artwork ?? null,
       })),
       start,
     );
@@ -107,7 +108,7 @@
         play(
           data.discs.flatMap((disc) => disc.tracks),
           0,
-          data.artwork,
+          data,
         );
     } catch (error) {
       if (ctx.signal.aborted || mine !== choice) return;

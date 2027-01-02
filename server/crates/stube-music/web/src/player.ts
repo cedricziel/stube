@@ -3,6 +3,7 @@ export interface Playable {
   readonly id: string;
   readonly title: string;
   readonly artists: string;
+  readonly album: string;
   readonly artwork: string | null;
 }
 

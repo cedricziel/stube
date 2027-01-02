@@ -3,6 +3,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Cover, IconButton } from "@stube/ui";
   import { artworkUrl } from "./artwork.ts";
+  import { mediaKeys } from "./media-keys.ts";
   import { clock, type Now, type Playable } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
@@ -35,6 +36,35 @@
   $effect(() => {
     onnow(current ? { id: current.id, paused } : undefined);
   });
+  const keysOf = mediaKeys({
+    play: () => {
+      if (audio.paused) toggle();
+    },
+    pause: () => {
+      audio.pause();
+    },
+    previous,
+    next: () => {
+      go(index + 1);
+    },
+    seek,
+  });
+  $effect(() => {
+    if (current)
+      keysOf.show(
+        current,
+        artworkUrl(ctx.api, current.artwork, 600),
+        index + 1 < queue.length,
+      );
+    else keysOf.clear();
+  });
+  $effect(() => {
+    if (current) keysOf.state(paused);
+  });
+  /** The browser counts on from here by itself, so it hears only of a change. */
+  const place = () => {
+    if (current) keysOf.position(audio.currentTime, length);
+  };
 
   const path = (track: Playable) =>
     // eslint-disable-next-line stube/generated-client -- the media element's address, and its HEAD check
@@ -156,6 +186,7 @@
     return () => {
       channel.close();
       stop();
+      keysOf.clear();
     };
   });
 </script>
@@ -264,6 +295,7 @@
       onpause={() => {
         settled();
         paused = true;
+        place();
       }}
       onemptied={() => {
         settled();
@@ -271,10 +303,13 @@
         time = 0;
         length = 0;
         held = undefined;
+        place();
       }}
       ondurationchange={() => {
         length = Number.isFinite(audio.duration) ? audio.duration : 0;
+        place();
       }}
+      onseeked={place}
       ontimeupdate={() => {
         time = audio.currentTime;
       }}
@@ -283,7 +318,10 @@
       onloadstart={buffering}
       onwaiting={buffering}
       oncanplay={settled}
-      onplaying={settled}
+      onplaying={() => {
+        settled();
+        place();
+      }}
       onended={() => {
         go(index + 1);
       }}
