@@ -726,16 +726,14 @@ impl AuthzError {
     #[doc(hidden)]
     #[must_use]
     pub fn of_wait(error: &sqlx::Error) -> Self {
+        crate::database::note(error);
         let code = error
             .as_database_error()
             .and_then(sqlx::error::DatabaseError::code);
         match code.as_deref() {
             // `query_canceled` by the statement timeout, `lock_not_available`.
             Some("57014" | "55P03") => Self::Busy,
-            _ => {
-                crate::database::note(error);
-                Self::Internal(error.to_string())
-            }
+            _ => Self::Internal(error.to_string()),
         }
     }
 }
