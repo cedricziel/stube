@@ -16,8 +16,11 @@ docker compose exec stube stube admin deleted-households
 ```
 
 Each line has the household's ID, the day it was deleted, its name and the
-last day on which you can bring it back. Days are in UTC. Bring a household
-back with its ID:
+last day on which you can bring it back. Days are in UTC. After that day the
+server deletes the data for good. Its records of finished work can show the
+household's ID, but nothing else, for up to 30 days more.
+
+Bring a household back with its ID:
 
 ```sh
 docker compose exec stube stube admin restore-household ID

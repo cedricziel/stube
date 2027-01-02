@@ -22,6 +22,7 @@ impl Log {
             let filter = tracing_subscriber::EnvFilter::new(format!("trace,{}", quiet.join(",")));
             let _ = tracing_subscriber::fmt()
                 .with_env_filter(filter)
+                .with_ansi(false)
                 .with_span_events(
                     tracing_subscriber::fmt::format::FmtSpan::NEW
                         | tracing_subscriber::fmt::format::FmtSpan::CLOSE,
@@ -33,10 +34,14 @@ impl Log {
         Self(Arc::clone(buffer))
     }
 
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+
     /// `values` in lower case.
     pub(crate) fn holds_none_of(&self, values: &[&str]) {
         tracing::info!("the end");
-        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        let text = self.text();
         assert!(text.contains("the end"));
         let text = text.to_lowercase();
         for value in values {

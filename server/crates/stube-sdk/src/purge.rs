@@ -11,7 +11,8 @@ use crate::{
 /// Replaces the [`default_purge`] of the contributing module.
 ///
 /// The core runs it for a module that is off for the household, then deletes that
-/// household's settings of the module in the same transaction.
+/// household's settings of the module in the same transaction. It also runs it before it
+/// deletes the data of a whole household, 30 days after the household was deleted.
 pub trait PurgeHook: Send + Sync {
     /// Removes the data the module holds for `tx`'s household, writing through `tx`.
     ///

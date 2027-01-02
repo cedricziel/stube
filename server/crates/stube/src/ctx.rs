@@ -539,6 +539,7 @@ pub(crate) mod tests {
                 &crate::household_jobs::InstanceApiHandle::default(),
                 &crate::module_packages::ApiHandle::default(),
                 &crate::module_purge::ApiHandle::default(),
+                &crate::household_purge_job::ApiHandle::default(),
                 &crate::settings::ApiHandle::default(),
                 &crate::exports::ApiHandle::default(),
                 &stube_authz::http::ApiHandle::default(),
