@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../day_watch.dart';
+import '../device_zone.dart';
 import '../texts/hub_texts.dart';
 import 'home_parts.dart';
 import 'home_today.dart';
@@ -81,6 +83,7 @@ class HomePage extends StatefulWidget {
     required this.stale,
     required this.onRetry,
     required this.onRefresh,
+    required this.onNewDay,
     this.empty,
     super.key,
   });
@@ -139,6 +142,9 @@ class HomePage extends StatefulWidget {
   /// Reads everything on Home again, for a pull; done when it was read.
   final Future<void> Function() onRefresh;
 
+  /// Reads Today again, as the day changed while the page was open.
+  final VoidCallback onNewDay;
+
   /// What to say when the household has no apps.
   final String? empty;
 
@@ -146,9 +152,18 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with DayWatch {
   /// The heading of Today, which the line under the date leads to.
   final _todayList = GlobalKey();
+
+  @override
+  DateTime clock() => widget.now();
+
+  @override
+  void newDay(DeviceZone? zone) {
+    setState(() {});
+    widget.onNewDay();
+  }
 
   @override
   Widget build(BuildContext context) {
