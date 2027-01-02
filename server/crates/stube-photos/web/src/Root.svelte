@@ -103,6 +103,8 @@
   } from "./selection.ts";
   import {
     fetchBucketContents,
+    dayHead,
+    dayLabel,
     fetchBuckets,
     monthLabel,
     tileId,
@@ -953,14 +955,6 @@
   const kind = $derived(mediaKind === "all" ? null : mediaKind);
   const emptyText = $derived(emptyState(view, mediaKind, texts));
 
-  /** "Sun 12 July": the month's title above says the year. */
-  const dayLabel = (date: string): string =>
-    new Intl.DateTimeFormat(texts.locale, {
-      weekday: "short",
-      day: "numeric",
-      month: "long",
-    }).format(new Date(`${date}T12:00:00`));
-
   function showKind(next: string): void {
     const query = new SvelteURLSearchParams(route.query);
     if (next === "photo" || next === "video") query.set("kind", next);
@@ -1025,7 +1019,7 @@
   /** A line of body text in px; 0 until it is measured. */
   let line = $state(0);
   /** The height of a day's and of a month's title, which is a tenth larger than body text. */
-  const heading = $derived(Math.max(spaceUnit / 2, Math.ceil(line * 1.1) + 4));
+  const heading = $derived(dayHead(spaceUnit, line));
   const rowOptions = $derived({
     // A scroller that measures nothing yet is laid out as a narrow one.
     width: viewportWidth > viewportInset ? viewportWidth - viewportInset : 320,
@@ -2619,7 +2613,7 @@
                           style:inset-block-start="{monthHead}px"
                           style:line-height="{heading}px"
                         >
-                          {dayLabel(day.date)}
+                          {dayLabel(day.date, texts.locale)}
                         </h3>
                       </div>
                     {/each}

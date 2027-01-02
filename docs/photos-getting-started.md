@@ -105,6 +105,8 @@ To keep a photo from a shared album or one of your own, open it and choose **Sav
 
 Videos work the same way: open one and choose **Save to phone**, or **Send copy** to hand the original to another app or person. A video goes unchanged, so it can include where and when it was taken. Videos over 2 GB cannot be saved or sent from the app; open Stube in a browser to download them.
 
+On the web, an album sorted by date with photos of more than one day also offers **All** and **Days** above its photos. **Days** puts each day under its own heading. Photos remembers your choice on this device, for every album.
+
 To stop seeing an album, open it, choose **More actions** (⋮), then **Leave album**, and confirm with **Leave**. This also works for an album shared with everyone in the household: you stop seeing it, and everyone else sees it as before. The owner can share it with you again by name. If the owner has left the household, nobody can, and the app says so before you confirm. A server that cannot yet do this says that the album cannot be left.
 
 ![Synthetic albums shared by another person](images/photos-getting-started/shared-albums.png)

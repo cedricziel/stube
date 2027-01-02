@@ -10,7 +10,9 @@
     focusedElement,
     itemMenu,
     Menu,
+    LineHeights,
     ProblemView,
+    RadioGroup,
     Spinner,
     type Point,
   } from "@stube/ui";
@@ -64,7 +66,9 @@
     type Selection,
   } from "./selection.ts";
   import { corners, layoutMonth, neighbour } from "./rows.ts";
-  import { tileId, type TimelineAsset } from "./timeline.ts";
+  import { dayHead, dayLabel, tileId, type TimelineAsset } from "./timeline.ts";
+  import { hasDays, keepDays, prefersDays } from "./album-days.ts";
+  import { callerId } from "./members.ts";
 
   /** How close to the last loaded photo the viewer gets before more are asked for. */
   const AHEAD = 10;
@@ -80,6 +84,7 @@
     api,
     signal,
     id,
+    sort,
     openFile,
     onannounce,
     ontoast,
@@ -107,6 +112,8 @@
     api: ApiAccess;
     signal: AbortSignal;
     id: string;
+    /** The album's order; only one by date can be shown day by day. */
+    sort: string;
     /** Opens a Files file by its global id in the app that shows it. */
     openFile: (fileId: string) => Promise<void>;
     onannounce: (message: string) => void;
@@ -271,16 +278,29 @@
     onannounce(windowTexts.selection.count(size));
   });
 
+  const account = callerId();
+  let byDay = $state(prefersDays(account));
+  const daysOffered = $derived.by(
+    () => status === "ready" && hasDays(sort, items, totals),
+  );
+  const grouped = $derived(byDay && daysOffered);
+  /** A line of body text in px; 0 until it is measured. */
+  let line = $state(0);
+  const heading = $derived(grouped ? dayHead(spaceUnit, line) : 0);
   /** Rows as the timeline draws them, squares where the grid is narrow. */
   const laid = $derived(
     layoutMonth(items, {
       width: width || 960,
       target: spaceUnit * 2.75,
       gap: spaceUnit / 16,
-      heading: 0,
+      heading,
       square: width > 0 && width < 720,
-      flat: true,
+      flat: !grouped,
     }),
+  );
+  /** The cover says the years an album is from; with several, each day says its own. */
+  const years = $derived(
+    new Set(laid.days.map((day) => day.date.slice(0, 4))).size > 1,
   );
   const active = $derived(
     Math.max(
@@ -1102,9 +1122,25 @@
   {const selectable = $derived(status === "ready" && pickable.length > 0)}
   {#if selectable || beside}
     <div class="select">
-      {@render beside?.()}
+      {#if beside}<span class="beside">{@render beside()}</span>{/if}
+      {#if daysOffered}
+        <LineHeights bind:body={line} />
+        <RadioGroup
+          variant="chips"
+          legend={texts.arrange}
+          options={[
+            { value: "all", label: texts.all },
+            { value: "days", label: texts.days },
+          ]}
+          value={byDay ? "days" : "all"}
+          onchange={(choice: string) => {
+            byDay = choice === "days";
+            keepDays(account, byDay);
+          }}
+        />
+      {/if}
       {#if selectable}
-        <span class="button">
+        <span>
           <Button
             aria-pressed={selecting}
             onclick={() => {
@@ -1163,6 +1199,21 @@
       {@attach itemMenu({ items: "[role=option]", ask: askMenu })}
       onclick={onClick}
     >
+      {#if grouped}
+        {#each laid.days as day (day.first)}
+          <!-- For the eye: every photo's own name says its day. -->
+          <div
+            class="day"
+            aria-hidden="true"
+            style:top="{day.top}px"
+            style:height="{day.height}px"
+          >
+            <h3 style:line-height="{heading}px">
+              {dayLabel(day.date, windowTexts.locale, years)}
+            </h3>
+          </div>
+        {/each}
+      {/if}
       {#each items as asset, index (asset.id)}
         {const place = $derived(laid.boxes[index])}
         {#if place}
@@ -1256,10 +1307,10 @@
     flex-wrap: wrap;
     gap: var(--space-2);
     align-items: center;
+    justify-content: flex-end;
   }
-  /* At the end of the line, whoever else is on it. */
-  .button {
-    margin-inline-start: auto;
+  .beside {
+    margin-inline-end: auto;
   }
   .photos {
     display: flex;
@@ -1276,6 +1327,23 @@
     outline: none;
   }
   /* What Download says hangs below this, over the photos. */
+  .day {
+    position: absolute;
+    inset-inline: 0;
+    pointer-events: none;
+  }
+  .day h3 {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    margin: 0;
+    overflow: hidden;
+    background: var(--surface);
+    font: var(--type-body);
+    font-weight: bold;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .chosen {
     position: relative;
     container-type: inline-size;
