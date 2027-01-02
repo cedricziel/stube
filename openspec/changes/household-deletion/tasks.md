@@ -17,7 +17,7 @@ Groups 2 to 6 are one PR each; groups 2 and 3 are two each, to stay small. Group
 
 ## 4. Delete the files
 
-- [ ] 4.1 Start with `no_object_or_staging_file_is_left`, `same_content_elsewhere_stays`, `deleting_files_twice_is_harmless` and `a_mounted_folder_keeps_its_files`. Delete the household's prefix and staging folder. Nothing calls it yet.
+- [x] 4.1 Start with `no_object_or_staging_file_is_left`, `same_content_elsewhere_stays`, `deleting_files_twice_is_harmless` and `a_mounted_folder_keeps_its_files`. Delete the household's prefix and staging folder. Nothing calls it yet.
 
 ## 5. Switch it on
 
