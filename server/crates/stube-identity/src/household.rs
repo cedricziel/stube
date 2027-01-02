@@ -271,7 +271,7 @@ impl HouseholdStore {
     /// # Errors
     ///
     /// [`AccountError::NotFound`] for an unknown or active household, or
-    /// [`AccountError::DeletedJustNow`] within [`RESTORE_AFTER`] of the deletion.
+    /// [`AccountError::DeletedJustNow`] within five minutes of the deletion.
     pub async fn restore(
         &self,
         household: HouseholdId,
