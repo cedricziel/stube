@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::{FutureExt as _, StreamExt as _, TryStreamExt as _};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use stube_blobs::store::BlobStore;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
 use stube_sdk::scratch::Scratch;
@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::decode::{
     Decode, DecoderSettings, OUTPUT, PAGE, PAGE_LIMIT, PAGE_SIDE, Vips, output_limit,
 };
+use crate::service::FRESH;
 
 /// The job kind that makes one preview.
 pub const RENDER_JOB: &str = "core.thumbnails.render";
@@ -49,13 +50,16 @@ const SOURCE_LOST: &str = "source-lost";
 const SOURCE_UNAVAILABLE: &str = "source-unavailable";
 /// How often a preview is tried before the failure is taken to be the server's.
 const ATTEMPTS: u32 = 3;
+/// A row nobody asked about for this long is not made.
+const UNASKED: Duration = Duration::from_secs(15);
 /// The wait between tries, short enough for a screen that is still asking.
 const RETRY: Duration = Duration::from_secs(5);
 /// Raised when the size rules or the decoder's arguments change, so that pictures refused
 /// before are tried again.
 const PREVIEW_RECIPE: u32 = 1;
 
-#[derive(Serialize, Deserialize)]
+/// What a job was queued for. Only an earlier server, after a rollback, reads it.
+#[derive(Serialize)]
 pub(crate) struct Payload {
     pub(crate) thumbnail: Uuid,
 }
@@ -129,21 +133,23 @@ pub(crate) fn kinds(handle: &ThumbnailsHandle) -> [JobKind; 2] {
 struct Render(ThumbnailsHandle);
 
 impl JobHandler for Render {
-    fn run(&self, job: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+    // The row that names this job says what to make, not the payload.
+    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
         let handle = self.0.clone();
         Box::pin(async move {
-            let Ok(payload) = serde_json::from_str::<Payload>(&payload) else {
-                return JobOutcome::Permanent {
-                    code: ErrorCode::PAYLOAD_INVALID,
-                };
-            };
             let (Some(renderer), Some(scope)) = (handle.0.get(), job.scope()) else {
                 return retry("not-ready");
+            };
+            let turn = renderer.turn(&scope, job.job_id().uuid(), job.kind(), job.attempt());
+            let thumbnail = match turn.await {
+                Ok(Some(thumbnail)) => thumbnail,
+                Ok(None) => return JobOutcome::Done,
+                Err(failed) => return retry(failed),
             };
             match renderer
                 .render(
                     &scope,
-                    payload.thumbnail,
+                    thumbnail,
                     job.kind() == RENDER_GUEST_JOB,
                     job.cancelled(),
                     job.attempt() >= ATTEMPTS,
@@ -331,6 +337,72 @@ impl Renderer {
         tx.commit().await.map_err(|_| "database")
     }
 
+    /// The waiting row that job `job` of kind `kind` makes now, if it still has one. A row
+    /// that probably left the screen gives its turn to the next fresh one of the same kind
+    /// and takes that one's place in line, on the job's first try only.
+    pub(crate) async fn turn(
+        &self,
+        scope: &TxScope,
+        job: Uuid,
+        kind: &str,
+        attempt: u32,
+    ) -> Step<Option<Uuid>> {
+        let mut tx = self.store.begin(scope).await.map_err(|_| "database")?;
+        // One unasked for longer is dropped instead, which takes no turn.
+        let own: Option<(Uuid, bool)> = sqlx::query_as(
+            "SELECT id, asked_at < now() - make_interval(secs => $3) \
+                        AND asked_at >= now() - make_interval(secs => $4) \
+             FROM core.thumbnails \
+             WHERE household_id = $1 AND job_id = $2 AND state = 'pending' FOR UPDATE",
+        )
+        .bind(tx.household())
+        .bind(job)
+        .bind(FRESH.as_secs_f64())
+        .bind(UNASKED.as_secs_f64())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| "database")?;
+        let Some((id, unseen)) = own else {
+            return Ok(None);
+        };
+        // Tries are counted on the job, so only a first one may move to another row.
+        if !unseen || attempt > 1 {
+            return Ok(Some(id));
+        }
+        let fresh: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT t.id, j.id FROM core.thumbnails t \
+             JOIN core.jobs j ON j.household_id = t.household_id AND j.id = t.job_id \
+             WHERE t.household_id = $1 AND t.state = 'pending' \
+               AND t.asked_at >= now() - make_interval(secs => $2) \
+               AND j.kind = $3 AND j.state IN ('scheduled', 'pending') \
+             ORDER BY j.run_at, j.id LIMIT 1 FOR UPDATE OF t, j SKIP LOCKED",
+        )
+        .bind(tx.household())
+        .bind(FRESH.as_secs_f64())
+        .bind(kind)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| "database")?;
+        let Some((next, waiting)) = fresh else {
+            return Ok(Some(id));
+        };
+        // A job finds its row by `job_id`, so a second try makes the same one.
+        sqlx::query(
+            "UPDATE core.thumbnails SET job_id = CASE id WHEN $2 THEN $3::uuid ELSE $4::uuid END \
+             WHERE household_id = $1 AND id IN ($2, $5)",
+        )
+        .bind(tx.household())
+        .bind(id)
+        .bind(waiting)
+        .bind(job)
+        .bind(next)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| "database")?;
+        tx.commit().await.map_err(|_| "database")?;
+        Ok(Some(next))
+    }
+
     /// The file, content and size of row `id`, when it still waits for a preview. A row
     /// nobody asked for lately, whose file dropped the content, or of a size this version
     /// does not make, is removed.
@@ -343,12 +415,13 @@ impl Renderer {
         // A screen that still shows the picture asks again every few seconds.
         let row: Option<Source> = sqlx::query_as(
             "SELECT owner_module, owner_type, owner_id, source_hash, size, \
-                    asked_at < now() - interval '15 seconds' AS unasked \
+                    asked_at < now() - make_interval(secs => $3) AS unasked \
              FROM core.thumbnails \
              WHERE household_id = $1 AND id = $2 AND state = 'pending'",
         )
         .bind(tx.household())
         .bind(id)
+        .bind(UNASKED.as_secs_f64())
         .fetch_optional(tx.conn())
         .await
         .map_err(|_| "database")?;

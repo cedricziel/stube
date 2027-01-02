@@ -33,6 +33,12 @@ const ON_SERVER: i64 = 1000;
 /// above hold under a burst. Exact for one server process. Nothing waits for its turn while
 /// it holds a database connection.
 static QUEUEING: LazyLock<Arc<Mutex<()>>> = LazyLock::new(Arc::default);
+/// Requests without an account stand in this line before that one, so that at most one of
+/// them is ever ahead of a member.
+static GUESTS: LazyLock<Arc<Mutex<()>>> = LazyLock::new(Arc::default);
+/// A picture asked for within this time counts as on screen: a screen asks about a waiting
+/// one again after [`Thumbnails`]' `Retry-After` of 3 seconds.
+pub(crate) const FRESH: Duration = Duration::from_secs(5);
 /// How long a request waits for its turn before it is told to ask again.
 const TURN_WAIT: Duration = Duration::from_secs(5);
 
@@ -62,6 +68,8 @@ pub struct ModuleThumbnails {
     jobs: Arc<ModuleJobs>,
     /// The core's own blobs, under which offered previews are stored.
     blobs: Arc<dyn Blobs>,
+    /// [`GUESTS`].
+    pub(crate) guests: Arc<Mutex<()>>,
     /// [`QUEUEING`].
     pub(crate) queueing: Arc<Mutex<()>>,
 }
@@ -105,6 +113,10 @@ fn offered(preview: &[u8]) -> Option<(Vec<u8>, (i32, i32))> {
     Some((image, size))
 }
 
+/// A request's place at the head of the lines: the guests' one, for a guest, and the shared
+/// one.
+type Turn = (Option<OwnedMutexGuard<()>>, OwnedMutexGuard<()>);
+
 /// What became of a pending row.
 enum Queued {
     /// A job is waiting or running.
@@ -133,6 +145,7 @@ impl ModuleThumbnails {
             module,
             jobs,
             blobs,
+            guests: Arc::clone(&GUESTS),
             queueing: Arc::clone(&QUEUEING),
         }
     }
@@ -160,7 +173,7 @@ impl ModuleThumbnails {
             return Err(BlobError::NotFound);
         }
         // Whether the caps are reached, and this request's turn to queue.
-        let mut counted: Option<(bool, OwnedMutexGuard<()>)> = None;
+        let mut counted: Option<(bool, Turn)> = None;
         let (tx, row) = loop {
             let mut tx = self.store.begin(scope).await?;
             if !self.store.referenced(&mut tx, hash, owner).await? {
@@ -196,7 +209,8 @@ impl ModuleThumbnails {
             .map_err(backend)?;
             if row.state == "pending" {
                 let full = counted.as_ref().map(|(full, _)| *full);
-                match self.queue(&mut tx, &row, (account, guest), full).await? {
+                let who = (account, guest);
+                match self.queue(&mut tx, &row, who, size, full).await? {
                     Queued::Waiting => {}
                     // Over a cap: the transaction is dropped, so nothing is left behind.
                     Queued::Capped => return Ok(Thumbnail::Pending),
@@ -207,7 +221,14 @@ impl ModuleThumbnails {
                     // Starts over, so that no connection is held while waiting.
                     Queued::Uncounted => {
                         drop(tx);
-                        let turn = Arc::clone(&self.queueing).lock_owned();
+                        let turn = async {
+                            let line = if guest {
+                                Some(Arc::clone(&self.guests).lock_owned().await)
+                            } else {
+                                None
+                            };
+                            (line, Arc::clone(&self.queueing).lock_owned().await)
+                        };
                         let Ok(turn) = tokio::time::timeout(TURN_WAIT, turn).await else {
                             return Ok(Thumbnail::Pending);
                         };
@@ -376,6 +397,7 @@ impl ModuleThumbnails {
         tx: &mut HouseholdTx,
         row: &Row,
         (account, guest): (Option<Uuid>, bool),
+        size: ThumbnailSize,
         full: Option<bool>,
     ) -> Result<Queued, BlobError> {
         // `None` for a row never queued, and for a job cleaned up since.
@@ -423,12 +445,16 @@ impl ModuleThumbnails {
         }
         match full {
             None => return Ok(Queued::Uncounted),
+            Some(true) if guest && self.replace_unasked(tx, row, size).await? => {
+                return Ok(Queued::Waiting);
+            }
             Some(true) => return Ok(Queued::Capped),
             Some(false) => {}
         }
         let payload = serde_json::to_string(&Payload { thumbnail: row.id }).map_err(backend)?;
         let kind = if guest { RENDER_GUEST_JOB } else { RENDER_JOB };
-        let request = EnqueueRequest::new(kind, payload).dedup_key(row.id.to_string());
+        // No dedup key: jobs and rows change places, and the held row lets no second one in.
+        let request = EnqueueRequest::new(kind, payload);
         let job = self.jobs.enqueue(tx, request).await.map_err(backend)?;
         sqlx::query(
             "UPDATE core.thumbnails SET job_id = $3, requested_by = $4 \
@@ -442,6 +468,55 @@ impl ModuleThumbnails {
         .await
         .map_err(backend)?;
         Ok(Queued::Waiting)
+    }
+
+    /// Gives `row`, which a guest asks for while a cap is reached, the place of the
+    /// household's guest picture unasked longest, if one probably left the screen. It is
+    /// queued again when somebody asks. A small picture only replaces a small one, which
+    /// counts against both caps of guests.
+    async fn replace_unasked(
+        &self,
+        tx: &mut HouseholdTx,
+        row: &Row,
+        size: ThumbnailSize,
+    ) -> Result<bool, BlobError> {
+        let stalest: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT t.id, j.id FROM core.thumbnails t \
+             JOIN core.jobs j ON j.household_id = t.household_id AND j.id = t.job_id \
+             WHERE t.household_id = $1 AND t.state = 'pending' AND t.requested_by IS NULL \
+               AND ($2 <> $3 OR t.size = $3) \
+               AND t.asked_at < now() - make_interval(secs => $4) \
+               AND j.kind = $5 AND j.state IN ('scheduled', 'pending') \
+             ORDER BY t.asked_at LIMIT 1 FOR UPDATE OF t, j SKIP LOCKED",
+        )
+        .bind(tx.household())
+        .bind(column(size))
+        .bind(column(ThumbnailSize::Small))
+        .bind(FRESH.as_secs_f64())
+        .bind(RENDER_GUEST_JOB)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(backend)?;
+        let Some((stale, job)) = stalest else {
+            return Ok(false);
+        };
+        sqlx::query("DELETE FROM core.thumbnails WHERE household_id = $1 AND id = $2")
+            .bind(tx.household())
+            .bind(stale)
+            .execute(tx.conn())
+            .await
+            .map_err(backend)?;
+        sqlx::query(
+            "UPDATE core.thumbnails SET job_id = $3, requested_by = NULL \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(tx.household())
+        .bind(row.id)
+        .bind(job)
+        .execute(tx.conn())
+        .await
+        .map_err(backend)?;
+        Ok(true)
     }
 
     /// Moves a picture that waits for a guest to the members' line. The job stays the same

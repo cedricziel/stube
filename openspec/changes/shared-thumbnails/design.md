@@ -21,9 +21,11 @@ Additive: module contract 1.20 (`request`), 1.21 (`offer`) and 1.34 (`request-si
 
 ## D3. Made only when looked at
 
-The job `core.thumbnails.render` runs on its own queue `thumbnails`, one at a time unless the existing `[jobs.queues.thumbnails]` setting says otherwise. Only requests from a screen enter that queue, so a photo import on the `photos` queue never stands in front of them. Jobs are deduplicated by file and content.
+The job `core.thumbnails.render` runs on its own queue `thumbnails`, one at a time unless the existing `[jobs.queues.thumbnails]` setting says otherwise. Only requests from a screen enter that queue, so a photo import on the `photos` queue never stands in front of them. Each file and content has one row, and a row names at most one job.
 
 Each request writes `asked_at`. When the job starts and nobody has asked for 15 seconds, it removes the row and does nothing. A screen that still shows the picture asks again after the `Retry-After` of 3 seconds, so rows that left the view drop out without a cancel route. At most 200 previews per account and 1000 on the whole server are pending; a request beyond either answers `pending` and queues nothing. The cap is per account so that reaching it says nothing about what others are doing.
+
+A screen on which a picture is still visible asks every few seconds, so a row unasked for 5 seconds probably left the view. When the job of such a row starts and a fresher row of the same kind waits, the job makes the fresher one, and the two rows swap jobs (a job finds its row by `job_id`, so render jobs carry no dedup key), so the older one takes its place in line. Nothing is dropped for this, so a slow screen loses nothing. When a cap refuses a request without an account, the stalest such row of the household, unasked for 5 seconds, is removed and its job now makes the new picture instead. Members and visitors without an account count the caps in turn through one lock, which visitors reach one at a time, so a member waits behind at most one of them.
 
 A `pending` row keeps its job's id. A request that finds the row `pending` while that job is neither waiting nor running queues it again, so a killed server or a cleaned job table leaves no row waiting for ever.
 

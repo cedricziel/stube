@@ -44,3 +44,9 @@ Requires: shared-thumbnails group 4
 Requires: shared-thumbnails group 5
 
 - [x] 6.1 Remember no failure while storage is away, remember a lost file for a day, and keep finished previews while storage is away; prove with `a_lost_file_has_no_preview_and_is_not_tried_again_when_looked_at`, `a_lost_file_that_a_guest_asked_for_is_remembered`, `a_job_for_a_guest_leaves_nothing_behind_while_storage_is_away`, `storage_that_was_away_is_not_remembered_as_a_failed_preview` and `a_finished_preview_is_kept_while_storage_is_away`.
+
+## 7. Pictures on screen first
+
+Requires: shared-thumbnails group 6
+
+- [x] 7.1 Make what is on screen before what was scrolled past, give an unwanted guest picture's place to a fresh one, and keep members out of the guests' line; prove with `a_picture_on_screen_is_made_before_those_scrolled_past`, `a_later_try_keeps_its_own_row`, `a_picture_asked_again_after_seconds_is_still_made`, `a_guests_turn_never_goes_to_a_member_or_the_other_way`, `a_fresh_picture_takes_the_place_of_the_one_unasked_longest`, `a_member_does_not_stand_in_the_guests_line` and `members_and_guests_asking_at_once_stay_within_their_caps`.
