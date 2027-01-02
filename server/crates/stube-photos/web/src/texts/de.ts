@@ -64,8 +64,10 @@ export const de: PhotosTexts = {
   },
   albumActions: {
     add: "Fotos hinzufügen",
+    addShort: "Hinzufügen",
     edit: "Album bearbeiten",
     share: "Album teilen",
+    shareShort: "Teilen",
     download: "Album herunterladen",
     leave: "Album verlassen",
   },

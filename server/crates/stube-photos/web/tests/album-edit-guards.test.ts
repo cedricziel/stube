@@ -8,13 +8,13 @@ import {
   A,
   album1,
   alert,
-  editButton,
   field,
   heading,
   openEdit,
   save,
   type,
 } from "./album-edit-helpers.ts";
+import { chooseAction } from "./album-action-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -33,7 +33,7 @@ describe("Edit album guards", () => {
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Edit album" })).toBeNull();
     });
-    await fireEvent.click(editButton());
+    await chooseAction("Edit album");
     const again = await screen.findByRole("dialog", { name: "Edit album" });
     await type(again, "Title", "Coast");
     await save(again);

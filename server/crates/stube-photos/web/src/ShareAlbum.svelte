@@ -15,6 +15,7 @@
     title,
     notShown,
     adding,
+    short = false,
     onopen,
     onchange,
   }: {
@@ -26,6 +27,8 @@
     notShown: number | null | undefined;
     /** Whether people can be let add photos of their own: the server offers it. */
     adding: boolean;
+    /** There is room only for a short word on the button. */
+    short?: boolean;
     /** Called before the dialog opens, so the count is read afresh; its answer is not waited for. */
     onopen?: () => void;
     /**
@@ -61,7 +64,9 @@
   }
 </script>
 
-<Button onclick={show}>{labels.share}</Button>
+<Button aria-label={labels.share} onclick={show}>
+  {short ? labels.shareShort : labels.share}
+</Button>
 
 <Dialog
   bind:open

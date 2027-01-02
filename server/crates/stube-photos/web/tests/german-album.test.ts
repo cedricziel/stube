@@ -12,6 +12,7 @@ import {
   photo,
 } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
+import { albumActions, chooseAction } from "./album-action-helpers.ts";
 
 polyfillDialog();
 Object.assign(HTMLElement.prototype, {
@@ -48,7 +49,7 @@ describe("One album in German", () => {
     expect(
       page.getByRole("button", { name: "Zurück zu den Alben" }),
     ).toBeTruthy();
-    expect(page.getByRole("button", { name: "Album bearbeiten" })).toBeTruthy();
+    expect(albumActions()).toContain("Album bearbeiten");
   });
 
   it("edits_an_album", async () => {
@@ -58,9 +59,7 @@ describe("One album in German", () => {
       assets,
     });
 
-    await fireEvent.click(
-      await screen.findByRole("button", { name: "Album bearbeiten" }),
-    );
+    await chooseAction("Album bearbeiten");
     const dialog = within(
       await screen.findByRole("dialog", { name: "Album bearbeiten" }),
     );
@@ -119,9 +118,7 @@ describe("One album in German", () => {
     });
 
     expect(await screen.findByText("Geteilt von Sam")).toBeTruthy();
-    await fireEvent.click(
-      screen.getByRole("button", { name: "Album verlassen" }),
-    );
+    await chooseAction("Album verlassen");
     const dialog = within(
       await screen.findByRole("dialog", { name: "Album verlassen" }),
     );

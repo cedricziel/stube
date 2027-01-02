@@ -11,6 +11,7 @@ import {
   problem,
 } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
+import { chooseAction } from "./album-action-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -116,7 +117,7 @@ const places: Record<
     dialog: "Edit album",
     go: async (page) => {
       await viaTimeline(page, albumPath(album(1).id));
-      await click("Edit album");
+      await chooseAction("Edit album");
     },
   },
   picker_from_the_selection: {

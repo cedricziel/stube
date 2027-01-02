@@ -15,7 +15,9 @@ describe("The guide to Download", () => {
     expect(section).toContain("Photos on the web");
     expect(section).toContain(`**${en.download.label}**`);
     expect(section).toContain("**Select**");
-    expect(section).toContain("Open the album and choose **Download album**");
+    expect(section).toContain(
+      "choose **More album actions** (⋯) and **Download album**",
+    );
     expect(section).toContain(`**${en.download.notStarted}**`);
   });
 

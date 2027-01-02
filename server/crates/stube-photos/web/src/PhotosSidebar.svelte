@@ -151,7 +151,7 @@
             loading="lazy"
           />{/if}
       </span>
-      <span class="name">{item.title}</span>
+      <span class="name album">{item.title}</span>
       {#if note}<span class="note">{note}</span>{/if}
     </button>
   </li>
@@ -304,6 +304,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The names of albums are a person's own and long: two lines, and the rest as a tooltip. */
+  .name.album {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    margin-block: var(--space-1);
+    hyphens: auto;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   .cover {
     flex: none;
