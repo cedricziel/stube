@@ -152,6 +152,25 @@ A wide Music window SHALL have a sidebar with Albums, Artists and Tracks and a b
 - **WHEN** a member opens an album
 - **THEN** the window and its place among the open apps are named "Music" and the album's title
 
+### Requirement: An album shows what it is and leads back
+
+The page of an album SHALL show its square cover, never cropped further, to the left of its title, its artist, the year, the number of songs and their total length, with "Play album" as the main action. An album without an artist on all its songs SHALL say so. An opened album, artist or track SHALL have a way back in the bar. The player SHALL keep title and artists on one line each, and its play button SHALL be its largest.
+
+#### Scenario: A phone
+
+- **WHEN** a member plays an album at 320 px
+- **THEN** the cover is smaller and still beside the words, at least three songs with titles of one or two lines show above the player, and a song names its artists only if they differ from the album's
+
+#### Scenario: Back to where they came from
+
+- **WHEN** a member opens an album from an artist's page and chooses the way back twice
+- **THEN** they see the artist, and then the artists
+
+#### Scenario: Opened by its address
+
+- **WHEN** a member opens an album by its address and chooses the way back
+- **THEN** they see the albums
+
 ### Requirement: Songs are listed as files are
 
 The rows of songs and artists SHALL be as low as those of the web file list, with at least 44 px by touch. A song's row SHALL show its title, its artists and, when known, its length at the end; in an album also its number. A wide window SHALL show the artists in a column of their own, a narrow one below the title. Pictures of artists SHALL be round. The chosen view SHALL be marked as in the albums of web Photos, not as a main action.

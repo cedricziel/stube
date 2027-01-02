@@ -13,6 +13,8 @@ export const de: Texts = {
   tracks: (count) => `${String(count)} Titel`,
   play: "Abspielen",
   playAlbum: "Album abspielen",
+  back: "Zurück",
+  various: "Verschiedene Künstler",
   playOne: (title) => (title ? `„${title}“ abspielen` : "Titel abspielen"),
   pauseOne: (title) => (title ? `„${title}“ anhalten` : "Titel anhalten"),
   open: "Öffnen",
