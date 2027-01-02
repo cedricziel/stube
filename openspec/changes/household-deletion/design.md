@@ -35,9 +35,20 @@ Deleting members and access rows writes new rows through triggers. So the sweep 
 
 ## D4. Undo
 
-Both commands run on the server's host, like `stube admin recovery-link`. `restore-household` clears `deleted_at` and sets `tracked_since` to now. Members, roles, files and settings are as they were, and everybody signs in again. A household that is deleted again gets 30 days from then. Restoring refuses an unknown household, one that is not deleted and one whose purge has started.
+Both commands run on the server's host, like `stube admin recovery-link`. `restore-household` clears `deleted_at`. Members, roles, files and settings are as they were, and everybody signs in again. A household that is deleted again gets 30 days from then. Restoring refuses an unknown household, one that is not deleted and one whose purge has started.
 
-Deletion revokes share links, app passwords, access tokens and open invitations in its own transaction, next to the sign-ins that it revokes today.
+Deletion revokes share links, app passwords, access tokens and open invitations in its own transaction, next to the sign-ins that it revokes today. Share links belong to the access crate, so a trigger on `core.households` revokes them, like the one for a member who leaves. Restoring revokes all of them again: a household that was deleted before this change still has them, and a link made in the same moment as the deletion could be missed.
+
+| Way in | At deletion and at the undo |
+| --- | --- |
+| Apps and browsers that are signed in, connected assistants | Refresh families revoked; their access tokens stop at once |
+| Sign-in codes, handoffs to a web view, approved device sign-ins | Every member is marked as signed out now, so only a later sign-in counts; device requests are deleted |
+| Consent for an app or assistant | Deleted, so it asks again |
+| App passwords, device setup links, access tokens | Deleted, also those of service accounts |
+| Secret of a service account | Removed; an admin makes a new one |
+| Invitations, share links | Revoked |
+
+Mail and push are not built yet. They are jobs, and the claim query takes none of a deleted household.
 
 ## D5. Log
 
@@ -45,7 +56,7 @@ One line when the purge of a household starts and one when it ends, with the hou
 
 ## D6. Data
 
-Two columns on `core.households`, in schema-only migrations. To roll back, drop them; an older server ignores them. Nothing lands on disk. The change emits and consumes no events.
+Two columns on `core.households` and one trigger, in schema-only migrations. To roll back, drop them; an older server works with them. Nothing lands on disk. The change emits and consumes no events.
 
 Backups keep the data until they are replaced. Restoring an older backup brings the household back as it was in it.
 

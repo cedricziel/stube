@@ -276,7 +276,8 @@ async fn approval_upgrade_keeps_members_and_groups() {
         upgraded.applied,
         vec![
             ("core/db".to_owned(), 15u32),
-            ("core/authz".to_owned(), 8u32)
+            ("core/authz".to_owned(), 8u32),
+            ("core/authz".to_owned(), 9u32)
         ]
     );
     assert!(approval_table_exists(&mut admin).await);

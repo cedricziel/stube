@@ -56,7 +56,7 @@ async fn record_approvals_rollback_and_reapply() {
         &[
             core_migrations_until(15),
             stube_identity::migrations(),
-            crate::migrations(),
+            MigrationSource::core("authz", &authz_migrations[..8]),
         ],
     )
     .await
@@ -137,7 +137,8 @@ async fn record_approvals_rollback_and_reapply() {
         reapplied.applied,
         vec![
             ("core/db".to_owned(), 15u32),
-            ("core/authz".to_owned(), 8u32)
+            ("core/authz".to_owned(), 8u32),
+            ("core/authz".to_owned(), 9u32)
         ]
     );
     assert_eq!(

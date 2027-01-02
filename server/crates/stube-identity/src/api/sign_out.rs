@@ -61,7 +61,7 @@ async fn sign_out(
         .await
         .map_err(internal)?;
     if request.revoke_app_credentials {
-        revoke_app_credentials(&mut tx, account, None)
+        revoke_app_credentials(&mut tx, Some(account), None)
             .await
             .map_err(internal)?;
     }

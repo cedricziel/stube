@@ -8,11 +8,20 @@
 pub mod common;
 
 use common::Fixture;
-use common::oauth::{Browser, TOOL, TOOL_REDIRECT, code_for, dynamic_client, exchange, refresh};
+use common::api::Api;
+use common::oauth::{
+    Browser, TOOL, TOOL_REDIRECT, TokenAnswer, code_for, dynamic_client, exchange, refresh,
+};
 use http::{Method, StatusCode};
 use serde_json::json;
 use stube_identity::api::STEP_UP_MAX_AGE;
 use stube_identity::config::HouseholdCreation;
+use stube_identity::invitations::Invitations;
+use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, Clients};
+use stube_identity::service_accounts::ServiceAccounts;
+use stube_identity::tokens::app_passwords::{AppPasswords, NewAppPassword};
+use stube_identity::tokens::pat::{NewPersonalToken, PersonalAccessTokens};
+use stube_identity::tokens::verify::Resource;
 use stube_sdk::principal::{ClientId, Jti, PrincipalKind, Scopes};
 use stube_sdk::{AccountId, HouseholdId, Principal, Role};
 
@@ -49,7 +58,7 @@ async fn family(f: &Fixture, account: AccountId, household: HouseholdId) -> uuid
          VALUES ($1, $2, $3, $4, 'api', '{core:read}', now(), now(), now() + interval '90 days')",
     )
     .bind(id)
-    .bind(stube_identity::oauth::clients::APP_CLIENT_ID)
+    .bind(APP_CLIENT_ID)
     .bind(account)
     .bind(household)
     .execute(tx.conn())
@@ -291,6 +300,12 @@ async fn deleted_household_tokens_rejected() {
         .send(&admin, Method::DELETE, "/household", None, &[])
         .await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(
+        f.token_verifier(Resource::Api)
+            .verify(&tokens.str("access_token"))
+            .await
+            .is_ok()
+    );
     let stale = Principal::clone(&home.as_(&f, home.owner, Role::Owner));
     f.clock.advance(time::Duration::minutes(11));
     let stale_delete = api
@@ -937,6 +952,174 @@ async fn a_household_tag_from_before_a_restore_is_412_after_it() {
         let stale = rename(&held, "Old client").await;
         assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED, "{restored}");
     }
+}
+
+const HOME: &str = "https://home.example";
+const SCOPE: &str = "openid core:read";
+const OFF: &str = "openid core:read offline_access";
+const CLIENT: (&str, &str) = (APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT);
+
+fn invites(f: &Fixture) -> Invitations {
+    Invitations::new(f.db().clone(), HOME.parse().unwrap(), f.clock.clone())
+}
+async fn delete_home(f: &Fixture, api: &Api, home: &Home) {
+    let owner = home.as_(f, home.owner, Role::Owner);
+    let answer = api.send(&owner, Method::DELETE, "/household", None, &[]);
+    let deleted = answer.await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.text);
+}
+async fn tokens(f: &Fixture, browser: &Browser, home: HouseholdId) -> (axum::Router, TokenAnswer) {
+    let router = f.token_endpoint().await;
+    let code = code_for(browser, CLIENT.0, CLIENT.1, SCOPE, home, &[]).await;
+    let tokens = exchange(&router, CLIENT.0, CLIENT.1, &code).await;
+    assert_eq!(tokens.status, StatusCode::OK, "{:?}", tokens.body);
+    (router, tokens)
+}
+async fn secret_ok(f: &Fixture, client: &str, secret: &str) -> bool {
+    let clients = Clients::new(f.db().clone(), f.clock.clone());
+    clients.verify_secret(client, secret).await.unwrap()
+}
+
+const INSERT_LINK: &str = "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+     token_hash, expires_at, created_by) \
+     VALUES ($1, $2, 'files/folder', gen_random_uuid(), 'viewer', \
+     uuid_send(gen_random_uuid()), now() + interval '1 day', $3)";
+
+/// One of each credential that `account` can hold for a household.
+struct Ways {
+    home: HouseholdId,
+    username: String,
+    app_password: String,
+    token: String,
+    invitation: String,
+    link: uuid::Uuid,
+    family: uuid::Uuid,
+}
+
+impl Ways {
+    async fn open(f: &Fixture, home: HouseholdId, account: AccountId) -> Self {
+        let db = f.db().clone();
+        let req = NewAppPassword {
+            name: "laptop",
+            scopes: &["files:read"],
+        };
+        let passwords = AppPasswords::new(db.clone(), f.clock.clone());
+        let app = passwords.create(account, home, &req).await.unwrap();
+        let req = NewPersonalToken {
+            name: "b",
+            scopes: &["files:read"],
+            expires_in_days: None,
+        };
+        let pats = PersonalAccessTokens::new(db.clone(), f.clock.clone());
+        let pat = pats.create(account, home, Some(Role::Member), &req);
+        let pat = pat.await.unwrap();
+        let invitations = invites(f);
+        let invite = invitations.create(home, account, Role::Member, 7, 1);
+        let invite = invite.await.unwrap().url;
+        let invite = invite.rsplit('/').next().unwrap().to_owned();
+        let link = uuid::Uuid::now_v7();
+        let family = family(f, account, home).await;
+        let mut tx = db.instance_tx().await.unwrap();
+        let q = sqlx::query_scalar("SELECT username FROM core.accounts WHERE id = $1");
+        let username: String = q.bind(account).fetch_one(tx.conn()).await.unwrap();
+        let q = sqlx::query(INSERT_LINK)
+            .bind(link)
+            .bind(home)
+            .bind(account.uuid());
+        q.execute(tx.conn()).await.unwrap();
+        let sql = "INSERT INTO core.device_setups (account_id, household_id, token_hash, name, apps, replaces, created_at, expires_at, session_id) VALUES ($1, $2, uuid_send(gen_random_uuid()), 'phone', '{files}', '{}', now(), now() + interval '1 day', gen_random_uuid())";
+        let q = sqlx::query(sql).bind(account).bind(home);
+        q.execute(tx.conn()).await.unwrap();
+        let sql = "INSERT INTO core.consent_grants (account_id, client_id, household_id, resource, scopes, updated_at) VALUES ($1, $2, $3, 'api', '{core:read}', now())";
+        let q = sqlx::query(sql);
+        let q = q.bind(account).bind(APP_CLIENT_ID).bind(home);
+        q.execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+        Self {
+            home,
+            username,
+            app_password: app.value.as_str().to_owned(),
+            token: pat.value.as_str().to_owned(),
+            invitation: invite,
+            link,
+            family,
+        }
+    }
+
+    async fn check(&self, f: &Fixture, open: bool) {
+        let passwords = AppPasswords::new(f.db().clone(), f.clock.clone());
+        let result = passwords
+            .authenticate(&self.username, &self.app_password)
+            .await;
+        assert_eq!(result.is_ok(), open);
+        let verifier = f.token_verifier(Resource::Api);
+        let result = verifier.verify(&self.token).await;
+        assert_eq!(result.is_ok(), open);
+        let preview = invites(f).preview(&self.invitation).await.unwrap();
+        assert_eq!(preview.is_some(), open);
+        let sql = "SELECT (SELECT revoked_at IS NOT NULL FROM core.share_links WHERE id = $1), (SELECT count(*) FROM core.invitations WHERE household_id = $2 AND revoked_at IS NULL), (SELECT count(*) FROM core.consent_grants WHERE household_id = $2), (SELECT count(*) FROM core.device_setups WHERE household_id = $2), (SELECT count(*) FROM core.app_passwords WHERE household_id = $2), (SELECT count(*) FROM core.personal_access_tokens WHERE household_id = $2), (SELECT bool_and(signed_out_at IS NOT NULL) FROM core.memberships WHERE household_id = $2)";
+        let mut tx = f.db().instance_tx().await.unwrap();
+        let q = sqlx::query_as::<_, (bool, i64, i64, i64, i64, i64, bool)>(sql);
+        let rows = q
+            .bind(self.link)
+            .bind(self.home)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let (revoked, invites, consents, setups_left, apps, pats, signed_out) = rows;
+        assert_eq!((revoked, signed_out), (!open, !open));
+        let counts = [invites, consents, setups_left, apps, pats];
+        assert!(counts.iter().all(|n| if open { *n > 0 } else { *n == 0 }));
+        assert_eq!(sid_revoked(f, self.family).await, !open);
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_household_revokes_what_opens_it() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let ways = Ways::open(&f, home.id, home.member).await;
+    let services = ServiceAccounts::new(f.db().clone());
+    let service = services.create(home.id, Role::Member).await.unwrap();
+    let service_ways = Ways::open(&f, home.id, service.id).await;
+    assert!(secret_ok(&f, &service.client_id, &service.secret).await);
+    let mut browser = Browser::new(&f);
+    browser.sign_in(&f, home.member).await;
+    let router = f.token_endpoint().await;
+    let code = code_for(&browser, CLIENT.0, CLIENT.1, OFF, home.id, &[]).await;
+    let tokens = exchange(&router, CLIENT.0, CLIENT.1, &code).await;
+    assert_eq!(tokens.status, StatusCode::OK, "{:?}", tokens.body);
+    delete_home(&f, &api, &home).await;
+    ways.check(&f, false).await;
+    service_ways.check(&f, false).await;
+    assert!(!secret_ok(&f, &service.client_id, &service.secret).await);
+    let verifier = f.token_verifier(Resource::Api);
+    assert!(verifier.verify(&tokens.str("access_token")).await.is_err());
+    let again = refresh(&router, CLIENT.0, &tokens.str("refresh_token")).await;
+    assert_eq!(again.error(), Some("invalid_grant"));
+}
+
+#[tokio::test]
+async fn another_households_links_and_passwords_stay() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let other = f.household("Other").await;
+    f.member(other, home.member, "member").await;
+    let here = Ways::open(&f, home.id, home.member).await;
+    let there = Ways::open(&f, other, home.member).await;
+    let mut browser = Browser::new(&f);
+    browser.sign_in(&f, home.member).await;
+    f.clock.advance(time::Duration::seconds(2));
+    delete_home(&f, &api, &home).await;
+    here.check(&f, false).await;
+    there.check(&f, true).await;
+    let (_, tokens) = tokens(&f, &browser, other).await;
+    let verifier = f.token_verifier(Resource::Api);
+    let who = verifier.verify(&tokens.str("access_token")).await.unwrap();
+    assert_eq!(who.household_id(), Some(other));
 }
 
 /// Ends the wait of the one statement that waits for a lock, as the statement timeout does.

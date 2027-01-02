@@ -285,7 +285,7 @@ async fn remove(
     services.stepped_up(&principal).await?;
     services
         .households
-        .delete(household)
+        .delete(household, services.clock.now())
         .await
         .map_err(account_problem)?;
     Ok(StatusCode::NO_CONTENT)
