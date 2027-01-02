@@ -211,7 +211,7 @@
             {#snippet parts()}
               {#await import("./desktop/Parts.svelte") then { default: Parts }}
                 <Parts
-                  api={shell.api}
+                  api={shell.quietApi}
                   household={booted.session.household_id}
                   locale={shell.locale}
                   photos={apps.some((app) => app.id === "photos")}
