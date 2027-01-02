@@ -31,6 +31,7 @@
     thumbHashDataUrl,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { needsLightGround } from "./see-through.ts";
   import { facesHere, readFaces, type Face } from "./faces.ts";
   import { linkSharing } from "./link-share.ts";
   import PhotoLink from "./PhotoLink.svelte";
@@ -148,6 +149,14 @@
   const failed = new SvelteSet<string>();
   /** The preview that has been drawn, so that no blurred edge stays around it. */
   let arrived = $state.raw<string | null>(null);
+  /** The asset whose picture has transparent parts that only a light ground makes visible. */
+  let paper = $state.raw<{ id: string; shape: number } | null>(null);
+  function look(image: EventTarget | null, { id, w, h }: TimelineAsset): void {
+    if (!(image instanceof HTMLImageElement)) return;
+    const shape = w && h ? w / h : image.naturalWidth / image.naturalHeight;
+    if (needsLightGround(image)) paper = { id, shape };
+    else if (paper?.id === id) paper = null;
+  }
   /** The video that could not be played; shown as its poster until the member navigates. */
   let unplayable = $state<string | null>(null);
   const panelId = $props.id();
@@ -352,6 +361,7 @@
       });
       if (!live()) return;
     }
+    if (shown && asset) look(image, asset);
     if (shown) decoded = key;
     else unshowable.add(key);
   }
@@ -1097,10 +1107,18 @@
                   <span>{texts.asset.previewUnavailable}</span>
                 </div>
               {:else}
+                {#if paper?.id === asset.id}
+                  <div class="behind" style:--shape={paper.shape}>
+                    <div class="paper"></div>
+                  </div>
+                {/if}
                 {#if placeholder && arrived !== src}
                   <img
                     class="placeholder"
                     src={placeholder}
+                    onload={(event) => {
+                      look(event.currentTarget, asset);
+                    }}
                     alt=""
                     aria-hidden="true"
                   />
@@ -1110,7 +1128,10 @@
                     class="preview"
                     {src}
                     alt={assetLabel(asset, locale, texts)}
-                    onload={() => (arrived = src)}
+                    onload={(event) => {
+                      look(event.currentTarget, asset);
+                      arrived = src;
+                    }}
                     onerror={() => failed.add(src)}
                   />
                 {/if}
@@ -1119,7 +1140,10 @@
                     {#key originalKey}
                       {const key = $derived(originalKey)}
                       <img
-                        class="original"
+                        class={[
+                          "original",
+                          { onPaper: paper?.id === asset.id },
+                        ]}
                         hidden={originalStatus !== "ready"}
                         src={originalUrl(api, asset)}
                         alt={assetLabel(asset, locale, texts)}
@@ -1468,6 +1492,27 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+  }
+  /* As large as the picture is drawn, so that no light shows beside it. */
+  .behind {
+    position: absolute;
+    inset: 0;
+    container-type: size;
+  }
+  .paper {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    inline-size: min(100cqw, 100cqh * var(--shape));
+    aspect-ratio: var(--shape);
+  }
+  /* White in every theme, as the server puts it under a preview. */
+  .paper,
+  .canvas.actual .onPaper {
+    background: white;
+  }
+  .canvas.actual .behind {
+    display: none;
   }
   .placeholder {
     filter: blur(var(--space-2));
