@@ -68,14 +68,14 @@ The web list and grid SHALL show the preview in place of the icon for pictures, 
 - **WHEN** a preview request answers not found
 - **THEN** the icon stays and that row is not asked again
 
-### Requirement: A transparent picture lies on a light ground
+### Requirement: Lines on a transparent ground can be seen
 
-The web SHALL show pictures on a light ground in both themes, in the list, in the grid, on a share page and when opened, so that dark lines on a transparent ground can be seen. The ground SHALL end where the picture ends, and SHALL NOT show around a picture without transparent parts.
+In the dark theme the web SHALL show pictures on a grey ground, in the list, in the grid, on a share page and when opened, on which black lines and white lines both have a contrast of at least 3:1. In the light theme the window's own ground SHALL show through. The ground SHALL end where the picture ends, and SHALL NOT show around a picture without transparent parts.
 
-#### Scenario: A scan in the evening
+#### Scenario: A scan and a logo in the evening
 
-- **WHEN** a member with the dark theme sees or opens a PNG with black lines on a transparent ground
-- **THEN** the lines are on white, and the rest of the window stays dark
+- **WHEN** a member with the dark theme sees or opens a PNG with black lines, or one with white lines, on a transparent ground
+- **THEN** the lines can be seen, and the rest of the window stays dark
 
 #### Scenario: A dark photo in the evening
 

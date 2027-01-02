@@ -20,13 +20,17 @@ import {
 const SCAN = node(fileId(1), "Scan.png", { media_type: "image/png" });
 const NIGHT = node(fileId(2), "Night.png", { media_type: "image/png" });
 
-/** A black bar in the middle of the picture, on nothing or on black. */
+/** A black and a white bar on nothing, or a picture that is black all over. */
 async function drawing(ground: "clear" | "black"): Promise<Blob> {
   const canvas = new OffscreenCanvas(256, 160);
   const draw = canvas.getContext("2d");
   if (!draw) throw new Error("no canvas");
   if (ground === "black") draw.fillRect(0, 0, 256, 160);
-  else draw.fillRect(0, 70, 256, 20);
+  else {
+    draw.fillRect(0, 70, 256, 20);
+    draw.fillStyle = "white";
+    draw.fillRect(0, 120, 256, 20);
+  }
   return canvas.convertToBlob({ type: "image/png" });
 }
 
@@ -90,18 +94,28 @@ async function drawn(): Promise<ImageData> {
   return context.getImageData(0, 0, shot.width, shot.height);
 }
 
-/** The red of the picture where nothing is drawn on it, and in the middle of its black bar. */
-async function groundAndBar(image: HTMLImageElement): Promise<number[]> {
+/** How well the black and the white bar stand out from what shows through the picture, as in WCAG. */
+async function contrasts(
+  image: HTMLImageElement,
+): Promise<{ black: number; white: number }> {
   await image.decode();
   const { data, width } = await drawn();
   const body = document.body.getBoundingClientRect();
   const box = image.getBoundingClientRect();
   const scale = width / body.width;
-  return [0.2, 0.5].map((part) => {
+  const light = (part: number): number => {
     const x = Math.round((box.left - body.left + box.width / 2) * scale);
     const y = Math.round((box.top - body.top + box.height * part) * scale);
-    return data[(y * width + x) * 4] ?? -1;
-  });
+    const at = (y * width + x) * 4;
+    const [r = 0, g = 0, b = 0] = [...data.subarray(at, at + 3)].map((value) =>
+      value <= 10
+        ? value / 255 / 12.92
+        : ((value / 255 + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+  };
+  const ground = light(0.2);
+  return { black: ground / light(0.5), white: light(0.8125) / ground };
 }
 
 /** By how much the ground changes any colour, of 255, around and in a picture without transparent parts. */
@@ -142,7 +156,9 @@ it.each(["list", "grid"])(
       { timeout: 4000 },
     );
 
-    expect(await groundAndBar(image(SCAN))).toEqual([255, 0]);
+    const { black, white } = await contrasts(image(SCAN));
+    expect(black).toBeGreaterThanOrEqual(3);
+    expect(white).toBeGreaterThanOrEqual(3);
     image(SCAN).closest("[data-node]")?.remove();
     expect(await changeByGround(image(NIGHT))).toBeLessThan(UNSEEN);
   },
@@ -157,11 +173,26 @@ it("a_drawing_on_a_clear_ground_can_be_seen_when_opened", async () => {
       return found;
     });
   };
-  expect(await groundAndBar(await shown(SCAN))).toEqual([255, 0]);
+  const { black, white } = await contrasts(await shown(SCAN));
+  expect(black).toBeGreaterThanOrEqual(3);
+  expect(white).toBeGreaterThanOrEqual(3);
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
   const night = await shown(NIGHT);
   // As on a screen whose pixels are smaller than the page's.
   document.body.style.transform = "scale(0.83)";
   expect(await changeByGround(night)).toBeLessThan(UNSEEN);
+});
+
+it("black_lines_can_be_read_by_day_too", async () => {
+  document.documentElement.setAttribute("data-theme", "light");
+  const el = await open(`/file/${SCAN.id}`, "list");
+  const image = await waitFor(() => {
+    const found = el.querySelector<HTMLImageElement>('img[alt="Scan.png"]');
+    if (!found) throw new Error("no picture");
+    return found;
+  });
+  expect((await contrasts(image)).black).toBeGreaterThan(15);
+  // The window's own ground shows through, as ever.
+  expect(await changeByGround(image)).toBe(0);
 });
