@@ -1092,17 +1092,6 @@ describe("launcher photos", () => {
     expect(allRow()).toBeUndefined();
   });
 
-  it("shows_no_photos_where_the_search_found_none_among_the_best", async () => {
-    showLauncher(
-      mixed(() => titled(38), 0),
-      withModules,
-    );
-    typeQuery("Marienplatz");
-
-    await expect.poll(() => texts(".section")).toEqual(["Files"]);
-    expect(titles()).toEqual([]);
-  });
-
   it("keeps_the_photos_of_the_answer_when_the_others_cannot_be_read", async () => {
     const answers = mixed(() => titled(38));
     showLauncher(
@@ -1178,6 +1167,18 @@ describe("launcher photos", () => {
     userEvent.click(
       page.getByRole("radiogroup").getByText(name, { exact: true }),
     );
+
+  it("shows_photos_that_only_their_own_search_found_after_the_others", async () => {
+    await shown(lists({ photos: titled(38), all: notes(30) }));
+
+    expect(texts(".section")).toEqual(["Files", "Photos"]);
+    expect(shownNotes()).toBe(8);
+    expect(allRow()?.textContent.trim()).toBe("Show all 38");
+
+    await filter("Photos");
+    expect(titles()).toEqual(named(0, 38));
+    expect(shownNotes()).toBe(0);
+  });
 
   it("shows_all_photos_beside_the_app_of_the_same_name", async () => {
     showLauncher(

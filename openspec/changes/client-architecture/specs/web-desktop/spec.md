@@ -245,7 +245,7 @@ The launcher SHALL be a panel over a dimmed desktop. It SHALL show matching albu
 
 ### Requirement: Matching photos are shown with their number
 
-Where the results of a search hold photos, the launcher SHALL show the first four of all matching ones beside each other, and below them a choice that shows the rest in place. That choice SHALL name how many there are when this is known. These photos SHALL NOT take the place of other results.
+Where photos match a search, the launcher SHALL show the first four of them beside each other, and below them a choice that shows the rest in place. That choice SHALL name how many there are when this is known. These photos SHALL NOT take the place of other results.
 
 #### Scenario: Show all photos
 
@@ -256,6 +256,11 @@ Where the results of a search hold photos, the launcher SHALL show the first fou
 
 - **WHEN** 60 photos match better than the 12 files that match
 - **THEN** four photos and the first eight files are shown
+
+#### Scenario: Photos behind many files
+
+- **WHEN** the first eight results are files and photos match too
+- **THEN** four photos are shown below the files, and the Photos filter is offered
 
 #### Scenario: More photos than are counted
 

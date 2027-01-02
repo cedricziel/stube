@@ -91,8 +91,13 @@
   const moduleApp = (id: string) => apps.find((app) => app.module?.id === id);
   const appName = (id: string) =>
     moduleApp(id)?.name ?? id.charAt(0).toUpperCase() + id.slice(1);
-  /** The apps that returned something, in the order of their best hit. */
-  const answered = $derived([...new Set([...results, ...albums].map(appOf))]);
+  /**
+   * The apps that returned something, in the order of their best hit. Photos that only their own
+   * search found stand after the others.
+   */
+  const answered = $derived([
+    ...new Set([...results, ...albums, ...photos].map(appOf)),
+  ]);
   const filters = $derived(
     ["all", ...answered].map((value) => ({
       value,
@@ -137,8 +142,8 @@
         })),
       ...answered.filter(shown).flatMap((id) => {
         const among = results.filter((hit) => appOf(hit) === id);
-        if (!among.length) return [];
         const every = id === "photos" && photos.length > 0;
+        if (!among.length && !every) return [];
         const beside = every && only === "all";
         const found = every
           ? photos.slice(0, beside ? BESIDE : undefined)
