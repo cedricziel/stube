@@ -297,7 +297,9 @@ test("goes on with the other lists when one can no longer be changed", async () 
   state.refuse = 403;
   state.lists[2] = { ...others, can_change: false };
   await press("Complete Boxes");
-  await view.findByText("You cannot do this any more, so nothing was changed.");
+  await view.findByText(
+    "“Boxes”: You cannot do this any more, so nothing was changed.",
+  );
   await view.findByText(/lets you only look at it/);
   expect(view.queryByText(/no longer have access/)).toBeNull();
 });

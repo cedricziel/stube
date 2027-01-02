@@ -261,7 +261,7 @@ test("delete and undo", async () => {
   await view.findByRole("checkbox", { name: "Complete Mlik" });
   server.items.splice(0);
   await view.click("Complete Mlik");
-  await view.findByText("That task was already removed.");
+  await view.findByText("“Mlik”: That task was already removed.");
   expect(view.queryByText(/no longer have access/)).toBeNull();
 });
 
@@ -275,14 +275,15 @@ test("a task that is back is not said to be removed", async () => {
     const milk = server.items.splice(0);
     if (edits) await view.reread();
     else await view.click("Complete Mlik");
-    await view.findByText(removed);
+    const told = edits ? removed : `“Mlik”: ${removed}`;
+    await view.findByText(told);
     await view.click("Refresh");
-    await view.findByText(removed);
+    await view.findByText(told);
     server.items.push(...milk);
     await view.click("Refresh");
     await view.findByRole("checkbox", { name: "Complete Mlik" });
     await waitFor(() => {
-      expect(view.queryByText(removed)).toBeNull();
+      expect(view.queryByText(told)).toBeNull();
     });
   }
 });

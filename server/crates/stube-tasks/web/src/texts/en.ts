@@ -132,6 +132,14 @@ export const en = {
     named: (name: string, takeOver: boolean) =>
       `${takeOver ? "Complete and take over" : "Complete"} ${name}`,
     /** Under a weekly task that nobody has. */
+    /** Why one of several ticks was not made. */
+    refused: (name: string, why: string) => `“${name}”: ${why}`,
+    lost: (name: string, waiting: number) =>
+      `Couldn’t confirm the change to “${name}”.${
+        waiting
+          ? ` ${String(waiting)} more ${waiting === 1 ? "change waits" : "changes wait"}.`
+          : ""
+      }`,
     takes: "Whoever completes it takes it over.",
     onPhone: (done: boolean): string =>
       done

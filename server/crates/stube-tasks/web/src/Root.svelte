@@ -30,6 +30,7 @@
   import { due as dueWords } from "./due.ts";
   import { pastedItems, refusal } from "./pasted.ts";
   import { texts } from "./texts/index.ts";
+  import { Ticks } from "./ticks.svelte.ts";
 
   let {
     ctx,
@@ -188,7 +189,6 @@
   let notice = $state.raw<Notice>();
   /** The list whose sentence about who sees it is open on a phone. */
   let told = $state<string>();
-  let ticked = $state.raw<{ id: string; to: boolean }>();
   let message = $state("");
   /** The task that `message` says is gone. */
   let missing: string | undefined;
@@ -217,6 +217,7 @@
     return options.find((o) => o.value === id)?.label ?? t.task.unassigned;
   }
   function reset() {
+    ticks.clear();
     rows = undefined;
     editing = undefined;
     deleting = undefined;
@@ -295,13 +296,30 @@
   let conflict = $state(false);
   let saving = $state(false);
   let retry = $state.raw<Write>();
-  const locked = $derived(saving || !!retry);
+  const ticks = new Ticks<Row>({
+    prepare: completion,
+    name: (row) => taskName(row),
+    isDone: (row) => isDone(row),
+    refusal: whyNot,
+    unchanged: async (row) => {
+      await refresh(true);
+      return (
+        stale ||
+        !!rows?.some(
+          (one) => one.id === row.id && one.revision === row.revision,
+        )
+      );
+    },
+    read: () => refresh(),
+  });
+  const ticking = $derived(ticks.moving || !!ticks.lost);
+  const locked = $derived(saving || !!retry || ticking);
   let reading = $state(false);
   const nameBlocked = $derived(
     locked || reading || stale || !title.trim() || nameTooLong,
   );
   let generation = 0;
-  const blocked = $derived(!rows || reading || saving || !!retry || stale);
+  const blocked = $derived(!rows || reading || locked || stale);
   // The target stays disabled until the read that follows a change ends.
   $effect(() => {
     if (!focusNext || blocked) return;
@@ -375,8 +393,9 @@
     }
     return items;
   }
-  async function refresh() {
-    if (denied) return;
+  async function refresh(now = false) {
+    // The list is read after the last tick. Until then no row moves.
+    if (denied || (ticks.moving && !now)) return;
     const current = ++generation;
     reading = true;
     try {
@@ -451,8 +470,13 @@
         )
           row.assignee = null;
       }
+      const stay = placeOfFocus();
       rows = items;
       stale = false;
+      ticks.read((id) => items.some((row) => row.id === id), gone);
+      await tick();
+      stay?.();
+      if (current !== generation) return;
       // Removed elsewhere while being edited: there is no row left to hold the form.
       if (edited && !items.some((row) => row.id === edited?.id)) {
         missing = edited.id;
@@ -466,40 +490,82 @@
       if (current === generation) reading = false;
     }
   }
-  async function complete(row: Row) {
-    if (blocked) return;
+  /** The change that the box of a task asks for, ready to be sent and sent again. */
+  function completion(row: Row): () => Promise<Row> {
     const { signal } = ctx;
-    const params = { path: { id: row.id } };
-    const write = { item: row, gone };
+    const params = {
+      path: { id: row.id },
+      header: { "Idempotency-Key": '"' + crypto.randomUUID() + '"' },
+    };
     if ("checked" in row) {
       const body = { checked: !row.checked, revision: row.revision };
-      await send(
-        (header) =>
+      return () =>
+        answered(
           client.PUT("/api/tasks/v1/shopping/{id}/checked", {
-            params: { ...params, header },
+            params,
             body,
             signal,
           }),
-        write,
-      );
-    } else {
-      const body = { due_on: row.due_on, take_over: row.assignee === null };
-      await send(
-        (header) =>
-          client.POST("/api/tasks/v1/chores/{id}/complete", {
-            params: { ...params, header },
-            body,
-            signal,
-          }),
-        write,
-      );
+        );
     }
+    const body = { due_on: row.due_on, take_over: row.assignee === null };
+    return () =>
+      answered(
+        client.POST("/api/tasks/v1/chores/{id}/complete", {
+          params,
+          body,
+          signal,
+        }),
+      );
   }
-  /** Its box shows what was asked until the answer is there, and then what the list says. */
-  async function check(row: Row) {
-    ticked = { id: row.id, to: !isDone(row) };
-    await complete(row);
-    ticked = undefined;
+  function whyNot(error: unknown): string | undefined {
+    const { status = 0, errors = [] } =
+      error instanceof ProblemError ? error : {};
+    if (status === 404) return gone;
+    if (status === 403) return t.problems.denied;
+    if (status === 409) return t.state.conflict;
+    if (status < 400 || status >= 500 || [408, 425, 429].includes(status))
+      return undefined;
+    return errors[0]?.pointer === "/assignee"
+      ? t.problems.assignee
+      : t.state.invalid;
+  }
+  function check(row: Row) {
+    notice = undefined;
+    message = "";
+    conflict = false;
+    invalid = false;
+    if (reading) {
+      // What it would show is from before this tick.
+      generation++;
+      reading = false;
+    }
+    ticks.press(row);
+  }
+  /** A box that has the focus leaves with its row. The one that takes its place gets it. */
+  function placeOfFocus() {
+    const page = root?.getRootNode() as Document | ShadowRoot | undefined;
+    const held = page?.activeElement?.closest<HTMLElement>("li[data-item]");
+    const list = held?.parentElement;
+    if (!held || !list || !page?.activeElement?.matches("[type=checkbox]"))
+      return undefined;
+    const ids = [...list.children].map(
+      (li) => (li as HTMLElement).dataset["item"],
+    );
+    const at = ids.indexOf(held.dataset["item"]);
+    return () => {
+      if (held.isConnected) return;
+      const near = [...ids.slice(at + 1), ...ids.slice(0, at).reverse()];
+      for (const id of [...near, ids[at]]) {
+        const row = root?.querySelector(`li[data-item="${id ?? ""}"]`);
+        // The other rows that are left are in the same list as before.
+        if (!row || (id !== ids[at] && row.parentElement !== list)) continue;
+        row
+          .querySelector<HTMLElement>("[type=checkbox]")
+          ?.focus({ preventScroll: true });
+        return;
+      }
+    };
   }
   function add() {
     if (blocked || !selected) return;
@@ -1069,7 +1135,7 @@
         route = next;
         return;
       }
-      if (saving || retry) {
+      if (locked) {
         ctx.navigate(route, { replace: true });
         return;
       }
@@ -1465,7 +1531,8 @@
         {:else if !selected && !reading && !stale}
           <p>{t.lists.choose}</p>
         {/if}
-        <div role="status">
+        <!-- While somebody ticks, no line may come here and move the rows. -->
+        <div role="status" class={{ unseen: ticks.moving }}>
           {#if notice && (!notice.list || notice.list === selected?.id)}
             <p>
               {notice.text}
@@ -1485,7 +1552,21 @@
               {/if}
             </p>
           {/if}
-          {#if retry && !saving}{t.state.unconfirmed}
+          {#each ticks.refused as { id, name, why } (id)}
+            <p>{t.complete.refused(name, why)}</p>
+          {/each}
+          {#if ticks.lost}{t.complete.lost(
+              taskName(ticks.lost.row),
+              ticks.waiting,
+            )}
+            <Button
+              onclick={() => {
+                ticks.retry();
+              }}
+            >
+              {t.state.retry}
+            </Button>
+          {:else if retry && !saving}{t.state.unconfirmed}
             <Button
               onclick={() => {
                 if (retry) void save(retry);
@@ -1493,8 +1574,8 @@
             >
               {t.state.retry}
             </Button>
-          {:else if saving}{t.state.saving}{:else if reading}{t.state
-              .refreshing}
+          {:else if saving || ticks.moving}{t.state.saving}{:else if reading}{t
+              .state.refreshing}
           {:else if invalid}{t.state.invalid}
           {:else if message}{message}
           {:else if conflict}{t.state.conflict}
@@ -1586,13 +1667,18 @@
                           why === t.complete.takes,
                         )}
                         hideLabel
-                        checked={ticked?.id === item.id ? ticked.to : done}
-                        disabled={blocked ||
+                        checked={ticks.shows(item.id) ?? done}
+                        held={ticks.holds(item.id)}
+                        disabled={saving ||
+                          !!retry ||
+                          stale ||
                           !!editing ||
                           !!edited ||
                           !!item.repeats_on_phone}
                         aria-describedby={why && `${uid}-why-${item.id}`}
-                        onchange={() => void check(item)}
+                        onchange={() => {
+                          check(item);
+                        }}
                       />
                     {/if}
                     <span class={{ done }}>
@@ -1942,6 +2028,13 @@
   }
   .short {
     display: none;
+  }
+  .unseen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .completed {
     display: flex;

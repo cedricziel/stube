@@ -66,6 +66,18 @@ new task SHALL stay in sight as one line; its other choices SHALL show while som
 - **WHEN** the server refuses the change, or its reply is lost
 - **THEN** the box shows what it showed before, and the page says what happened
 
+#### Scenario: Several ticks over a slow connection
+
+- **WHEN** a member ticks five tasks before the first answer arrives
+- **THEN** all five boxes are ticked at once, and the changes are sent one after another, each with its own Idempotency-Key
+- **AND** no row moves until the last answer, after which the list is read once and the keyboard focus stays at its place in the list
+
+#### Scenario: One of several ticks fails
+
+- **WHEN** the server refuses one of them
+- **THEN** only that box goes back, the page names the task with the reason, and the others go on
+- **AND** when a reply is lost instead, the others wait until the member chooses **Retry**
+
 #### Scenario: A task that nobody has
 
 - **WHEN** a weekly task is unassigned

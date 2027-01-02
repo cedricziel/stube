@@ -134,7 +134,7 @@ test("a_refused_tick_is_taken_back", async () => {
     Response.json({ errors: [] }, { status: 422 }),
   );
   await userEvent.click(await box("Complete Milk"));
-  await view.findByText("Check the details and try again.");
+  await view.findByText("“Milk”: Check the details and try again.");
   expect((await box("Complete Milk")).checked).toBe(false);
 });
 
