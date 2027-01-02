@@ -4,7 +4,12 @@ import { beforeAll } from "vitest";
 // for an element, so each file fetches them before its tests.
 const parts = import.meta.glob([
   "../src/**/*.svelte",
-  "../src/{asset-rows,download,preview-wait}.ts",
+  "../src/asset-rows.ts",
+  "../src/download.ts",
+  "../src/faces-in-photo.ts",
+  "../src/preview-wait.ts",
+  "../src/texts/de-formal.ts",
+  "../src/texts/de.ts",
   "../../../../../web/packages/ui/src/SharePanelBody.svelte",
 ]);
 beforeAll(async () => {
