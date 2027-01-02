@@ -548,7 +548,10 @@ void main() {
       what: 'the link to be resolved',
     );
     final button = tester.widget<IconButton>(
-      find.widgetWithIcon(IconButton, Icons.close),
+      find.ancestor(
+        of: find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'close'),
+        matching: find.byType(IconButton),
+      ),
     );
     gate.complete();
     expect(button.onPressed, isNull);

@@ -110,7 +110,7 @@ class CopyAddressButton extends StatelessWidget {
                     label: label,
                   )
                 : null,
-            icon: const Icon(Icons.copy),
+            icon: const StubeIcon('copy'),
           ),
   );
 }

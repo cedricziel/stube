@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:general/home/home_page.dart';
 import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_modules.dart';
@@ -289,6 +290,26 @@ void main() {
       done: () => find.text('Open in browser').evaluate().isNotEmpty,
       what: 'the linked app',
     );
+  });
+
+  testWidgets('the_bar_of_home_has_the_colour_of_every_bar', (tester) async {
+    await open(tester);
+    final bar = tester.widget<Material>(
+      find
+          .ancestor(
+            of: find.descendant(
+              of: find.byType(HomePage),
+              matching: find
+                  .byWidgetPredicate(
+                    (w) => w is StubeIcon && w.name == 'household',
+                  )
+                  .first,
+            ),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(bar.color, StubeTheme.light().colorScheme.surface);
   });
 
   testWidgets('a_household_with_no_apps_still_has_home', (tester) async {

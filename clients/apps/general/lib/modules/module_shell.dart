@@ -1729,7 +1729,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                                     .refreshingApps,
                               ),
                             )
-                          : const Icon(Icons.refresh),
+                          : const StubeIcon('refresh'),
                     ),
                   ),
                 ],

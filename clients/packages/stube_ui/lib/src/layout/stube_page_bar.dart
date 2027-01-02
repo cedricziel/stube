@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../stube_icon.dart';
 import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
@@ -137,7 +138,7 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
             autofocus: autofocusBack,
             tooltip: backLabel,
             onPressed: onBack,
-            icon: const Icon(Icons.arrow_back),
+            icon: const StubeIcon('chevron-left'),
           ),
           titleSpacing: tokens?.space1,
           title: StubeBarTitle(title: title, subtitle: subtitle),
@@ -153,6 +154,7 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
               ),
             if (inMenu.isNotEmpty)
               PopupMenuButton<VoidCallback>(
+                icon: const StubeIcon('more'),
                 tooltip: StubeTexts.ofScreen(context).moreActions,
                 onSelected: (run) => run(),
                 itemBuilder: (context) => <PopupMenuEntry<VoidCallback>>[

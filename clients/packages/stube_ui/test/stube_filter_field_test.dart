@@ -26,9 +26,15 @@ void main() {
     }
 
     final usual = await show(slim: false);
-    expect(find.byIcon(Icons.search), findsNothing);
+    expect(
+      find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'search'),
+      findsNothing,
+    );
     final slim = await show(slim: true);
-    expect(find.byIcon(Icons.search), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'search'),
+      findsOneWidget,
+    );
     expect(slim.height, lessThanOrEqualTo(usual.height));
     expect(slim.height, greaterThanOrEqualTo(48));
   });

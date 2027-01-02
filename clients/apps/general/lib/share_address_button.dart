@@ -22,7 +22,7 @@ mixin AddressSharing<T extends StatefulWidget> on State<T> {
     builder: (button) => IconButton(
       tooltip: label ?? HubTexts.ofScreen(button).shareAddress(appName),
       onPressed: enabled && !_sharing ? () => _share(button, address) : null,
-      icon: const Icon(Icons.share),
+      icon: const StubeIcon('share'),
     ),
   );
 

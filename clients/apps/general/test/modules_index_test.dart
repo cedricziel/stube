@@ -278,7 +278,9 @@ void main() {
     await tester.pumpAndSettle();
     final copy = find.descendant(
       of: find.byTooltip('Copy Music address'),
-      matching: find.byIcon(Icons.copy),
+      matching: find.byWidgetPredicate(
+        (w) => w is StubeIcon && w.name == 'copy',
+      ),
     );
     final button = Focus.of(tester.element(copy));
     button.requestFocus();
@@ -580,7 +582,8 @@ void main() {
     );
     final names = tester
         .widgetList<StubeIcon>(find.byType(StubeIcon))
-        .map((icon) => icon.name);
+        .map((icon) => icon.name)
+        .where((name) => name != 'copy' && name != 'share');
     expect(names, ['calendar', 'contacts']);
     expect({
       ...names.map(StubeIcon.sourceOf),
@@ -727,8 +730,14 @@ void main() {
     expect(find.text('Music'), findsNothing);
     expect(find.textContaining('/app/music'), findsNothing);
     expect(_openButton('Music'), findsNothing);
-    expect(find.byIcon(Icons.copy), findsOneWidget);
-    expect(find.byIcon(Icons.share), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'copy'),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'share'),
+      findsOneWidget,
+    );
     expect(opened, isEmpty);
   });
 
@@ -740,8 +749,14 @@ void main() {
         expect(find.text('Files'), findsOneWidget);
         expect(find.textContaining('/app/'), findsNothing);
         expect(find.text('Open in browser'), findsNothing);
-        expect(find.byIcon(Icons.copy), findsNothing);
-        expect(find.byIcon(Icons.share), findsNothing);
+        expect(
+          find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'copy'),
+          findsNothing,
+        );
+        expect(
+          find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'share'),
+          findsNothing,
+        );
       });
     }
 
@@ -761,8 +776,14 @@ void main() {
         expect(find.text('Files'), findsOneWidget);
         expect(find.textContaining('/app/'), findsNothing);
         expect(find.text('Open in browser'), findsNothing);
-        expect(find.byIcon(Icons.copy), findsNothing);
-        expect(find.byIcon(Icons.share), findsNothing);
+        expect(
+          find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'copy'),
+          findsNothing,
+        );
+        expect(
+          find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'share'),
+          findsNothing,
+        );
       });
     }
   });
@@ -1002,8 +1023,14 @@ void main() {
       await pumpLanding(tester, origin: Uri.parse('ftp://home.example.org'));
 
       expect(find.text('Files'), findsOneWidget);
-      expect(find.byIcon(Icons.copy), findsNothing);
-      expect(find.byIcon(Icons.share), findsNothing);
+      expect(
+        find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'copy'),
+        findsNothing,
+      );
+      expect(
+        find.byWidgetPredicate((w) => w is StubeIcon && w.name == 'share'),
+        findsNothing,
+      );
       expect(find.text('Open in browser'), findsNothing);
     });
 

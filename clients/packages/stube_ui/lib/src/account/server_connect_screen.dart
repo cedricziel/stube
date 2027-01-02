@@ -10,6 +10,7 @@ import '../layout/stube_choice_sheet.dart';
 import '../layout/stube_dialog.dart';
 import '../layout/touch_target.dart';
 import '../states/stube_message_block.dart';
+import '../stube_icon.dart';
 import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 import 'found_server_scope.dart';
@@ -296,7 +297,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
                 ? null
                 : IconButton(
                     tooltip: _says.copy(shownAddress(Uri.parse(origin))),
-                    icon: const Icon(Icons.copy),
+                    icon: const StubeIcon('copy'),
                     onPressed: () =>
                         Navigator.of(context)
                             .pop((address: origin, copy: true)),

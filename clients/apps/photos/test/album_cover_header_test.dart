@@ -478,7 +478,11 @@ void main() {
     accounts.add('kim');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
-    await tester.tap(find.byIcon(Icons.arrow_back).last);
+    await tester.tap(
+      find
+          .byWidgetPredicate((w) => w is StubeIcon && w.name == 'chevron-left')
+          .last,
+    );
     await settle(tester);
     expect(inRow(find.text('Shared with Kim')), findsOneWidget);
   });
@@ -494,7 +498,11 @@ void main() {
     fails = true;
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await settle(tester);
-    await tester.tap(find.byIcon(Icons.arrow_back).last);
+    await tester.tap(
+      find
+          .byWidgetPredicate((w) => w is StubeIcon && w.name == 'chevron-left')
+          .last,
+    );
     await settle(tester);
     expect(onlyYou, findsNothing);
     // What the person may do is still offered.

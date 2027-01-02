@@ -133,7 +133,9 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(TextField),
-        matching: find.byIcon(Icons.search),
+        matching: find.byWidgetPredicate(
+          (w) => w is StubeIcon && w.name == 'search',
+        ),
       ),
       findsOneWidget,
     );
