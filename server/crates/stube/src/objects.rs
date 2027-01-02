@@ -29,6 +29,8 @@ use stube_sdk::{
     RouteMeta, RouteSpec, ScopeLevel, SharedSpace, SummaryLine, TxScope, TxSource,
 };
 
+mod tag_subjects;
+
 /// The most IDs one resolve request accepts.
 pub const MAX_RESOLVE_IDS: usize = 100;
 
@@ -79,11 +81,12 @@ impl Api {
     /// Makes `ctx` the context its module's resolver runs in.
     pub fn register(&self, ctx: &ModuleCtx) {
         let module = ctx.module_id();
-        if self
-            .0
-            .contributions
-            .get::<Box<dyn ObjectResolver>>()
-            .any(|(owner, _)| owner == module)
+        if self.has_tag_subject(module)
+            || self
+                .0
+                .contributions
+                .get::<Box<dyn ObjectResolver>>()
+                .any(|(owner, _)| owner == module)
         {
             self.0
                 .contexts
@@ -249,6 +252,7 @@ impl Api {
         let ids: Vec<GlobalId> = ids.iter().filter(in_scope).cloned().collect();
         let (mut open, others) = self.resolve_summaries(principal, &ids).await?;
         let scope = TxScope::from_principal(principal)?;
+        open.extend(self.unresolved(&scope, principal, &others).await?);
         let mut asked = Vec::new();
         for (module, source) in self.0.contributions.get::<SearchSource>() {
             if source.summaries.is_none() || self.resolver(&source.type_name).is_some() {

@@ -1589,6 +1589,26 @@ impl stube_tags::Objects for Taggable {
             summaries_as_json(open)
         })
     }
+
+    fn original_type(&self, type_name: &str) -> Option<&'static str> {
+        self.objects.original_type(type_name)
+    }
+
+    fn originals<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        ids: &'a [stube_sdk::GlobalId],
+    ) -> stube_tags::Pairs<'a> {
+        Box::pin(self.objects.originals(principal, ids))
+    }
+
+    fn made_from<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        originals: &'a [stube_sdk::GlobalId],
+    ) -> stube_tags::Pairs<'a> {
+        Box::pin(self.objects.made_from(principal, originals))
+    }
 }
 
 /// Each summary as `SummaryDto` JSON, with the ID of its object.

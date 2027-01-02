@@ -13,7 +13,7 @@ pub const CONTENT_READS: &[&str] = &["files/file"];
 #[must_use]
 pub fn manifest() -> Manifest {
     Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-        .contract("^1.49")
+        .contract("^1.69")
         .content_reads(CONTENT_READS)
         .capabilities(&[
             Capability::Db,
@@ -47,7 +47,7 @@ mod tests {
 
         assert_eq!(manifest.id, "photos");
         assert_eq!(manifest.version, env!("CARGO_PKG_VERSION"));
-        assert_eq!(manifest.contract, "^1.49");
+        assert_eq!(manifest.contract, "^1.69");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.requires, [""; 0]);
         assert_eq!(manifest.protocols, [""; 0]);

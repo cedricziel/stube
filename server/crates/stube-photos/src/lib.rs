@@ -43,6 +43,7 @@ pub mod migrations;
 pub mod ml;
 mod motion;
 mod mounted;
+mod object_tags;
 mod pairing;
 mod pairing_apply;
 mod pairing_job;
@@ -146,6 +147,7 @@ impl Module for Photos {
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
         contributions
             .add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(assets::link::AssetResolver));
+        contributions.add::<Box<dyn stube_sdk::TagSubject>>(Box::new(object_tags::AssetTags));
         contributions.add(surface::surface());
         contributions.add(settings::schema());
         if let Some(intelligence) = &self.2 {

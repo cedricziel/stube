@@ -66,6 +66,8 @@ pub(crate) struct TaggedList {
 struct Place {
     added_at: OffsetDateTime,
     subject: String,
+    /// What got the tag, when it is made from the subject.
+    shown_as: Option<String>,
 }
 
 impl Place {
@@ -78,15 +80,39 @@ impl Place {
         Some(Self {
             added_at: OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?,
             subject: keyset["subject"].as_str()?.to_owned(),
+            shown_as: None,
         })
     }
 }
 
+/// Which objects to list.
+struct Only {
+    kind: Option<String>,
+    /// How the IDs start that the tags of such objects are on.
+    starts: Vec<String>,
+}
+
+impl Only {
+    fn new(handle: &ApiHandle, kind: Option<&str>) -> Result<Self, Problem> {
+        let mut starts = Vec::new();
+        if let Some(kind) = kind {
+            starts.push(start(kind)?);
+            if let Some(original) = handle.objects()?.original_type(kind) {
+                starts.push(start(original)?);
+            }
+        }
+        let kind = kind.map(str::to_owned);
+        Ok(Self { kind, starts })
+    }
+
+    fn holds(&self, id: &GlobalId) -> bool {
+        let is = |kind: &String| *kind == format!("{}/{}", id.module(), id.type_name());
+        self.kind.as_ref().is_none_or(is)
+    }
+}
+
 /// How the IDs of a type start.
-fn start(kind: Option<&str>) -> Result<String, Problem> {
-    let Some(kind) = kind else {
-        return Ok(String::new());
-    };
+fn start(kind: &str) -> Result<String, Problem> {
     let is_name = |name: &str| {
         let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c);
         !name.is_empty() && name.chars().all(allowed)
@@ -109,7 +135,7 @@ pub(crate) async fn list(
     id: &str,
     query: &ListQuery,
 ) -> Result<TaggedList, Problem> {
-    let start = start(query.kind.as_deref())?;
+    let only = Only::new(handle, query.kind.as_deref())?;
     let mut tags = Tags::open(ctx, principal).await?;
     let tag = tags.find(id).await?.id;
     tags.tx.commit().await?;
@@ -126,7 +152,7 @@ pub(crate) async fn list(
     };
     let limit = usize::try_from(query.page.limit().min(MAX_LIMIT))
         .map_err(|error| Problem::internal(&error))?;
-    let walk = walk(ctx, handle, principal, tag, &start, after, limit + 1);
+    let walk = walk(ctx, handle, principal, tag, &only, after, limit + 1);
     let mut found = tokio::time::timeout(AT_MOST, walk)
         .await
         .map_err(|error| {
@@ -157,24 +183,15 @@ async fn walk(
     handle: &ApiHandle,
     principal: &Principal,
     tag: Uuid,
-    start: &str,
+    only: &Only,
     mut after: Option<Place>,
     wanted: usize,
 ) -> Result<Vec<(Place, Value)>, Problem> {
     let mut found = Vec::new();
     let mut step = STEP;
     loop {
-        let places = batch(ctx, principal, tag, start, after.as_ref(), step).await?;
-        let ids: Vec<GlobalId> = places
-            .iter()
-            .filter_map(|place| place.subject.parse().ok())
-            .collect();
-        let mut open: BTreeMap<String, Value> = handle
-            .openable(principal, &ids)
-            .await?
-            .into_iter()
-            .map(|(id, summary)| (id.to_string(), summary))
-            .collect();
+        let places = batch(ctx, principal, tag, only, after.as_ref(), step).await?;
+        let mut open = forms(handle, principal, only, &places).await?;
         let is_last = places.len() < step;
         step = if open.len() < FEW { LONG_STEP } else { STEP };
         after = places.last().cloned();
@@ -192,13 +209,62 @@ async fn walk(
     }
 }
 
+/// What to show of each place, by its subject: what got the tag when the caller can open that,
+/// otherwise another form of it that they can open. A place without one is left out.
+async fn forms(
+    handle: &ApiHandle,
+    principal: &Principal,
+    only: &Only,
+    places: &[Place],
+) -> Result<BTreeMap<String, Value>, Problem> {
+    let tagged = places.iter().filter_map(|place| {
+        let tagged = place.shown_as.as_ref().unwrap_or(&place.subject);
+        Some((place.subject.clone(), tagged.parse().ok()?))
+    });
+    let mut shown = open_forms(handle, principal, only, tagged.collect()).await?;
+    let hidden = places
+        .iter()
+        .filter(|place| !shown.contains_key(&place.subject));
+    let originals: Vec<GlobalId> = hidden
+        .filter_map(|place| place.subject.parse().ok())
+        .collect();
+    // What is made from an object of the wanted type has another type.
+    let may_be_made = |id: &&GlobalId| only.kind.is_none() || !only.holds(id);
+    let asked: Vec<GlobalId> = originals.iter().filter(may_be_made).cloned().collect();
+    let made = handle.objects()?.made_from(principal, &asked).await?;
+    let itself = originals.into_iter().map(|id| (id.clone(), id));
+    let others = itself.chain(made);
+    let others = others.map(|(original, form)| (original.to_string(), form));
+    shown.extend(open_forms(handle, principal, only, others.collect()).await?);
+    Ok(shown)
+}
+
+/// The first of the `forms` of each subject that is to be listed and that the caller can open.
+async fn open_forms(
+    handle: &ApiHandle,
+    principal: &Principal,
+    only: &Only,
+    mut forms: Vec<(String, GlobalId)>,
+) -> Result<BTreeMap<String, Value>, Problem> {
+    forms.retain(|(_, id)| only.holds(id));
+    let ids: Vec<GlobalId> = forms.iter().map(|(_, id)| id.clone()).collect();
+    let open = handle.openable(principal, &ids).await?;
+    let mut shown = BTreeMap::new();
+    for (subject, id) in forms {
+        if let Some(summary) = open.get(&id) {
+            shown.entry(subject).or_insert_with(|| summary.clone());
+        }
+    }
+    Ok(shown)
+}
+
 /// The next items, whether the caller can open them or not. Each batch has a transaction of its
 /// own, because the resolvers open theirs.
 async fn batch(
     ctx: &ModuleCtx,
     principal: &Principal,
     tag: Uuid,
-    start: &str,
+    only: &Only,
     after: Option<&Place>,
     step: usize,
 ) -> Result<Vec<Place>, Problem> {
@@ -206,14 +272,16 @@ async fn batch(
         .begin(&stube_sdk::TxScope::from_principal(principal)?)
         .await?;
     let places = sqlx::query_as(
-        "SELECT added_at, subject FROM core.tag_items \
-         WHERE household_id = $1 AND tag_id = $2 AND starts_with(subject, $3) \
+        "SELECT added_at, subject, shown_as FROM core.tag_items \
+         WHERE household_id = $1 AND tag_id = $2 \
+           AND ($3 = '{}'::text[] \
+                OR EXISTS (SELECT FROM unnest($3) start WHERE starts_with(subject, start))) \
            AND ($4::timestamptz IS NULL OR (added_at, subject) < ($4, $5)) \
          ORDER BY added_at DESC, subject DESC LIMIT $6",
     )
     .bind(tx.household().uuid())
     .bind(tag)
-    .bind(start)
+    .bind(&only.starts)
     .bind(after.map(|place| place.added_at))
     .bind(after.map(|place| &place.subject))
     .bind(i64::try_from(step).map_err(|error| Problem::internal(&error))?)

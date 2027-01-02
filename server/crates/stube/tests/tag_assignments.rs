@@ -16,13 +16,16 @@ mod photos_tools;
 
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
-use stube_sdk::AccountId;
+use stube_authz::engine::Engine;
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
+use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
+use stube_sdk::scope::{TxScope, TxSource as _};
+use stube_sdk::{AccountId, CORE_ID, Principal};
 use uuid::Uuid;
 
 const ON: &str = "/api/v1/tag-assignments";
-const SCOPES: &str =
-    "core:read core:write files:read files:write photos:read contacts:read contacts:write";
+const SCOPES: &str = "core:read core:write files:read files:write photos:read music:read contacts:read contacts:write";
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const FORBIDDEN: &str = "urn:stube:problem:forbidden";
 const VALIDATION: &str = "urn:stube:problem:validation";
@@ -33,7 +36,8 @@ async fn server() -> Fixture {
     let tools: Vec<_> = tools.iter().map(|(k, v)| (&**k, &**v)).collect();
     let files = Box::new(stube_files::Files::default());
     let photos = Box::new(stube_photos::Photos::default());
-    Fixture::with_modules_and_env(vec![files, photos], &tools).await
+    let music = Box::new(stube_music::Music::default());
+    Fixture::with_modules_and_env(vec![files, photos, music], &tools).await
 }
 
 struct Person {
@@ -642,5 +646,222 @@ async fn a_foreign_cursor_is_refused() {
         assert_eq!(refused.problem(), VALIDATION, "{}", refused.text);
         assert_eq!(refused.status, 400);
     }
+    f.stop().await;
+}
+
+/// A file in the person's own space.
+fn file(f: &Fixture, who: &Person) -> Value {
+    let headers = [
+        ("Upload-Complete", "?1".to_owned()),
+        ("Upload-Length", "4".to_owned()),
+        ("Content-Type", "text/plain".to_owned()),
+    ];
+    let bytes = f.rest_with_headers(&who.rest, "POST", "/api/v1/uploads", &headers, Some("text"));
+    let spaces = f.rest(&who.rest, "GET", "/api/files/v1/spaces", None);
+    let file = json!({
+        "blob": bytes.body["blake3"], "parent": spaces.body["items"][0]["root"], "name": "a.txt"
+    });
+    who.post(f, "/api/files/v1/files", file)["id"].clone()
+}
+
+fn uuid(id: &Value) -> Uuid {
+    id.as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// Says that `object` has `relation` to `subject`, as the modules do.
+async fn relate(f: &Fixture, object: ObjectRef, relation: &'static str, subject: SubjectRef) {
+    let core = stube_authz::builtins::builtins();
+    let (files, photos) = (stube_files::authz::types(), stube_photos::authz::types());
+    let music = stube_music::authz::types();
+    let of = |module, types| std::iter::repeat(module).zip::<std::slice::Iter<'_, _>>(types);
+    let types = of(CORE_ID, core.iter())
+        .chain(of("files", files.iter()))
+        .chain(of("photos", photos.iter()))
+        .chain(of("music", music.iter()));
+    let engine = Engine::new(stube_authz::schema::compile(types).unwrap().into());
+    let scopes: Scopes = ["core:read"].into_iter().collect();
+    let owner = Principal::mint(PrincipalKind::User, Jti::new("tags"), scopes)
+        .with_account_id(f.account)
+        .with_household_id(f.home)
+        .with_membership_role(Role::Owner);
+    let source = stube_db::ModuleTxSource::new(f.db().clone(), "photos").unwrap();
+    let scope = TxScope::for_job(f.home, "photos.tags-test");
+    let mut tx = source.begin(&scope).await.unwrap();
+    let add = [TupleWrite::permanent(TupleKey::new(
+        object, relation, subject,
+    ))];
+    engine.write(&mut tx, &owner, &add, &[]).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// A photo or video that Photos made from `file`. Its version is newer than the file's, so that
+/// the event about the text file does not remove it.
+async fn asset(f: &Fixture, file: &Value, kind: &str) -> Value {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, kind, \
+         media_type, size, file_name, folder_path, state, taken_local, taken_at, taken_source) \
+         VALUES ($1, $2, $3, 99, 'managed', $4, 'image/jpeg', 4, 'private-name.jpg', 'Photos', \
+         'ready', '2026-07-12 10:00:00', '2026-07-12 10:00:00Z', 'exif')",
+    )
+    .bind(f.home)
+    .bind(id)
+    .bind(uuid(file))
+    .bind(kind)
+    .execute(&f.admin_pool().await)
+    .await
+    .unwrap();
+    let from = SubjectRef::new("files/file", uuid(file));
+    relate(f, ObjectRef::new("photos/asset", id), "source", from).await;
+    json!(format!("stube:photos:asset:{id}"))
+}
+
+/// What `made` from `file` and the file itself have in common.
+fn share_their_tags(f: &Fixture, anna: &Person, file: &Value, made: &Value) {
+    let (one, two) = (anna.tag(f, "One", false), anna.tag(f, "Two", true));
+    anna.put(f, &one, &[made]);
+    anna.put(f, &two, &[file, made]);
+    for object in [file, made] {
+        assert_eq!(anna.names(f, object), ["One", "Two"]);
+    }
+    let off = anna.change(f, json!({"objects": [file], "remove": [one]}));
+    assert_eq!(off.status, 200, "{}", off.text);
+    let off = anna.change(f, json!({"objects": [made], "remove": [two]}));
+    assert_eq!(off.status, 200, "{}", off.text);
+    for object in [file, made] {
+        assert_eq!(anna.names(f, object), Vec::<String>::new());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_and_its_file_have_the_same_tags() {
+    let f = server().await;
+    let anna = Person::owner(&f);
+    let file = file(&f, &anna);
+    let photo = asset(&f, &file, "photo").await;
+    share_their_tags(&f, &anna, &file, &photo);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_video_and_its_file_have_the_same_tags() {
+    let f = server().await;
+    let anna = Person::owner(&f);
+    let file = file(&f, &anna);
+    let video = asset(&f, &file, "video").await;
+    share_their_tags(&f, &anna, &file, &video);
+
+    // Tags name a video, but still nobody can make a link to it.
+    let ids = json!({"ids": [video]});
+    let resolved = f.rest(&anna.rest, "POST", "/api/v1/objects/resolve", Some(ids));
+    assert_eq!(resolved.body["not_found"], json!([video]));
+    let ben = Person::member(&f).await;
+    assert_eq!(ben.read(&f, &[&video])["not_found"], json!([video]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_track_and_its_file_have_the_same_tags() {
+    let f = server().await;
+    let anna = Person::owner(&f);
+    let file = file(&f, &anna);
+    let id = Uuid::now_v7();
+    // Newer than the file, as in `asset`.
+    sqlx::query(
+        "INSERT INTO m_music.tracks (household_id, id, file_id, file_version, space_id, \
+         folder_id, size, mime, folder_path, file_name, state, title, sort_title, title_key) \
+         VALUES ($1, $2, $3, 99, $2, $2, 4, 'audio/flac', 'Music', 'a.flac', 'indexed', 'A', 'a', \
+         'a')",
+    )
+    .bind(f.home)
+    .bind(id)
+    .bind(uuid(&file))
+    .execute(&f.admin_pool().await)
+    .await
+    .unwrap();
+    let from = SubjectRef::new("files/file", uuid(&file));
+    relate(&f, ObjectRef::new("music/track", id), "source", from).await;
+    let track = json!(format!("stube:music:track:{id}"));
+    share_their_tags(&f, &anna, &file, &track);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_seen_through_an_album_names_no_file() {
+    let f = server().await;
+    let (anna, ben) = (Person::owner(&f), Person::member(&f).await);
+    let file = file(&f, &anna);
+    let photo = asset(&f, &file, "photo").await;
+    let album = Uuid::now_v7();
+    let sees = SubjectRef::new("core/account", ben.account.uuid());
+    relate(&f, ObjectRef::new("photos/album", album), "viewer", sees).await;
+    let holds = SubjectRef::new("photos/album", album);
+    let held = ObjectRef::new("photos/asset", uuid(&photo));
+    relate(&f, held, "in_album", holds).await;
+
+    let (mine, ours) = (ben.tag(&f, "Mine", false), ben.tag(&f, "Ours", true));
+    let put = ben.put(&f, &mine, &[&photo, &file]);
+    assert_eq!(put["not_found"], json!([file]));
+    ben.put(&f, &ours, &[&photo]);
+
+    let path = |tag: &Value| format!("/api/v1/tags/{}/objects", tag.as_str().unwrap());
+    let mut list = f.rest(&ben.rest, "GET", &path(&mine), None);
+    assert_eq!(list.body["items"][0]["object"]["id"], photo);
+    list.text.push_str(&ben.read(&f, &[&photo]).to_string());
+    for secret in [
+        uuid(&file).to_string(),
+        "private-name".into(),
+        "a.txt".into(),
+    ] {
+        assert!(!list.text.contains(&secret), "{secret}: {}", list.text);
+    }
+    // The file has the household's tag for whoever can open it.
+    assert_eq!(anna.names(&f, &file), ["Ours"]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_is_listed_once() {
+    let f = server().await;
+    let anna = Person::owner(&f);
+    let (file, other) = (file(&f, &anna), anna.folder(&f, "Papers"));
+    let photo = asset(&f, &file, "photo").await;
+    let (flat, taxes) = (anna.tag(&f, "Flat", false), anna.tag(&f, "Taxes", false));
+    anna.put(&f, &flat, &[&photo]);
+    anna.put(&f, &flat, &[&file, &other]);
+    anna.put(&f, &taxes, &[&file]);
+
+    // As what got the tag first.
+    assert_eq!(anna.tagged(&f, &flat), [other, photo.clone()]);
+    assert_eq!(anna.tagged(&f, &taxes), [file.clone()].to_vec());
+    for tag in [&flat, &taxes] {
+        for (kind, form) in [("photos/asset", &photo), ("files/file", &file)] {
+            let path = format!("/api/v1/tags/{}/objects?type={kind}", tag.as_str().unwrap());
+            let list = f.rest(&anna.rest, "GET", &path, None);
+            assert_eq!(
+                list.body["items"].as_array().unwrap().len(),
+                1,
+                "{}",
+                list.text
+            );
+            assert_eq!(&list.body["items"][0]["object"]["id"], form);
+        }
+    }
+
+    // Without access to Photos it is the file.
+    let scopes = "core:read core:write files:read";
+    let rest = f.token("user", scopes, "/api", f.home);
+    let (account, files_only) = (f.account, rest);
+    let narrow = Person {
+        account,
+        rest: files_only,
+    };
+    assert!(narrow.tagged(&f, &flat).contains(&file));
     f.stop().await;
 }

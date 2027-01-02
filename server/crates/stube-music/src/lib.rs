@@ -33,6 +33,7 @@ pub mod migrations;
 mod mounted;
 /// Normalisation for metadata extracted from audio containers.
 pub mod normalise;
+mod object_tags;
 mod origin;
 pub mod ranged;
 pub mod resolve;
@@ -82,6 +83,7 @@ impl Module for Music {
             contributions.add(def);
         }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::TrackResolver));
+        contributions.add::<Box<dyn stube_sdk::TagSubject>>(Box::new(object_tags::TrackTags));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::AlbumResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::ArtistResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::PlaylistResolver));

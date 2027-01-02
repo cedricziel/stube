@@ -10,9 +10,9 @@ mod list;
 mod service;
 pub mod tools;
 
-pub use items::{ApiHandle, Objects};
+pub use items::{ApiHandle, Objects, Pairs};
 
-const MIGRATIONS: [Migration; 3] = [
+const MIGRATIONS: [Migration; 4] = [
     Migration {
         version: 1,
         name: "tags",
@@ -27,6 +27,11 @@ const MIGRATIONS: [Migration; 3] = [
         version: 3,
         name: "newest",
         sql: include_str!("../migrations/0003_newest.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "shown-as",
+        sql: include_str!("../migrations/0004_shown_as.sql"),
     },
 ];
 

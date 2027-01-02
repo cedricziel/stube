@@ -1,4 +1,4 @@
-package stube:core@1.68.0;
+package stube:core@1.69.0;
 
 // The language that the reader of an answer wants, for the few words a server writes itself.
 interface reader-language {          // host import

@@ -30,7 +30,7 @@ Scope `core`. Two stacked pull requests: put on and read, then the list. Require
 
 Scope `sdk`. Two stacked pull requests: what is made from a file, then moves and deletions. Requires: object-tags group 2 ("Put tags on things and list them"). Tags do not get lost or split before anyone uses them on photos and contacts.
 
-- [ ] 3.1 Start with `a_photo_and_its_file_have_the_same_tags`, `a_photo_seen_through_an_album_names_no_file`, `a_photo_is_listed_once` and `a_track_and_its_file_have_the_same_tags`. Add `TagSubject`, for Photos and Music.
+- [x] 3.1 Start with `a_photo_and_its_file_have_the_same_tags`, `a_photo_seen_through_an_album_names_no_file`, `a_photo_is_listed_once` and `a_track_and_its_file_have_the_same_tags`. Add `TagSubject`, for Photos and Music.
 - [ ] 3.2 Start with `a_trashed_file_comes_back_with_its_tags` and `a_file_deleted_for_good_leaves_no_row`. Add the subscriber for deletions.
 - [ ] 3.3 Start with `a_moved_contact_keeps_its_tags`, the same for an event and a task, `a_restored_contact_has_its_tags`, `nothing_is_left_after_30_days` and `a_module_moves_only_its_own_types`. Add `Capability::Tags` and the calls in Contacts, Calendar and Tasks. Contacts that come back depend on task 2.4 of `dav-writes-without-condition`.
 

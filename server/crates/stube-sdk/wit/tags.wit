@@ -1,0 +1,21 @@
+package stube:core@1.69.0;
+
+// What tags are on (change object-tags): an object made from one of another module, as a photo
+// from a file, has the tags of that one. IDs are global IDs, and at most 1000 come at once. The
+// guest checks no access; the host does.
+interface tags-types {
+  // The contribution record: one per `object-type` of the contributing module.
+  record tag-subject-type { object-type: string, original-type: string }
+  // An object and what it is made from, or the other way round, as the function says.
+  record tag-pair { asked: string, found: string }
+}
+
+interface tag-subject {              // guest export of a module contributing one
+  use tags-types.{tag-pair};
+  use types.{problem};
+  use search-types.{object-summary};
+  originals: func(object-type: string, ids: list<string>) -> result<list<tag-pair>, problem>;
+  made-from: func(object-type: string, originals: list<string>) -> result<list<tag-pair>, problem>;
+  // Objects that can have tags although the resolver of the type leaves them out.
+  unresolved: func(object-type: string, ids: list<string>) -> result<list<object-summary>, problem>;
+}

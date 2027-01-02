@@ -11,7 +11,7 @@ use stube_sdk::{Capability, Manifest};
 #[must_use]
 pub fn manifest() -> Manifest {
     Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION"))
-        .contract("^1.46")
+        .contract("^1.69")
         .capabilities(&[
             Capability::Db,
             Capability::Blobs,
@@ -35,7 +35,7 @@ mod tests {
         let manifest = manifest();
 
         assert_eq!(manifest.id, "music");
-        assert_eq!(manifest.contract, "^1.46");
+        assert_eq!(manifest.contract, "^1.69");
         assert!(manifest.default_enabled);
         assert!(
             manifest.requires.is_empty(),
@@ -61,8 +61,8 @@ mod tests {
         assert_eq!(manifest.content_reads, ["files/file"]);
 
         let compatibility = stube_sdk::semver::VersionReq::parse(manifest.contract).unwrap();
-        assert!(!compatibility.matches(&stube_sdk::semver::Version::new(1, 45, 99)));
-        assert!(compatibility.matches(&stube_sdk::semver::Version::new(1, 46, 0)));
+        assert!(!compatibility.matches(&stube_sdk::semver::Version::new(1, 68, 99)));
+        assert!(compatibility.matches(&stube_sdk::semver::Version::new(1, 69, 0)));
 
         let mut registry = stube_sdk::Registry::default();
         registry
