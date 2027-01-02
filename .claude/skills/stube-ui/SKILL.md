@@ -120,6 +120,7 @@ Svelte deprecates `{@const}`, `class:` and `use:`, and ESLint rejects them. Writ
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
 | `RestoreDialog` | What a person deleted and can restore: name, content, last day. Says when it loads, is empty or failed.          |
 | `RecentlyDeleted` | The **Recently deleted** list behind `RestoreDialog`: load pages, restore with one `Idempotency-Key` per row that stays after a lost answer, ask first for an earlier version, and say too late, full, unreadable or no access. Give it the calls, texts and `about` for a row. |
+| `SectionNav`  | The sections of an app: a sidebar (`side`) or a switch in a narrow title line (`bar`); `aria-current="page"`.      |
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
 | `LineHeights` | What a line of text needs now, so that the rows of a list grow with large text.                                    |
