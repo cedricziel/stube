@@ -53,6 +53,7 @@
   import AddToAlbum from "./AddToAlbum.svelte";
   import Download from "./Download.svelte";
   import MorePhotos from "./MorePhotos.svelte";
+  import { showInFiles } from "./asset.ts";
   import DayHeading from "./DayHeading.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import SelectionBar from "./SelectionBar.svelte";
@@ -1054,6 +1055,20 @@
                 ],
               hint: "F",
               onselect: () => void favouriteOne(asset),
+            },
+            {
+              id: "files",
+              label: windowTexts.details.showInFiles,
+              onselect: () =>
+                void showInFiles(
+                  api,
+                  asset,
+                  controller.signal,
+                  openFile,
+                  () => {
+                    shout(windowTexts.details.filesFailed);
+                  },
+                ),
             },
           ]
         : []),

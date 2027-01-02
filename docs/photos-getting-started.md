@@ -45,7 +45,7 @@ In a wider window, an open album has one bar: a back arrow to **Albums**, the al
 
 **Current main, unreleased:** not part of Photos 0.1.0, Build 3.
 
-1. In an open album, press and hold a photo, or open **More actions** (⋮) and choose **Select photos**. In Library, press and hold a photo or choose **Select**. With a mouse, right-click a photo to select it or to act on it alone; with a keyboard, press Shift+F10 or the menu key.
+1. In an open album, press and hold a photo, or open **More actions** (⋮) and choose **Select photos**. In Library, press and hold a photo or choose **Select**. With a mouse, right-click a photo to select it or to act on it alone; with a keyboard, press Shift+F10 or the menu key. For a photo from your own library, **Show in Files** in that menu opens Files with it.
 2. Tap the photos.
 3. Below the photos, choose **Share**, **Add to album**, **Remove from album**, or, on iPhone and iPad and in Hub on a Mac, **Save ZIP**. A ZIP needs two or more photos.
 

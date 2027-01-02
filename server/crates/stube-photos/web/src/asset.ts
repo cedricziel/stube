@@ -24,3 +24,21 @@ export async function fetchAsset(
 /** Whether no capture date is known, so that only the day of the file can be shown. */
 export const noCaptureDate = (details: AssetDetails): boolean =>
   details.sources.taken === "file-time";
+
+/** Opens the file of a photo in Files. Its id is read only now; `failed` is called when there is none to open. */
+export async function showInFiles(
+  api: ApiAccess,
+  asset: { readonly id: string },
+  signal: AbortSignal,
+  openFile: (fileId: string) => Promise<void>,
+  failed: () => void,
+): Promise<void> {
+  try {
+    const { source } = await fetchAsset(api, asset, signal);
+    if (signal.aborted) return;
+    if (source) await openFile(source.file);
+    else failed();
+  } catch {
+    if (!signal.aborted) failed();
+  }
+}
