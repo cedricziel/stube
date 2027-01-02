@@ -2697,6 +2697,7 @@ pub fn contribute(
     reason = "used as `map_err(storage)`, which passes the error by value"
 )]
 fn storage(error: sqlx::Error) -> SearchError {
+    stube_sdk::database::note(&error);
     SearchError::Storage(error.to_string())
 }
 
@@ -2705,6 +2706,7 @@ fn storage(error: sqlx::Error) -> SearchError {
     reason = "used as `map_err(db_error)`, which passes the error by value"
 )]
 fn db_error(error: sqlx::Error) -> String {
+    stube_sdk::database::note(&error);
     error.to_string()
 }
 

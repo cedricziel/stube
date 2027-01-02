@@ -63,7 +63,8 @@ fn failed() -> Problem {
 }
 
 // SQL diagnostics can include a contact's UID or a failing row.
-pub(crate) fn database_error(_: sqlx::Error) -> Problem {
+pub(crate) fn database_error(error: sqlx::Error) -> Problem {
+    stube_sdk::database::note(&error);
     Problem::core(CoreProblem::Internal)
 }
 

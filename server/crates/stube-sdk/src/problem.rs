@@ -244,6 +244,11 @@ impl Problem {
     /// A core problem with its fixed type, title and status.
     #[must_use]
     pub fn core(problem: CoreProblem) -> Self {
+        // A full database fails like anything else, and this is where every failure ends up.
+        if problem == CoreProblem::Internal && crate::database::full() {
+            return Self::core(CoreProblem::InsufficientStorage)
+                .with_extension("scope", crate::QuotaScope::Instance.as_str());
+        }
         Self::new(
             Cow::Borrowed(problem.type_uri()),
             problem.status(),
@@ -264,6 +269,7 @@ impl Problem {
             source = cause.source();
         }
         tracing::error!(error = %chain, "internal error");
+        crate::database::note(error);
         Self::core(CoreProblem::Internal)
     }
 

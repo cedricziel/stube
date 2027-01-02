@@ -16,6 +16,8 @@ pub mod conditional;
 pub mod content;
 pub mod contributions;
 pub mod ctx;
+#[doc(hidden)]
+pub mod database;
 pub mod dates;
 pub mod events;
 pub mod exports;

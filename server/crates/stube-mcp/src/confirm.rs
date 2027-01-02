@@ -127,6 +127,7 @@ impl PgNonces {
 }
 
 fn store_error(error: &sqlx::Error) -> Problem {
+    stube_sdk::database::note(error);
     tracing::error!(%error, "could not record an MCP confirmation");
     Problem::core(CoreProblem::Internal)
 }

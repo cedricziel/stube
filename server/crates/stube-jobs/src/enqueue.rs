@@ -384,6 +384,7 @@ pub(crate) fn payload_or_internal(error: sqlx::Error) -> JobError {
     reason = "used as `map_err(internal)`, which passes the error by value"
 )]
 pub(crate) fn internal(error: sqlx::Error) -> JobError {
+    stube_sdk::database::note(&error);
     tracing::error!(%error, "job query failed");
     JobError::Internal
 }

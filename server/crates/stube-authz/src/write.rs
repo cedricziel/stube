@@ -96,6 +96,7 @@ pub(crate) async fn audit(
 
 #[expect(clippy::needless_pass_by_value, reason = "used as `map_err(internal)`")]
 pub(crate) fn internal(error: sqlx::Error) -> AuthzError {
+    stube_sdk::database::note(&error);
     tracing::error!(%error, "authz store failure");
     AuthzError::Internal(error.to_string())
 }

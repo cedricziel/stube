@@ -287,7 +287,8 @@ pub(crate) enum PutWithoutCondition {
 }
 
 // A database diagnostic can contain the submitted event.
-fn database_error(_: sqlx::Error) -> Problem {
+fn database_error(error: sqlx::Error) -> Problem {
+    stube_sdk::database::note(&error);
     Problem::core(CoreProblem::Internal)
 }
 

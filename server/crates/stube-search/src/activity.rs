@@ -143,6 +143,7 @@ impl Activity for SearchService {
     reason = "used as map_err for SQLx failures"
 )]
 fn storage(error: sqlx::Error) -> ActivityError {
+    stube_sdk::database::note(&error);
     ActivityError::Storage(error.to_string())
 }
 

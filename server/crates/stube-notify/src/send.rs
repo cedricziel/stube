@@ -140,6 +140,7 @@ async fn mark_read(tx: &mut HouseholdTx, read: SubjectRead) -> Result<u64, Notif
 
 #[expect(clippy::needless_pass_by_value, reason = "used with `map_err`")]
 fn storage(error: sqlx::Error) -> NotifyError {
+    stube_sdk::database::note(&error);
     NotifyError::Storage(error.to_string())
 }
 

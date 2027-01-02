@@ -28,7 +28,7 @@ sha2.workspace = true
 sqlx = { workspace = true, features = ["derive", "postgres", "time", "uuid"] }
 thiserror = { workspace = true }
 time = { workspace = true, features = ["serde", "formatting", "parsing"] }
-tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
+tokio = { workspace = true, features = ["fs", "io-util", "rt", "sync"] }
 tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7", "serde"] }

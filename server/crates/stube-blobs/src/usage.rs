@@ -239,5 +239,6 @@ async fn lower_reserved(
     reason = "used as `map_err(backend)`, which passes the error by value"
 )]
 pub(crate) fn backend(error: sqlx::Error) -> BlobError {
+    stube_sdk::database::note(&error);
     BlobError::Backend(error.to_string())
 }

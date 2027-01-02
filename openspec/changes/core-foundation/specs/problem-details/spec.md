@@ -34,6 +34,11 @@ The core problem types SHALL be exactly these, with these statuses: `validation`
 - **WHEN** a handler fails with the core `insufficient-storage` problem
 - **THEN** the response status is `507` and `type` is `urn:stube:problem:insufficient-storage`
 
+#### Scenario: A database with no room
+
+- **WHEN** PostgreSQL reports `disk_full` (SQLSTATE 53100) while a request or tool call runs and it would answer `internal`
+- **THEN** it answers `insufficient-storage` with `scope` `instance`, nothing is saved, and the same request with the same idempotency key runs again once there is room
+
 #### Scenario: Idempotency key reused
 
 - **WHEN** a handler fails with the core `idempotency-key-reused` problem

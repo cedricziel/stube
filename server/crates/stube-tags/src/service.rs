@@ -393,6 +393,7 @@ fn name_key(name: &str) -> String {
 }
 
 fn failed(error: &sqlx::Error) -> Problem {
+    stube_sdk::database::note(error);
     let code = error
         .as_database_error()
         .and_then(sqlx::error::DatabaseError::code);

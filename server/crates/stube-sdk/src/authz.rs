@@ -732,7 +732,10 @@ impl AuthzError {
         match code.as_deref() {
             // `query_canceled` by the statement timeout, `lock_not_available`.
             Some("57014" | "55P03") => Self::Busy,
-            _ => Self::Internal(error.to_string()),
+            _ => {
+                crate::database::note(error);
+                Self::Internal(error.to_string())
+            }
         }
     }
 }

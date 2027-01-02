@@ -130,6 +130,7 @@ impl Row {
 }
 
 fn failed(error: sqlx::Error) -> Problem {
+    crate::database::note(&error);
     // A diagnostic can contain the name.
     drop(error);
     Problem::core(CoreProblem::Internal)

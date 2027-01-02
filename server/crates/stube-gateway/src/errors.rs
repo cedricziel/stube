@@ -33,6 +33,9 @@ pub fn with_error_rendering(router: Router) -> Router {
     router
         .layer(CatchPanicLayer::custom(panic_response))
         .layer(middleware::from_fn(render))
+        .layer(middleware::from_fn(|request: Request, next: Next| {
+            stube_sdk::database::watch(next.run(request))
+        }))
 }
 
 /// The panic message never reaches the client; the server's panic hook logs it.
