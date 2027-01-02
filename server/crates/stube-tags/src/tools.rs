@@ -8,6 +8,7 @@ use stube_sdk::mcp::{
 use stube_sdk::{CoreProblem, FieldError, ModuleCtx, Problem};
 
 use crate::items::{self, ApiHandle, MAX_CHANGES, MAX_OBJECTS, TagAssignments};
+use crate::list;
 use crate::service::{Replay, Tags};
 
 /// Lists the tags that exist for the caller.
@@ -23,6 +24,8 @@ const DELETE: &str = "delete_tag";
 const READ: &str = "read_tags";
 /// Puts tags on objects and takes them off.
 const PUT: &str = "tag_objects";
+/// Lists what has a tag.
+const FIND: &str = "list_tagged";
 
 const ID: &str =
     "^stube:core:tag:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
@@ -30,7 +33,7 @@ const ID: &str =
 /// Whether `action` is one of the tools for tags.
 #[must_use]
 pub fn has(action: &str) -> bool {
-    [LIST, CREATE, UPDATE, DELETE, READ, PUT].contains(&action)
+    [LIST, CREATE, UPDATE, DELETE, READ, PUT, FIND].contains(&action)
 }
 
 pub(crate) fn deleted() -> Value {
@@ -53,6 +56,11 @@ pub async fn call(
     if action == READ {
         let objects: Vec<String> = arguments(args["objects"].take())?;
         return answer(&items::read(ctx, handle, principal, &objects).await?);
+    }
+    if action == FIND {
+        let id: String = arguments(args["id"].take())?;
+        let query = arguments(args)?;
+        return answer(&list::list(ctx, handle, principal, &id, &query).await?);
     }
     if action == LIST {
         return answer(&Tags::open(ctx, principal).await?.list().await?);
@@ -189,6 +197,39 @@ fn assignments() -> Value {
     )
 }
 
+fn find() -> Result<ToolSpec, IncompleteTool> {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    ToolSpec::builder(
+        FIND,
+        "List what has a tag",
+        "Lists the files, photos, contacts and other objects that have a tag and that you can open, the newest tagged first. An object that you cannot open is left out without a word.",
+    )
+    .title_in("de", "Objekte mit einem Schlagwort auflisten")
+    .input_schema(object(
+        &json!({
+            "id": {"type": "string", "pattern": ID, "description": "The id from core_list_tags"},
+            "type": text("Only objects of this type, such as files/file, files/folder, photos/asset or contacts/card"),
+            "cursor": text("The next_cursor of the page before"),
+            "limit": {"type": "integer", "minimum": 1, "maximum": 200}
+        }),
+        &["id"],
+    ))
+    .output_schema(object(
+        &json!({
+            "items": {
+                "type": "array",
+                "items": object(&json!({"object": {"type": "object"}}), &["object"])
+            },
+            "next_cursor": {"type": ["string", "null"]}
+        }),
+        &["items", "next_cursor"],
+    ))
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/tags/{id}/objects")
+    .build()
+}
+
 fn object_tools() -> Result<[ToolSpec; 2], IncompleteTool> {
     let objects = json!({
         "type": "array",
@@ -316,5 +357,6 @@ pub(crate) fn specs() -> Result<Vec<ToolSpec>, IncompleteTool> {
         .build()?,
     ];
     specs.extend(object_tools()?);
+    specs.push(find()?);
     Ok(specs)
 }

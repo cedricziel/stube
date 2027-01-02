@@ -6442,6 +6442,7 @@ dependencies = [
  "sqlx",
  "stube-db",
  "stube-sdk",
+ "tokio",
  "tracing",
  "unicode-normalization",
  "utoipa",

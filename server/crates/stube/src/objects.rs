@@ -178,37 +178,41 @@ impl Api {
                 .get(module)
                 .cloned()
                 .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
-            let asked: BTreeSet<&GlobalId> = visible_ids.iter().collect();
-            match resolver.resolve(&ctx, &scope, &visible_ids).await {
-                Ok(found) => {
-                    for summary in found {
-                        if accepts(&summary, &asked) {
-                            summaries.insert(summary.id.clone(), summary);
+            // A module is never asked for more at once than `POST /objects/resolve` takes.
+            for ids_at_once in visible_ids.chunks(MAX_RESOLVE_IDS) {
+                let asked: BTreeSet<&GlobalId> = ids_at_once.iter().collect();
+                match resolver.resolve(&ctx, &scope, ids_at_once).await {
+                    Ok(found) => {
+                        for summary in found {
+                            if accepts(&summary, &asked) {
+                                summaries.insert(summary.id.clone(), summary);
+                            }
                         }
                     }
-                }
-                // A viewable row that no longer exists makes the batch `not-found`; retry
-                // the ids one at a time so the surviving objects still resolve.
-                Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {
-                    for id in &visible_ids {
-                        let asked = BTreeSet::from([id]);
-                        match resolver
-                            .resolve(&ctx, &scope, std::slice::from_ref(id))
-                            .await
-                        {
-                            Ok(found) => {
-                                for summary in found {
-                                    if accepts(&summary, &asked) {
-                                        summaries.insert(summary.id.clone(), summary);
+                    // A viewable row that no longer exists makes the batch `not-found`; retry
+                    // the ids one at a time so the surviving objects still resolve.
+                    Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {
+                        for id in ids_at_once {
+                            let asked = BTreeSet::from([id]);
+                            match resolver
+                                .resolve(&ctx, &scope, std::slice::from_ref(id))
+                                .await
+                            {
+                                Ok(found) => {
+                                    for summary in found {
+                                        if accepts(&summary, &asked) {
+                                            summaries.insert(summary.id.clone(), summary);
+                                        }
                                     }
                                 }
+                                Err(error)
+                                    if error.type_uri() == CoreProblem::NotFound.type_uri() => {}
+                                Err(error) => return Err(internal(&error)),
                             }
-                            Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {}
-                            Err(error) => return Err(internal(&error)),
                         }
                     }
+                    Err(error) => return Err(internal(&error)),
                 }
-                Err(error) => return Err(internal(&error)),
             }
         }
         self.name_owners(&scope, principal, &mut summaries).await;
@@ -269,8 +273,8 @@ impl Api {
                 asked.extend(group);
             }
         }
-        if !asked.is_empty() {
-            open.extend(search.search_summaries(principal, &asked).await?);
+        for ids_at_once in asked.chunks(MAX_RESOLVE_IDS) {
+            open.extend(search.search_summaries(principal, ids_at_once).await?);
         }
         Ok(open)
     }
