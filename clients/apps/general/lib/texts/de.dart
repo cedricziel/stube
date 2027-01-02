@@ -88,6 +88,12 @@ class GermanHubTexts extends HubTexts {
   String get unsavedTextLeft =>
       'Du bist abgemeldet, aber der ungespeicherte Text deiner Notizen konnte nicht von diesem Gerät gelöscht werden. Melde dich noch einmal an und ab, um ihn zu löschen.';
   @override
+  String get settingsOfYou => 'Du';
+  @override
+  String get settingsOfHome => 'Dieses Zuhause';
+  @override
+  String get settingsOfApp => 'Stube';
+  @override
   String get signedInUnnamed => 'Du bist angemeldet';
   @override
   String signedInAs(String name) => 'Angemeldet als $name';
@@ -692,6 +698,8 @@ class FormalGermanHubTexts extends GermanHubTexts {
   @override
   String get unsavedTextLeft =>
       'Sie sind abgemeldet, aber der ungespeicherte Text Ihrer Notizen konnte nicht von diesem Gerät gelöscht werden. Melden Sie sich noch einmal an und ab, um ihn zu löschen.';
+  @override
+  String get settingsOfYou => 'Sie';
   @override
   String get signedInUnnamed => 'Sie sind angemeldet';
   @override

@@ -268,7 +268,7 @@ void main() {
             final rows = tester.widgetList<ListTile>(
               find.byType(ListTile, skipOffstage: false),
             );
-            expect(rows, hasLength(11));
+            expect(rows, hasLength(13));
             final starts = {
               for (final row in rows)
                 tester.getTopLeft(find.byWidget(row.title!)).dx,

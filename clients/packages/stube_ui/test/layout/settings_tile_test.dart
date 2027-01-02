@@ -143,6 +143,34 @@ void main() {
     expect(taps, 1);
   });
 
+  testWidgets('an_empty_row_of_a_card_leaves_no_line', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: const Scaffold(
+          body: StubeSettingsGroup(
+            card: true,
+            children: <Widget>[
+              StubeValueTile(title: 'First'),
+              SizedBox.shrink(key: ValueKey('empty')),
+              StubeValueTile(key: ValueKey('last'), title: 'Last'),
+            ],
+          ),
+        ),
+      ),
+    );
+    RenderObject lineOf(String key) => tester.renderObject(
+      find
+          .ancestor(
+            of: find.byKey(ValueKey(key)),
+            matching: find.byType(CustomPaint),
+          )
+          .first,
+    );
+    expect(lineOf('empty'), isNot(paints..rect()));
+    expect(lineOf('last'), paints..rect());
+  });
+
   testWidgets(
     'a_value_row_gives_the_chevrons_room_to_the_words_at_large_text',
     (tester) async {

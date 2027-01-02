@@ -88,6 +88,7 @@ void main() {
   }
 
   Future<void> openChooser(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('Household'));
     await tester.tap(find.text('Household'));
     await tester.pumpAndSettle();
   }
@@ -137,15 +138,20 @@ void main() {
     expect(
       said,
       containsAllInOrder([
+        'Du',
         startsWith('Angemeldet als '),
+        'Sitzungen und Geräte',
+        'Anmeldungen prüfen oder ein anderes Gerät abmelden',
+        'Dieses Zuhause',
         'Haushalt',
         'Flat',
         'Mitglieder des Haushalts',
         'Personen und Rollen',
         'Apps',
         '2 eingeschaltet',
-        'Sitzungen und Geräte',
-        'Anmeldungen prüfen oder ein anderes Gerät abmelden',
+        'Link öffnen',
+        'Stube',
+        'Sprache',
         'Lizenzen',
         'Open-Source-Software und Schriften',
         'Abmelden',

@@ -22,8 +22,9 @@ class SignedInPage extends StatefulWidget {
     this.kept,
     this.onOpenNotes,
     this.intro,
-    this.household,
-    this.extra,
+    this.you = const [],
+    this.home = const [],
+    this.app = const [],
     super.key,
   });
 
@@ -48,11 +49,14 @@ class SignedInPage extends StatefulWidget {
   /// A sentence above the account, such as why the app has nothing else to show yet.
   final String? intro;
 
-  /// The row that shows and changes the household, between the account and Sign out.
-  final Widget? household;
+  /// The rows about the person, below the account.
+  final List<Widget> you;
 
-  /// A row below the account, such as the way to Settings → Modules.
-  final Widget? extra;
+  /// The rows about the household and its server, below the server's address.
+  final List<Widget> home;
+
+  /// The rows about the app on this device. The first one always shows.
+  final List<Widget> app;
 
   @override
   State<SignedInPage> createState() => _SignedInPageState();
@@ -141,73 +145,129 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
     });
   }
 
+  /// The server's name and address, with the ways to pass the address on.
+  Widget _server(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final server = widget.session.server;
+    final address = canonicalOrigin(server.origin).toString();
+    final name = server.info.name.trim();
+    final large = stubeLargeText(context);
+    final host = AddressText(
+      shownAddress(server.origin),
+      style: name.isEmpty
+          ? null
+          : theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+    );
+    final buttons = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        CopyAddressButton(
+          key: ValueKey(widget.session),
+          address: address,
+          enabled: !_busy,
+        ),
+        shareAddressButton(
+          address,
+          key: ValueKey((widget.session, _busy)),
+          enabled: !_busy,
+        ),
+      ],
+    );
+    final failed = _busy ? null : shareError(address);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsetsDirectional.only(
+            start: tokens.space4,
+            end: tokens.space1,
+          ),
+          leading: const StubeIcon('cloud'),
+          title: name.isEmpty ? host : Text(name),
+          subtitle: name.isEmpty ? null : host,
+          trailing: large ? null : buttons,
+        ),
+        // At large text the words need the room of the buttons.
+        if (large)
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space1),
+            child: buttons,
+          ),
+        if (failed != null)
+          Padding(
+            padding: EdgeInsets.only(
+              left: tokens.space4,
+              right: tokens.space4,
+              bottom: tokens.space3,
+            ),
+            child: failed,
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final text = Theme.of(context).textTheme;
     final says = HubTexts.of(context);
-    final session = widget.session;
-    final name = session.record.name?.trim() ?? '';
-    final address = canonicalOrigin(session.server.origin).toString();
-    final serverName = session.server.info.name.trim();
+    final name = widget.session.record.name?.trim() ?? '';
+    // Where the words of the cards start.
+    final beside = EdgeInsets.only(
+      left: tokens.space6,
+      top: tokens.space4,
+      right: tokens.space6,
+    );
     return StubeTranslated(
       child: Scaffold(
         body: StubeActionPage(
           divided: StubeScaffold.isWide(context),
+          inset: false,
           body: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (widget.intro case final intro?) ...<Widget>[
-                StubeMessageBlock.info(message: intro),
-                SizedBox(height: tokens.space4),
-              ],
-              Semantics(
-                header: true,
-                child: Text(
-                  name.isEmpty ? says.signedInUnnamed : says.signedInAs(name),
-                  style: text.titleLarge,
+              if (widget.intro case final intro?)
+                Padding(
+                  padding: beside,
+                  child: StubeMessageBlock.info(message: intro),
                 ),
-              ),
-              SizedBox(height: tokens.space2),
-              if (serverName.isNotEmpty)
-                Text(serverName, style: text.bodyLarge),
-              Row(
-                children: [
-                  Expanded(
-                    child: AddressText(
-                      shownAddress(session.server.origin),
-                      style: text.bodyMedium,
-                    ),
+              StubeSettingsGroup(
+                title: says.settingsOfYou,
+                card: true,
+                children: <Widget>[
+                  StubeValueTile(
+                    icon: 'user',
+                    title: name.isEmpty
+                        ? says.signedInUnnamed
+                        : says.signedInAs(name),
                   ),
-                  CopyAddressButton(
-                    key: ValueKey(widget.session),
-                    address: address,
-                    enabled: !_busy,
-                  ),
-                  shareAddressButton(
-                    address,
-                    key: ValueKey((widget.session, _busy)),
-                    enabled: !_busy,
-                  ),
+                  if (!_busy) ...widget.you,
                 ],
               ),
-              if (!_busy) ?shareError(address),
-              if (widget.household case final household?
-                  when !_busy) ...<Widget>[
-                SizedBox(height: tokens.space4),
-                household,
-              ],
-              if (widget.extra case final extra? when !_busy) ...<Widget>[
-                SizedBox(height: tokens.space4),
-                extra,
-              ],
-              if (_notice case final notice?) ...<Widget>[
-                SizedBox(height: tokens.space4),
-                Semantics(
-                  liveRegion: true,
-                  child: StubeMessageBlock.error(message: notice),
+              StubeSettingsGroup(
+                title: says.settingsOfHome,
+                card: true,
+                children: <Widget>[
+                  _server(context),
+                  if (!_busy) ...widget.home,
+                ],
+              ),
+              if (!_busy && widget.app.isNotEmpty)
+                StubeSettingsGroup(
+                  title: says.settingsOfApp,
+                  card: true,
+                  children: widget.app,
                 ),
-              ],
+              if (_notice case final notice?)
+                Padding(
+                  padding: beside,
+                  child: Semantics(
+                    liveRegion: true,
+                    child: StubeMessageBlock.error(message: notice),
+                  ),
+                ),
             ],
           ),
           actions: <Widget>[

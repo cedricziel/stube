@@ -3153,79 +3153,80 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           });
         }
       },
-      household: HouseholdSwitcher(
-        key: ValueKey(widget.session.record.accountKey),
-        session: widget.session,
-        httpClient: _http,
-        switchTo: _switchHousehold,
-        openMembers: (household) => _openAccountPage(household: household),
-        onSignInAgain: widget.onSignInAgain,
-        refused: _refused,
-        onAuthenticationFailure: _endSession,
-      ),
-      extra: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
+      you: [
+        StubeValueTile(
+          icon: 'key',
+          title: says.sessions,
+          value: says.sessionsMeaning,
+          onTap: _openAccountPage,
+        ),
+      ],
+      home: [
+        HouseholdSwitcher(
+          key: ValueKey(widget.session.record.accountKey),
+          session: widget.session,
+          httpClient: _http,
+          switchTo: _switchHousehold,
+          openMembers: (household) => _openAccountPage(household: household),
+          onSignInAgain: widget.onSignInAgain,
+          refused: _refused,
+          onAuthenticationFailure: _endSession,
+        ),
+        StubeValueTile(
+          icon: 'grid',
+          title: says.apps,
+          value: says.appsOn(enabled),
+          onTap: _openModules,
+        ),
+        if (searchable.isNotEmpty)
           StubeValueTile(
-            icon: 'grid',
-            title: says.apps,
-            value: says.appsOn(enabled),
-            onTap: _openModules,
+            icon: 'search',
+            title: says.searchHousehold,
+            value: searchable.length == 1
+                ? searchable.single
+                : says.both(
+                    searchable.take(searchable.length - 1).join(', '),
+                    searchable.last,
+                  ),
+            onTap: _searchHousehold,
           ),
-          if (searchable.isNotEmpty)
-            StubeValueTile(
-              icon: 'search',
-              title: says.searchHousehold,
-              value: searchable.length == 1
-                  ? searchable.single
-                  : says.both(
-                      searchable.take(searchable.length - 1).join(', '),
-                      searchable.last,
-                    ),
-              onTap: _searchHousehold,
-            ),
+        if (hostsFiles || hasAppAddress)
           StubeValueTile(
-            icon: 'key',
-            title: says.sessions,
-            value: says.sessionsMeaning,
-            onTap: _openAccountPage,
+            icon: 'link',
+            title: says.openLink,
+            value: says.openLinkMeaning(files: hostsFiles),
+            onTap: _openLink,
           ),
-          _placeTile(items),
-          _watchTile(items),
-          if (defaultTargetPlatform == TargetPlatform.macOS &&
-              widget.session.tokens.household != null)
-            StubeValueTile(
-              icon: 'cloud-off',
-              title: says.offlineFolder,
-              value: says.offlineFolderMeaning,
-              onTap: () => _openAccountPage(offline: true),
-            ),
-          if (hostsFiles &&
-              defaultTargetPlatform == TargetPlatform.macOS &&
-              widget.session.tokens.household != null)
-            StubeValueTile(
-              icon: 'download',
-              title: says.checkedCopy,
-              value: says.checkedCopyMeaning,
-              onTap: () => _openAccountPage(copy: true),
-            ),
-          if (hostsFiles || hasAppAddress)
-            StubeValueTile(
-              icon: 'link',
-              title: says.openLink,
-              value: says.openLinkMeaning(files: hostsFiles),
-              onTap: _openLink,
-            ),
-          BackupHealth(
-            key: ValueKey(widget.session),
-            session: widget.session,
-            httpClient: _http,
-            onAuthenticationFailure: _endSession,
+        BackupHealth(
+          key: ValueKey(widget.session),
+          session: widget.session,
+          httpClient: _http,
+          onAuthenticationFailure: _endSession,
+        ),
+      ],
+      app: [
+        const StubeLanguageTile(icon: 'language'),
+        _placeTile(items),
+        _watchTile(items),
+        if (defaultTargetPlatform == TargetPlatform.macOS &&
+            widget.session.tokens.household != null)
+          StubeValueTile(
+            icon: 'cloud-off',
+            title: says.offlineFolder,
+            value: says.offlineFolderMeaning,
+            onTap: () => _openAccountPage(offline: true),
           ),
-          const StubeLanguageTile(icon: 'language'),
-          const StubeLicensesTile(appName: 'Stube Hub'),
-        ],
-      ),
+        if (hostsFiles &&
+            defaultTargetPlatform == TargetPlatform.macOS &&
+            widget.session.tokens.household != null)
+          StubeValueTile(
+            icon: 'download',
+            title: says.checkedCopy,
+            value: says.checkedCopyMeaning,
+            onTap: () => _openAccountPage(copy: true),
+          ),
+        const StubeLicensesTile(appName: 'Stube Hub'),
+      ],
     );
     final byId = {for (final module in items) module.id: module};
     final covered = _signingOut || _switching != null;
