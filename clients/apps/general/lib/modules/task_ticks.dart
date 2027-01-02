@@ -207,9 +207,9 @@ class TaskTicks<T> extends ChangeNotifier {
         ..row = await send(tick.row, tick.key)
         .._state = _TickState.made;
     } on Object catch (error) {
-      // Dropped meanwhile.
-      if (!_all.contains(tick)) return;
       final why = refusal(tick.row, error);
+      // Dropped meanwhile, or by this refusal.
+      if (!_all.contains(tick)) return;
       // Sent twice, a refusal can also mean that the first one is still being made.
       final unknown = why == null || tick._again && await unchanged(tick.row);
       if (!_all.contains(tick)) return;
