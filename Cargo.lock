@@ -6324,6 +6324,7 @@ dependencies = [
  "stube-zip-stream",
  "tempfile",
  "thiserror 2.0.27",
+ "thumbhash",
  "time",
  "tokio",
  "tower",

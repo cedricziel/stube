@@ -30,6 +30,7 @@ stube-sandbox.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true
 thiserror = { workspace = true }
+thumbhash.workspace = true
 stube-xmp.workspace = true
 stube-zip-stream.workspace = true
 time = { workspace = true, features = ["formatting", "macros", "parsing"] }
