@@ -228,6 +228,9 @@ class _TasksState extends State<_Tasks> {
   final label = TextEditingController();
   final labelFocus = FocusNode();
 
+  /// Keeps the keyboard, the cursor and the undo history as the form around the field changes.
+  final labelField = GlobalKey();
+
   /// Whether the form for a new task is in use.
   bool adding = false;
 
@@ -1907,6 +1910,7 @@ class _TasksState extends State<_Tasks> {
     final large = stubeLargeText(context);
     final used = adding || weekly || label.text.trim().isNotEmpty;
     final field = TextField(
+      key: labelField,
       controller: label,
       focusNode: labelFocus,
       enabled: enabled,

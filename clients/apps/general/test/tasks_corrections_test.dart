@@ -396,6 +396,7 @@ void main() {
 
   /// The language of the running app, which a test can change under an open page.
   final spoken = ValueNotifier(StubeLanguage.english);
+  final scale = ValueNotifier(1.0);
   setUp(() async {
     phone = await Phone.create();
     final home = HouseholdServer();
@@ -433,12 +434,17 @@ void main() {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     spoken.value = language;
+    scale.value = textScale;
     await t.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: TextScaler.linear(textScale)),
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: scale,
+          builder: (context, scale, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
           child: ValueListenableBuilder(
             valueListenable: spoken,
             child: child,
@@ -813,6 +819,35 @@ void main() {
     expect(add, findsNothing);
     await press(t, field);
     expect(t.getTopLeft(add).dy, greaterThan(t.getBottomLeft(weekly).dy));
+  });
+
+  testWidgets('the field takes more words without a tap as its form changes', (
+    t,
+  ) async {
+    await open(t);
+    await press(t, find.byType(TextField));
+    Future<void> type(String text) async {
+      expect(t.testTextInput.hasAnyClients, isTrue, reason: text);
+      t.testTextInput.enterText(text);
+      await t.pumpAndSettle();
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        text,
+      );
+    }
+
+    await type('Rice\nBread');
+    await type('Rice\nBread\nEggs');
+    await press(t, find.text('Cancel'));
+    await type('Salt');
+    await type('Salt\nTea');
+    await press(t, find.text('Add 2 tasks'));
+    await type('Oil');
+    for (final size in [2.0, 1.0]) {
+      scale.value = size;
+      await t.pumpAndSettle();
+      await type('Oil $size');
+    }
   });
 
   testWidgets('a weekly task says when it is due', (t) async {
