@@ -72,6 +72,8 @@ pub struct Loaded {
     /// Filled with the module purge service once the core started; the purge route
     /// answers `not-ready` until then.
     module_purge: crate::module_purge::ApiHandle,
+    /// Filled once the core started; the household purge job answers `not-ready` until then.
+    household_purge: crate::household_purge_job::ApiHandle,
     /// Filled with the export service once the core started; the export routes answer
     /// `not-ready` until then.
     exports: crate::exports::ApiHandle,
@@ -225,6 +227,7 @@ impl Loaded {
             contributions,
             household_jobs,
             module_purge,
+            household_purge,
             egress,
             ..
         } = self;
@@ -287,6 +290,7 @@ impl Loaded {
         for (manifest, module) in order.iter().filter(|(m, _)| context_modules.contains(m.id)) {
             let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
             let context = crate::ctx::module_ctx(manifest, section, &services)?;
+            services.export_contexts.register(&context);
             contexts.insert(manifest.id, context.clone());
             if selected.contains(manifest.id) {
                 handlers.push((manifest.id, module, context));
@@ -302,9 +306,10 @@ impl Loaded {
                 .worker_context_ready(context)
                 .map_err(|source| WorkerContextError::Module { module: id, source })?;
         }
-        // The default queue carries the module purge.
+        // The default queue carries the module purge and the household purge.
         set_module_purge_api(
             &module_purge,
+            &household_purge,
             &services,
             &registry,
             &modules_config,
@@ -611,6 +616,7 @@ fn load_all(
         household_jobs,
         module_packages,
         module_purge,
+        household_purge,
         settings,
         exports,
         authz_http,
@@ -718,6 +724,7 @@ fn load_all(
         household_jobs,
         module_packages,
         module_purge,
+        household_purge,
         settings,
         exports,
         authz_http,
@@ -913,6 +920,7 @@ type CoreHandles = (
     crate::household_jobs::InstanceApiHandle,
     crate::module_packages::ApiHandle,
     crate::module_purge::ApiHandle,
+    crate::household_purge_job::ApiHandle,
     crate::settings::ApiHandle,
     crate::exports::ApiHandle,
     stube_authz::http::ApiHandle,
@@ -954,6 +962,7 @@ pub(crate) fn registry_with_core(
     let household_jobs = crate::household_jobs::InstanceApiHandle::default();
     let module_packages = crate::module_packages::ApiHandle::default();
     let module_purge = crate::module_purge::ApiHandle::default();
+    let household_purge = crate::household_purge_job::ApiHandle::default();
     let settings = crate::settings::ApiHandle::default();
     let exports = crate::exports::ApiHandle::default();
     let authz_http = stube_authz::http::ApiHandle::default();
@@ -970,6 +979,7 @@ pub(crate) fn registry_with_core(
         &household_jobs,
         &module_packages,
         &module_purge,
+        &household_purge,
         &settings,
         &exports,
         &authz_http,
@@ -994,6 +1004,7 @@ pub(crate) fn registry_with_core(
             household_jobs,
             module_packages,
             module_purge,
+            household_purge,
             settings,
             exports,
             authz_http,
@@ -1081,6 +1092,7 @@ pub(crate) fn core_module(
     household_jobs: &crate::household_jobs::InstanceApiHandle,
     module_packages: &crate::module_packages::ApiHandle,
     module_purge: &crate::module_purge::ApiHandle,
+    household_purge: &crate::household_purge_job::ApiHandle,
     settings: &crate::settings::ApiHandle,
     exports: &crate::exports::ApiHandle,
     authz_http: &stube_authz::http::ApiHandle,
@@ -1126,6 +1138,10 @@ pub(crate) fn core_module(
         .with_part(
             "module-purge",
             crate::module_purge::contribute(module_purge),
+        )
+        .with_part(
+            "household-purge",
+            crate::household_purge_job::contribute(household_purge),
         )
         .with_part("settings", crate::settings::contribute(settings))
         .with_part("exports", crate::exports::contribute(exports))
@@ -1261,6 +1277,7 @@ pub async fn serve(
         household_jobs,
         module_packages,
         module_purge,
+        household_purge,
         settings,
         exports,
         authz_http,
@@ -1419,6 +1436,7 @@ pub async fn serve(
     set_household_modules_api(&household_modules, &services);
     set_module_purge_api(
         &module_purge,
+        &household_purge,
         &services,
         &registry,
         &modules_config,
@@ -1704,14 +1722,21 @@ fn set_household_modules_api(
     ));
 }
 
-/// Fills the purge route's and job's handle.
+/// Fills the module purge route's and job's handle, and the household purge job's.
 fn set_module_purge_api(
     handle: &crate::module_purge::ApiHandle,
+    household_purge: &crate::household_purge_job::ApiHandle,
     services: &SharedServices,
     registry: &Registry,
     modules_config: &ModulesConfig,
     contributions: &Arc<AllContributions>,
 ) {
+    let _ = household_purge.set(crate::household_purge_job::Api::new(
+        services.db.clone(),
+        services.blobs.clone(),
+        Arc::clone(contributions),
+        services.export_contexts.clone(),
+    ));
     // A module the instance disables is not started, so a purge hook of it cannot run.
     let hooks_out_of_reach = registry
         .manifests()

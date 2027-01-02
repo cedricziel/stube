@@ -18,7 +18,7 @@ A household is due 30 days after the later of `deleted_at` and `tracked_since`. 
 4. **Rows.** See D3.
 5. **The household's row.** It goes last. Foreign keys without a cascade refuse it while access or MCP rows exist.
 
-Every step can be repeated. After a crash the row is still there with `purge_started_at`, and the next run starts again from step 2. A failure of one household does not stop the others.
+Every step can be repeated. After a crash the row is still there with `purge_started_at`, and the next run starts again from step 2. A failure of one household does not stop the others. The run then ends as failed, and the next day's run tries again; retrying at once as well would let the runs of several days pile up.
 
 Mounted folders: only Stube's rows about them go. The purge never calls a file operation on a mount. The mount's own setting can still list the household's ID, which says nothing about its content.
 
@@ -32,6 +32,8 @@ The sweep reads every table with a column `household_id` in the schema `core` an
 Rows go in batches of 1,000, each with its own commit, because a long write holds back the events of the whole server (#1355). Tables that refer to themselves or to each other go in one statement, which may take ten minutes instead of the usual 30 seconds. Such a table needs an index on the column that refers to it, or the check of the foreign key reads the whole household for each row; `m_files.nodes` gets one. 200,000 files and folders then take about 8 seconds.
 
 Deleting members and access rows writes new rows through triggers. So the sweep repeats until one pass finds every table empty. After ten passes it gives up, and the next run tries again.
+
+A few jobs of the whole server name a household in their input, such as the one that replays events to a new subscriber. The hourly clean-up deletes them 7 days after they succeeded and 30 days after they failed, so the sweep leaves them alone.
 
 ## D4. Undo
 
@@ -52,7 +54,7 @@ Mail and push are not built yet. They are jobs, and the claim query takes none o
 
 ## D5. Log
 
-One line when the purge of a household starts and one when it ends, with the household's ID and counts of rows, tables and files. No name and no content. A failure names the step and the table.
+One line when the purge of a household starts and one when it ends, with the household's ID and counts of rows, tables and files. No name and no content. A failure names the step, the table and the kind of error, in every run.
 
 ## D6. Data
 

@@ -15,6 +15,7 @@ pub mod exports;
 pub mod household_jobs;
 pub mod household_modules;
 pub mod household_purge;
+pub mod household_purge_job;
 mod instance_audit;
 pub mod instance_settings;
 mod mcp_dispatch;
