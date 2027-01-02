@@ -13,6 +13,8 @@ export const en = {
     `${String(count)} ${count === 1 ? "track" : "tracks"}`,
   play: "Play",
   playAlbum: "Play album",
+  back: "Back",
+  various: "Various artists",
   /** A track without a title has only its button. */
   playOne: (title: string | null | undefined) => `Play ${title ?? "track"}`,
   pauseOne: (title: string | null | undefined) => `Pause ${title ?? "track"}`,

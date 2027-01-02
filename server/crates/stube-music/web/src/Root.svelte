@@ -30,7 +30,7 @@
   import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
   import { artworkUrl } from "./artwork.ts";
-  import { clock, type Now, type PlayerHandle } from "./player.ts";
+  import { clock, lasting, type Now, type PlayerHandle } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
   let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } =
@@ -97,7 +97,7 @@
       tracks.map((track) => ({
         id: track.id,
         title: track.title ?? "",
-        artists: track.artists?.map((a) => a.name).join(", ") ?? "",
+        artists: names(track.artists),
         album: track.album?.title ?? (from?.discs ? from.title : "") ?? "",
         artwork: track.album?.artwork ?? from?.artwork ?? null,
       })),
@@ -112,6 +112,39 @@
   $effect(() => {
     ctx.window.setTitle(name ? `${t.app} · ${name}` : t.app);
   });
+
+  const names = (artists: Entry["artists"]) =>
+    artists?.map((artist) => artist.name).join(", ") ?? "";
+  /** Who is on every song of the album, or that it is by many. */
+  const by = $derived.by(() => {
+    const [first, ...others] = albumTracks.flatMap(({ artists }) =>
+      artists?.length ? [artists] : [],
+    );
+    const everywhere = first?.filter((artist) =>
+      others.every((artists) => artists.some(({ id }) => id === artist.id)),
+    );
+    return everywhere?.length === 0 ? t.various : names(everywhere);
+  });
+  /** Under the name of an album: who made it, and what it is like. */
+  const about = $derived.by(() => {
+    if (!detail?.discs) return [detail?.year];
+    return [
+      by,
+      [
+        detail.year,
+        tracks(detail.track_count),
+        detail.duration_ms && lasting(detail.duration_ms, ctx.session.locale),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ];
+  });
+
+  /** The list they came from, and what they opened one after another from there. */
+  let trail: string[] = [];
+  function goBack() {
+    ctx.navigate(trail.at(-2) ?? "/" + collection);
+  }
 
   const searchId = $props.id();
   /** The songs are what can be searched, so from elsewhere it leads to them. */
@@ -427,6 +460,13 @@
     const candidate = match?.params["id"];
     leave(candidate ?? "");
     const kind = match?.pattern.split("/")[1] ?? "";
+    const here =
+      route.path + (route.query.size ? "?" + route.query.toString() : "");
+    if (!candidate) trail = [here];
+    // Only an address that leads on to the track.
+    else if (kind === "play") trail = [];
+    else if (trail.at(-2) === here) trail.pop();
+    else if (trail.at(-1) !== here) trail.push(here);
     file =
       candidate &&
       kind === "play" &&
@@ -522,8 +562,10 @@
     {/if}
     <span class="row">
       <span class="title">{item.title ?? item.name}</span>
-      {#if item.artists?.length}<span>
-          {item.artists.map((a) => a.name).join(", ")}
+      {#if item.artists?.length}<span
+          class={{ same: names(item.artists) === by }}
+        >
+          {names(item.artists)}
         </span>
       {:else if item.year}<span>{item.year}</span>
       {:else if item.track_count !== undefined}<span>
@@ -570,8 +612,12 @@
 {/snippet}
 
 {#snippet bar()}
-  <header>
-    <div class="switch">{@render nav("bar")}</div>
+  <header class={{ opened: id || file }}>
+    {#if id || file}
+      <IconButton label={t.back} icon="chevron-left" onclick={goBack} />
+    {:else}
+      <div class="switch">{@render nav("bar")}</div>
+    {/if}
     <h1>
       {sections.find((view) => view.id === collection)?.label ?? t.app}
     </h1>
@@ -646,7 +692,7 @@
             {/if}
             <div class="about">
               <h2>{detail.title ?? detail.name}</h2>
-              {#if detail.year}<p>{detail.year}</p>{/if}
+              {#each about.filter(Boolean) as line (line)}<p>{line}</p>{/each}
               <div>
                 {#if albumTracks.length}
                   <Button
@@ -790,12 +836,14 @@
     min-width: 0;
   }
   h1 {
+    flex: 1;
+    min-width: 0;
     margin: 0;
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
   }
   @container music not ((min-width: 560px) and (min-width: 35rem)) {
-    h1 {
+    header:not(.opened) h1 {
       position: absolute;
       inline-size: 1px;
       block-size: 1px;
@@ -838,25 +886,33 @@
   .head {
     display: flex;
     flex-wrap: wrap;
-    align-items: end;
+    align-items: center;
     gap: var(--space-4);
   }
   .about {
     /* Beside the cover where there is room, else below it, however long the title is. */
-    flex: 1 1 calc(var(--space-16) * 2.5);
+    flex: 1 1 10em;
     display: grid;
     justify-items: start;
-    gap: var(--space-2);
+    gap: var(--space-1);
     min-width: 0;
   }
   .large {
     inline-size: calc(var(--space-16) * 3.5);
     max-inline-size: 100%;
   }
+  @container (min-width: 560px) and (min-width: 35rem) {
+    .head {
+      margin-block-end: var(--space-2);
+    }
+  }
   /* A phone keeps the title and the first tracks in sight. */
   @container (max-width: 30rem) {
+    .head {
+      gap: var(--space-3);
+    }
     .large {
-      inline-size: calc(var(--space-16) * 2);
+      inline-size: calc(var(--space-16) * 1.75);
     }
   }
   /* Rows reach into the margin, so that their words start where the headings do. */
@@ -936,6 +992,12 @@
     color: var(--ink);
     font: var(--type-body);
   }
+  /* The top of the album's page has said it already. */
+  @container not ((min-width: 560px) and (min-width: 35rem)) {
+    .same {
+      display: none;
+    }
+  }
   /* As in the list of Files: one line, with the artist in a column of its own. */
   @container (min-width: 560px) and (min-width: 35rem) {
     .row {
@@ -964,6 +1026,16 @@
   h2,
   h3 {
     margin: 0;
+  }
+  h2 {
+    font: var(--type-title);
+    letter-spacing: var(--type-title-tracking);
+  }
+  .about > p {
+    color: var(--ink-muted);
+  }
+  .about > div {
+    margin-block-start: var(--space-1);
   }
   /* Only a few words fit on a line: the text is large for the window. */
   @container (max-width: 14em) {

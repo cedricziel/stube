@@ -91,6 +91,8 @@ test("music_library_navigation", async () => {
   await click(track.title);
   await ui.findByText(track.file_name);
   expect(ctx.calls.navigate.at(-1)?.path).toBe("/track/" + track.id);
+  // Back to the album, the artist and the artists.
+  for (let n = 0; n < 3; n++) await view("Back");
   await view("Tracks");
   await ui.findByText("No tracks yet");
   fireEvent.click(ui.getByRole("button", { name: "Search tracks" }));
