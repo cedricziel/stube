@@ -60,6 +60,9 @@ class _Server extends NativeServer {
   int status = 200;
   String problem = 'conflict';
 
+  /// Answers writes that [gate] held with this status.
+  int lateStatus = 200;
+
   /// Who can edit the household.
   var members = ['Sam', 'Alex'];
 
@@ -335,6 +338,12 @@ class _Server extends NativeServer {
     }
     await gate?.future;
     if (lose) throw http.ClientException('lost');
+    if (lateStatus != 200) {
+      return _json({
+        'type': 'urn:stube:problem:$problem',
+        'status': lateStatus,
+      }, lateStatus);
+    }
     return _json(reply);
   }
 }
@@ -886,7 +895,10 @@ void main() {
       expect(ticked(t, 'Salt'), isFalse);
 
       server.lose = false;
-      await tap(t, 'Retry');
+      // The second tap comes before the button is gone.
+      await t.tap(find.text('Retry'));
+      await t.tap(find.text('Retry'));
+      await t.pumpAndSettle();
       // The server knew the key of the first one.
       expect(server.writes, [
         'PUT shopping/milk/checked',
@@ -953,7 +965,7 @@ void main() {
                 : signedOut == 1,
             what: leaving,
           );
-          if (refused) server.status = 409;
+          if (refused) server.lateStatus = 409;
           answer();
           for (var i = 0; i < 10; i++) {
             await t.pump(const Duration(milliseconds: 100));

@@ -1099,7 +1099,10 @@ class _TasksState extends State<_Tasks> {
   }
 
   void retryTick() {
-    if (!isTooOld(ticks.lost!.started)) return ticks.retry();
+    // A second tap can come before the button is gone.
+    final lost = ticks.lost;
+    if (lost == null) return;
+    if (!isTooOld(lost.started)) return ticks.retry();
     ticks.drop();
     unawaited(refresh(message: says.retryExpired));
   }
