@@ -110,7 +110,7 @@ export function renderTokensCss(sources: Sources): string {
       // Specificity (0,2,0) and after the dark rules, so overrides win over system dark too;
       // nested themed subtrees declare their own values, so they get the overrides as well.
       rule(
-        ':root[data-contrast="more"],\n:root[data-contrast="more"] [data-theme]',
+        ':root[data-contrast="more"],\n[data-contrast="more"] [data-theme]',
         more,
       ),
       `@media (prefers-contrast: more) {\n${rule(':root:not([data-contrast="normal"]),\n  :root:not([data-contrast="normal"]) [data-theme]', more, "  ")}}\n`,

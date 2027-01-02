@@ -146,6 +146,8 @@
   }
 
   const failed = new SvelteSet<string>();
+  /** The preview that has been drawn, so that no blurred edge stays around it. */
+  let arrived = $state.raw<string | null>(null);
   /** The video that could not be played; shown as its poster until the member navigates. */
   let unplayable = $state<string | null>(null);
   const panelId = $props.id();
@@ -1032,6 +1034,7 @@
   bind:open
   fullscreen
   fill
+  tone="media"
   title={asset ? assetLabel(asset, locale, texts) : texts.viewer.photo}
   description={asset
     ? [
@@ -1051,6 +1054,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="stage"
+          data-theme="dark"
           onpointerdown={swipeStart}
           onpointerup={swipeEnd}
           onpointercancel={swipeEnd}
@@ -1093,7 +1097,7 @@
                   <span>{texts.asset.previewUnavailable}</span>
                 </div>
               {:else}
-                {#if placeholder}
+                {#if placeholder && arrived !== src}
                   <img
                     class="placeholder"
                     src={placeholder}
@@ -1106,6 +1110,7 @@
                     class="preview"
                     {src}
                     alt={assetLabel(asset, locale, texts)}
+                    onload={() => (arrived = src)}
                     onerror={() => failed.add(src)}
                   />
                 {/if}
@@ -1450,8 +1455,8 @@
     position: relative;
     display: grid;
     place-items: center;
-    background: var(--surface-sunken);
     border-radius: var(--radius-md);
+    color: var(--ink);
     overflow: hidden;
     /* A sideways swipe is the viewer's; up and down and the pinch zoom stay the browser's. */
     touch-action: pan-y pinch-zoom;

@@ -339,6 +339,20 @@ A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active ti
 - **WHEN** a member opens a video
 - **THEN** the viewer shows its player with the preview image as the poster, and nothing plays until the member starts it
 
+### Requirement: A photo lies on a dark ground
+
+The viewer SHALL show a photo or a video on the dark media ground in the light and the dark theme, with words and controls around it of at least 4.5:1 contrast. Details SHALL keep the theme of the app. Once the preview is drawn, nothing of its blurred placeholder SHALL be left around it. With more contrast chosen, the words on the dark ground SHALL get it too.
+
+#### Scenario: The light theme
+
+- **WHEN** a member with the light theme opens a photo and its details
+- **THEN** the photo, its title and the controls are on the dark ground, and the details are on a light one
+
+#### Scenario: A photo that has arrived
+
+- **WHEN** the preview of a photo with a placeholder has loaded
+- **THEN** only the dark ground is beside the photo
+
 ### Requirement: Canonical module-qualified routes open an asset and an album
 
 The bundle SHALL open the routes the Photos client surface publishes, module-relative: `/asset/{id}` shows that one asset in the viewer over the timeline, and `/album/{id}` shows that album as `/albums/{id}` does. `{id}` is the global id of the route's own kind as one path segment, read once. The old `/albums`, `/albums/{id}` and timeline paths SHALL keep working unchanged.

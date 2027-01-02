@@ -4,6 +4,7 @@ import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type LoaderOptions, ModuleLoader } from "../../src/loader/loader.ts";
 import ModuleView from "../../src/loader/ModuleView.svelte";
+import tokens from "../../../packages/tokens/dist/tokens.css?url";
 import type { ManifestModule } from "../../src/boot/types.ts";
 
 const urls: string[] = [];
@@ -50,6 +51,7 @@ function show(
   windowId = "w_1",
   unmountTimeoutMs = 5_000,
   mountTimeoutMs?: number,
+  contrast: ModuleContext["theme"]["contrast"] = "normal",
 ) {
   const target = document.createElement("div");
   document.body.append(target);
@@ -61,7 +63,12 @@ function show(
     mountTimeoutMs,
     context: (signal: AbortSignal): ModuleContext => {
       const test = createTestContext({ module });
-      ctx = { ...test, signal, window: { ...test.window, id: windowId } };
+      ctx = {
+        ...test,
+        signal,
+        theme: { ...test.theme, contrast },
+        window: { ...test.window, id: windowId },
+      };
       return ctx;
     },
     onclose: vi.fn(),
@@ -236,6 +243,39 @@ describe("module loader", () => {
       link.remove();
       style.remove();
     }
+  });
+
+  it("a_dark_part_of_a_module_has_more_contrast_when_the_page_has", async () => {
+    const loader = loaderWith(undefined, undefined, () => [
+      Object.assign(document.createElement("link"), {
+        rel: "stylesheet",
+        href: tokens,
+      }),
+    ]);
+    const code = `export function mount(el, ctx) {
+      el.innerHTML = '<p data-theme="dark" style="color: var(--ink-muted)">Words</p>';
+      return { unmount() {} };
+    }`;
+    const colours: string[] = [];
+    for (const contrast of ["normal", "more"] as const) {
+      const view = show(
+        moduleWith("dark", code),
+        loader,
+        "w_1",
+        5_000,
+        undefined,
+        contrast,
+      );
+      const words = await vi.waitFor(() => {
+        const found = view.target
+          .querySelector(".host")
+          ?.shadowRoot?.querySelector("p");
+        if (!found) throw new Error("not mounted");
+        return found;
+      });
+      colours.push(getComputedStyle(words).color);
+    }
+    expect(colours).toEqual(["rgb(184, 173, 160)", "rgb(242, 236, 228)"]);
   });
 
   it("slow_unmount_times_out", async () => {
