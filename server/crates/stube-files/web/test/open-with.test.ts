@@ -118,6 +118,7 @@ const MODULES = {
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -306,6 +307,7 @@ describe("Open with", () => {
   });
 
   it("basic_image_preview_keeps_the_safe_blob_path", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo");
     const { el, ctx } = open(`/file/${PHOTO.id}`, {
       [nodePath(PHOTO.id)]: PHOTO,
       [content(PHOTO.id)]: () => new Response(new Uint8Array([0xff, 0xd8])),

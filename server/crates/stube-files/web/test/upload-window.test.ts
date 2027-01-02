@@ -1,6 +1,6 @@
 import type { ApiAccess } from "@stube/sdk";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "./mount.ts";
 import { axeViolations } from "./axe.ts";
 import { uploads } from "../src/upload.ts";
@@ -25,6 +25,7 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
   await uploads.idle();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -276,6 +277,7 @@ describe("Offline notes", () => {
   }
 
   it("edits_local_directions", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:map");
     const { ui, server } = await edit();
     const map = new File(["map"], "map.png", { type: "image/png" });
     fireEvent.change(ui.getByLabelText("Map or photo"), {
