@@ -62,6 +62,7 @@ void main() {
   final progress = <int>[];
   late int status, finalStatus, live, server;
   late bool active, allow, loseReply, hidden;
+  late String finalBody;
   late String identity, entry;
   late List<String> events, keys, bodies;
   void Function()? duringConsent, duringCheck, afterTransfer;
@@ -81,6 +82,7 @@ void main() {
     };
     status = 204;
     finalStatus = 200;
+    finalBody = '{}';
     live = 2;
     server = 1;
     active = allow = true;
@@ -146,7 +148,7 @@ void main() {
           bodies.add(request.body);
           if (finalStatus == 200) server = 2;
           if (loseReply) throw http.ClientException('lost reply');
-          return http.Response('{}', finalStatus);
+          return http.Response(finalBody, finalStatus);
         }),
         hold,
       ),
@@ -203,6 +205,53 @@ void main() {
     expect(uploads.requests('PATCH').last.body, [2]);
     expect(keys.single, jsonEncode(draft.key));
   });
+
+  String full(String? scope) => jsonEncode({
+    'type': 'urn:stube:problem:insufficient-storage',
+    'title': 'Insufficient storage',
+    'status': 507,
+    'scope': ?scope,
+  });
+
+  test('an_upload_without_room_says_which_storage_is_full', () async {
+    uploads.intercept = (request) => request.method == 'PATCH'
+        ? http.StreamedResponse(
+            Stream.value(utf8.encode(full('household'))),
+            507,
+            headers: {'content-type': 'application/problem+json'},
+          )
+        : null;
+    expect(await run(), EditOutcome.noSpace);
+    expect(edit.fullScope, 'household');
+    expect(keys, isEmpty);
+    expect((await OfflineDraft.restore(base))!.matches([2]), isTrue);
+  });
+
+  test('a_replacement_without_room_says_so_and_can_be_sent_again', () async {
+    finalStatus = 507;
+    finalBody = full('instance');
+    expect(await run(), EditOutcome.noSpace);
+    expect(edit.fullScope, 'instance');
+    expect((await OfflineDraft.restore(base))!.matches([2]), isTrue);
+    finalStatus = 200;
+    finalBody = '{}';
+    expect(await edit.attempt(), EditOutcome.verified);
+    expect(edit.fullScope, isNull);
+    expect(keys.toSet(), hasLength(1));
+  });
+
+  for (final (name, body) in [
+    ('no_scope', full(null)),
+    ('an_unknown_scope', full('moon')),
+    ('no_problem', 'full'),
+  ]) {
+    test('a_507_with_${name}_names_no_storage', () async {
+      finalStatus = 507;
+      finalBody = body;
+      expect(await run(), EditOutcome.noSpace);
+      expect(edit.fullScope, isNull);
+    });
+  }
 
   for (final code in [307, 401, 403, 410, 503]) {
     test('append_${code}_does_not_redirect_restart_or_retry', () async {

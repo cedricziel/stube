@@ -1,5 +1,6 @@
 <script lang="ts">
   import { type ModuleContext, ProblemError } from "@stube/sdk";
+  import { INSUFFICIENT_STORAGE } from "@stube/upload";
   import {
     Button,
     Dialog,
@@ -298,10 +299,13 @@
     } catch (error) {
       const there = existingFolder(error);
       if (!there) {
-        notice = t.notMade(
-          PAPERWORK,
-          error instanceof ProblemError ? error.title : null,
-        );
+        notice =
+          error instanceof ProblemError && error.type === INSUFFICIENT_STORAGE
+            ? t.notMadeFull(PAPERWORK, error)
+            : t.notMade(
+                PAPERWORK,
+                error instanceof ProblemError ? error.title : null,
+              );
         return undefined;
       }
       // Made meanwhile, and perhaps shared: who can see it has to be on the page first.

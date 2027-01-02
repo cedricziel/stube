@@ -1,3 +1,4 @@
+import { upload } from "./upload-de.ts";
 import type { BillsTexts } from "./bills-en.ts";
 
 /** Bills that only this person can read, in German; `bills-de-formal.ts` has what differs. */
@@ -48,6 +49,7 @@ export const bills: BillsTexts = {
     encrypted:
       "In „Eigene Dateien“ kommen nur das verschlüsselte Foto und der verschlüsselte Text. Bewahre eine Kopie deines Schlüssels auf.",
     save: "Rechnung verschlüsselt speichern",
+    full: (problem) => upload.noSpace(problem),
     part: (folder) =>
       `Vielleicht liegt in „Eigene Dateien/${folder}“ nur ein Teil der Rechnung. Sieh dort nach. Wenn du noch einmal speicherst, entsteht ein neuer Ordner.`,
     failed:

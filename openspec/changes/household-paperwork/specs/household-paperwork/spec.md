@@ -31,6 +31,11 @@ Files SHALL let a member add a letter from one or more pictures or a PDF, on the
 - **WHEN** a member without `edit` on a folder tries to add a letter there
 - **THEN** the folder cannot be chosen, and the API answers 403 `urn:stube:problem:forbidden` with nothing stored
 
+#### Scenario: No room for the folder
+
+- **WHEN** making the folder `Paperwork` answers `insufficient-storage`
+- **THEN** the dialog says that the folder could not be made and which storage is full, and keeps the letter
+
 #### Scenario: A lost answer
 
 - **WHEN** the connection breaks after the upload and the same request is sent again with the same `Idempotency-Key`

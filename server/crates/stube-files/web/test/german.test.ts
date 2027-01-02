@@ -1205,12 +1205,20 @@ it("the_formal_texts_never_say_du", () => {
     { ...texts, problems: { ...problems, full: undefined } },
     space.map(problems.full),
   ];
+  const billed = ({ scan, ...texts }: typeof duBills) => [
+    { ...texts, scan: { ...scan, full: undefined } },
+    space.map(scan.full),
+  ];
+  const lettered = ({ letter, ...texts }: typeof duPaperwork) => [
+    { ...texts, letter: { ...letter, notMadeFull: undefined } },
+    space.map((problem) => letter.notMadeFull("x", problem)),
+  ];
   expect(
     sayingDu([
       rest(du),
       long(du),
       versioned(duVersions),
-      duBills,
+      billed(duBills),
       duDialogs,
       duExporting,
       duFiles,
@@ -1224,7 +1232,7 @@ it("the_formal_texts_never_say_du", () => {
       duEditor,
       dialog(duEditor),
       duPaper,
-      duPaperwork,
+      lettered(duPaperwork),
       duPaperwork.letter.notNoted("x", false),
       duImporting,
       duLetters,
@@ -1245,7 +1253,7 @@ it("the_formal_texts_never_say_du", () => {
       rest(formal),
       long(formal),
       versioned(formalVersions),
-      formalBills,
+      billed(formalBills),
       formalDialogs,
       formalExporting,
       formalFiles,
@@ -1259,7 +1267,7 @@ it("the_formal_texts_never_say_du", () => {
       formalEditor,
       dialog(formalEditor),
       formalPaper,
-      formalPaperwork,
+      lettered(formalPaperwork),
       formalPaperwork.letter.notNoted("x", false),
       formalImporting,
       formalLetters,
