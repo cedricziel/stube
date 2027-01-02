@@ -98,9 +98,19 @@ pub(crate) struct Snapshot {
     pub(crate) items: Value,
 }
 
+/// The server moves a job from `scheduled` to `pending` at any moment, so both count as the
+/// same state here.
+fn waiting_as_one(mut job: Value) -> Value {
+    if matches!(job["state"].as_str(), Some("scheduled" | "pending")) {
+        job["state"] = json!("waiting");
+        job["updated_at"] = Value::Null;
+    }
+    job
+}
+
 pub(crate) async fn snapshot(w: &World, run: Uuid) -> Snapshot {
     let job = match job_id_for_run(w, run).await {
-        Some(id) => job_json(w, id).await,
+        Some(id) => job_json(w, id).await.map(waiting_as_one),
         None => None,
     };
     let admin = w.f.admin_pool().await;
