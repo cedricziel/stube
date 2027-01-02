@@ -1,6 +1,7 @@
 use crate::batch::{self, AddMany};
 use crate::chores::{self, Chore};
 use crate::deletions::{self, Kind};
+use crate::due;
 use crate::lists::{self, List, Selection, Which};
 use crate::moves::{self, Move};
 use crate::recent;
@@ -422,6 +423,7 @@ pub(super) async fn call(
             let page: Selection = serde_json::from_value(args).map_err(|e| invalid(&e))?;
             Ok(json!(chores::selected(ctx, p, &page).await?))
         }
+        "list_due_chores" => Ok(json!(due::page(ctx, p, &parse(args)?).await?)),
         "list_deletions" => {
             let (id, args) = take_id(args)?;
             Ok(json!(recent::page(ctx, p, id, &parse(args)?).await?))
@@ -492,6 +494,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     chore_routes(out, &query)?;
     crate::corrections::contribute(out)?;
     recent::contribute(out)?;
+    due::contribute(out)?;
     batch::contribute(out)?;
     let components: Components = serde_json::from_value(json!({"schemas":{
         "ShoppingItem":item,"ShoppingPage":list_schema,"AddShoppingItem":input
