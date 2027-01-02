@@ -64,6 +64,10 @@ export const note: NoteTexts = {
       `Ihr Text ist vielleicht schon in „${title}“, aber Stube hat das nie bestätigt. Er ist noch hier, in der Liste der Notizen.`,
     gone: "Sie können diese Notiz nicht mehr öffnen.",
     viewOnly: "Sie können diese Notiz ansehen, aber nicht ändern.",
+    full: (problem) =>
+      problem.extensions["scope"] === undefined
+        ? du.save.full(problem)
+        : upload.noSpace(problem),
   },
   rescue: {
     ...du.rescue,

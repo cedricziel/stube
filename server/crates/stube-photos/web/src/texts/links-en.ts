@@ -19,6 +19,7 @@ export const linksEn = {
   noMotion: "The motion is not included.",
   pending: "A link can be made once the preview of this photo is ready.",
   unshowable: "This photo can't be shown, so it can't be shared by link.",
+  forbidden: "You can't share this photo by link.",
   unchecked: "The photo could not be checked. Close this and try again.",
   close: "Close",
 };

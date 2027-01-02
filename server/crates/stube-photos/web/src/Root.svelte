@@ -28,7 +28,9 @@
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
-  import AssetLink from "./AssetLink.svelte";
+  import { showInFiles } from "./asset.ts";
+  import DayHeading from "./DayHeading.svelte";
+  import PhotoLink from "./PhotoLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import {
     between,
@@ -103,6 +105,7 @@
   } from "./selection.ts";
   import {
     fetchBucketContents,
+    dayHead,
     fetchBuckets,
     monthLabel,
     tileId,
@@ -953,14 +956,6 @@
   const kind = $derived(mediaKind === "all" ? null : mediaKind);
   const emptyText = $derived(emptyState(view, mediaKind, texts));
 
-  /** "Sun 12 July": the month's title above says the year. */
-  const dayLabel = (date: string): string =>
-    new Intl.DateTimeFormat(texts.locale, {
-      weekday: "short",
-      day: "numeric",
-      month: "long",
-    }).format(new Date(`${date}T12:00:00`));
-
   function showKind(next: string): void {
     const query = new SvelteURLSearchParams(route.query);
     if (next === "photo" || next === "video") query.set("kind", next);
@@ -1025,7 +1020,7 @@
   /** A line of body text in px; 0 until it is measured. */
   let line = $state(0);
   /** The height of a day's and of a month's title, which is a tenth larger than body text. */
-  const heading = $derived(Math.max(spaceUnit / 2, Math.ceil(line * 1.1) + 4));
+  const heading = $derived(dayHead(spaceUnit, line));
   const rowOptions = $derived({
     // A scroller that measures nothing yet is laid out as a narrow one.
     width: viewportWidth > viewportInset ? viewportWidth - viewportInset : 320,
@@ -1760,6 +1755,9 @@
   const onSelection = $derived.by(
     () => menu !== null && selecting && isSelected(selection, menu.asset.id),
   );
+  /** The photo whose menu asked for a link to it. */
+  let linked: TimelineAsset | null = $state.raw(null);
+  let linking = $state(false);
   const menuItems = $derived.by(() => {
     if (!menu) return [];
     const { asset } = menu;
@@ -1799,6 +1797,36 @@
           ]
         : []),
       ...menuOf(actionsOn([asset], asset.id)),
+      ...(albumsAllowed && asset.kind === "photo"
+        ? [
+            {
+              id: "link",
+              label: texts.viewer.shareLink,
+              onselect: () => {
+                linked = asset;
+                linking = true;
+              },
+            },
+          ]
+        : []),
+      ...(members
+        ? [
+            {
+              id: "files",
+              label: texts.details.showInFiles,
+              onselect: () =>
+                void showInFiles(
+                  ctx.api,
+                  asset,
+                  ctx.signal,
+                  (id) => ctx.objects.open(id),
+                  () => {
+                    ctx.toast(texts.details.filesFailed, { kind: "error" });
+                  },
+                ),
+            },
+          ]
+        : []),
     ];
   });
 
@@ -2303,20 +2331,25 @@
       </Lazy>
     {/if}
     {#if assetRoute}
-      <AssetLink
-        id={assetRoute.kind === "detail" ? assetRoute.id : null}
-        api={ctx.api}
-        locale={ctx.session.locale}
-        signal={ctx.signal}
-        bind:status={assetStatus}
-        openFile={(id: string) => ctx.objects.open(id)}
-        canDownload={ctx.session.kind !== "link"}
-        canAddToAlbum={albumsAllowed}
-        onclose={() => {
-          if (toPerson) toPerson = false;
-          else ctx.navigate("/", { replace: true });
-        }}
-      />
+      <Lazy load={() => import("./AssetLink.svelte")}>
+        {#snippet children(AssetLink)}
+          <AssetLink.default
+            {Viewer}
+            id={assetRoute.kind === "detail" ? assetRoute.id : null}
+            api={ctx.api}
+            locale={ctx.session.locale}
+            signal={ctx.signal}
+            bind:status={assetStatus}
+            openFile={(id: string) => ctx.objects.open(id)}
+            canDownload={ctx.session.kind !== "link"}
+            canAddToAlbum={albumsAllowed}
+            onclose={() => {
+              if (toPerson) toPerson = false;
+              else ctx.navigate("/", { replace: true });
+            }}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
     <div
       class="pane"
@@ -2608,20 +2641,14 @@
                     style:height="{rows?.height ?? 0}px"
                   >
                     {#each rows?.days ?? [] as day (day.date)}
-                      <!-- For the eye: every photo's own name says its day. -->
-                      <div
-                        class="day"
-                        aria-hidden="true"
-                        style:top="{day.top}px"
-                        style:height="{day.height}px"
-                      >
-                        <h3
-                          style:inset-block-start="{monthHead}px"
-                          style:line-height="{heading}px"
-                        >
-                          {dayLabel(day.date)}
-                        </h3>
-                      </div>
+                      <DayHeading
+                        date={day.date}
+                        locale={texts.locale}
+                        top={day.top}
+                        height={day.height}
+                        line={heading}
+                        under={monthHead}
+                      />
                     {/each}
                     {#each state.items.slice(firstItem, lastItem) as asset, offset (asset.id)}
                       {const index = $derived(firstItem + offset)}
@@ -2677,6 +2704,14 @@
             if (!open) menu = null;
           }}
         />
+        {#if linked}
+          <PhotoLink
+            bind:open={linking}
+            {ctx}
+            id={linked.id}
+            motion={linked.has_motion === true}
+          />
+        {/if}
         <Viewer
           bind:open={viewerOpen}
           bind:assetId={activeAssetId}
@@ -3130,22 +3165,6 @@
   .months > span {
     display: grid;
     inline-size: max-content;
-  }
-  .day {
-    position: absolute;
-    inset-inline: 0;
-    pointer-events: none;
-  }
-  .day h3 {
-    position: sticky;
-    z-index: 1;
-    margin: 0;
-    overflow: hidden;
-    background: var(--surface);
-    font: var(--type-body);
-    font-weight: bold;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .tile-canvas {
     position: relative;
