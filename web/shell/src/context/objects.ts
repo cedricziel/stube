@@ -59,6 +59,16 @@ const owner = (modules: readonly ManifestModule[], route: string) =>
     (m) => m.bundle && (route === `/${m.id}` || route.startsWith(`/${m.id}/`)),
   );
 
+/**
+ * Search names only the list of a task. An app on a phone knows no other address, so the server
+ * keeps it and the row is added here.
+ */
+function rowOf({ id, type }: ObjectRef, link: string): string {
+  const named = type === "tasks/item" || type === "tasks/chore";
+  if (!named || link.includes("?")) return link;
+  return `${link}?task=${id.slice(id.lastIndexOf(":") + 1)}`;
+}
+
 export function createObjects(
   options: ObjectsOptions,
 ): { objects: ObjectAccess } & Pick<BaseContext, "openModule"> {
@@ -99,7 +109,10 @@ export function createObjects(
               module: handler.module,
               route: fillRoute(handler.route, { id: ref.id }),
             }
-          : { module: owner(modules, ref.deep_link), route: ref.deep_link };
+          : {
+              module: owner(modules, ref.deep_link),
+              route: rowOf(ref, ref.deep_link),
+            };
         if (!target.module) {
           toasts.show(texts().opening.noAppForItem, {
             kind: "error",

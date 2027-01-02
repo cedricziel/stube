@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { ProblemError, type ModuleContext } from "@stube/sdk";
+  import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
   import { createApiClient, type ApiAnswer } from "@stube/sdk/client";
   import type { components, paths } from "@stube/sdk/openapi";
   import {
@@ -82,6 +82,12 @@
   const gone = t.problems.taskGone;
   const MORE = "[data-more] button";
   let route = $state(untrack(() => ctx.route.path));
+  /** The task that an address names beside its list, as `/lists/<list>?task=<id>`. */
+  const named = ({ query }: Route) => query.get("task") ?? undefined;
+  /** The one to show as soon as its row is there. */
+  let wanted = untrack(() => named(ctx.route));
+  /** The one that is shown, until the person does something. */
+  let marked = $state<string>();
   let lists = $state<List[]>([]);
   function resolveList(path: string) {
     if (path.startsWith("/lists/")) {
@@ -215,6 +221,7 @@
   }
   function reset() {
     rows = undefined;
+    marked = undefined;
     editing = undefined;
     deleting = undefined;
     restoring = false;
@@ -341,6 +348,31 @@
     root?.querySelector<HTMLElement>(focusNext)?.focus();
     focusNext = undefined;
   });
+  /** Shows the task of the address. One that is done or not there leaves the list as it is. */
+  async function mark() {
+    const id = wanted;
+    wanted = undefined;
+    const row = rows?.find((row) => row.id === id);
+    if (!row || isDone(row) || editing || edited || moving) return;
+    marked = undefined;
+    await tick();
+    marked = row.id;
+  }
+  function arrive(row: HTMLElement) {
+    row.tabIndex = -1;
+    // Without a tabindex it would lose the focus, and the keyboard its place.
+    row.onblur = () => {
+      row.removeAttribute("tabindex");
+    };
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "center" });
+  }
+  /** The next thing the person does ends the mark, and the address names the list alone. */
+  function unmark() {
+    wanted = undefined;
+    marked = undefined;
+    if (named(ctx.route)) ctx.navigate(ctx.route.path, { replace: true });
+  }
   const isDone = (row: Row) => "checked" in row && row.checked;
   const described = (row: Row) =>
     "title" in row
@@ -511,6 +543,7 @@
       ticks.read(made, (id) => items.some((row) => row.id === id), gone);
       await tick();
       stay?.();
+      void mark();
       if (current !== generation) return;
       // Removed elsewhere while being edited: there is no row left to hold the form.
       if (edited && !items.some((row) => row.id === edited?.id)) {
@@ -1167,9 +1200,13 @@
   onMount(() => {
     const stop = ctx.onRouteChange((nextRoute) => {
       const next = nextRoute.path;
-      if (next === route || denied) return;
+      const task = named(nextRoute);
+      if ((next === route && !task) || denied) return;
       if (selected && resolveList(next)?.id === selected.id) {
         route = next;
+        wanted = task;
+        if (rows?.some((row) => row.id === task)) void mark();
+        else if (task) void refresh();
         return;
       }
       if (busy) {
@@ -1179,6 +1216,7 @@
       ticks.turn();
       reset();
       route = next;
+      wanted = task;
       void refresh(true);
     });
     ctx.signal.addEventListener("abort", leave);
@@ -1208,7 +1246,13 @@
     if (event.key === "Tab") leaveAdder(event);
   }}
 />
-<section aria-label={t.page} bind:this={root} {@attach formAboveKeyboard}>
+<section
+  aria-label={t.page}
+  bind:this={root}
+  onkeydowncapture={unmark}
+  onpointerdowncapture={unmark}
+  {@attach formAboveKeyboard}
+>
   {#if denied}
     <p role="alert">{t.lists.denied}</p>
   {:else}
@@ -1657,6 +1701,11 @@
                   data-item={looks || edited?.id === item.id
                     ? undefined
                     : item.id}
+                  aria-current={marked === item.id ? "true" : undefined}
+                  aria-labelledby={marked === item.id
+                    ? `${uid}-name-${item.id}`
+                    : undefined}
+                  {@attach marked === item.id && arrive}
                 >
                   {#if edited?.id === item.id}
                     <TaskEditor
@@ -1719,7 +1768,7 @@
                         }}
                       />
                     {/if}
-                    <span class={{ done }}>
+                    <span class={{ done }} id="{uid}-name-{item.id}">
                       <b>{title}</b>
                       {#if "title" in item}
                         {const when = $derived(
@@ -2052,6 +2101,18 @@
     gap: var(--space-3);
     border-top: 1px solid var(--line);
     padding-block: var(--space-2);
+  }
+  li[aria-current] {
+    /* The mark is wider than the row, so that no word moves when it goes. */
+    margin-inline: calc(-1 * var(--space-2));
+    padding-inline: var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    outline: 1px solid var(--accent);
+  }
+  li:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
   }
   span {
     flex: 1;
