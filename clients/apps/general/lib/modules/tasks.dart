@@ -16,6 +16,7 @@ import 'held_form.dart';
 import 'module_status_page.dart';
 import 'task_lines.dart';
 import 'task_share.dart';
+import 'task_ticks.dart';
 
 /// Household shopping and weekly chores in one Hub destination.
 class TasksModule implements host.NativeModule {
@@ -119,6 +120,7 @@ typedef _Left = ({
   DateTime? due,
   String? assignee,
   bool onlyMe,
+  List<TaskTick<Object>> ticks,
 });
 
 class _TasksState extends State<_Tasks> {
@@ -216,6 +218,9 @@ class _TasksState extends State<_Tasks> {
   String? loaded;
   bool stale = false;
   bool weekly = false, visible = false, busy = false, denied = false;
+
+  /// Whether it is only reading, which a tick may interrupt.
+  bool reading = false;
   String? assignee, notice;
   List<ShoppingItem>? shopping;
   List<WeeklyChore> chores = [];
@@ -225,8 +230,42 @@ class _TasksState extends State<_Tasks> {
   _Change? waiting;
   Future<void> Function()? get retry => switch (waiting) {
     final change? => () => send(change),
+    null when ticks.lost != null => () async => retryTick(),
     null => null,
   };
+
+  /// What was asked by the boxes and is not on the page yet.
+  late final TaskTicks<Object> ticks = TaskTicks(
+    idOf: idOf,
+    isDone: (row) => row is ShoppingItem && row.checked,
+    newKey: newKey,
+    send: sendTick,
+    refusal: whyNot,
+    unchanged: (row) async {
+      if (!mounted) return true;
+      await refresh(now: true);
+      return stale ||
+          [...?shopping, ...chores].any(
+            (now) =>
+                idOf(now) == idOf(row) && revisionOf(now) == revisionOf(row),
+          );
+    },
+    read: refresh,
+    unseen: (row, why) {
+      if (!messenger.mounted) return;
+      final name = nameOfTask(row);
+      showStubeToast(
+        messenger,
+        why == null
+            ? says.tickLost(name, ticks.waiting)
+            : says.tickRefused(name, why),
+        kind: StubeToastKind.error,
+        says: toastTexts,
+      );
+    },
+  );
+  late ScaffoldMessengerState messenger;
+  late StubeTexts toastTexts;
 
   /// Said with the first read of a page that took over a waiting change.
   bool tookOverChange = false;
@@ -253,6 +292,7 @@ class _TasksState extends State<_Tasks> {
   @override
   void initState() {
     super.initState();
+    ticks.addListener(() => setState(() {}));
     takeLeft();
     lifecycle = AppLifecycleListener(
       onResume: () {
@@ -274,6 +314,8 @@ class _TasksState extends State<_Tasks> {
     super.didChangeDependencies();
     says = HubTexts.ofScreen(context).tasksTexts;
     share = HubTexts.ofScreen(context).listShare;
+    messenger = ScaffoldMessenger.of(context);
+    toastTexts = StubeTexts.of(context);
     final shown = TickerMode.valuesOf(context).enabled;
     if (shown && !visible) {
       unawaited(refresh(message: tookOverChange ? says.unconfirmed : null));
@@ -285,6 +327,7 @@ class _TasksState extends State<_Tasks> {
   @override
   void dispose() {
     widget.held?.unwatch(left);
+    ticks.dispose();
     lifecycle.dispose();
     unawaited(routes.cancel());
     listName.dispose();
@@ -300,6 +343,7 @@ class _TasksState extends State<_Tasks> {
     if (waiting == null &&
         editing == null &&
         task == null &&
+        ticks.unsent.isEmpty &&
         label.text.isEmpty) {
       return null;
     }
@@ -320,6 +364,7 @@ class _TasksState extends State<_Tasks> {
       due: due,
       assignee: assignee,
       onlyMe: onlyMe,
+      ticks: ticks.unsent,
     );
   }
 
@@ -349,6 +394,7 @@ class _TasksState extends State<_Tasks> {
     due = was.due;
     assignee = was.assignee;
     onlyMe = was.onlyMe;
+    ticks.takeOver(was.ticks);
   }
 
   void clearDraft() {
@@ -549,14 +595,17 @@ class _TasksState extends State<_Tasks> {
     stale = false;
   }
 
-  Future<void> refresh({String? message}) async {
+  /// Without [now] it leaves the rows where they are while ticks are on their way.
+  Future<void> refresh({String? message, bool now = false}) async {
+    if (ticks.moving && !now) return;
     if (busy) {
       refreshAgain = true;
       return;
     }
     refreshAgain = false;
+    final made = ticks.made();
     setState(() {
-      busy = true;
+      busy = reading = true;
       // Access can come back, so every read asks again.
       denied = false;
       // Rows stay during a refresh, but never under another list.
@@ -612,6 +661,9 @@ class _TasksState extends State<_Tasks> {
       if (!helpers.containsKey(taskAssignee)) taskAssignee = null;
       await learnShares();
       if (!mounted) return;
+      // What was read is from before a tick, which reads again itself.
+      if (ticks.moving && !now) return;
+      ticks.wasRead(made);
       shopping = items;
       loaded = selected;
       stale = false;
@@ -650,8 +702,8 @@ class _TasksState extends State<_Tasks> {
       }
     } finally {
       if (mounted) {
-        setState(() => busy = false);
-        if (refreshAgain) unawaited(refresh(message: message));
+        setState(() => busy = reading = false);
+        if (refreshAgain) unawaited(refresh(message: message, now: now));
       }
     }
   }
@@ -714,6 +766,7 @@ class _TasksState extends State<_Tasks> {
     shares = {};
     waiting = null;
     clearDraft();
+    ticks.drop();
     return true;
   }
 
@@ -736,18 +789,14 @@ class _TasksState extends State<_Tasks> {
     String? gone,
   }) {
     if (busy || retry != null || shopping == null) return;
-    final random = Random.secure();
-    final key = List.generate(
-      16,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
+
     unawaited(
       send((
         path: path,
         body: body,
         method: method,
         query: query,
-        key: key,
+        key: newKey(),
         started: DateTime.now(),
         add: add,
         edit: edit,
@@ -760,6 +809,17 @@ class _TasksState extends State<_Tasks> {
       )),
     );
   }
+
+  static String newKey() {
+    final random = Random.secure();
+    return List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
+
+  static bool isTooOld(DateTime started) =>
+      DateTime.now().difference(started) >= const Duration(hours: 24);
 
   Future<void> send(_Change change) async {
     final (
@@ -791,7 +851,7 @@ class _TasksState extends State<_Tasks> {
       changed = null;
       undo = null;
     });
-    if (DateTime.now().difference(started) >= const Duration(hours: 24)) {
+    if (isTooOld(started)) {
       busy = false;
       clearDraft();
       endEdit();
@@ -997,21 +1057,54 @@ class _TasksState extends State<_Tasks> {
     return null;
   };
 
-  void check(ShoppingItem item) {
-    write(
-      'shopping/${item.id}/checked',
-      {'checked': !item.checked, 'revision': item.revision},
-      method: 'put',
-      item: item,
-    );
+  void tick(Object row) {
+    if (busy && !reading || ticks.holds(idOf(row))) return;
+    notice = null;
+    changed = null;
+    undo = null;
+    ticks.press(row);
   }
 
-  void complete(WeeklyChore chore) {
-    write('chores/${chore.id}/complete', {
-      'due_on': chore.dueOn,
-      'take_over': chore.assignee == null,
-    }, chore: chore);
+  Future<Object> sendTick(Object row, String key) => row is ShoppingItem
+      ? widget.api.put(
+          '/api/tasks/v1/shopping/${row.id}/checked',
+          body: {'checked': !row.checked, 'revision': row.revision},
+          idempotencyKey: key,
+          decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
+        )
+      : widget.api.post(
+          '/api/tasks/v1/chores/${idOf(row)}/complete',
+          body: {
+            'due_on': (row as WeeklyChore).dueOn,
+            'take_over': row.assignee == null,
+          },
+          idempotencyKey: key,
+          decode: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
+        );
+
+  /// Why the server refused a tick. Null when nobody knows what happened.
+  String? whyNot(Object row, Object error) {
+    if (error is! StubeProblem) return null;
+    // A refused change can be about a list of somebody else. The next read tells.
+    if (mounted && !lists.any(ofOther)) deny(error);
+    return switch (error.status) {
+      403 => share.notAllowed,
+      404 || 405 => says.taskGone,
+      409 => says.listChanged,
+      400 when isAbout(error, '/assignee') => share.cannotDoTask,
+      400 => says.checkDetails,
+      _ => null,
+    };
   }
+
+  void retryTick() {
+    if (!isTooOld(ticks.lost!.started)) return ticks.retry();
+    ticks.drop();
+    unawaited(refresh(message: says.retryExpired));
+  }
+
+  String nameOfTask(Object row) =>
+      row is ShoppingItem ? row.label : (row as WeeklyChore).title;
 
   String checkWord(ShoppingItem item) => says.check(done: item.checked);
   String completeWord(WeeklyChore chore) =>
@@ -1019,7 +1112,10 @@ class _TasksState extends State<_Tasks> {
   String get editListWord => says.editList(renameOnly: !corrections);
 
   /// One form at a time: nothing else changes while a task is open.
-  bool get idle => !busy && retry == null && task == null;
+  bool get idle => free && !ticks.moving;
+
+  /// Whether another list can open, also while ticks are on their way.
+  bool get free => !busy && retry == null && task == null;
 
   /// An action of a menu, which can still be open when a change starts or the page is gone.
   StubeMenuAction action(
@@ -1046,9 +1142,9 @@ class _TasksState extends State<_Tasks> {
         if (row is ShoppingItem) ...[
           // Its own app alone knows when it comes back.
           if (row.repeatsOnPhone != true)
-            action(checkWord(row), () => check(row)),
+            action(checkWord(row), () => tick(row)),
         ] else if (row is WeeklyChore && row.repeatsOnPhone != true)
-          action(completeWord(row), () => complete(row)),
+          action(completeWord(row), () => tick(row)),
         if (corrections) ...[
           action(says.edit(), () => beginTask(row)),
           if (canMove) action(says.moveTo, () => unawaited(moveTask(row))),
@@ -1958,9 +2054,11 @@ class _TasksState extends State<_Tasks> {
     if (items == null && busy) {
       return StubeLoading(label: says.loading);
     }
-    final enabled = !busy && retry == null;
+    final enabled = !busy && retry == null && !ticks.moving;
     final idle = this.idle;
     final undoable = undo?.list == selected ? undo : null;
+    // Said once no more ticks are on their way, as it moves the rows.
+    final refused = ticks.moving ? const <Never>[] : ticks.refused.values;
     final chosen = lists.where((row) => row.id == selected).firstOrNull;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final lines = many ? pastedTasks(label.text) : const <String>[];
@@ -1985,7 +2083,7 @@ class _TasksState extends State<_Tasks> {
       if (open(id)) return inset([taskForm(enabled)]).single;
       final item = row is ShoppingItem ? row : null;
       final chore = row is WeeklyChore ? row : null;
-      final name = item?.label ?? chore!.title;
+      final name = nameOfTask(row);
       final done = item?.checked ?? false;
       final onPhone = (item?.repeatsOnPhone ?? chore?.repeatsOnPhone) == true;
       final takeOver = chore != null && chore.assignee == null;
@@ -2014,14 +2112,12 @@ class _TasksState extends State<_Tasks> {
                     semanticLabel: says.completeNamed(name, takeOver: takeOver),
                     visualDensity: VisualDensity.standard,
                     materialTapTargetSize: MaterialTapTargetSize.padded,
-                    value: done,
-                    // While a change is sent, the boxes wait without turning grey.
-                    onChanged: onPhone || !idle && !busy
+                    value: ticks.shows(id) ?? done,
+                    // While another change is sent, the boxes wait without turning grey.
+                    onChanged:
+                        onPhone || stale || waiting != null || task != null
                         ? null
-                        : (_) {
-                            if (!idle) return;
-                            item != null ? check(item) : complete(chore!);
-                          },
+                        : (_) => tick(row),
                   ),
             more: corrections && !looks ? more(row, name) : null,
           ),
@@ -2050,12 +2146,13 @@ class _TasksState extends State<_Tasks> {
                   itemHeight: null,
                   isExpanded: true,
                   items: listChoices(),
-                  onChanged: idle
+                  onChanged: free
                       ? (id) {
                           if (id == null || id == selected) return;
                           selected = id;
                           clearDraft();
-                          unawaited(refresh());
+                          ticks.turn();
+                          unawaited(refresh(now: true));
                         }
                       : null,
                 ),
@@ -2220,11 +2317,15 @@ class _TasksState extends State<_Tasks> {
           children: [
             SizedBox(
               height: tokens.space1,
-              child: busy
+              child: busy || ticks.moving
                   ? LinearProgressIndicator(semanticsLabel: says.updating)
                   : null,
             ),
-            if (stale || notice != null || retry != null || undoable != null)
+            if (stale ||
+                notice != null ||
+                retry != null ||
+                undoable != null ||
+                refused.isNotEmpty)
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: gutter),
                 child: Column(
@@ -2237,6 +2338,18 @@ class _TasksState extends State<_Tasks> {
                       ),
                     if (notice != null)
                       Semantics(liveRegion: true, child: Text(notice!)),
+                    for (final (:row, :why) in refused)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(says.tickRefused(nameOfTask(row), why)),
+                      ),
+                    if (ticks.lost case final lost?)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          says.tickLost(nameOfTask(lost.row), ticks.waiting),
+                        ),
+                      ),
                     if (undoable != null)
                       Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,

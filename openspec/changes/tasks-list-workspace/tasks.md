@@ -26,4 +26,4 @@ Chromium with a fresh disposable server and synthetic household at each size pas
 ## 4. A task in one row in Hub
 
 - [x] 4.1 Put a checkbox before each task in Hub's native Tasks, with its details right below the name. Start with `a single and a weekly task have the same row` and `a box waits for the change before it without turning grey` in `tasks_corrections_test.dart`. Update the household guide and its pictures.
-- [ ] 4.2 Take several ticks in quick succession in Hub, as the web does.
+- [x] 4.2 Take several ticks in quick succession in Hub, as the web does. Start with the group `several ticks` in `tasks_corrections_test.dart` and with `task_ticks_test.dart`, which covers a closed page and signing in again.
