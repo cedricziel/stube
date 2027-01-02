@@ -1001,3 +1001,146 @@ describe("launcher more results", () => {
     expect(status()).toBe("");
   });
 });
+
+/** A general answer with files and a few photos, and every photo when only those are asked for. */
+const mixed =
+  (all: () => unknown[], photosInMix = 3) =>
+  (url: string) => {
+    const params = new URL(url, "https://stube.test").searchParams;
+    const type = params.get("type");
+    const from = Number(params.get("cursor") ?? 0);
+    const found =
+      type === "photos/asset"
+        ? all()
+        : type
+          ? []
+          : [trip[0], ...all().slice(0, photosInMix)];
+    const to = from + Number(params.get("limit"));
+    return Promise.resolve(
+      Response.json({
+        items: found.slice(from, to),
+        next_cursor: to < found.length ? String(to) : null,
+      }),
+    );
+  };
+
+describe("launcher photos", () => {
+  const allRow = () =>
+    [...document.querySelectorAll<HTMLElement>("[role=option]")].find((o) =>
+      /^\s*Show all( \d+)?\s*$/.test(o.textContent),
+    );
+  const shown = async (fetch: (url: string) => Promise<Response>) => {
+    showLauncher(fetch, withModules);
+    typeQuery("Marienplatz");
+    await expect.poll(() => titles()).toEqual(named(0, 4));
+  };
+
+  it("shows_four_and_says_how_many_there_are", async () => {
+    await shown(mixed(() => titled(38)));
+
+    expect(allRow()?.textContent.trim()).toBe("Show all 38");
+    const tops = [...document.querySelectorAll("[role=option].tile")].map((o) =>
+      Math.round(o.getBoundingClientRect().top),
+    );
+    expect(new Set(tops).size, "one row").toBe(1);
+  });
+
+  it("shows_all_of_them_by_keyboard_and_goes_on_at_the_first_new_one", async () => {
+    await shown(mixed(() => titled(38)));
+    while (!chosenRow()?.includes("Show all 38"))
+      await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => titles()).toEqual(named(0, 38));
+    expect(chosenRow()).toContain("Photo 4");
+    expect(allRow()).toBeUndefined();
+    expect(moreRow()).toBeUndefined();
+    expect(texts(".section")).toEqual(["Photos"]);
+    expect(document.querySelector("dialog")?.open).toBe(true);
+    expect(await axeViolations(document.body)).toEqual([]);
+
+    await userEvent.click(
+      page.getByRole("radiogroup").getByText("All", { exact: true }),
+    );
+    expect(titles()).toEqual(named(0, 4));
+  });
+
+  it("names_no_number_it_does_not_know_and_reads_on", async () => {
+    await shown(mixed(() => titled(130)));
+    expect(allRow()?.textContent.trim()).toBe("Show all");
+
+    await userEvent.click(allRow() ?? document.body);
+    await expect.poll(() => titles()).toEqual(named(0, 100));
+    await userEvent.click(moreRow() ?? document.body);
+
+    await expect.poll(() => titles()).toEqual(named(0, 130));
+    expect(moreRow()).toBeUndefined();
+  });
+
+  it("offers_nothing_more_where_all_are_shown", async () => {
+    await shown(mixed(() => titled(4)));
+
+    expect(allRow()).toBeUndefined();
+  });
+
+  it("shows_no_photos_where_the_search_found_none_among_the_best", async () => {
+    showLauncher(
+      mixed(() => titled(38), 0),
+      withModules,
+    );
+    typeQuery("Marienplatz");
+
+    await expect.poll(() => texts(".section")).toEqual(["Files"]);
+    expect(titles()).toEqual([]);
+  });
+
+  it("keeps_the_photos_of_the_answer_when_the_others_cannot_be_read", async () => {
+    const answers = mixed(() => titled(38));
+    showLauncher(
+      (url) =>
+        url.includes("type=photos%2Fasset")
+          ? Promise.resolve(new Response("{}", { status: 500 }))
+          : answers(url),
+      withModules,
+    );
+    typeQuery("Marienplatz");
+
+    await expect.poll(() => titles()).toEqual(named(0, 3));
+    expect(allRow()).toBeUndefined();
+    expect(status()).toBe("");
+  });
+
+  it("shows_other_results_that_many_better_photos_stand_before", async () => {
+    const all = titled(60);
+    const notes = Array.from({ length: 12 }, (_, n) => ({
+      ...trip[0],
+      id: `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
+      title: `Note ${String(n)}.md`,
+    }));
+    const asked: string[] = [];
+    showLauncher((url) => {
+      asked.push(url);
+      const params = new URL(url, "https://stube.test").searchParams;
+      return params.has("type")
+        ? mixed(() => all)(url)
+        : paged(() => [...all, ...notes])(url);
+    }, withModules);
+    typeQuery("Marienplatz");
+    const shownNotes = () =>
+      texts("[role=option]").filter((text) => text.startsWith("Note ")).length;
+
+    await expect.poll(() => titles()).toEqual(named(0, 4));
+    expect(texts(".section")).toEqual(["Photos", "Files"]);
+    expect(shownNotes()).toBe(8);
+    expect(
+      asked.filter((url) =>
+        url.startsWith("/api/v1/search?query=Marienplatz&limit"),
+      ),
+    ).toHaveLength(2);
+
+    await userEvent.click(moreRow() ?? document.body);
+    await expect.poll(shownNotes).toBe(12);
+    expect(titles()).toEqual(named(0, 4));
+    expect(moreRow()).toBeUndefined();
+  });
+});

@@ -148,6 +148,8 @@ export const de: Texts = {
     items: (count) => `${String(count)} ${count === 1 ? "Objekt" : "Objekte"}`,
     sharedBy: (person) => `Geteilt von ${person}`,
     showAll: (app) => `Alle in ${app} anzeigen`,
+    showEvery: (count) =>
+      count === null ? "Alle anzeigen" : `Alle ${String(count)} anzeigen`,
     more: "Mehr Ergebnisse",
     moreAgain: "Weitere Ergebnisse noch einmal laden",
     searching: "Suche läuft",
