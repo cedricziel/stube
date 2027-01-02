@@ -30,6 +30,7 @@
   import Lazy from "./Lazy.svelte";
   import { showInFiles } from "./asset.ts";
   import DayHeading from "./DayHeading.svelte";
+  import PhotoLink from "./PhotoLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import {
     between,
@@ -1754,6 +1755,9 @@
   const onSelection = $derived.by(
     () => menu !== null && selecting && isSelected(selection, menu.asset.id),
   );
+  /** The photo whose menu asked for a link to it. */
+  let linked: TimelineAsset | null = $state.raw(null);
+  let linking = $state(false);
   const menuItems = $derived.by(() => {
     if (!menu) return [];
     const { asset } = menu;
@@ -1793,6 +1797,18 @@
           ]
         : []),
       ...menuOf(actionsOn([asset], asset.id)),
+      ...(albumsAllowed && asset.kind === "photo"
+        ? [
+            {
+              id: "link",
+              label: texts.viewer.shareLink,
+              onselect: () => {
+                linked = asset;
+                linking = true;
+              },
+            },
+          ]
+        : []),
       ...(members
         ? [
             {
@@ -2688,6 +2704,14 @@
             if (!open) menu = null;
           }}
         />
+        {#if linked}
+          <PhotoLink
+            bind:open={linking}
+            {ctx}
+            id={linked.id}
+            motion={linked.has_motion === true}
+          />
+        {/if}
         <Viewer
           bind:open={viewerOpen}
           bind:assetId={activeAssetId}
