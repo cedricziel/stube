@@ -990,6 +990,16 @@ async fn link_revoked(f: &Fixture, link: uuid::Uuid) -> bool {
     revoked
 }
 
+/// Lets the wait before an undo pass, for every household that is deleted.
+async fn wait_for_undo(f: &Fixture) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.households SET deleted_at = deleted_at - interval '5 minutes'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 const INSERT_LINK: &str = "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
      token_hash, expires_at, created_by) \
      VALUES ($1, $2, 'files/folder', gen_random_uuid(), 'viewer', \
@@ -1144,6 +1154,7 @@ async fn restored_household_opens_again_for_its_members() {
     f.clock.advance(time::Duration::seconds(2));
     delete_home(&f, &api, &home).await;
     f.clock.advance(time::Duration::seconds(2));
+    wait_for_undo(&f).await;
     assert_eq!(store.restore(home.id, f.now()).await.unwrap(), "Home");
     let asked = browser.authorize(&request).await;
     assert!(asked.location.unwrap().starts_with("/login?"));
@@ -1166,6 +1177,7 @@ async fn restore_does_not_bring_links_or_app_passwords_back() {
     let service = services.create(home.id, Role::Member).await.unwrap();
     let store = HouseholdStore::new(f.db().clone());
     delete_home(&f, &api, &home).await;
+    wait_for_undo(&f).await;
     store.restore(home.id, f.now()).await.unwrap();
     ways.check(&f, false).await;
     assert!(!secret_ok(&f, &service.client_id, &service.secret).await);
@@ -1206,9 +1218,38 @@ async fn a_sign_in_code_from_before_does_not_work_after_the_undo() {
     delete_home(&f, &api, &home).await;
     f.clock.advance(time::Duration::seconds(2));
     let store = HouseholdStore::new(f.db().clone());
+    wait_for_undo(&f).await;
     store.restore(home.id, f.now()).await.unwrap();
     let refused = exchange(&router, CLIENT.0, CLIENT.1, &code).await;
     assert_eq!(refused.error(), Some("invalid_grant"));
+}
+
+#[tokio::test]
+async fn an_undo_waits_and_ends_what_was_saved_meanwhile() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let store = HouseholdStore::new(f.db().clone());
+    delete_home(&f, &api, &home).await;
+    // As a request would that was accepted before the deletion.
+    let late = uuid::Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let insert = sqlx::query(INSERT_LINK).bind(late).bind(home.id);
+    let insert = insert.bind(home.member.uuid()).execute(tx.conn());
+    insert.await.unwrap();
+    tx.commit().await.unwrap();
+
+    let refused = store.restore(home.id, f.now()).await;
+    assert!(
+        matches!(refused, Err(AccountError::DeletedJustNow)),
+        "{refused:?}"
+    );
+    assert!(!link_revoked(&f, late).await);
+    assert_eq!(store.deleted().await.unwrap().len(), 1);
+
+    wait_for_undo(&f).await;
+    store.restore(home.id, f.now()).await.unwrap();
+    assert!(link_revoked(&f, late).await);
 }
 
 #[tokio::test]
@@ -1219,6 +1260,7 @@ async fn restore_refuses_an_active_or_unknown_household() {
     let deleted = f.household("Deleted").await;
     let households = Households::new(f.db().clone());
     households.soft_delete(deleted).await.unwrap();
+    wait_for_undo(&f).await;
     assert_eq!(store.restore(deleted, f.now()).await.unwrap(), "Deleted");
     for id in [active, deleted, HouseholdId::new()] {
         let refused = store.restore(id, f.now()).await;

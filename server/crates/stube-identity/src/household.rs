@@ -6,10 +6,18 @@
 use stube_db::households::{Households, normalize_name};
 use stube_db::{Db, InstanceTx};
 use stube_sdk::{AccountId, HouseholdId, Role};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use crate::accounts::{AccountError, AccountKind, parse_role};
 use crate::oauth::token::REVOKED_SID_KEEP;
+
+/// How long a deletion must be over before it can be undone. A request that was accepted
+/// before it may still save a share link or a password, and the undo must see that to end it.
+/// The gateway remembers an active household for 30 s (`STATUS_TTL`). Then the body, and
+/// after it the handler, each have the route's 30 s (`stube_sdk::route::DEFAULT_TIMEOUT`,
+/// which every route that makes one keeps), with the 30 s `statement_timeout` of a database
+/// wait between them. Pages have no route limit: they read the household after the form.
+const RESTORE_AFTER: Duration = Duration::minutes(5);
 
 /// A household that is not deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,20 +270,27 @@ impl HouseholdStore {
     ///
     /// # Errors
     ///
-    /// [`AccountError::NotFound`] for an unknown or active household.
+    /// [`AccountError::NotFound`] for an unknown or active household, or
+    /// [`AccountError::DeletedJustNow`] within [`RESTORE_AFTER`] of the deletion.
     pub async fn restore(
         &self,
         household: HouseholdId,
         now: OffsetDateTime,
     ) -> Result<String, AccountError> {
         let mut tx = self.db.instance_tx().await?;
-        let name: Option<String> = sqlx::query_scalar(
-            "SELECT name FROM core.households WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
+        // The database's time on both sides.
+        let deleted: Option<(String, bool)> = sqlx::query_as(
+            "SELECT name, deleted_at <= now() - make_interval(secs => $2) FROM core.households \
+             WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
         )
         .bind(household)
+        .bind(RESTORE_AFTER.as_seconds_f64())
         .fetch_optional(tx.conn())
         .await?;
-        let name = name.ok_or(AccountError::NotFound)?;
+        let (name, over) = deleted.ok_or(AccountError::NotFound)?;
+        if !over {
+            return Err(AccountError::DeletedJustNow);
+        }
         end_access(&mut tx, household, now).await?;
         sqlx::query("UPDATE core.households SET deleted_at = NULL WHERE id = $1")
             .bind(household)

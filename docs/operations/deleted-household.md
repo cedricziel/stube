@@ -22,6 +22,9 @@ one back with its ID:
 docker compose exec stube stube admin restore-household ID
 ```
 
+This works from five minutes after the deletion, because a request that is still
+running must be finished first.
+
 Without Compose, run `stube admin …` with the server's configuration,
 including the same `--config` option if you use one.
 

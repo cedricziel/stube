@@ -35,7 +35,7 @@ Deleting members and access rows writes new rows through triggers. So the sweep 
 
 ## D4. Undo
 
-Both commands run on the server's host, like `stube admin recovery-link`. `restore-household` clears `deleted_at`. Members, roles, files and settings are as they were, and everybody signs in again. A household that is deleted again gets 30 days from then. Restoring refuses an unknown household, one that is not deleted and one whose purge has started.
+Both commands run on the server's host, like `stube admin recovery-link`. `restore-household` clears `deleted_at`. It refuses in the first five minutes after the deletion: a request that is still running must be finished first, so that the undo ends what it saved. Members, roles, files and settings are as they were, and everybody signs in again. A household that is deleted again gets 30 days from then. Restoring refuses an unknown household, one that is not deleted and one whose purge has started.
 
 Deletion revokes share links, app passwords, access tokens and open invitations in its own transaction, next to the sign-ins that it revokes today. Share links belong to the access crate, so a trigger on `core.households` revokes them, like the one for a member who leaves. Restoring revokes all of them again: a household that was deleted before this change still has them, and a link made in the same moment as the deletion could be missed.
 

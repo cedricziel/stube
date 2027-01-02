@@ -66,6 +66,11 @@ Until the deletion of its data starts, a command on the server's host SHALL brin
 - **WHEN** H is deleted, restored on day 20 and deleted again
 - **THEN** its data stays for 30 days from the second deletion
 
+#### Scenario: A moment after the deletion
+
+- **WHEN** the operator restores H less than five minutes after its deletion
+- **THEN** the command refuses, says when to try again, and changes nothing
+
 #### Scenario: Too late
 
 - **WHEN** the deletion of H's data has started

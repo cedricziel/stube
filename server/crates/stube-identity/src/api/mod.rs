@@ -492,7 +492,8 @@ fn account_problem(error: AccountError) -> Problem {
         | AccountError::AlreadyMember
         | AccountError::CredentialInUse
         | AccountError::LastInstanceAdmin
-        | AccountError::NeverSignsIn => {
+        | AccountError::NeverSignsIn
+        | AccountError::DeletedJustNow => {
             Problem::core(CoreProblem::Conflict).with_detail(error.to_string())
         }
         AccountError::LastOwner { household } => Problem::core(CoreProblem::Conflict)

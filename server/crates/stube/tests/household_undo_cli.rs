@@ -59,6 +59,16 @@ async fn restore_brings_a_deleted_household_back() {
     let home = households.create("Home").await.unwrap();
     households.soft_delete(home.id).await.unwrap();
     let id = home.id.uuid().to_string();
+    let early = admin(test_db.url(), &["restore-household", &id]);
+    assert_eq!(early.status.code(), Some(1), "{early:?}");
+    let said = String::from_utf8_lossy(&early.stderr);
+    assert!(said.contains("try again in 5 minutes"), "{said}");
+    let mut tx = test_db.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.households SET deleted_at = deleted_at - interval '5 minutes'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     let restored = admin(test_db.url(), &["restore-household", &id]);
     assert_eq!(restored.status.code(), Some(0), "{restored:?}");
     assert!(restored.stdout.is_empty(), "{restored:?}");
