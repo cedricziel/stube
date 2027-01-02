@@ -143,7 +143,7 @@ On a server with named lists, choose a list at the top. The picker groups your l
 ![The list picker in Hub with Private under Only you and Shopping under Shared with the household](images/tasks/hub-lists.png)
 
 - Tap **New list**, enter up to 80 characters, choose **Only you** or **Everyone in your household** under **Who sees it** and tap **Create**. An older server does not ask and makes the list for the household. Use **Edit list** and **Save** to change the selected list’s name.
-- Enter a task and tap **Add**. Tick the box in front of a task to move it to **Completed** below the open and weekly tasks. Clear the box to return it to its original position.
+- Enter a task and tap **Add**. Tick the box in front of a task to move it to **Completed** below the open and weekly tasks. Clear the box to return it to its original position. You can tick several tasks one after another without waiting. They move together after the last one is saved. If one cannot be saved, Hub names it and says why. After a lost answer the others wait until you tap **Retry**.
 - To add many tasks at once, paste a list with one task on each line into **Task** and tap **Add** with the number of tasks.
 
   ![Hub shows four pasted lines and the button Add 4 tasks](images/tasks/hub-paste.png)

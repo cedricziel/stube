@@ -49,12 +49,18 @@ class _Server extends NativeServer {
   /// Applies writes and drops their replies.
   bool lose = false;
 
+  /// How often the tasks of a list were read.
+  int reads = 0;
+
   /// Holds the replies to writes until it completes.
   Completer<void>? gate;
 
   /// Fails writes with this status and problem type.
   int status = 200;
   String problem = 'conflict';
+
+  /// Answers writes that [gate] held with this status.
+  int lateStatus = 200;
 
   /// Who can edit the household.
   var members = ['Sam', 'Alex'];
@@ -268,6 +274,7 @@ class _Server extends NativeServer {
         }
         return _json({'items': rows, 'next_cursor': null});
       }
+      if (parts.first == 'shopping') reads++;
       final here = request.url.queryParameters['list_id'] == filled;
       return _json({
         'items': switch (parts.first) {
@@ -330,6 +337,12 @@ class _Server extends NativeServer {
     }
     await gate?.future;
     if (lose) throw http.ClientException('lost');
+    if (lateStatus != 200) {
+      return _json({
+        'type': 'urn:stube:problem:$problem',
+        'status': lateStatus,
+      }, lateStatus);
+    }
     return _json(reply);
   }
 }
@@ -745,19 +758,214 @@ void main() {
     }
   });
 
-  testWidgets('a box waits for the change before it without turning grey', (
-    t,
-  ) async {
-    await open(t);
-    server.gate = Completer<void>();
-    await t.tap(taskBox('Mlik'));
-    await t.pump();
-    expect(t.widget<Checkbox>(taskBox('Bins')).onChanged, isNotNull);
-    await t.tap(taskBox('Bins'));
-    server.gate!.complete();
-    server.gate = null;
-    await t.pumpAndSettle();
-    expect(server.writes, ['PUT shopping/milk/checked']);
+  group('several ticks', () {
+    setUp(() {
+      server.items.addAll([
+        for (final name in ['Eggs', 'Rice', 'Salt'])
+          {
+            'id': name.toLowerCase(),
+            'label': name,
+            'checked': false,
+            'revision': 1,
+          },
+      ]);
+    });
+
+    /// Ticks them without waiting, and holds the first answer.
+    Future<void> tickAll(WidgetTester t, List<String> names) async {
+      server.gate = Completer<void>();
+      for (final name in names) {
+        await t.tap(taskBox(name));
+        await t.pump();
+      }
+    }
+
+    void answer() {
+      server.gate!.complete();
+      server.gate = null;
+    }
+
+    bool? ticked(WidgetTester t, String name) =>
+        t.widget<Checkbox>(taskBox(name)).value;
+
+    testWidgets('are all taken and sent one after another', (t) async {
+      await open(t);
+      final reads = server.reads;
+      final places = [
+        for (final name in ['Mlik', 'Eggs', 'Rice', 'Salt', 'Bins'])
+          t.getTopLeft(taskBox(name)),
+      ];
+      await tickAll(t, ['Mlik', 'Bins', 'Eggs', 'Rice']);
+      expect(taskBoxes(done: true), findsNWidgets(4));
+      expect(server.writes, ['PUT shopping/milk/checked']);
+
+      answer();
+      await t.pump(const Duration(milliseconds: 600));
+      expect(server.writes, [
+        'PUT shopping/milk/checked',
+        'POST chores/bins/complete',
+        'PUT shopping/eggs/checked',
+        'PUT shopping/rice/checked',
+      ]);
+      expect(server.reads, reads);
+      expect([
+        for (final name in ['Mlik', 'Eggs', 'Rice', 'Salt', 'Bins'])
+          t.getTopLeft(taskBox(name)),
+      ], places);
+
+      await t.pumpAndSettle();
+      expect(server.reads, reads + 1);
+      expect(find.text('Completed'), findsOneWidget);
+      // The weekly one starts again.
+      expect(ticked(t, 'Bins'), isFalse);
+    });
+
+    testWidgets('one that waits is taken back unsent', (t) async {
+      await open(t);
+      await tickAll(t, ['Mlik', 'Eggs', 'Eggs', 'Mlik']);
+      expect(ticked(t, 'Eggs'), isFalse);
+      expect(ticked(t, 'Mlik'), isTrue, reason: 'it is on its way');
+      answer();
+      await t.pump();
+      await t.pump();
+      // Its answer is there, and the list was not read yet.
+      await t.tap(taskBox('Mlik'));
+      await t.pumpAndSettle();
+      expect(server.writes, [
+        'PUT shopping/milk/checked',
+        'PUT shopping/milk/checked',
+      ]);
+      expect(server.bodies.last, {'checked': false, 'revision': 2});
+      expect(taskBoxes(done: true), findsNothing);
+    });
+
+    testWidgets('a refused one goes back alone and is named', (t) async {
+      await open(t);
+      server.items.removeWhere((row) => row['id'] == 'eggs');
+      await tickAll(t, ['Mlik', 'Eggs', 'Rice']);
+      answer();
+      await t.pumpAndSettle();
+      expect(server.writes, hasLength(3));
+      expect(
+        find.text('“Eggs”: That task was already removed.'),
+        findsOneWidget,
+      );
+      expect(taskBoxes(done: true), findsNWidgets(2));
+      expect(find.text('Retry'), findsNothing);
+    });
+
+    testWidgets('the others wait while an answer is lost', (t) async {
+      await open(t);
+      await tickAll(t, ['Mlik', 'Eggs', 'Rice']);
+      server.lose = true;
+      answer();
+      await t.pumpAndSettle();
+      expect(server.writes, ['PUT shopping/milk/checked']);
+      expect(
+        find.text(
+          'Couldn’t confirm the change to “Mlik”. 2 more changes wait.',
+        ),
+        findsOneWidget,
+      );
+      expect(ticked(t, 'Mlik'), isFalse);
+      await t.tap(taskBox('Salt'));
+      await t.pumpAndSettle();
+      expect(ticked(t, 'Salt'), isFalse);
+
+      server.lose = false;
+      // The second tap comes before the button is gone.
+      await t.tap(find.text('Retry'));
+      await t.tap(find.text('Retry'));
+      await t.pumpAndSettle();
+      // The server knew the key of the first one.
+      expect(server.writes, [
+        'PUT shopping/milk/checked',
+        'PUT shopping/eggs/checked',
+        'PUT shopping/rice/checked',
+      ]);
+      expect(taskBoxes(done: true), findsNWidgets(3));
+    });
+
+    testWidgets('another list opens while they are sent', (t) async {
+      await open(t);
+      await tickAll(t, ['Mlik', 'Eggs']);
+      // The bar above runs, so nothing settles.
+      await t.tap(find.byType(DropdownButton<String>).first);
+      await t.pump(const Duration(seconds: 1));
+      await t.tap(find.text('Trip').last);
+      await t.pump(const Duration(seconds: 1));
+      await t.pump();
+      expect(find.text('Mlik'), findsNothing);
+      expect(server.writes, hasLength(1));
+      answer();
+      await t.pumpAndSettle();
+      expect(server.writes, hasLength(2));
+      expect(find.text('Mlik'), findsNothing);
+    });
+
+    for (final leaving in ['signing out', 'switching the household']) {
+      final switching = leaving != 'signing out';
+      for (final refused in [false, true]) {
+        final answered = refused ? 'refused' : 'made';
+        testWidgets('say nothing after $leaving, $answered late', (t) async {
+          await open(t);
+          await tickAll(t, ['Mlik', 'Eggs']);
+          expect(server.writes, hasLength(1));
+          if (switching) {
+            await t.tap(find.text('Home').last);
+            await t.pump(const Duration(seconds: 1));
+            refusing.household = cabinId;
+            await settleOrFail(
+              t,
+              done: () =>
+                  find.byTooltip('Switch household').evaluate().isNotEmpty,
+              what: 'the household chooser',
+            );
+            await t.tap(find.byTooltip('Switch household'));
+            await t.pump();
+            await t.pump(const Duration(seconds: 1));
+            await t.tap(find.text('Cabin').last);
+          } else {
+            final settings = t.widget<StubeScaffold>(
+              find.byType(StubeScaffold),
+            );
+            settings.onSelected(settings.destinations.length - 1);
+            await t.pump(const Duration(seconds: 1));
+            await t.ensureVisible(find.text('Sign out'));
+            await t.tap(find.text('Sign out'));
+            await t.pump(const Duration(seconds: 1));
+            await t.tap(find.widgetWithText(FilledButton, 'Sign out'));
+          }
+          await settleOrFail(
+            t,
+            done: () => switching
+                ? session.tokens.household == cabinId
+                : signedOut == 1,
+            what: leaving,
+          );
+          if (refused) server.lateStatus = 409;
+          answer();
+          for (var i = 0; i < 10; i++) {
+            await t.pump(const Duration(milliseconds: 100));
+            expect(find.textContaining('Mlik'), findsNothing);
+            expect(find.textContaining('Eggs'), findsNothing);
+          }
+          expect(server.writes, hasLength(1));
+        });
+      }
+    }
+
+    testWidgets('end with the access', (t) async {
+      await open(t);
+      await tickAll(t, ['Mlik', 'Eggs']);
+      answer();
+      server
+        ..status = 403
+        ..problem = 'forbidden';
+      await t.pumpAndSettle();
+      expect(server.writes, hasLength(1));
+      expect(find.text('Tasks unavailable'), findsOneWidget);
+    });
   });
 
   testWidgets('the menu of a list leaves out what the list does not allow', (
@@ -1707,7 +1915,9 @@ void main() {
       house['can_change'] = false;
       await press(t, taskBox('Mlik'));
       expect(
-        find.text('You cannot do this any more, so nothing was changed.'),
+        find.text(
+          '“Mlik”: You cannot do this any more, so nothing was changed.',
+        ),
         findsOneWidget,
       );
       expect(find.text('Mlik'), findsOneWidget);

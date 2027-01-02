@@ -9,6 +9,18 @@ enum _TickState { waiting, sent, made, lost }
 final class TaskTick<T> {
   TaskTick._(this.row, this.key, {required this.to}) : started = DateTime.now();
 
+  /// The same for another page. An answer that the earlier one still gets does not change it.
+  TaskTick._left(TaskTick<T> tick)
+    : row = tick.row,
+      key = tick.key,
+      to = tick.to,
+      started = tick.started,
+      _again = tick._again,
+      _state = switch (tick._state) {
+        _TickState.sent => _TickState.lost,
+        final state => state,
+      };
+
   /// Makes sending it again safe.
   final String key;
 
@@ -38,7 +50,6 @@ class TaskTicks<T> extends ChangeNotifier {
     required this.refusal,
     required this.unchanged,
     required this.read,
-    required this.unseen,
   });
 
   /// The list is read this long after the last answer, so no row moves under the next tick.
@@ -65,13 +76,10 @@ class TaskTicks<T> extends ChangeNotifier {
   /// Reads the list after the last answer.
   final Future<void> Function() read;
 
-  /// Says what went wrong after the page closed; without a reason the outcome is unknown.
-  final void Function(T row, String? why) unseen;
-
   List<TaskTick<T>> _all = [];
   Timer? _rest;
   bool _sending = false;
-  bool _gone = false;
+  bool _closed = false;
 
   /// What the server did not make, and why.
   Map<String, ({T row, String why})> refused = {};
@@ -127,8 +135,8 @@ class TaskTicks<T> extends ChangeNotifier {
 
   /// Goes on with what an earlier page left: nothing is sent before the person asks for it.
   void takeOver(List<TaskTick<T>> left) {
-    _all = left;
-    if (lost == null) left.firstOrNull?._state = _TickState.lost;
+    _all = [for (final tick in left) TaskTick._left(tick)];
+    if (lost == null) _all.firstOrNull?._state = _TickState.lost;
   }
 
   /// Sends the one that was [lost] again, and then the others.
@@ -153,7 +161,8 @@ class TaskTicks<T> extends ChangeNotifier {
     if (!moving) refused = {};
   }
 
-  /// The person has no access any more, or it is too late to send the one that was [lost].
+  /// The person has no access any more, the sign-in or the household is another one, or it is too
+  /// late to send the one that was [lost]. Nothing more is sent, and a late answer is not said.
   void drop() {
     _all = [];
     refused = {};
@@ -163,7 +172,7 @@ class TaskTicks<T> extends ChangeNotifier {
   }
 
   void _tell() {
-    if (!_gone) notifyListeners();
+    if (!_closed) notifyListeners();
   }
 
   Future<void> _run() async {
@@ -181,7 +190,7 @@ class TaskTicks<T> extends ChangeNotifier {
       _tell();
     }
     _sending = false;
-    if (_gone || lost != null || _all.isEmpty && refused.isEmpty) return;
+    if (_closed || lost != null || _all.isEmpty && refused.isEmpty) return;
     _rest = Timer(rest, () {
       _rest = null;
       _tell();
@@ -199,25 +208,24 @@ class TaskTicks<T> extends ChangeNotifier {
         .._state = _TickState.made;
     } on Object catch (error) {
       final why = refusal(tick.row, error);
-      // Dropped meanwhile.
+      // Dropped meanwhile, or by this refusal.
       if (!_all.contains(tick)) return;
       // Sent twice, a refusal can also mean that the first one is still being made.
-      if (why == null || tick._again && await unchanged(tick.row)) {
+      final unknown = why == null || tick._again && await unchanged(tick.row);
+      if (!_all.contains(tick)) return;
+      if (unknown) {
         tick._state = _TickState.lost;
-        if (_gone) unseen(tick.row, null);
         return;
       }
       _all.remove(tick);
-      if (_gone) return unseen(tick.row, why);
       refused[idOf(tick.row)] = (row: tick.row, why: why);
     }
   }
 
   @override
   void dispose() {
-    // What waits is still sent.
-    _gone = true;
-    _rest?.cancel();
+    _closed = true;
+    drop();
     super.dispose();
   }
 }

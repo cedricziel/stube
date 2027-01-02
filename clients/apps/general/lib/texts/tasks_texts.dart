@@ -111,6 +111,12 @@ abstract class TasksTexts {
   /// What completing a task of nobody means.
   String get takes;
 
+  /// Why one of several ticks was not made.
+  String tickRefused(String name, String why);
+
+  /// Nobody knows whether a tick was made, and [waiting] more are not sent before it is.
+  String tickLost(String name, int waiting);
+
   /// The button to the form of a list.
   String editList({required bool renameOnly});
 
@@ -388,6 +394,14 @@ class EnglishTasksTexts extends TasksTexts {
       '${complete(takeOver: takeOver)} $name';
   @override
   String get takes => 'Whoever completes it takes it over.';
+  @override
+  String tickRefused(String name, String why) => '“$name”: $why';
+  @override
+  String tickLost(String name, int waiting) => [
+    'Couldn’t confirm the change to “$name”.',
+    if (waiting == 1) '1 more change waits.',
+    if (waiting > 1) '$waiting more changes wait.',
+  ].join(' ');
   @override
   String editList({required bool renameOnly}) =>
       renameOnly ? 'Rename' : 'Edit list';
