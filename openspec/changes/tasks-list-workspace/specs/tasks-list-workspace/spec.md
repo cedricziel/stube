@@ -140,11 +140,10 @@ that was not sent yet.
 - **WHEN** a person ticks a task and at once opens another list
 - **THEN** that list opens at once, and the changes that still wait are sent
 
-#### Scenario: The page closes or the person signs in again
+#### Scenario: The person signs in again
 
-- **WHEN** the page closes before every tick was sent
-- **THEN** Hub sends the rest and says it if one is refused or its answer is lost
-- **AND** after signing in again with the same account, the page sends what was left only when the person chooses **Retry**
+- **WHEN** a person has to sign in again before every tick was sent, and does so with the same account
+- **THEN** the page sends what was left only when they choose **Retry**
 
 #### Scenario: Access ends
 
