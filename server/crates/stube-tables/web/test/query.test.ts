@@ -47,6 +47,10 @@ async function choose(view: View, label: string, option: string) {
   await fireEvent.click(view.getByRole("option", { name: option }));
 }
 
+/** In a narrow window the controls wait behind a button. */
+const openControls = (view: View) =>
+  fireEvent.click(view.getByRole("button", { name: "Filter and sort" }));
+
 function filterValue(view: View) {
   return view.getByLabelText<HTMLInputElement>("Filter value");
 }
@@ -58,6 +62,7 @@ test("web_search_landmark_contains_filter_and_sort_controls", async () => {
   fake.rows.set(tableId, [drill]);
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
+  await openControls(view);
   const search = view.getByRole("search", { name: "Filter and sort" });
   const controls = within(search);
   expect(
@@ -213,6 +218,7 @@ test("web_compact_filter_and_sort_reach_every_field", async () => {
   fake.rows.set(tableId, [drill]);
   const { view } = open(fake, `/table/${tableId}`);
   await view.findByText("Drill");
+  await openControls(view);
 
   await choose(view, "Filter column", "Insured");
   await fireEvent.input(filterValue(view), { target: { value: "false" } });

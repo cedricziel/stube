@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/svelte";
 import { chooseAlbumsBeforeItsScreen, navButton } from "./late-albums.ts";
 
@@ -22,6 +22,11 @@ vi.mock("../../src/Albums.svelte", async (original) => {
   await late.gate;
   return original();
 });
+
+// Held back only until the test says so, not for as long as its first load takes.
+beforeAll(async () => {
+  await vi.importActual("../../src/Albums.svelte");
+}, 60_000);
 
 const mounted: (() => void)[] = [];
 

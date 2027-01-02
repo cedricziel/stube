@@ -107,6 +107,7 @@ export function createTestContext(
     state: "normal",
     setTitle: (title) => calls.window.push(["setTitle", title]),
     setBadge: (count) => calls.window.push(["setBadge", count]),
+    setPlaying: (playing) => calls.window.push(["setPlaying", playing]),
     focus: () => calls.window.push(["focus"]),
     close: () => {
       if (closing || abort.signal.aborted) return;

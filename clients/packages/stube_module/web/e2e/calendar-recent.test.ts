@@ -30,7 +30,7 @@ function calendarPageIn(locale: string, scheme = "light"): string {
       }
     ).imports,
     config: {
-      contractVersion: "1.6.0",
+      contractVersion: "1.7.0",
       module: { id: "calendar", version: "0.1.0" },
       bundle: {
         entry: at(bundle.entry),

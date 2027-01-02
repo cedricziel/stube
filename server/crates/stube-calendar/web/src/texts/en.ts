@@ -112,6 +112,7 @@ export const en = {
   untitled: "Untitled",
   cancelled: "Cancelled",
   close: "Close",
+  edit: "Edit",
   cancel: "Cancel",
   tryAgain: "Try again",
   refresh: "Refresh",
@@ -194,7 +195,7 @@ export const en = {
   },
   /** The question which days of an event to open. */
   which: {
-    description: "This event repeats. What do you want to open?",
+    description: "This event repeats. What do you want to change?",
     one: "Only this day",
     following: "This and all following days",
     all: "All days",
@@ -628,6 +629,7 @@ export const en = {
     startsAt: "Starts at",
     endsOn: "Ends on",
     endsAt: "Ends at",
+    when: "When",
     /** With both the day and the time. */
     starts: "Starts",
     ends: "Ends",

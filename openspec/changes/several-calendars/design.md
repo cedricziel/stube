@@ -632,6 +632,12 @@ Found while building this change:
 
 - Decision 5: an event that a person can only see opens as text, not as a form with disabled
   fields, which a keyboard and a screen reader would skip. It names the owner to ask.
+- Decision 5: everyone gets that text first, also who can change the event. Most people open an
+  event to look up when or where it is, and the form says that across a whole screen of fields.
+  **Edit** opens the form, and the form leads back to the text.
+- Decision 5: the question which days to change comes after **Edit** and no longer before the
+  event opens, because there is nothing to choose for someone who only looks. The menu of an
+  event still opens the days that it names.
 - Decision 5: when a change is refused and the list of calendars says that only this calendar
   is out of reach, the page stays, keeps what was typed and names the calendar. Any other
   refusal clears the page, as before.

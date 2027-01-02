@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "./axe.ts";
@@ -120,6 +120,37 @@ describe("Table", () => {
     expect(
       screen.getByRole("rowheader", { name: "Total of 1 loaded" }),
     ).toBeTruthy();
+  });
+
+  it("opens a row at its first value and anywhere on it, but not at a control or marked words", async () => {
+    const onopen = vi.fn();
+    const { container } = render(TableHarness, { onopen });
+    const alpha = screen.getByRole("button", { name: "Open Alpha" });
+    expect(alpha.textContent).toBe("Alpha");
+    await fireEvent.click(alpha);
+    expect(onopen).toHaveBeenCalledTimes(1);
+
+    const row = alpha.closest("tr");
+    const count = row?.querySelector(".align-end");
+    const below = row?.nextElementSibling?.querySelector("dd");
+    if (!count || !below) throw new Error("no value");
+    for (const place of [count, below]) {
+      alpha.blur();
+      await fireEvent.click(place);
+      expect(document.activeElement).toBe(alpha);
+    }
+    expect(onopen).toHaveBeenCalledTimes(3);
+    expect(onopen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: "Alpha" }),
+    );
+
+    for (const box of screen.getAllByRole("checkbox"))
+      await fireEvent.click(box);
+    getSelection()?.selectAllChildren(count);
+    await fireEvent.click(count);
+    getSelection()?.removeAllRanges();
+    expect(onopen).toHaveBeenCalledTimes(3);
+    expect(await axeViolations(container)).toEqual([]);
   });
 
   it("is axe clean", async () => {

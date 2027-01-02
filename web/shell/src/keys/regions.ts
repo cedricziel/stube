@@ -44,6 +44,16 @@ export function focusDock(): boolean {
   return item ? moveFocus(item) : false;
 }
 
+/** The first control in the dock after `el`, which may stand in the dock or before it. */
+export const dockControlAfter = (el: Element): HTMLElement | undefined =>
+  [...(dock()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+    (button) =>
+      !el.contains(button) &&
+      el.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING &&
+      !button.disabled &&
+      button.checkVisibility(),
+  );
+
 /** Focuses where window `id` last had focus, else the window itself; false when neither took it. */
 export function focusWindow(id: string): boolean {
   const frame = frameOf(id);

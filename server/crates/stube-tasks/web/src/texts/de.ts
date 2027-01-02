@@ -114,7 +114,16 @@ export const de: Texts = {
     done: "Erledigen",
     takeOver: "Übernehmen und erledigen",
     undo: "Wieder öffnen",
-    named: (action, name) => `${name}: ${action}`,
+    named: (name, takeOver) =>
+      `${name} ${takeOver ? "übernehmen und erledigen" : "erledigen"}`,
+    refused: (name, why) => `„${name}“: ${why}`,
+    lost: (name, waiting) =>
+      `Die Änderung an „${name}“ wurde nicht bestätigt.${
+        waiting
+          ? ` ${waiting === 1 ? "1 weitere Änderung wartet" : `${String(waiting)} weitere Änderungen warten`}.`
+          : ""
+      }`,
+    takes: "Wer sie erledigt, übernimmt sie.",
     onPhone: (done) =>
       done
         ? "In der Erinnerungs- oder Kalender-App wieder öffnen."

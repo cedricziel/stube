@@ -130,6 +130,36 @@ class TasksApi {
     item: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listDueChores
+  Future<DueChorePage> listDueChores({
+    required String by,
+    String? cursor,
+    int? limit,
+  }) => _client.get<DueChorePage>(
+    '/api/tasks/v1/chores/due',
+    query: {
+      'by': by.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => DueChorePage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listDueChores, all pages.
+  Stream<DueChore> listDueChoresAll({
+    required String by,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/tasks/v1/chores/due',
+    query: {
+      'by': by.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => DueChore.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listShopping
   Future<ShoppingPage> listShopping({
     String? listId,

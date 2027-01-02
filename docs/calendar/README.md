@@ -201,7 +201,8 @@ Stube does not remind you of birthdays yet.
 
 The picture is the real page with synthetic events. To render it again, run `make web`,
 then this from the repository root, and copy `week-wide-light.png` to
-`docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png`,
+`docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `details-phone-light.png` to `docs/calendar/details.png`,
+`event-wide-light.png` to `docs/calendar/event.png`,
 `cancelled-wide-light.png` to `docs/calendar/cancelled.png`,
 `calendar-wide-light.png` to `docs/calendar/calendar.png`, `calendars-phone-light.png` to
 `docs/calendar/calendars.png`, `birthdays-wide-light.png` to `docs/calendar/birthdays.png`, `which-phone-light.png` to `docs/calendar/which.png` and
@@ -231,8 +232,8 @@ the event's own time zone.
 On the web, events appear in search only after you have opened **Calendar** once and chosen
 **Allow access**.
 
-Choose the event to see it on its day in **Calendar**, by the clocks of your device. Calendar opens
-in the view that you used last, marks the event and scrolls to it. If you use the work week and the
+Choose the event to see it in **Calendar**, by the clocks of your device. Calendar opens
+in the view that you used last, marks the event and opens it. **Close** shows it on its day. If you use the work week and the
 event is on a weekend, Calendar shows the whole week this time. If the event was deleted, or you
 can no longer see it, Calendar says **This event is not in the calendar any more.** The address of
 the page holds the ID of the event and the day, never the title.
@@ -361,7 +362,7 @@ send them a message.
 
 #### When someone shares a calendar with you
 
-If you can only see a calendar, its events open without **Save**, and you cannot move or
+If you can only see a calendar, its events open without **Edit**, and you cannot move or
 import events there. Ask the person whose calendar it is if you need to change something.
 
 If it was shared with you by name, choose the button with three dots and **Leave calendar**
@@ -419,13 +420,22 @@ added. The line below the choice says who sees it:
 the same event, so it is added only once. After a day, the page asks you to look for the
 event in the calendar first.
 
-**Cancel** and **Back** return to the calendar. If you entered something that is not saved, the page asks
+**Cancel** and **Back** return to the calendar, or to the event that you were changing. If you entered something that is not saved, the page asks
 before it discards it. While a question is open, **Back** closes the question only.
+
+### Look at an event
+
+Choose its day and then the event. It shows when it is, its calendar and who sees it, and the
+place, the repeat, the reminders and the notes if it has them. If the event was set in another
+time zone whose clocks differ from yours, a second line says the time there. **Close** or **Back**
+returns to the calendar.
+
+![Football practice on Wednesday, March 17, 2027, from 5:30 to 7:00 PM, at the sports ground, in Household with who can see it, every week on Monday and Wednesday until June 30, 1 hour before as reminder, its notes, and Edit, Close and Delete this day](details.png)
 
 ### Change an event
 
-Choose its day and then the event. If it repeats, choose **Only this day**, **This and all
-following days** or **All days**. Change what you want and select **Save**. Everything else stays as the phone or
+Open the event and choose **Edit**. If it repeats, choose **Only this day**, **This and all
+following days** or **All days**. Change what you want and select **Save**. The event is then shown with the change. Everything else stays as the phone or
 another app stored it.
 
 ![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start and end, a line that says it is in Household and who can see it, Move to …, its repeat, a reminder 1 hour before and for whom it rings, place and notes, and Save, Cancel and Delete event](event.png)
@@ -470,7 +480,7 @@ Invited people are not told about a change.
 A class moves to another time after the holidays, and the days before stay as they were:
 
 1. Choose the first day that is different, and then the event.
-2. Choose **This and all following days**.
+2. Choose **Edit** and then **This and all following days**.
 3. Change what you want and select **Save**.
 
 ![The question for Football practice, an event that repeats, with Only this day, This and all following days, All days and Cancel](which.png)
@@ -507,7 +517,7 @@ cannot do in a calendar that you can only see.
 
 ### Move an event to another calendar
 
-Open the event, with **All days** if it repeats, and choose **Move to …** and then the
+Open the event, choose **Edit**, with **All days** if it repeats, and then **Move to …** and then the
 calendar. With only two calendars, the button names the other one. Save your other changes
 first. The question says who will see the
 event or who no longer does. Confirm to move it with all its days.
@@ -518,8 +528,8 @@ repeating event cannot move alone.
 
 ### Delete an event
 
-Open it as above and choose **Delete this day**, **Delete this and all following days** or **Delete
-event**. Read the question and confirm. The day, the days from then on, or the event with all its days, goes away on connected
+Open it and choose **Delete event**, or **Delete this day** if it repeats. For more days of a repeating
+event, choose **Edit** and the days first, and then **Delete this and all following days** or **Delete event**. Read the question and confirm. The day, the days from then on, or the event with all its days, goes away on connected
 phones at their next refresh, and for everyone who sees the calendar that it was in. If someone changed the event in the meantime, it
 stays and the form shows the newer version. If no answer arrives, the page says that it
 is not known whether the event was deleted. Confirm again: it is deleted only once. A whole

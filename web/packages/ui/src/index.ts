@@ -27,6 +27,7 @@ export { default as ProblemView } from "./ProblemView.svelte";
 export { default as ProgressBar } from "./ProgressBar.svelte";
 export { default as RadioGroup } from "./RadioGroup.svelte";
 export { default as SchemaForm } from "./SchemaForm.svelte";
+export { default as SectionNav } from "./SectionNav.svelte";
 export { default as Select } from "./Select.svelte";
 export { default as ShareDialog } from "./ShareDialog.svelte";
 export { default as SharePanel } from "./SharePanel.svelte";

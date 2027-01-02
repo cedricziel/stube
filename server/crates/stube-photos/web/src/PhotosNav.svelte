@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
+  import { SectionNav } from "@stube/ui";
   import { countNew, listEvery, LIST_PAGE } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import type { Section } from "./routes.ts";
@@ -70,63 +71,24 @@
   });
 </script>
 
-<nav class="sections" data-photos-sections aria-label={texts.nav.sections}>
-  {#each sections as section (section.id)}
-    <button
-      type="button"
-      class="section"
-      data-section={section.id}
-      aria-current={current === section.id ? "page" : undefined}
-      onclick={() => {
-        onselect(section.id);
-      }}
-    >
-      {section.label}
-      {#if section.id === "albums"}<NewCount count={news} />{/if}
-    </button>
-  {/each}
-</nav>
+<SectionNav
+  data-photos-sections
+  label={texts.nav.sections}
+  {sections}
+  {current}
+  variant="bar"
+  {onselect}
+>
+  {#snippet mark(id: Section)}
+    {#if id === "albums"}<NewCount count={news} />{/if}
+  {/snippet}
+</SectionNav>
 
 <style>
-  .sections {
-    display: flex;
-    flex: none;
-    flex-wrap: wrap;
-    max-inline-size: 100%;
-    border-radius: var(--radius-md);
-    background: var(--surface-sunken);
-  }
-  .section {
-    min-height: var(--touch-target);
-    padding: 0 var(--space-2);
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    background: none;
-    color: var(--ink-muted);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .section {
-    position: relative;
-  }
   /* On the tab's corner, so that a count does not widen the tab and break the title line. */
-  .section :global(.new) {
+  :global([data-photos-sections] button > .new) {
     position: absolute;
     inset-block-start: calc(-1 * var(--space-1));
     inset-inline-end: calc(-1 * var(--space-1));
-  }
-  .section:hover {
-    color: var(--ink);
-  }
-  .section:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
-  }
-  .section[aria-current="page"] {
-    border-color: var(--line-strong);
-    background: var(--surface-raised);
-    color: var(--ink);
   }
 </style>

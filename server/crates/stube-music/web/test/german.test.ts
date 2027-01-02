@@ -131,7 +131,8 @@ test("looks for a track in German", async () => {
   await press("Titel");
   expect(await ui.findByText("Noch keine Titel")).toBeTruthy();
   expect(ui.getByText(de.empty.add)).toBeTruthy();
-  await userEvent.type(ui.getByLabelText("Name des Titels"), "Zebra");
+  await press("Titel suchen");
+  await userEvent.type(await ui.findByLabelText("Name des Titels"), "Zebra");
   await press("Suchen");
   expect(await ui.findByText("Keine passenden Titel")).toBeTruthy();
 });

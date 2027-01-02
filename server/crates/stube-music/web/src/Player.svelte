@@ -3,11 +3,20 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Cover, IconButton } from "@stube/ui";
   import { artworkUrl } from "./artwork.ts";
+  import { mediaKeys } from "./media-keys.ts";
   import { clock, type Now, type Playable } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx, onnow }: { ctx: ModuleContext; onnow: (now?: Now) => void } =
-    $props();
+  let {
+    ctx,
+    onnow,
+    onshow,
+  }: {
+    ctx: ModuleContext;
+    onnow: (now?: Now) => void;
+    /** Shows the song, which they asked for outside this window. */
+    onshow: (song: Playable) => void;
+  } = $props();
   const t = texts().player;
   let audio: HTMLAudioElement;
   let channel: BroadcastChannel;
@@ -35,6 +44,56 @@
   $effect(() => {
     onnow(current ? { id: current.id, paused } : undefined);
   });
+  $effect(() => {
+    ctx.window.setPlaying?.(
+      current
+        ? {
+            title: current.title,
+            by: current.artists,
+            cover: artworkUrl(ctx.api, current.artwork, 128),
+            paused,
+            toggle,
+            ...(index + 1 < queue.length && {
+              next: () => {
+                go(index + 1);
+              },
+            }),
+            show: () => {
+              onshow(current);
+            },
+          }
+        : null,
+    );
+  });
+  const keysOf = mediaKeys({
+    play: () => {
+      if (audio.paused) toggle();
+    },
+    pause: () => {
+      audio.pause();
+    },
+    previous,
+    next: () => {
+      go(index + 1);
+    },
+    seek,
+  });
+  $effect(() => {
+    if (current)
+      keysOf.show(
+        current,
+        artworkUrl(ctx.api, current.artwork, 600),
+        index + 1 < queue.length,
+      );
+    else keysOf.clear();
+  });
+  $effect(() => {
+    if (current) keysOf.state(paused);
+  });
+  /** The browser counts on from here by itself, so it hears only of a change. */
+  const place = () => {
+    if (current) keysOf.position(audio.currentTime, length);
+  };
 
   const path = (track: Playable) =>
     // eslint-disable-next-line stube/generated-client -- the media element's address, and its HEAD check
@@ -156,6 +215,7 @@
     return () => {
       channel.close();
       stop();
+      keysOf.clear();
     };
   });
 </script>
@@ -185,8 +245,10 @@
       <p role="status">
         {#if current}
           <span class="title">{current.title}</span>
-          <span>{current.artists}</span>
-          {#if waiting}<span>{t.loading}</span>{/if}
+          <span class="by">
+            <span>{current.artists}</span>
+            {#if waiting}<span>{t.loading}</span>{/if}
+          </span>
         {/if}
       </p>
     </div>
@@ -198,6 +260,7 @@
         onclick={previous}
       />
       <IconButton
+        class="main"
         label={paused ? t.play : t.pause}
         icon={paused ? "play" : "pause"}
         size="lg"
@@ -264,6 +327,7 @@
       onpause={() => {
         settled();
         paused = true;
+        place();
       }}
       onemptied={() => {
         settled();
@@ -271,10 +335,13 @@
         time = 0;
         length = 0;
         held = undefined;
+        place();
       }}
       ondurationchange={() => {
         length = Number.isFinite(audio.duration) ? audio.duration : 0;
+        place();
       }}
+      onseeked={place}
       ontimeupdate={() => {
         time = audio.currentTime;
       }}
@@ -283,7 +350,10 @@
       onloadstart={buffering}
       onwaiting={buffering}
       oncanplay={settled}
-      onplaying={settled}
+      onplaying={() => {
+        settled();
+        place();
+      }}
       onended={() => {
         go(index + 1);
       }}
@@ -324,10 +394,25 @@
     inline-size: var(--space-12);
   }
   [role="status"] {
+    flex: 1;
     min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A long title stands whole in its row above, and must not make the player taller. */
+  .by {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-2);
+    gap: var(--space-2);
+  }
+  /* The note gives no width to a long name. */
+  .by > :nth-child(2) {
+    flex: none;
+  }
+  .title,
+  .by > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   span {
     color: var(--ink-muted);
@@ -346,7 +431,19 @@
   .transport {
     grid-area: transport;
     display: flex;
+    align-items: center;
     gap: var(--space-4);
+  }
+  .transport > :global(.main) {
+    inline-size: calc(var(--control-lg) + var(--space-2));
+    block-size: calc(var(--control-lg) + var(--space-2));
+    border-radius: var(--radius-full);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .transport > :global(.main:hover) {
+    background: var(--accent-hover);
+    color: var(--on-accent);
   }
   .seek {
     grid-area: seek;
@@ -414,6 +511,9 @@
     }
     .cover {
       display: none;
+    }
+    .by {
+      flex-wrap: wrap;
     }
   }
   [hidden] {

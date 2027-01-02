@@ -135,10 +135,13 @@ describe.each(["", 'Verdana, "DejaVu Sans"'])("large text %s", (font) => {
 
 test("the search field has a line of its own with large text", async () => {
   const { ui } = await open("/tracks");
+  await userEvent.click(ui.getByRole("button", { name: "Titel suchen" }));
   const field = await ui.findByRole("searchbox");
   const find = ui.getByRole("button", { name: "Suchen" });
   expect(box(field).width).toBeGreaterThanOrEqual(280);
   expect(box(find).top).toBeGreaterThanOrEqual(box(field).bottom);
+  const close = ui.getByRole("button", { name: "Suche schließen" });
+  expect(box(field).top).toBeGreaterThanOrEqual(box(close).bottom);
 });
 
 test("a window of 880 px keeps the volume with large text", async () => {
@@ -150,10 +153,11 @@ test("a window of 880 px keeps the volume with large text", async () => {
 test("at the usual size nothing moves", async () => {
   const { el, ui } = await open("/tracks", { scale: 1 });
   await ui.findByText(track.title);
-  const field = ui.getByRole("searchbox");
+  await userEvent.click(ui.getByRole("button", { name: "Titel suchen" }));
+  const field = await ui.findByRole("searchbox");
   const find = ui.getByRole("button", { name: "Suchen" });
   expect(box(find).top).toBeLessThan(box(field).bottom);
-  expect(part(el, ".small").offsetWidth).toBe(48);
+  expect(part(el, ".small").offsetWidth).toBe(40);
   await userEvent.click(ui.getByRole("button", { name: /abspielen/ }));
   const player = await ui.findByRole("region", { name: "Player" });
   const title = part(player, ".title");

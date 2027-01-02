@@ -43,11 +43,61 @@ beside the list's name.
 - **WHEN** a member opens a list without tasks
 - **THEN** the page says in its middle that the list is empty, and a screen reader is told
 
-#### Scenario: Large text on a narrow phone
+#### Scenario: Who sees a list on a phone
 
-- **WHEN** a member whose text is twice the usual size opens a list in a window 320 px wide
+- **WHEN** a member opens a list on a phone, also with text twice the usual size
 - **THEN** it says who sees the list in the few words of its group, such as "Shared with the household"
-- **AND** a screen reader still reads the whole sentence
+- **AND** choosing these words opens the whole sentence, which a screen reader reads with them
+
+### Requirement: Tick off a task in its row
+
+On the web each task SHALL be one row: a checkbox named after the task, its title with who does it
+and when right below, and the button to edit it. By touch the checkbox SHALL take at least 44 by
+44 px. It SHALL show the saved state again after a refused or unconfirmed change. The field for a
+new task SHALL stay in sight as one line; its other choices SHALL show while somebody uses it.
+
+#### Scenario: Tick off a weekly task
+
+- **WHEN** a member ticks a weekly task
+- **THEN** the task moves on by a week as **Complete** does, and its box is empty again
+
+#### Scenario: A refused change
+
+- **WHEN** the server refuses the change, or its reply is lost
+- **THEN** the box shows what it showed before, and the page says what happened
+
+#### Scenario: Several ticks over a slow connection
+
+- **WHEN** a member ticks five tasks before the first answer arrives
+- **THEN** all five boxes are ticked at once, and the changes are sent one after another, each with its own Idempotency-Key
+- **AND** no row moves until the last answer, after which the list is read once and the keyboard focus stays at its place in the list
+
+#### Scenario: One of several ticks fails
+
+- **WHEN** the server refuses one of them
+- **THEN** only that box goes back, the page names the task with the reason, and the others go on
+- **AND** when a reply is lost instead, the others wait until the member chooses **Retry**
+
+#### Scenario: Another list while changes are sent
+
+- **WHEN** a member ticks a task and at once opens another list
+- **THEN** that list opens at once, and the changes that still wait are sent
+
+#### Scenario: The window closes while changes wait
+
+- **WHEN** a member closes the Tasks window of the web page before every tick was sent
+- **THEN** the page sends the rest, a toast names each task whose change was refused, and a lost reply offers **Retry** in its toast
+- **AND** the browser asks before it leaves the page only while something is unsent, and nothing more is sent once the member has no access
+
+#### Scenario: A task that nobody has
+
+- **WHEN** a weekly task is unassigned
+- **THEN** its row says that whoever completes it takes it over
+
+#### Scenario: Choices of a new task
+
+- **WHEN** a member clicks into the empty field for a new task and then on a task below
+- **THEN** **Repeat weekly** appears below the field, and the click reaches the task it was aimed at before the choices close
 
 ### Requirement: German names for the first lists
 

@@ -113,6 +113,13 @@ export const de: Texts = {
     tasksRunning: (count) =>
       `Aufgaben, ${String(count)} ${count === 1 ? "läuft" : "laufen"}`,
   },
+  player: {
+    label: "Läuft gerade",
+    show: (song, app) => `${song}: in ${app} zeigen`,
+    play: "Wiedergeben",
+    pause: "Anhalten",
+    next: "Nächster Titel",
+  },
   account: {
     short: "Konto",
     menu: (person) => `Konto: ${person}`,

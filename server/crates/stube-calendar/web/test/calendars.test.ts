@@ -7,6 +7,7 @@ import {
   action,
   calendar,
   club,
+  edit,
   events,
   Fake,
   id,
@@ -14,6 +15,7 @@ import {
   occurrence,
   own,
   place,
+  toCalendar,
 } from "./fake.ts";
 
 beforeEach(async () => {
@@ -166,6 +168,7 @@ async function openEvent(from: string, ...[first, ...rest]: (number | Fake)[]) {
   };
   const view = fake.open();
   await fireEvent.click(await view.findByRole("button", { name: "Clinic" }));
+  await edit(view);
   const form = await view.findByRole("form", { name: "Clinic" });
   const to = from === own ? "Household" : "Private";
   const ask = async () => {
@@ -211,6 +214,7 @@ test.each([
     await confirm();
     await view.findByText(/not known whether it was moved/);
     await confirm();
+    await toCalendar(view);
     await waitFor(() => {
       const row = view.getByRole("button", { name: "Clinic" }).closest("li");
       expect(row?.textContent.includes("Private")).toBe(to === own);
@@ -435,6 +439,6 @@ test("moves an event to the calendar that was chosen", async () => {
   await fireEvent.click(
     within(dialog).getByRole("button", { name: "Move to Club" }),
   );
-  await view.findByRole("grid");
+  await toCalendar(view);
   expect(fake.bodies).toEqual([{ calendar: club }]);
 });

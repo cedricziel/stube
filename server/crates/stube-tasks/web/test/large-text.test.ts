@@ -3,7 +3,7 @@ import "../../../../../web/packages/tokens/dist/typography.css";
 import { createTestContext } from "@stube/sdk/testing";
 import { cleanup, render, within } from "@testing-library/svelte";
 import { afterEach, expect, test } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { largeText } from "../../../../../web/packages/ui/test/large-text.ts";
 import Root from "../src/Root.svelte";
 import { lists } from "./fixtures.ts";
@@ -31,34 +31,34 @@ async function shopping(width: number) {
   const view = within(container);
   return {
     sentence: await view.findByText(/^Everyone in this household except/),
-    short: view.getByText("Shared with the household"),
+    short: view.getByRole("button", {
+      name: "Shared with the household",
+      hidden: true,
+    }),
   };
 }
 
-/** Lines of text that can be seen. */
-const lines = (element: Element) =>
-  element.getBoundingClientRect().height /
-  Number.parseFloat(getComputedStyle(element).lineHeight);
-
-test.each([1.5, 2])(
-  "large_text_on_a_small_phone_says_shortly_who_sees_a_list: %s times",
+test.each([1, 1.5, 2])(
+  "a_phone_says_shortly_who_sees_a_list_and_opens_the_sentence: %s times",
   async (scale) => {
     largeText(scale);
     const { sentence, short } = await shopping(320);
 
     expect(short.checkVisibility()).toBe(true);
-    // Inline text is as high as its letters.
-    const said = short.closest("p");
-    if (!said) throw new Error("no paragraph");
-    expect(lines(said)).toBeLessThan(2.5);
+    expect(sentence.checkVisibility()).toBe(false);
     // A screen reader still says all of it.
+    await expect.element(short).toHaveAccessibleDescription(/^Everyone in/);
+
+    await userEvent.click(short);
     expect(sentence.checkVisibility()).toBe(true);
-    expect(sentence.getBoundingClientRect().height).toBeLessThanOrEqual(1);
+    expect(sentence.getBoundingClientRect().height).toBeGreaterThan(10);
+    await userEvent.click(short);
+    expect(sentence.checkVisibility()).toBe(false);
   },
 );
 
 test.each([
-  ["the usual size on a small phone", 320, 1],
+  ["a wide window", 1280, 1],
   ["large text in a wide window", 1280, 2],
 ])("a_list_says_who_sees_it_in_full: %s", async (_, width, scale) => {
   largeText(scale);

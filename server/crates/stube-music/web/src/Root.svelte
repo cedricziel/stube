@@ -20,6 +20,7 @@
     provideUiTexts,
     TextField,
     EmptyState,
+    SectionNav,
     Spinner,
     ProblemView,
     type MenuItem,
@@ -29,7 +30,13 @@
   import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
   import { artworkUrl } from "./artwork.ts";
-  import type { Now, PlayerHandle } from "./player.ts";
+  import {
+    clock,
+    lasting,
+    type Now,
+    type Playable,
+    type PlayerHandle,
+  } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
   let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } =
@@ -39,6 +46,11 @@
   });
   const t = texts();
   const views = ["albums", "artists", "tracks"] as const;
+  const sections = [
+    { id: "albums", label: t.views.albums, icon: "grid" },
+    { id: "artists", label: t.views.artists, icon: "people" },
+    { id: "tracks", label: t.views.tracks, icon: "music" },
+  ] as const;
   type Schemas = components["schemas"];
   /** What a row, a page or the menu shows of a track, an album or an artist. */
   type Entry = { id: string } & Partial<
@@ -51,7 +63,8 @@
         Schemas["ArtistDetail"],
         "name" | "albums" | "appears_on" | "track_count"
       > &
-      Pick<Schemas["AlbumDetail"], "discs">
+      Pick<Schemas["AlbumDetail"], "discs"> &
+      Pick<Schemas["AlbumTrack"], "duration_ms" | "track_number">
   >;
   const client = $derived(createApiClient<paths>(ctx.api));
   let collection = $state("albums");
@@ -59,6 +72,8 @@
   let file = $state("");
   let query = $state("");
   let draft = $state("");
+  /** They opened the search, and have not looked for anything yet. */
+  let finding = $state(false);
   let rows = $state<Entry[]>([]);
   let detail = $state<Entry>();
   let cursor = $state<string>();
@@ -67,22 +82,33 @@
   /** The next page did not come. It waits for a click then, so that it is not asked for again and again. */
   let stalled = $state(false);
   let generation = 0;
+  /** The generation of the refresh that waits for its answer. */
+  let refreshing = 0;
   let player: PlayerHandle;
   let now = $state.raw<Now>();
+  const searching = $derived(
+    collection === "tracks" && !id && !file && (finding || query !== ""),
+  );
   const albumTracks = $derived<Entry[]>(
     detail?.discs?.flatMap((disc) => disc.tracks) ?? [],
+  );
+  /** Of the longest number. A list of songs from many albums has none, and so no gap for them. */
+  const digits = $derived(
+    Math.max(0, ...albumTracks.map((t) => String(t.track_number ?? "").length)),
   );
 
   /** Counts what they chose to hear. An album that answers after a later choice stays silent. */
   let choice = 0;
-  function play(tracks: Entry[], start = 0, artwork = detail?.artwork) {
+  function play(tracks: Entry[], start = 0, from = detail) {
     choice++;
     player.play(
       tracks.map((track) => ({
         id: track.id,
         title: track.title ?? "",
-        artists: track.artists?.map((a) => a.name).join(", ") ?? "",
-        artwork: track.album?.artwork ?? artwork ?? null,
+        artists: names(track.artists),
+        album: track.album?.title ?? (from?.discs ? from.title : "") ?? "",
+        albumId: track.album?.id ?? (from?.discs ? from.id : undefined),
+        artwork: track.album?.artwork ?? from?.artwork ?? null,
       })),
       start,
     );
@@ -90,6 +116,78 @@
 
   const tracks = (count?: number) =>
     count === undefined ? "" : t.tracks(count);
+
+  const name = $derived(detail?.title ?? detail?.name);
+  $effect(() => {
+    ctx.window.setTitle(name ? `${t.app} · ${name}` : t.app);
+  });
+
+  const names = (artists: Entry["artists"]) =>
+    artists?.map((artist) => artist.name).join(", ") ?? "";
+  /** Who is on every song of the album, or that it is by many. */
+  const by = $derived.by(() => {
+    const [first, ...others] = albumTracks.flatMap(({ artists }) =>
+      artists?.length ? [artists] : [],
+    );
+    const everywhere = first?.filter((artist) =>
+      others.every((artists) => artists.some(({ id }) => id === artist.id)),
+    );
+    return everywhere?.length === 0 ? t.various : names(everywhere);
+  });
+  /** Under the name of an album: who made it, and what it is like. */
+  const about = $derived.by(() => {
+    if (!detail?.discs) return [detail?.year];
+    return [
+      by,
+      [
+        detail.year,
+        tracks(detail.track_count),
+        detail.duration_ms && lasting(detail.duration_ms, ctx.session.locale),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ];
+  });
+
+  /** The list they came from, and what they opened one after another from there. */
+  let trail: string[] = [];
+  /** The song to bring into view once its album is on screen. */
+  let sought = $state.raw<{ albumId: string; song: string }>();
+  $effect(() => {
+    const wanted = sought;
+    if (wanted?.albumId !== id || loading) return;
+    const row = `.track[data-item="${CSS.escape(wanted.song)}"]`;
+    sought = undefined;
+    // A window that was away has no size before the next frame.
+    requestAnimationFrame(() => {
+      view.querySelector(row)?.scrollIntoView({ block: "nearest" });
+    });
+  });
+  function goBack() {
+    ctx.navigate(trail.at(-2) ?? "/" + collection);
+  }
+
+  const searchId = $props.id();
+  /** The songs are what can be searched, so from elsewhere it leads to them. */
+  function search() {
+    finding = true;
+    if (collection !== "tracks" || id || file) ctx.navigate("/tracks");
+  }
+  function endSearch() {
+    finding = false;
+    if (query) ctx.navigate("/tracks");
+    document.getElementById(searchId)?.focus();
+  }
+  const searchForm = (form: HTMLElement) => {
+    form.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      endSearch();
+    });
+    untrack(() => {
+      if (finding) form.querySelector("input")?.focus();
+    });
+  };
 
   function open(item: Entry) {
     ctx.navigate("/" + (item.id.split(":")[2] ?? "") + "/" + item.id);
@@ -107,7 +205,7 @@
         play(
           data.discs.flatMap((disc) => disc.tracks),
           0,
-          data.artwork,
+          data,
         );
     } catch (error) {
       if (ctx.signal.aborted || mine !== choice) return;
@@ -119,7 +217,7 @@
 
   /** The track, album or artist whose menu is open, and where. */
   let asked = $state.raw<{ item: Entry; at: Point }>();
-  const menuId = $props.id();
+  const menuId = searchId;
   /** The tracks that play after one another from here. */
   const trackList = $derived(detail ? albumTracks : rows);
   const shown = $derived([
@@ -210,6 +308,14 @@
     opened: string;
   }
   let view: HTMLElement;
+  let whole = $state<HTMLElement>();
+  let width = $state(0);
+  /** Only a few words fit on a line: the bar scrolls with the page then, or the list had no room. */
+  const cramped = $derived(
+    whole !== undefined &&
+      width > 0 &&
+      width < 14 * parseFloat(getComputedStyle(whole).fontSize),
+  );
   /** The last place in each list, so that going back does not start at the top. */
   let places: Record<string, Place> = {};
 
@@ -325,9 +431,9 @@
    * loses their place, and goes only when the server refuses it.
    */
   async function refresh() {
-    if (loading) return;
-    if (problem || (!detail && !rows.length)) return load();
-    const current = ++generation;
+    if (loading || !collection) return;
+    if (problem || file || (id && !detail)) return load();
+    const current = (refreshing = ++generation);
     try {
       if (id) {
         const found = await one();
@@ -349,6 +455,8 @@
       cursor = next;
     } catch (error) {
       if (current === generation && refusal(error)) fail(error);
+    } finally {
+      if (refreshing === current) refreshing = 0;
     }
   }
 
@@ -375,6 +483,13 @@
     const candidate = match?.params["id"];
     leave(candidate ?? "");
     const kind = match?.pattern.split("/")[1] ?? "";
+    const here =
+      route.path + (route.query.size ? "?" + route.query.toString() : "");
+    if (!candidate) trail = [here];
+    // Only an address that leads on to the track.
+    else if (kind === "play") trail = [];
+    else if (trail.at(-2) === here) trail.pop();
+    else if (trail.at(-1) !== here) trail.push(here);
     file =
       candidate &&
       kind === "play" &&
@@ -403,6 +518,7 @@
         ? (route.query.get("q") ?? "")
         : "";
     draft = query;
+    if (collection !== "tracks" || id || file) finding = false;
     const place = id || file ? undefined : places[collection];
     if (place?.query === query) void comeBack(place);
     else {
@@ -421,8 +537,16 @@
       if (state.focused) back();
     });
     window.addEventListener("focus", back);
+    // Covers and songs also arrive while somebody only looks.
+    const timer = setInterval(() => {
+      if (problem || document.hidden || ctx.window.state === "minimized")
+        return;
+      // Asking again would drop an answer that is slow to come.
+      if (refreshing !== generation) void refresh();
+    }, 60_000);
     return () => {
       generation++;
+      clearInterval(timer);
       off();
       unfocus();
       window.removeEventListener("focus", back);
@@ -460,13 +584,19 @@
   >
     {#if artwork !== undefined}
       <span class="small">
-        <Cover src={artworkUrl(ctx.api, artwork, 128)} icon="music" />
+        <Cover
+          src={artworkUrl(ctx.api, artwork, 128)}
+          icon="music"
+          shape={item.id.split(":")[2] === "artist" ? "round" : "square"}
+        />
       </span>
     {/if}
     <span class="row">
       <span class="title">{item.title ?? item.name}</span>
-      {#if item.artists?.length}<span>
-          {item.artists.map((a) => a.name).join(", ")}
+      {#if item.artists?.length}<span
+          class={{ same: names(item.artists) === by }}
+        >
+          {names(item.artists)}
         </span>
       {:else if item.year}<span>{item.year}</span>
       {:else if item.track_count !== undefined}<span>
@@ -480,151 +610,201 @@
   {const held = $derived(now?.id === item.id)}
   {const sounds = $derived(held && !now?.paused)}
   <div class={["track", { held }]} data-item={item.id}>
+    {#if digits}
+      <span class="number" style:--digits={digits}>
+        {item.track_number ?? ""}
+      </span>
+    {/if}
     <IconButton
       label={sounds ? t.pauseOne(item.title) : t.playOne(item.title)}
       icon={sounds ? "pause" : "play"}
-      size="lg"
       onclick={() => {
         if (held) player.toggle();
         else play(list, list.indexOf(item));
       }}
     />
     {@render entry(item, held)}
+    {#if item.duration_ms}
+      <span class="length">{clock(item.duration_ms / 1000)}</span>
+    {/if}
   </div>
 {/snippet}
 
-<section class="music" aria-label={t.library}>
-  <div
-    class="view"
-    bind:this={view}
-    {@attach itemMenu({
-      items: "[data-item]",
-      ask: (element, at) => {
-        const id = element.getAttribute("data-item");
-        const item = shown.find((entry) => entry.id === id);
-        if (item) asked = { item, at };
-        return item !== undefined;
-      },
-    })}
-  >
-    <nav aria-label={t.views.label}>
-      {#each views as view (view)}
-        <Button
-          variant={collection === view ? "primary" : "quiet"}
-          aria-current={collection === view ? "page" : undefined}
-          onclick={() => {
-            ctx.navigate("/" + view);
-          }}
-        >
-          {t.views[view]}
-        </Button>
-      {/each}
-    </nav>
-    {#if collection && !id && !file}<Mounted {ctx} />{/if}
-    {#if collection === "tracks" && !id && !file}
-      <form
-        onsubmit={(e) => {
-          e.preventDefault();
-          ctx.navigate(
-            "/tracks" +
-              (draft.trim()
-                ? "?" + new URLSearchParams({ q: draft.trim() }).toString()
-                : ""),
-          );
-        }}
-      >
-        <TextField type="search" label={t.title} bind:value={draft} />
-        <Button type="submit">{t.find}</Button>
-      </form>
-    {/if}
-    {#if problem}
-      <ProblemView {problem} onretry={() => void load()} />
-    {:else if !collection || (file && !loading)}
-      <EmptyState
-        icon="music"
-        title={file ? t.noTrack : t.noPage}
-        description={t.chooseView}
-      />
-    {:else if detail}
-      <div class="head">
-        {#if detail.discs}
-          <div class="large">
-            <Cover
-              src={artworkUrl(ctx.api, detail.artwork, 600)}
-              icon="music"
-            />
-          </div>
-        {/if}
-        <div class="about">
-          <h2>{detail.title ?? detail.name}</h2>
-          {#if detail.year}<p>{detail.year}</p>{/if}
-          <div>
-            {#if albumTracks.length}
-              <Button
-                variant="primary"
-                onclick={() => {
-                  play(albumTracks);
-                }}
-              >
-                {t.playAlbum}
-              </Button>
-            {:else if detail.file_name}
-              <Button
-                variant="primary"
-                onclick={() => {
-                  if (detail) play([detail]);
-                }}
-              >
-                {t.play}
-              </Button>
-            {/if}
-          </div>
-        </div>
-      </div>
-      {#each detail.artists ?? [] as artist, position (position)}{@render entry(
-          artist,
-        )}{/each}
-      {#if detail.album}{@render entry(detail.album)}{/if}
-      {#if detail.file_name}<p>{detail.file_name}</p>{/if}
-      {#if detail.albums?.length}{@render albums(detail.albums)}{/if}
-      {#if detail.appears_on?.length}
-        <h3>{t.appearsOn}</h3>
-        {@render albums(detail.appears_on)}
-      {/if}
-      {#each detail.discs ?? [] as disc (disc.number)}
-        {#if (detail.discs?.length ?? 0) > 1}<h3>{t.disc(disc.number)}</h3>{/if}
-        {#each disc.tracks as track (track.id)}
-          {@render playable(track, albumTracks)}
-        {/each}
-      {/each}
+{#snippet nav(variant: "side" | "bar")}
+  <SectionNav
+    label={t.views.label}
+    {sections}
+    {variant}
+    current={collection}
+    onselect={(view: string) => {
+      ctx.navigate("/" + view);
+    }}
+  />
+{/snippet}
+
+{#snippet bar()}
+  <header class={{ opened: id || file }}>
+    {#if id || file}
+      <IconButton label={t.back} icon="chevron-left" onclick={goBack} />
     {:else}
-      {#if collection === "albums"}
-        {#if rows.length}{@render albums(rows)}{/if}
-      {:else}
-        {#each rows as row (row.id)}
-          {#if collection === "tracks"}{@render playable(row, rows)}
-          {:else}{@render entry(row)}{/if}
-        {/each}
-      {/if}
-      {#if loading}<Spinner label={t.loading} />
-      {:else if cursor}
-        {#if stalled}<p role="alert">{t.moreFailed}</p>{/if}
-        {#key cursor}
-          <!-- A new one for each page: an observer says nothing while its button stays in sight. -->
-          <div {@attach near}>
-            <Button onclick={() => void more()}>{t.more}</Button>
-          </div>
-        {/key}
-      {:else if !rows.length}
-        <EmptyState
-          icon="music"
-          title={query
-            ? t.empty.noMatch
-            : t.empty[views.find((view) => view === collection) ?? "albums"]}
-          description={query ? t.empty.tryOther : t.empty.add}
-        />
-      {/if}
+      <div class="switch">{@render nav("bar")}</div>
     {/if}
+    <h1>
+      {sections.find((view) => view.id === collection)?.label ?? t.app}
+    </h1>
+    <IconButton
+      id={searchId}
+      label={searching ? t.endSearch : t.search}
+      icon={searching ? "close" : "search"}
+      onclick={searching ? endSearch : search}
+    />
+  </header>
+  {#if searching}
+    <form
+      {@attach searchForm}
+      onsubmit={(event) => {
+        event.preventDefault();
+        ctx.navigate(
+          "/tracks" +
+            (draft.trim()
+              ? "?" + new URLSearchParams({ q: draft.trim() }).toString()
+              : ""),
+        );
+      }}
+    >
+      <TextField type="search" label={t.title} bind:value={draft} />
+      <Button type="submit">{t.find}</Button>
+    </form>
+  {/if}
+{/snippet}
+
+<section
+  class="music"
+  aria-label={t.library}
+  bind:this={whole}
+  bind:clientWidth={width}
+>
+  <div class="frame">
+    <div class="side">{@render nav("side")}</div>
+    <div class="main">
+      {#if !cramped}{@render bar()}{/if}
+      <div
+        class="view"
+        bind:this={view}
+        {@attach itemMenu({
+          items: "[data-item]",
+          ask: (element, at) => {
+            const id = element.getAttribute("data-item");
+            const item = shown.find((entry) => entry.id === id);
+            if (item) asked = { item, at };
+            return item !== undefined;
+          },
+        })}
+      >
+        {#if cramped}{@render bar()}{/if}
+        {#if collection && !id && !file}<Mounted {ctx} />{/if}
+        {#if problem}
+          <ProblemView {problem} onretry={() => void load()} />
+        {:else if !collection || (file && !loading)}
+          <EmptyState
+            icon="music"
+            title={file ? t.noTrack : t.noPage}
+            description={t.chooseView}
+          />
+        {:else if detail}
+          <div class="head">
+            {#if detail.discs}
+              <div class="large">
+                <Cover
+                  src={artworkUrl(ctx.api, detail.artwork, 600)}
+                  icon="music"
+                />
+              </div>
+            {/if}
+            <div class="about">
+              <h2>{detail.title ?? detail.name}</h2>
+              {#each about.filter(Boolean) as line (line)}<p>{line}</p>{/each}
+              <div>
+                {#if albumTracks.length}
+                  <Button
+                    variant="primary"
+                    onclick={() => {
+                      play(albumTracks);
+                    }}
+                  >
+                    {t.playAlbum}
+                  </Button>
+                {:else if detail.file_name}
+                  <Button
+                    variant="primary"
+                    onclick={() => {
+                      if (detail) play([detail]);
+                    }}
+                  >
+                    {t.play}
+                  </Button>
+                {/if}
+              </div>
+            </div>
+          </div>
+          {#if (detail.artists?.length ?? 0) > 0 || detail.album}
+            <div class="rows">
+              {#each detail.artists ?? [] as artist, position (position)}
+                {@render entry(artist)}
+              {/each}
+              {#if detail.album}{@render entry(detail.album)}{/if}
+            </div>
+          {/if}
+          {#if detail.file_name}<p>{detail.file_name}</p>{/if}
+          {#if detail.albums?.length}{@render albums(detail.albums)}{/if}
+          {#if detail.appears_on?.length}
+            <h3>{t.appearsOn}</h3>
+            {@render albums(detail.appears_on)}
+          {/if}
+          {#each detail.discs ?? [] as disc (disc.number)}
+            {#if (detail.discs?.length ?? 0) > 1}<h3>
+                {t.disc(disc.number)}
+              </h3>{/if}
+            <div class="rows">
+              {#each disc.tracks as track (track.id)}
+                {@render playable(track, albumTracks)}
+              {/each}
+            </div>
+          {/each}
+        {:else}
+          {#if collection === "albums"}
+            {#if rows.length}{@render albums(rows)}{/if}
+          {:else if rows.length}
+            <div class="rows">
+              {#each rows as row (row.id)}
+                {#if collection === "tracks"}{@render playable(row, rows)}
+                {:else}{@render entry(row)}{/if}
+              {/each}
+            </div>
+          {/if}
+          {#if loading}<Spinner label={t.loading} />
+          {:else if cursor}
+            {#if stalled}<p role="alert">{t.moreFailed}</p>{/if}
+            {#key cursor}
+              <!-- A new one for each page: an observer says nothing while its button stays in sight. -->
+              <div {@attach near}>
+                <Button onclick={() => void more()}>{t.more}</Button>
+              </div>
+            {/key}
+          {:else if !rows.length}
+            <EmptyState
+              icon="music"
+              title={query
+                ? t.empty.noMatch
+                : t.empty[
+                    views.find((view) => view === collection) ?? "albums"
+                  ]}
+              description={query ? t.empty.tryOther : t.empty.add}
+            />
+          {/if}
+        {/if}
+      </div>
+    </div>
   </div>
   <Menu
     id="{menuId}-item"
@@ -635,12 +815,22 @@
       if (!opened) asked = undefined;
     }}
   />
-  <Player bind:this={player} {ctx} onnow={(next?: Now) => (now = next)} />
+  <Player
+    bind:this={player}
+    {ctx}
+    onnow={(next?: Now) => (now = next)}
+    onshow={({ id: song, albumId }: Playable) => {
+      const opened = albumId ?? song;
+      if (id !== opened)
+        ctx.navigate((albumId ? "/album/" : "/track/") + opened);
+      sought = albumId ? { albumId, song } : undefined;
+    }}
+  />
 </section>
 
 <style>
   .music {
-    container-type: inline-size;
+    container: music / inline-size;
     box-sizing: border-box;
     height: 100%;
     display: flex;
@@ -649,6 +839,72 @@
     background: var(--surface);
     font: var(--type-body);
     overflow-wrap: anywhere;
+  }
+  .frame {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  /* The sidebar of a wide window; a narrow one has the switch where the name would be. */
+  .side {
+    display: none;
+    flex: none;
+    inline-size: 13rem;
+  }
+  .side > :global(nav) {
+    flex: 1;
+  }
+  .main {
+    container-type: inline-size;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+  header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    border-block-end: 1px solid var(--line);
+  }
+  .view > header {
+    margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) 0;
+  }
+  .switch {
+    min-width: 0;
+  }
+  h1 {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    font: var(--type-heading);
+    letter-spacing: var(--type-heading-tracking);
+  }
+  @container music not ((min-width: 560px) and (min-width: 35rem)) {
+    header:not(.opened) h1 {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+  @container music (min-width: 560px) and (min-width: 35rem) {
+    .side {
+      display: flex;
+    }
+    .switch {
+      display: none;
+    }
+    header {
+      min-block-size: calc(var(--space-12) + var(--space-2));
+      box-sizing: border-box;
+      padding: var(--space-2) var(--space-6);
+    }
   }
   .view {
     flex: 1;
@@ -659,43 +915,73 @@
     gap: var(--space-2);
     padding: var(--space-3);
   }
+  /* The margins of the albums in Photos. */
+  @container (min-width: 560px) and (min-width: 35rem) {
+    .view {
+      padding: var(--space-4) var(--space-6);
+    }
+  }
   .view > :global(*) {
     flex: none;
   }
   .head {
     display: flex;
     flex-wrap: wrap;
-    align-items: end;
+    align-items: center;
     gap: var(--space-4);
   }
   .about {
     /* Beside the cover where there is room, else below it, however long the title is. */
-    flex: 1 1 calc(var(--space-16) * 2.5);
+    flex: 1 1 10em;
     display: grid;
     justify-items: start;
-    gap: var(--space-2);
+    gap: var(--space-1);
     min-width: 0;
   }
   .large {
     inline-size: calc(var(--space-16) * 3.5);
     max-inline-size: 100%;
   }
+  @container (min-width: 560px) and (min-width: 35rem) {
+    .head {
+      margin-block-end: var(--space-2);
+    }
+  }
   /* A phone keeps the title and the first tracks in sight. */
   @container (max-width: 30rem) {
-    .large {
-      inline-size: calc(var(--space-16) * 2);
+    .head {
+      gap: var(--space-3);
     }
+    .large {
+      inline-size: calc(var(--space-16) * 1.75);
+    }
+  }
+  /* Rows reach into the margin, so that their words start where the headings do. */
+  .rows {
+    display: flex;
+    flex-direction: column;
+    margin-inline: calc(-1 * var(--space-2));
   }
   .small {
     flex: none;
-    inline-size: var(--space-12);
+    inline-size: var(--space-10);
   }
   .track {
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    /* Room for the bar of the held row, beside a hovered button. */
-    padding-inline-start: var(--space-1);
+    padding-inline: var(--space-2);
+  }
+  .number,
+  .length {
+    flex: none;
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+  .number {
+    min-inline-size: calc(var(--digits) * (1ch + var(--type-meta-tracking)));
   }
   /* A bar and a fill, so that colour is not the only sign. */
   .held {
@@ -712,15 +998,25 @@
     gap: var(--space-3);
     min-height: var(--control-lg);
     height: auto;
-    padding-block: var(--space-2);
+    /* With its border, as wide as the rows reach into the margin. */
+    padding: var(--space-1) calc(var(--space-2) - 1px);
     text-align: start;
   }
-  nav,
   form {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
     gap: var(--space-1);
     align-items: end;
+    padding: var(--space-2) var(--space-3) 0;
+  }
+  .view > form {
+    padding: 0;
+  }
+  @container music (min-width: 560px) and (min-width: 35rem) {
+    form {
+      padding: var(--space-3) var(--space-6) 0;
+    }
   }
   form > :global(:first-child) {
     /* Too narrow for the button beside it, the field takes the line. */
@@ -731,12 +1027,37 @@
     display: grid;
     flex: 1;
     text-align: start;
-    gap: var(--space-1);
     font: var(--type-meta);
   }
   .title {
     color: var(--ink);
-    font: var(--type-body-strong);
+    font: var(--type-body);
+  }
+  /* The top of the album's page has said it already. */
+  @container not ((min-width: 560px) and (min-width: 35rem)) {
+    .same {
+      display: none;
+    }
+  }
+  /* As in the list of Files: one line, with the artist in a column of its own. */
+  @container (min-width: 560px) and (min-width: 35rem) {
+    .row {
+      grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+      column-gap: var(--space-4);
+      align-items: baseline;
+    }
+    .small {
+      inline-size: var(--space-8);
+    }
+    .view :global(button.music-item) {
+      min-height: var(--control-md);
+      padding-block: 0;
+    }
+  }
+  @media (pointer: coarse) {
+    .view :global(button.music-item) {
+      min-height: var(--touch-target);
+    }
   }
   span {
     color: var(--ink-muted);
@@ -746,6 +1067,16 @@
   h2,
   h3 {
     margin: 0;
+  }
+  h2 {
+    font: var(--type-title);
+    letter-spacing: var(--type-title-tracking);
+  }
+  .about > p {
+    color: var(--ink-muted);
+  }
+  .about > div {
+    margin-block-start: var(--space-1);
   }
   /* Only a few words fit on a line: the text is large for the window. */
   @container (max-width: 14em) {

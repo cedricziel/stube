@@ -3,6 +3,9 @@ export interface Playable {
   readonly id: string;
   readonly title: string;
   readonly artists: string;
+  readonly album: string;
+  /** The album's id, where the song has one. */
+  readonly albumId: string | undefined;
   readonly artwork: string | null;
 }
 
@@ -16,6 +19,18 @@ export interface PlayerHandle {
   play(tracks: Playable[], start: number): void;
   toggle(): void;
   check(): Promise<void>;
+}
+
+/** How long an album is, in hours and whole minutes. */
+export function lasting(ms: number, locale: string): string {
+  const all = Math.max(1, Math.round(ms / 60_000));
+  const of = (count: number, unit: "hour" | "minute") =>
+    new Intl.NumberFormat(locale, { style: "unit", unit }).format(count);
+  const hours = Math.floor(all / 60);
+  return [
+    ...(hours ? [of(hours, "hour")] : []),
+    ...(all % 60 ? [of(all % 60, "minute")] : []),
+  ].join(" ");
 }
 
 /** Seconds as `m:ss`, with hours in front once there are any. */

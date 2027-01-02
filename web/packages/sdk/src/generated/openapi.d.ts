@@ -2214,6 +2214,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/v1/chores/due": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listDueChores"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/v1/deletions/{id}/restore": {
         parameters: {
             query?: never;
@@ -5670,6 +5686,29 @@ export interface components {
             version: string;
         } & {
             [key: string]: unknown;
+        };
+        DueChore: {
+            /** @description Global account ID from the household member list. */
+            assignee: string | null;
+            /** Format: date */
+            due_on: string;
+            /** @description True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves. */
+            has_phone_notes?: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            list_id: string;
+            list_name: string;
+            /** @description True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here. */
+            repeats_on_phone?: boolean;
+            /** Format: int64 */
+            revision?: number;
+            title: string;
+        };
+        DueChorePage: {
+            items: components["schemas"]["DueChore"][];
+            /** @description Only when more are due. */
+            next_cursor: string | null;
         };
         EditChore: {
             /** @description Global account ID from the household member list. */
@@ -21062,6 +21101,65 @@ export interface operations {
             };
             /** @description Invalid request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listDueChores: {
+        parameters: {
+            query: {
+                /** @description The last day to look at, as YYYY-MM-DD. What was due before it is there too. */
+                by: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Weekly chores due up to that day in every list that the caller can see, the longest due first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DueChorePage"];
+                };
+            };
+            /** @description No valid day */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

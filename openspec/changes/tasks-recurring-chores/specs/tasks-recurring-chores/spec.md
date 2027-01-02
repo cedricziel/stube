@@ -39,6 +39,30 @@ Tasks SHALL let household editors create, read and complete weekly chores with i
 - **THEN** refreshed views and exports omit the account and show the chore as unassigned
 - **AND** completion without explicit takeover returns 409 `urn:stube:problem:conflict` while a current editor can complete and take the next week
 
+### Requirement: Due across lists
+
+Tasks SHALL return, in one read through REST and MCP, the weekly chores due up to a given day in every list that the caller can see, the longest due first, each with the list's ID and name. It SHALL apply the access rules of reading one list, limit the page and say when more are due.
+
+#### Scenario: Lists of all kinds
+
+- **WHEN** chores are due in the household's lists, in the caller's private list and in a list that somebody shared with them
+- **THEN** one read returns them all, and none that is due later or was deleted
+
+#### Scenario: Lists the caller cannot see
+
+- **WHEN** a chore is due in a private list of somebody else, in a list not shared with the caller or in another household
+- **THEN** the answer leaves it out and says nothing about it
+
+#### Scenario: More than the limit
+
+- **WHEN** more chores are due than the limit allows
+- **THEN** the answer has a cursor that leads to the rest
+
+#### Scenario: No valid day
+
+- **WHEN** the day is missing or impossible
+- **THEN** both interfaces answer 400 `urn:stube:problem:validation`
+
 ### Requirement: Shared data boundaries
 
 Tasks SHALL preserve core resolution and export authorization and recheck access before replay on REST and MCP.

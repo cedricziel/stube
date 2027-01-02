@@ -14,6 +14,9 @@ import {
   nodePath,
 } from "../../test/fixtures.ts";
 import { mount } from "../../test/mount.ts";
+// Loaded here, not while a test waits for it.
+import "../../src/LetterView.svelte";
+import "../../src/document-text.ts";
 
 const BUDGET = node(fileId(81), "Budget.xlsx", {
   media_type:

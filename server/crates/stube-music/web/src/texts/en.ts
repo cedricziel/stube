@@ -1,5 +1,6 @@
 /** Music in English. */
 export const en = {
+  app: "Music",
   library: "Music library",
   /** The lists that a person can look at. */
   views: {
@@ -12,6 +13,8 @@ export const en = {
     `${String(count)} ${count === 1 ? "track" : "tracks"}`,
   play: "Play",
   playAlbum: "Play album",
+  back: "Back",
+  various: "Various artists",
   /** A track without a title has only its button. */
   playOne: (title: string | null | undefined) => `Play ${title ?? "track"}`,
   pauseOne: (title: string | null | undefined) => `Pause ${title ?? "track"}`,
@@ -21,6 +24,8 @@ export const en = {
   albumFailed: "Couldn’t play this album. Try again.",
   title: "Track title",
   find: "Find",
+  search: "Search tracks",
+  endSearch: "Close search",
   loading: "Loading music",
   loadFailed: "Couldn’t load music",
   moreFailed: "Couldn’t load more.",

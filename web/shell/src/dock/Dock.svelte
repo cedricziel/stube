@@ -36,7 +36,7 @@
     onsearch?: (() => void) | undefined;
     /** Before the apps: the launcher button. */
     start?: Snippet;
-    /** After the apps: tray, mini-player host and account menu. */
+    /** After the apps: small player, tray and account menu. */
     end?: Snippet<[boolean]>;
   } = $props();
 
