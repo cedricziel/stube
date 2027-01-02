@@ -131,6 +131,20 @@ The mini-player SHALL show artwork, title and artist and offer play/pause, previ
 - **WHEN** the member presses the keyboard's next-track media key
 - **THEN** the next track in the queue plays
 
+### Requirement: The browser's own controls know the song
+
+While the player in the Music window holds a track, it SHALL tell the browser its title, artists, album and cover, whether it plays and where it is, and follow the browser's play, pause, previous, next and seek actions. Next SHALL be offered only while another track follows. The browser SHALL be told nothing once the window closes, the session ends or the member may no longer hear the track.
+
+#### Scenario: Keys of a headset
+
+- **WHEN** music plays behind another window and the member presses pause and then next on a headset
+- **THEN** the track pauses, and then the next one plays and is named
+
+#### Scenario: The Music window closes
+
+- **WHEN** the member closes the Music window
+- **THEN** the music stops, and the lock screen names no track and offers no buttons
+
 ### Requirement: Player in the Music window
 
 Until the background surface exists, the Music window SHALL open as wide as the other apps' windows and show a player of its own, built from tokens rather than the browser's media controls: one play or pause control, previous and next, a position that pointer and keyboard can set, elapsed time and length, and, where the window is at least 640 px wide, volume with a button that mutes and unmutes. Every control SHALL have an accessible name, and the position SHALL be spoken as a time.

@@ -22,6 +22,7 @@ const stream = (n: number) =>
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
+  vi.restoreAllMocks();
 });
 
 interface Options {
@@ -29,6 +30,7 @@ interface Options {
   broken?: readonly number[];
   status?: () => number | Promise<number>;
   route?: string;
+  artwork?: string;
 }
 
 function open({
@@ -36,6 +38,7 @@ function open({
   broken = [],
   status = () => 200,
   route = "/album/" + album.id,
+  artwork,
 }: Options = {}) {
   const head = async () => new Response(null, { status: await status() });
   const ctx = createTestContext({
@@ -44,10 +47,16 @@ function open({
     api: {
       ["GET /api/music/v1/albums/" + album.id]: {
         ...album,
+        artwork,
         discs: [{ number: 1, tracks }],
       },
       "GET /api/music/v1/artists": { items: [] },
-      "GET /api/music/v1/tracks": { items: tracks },
+      "GET /api/music/v1/tracks": {
+        items: tracks.map((item) => ({
+          ...item,
+          album: { id: id("album", 2), title: "Salt Road", artwork: null },
+        })),
+      },
       [stream(1)]: head,
       [stream(2)]: head,
       [stream(3)]: head,
@@ -56,6 +65,7 @@ function open({
   const clip = silence(seconds);
   (ctx.api as { mediaUrl(path: string): string }).mediaUrl = (path) => {
     const n = Number(/5b1(\d)\/stream$/.exec(path)?.[1]);
+    if (!n) return new URL(path, location.href).href;
     return broken.includes(n)
       ? `data:audio/wav;base64,bm90IGF1ZGlv#${String(n)}`
       : `${clip}#${String(n)}`;
@@ -459,3 +469,130 @@ test.each(["row", "player"])(
     });
   },
 );
+
+/** What the browser would do with its media keys and on the lock screen. */
+function mediaKeys() {
+  const actions = new Map<string, MediaSessionActionHandler>();
+  vi.spyOn(navigator.mediaSession, "setActionHandler").mockImplementation(
+    (action, handler) => {
+      if (handler) actions.set(action, handler);
+      else actions.delete(action);
+    },
+  );
+  const position = vi.spyOn(navigator.mediaSession, "setPositionState");
+  return {
+    actions,
+    position,
+    press: (
+      action: MediaSessionAction,
+      details: Partial<MediaSessionActionDetails> = {},
+    ) => {
+      const handler = actions.get(action);
+      if (!handler) throw new Error("nobody listens to " + action);
+      handler({ action, ...details });
+    },
+  };
+}
+
+const shown = () => {
+  const now = navigator.mediaSession.metadata;
+  return now && [now.title, now.artist, now.album];
+};
+
+test("music_tells_the_browser_what_plays", async () => {
+  const { press, playing, close } = open({
+    artwork: id("artwork", 1),
+  });
+  expect(shown()).toBeNull();
+  await press("Play album");
+  await playing(1);
+  await vi.waitFor(() => {
+    expect(shown()).toEqual(["Moss", "Orchid Relay", "Copper Arc"]);
+    expect(navigator.mediaSession.playbackState).toBe("playing");
+  });
+  expect(
+    navigator.mediaSession.metadata?.artwork.map(({ src }) => src),
+  ).toEqual([expect.stringContaining("/artwork/" + id("artwork", 1))]);
+
+  await press("Next track");
+  await playing(2);
+  await vi.waitFor(() => {
+    expect(shown()?.[0]).toBe("Fern");
+  });
+
+  await close();
+  closers.length = 0;
+  expect(shown()).toBeNull();
+  expect(navigator.mediaSession.playbackState).toBe("none");
+});
+
+test("music_tells_the_browser_the_album_of_a_track_in_a_list", async () => {
+  const { press, playing } = open({ route: "/tracks" });
+  await press("Play Sage");
+  await playing(3);
+  await vi.waitFor(() => {
+    expect(shown()).toEqual(["Sage", "Orchid Relay", "Salt Road"]);
+  });
+});
+
+test("music_media_keys_steer_the_player", async () => {
+  const keys = mediaKeys();
+  const { audio, press, playing, close } = open();
+  await press("Play Fern");
+  await playing(2);
+
+  keys.press("pause");
+  await vi.waitFor(() => {
+    expect(audio().paused).toBe(true);
+    expect(navigator.mediaSession.playbackState).toBe("paused");
+  });
+  keys.press("play");
+  await playing(2);
+  keys.press("seekto", { seekTime: 7 });
+  await vi.waitFor(() => {
+    expect(audio().currentTime).toBeGreaterThanOrEqual(7);
+    const last = keys.position.mock.lastCall?.[0];
+    expect(last?.duration).toBeCloseTo(20, 0);
+    expect(last?.position).toBeGreaterThanOrEqual(7);
+  });
+  keys.press("previoustrack");
+  await vi.waitFor(() => {
+    expect(audio().currentTime).toBeLessThan(3);
+  });
+  await playing(2);
+  keys.press("previoustrack");
+  await playing(1);
+  keys.press("nexttrack");
+  await playing(2);
+  keys.press("nexttrack");
+  await playing(3);
+  // Nothing comes after the last one, so the browser offers no such button.
+  await vi.waitFor(() => {
+    expect([...keys.actions.keys()].sort()).toEqual([
+      "pause",
+      "play",
+      "previoustrack",
+      "seekto",
+    ]);
+  });
+
+  await close();
+  closers.length = 0;
+  expect([...keys.actions.keys()]).toEqual([]);
+  expect(keys.position.mock.lastCall).toEqual([]);
+});
+
+test("music_tells_the_browser_nothing_about_a_track_that_is_gone", async () => {
+  let code = 200;
+  const { ui, press, playing } = open({ status: () => code });
+  await press("Play Moss");
+  await playing(1);
+  await vi.waitFor(() => {
+    expect(shown()?.[0]).toBe("Moss");
+  });
+  code = 404;
+  window.dispatchEvent(new Event("focus"));
+  await ui.findByText("This track is no longer available to you.");
+  expect(shown()).toBeNull();
+  expect(navigator.mediaSession.playbackState).toBe("none");
+});
