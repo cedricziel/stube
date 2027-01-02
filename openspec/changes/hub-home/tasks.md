@@ -19,4 +19,4 @@ Hub only, commit scope `app-files`. One group, one PR, in this order. All test d
 ## 4. Today
 
 - [x] 4.1 The day's appointments, the due tasks and the device's time zone can be read; prove with `today_test.dart` in `stube_core`, `device_zone_test.dart::a_changed_zone_is_read_again` and `a_device_that_does_not_say_has_no_zone`.
-- [ ] 4.2 Home shows them below the tiles, with the line under the date; prove with `home_test.dart::today_lists_what_is_left_and_due`, `an_older_server_shows_the_appointments_alone`, `a_changed_zone_is_used`, `without_a_zone_only_the_appointments_are_missing`, `nothing_moves_when_today_fills_in` and `a_household_switch_drops_today`.
+- [x] 4.2 Home shows them below the tiles, with the line under the date, and its parts do not move; prove with `home_parts_test.dart` and `home_today_test.dart`, such as `today_lists_what_is_left_and_due`, `an_older_server_shows_the_appointments_alone`, `a_changed_zone_is_used`, `without_a_zone_only_the_appointments_are_missing`, `nothing_moves_when_today_fills_in`, `a_pull_reads_today_again` and `a_household_switch_drops_today`.

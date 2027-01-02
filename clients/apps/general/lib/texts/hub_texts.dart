@@ -358,6 +358,41 @@ abstract class HubTexts {
   /// Home when no app is turned on.
   String get noApps;
 
+  /// Heads what is on today.
+  String get today;
+
+  /// Says under the date how many [events] and [tasks] today holds, and whether all the tasks
+  /// are [overdue]. Leaves out what there is none of.
+  String todayLine(int events, int tasks, {required bool overdue});
+
+  /// Leads to the [count] others of today in [app].
+  String todayMore(int count, String app);
+
+  /// An appointment that takes the whole day.
+  String get allDay;
+
+  /// When an appointment from an earlier day ends today.
+  String until(String time);
+
+  /// Somebody's birthday.
+  String get birthday;
+
+  /// An appointment without a title.
+  String get untitledEvent;
+
+  /// A task whose day is over; its date follows.
+  String get overdue;
+
+  /// A task for today.
+  String get dueToday;
+
+  /// A task that nobody was given.
+  String get assignedToNobody;
+
+  /// How many, without counting past nine.
+  @protected
+  String upToNine(int count) => count > 9 ? '9+' : '$count';
+
   /// Heads the files changed last.
   String get recentFiles;
 

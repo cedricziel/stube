@@ -169,7 +169,10 @@ class _Server extends NativeServer {
         'next_cursor': next ? null : 'next',
       });
     }
-    if (path.startsWith('/api/tasks/')) queries.add(selection);
+    // Home asks for what is due on its own.
+    if (path.startsWith('/api/tasks/') && !path.endsWith('/chores/due')) {
+      queries.add(selection);
+    }
     return reply({
       'items': switch (path) {
         '/api/tasks/v1/shopping' => [

@@ -4,6 +4,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../texts/hub_texts.dart';
+import 'home_parts.dart';
+import 'home_today.dart';
 
 /// One tile of Home: an app of the household, or Search.
 @immutable
@@ -58,7 +60,7 @@ class HomePhotos {
 }
 
 /// Hub's first tab: the household on top, a greeting with the date, and the apps.
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   /// Creates the page; [now] is read on each build, so the greeting follows the clock.
   const HomePage({
     required this.name,
@@ -66,12 +68,19 @@ class HomePage extends StatelessWidget {
     required this.household,
     required this.actions,
     required this.tiles,
+    required this.parts,
+    required this.today,
+    required this.todayApps,
+    required this.openEvent,
+    required this.openTask,
+    required this.openApp,
     required this.photos,
     required this.openAlbum,
     required this.recent,
     required this.openFile,
     required this.stale,
     required this.onRetry,
+    required this.onRefresh,
     this.empty,
     super.key,
   });
@@ -91,6 +100,24 @@ class HomePage extends StatelessWidget {
   /// The apps of the household and Search.
   final List<HomeTile> tiles;
 
+  /// Which of the parts below show, and in what order.
+  final HomeParts parts;
+
+  /// What is on today; null when that is nothing or not known.
+  final ValueListenable<HomeToday?> today;
+
+  /// The apps that know about it.
+  final TodayApps todayApps;
+
+  /// Opens an appointment or birthday.
+  final ValueChanged<TodayEvent> openEvent;
+
+  /// Opens the list of a task.
+  final ValueChanged<TodayTask> openTask;
+
+  /// Opens the app with this id.
+  final ValueChanged<String> openApp;
+
   /// The newest photos the person has not seen; null hides the card.
   final ValueListenable<HomePhotos?> photos;
 
@@ -109,14 +136,28 @@ class HomePage extends StatelessWidget {
   /// Reads those parts again.
   final VoidCallback onRetry;
 
+  /// Reads everything on Home again, for a pull; done when it was read.
+  final Future<void> Function() onRefresh;
+
   /// What to say when the household has no apps.
   final String? empty;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  /// The heading of Today, which the line under the date leads to.
+  final _todayList = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final at = now();
+    final page = widget;
+    final at = page.now();
+    final knowsToday =
+        page.todayApps.calendar != null || page.todayApps.tasks != null;
     return Material(
       color: theme.colorScheme.surface,
       child: Column(
@@ -135,72 +176,115 @@ class HomePage extends StatelessWidget {
                   children: <Widget>[
                     const StubeIcon('household'),
                     SizedBox(width: tokens.space2),
-                    Expanded(child: household),
-                    ...actions,
+                    Expanded(child: page.household),
+                    ...page.actions,
                   ],
                 ),
               ),
             ),
           ),
           Expanded(
-            child: ListView(
-              padding: EdgeInsets.all(tokens.space4),
-              children: <Widget>[
-                StubeReadable(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          HubTexts.of(context).greeting(at.hour, name),
-                          style: theme.textTheme.displaySmall,
+            child: RefreshIndicator(
+              onRefresh: page.onRefresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.all(tokens.space4),
+                children: <Widget>[
+                  StubeReadable(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            HubTexts.of(context).greeting(at.hour, page.name),
+                            style: theme.textTheme.displaySmall,
+                          ),
                         ),
-                      ),
-                      SizedBox(height: tokens.space1),
-                      Text(
-                        MaterialLocalizations.of(context).formatFullDate(at),
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                        SizedBox(height: tokens.space1),
+                        Text(
+                          MaterialLocalizations.of(context).formatFullDate(at),
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                      SizedBox(height: tokens.space6),
-                      ValueListenableBuilder(
-                        valueListenable: stale,
-                        builder: (context, stale, _) => stale
-                            ? Padding(
-                                padding: EdgeInsets.only(bottom: tokens.space4),
-                                child: StubeStaleNotice(onRetry: onRetry),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      if (empty case final empty?) ...<Widget>[
-                        Text(empty, style: theme.textTheme.bodyMedium),
-                        SizedBox(height: tokens.space4),
+                        if (knowsToday)
+                          ValueListenableBuilder(
+                            valueListenable: page.today,
+                            builder: (context, today, _) => TodayLine(
+                              today: today,
+                              apps: page.todayApps,
+                              list: _todayList,
+                            ),
+                          )
+                        else
+                          SizedBox(height: tokens.space6),
+                        ValueListenableBuilder(
+                          valueListenable: page.stale,
+                          builder: (context, stale, _) => stale
+                              ? Padding(
+                                  padding: EdgeInsets.only(
+                                    bottom: tokens.space4,
+                                  ),
+                                  child: StubeStaleNotice(
+                                    onRetry: page.onRetry,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+                        if (page.empty case final empty?) ...<Widget>[
+                          Text(empty, style: theme.textTheme.bodyMedium),
+                          SizedBox(height: tokens.space4),
+                        ],
+                        _Tiles(page.tiles),
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            page.parts,
+                            page.today,
+                            page.photos,
+                            page.recent,
+                          ]),
+                          builder: (context, _) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              for (final part in page.parts.shown)
+                                _part(part, at) ?? const SizedBox.shrink(),
+                            ],
+                          ),
+                        ),
                       ],
-                      _Tiles(tiles),
-                      ValueListenableBuilder(
-                        valueListenable: photos,
-                        builder: (context, news, _) => news == null
-                            ? const SizedBox.shrink()
-                            : _NewPhotosCard(news, now: at, open: openAlbum),
-                      ),
-                      ValueListenableBuilder(
-                        valueListenable: recent,
-                        builder: (context, files, _) => files.isEmpty
-                            ? const SizedBox.shrink()
-                            : _PickUp(files, now: at, open: openFile),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
       ),
     );
   }
+
+  Widget? _part(HomePart part, DateTime at) => switch (part) {
+    HomePart.today => switch (widget.today.value) {
+      final today? => TodayList(
+        today: today,
+        apps: widget.todayApps,
+        heading: _todayList,
+        openEvent: widget.openEvent,
+        openTask: widget.openTask,
+        openApp: widget.openApp,
+      ),
+      _ => null,
+    },
+    HomePart.photos => switch (widget.photos.value) {
+      final news? => _NewPhotosCard(news, now: at, open: widget.openAlbum),
+      _ => null,
+    },
+    HomePart.files => switch (widget.recent.value) {
+      [] => null,
+      final files => _PickUp(files, now: at, open: widget.openFile),
+    },
+  };
 }
 
 /// How long ago; the date for one a week old or, by a wrong clock, still to come.

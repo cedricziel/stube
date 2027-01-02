@@ -283,6 +283,36 @@ class GermanHubTexts extends HubTexts {
   @override
   String get noApps => 'Für diesen Haushalt ist keine App eingeschaltet.';
   @override
+  String get today => 'Heute';
+  @override
+  String todayLine(int events, int tasks, {required bool overdue}) {
+    final parts = [
+      if (events > 0)
+        '${upToNine(events)} ${events == 1 ? 'Termin' : 'Termine'}',
+      if (tasks > 0)
+        '${upToNine(tasks)} ${tasks == 1 ? 'Aufgabe' : 'Aufgaben'} '
+            '${overdue ? 'überfällig' : 'fällig'}',
+    ];
+    return 'Heute: ${parts.join(', ')}';
+  }
+
+  @override
+  String todayMore(int count, String app) => 'Noch $count in $app';
+  @override
+  String get allDay => 'Ganztägig';
+  @override
+  String until(String time) => 'Bis $time';
+  @override
+  String get birthday => 'Geburtstag';
+  @override
+  String get untitledEvent => 'Termin ohne Titel';
+  @override
+  String get overdue => 'Überfällig';
+  @override
+  String get dueToday => 'Heute fällig';
+  @override
+  String get assignedToNobody => 'niemand eingetragen';
+  @override
   String get recentFiles => 'Mach weiter, wo du warst';
   @override
   String get ownFiles => 'Eigene Dateien';

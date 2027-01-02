@@ -33,10 +33,11 @@ void main() {
   Future<List<TodayEvent>> events(
     List<Object> pages, {
     String zone = 'Europe/Berlin',
-  }) => todaysEvents(api(pages), now: _now, timeZone: zone);
+    DateTime? day,
+  }) => todaysEvents(api(pages), now: _now, day: day ?? _now, timeZone: zone);
 
   Future<List<TodayTask>> tasks(List<Object> pages) =>
-      todaysTasks(api(pages), accountId: _mine, now: _now);
+      todaysTasks(api(pages), accountId: _mine, day: _now);
 
   group('appointments', () {
     test('asks_for_today_in_the_given_zone', () async {
@@ -49,6 +50,12 @@ void main() {
         'shown': 'true',
         'limit': '200',
       });
+    });
+
+    test('asks_for_the_day_of_the_zone_and_not_of_this_computer', () async {
+      await events([_days([])], day: DateTime(2027));
+      expect(asked.single.queryParameters['from'], '2027-01-01');
+      expect(asked.single.queryParameters['to'], '2027-01-02');
     });
 
     test('over_called_off_and_too_frequent_ones_are_left_out', () async {
@@ -172,7 +179,7 @@ void main() {
             {'type': 'about:blank', 'title': 'Not Found', 'status': 404},
           ], status: 404),
           accountId: _mine,
-          now: _now,
+          day: _now,
         ),
         throwsA(isA<Exception>()),
       );
