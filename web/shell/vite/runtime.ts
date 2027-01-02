@@ -13,7 +13,11 @@ import { resolve } from "node:path";
 import type { Plugin, Rolldown } from "vite";
 import { buildSharePage } from "./share.ts";
 
-/** The shell's initial-load budget in gzip bytes (design D18). */
+/**
+ * The shell's initial-load budget in gzip bytes (design D18). It counts the scripts that
+ * `index.html` imports, and not the desktop, which loads right after them as a part of its own:
+ * about 152 KB of scripts and styles in all until the greeting shows (January 2027).
+ */
 export const SHELL_BUDGET = 80_000;
 
 export interface RuntimeOptions {
