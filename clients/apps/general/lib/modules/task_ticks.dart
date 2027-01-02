@@ -9,6 +9,18 @@ enum _TickState { waiting, sent, made, lost }
 final class TaskTick<T> {
   TaskTick._(this.row, this.key, {required this.to}) : started = DateTime.now();
 
+  /// The same for another page. An answer that the earlier one still gets does not change it.
+  TaskTick._left(TaskTick<T> tick)
+    : row = tick.row,
+      key = tick.key,
+      to = tick.to,
+      started = tick.started,
+      _again = tick._again,
+      _state = switch (tick._state) {
+        _TickState.sent => _TickState.lost,
+        final state => state,
+      };
+
   /// Makes sending it again safe.
   final String key;
 
@@ -127,8 +139,8 @@ class TaskTicks<T> extends ChangeNotifier {
 
   /// Goes on with what an earlier page left: nothing is sent before the person asks for it.
   void takeOver(List<TaskTick<T>> left) {
-    _all = left;
-    if (lost == null) left.firstOrNull?._state = _TickState.lost;
+    _all = [for (final tick in left) TaskTick._left(tick)];
+    if (lost == null) _all.firstOrNull?._state = _TickState.lost;
   }
 
   /// Sends the one that was [lost] again, and then the others.
@@ -153,7 +165,8 @@ class TaskTicks<T> extends ChangeNotifier {
     if (!moving) refused = {};
   }
 
-  /// The person has no access any more, or it is too late to send the one that was [lost].
+  /// The person has no access any more, the sign-in or the household is another one, or it is too
+  /// late to send the one that was [lost]. Nothing more is sent, and a late answer is not said.
   void drop() {
     _all = [];
     refused = {};
@@ -202,7 +215,9 @@ class TaskTicks<T> extends ChangeNotifier {
       // Dropped meanwhile.
       if (!_all.contains(tick)) return;
       // Sent twice, a refusal can also mean that the first one is still being made.
-      if (why == null || tick._again && await unchanged(tick.row)) {
+      final unknown = why == null || tick._again && await unchanged(tick.row);
+      if (!_all.contains(tick)) return;
+      if (unknown) {
         tick._state = _TickState.lost;
         if (_gone) unseen(tick.row, null);
         return;

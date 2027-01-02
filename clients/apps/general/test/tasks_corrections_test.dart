@@ -891,6 +891,58 @@ void main() {
       expect(find.text('Mlik'), findsNothing);
     });
 
+    for (final leaving in ['signing out', 'switching the household']) {
+      final switching = leaving != 'signing out';
+      for (final refused in [false, true]) {
+        final answered = refused ? 'refused' : 'made';
+        testWidgets('say nothing after $leaving, $answered late', (t) async {
+          await open(t);
+          await tickAll(t, ['Mlik', 'Eggs']);
+          expect(server.writes, hasLength(1));
+          if (switching) {
+            await t.tap(find.text('Home').last);
+            await t.pump(const Duration(seconds: 1));
+            refusing.household = cabinId;
+            await settleOrFail(
+              t,
+              done: () =>
+                  find.byTooltip('Switch household').evaluate().isNotEmpty,
+              what: 'the household chooser',
+            );
+            await t.tap(find.byTooltip('Switch household'));
+            await t.pump();
+            await t.pump(const Duration(seconds: 1));
+            await t.tap(find.text('Cabin').last);
+          } else {
+            final settings = t.widget<StubeScaffold>(
+              find.byType(StubeScaffold),
+            );
+            settings.onSelected(settings.destinations.length - 1);
+            await t.pump(const Duration(seconds: 1));
+            await t.ensureVisible(find.text('Sign out'));
+            await t.tap(find.text('Sign out'));
+            await t.pump(const Duration(seconds: 1));
+            await t.tap(find.widgetWithText(FilledButton, 'Sign out'));
+          }
+          await settleOrFail(
+            t,
+            done: () => switching
+                ? session.tokens.household == cabinId
+                : signedOut == 1,
+            what: leaving,
+          );
+          if (refused) server.status = 409;
+          answer();
+          for (var i = 0; i < 10; i++) {
+            await t.pump(const Duration(milliseconds: 100));
+            expect(find.textContaining('Mlik'), findsNothing);
+            expect(find.textContaining('Eggs'), findsNothing);
+          }
+          expect(server.writes, hasLength(1));
+        });
+      }
+    }
+
     testWidgets('end with the access', (t) async {
       await open(t);
       await tickAll(t, ['Mlik', 'Eggs']);

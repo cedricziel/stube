@@ -65,20 +65,41 @@ void main() {
     });
   }
 
-  test('the next page sends what was left only when asked', () async {
-    final earlier = ticks()
+  test('nothing is sent or said once they are dropped', () async {
+    failure = 'gone';
+    ticks()
       ..press((id: 'milk', done: false))
-      ..press((id: 'eggs', done: false));
-    final next = ticks()..takeOver(earlier.unsent);
-    expect(next.lost?.row.id, 'milk');
-    expect(next.waiting, 1);
-    expect(sent, hasLength(1));
-
+      ..press((id: 'eggs', done: false))
+      ..dispose()
+      ..drop();
     gate.complete();
-    next.retry();
     await pumpEventQueue();
-    expect(sent.toSet(), {('milk', 'key0'), ('eggs', 'key1')});
-    expect(next.unsent, isEmpty);
-    next.dispose();
+    expect(sent, [('milk', 'key0')]);
+    expect(unseen, isEmpty);
   });
+
+  test(
+    'the next page sends what was left alone, and only when asked',
+    () async {
+      final earlier = ticks()
+        ..press((id: 'milk', done: false))
+        ..press((id: 'eggs', done: false));
+      final next = ticks()..takeOver(earlier.unsent);
+      earlier
+        ..dispose()
+        ..drop();
+      gate.complete();
+      await pumpEventQueue();
+      expect(sent, [('milk', 'key0')]);
+      // The late answer belongs to the earlier page.
+      expect(next.lost?.row.id, 'milk');
+      expect(next.waiting, 1);
+
+      next.retry();
+      await pumpEventQueue();
+      expect(sent, [('milk', 'key0'), ('milk', 'key0'), ('eggs', 'key1')]);
+      expect(next.unsent, isEmpty);
+      next.dispose();
+    },
+  );
 }

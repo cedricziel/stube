@@ -252,20 +252,16 @@ class _TasksState extends State<_Tasks> {
     },
     read: refresh,
     unseen: (row, why) {
-      if (!messenger.mounted) return;
       final name = nameOfTask(row);
-      showStubeToast(
-        messenger,
+      // Shows nothing once the mount ended, so no name follows the person elsewhere.
+      widget.ctx.toast(
         why == null
             ? says.tickLost(name, ticks.waiting)
             : says.tickRefused(name, why),
-        kind: StubeToastKind.error,
-        says: toastTexts,
+        options: const host.ToastOptions(kind: host.ToastKind.error),
       );
     },
   );
-  late ScaffoldMessengerState messenger;
-  late StubeTexts toastTexts;
 
   /// Said with the first read of a page that took over a waiting change.
   bool tookOverChange = false;
@@ -293,6 +289,8 @@ class _TasksState extends State<_Tasks> {
   void initState() {
     super.initState();
     ticks.addListener(() => setState(() {}));
+    // The mount ends with the sign-in, the household and the app; a closed page alone does not.
+    unawaited(widget.ctx.disposed.then((_) => ticks.drop()));
     takeLeft();
     lifecycle = AppLifecycleListener(
       onResume: () {
@@ -314,8 +312,6 @@ class _TasksState extends State<_Tasks> {
     super.didChangeDependencies();
     says = HubTexts.ofScreen(context).tasksTexts;
     share = HubTexts.ofScreen(context).listShare;
-    messenger = ScaffoldMessenger.of(context);
-    toastTexts = StubeTexts.of(context);
     final shown = TickerMode.valuesOf(context).enabled;
     if (shown && !visible) {
       unawaited(refresh(message: tookOverChange ? says.unconfirmed : null));
