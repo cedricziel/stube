@@ -17,6 +17,7 @@
     description,
     children,
     actions,
+    tools,
     corner,
     onclose,
     fullscreen = false,
@@ -31,7 +32,12 @@
     description?: string | undefined;
     children?: Snippet;
     /** The buttons at the bottom; the primary one last. */
-    actions?: Snippet;
+    actions?: Snippet | undefined;
+    /**
+     * Icon buttons on the title's line, before `corner`. They get the width the title leaves, which
+     * is at least half of the line, and come before the content in the tab order.
+     */
+    tools?: Snippet | undefined;
     /**
      * A control at the end of the title's row, such as Close: in view however long the content is.
      * The first in the tab order, but not what the dialog focuses when it opens.
@@ -215,6 +221,7 @@
   {#if open}
     <div class="head" data-theme={around}>
       <h2 id="{id}-title" class="title">{title}</h2>
+      {#if tools}<div class="tools">{@render tools()}</div>{/if}
       {#if corner}<div bind:this={cornerBox} class="corner">
           {@render corner()}
         </div>{/if}
@@ -331,6 +338,10 @@
   }
   .corner {
     flex: none;
+  }
+  .tools {
+    flex: 1 1 0;
+    min-inline-size: 50%;
   }
   .title {
     min-inline-size: 0;

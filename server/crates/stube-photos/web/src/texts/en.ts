@@ -195,6 +195,7 @@ export const en = {
   },
   details: {
     label: "Details",
+    close: "Close details",
     loading: "Loading details",
     gone: "Details are no longer available",
     failed: "The details could not be loaded",

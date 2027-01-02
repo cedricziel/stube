@@ -18,6 +18,7 @@
     IconButton,
     MenuButton,
     Spinner,
+    textGrowth,
     type MenuItem,
   } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
@@ -165,7 +166,7 @@
   let details = $state.raw<{
     id: string;
     value: AssetDetails;
-    words: typeof import("./asset-rows.ts");
+    Rows: typeof import("./DetailRows.svelte").default;
   } | null>(null);
   let problem = $state<{ id: string; error: unknown } | null>(null);
   const index = $derived(items.findIndex((item) => item.id === assetId));
@@ -398,6 +399,16 @@
     void tick().then(leavePlayer);
   });
 
+  // On a phone the first control is the step back. Enter pressed once too often would go there.
+  $effect(() => {
+    if (!open) return;
+    void tick().then(() => {
+      const active = focusedElement();
+      if (active?.matches(".nav"))
+        active.closest<HTMLElement>("dialog")?.focus();
+    });
+  });
+
   let root = $state<HTMLElement | null>(null);
   /** The dialog the viewer last showed in, which outlives the stage while the list changes. */
   let hostDialog: HTMLElement | null = null;
@@ -417,6 +428,7 @@
       String(canChangeState),
       String(archivedNow),
       String(narrow),
+      String(onTop),
       String(faces.length > 0),
     ].join("|");
     if (!open || !root) {
@@ -556,11 +568,11 @@
     const controller = new AbortController();
     Promise.all([
       fetchAsset(api, { id }, controller.signal, texts.details.failed),
-      import("./asset-rows.ts"),
+      import("./DetailRows.svelte"),
     ]).then(
-      ([value, words]) => {
+      ([value, { default: Rows }]) => {
         if (controller.signal.aborted) return;
-        details = { id, value, words };
+        details = { id, value, Rows };
         problem = null;
       },
       (error: unknown) => {
@@ -583,32 +595,6 @@
   const loading = $derived(infoOpen && !shownDetails && !shownProblem);
   /** Offered only from the authorized details of the asset on screen, never from an earlier read. */
   const sourceFile = $derived(shownDetails?.source?.file);
-  /** The asset whose "Show in Files" is running or failed; it belongs to that asset alone. */
-  let filesFor = $state.raw<{ id: string; failed: boolean } | null>(null);
-  const filesHere = $derived(
-    filesFor && filesFor.id === asset?.id ? filesFor : null,
-  );
-  const filesBusy = $derived(filesHere !== null && !filesHere.failed);
-  const filesFailed = $derived(filesHere?.failed === true);
-
-  $effect(() => {
-    if (filesFor && filesFor.id !== asset?.id) filesFor = null;
-  });
-
-  function showInFiles(): void {
-    if (!asset || !sourceFile || filesBusy) return;
-    const entry = { id: asset.id, failed: false };
-    filesFor = entry;
-    openFile(sourceFile).then(
-      () => {
-        if (filesFor === entry) filesFor = null;
-      },
-      () => {
-        if (filesFor === entry) filesFor = { id: entry.id, failed: true };
-      },
-    );
-  }
-
   /**
    * Downloads in flight, by asset id, each with its own controller. Navigating away leaves them
    * running; closing the viewer or unmounting it aborts them.
@@ -831,9 +817,9 @@
   let rowWidth = $state(0);
   /** A control and the space after it, in pixels: `--control-md` and `--space-2`. */
   const STEP = 36 + 8;
-  /** Whether the actions do not fit in one row as icons, so that the lesser ones go behind "More". */
-  const narrow = $derived.by(() => {
-    const icons = [
+  /** How many icons the row has with all of them in it; where they do not fit, the lesser ones go behind "More". */
+  const icons = $derived.by(() => {
+    return [
       true,
       faces.length > 0,
       liveShown,
@@ -845,8 +831,14 @@
       albumItems.length > 0,
       canDownload && asset,
     ].filter(Boolean).length;
-    return rowWidth > 0 && (icons + 2) * STEP - 8 > rowWidth;
   });
+  /** Whether the actions do not fit in one row as icons, with some room for the size a finger needs. */
+  const narrow = $derived(rowWidth > 0 && (icons + 2) * STEP - 8 > rowWidth);
+  let windowWidth = $state(0);
+  /** The actions stand beside the title, or on a phone under the picture, where a thumb is. */
+  const onTop = $derived(open && windowWidth > 720 * textGrowth());
+  /** The room a button with words takes in the widest font, in pixels of text at its usual size. */
+  const wordsWidth = (label: string): number => label.length * 10 + 32;
   const downloadLabel = $derived(
     asset?.kind === "photo" && asset.has_motion === true
       ? texts.viewer.downloadBoth
@@ -860,6 +852,16 @@
   const facesBehind = $derived(narrow && liveShown);
   const toggleFaces = (): void => void (framesOn = !framesOn);
   const toggleInfo = (): void => void (infoOpen = !infoOpen);
+  /** The panel's own Close goes with the panel, so the focus goes to what opened it. */
+  function closeInfo(): void {
+    infoOpen = false;
+    const dialog = root?.closest("dialog");
+    const opener =
+      dialog?.querySelector<HTMLElement>(
+        `[aria-controls="${CSS.escape(panelId)}"]`,
+      ) ?? dialog?.querySelector<HTMLElement>(".behind-more button");
+    (opener ?? dialog)?.focus();
+  }
   const toggleZoom = (): void => {
     zoomTo(!zoomed);
   };
@@ -936,6 +938,15 @@
       });
     return list;
   });
+
+  /** Whether the album's actions fit beside the icons with their words. */
+  const labelled = $derived(
+    !narrow &&
+      (icons + 2) * STEP +
+        albumItems.reduce((sum, { label }) => sum + wordsWidth(label), 0) *
+          textGrowth() <=
+        rowWidth,
+  );
 
   function cancelDownloads(): void {
     for (const controller of downloads.values()) controller.abort();
@@ -1038,7 +1049,117 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} bind:innerWidth={windowWidth} />
+
+{#snippet row()}
+  <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap
+       on their own and keep their size. The DOM order is the tab order. A wrapping variant of the
+       shared `actions` row is for the second consumer. -->
+  <div
+    class={["viewer-actions", { narrow, onTop, labelled }]}
+    bind:clientWidth={rowWidth}
+  >
+    <div class="tools">
+      {#if !infoBehind}
+        <IconButton
+          label={texts.viewer.info}
+          icon="info"
+          aria-expanded={infoOpen}
+          aria-controls={panelId}
+          onclick={toggleInfo}
+        />
+      {/if}
+      {#if faces.length > 0 && !facesBehind}
+        <IconButton
+          label={texts.viewer.faces}
+          icon="people"
+          aria-pressed={framesOn}
+          onclick={toggleFaces}
+        />
+      {/if}
+      {#if liveShown}
+        <IconButton
+          label={texts.viewer.play}
+          icon={motionPlaying ? "pause" : "play"}
+          aria-pressed={motionPlaying}
+          onclick={() => {
+            motionOn = motionPlaying ? null : motionKey;
+          }}
+        />
+      {/if}
+      {#if canZoom && !narrow}
+        <IconButton
+          label={texts.viewer.zoom}
+          icon={zoomed ? "zoom-out" : "zoom-in"}
+          aria-pressed={zoomed}
+          onclick={toggleZoom}
+        />
+      {/if}
+      {#if canChangeState && asset}
+        <IconButton
+          class="favourite"
+          label={texts.viewer.favourite}
+          icon="favourite"
+          aria-pressed={pressed}
+          aria-busy={writeBusy || undefined}
+          aria-disabled={writeBusy || undefined}
+          onclick={() => void change("favourite", !pressed)}
+        />
+      {/if}
+      {#if canChangeState && asset && archivedNow !== undefined && !narrow}
+        <IconButton
+          label={archiveLabel}
+          icon="archive"
+          aria-busy={writeBusy || undefined}
+          aria-disabled={writeBusy || undefined}
+          onclick={toggleArchived}
+        />
+      {/if}
+      {#if canAddToAlbum && asset && !narrow}
+        <IconButton
+          label={texts.viewer.addToAlbum}
+          icon="photos"
+          onclick={openAdd}
+        />
+      {/if}
+      {#if shareable === asset?.id}
+        <IconButton
+          label={texts.viewer.shareLink}
+          icon="link"
+          onclick={openLink}
+        />
+      {/if}
+      {#if moreItems.length > 0}
+        <span class="behind-more">
+          <MenuButton
+            label={texts.selection.more}
+            icon="more"
+            items={moreItems}
+          />
+        </span>
+      {/if}
+      {#each albumItems as item (item.id)}
+        <Button
+          class="beside"
+          variant="quiet"
+          loading={item.disabled === true}
+          onclick={item.onselect}
+        >
+          {item.label}
+        </Button>
+      {/each}
+      {#if canDownload && asset && !narrow}
+        <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
+        <IconButton
+          label={downloadLabel}
+          icon="download"
+          aria-busy={downloadBusy || undefined}
+          onclick={() => void download()}
+        />
+      {/if}
+    </div>
+  </div>
+{/snippet}
 
 <Dialog
   bind:open
@@ -1054,6 +1175,8 @@
         .filter(Boolean)
         .join(" · ")
     : undefined}
+  tools={onTop ? row : undefined}
+  actions={onTop ? undefined : row}
   {onclose}
 >
   <div class="frame">
@@ -1061,146 +1184,165 @@
       {const src = $derived(previewUrl(api, asset))}
       {const placeholder = $derived(thumbHashDataUrl(asset.thumbhash))}
       <div class={["viewer", { withInfo: infoOpen }]} bind:this={root}>
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div
-          class="stage"
-          data-theme="dark"
-          onpointerdown={swipeStart}
-          onpointerup={swipeEnd}
-          onpointercancel={swipeEnd}
-          onlostpointercapture={swipeEnd}
-        >
-          {#if playing}
-            {#key asset.id}
-              <!-- The dialog's Tab trap only counts elements with a tabindex, so the player needs one to be reached by Tab. -->
-              <!-- svelte-ignore a11y_media_has_caption -->
-              <video
-                tabindex="0"
-                controls
-                preload="metadata"
-                playsinline
-                poster={src}
-                src={originalUrl(api, asset)}
-                aria-label={assetLabel(asset, locale, texts)}
-                onerror={() => {
-                  leavePlayer();
-                  unplayable = asset.id;
-                }}
-                {@attach release}
-              ></video>
-            {/key}
-          {:else}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <div
-              class={["canvas", { actual: originalStatus === "ready" }]}
-              style:--zoom-w={asset.w}
-              style:--zoom-h={asset.h}
-              role={originalStatus === "ready" ? "region" : undefined}
-              aria-label={originalStatus === "ready"
-                ? texts.viewer.zoomed
-                : undefined}
-              tabindex={originalStatus === "ready" ? 0 : undefined}
-            >
-              {#if failed.has(src)}
-                <div class="unavailable">
-                  <Icon name="photos" size="lg" />
-                  <span>{texts.asset.previewUnavailable}</span>
-                </div>
-              {:else}
-                {#if paper?.id === asset.id}
-                  <div class="behind" style:--shape={paper.shape}>
-                    <div class="paper"></div>
-                  </div>
-                {/if}
-                {#if placeholder && arrived !== src}
-                  <img
-                    class="placeholder"
-                    src={placeholder}
-                    onload={(event) => {
-                      look(event.currentTarget, asset);
-                    }}
-                    alt=""
-                    aria-hidden="true"
-                  />
-                {/if}
-                {#if originalStatus !== "ready"}
-                  <img
-                    class="preview"
-                    {src}
-                    alt={assetLabel(asset, locale, texts)}
-                    onload={(event) => {
-                      look(event.currentTarget, asset);
-                      arrived = src;
-                    }}
-                    onerror={() => failed.add(src)}
-                  />
-                {/if}
-                <div class="sheet">
-                  {#if zoomed && originalStatus !== "failed"}
-                    {#key originalKey}
-                      {const key = $derived(originalKey)}
-                      <img
-                        class={[
-                          "original",
-                          { onPaper: paper?.id === asset.id },
-                        ]}
-                        hidden={originalStatus !== "ready"}
-                        src={originalUrl(api, asset)}
-                        alt={assetLabel(asset, locale, texts)}
-                        onload={(event) =>
-                          void settled(event.currentTarget, key, true)}
-                        onerror={(event) =>
-                          void settled(event.currentTarget, key, false)}
-                        {@attach track}
-                      />
-                    {/key}
-                  {/if}
-                  {#if parts && faces.length > 0 && !motionPlaying && asset.w && asset.h}
-                    <parts.FaceFrames
-                      {faces}
-                      width={asset.w}
-                      height={asset.h}
-                      shown={framesOn}
-                      {marked}
-                      onpick={pick}
-                    />
-                  {/if}
-                </div>
-              {/if}
-            </div>
-            {#if motionPlaying}
-              {#key motionKey}
-                {const key = $derived(motionKey)}
-                <!-- Decorative: the still carries the description, the clip has no sound worth captions. -->
+        <div class={["picture", { onTop }]} data-theme="dark">
+          <IconButton
+            class="nav"
+            label={texts.viewer.previous}
+            icon="chevron-left"
+            aria-disabled={index <= 0}
+            onclick={() => {
+              move(-1);
+            }}
+          />
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="stage"
+            onpointerdown={swipeStart}
+            onpointerup={swipeEnd}
+            onpointercancel={swipeEnd}
+            onlostpointercapture={swipeEnd}
+          >
+            {#if playing}
+              {#key asset.id}
+                <!-- The dialog's Tab trap only counts elements with a tabindex, so the player needs one to be reached by Tab. -->
                 <!-- svelte-ignore a11y_media_has_caption -->
                 <video
+                  tabindex="0"
+                  controls
+                  preload="metadata"
                   playsinline
-                  preload="auto"
-                  src={motionUrl(api, asset)}
-                  aria-label={`${assetLabel(asset, locale, texts)}, ${texts.viewer.motion}`}
-                  onended={(event) => {
-                    motionEnded(event.currentTarget, key, false);
+                  poster={src}
+                  src={originalUrl(api, asset)}
+                  aria-label={assetLabel(asset, locale, texts)}
+                  onerror={() => {
+                    leavePlayer();
+                    unplayable = asset.id;
                   }}
-                  onerror={(event) => {
-                    motionEnded(event.currentTarget, key, true);
-                  }}
-                  {@attach motion}
+                  {@attach release}
                 ></video>
               {/key}
+            {:else}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+              <div
+                class={["canvas", { actual: originalStatus === "ready" }]}
+                style:--zoom-w={asset.w}
+                style:--zoom-h={asset.h}
+                role={originalStatus === "ready" ? "region" : undefined}
+                aria-label={originalStatus === "ready"
+                  ? texts.viewer.zoomed
+                  : undefined}
+                tabindex={originalStatus === "ready" ? 0 : undefined}
+              >
+                {#if failed.has(src)}
+                  <div class="unavailable">
+                    <Icon name="photos" size="lg" />
+                    <span>{texts.asset.previewUnavailable}</span>
+                  </div>
+                {:else}
+                  {#if paper?.id === asset.id}
+                    <div class="behind" style:--shape={paper.shape}>
+                      <div class="paper"></div>
+                    </div>
+                  {/if}
+                  {#if placeholder && arrived !== src}
+                    <img
+                      class="placeholder"
+                      src={placeholder}
+                      onload={(event) => {
+                        look(event.currentTarget, asset);
+                      }}
+                      alt=""
+                      aria-hidden="true"
+                    />
+                  {/if}
+                  {#if originalStatus !== "ready"}
+                    <img
+                      class="preview"
+                      {src}
+                      alt={assetLabel(asset, locale, texts)}
+                      onload={(event) => {
+                        look(event.currentTarget, asset);
+                        arrived = src;
+                      }}
+                      onerror={() => failed.add(src)}
+                    />
+                  {/if}
+                  <div class="sheet">
+                    {#if zoomed && originalStatus !== "failed"}
+                      {#key originalKey}
+                        {const key = $derived(originalKey)}
+                        <img
+                          class={[
+                            "original",
+                            { onPaper: paper?.id === asset.id },
+                          ]}
+                          hidden={originalStatus !== "ready"}
+                          src={originalUrl(api, asset)}
+                          alt={assetLabel(asset, locale, texts)}
+                          onload={(event) =>
+                            void settled(event.currentTarget, key, true)}
+                          onerror={(event) =>
+                            void settled(event.currentTarget, key, false)}
+                          {@attach track}
+                        />
+                      {/key}
+                    {/if}
+                    {#if parts && faces.length > 0 && !motionPlaying && asset.w && asset.h}
+                      <parts.FaceFrames
+                        {faces}
+                        width={asset.w}
+                        height={asset.h}
+                        shown={framesOn}
+                        {marked}
+                        onpick={pick}
+                      />
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+              {#if motionPlaying}
+                {#key motionKey}
+                  {const key = $derived(motionKey)}
+                  <!-- Decorative: the still carries the description, the clip has no sound worth captions. -->
+                  <!-- svelte-ignore a11y_media_has_caption -->
+                  <video
+                    playsinline
+                    preload="auto"
+                    src={motionUrl(api, asset)}
+                    aria-label={`${assetLabel(asset, locale, texts)}, ${texts.viewer.motion}`}
+                    onended={(event) => {
+                      motionEnded(event.currentTarget, key, false);
+                    }}
+                    onerror={(event) => {
+                      motionEnded(event.currentTarget, key, true);
+                    }}
+                    {@attach motion}
+                  ></video>
+                {/key}
+              {/if}
+              {#if liveShown}
+                <span class="badge">{texts.viewer.liveBadge}</span>
+              {/if}
+              {#if asset.kind === "video"}
+                <span class="badge">
+                  {texts.viewer.videoBadge}{#if asset.duration_ms}<span
+                      class="duration"
+                    >
+                      · {duration(asset.duration_ms)}
+                    </span>{/if}
+                </span>
+              {/if}
             {/if}
-            {#if liveShown}
-              <span class="badge">{texts.viewer.liveBadge}</span>
-            {/if}
-            {#if asset.kind === "video"}
-              <span class="badge">
-                {texts.viewer.videoBadge}{#if asset.duration_ms}<span
-                    class="duration"
-                  >
-                    · {duration(asset.duration_ms)}
-                  </span>{/if}
-              </span>
-            {/if}
-          {/if}
+          </div>
+          <IconButton
+            class="nav"
+            label={texts.viewer.next}
+            icon="chevron-right"
+            aria-disabled={index >= items.length - 1}
+            onclick={() => {
+              move(1);
+            }}
+          />
         </div>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <aside
@@ -1211,6 +1353,15 @@
           hidden={!infoOpen}
           tabindex="0"
         >
+          <div class="info-head">
+            <h3>{texts.details.label}</h3>
+            <IconButton
+              label={texts.details.close}
+              icon="close"
+              size="sm"
+              onclick={closeInfo}
+            />
+          </div>
           {#if infoOpen && parts && faces.length > 0}
             <parts.FaceList
               {api}
@@ -1227,20 +1378,7 @@
           {:else if shownProblem}
             <p class="problem">{unavailable}</p>
           {:else if details && shownDetails}
-            <dl>
-              {#each details.words.detailRows(shownDetails, locale, texts) as [term, value] (term)}
-                <dt>{term}</dt>
-                <dd class={{ prose: term === texts.details.date }}>{value}</dd>
-              {/each}
-            </dl>
-            {#if sourceFile}
-              <Button size="sm" loading={filesBusy} onclick={showInFiles}>
-                {texts.details.showInFiles}
-              </Button>
-              {#if filesFailed}
-                <p class="problem" role="status">{texts.details.filesFailed}</p>
-              {/if}
-            {/if}
+            <details.Rows details={shownDetails} {locale} {openFile} />
           {/if}
         </aside>
       </div>
@@ -1255,132 +1393,6 @@
       icon="close"
       onclick={() => (open = false)}
     />
-  {/snippet}
-  {#snippet actions()}
-    <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap on
-         their own and keep their size; Previous and Next stay together. The DOM order is the tab
-         order. A wrapping variant of the shared `actions` row is for the second consumer. -->
-    <div class={["viewer-actions", { narrow }]} bind:clientWidth={rowWidth}>
-      <div class="tools">
-        {#if !infoBehind}
-          <IconButton
-            label={texts.viewer.info}
-            icon="info"
-            aria-expanded={infoOpen}
-            aria-controls={panelId}
-            onclick={toggleInfo}
-          />
-        {/if}
-        {#if faces.length > 0 && !facesBehind}
-          <IconButton
-            label={texts.viewer.faces}
-            icon="people"
-            aria-pressed={framesOn}
-            onclick={toggleFaces}
-          />
-        {/if}
-        {#if liveShown}
-          <IconButton
-            label={texts.viewer.play}
-            icon={motionPlaying ? "pause" : "play"}
-            aria-pressed={motionPlaying}
-            onclick={() => {
-              motionOn = motionPlaying ? null : motionKey;
-            }}
-          />
-        {/if}
-        {#if canZoom && !narrow}
-          <IconButton
-            label={texts.viewer.zoom}
-            icon={zoomed ? "zoom-out" : "zoom-in"}
-            aria-pressed={zoomed}
-            onclick={toggleZoom}
-          />
-        {/if}
-        {#if canChangeState && asset}
-          <IconButton
-            class="favourite"
-            label={texts.viewer.favourite}
-            icon="favourite"
-            aria-pressed={pressed}
-            aria-busy={writeBusy || undefined}
-            aria-disabled={writeBusy || undefined}
-            onclick={() => void change("favourite", !pressed)}
-          />
-        {/if}
-        {#if canChangeState && asset && archivedNow !== undefined && !narrow}
-          <IconButton
-            label={archiveLabel}
-            icon="archive"
-            aria-busy={writeBusy || undefined}
-            aria-disabled={writeBusy || undefined}
-            onclick={toggleArchived}
-          />
-        {/if}
-        {#if canAddToAlbum && asset && !narrow}
-          <IconButton
-            label={texts.viewer.addToAlbum}
-            icon="photos"
-            onclick={openAdd}
-          />
-        {/if}
-        {#if shareable === asset?.id}
-          <IconButton
-            label={texts.viewer.shareLink}
-            icon="link"
-            onclick={openLink}
-          />
-        {/if}
-        {#if moreItems.length > 0}
-          <span class="behind-more">
-            <MenuButton
-              label={texts.selection.more}
-              icon="more"
-              items={moreItems}
-            />
-          </span>
-        {/if}
-        {#each albumItems as item (item.id)}
-          <Button
-            class="beside"
-            variant="quiet"
-            loading={item.disabled === true}
-            onclick={item.onselect}
-          >
-            {item.label}
-          </Button>
-        {/each}
-        {#if canDownload && asset && !narrow}
-          <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
-          <IconButton
-            label={downloadLabel}
-            icon="download"
-            aria-busy={downloadBusy || undefined}
-            onclick={() => void download()}
-          />
-        {/if}
-      </div>
-      <div class="steps">
-        <IconButton
-          class="nav"
-          label={texts.viewer.previous}
-          icon="chevron-left"
-          aria-disabled={index <= 0}
-          onclick={() => {
-            move(-1);
-          }}
-        />
-        <IconButton
-          class="nav"
-          label={texts.viewer.next}
-          icon="chevron-right"
-          aria-disabled={index >= items.length - 1}
-          onclick={() => {
-            move(1);
-          }}
-        />
-      </div>
-    </div>
   {/snippet}
 </Dialog>
 
@@ -1443,28 +1455,6 @@
     outline: none;
     box-shadow: var(--focus-ring);
   }
-  dl {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--space-2) var(--space-3);
-    margin: 0;
-  }
-  dt {
-    color: var(--ink-muted);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
-  }
-  dd {
-    margin: 0;
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
-  }
-  .prose {
-    hyphens: auto;
-  }
-  dl ~ :global(button) {
-    margin-block-start: var(--space-3);
-  }
   .problem {
     margin: 0;
     color: var(--ink-muted);
@@ -1474,6 +1464,50 @@
       grid-template-rows: repeat(2, minmax(0, 1fr));
       grid-template-columns: minmax(0, 1fr);
     }
+  }
+  .info-head {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+    justify-content: space-between;
+    margin-block-end: var(--space-2);
+  }
+  h3 {
+    min-inline-size: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font: var(--type-body-strong);
+    letter-spacing: var(--type-body-strong-tracking);
+  }
+  /* The steps lie over the picture's sides, or beside it where there is room. */
+  .picture {
+    position: relative;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-block-size: 0;
+  }
+  .picture.onTop {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .picture > :global(.nav) {
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    margin-block: auto;
+    border-radius: var(--radius-full);
+    background: var(--surface-raised);
+    color: var(--ink);
+  }
+  .picture > :global(.nav:first-child) {
+    inset-inline-start: var(--space-2);
+  }
+  .picture > :global(.nav:last-child) {
+    inset-inline-end: var(--space-2);
+  }
+  .picture.onTop > :global(.nav) {
+    position: static;
   }
   .stage {
     position: relative;
@@ -1564,43 +1598,24 @@
   .behind-more {
     display: none;
   }
-  @container (max-width: 31rem) {
-    .behind-more {
-      display: contents;
-    }
-    .tools :global(.beside) {
-      display: none;
-    }
-  }
-  .narrow .behind-more {
+  .viewer-actions:not(.labelled) .behind-more {
     display: contents;
   }
-  .narrow .tools :global(.beside) {
+  .viewer-actions:not(.labelled) .tools :global(.beside) {
     display: none;
   }
   .viewer-actions {
-    container-type: inline-size;
     flex: 1 1 auto;
     min-width: 0;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--space-2);
-  }
-  .tools,
-  .steps {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--space-2);
   }
   .tools {
-    flex: 1 1 auto;
-    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2);
   }
-  .steps {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
+  .onTop .tools {
+    justify-content: flex-end;
   }
   :global(.favourite[aria-pressed="true"]) {
     color: var(--ink);

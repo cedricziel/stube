@@ -204,13 +204,7 @@ describe("The faces button on a phone", () => {
     await page.viewport(width, 700);
     const dialog = await openPhoto();
     await waitFor(() => {
-      expect(row(dialog)).toEqual([
-        "Show faces",
-        "Favourite",
-        "More",
-        "Previous photo",
-        "Next photo",
-      ]);
+      expect(row(dialog)).toEqual(["Show faces", "Favourite", "More"]);
     });
     await userEvent.click(screen.getByRole("button", { name: "More" }));
     screen.getByRole("menuitem", { name: "Info" });
@@ -220,13 +214,7 @@ describe("The faces button on a phone", () => {
     await page.viewport(320, 700);
     const dialog = await openPhoto(true);
     await waitFor(() => {
-      expect(row(dialog)).toEqual([
-        "Play Live Photo",
-        "Favourite",
-        "More",
-        "Previous photo",
-        "Next photo",
-      ]);
+      expect(row(dialog)).toEqual(["Play Live Photo", "Favourite", "More"]);
     });
     const choose = async (name: string) => {
       await userEvent.click(screen.getByRole("button", { name: "More" }));
