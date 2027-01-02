@@ -1,18 +1,23 @@
 import { page } from "vitest/browser";
 
-/** The button that leads to "Edit album": itself where there is room, else the album's menu. */
-export const editButton = () =>
-  page.getByRole("button", { name: /^(Edit album|More album actions)$/ });
+/** The name of the button that holds what is done less often with an album; focus returns to it. */
+export const MORE = "More album actions";
 
-/** Opens the album's editor the way a member does at this width. */
+export const moreButton = () => page.getByRole("button", { name: MORE });
+
+/** Opens the album's editor. */
 export async function pressEdit(): Promise<void> {
-  const fromMenu =
-    editButton().element().getAttribute("aria-haspopup") === "menu";
-  await editButton().click();
-  if (fromMenu)
-    await page.getByRole("menuitem", { name: "Edit album" }).click();
+  await moreButton().click();
+  await page.getByRole("menuitem", { name: "Edit album" }).click();
 }
 
-/** Where focus returns once the editor closes. */
-export const editOpener = (width: number) =>
-  width < 496 ? "More album actions" : "Edit album";
+/** What leads back to the albums: the sidebar where there is one, else the page itself. */
+export const back = (width: number) =>
+  page.getByRole("button", {
+    name: width > 720 ? "All albums" : "Back to Albums",
+    exact: true,
+  });
+
+/** What has the focus once back: the sidebar keeps it, the page hands it to what it leads to. */
+export const focusedAfterBack = (width: number, there: Element | null) =>
+  width > 720 ? back(width).element() : there;

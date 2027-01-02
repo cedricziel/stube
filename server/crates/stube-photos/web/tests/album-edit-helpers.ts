@@ -2,6 +2,7 @@ import { expect } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 
 import { album, detailOf, json, pageOf, problem } from "./albums-helpers.ts";
+import { chooseAction } from "./album-action-helpers.ts";
 
 export const A = album(1).id;
 export const UUID_A = A.slice(A.lastIndexOf(":") + 1);
@@ -55,11 +56,8 @@ export function album1(
 
 export const heading = (name: string) =>
   screen.findByRole("heading", { level: 1, name });
-export const editButton = () =>
-  screen.getByRole("button", { name: "Edit album" });
 export async function openEdit() {
-  editButton().focus();
-  await fireEvent.click(editButton());
+  await chooseAction("Edit album");
   return screen.findByRole("dialog", { name: "Edit album" });
 }
 export const field = (dialog: HTMLElement, name: string) =>

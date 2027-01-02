@@ -13,7 +13,7 @@ beforeAll(async () => {
     import("../../src/EditAlbumDialog.svelte"),
   ]);
 });
-import { editButton, editOpener, pressEdit } from "./album-head.ts";
+import { MORE, moreButton, pressEdit } from "./album-head.ts";
 
 const ID = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -150,7 +150,7 @@ const valueOf = (name: string) =>
 async function ready() {
   await waitFor(
     () => {
-      expect(() => editButton().element()).not.toThrow();
+      expect(() => moreButton().element()).not.toThrow();
     },
     { timeout: 10_000 },
   );
@@ -218,7 +218,7 @@ describe.each([
     expect(patches[0]?.key).toMatch(/^"[0-9a-f-]{36}"$/);
     expect(patches[0]?.raw).toBe('{"title":"Alps"}');
     expect(heading()?.textContent).toBe("Alps");
-    expect(focusedName()).toBe(editOpener(width));
+    expect(focusedName()).toBe(MORE);
   });
 
   it("escape_closes_an_idle_dialog_sends_nothing_and_returns_focus", async () => {
@@ -231,7 +231,7 @@ describe.each([
     await closed();
     expect(patches).toHaveLength(0);
     expect(heading()?.textContent).toBe("Album 1");
-    expect(focusedName()).toBe(editOpener(width));
+    expect(focusedName()).toBe(MORE);
   });
 
   it("escape_and_cancel_are_refused_while_a_save_is_pending", async () => {
@@ -436,7 +436,7 @@ describe("the album's header row", () => {
       const title = heading();
       expect(title?.scrollWidth).toBeLessThanOrEqual(title?.clientWidth ?? 0);
       expect(title?.getBoundingClientRect().right).toBeLessThanOrEqual(width);
-      const button = editButton().element().getBoundingClientRect();
+      const button = moreButton().element().getBoundingClientRect();
       expect(button.left).toBeGreaterThanOrEqual(0);
       expect(button.right).toBeLessThanOrEqual(width);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
@@ -451,7 +451,7 @@ describe("the album's header row", () => {
       .getByRole("button", { name: "Back to Albums", exact: true })
       .element()
       .getBoundingClientRect();
-    const edit = editButton().element().getBoundingClientRect();
+    const edit = moreButton().element().getBoundingClientRect();
 
     const apart =
       back.right <= edit.left ||

@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { back, focusedAfterBack } from "./album-head.ts";
 
 const gid = (n: number) =>
   `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -82,8 +83,6 @@ const tileOf = (n: number) =>
   document.querySelector<HTMLElement>(`[data-album-id="${gid(n)}"]`);
 const heading = () =>
   document.querySelector<HTMLElement>("[data-albums-heading]");
-const back = () =>
-  page.getByRole("button", { name: "Back to Albums", exact: true });
 const status = () =>
   [...document.querySelectorAll('[role="status"]')].find(
     (node) => node.closest("dialog") === null,
@@ -100,7 +99,7 @@ describe.each([
     await waitFor(() => {
       expect(document.querySelector("h1")?.textContent).toBe("Album 2");
     });
-    await userEvent.click(back());
+    await userEvent.click(back(width));
     // A sidebar, or on a phone, where an opened album has no tabs, something of the page around Photos.
     const nav =
       document.querySelector<HTMLElement>(
@@ -125,10 +124,10 @@ describe.each([
       expect(document.querySelector("h1")?.textContent).toBe("Album 5");
     });
 
-    await userEvent.click(back());
+    await userEvent.click(back(width));
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(heading());
+      expect(document.activeElement).toBe(focusedAfterBack(width, heading()));
     });
     expect(tileOf(5)).toBeNull();
 

@@ -55,7 +55,7 @@ describe("The album's header", () => {
 
     await waitFor(() => {
       expect(header()?.textContent).toMatch(
-        /Jul\s12\s–\u2060\s14,\s2026\s·\s2\sphotos, 1\svideo/,
+        /July\s12\s–\u2060\s14,\s2026\s·\s2\sphotos, 1\svideo/,
       );
     });
     expect(
@@ -76,7 +76,7 @@ describe("The album's header", () => {
 
     await waitFor(() => {
       expect(header()?.textContent).toMatch(
-        /Dec\s30,\s2025\s–\u2060\sJul\s14,\s2026\s·\s4,200\sphotos, 3\svideos/,
+        /December\s30,\s2025\s– July\s14,\s2026\s·\s4,200\sphotos, 3\svideos/,
       );
     });
   });
@@ -147,7 +147,41 @@ describe("The dates of a very large album", () => {
     }));
 
     expect(contentsLine(many, "en-US")).toBe(
-      "Jul\u00a012,\u00a02026\u00a0· 200,000\u00a0photos",
+      "July\u00a012,\u00a02026\u00a0· 200,000\u00a0photos",
     );
+  });
+
+  it("names_the_window_after_the_open_album_and_gives_the_name_back", async () => {
+    const { ctx } = show({ title: "Summer" }, items);
+    const named = () =>
+      ctx.calls.window.filter(([call]) => call === "setTitle").at(-1)?.[1];
+
+    await waitFor(() => {
+      expect(named()).toBe("Photos · Summer");
+    });
+    ctx.navigate("/");
+    await waitFor(() => {
+      expect(named()).toBe("Photos");
+    });
+  });
+});
+
+describe("The dates of an album", () => {
+  it.each([
+    ["de-DE", "2026-07-12", "2026-07-19", "12.–19. Juli 2026"],
+    ["de-DE", "2027-01-02", "2027-01-02", "2. Januar 2027"],
+    ["de-DE", "2026-06-30", "2026-07-12", "30. Juni – 12. Juli 2026"],
+    ["en-US", "2026-07-12", "2026-07-19", "July 12 – 19, 2026"],
+  ])("are_written_out_in_%s_from_%s_to_%s", (locale, first, last, said) => {
+    const line = contentsLine(
+      [first, last].map((day) => ({
+        kind: "photo" as const,
+        taken_local: `${day} 10:00:00.0`,
+      })),
+      locale,
+    );
+    expect(
+      line.split("·")[0]?.replaceAll("\u2060", "").replace(/\s/g, " ").trim(),
+    ).toBe(said);
   });
 });

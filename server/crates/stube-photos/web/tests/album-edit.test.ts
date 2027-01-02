@@ -7,13 +7,13 @@ import { pageStatus } from "./status.ts";
 import {
   A,
   album1,
-  editButton,
   field,
   heading,
   openEdit,
   save,
   type,
 } from "./album-edit-helpers.ts";
+import { albumActions, moreActions } from "./album-action-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -40,7 +40,7 @@ describe("Edit album", () => {
     expect(server.patches[0]?.raw).toBe('{"title":"Alps"}');
     expect(await heading("Alps")).not.toBeNull();
     expect(pageStatus().textContent).toBe("Album saved");
-    expect(document.activeElement).toBe(editButton());
+    expect(document.activeElement).toBe(moreActions());
   });
 
   it("saved_album_moves_to_the_top_of_the_list_under_its_new_title", async () => {
@@ -113,6 +113,6 @@ describe("Edit album", () => {
     open(albumPath(A), { detail: () => json(detailOf(1, { role: "viewer" })) });
     await heading("Album 1");
 
-    expect(screen.queryByRole("button", { name: "Edit album" })).toBeNull();
+    expect(albumActions()).not.toContain("Edit album");
   });
 });

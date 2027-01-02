@@ -59,7 +59,7 @@ const menu = async () => {
     .map((item) => item.textContent.trim());
 };
 
-describe("An album's actions on a phone", () => {
+describe("An album's actions", () => {
   it.each([390, 320])(
     "are_one_row_of_back_add_share_and_more_at_%ipx",
     async (width) => {
@@ -147,17 +147,12 @@ describe("An album's actions on a phone", () => {
     expect(dialog.element().querySelector('[role="progressbar"]')).toBeNull();
   });
 
-  it("stay_as_they_were_on_a_desktop", async () => {
+  it("are_the_same_beside_the_sidebar_which_leads_back", async () => {
     await show(1280, "owner");
 
     await waitFor(() => {
-      expect(buttons()).toEqual([
-        "Back to Albums",
-        "Add photos",
-        "Edit album",
-        "Share",
-        "Download album",
-      ]);
+      expect(buttons()).toEqual(["Add photos", "Share", "More album actions"]);
     });
+    expect(await menu()).toEqual(["Edit album", "Download album"]);
   });
 });

@@ -14,6 +14,7 @@ import {
 } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import "./near-end.ts";
+import { chooseAction, offersAction } from "./album-action-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -367,7 +368,7 @@ describe("Adding to an album someone shares", () => {
       detail: { role: "viewer", audience: undefined },
     });
 
-    await screen.findByRole("button", { name: "Leave album" });
+    await offersAction("Leave album");
 
     expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
   });
@@ -424,7 +425,7 @@ describe("Adding to one's own album", () => {
   it("a_server_that_does_not_say_who_sees_the_album_offers_no_add_screen", async () => {
     server(albumPath(SHARED.id), own(undefined));
 
-    await screen.findByRole("button", { name: "Edit album" });
+    await offersAction("Edit album");
 
     expect(screen.queryByRole("button", { name: "Add photos" })).toBeNull();
   });
@@ -717,10 +718,15 @@ describe("Leaving an album one added to", () => {
     subject: "stube:core:household:1",
   };
   const ask = async (): Promise<HTMLElement> => {
-    await fireEvent.click(
-      await screen.findByRole("button", { name: "Leave album" }),
-    );
-    return screen.findByRole("dialog", { name: "Leave album" });
+    await chooseAction("Leave album");
+    const dialog = await screen.findByRole("dialog", { name: "Leave album" });
+    // The dialog is there first; what leaving means is looked up behind it.
+    await waitFor(() => {
+      expect(
+        within(dialog).getByRole("button", { name: "Leave" }),
+      ).toHaveProperty("disabled", false);
+    });
+    return dialog;
   };
 
   it("leaving_says_what_others_lose", async () => {

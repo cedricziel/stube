@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { MORE } from "./album-head.ts";
 
 const ALBUM = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const tile = (n: number) => ({
@@ -192,16 +193,10 @@ const place = (node: Element): number[] => {
 };
 
 /** The album's download: its own button where there is room, else an entry of its "More". */
-async function pressAlbumDownload(width: number): Promise<void> {
-  if (width < 496) {
-    await userEvent.click(
-      await screen.findByRole("button", { name: "More album actions" }),
-    );
-  }
+async function pressAlbumDownload(): Promise<void> {
+  await userEvent.click(await screen.findByRole("button", { name: MORE }));
   await userEvent.click(
-    await screen.findByRole(width < 496 ? "menuitem" : "button", {
-      name: "Download album",
-    }),
+    await screen.findByRole("menuitem", { name: "Download album" }),
   );
 }
 
@@ -271,10 +266,9 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
 
   it("the_note_moves_no_button_in_the_album_header", async () => {
     await open(`/albums/${encodeURIComponent(ALBUM)}`, width);
-    const name = width < 496 ? "More album actions" : "Download album";
-    await screen.findByRole("button", { name });
+    await screen.findByRole("button", { name: MORE });
 
-    await noteMovesNothing(".head", name, () => pressAlbumDownload(width));
+    await noteMovesNothing(".head", MORE, pressAlbumDownload);
   });
 
   it("a_selection_downloads_from_the_toolbar_and_fits", async () => {
@@ -303,12 +297,10 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
 
   it("an_album_downloads_from_its_header_and_fits", async () => {
     await open(`/albums/${encodeURIComponent(ALBUM)}`, width);
-    await screen.findByRole("button", {
-      name: width < 496 ? "More album actions" : "Download album",
-    });
+    await screen.findByRole("button", { name: MORE });
     fits();
 
-    await pressAlbumDownload(width);
+    await pressAlbumDownload();
 
     await waitFor(() => {
       expect(handed).toHaveLength(1);
@@ -338,11 +330,11 @@ describe.runIf(import.meta.env["VITE_CAPTURE"])("The pictures", () => {
     root.style.background = "var(--surface)";
     root.style.height = "560px";
     if (select) await selectMonth();
-    await userEvent.click(
-      await screen.findByRole("button", {
-        name: select ? "Download" : "Download album",
-      }),
-    );
+    if (select)
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Download" }),
+      );
+    else await pressAlbumDownload();
     await expect.element(page.getByText(/Downloading 12 items/)).toBeVisible();
     await Promise.all(
       document

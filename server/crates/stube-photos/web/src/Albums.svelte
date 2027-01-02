@@ -57,6 +57,7 @@
     phones,
     tabs,
     phonesFirst = false,
+    sidebar = false,
   }: {
     /** The window's context, for what the shared components need of it. */
     ctx: ModuleContext;
@@ -82,6 +83,8 @@
     tabs?: Snippet | undefined;
     /** Puts `phones` above the covers instead of after them. */
     phonesFirst?: boolean;
+    /** The window has a sidebar, which leads to every album. */
+    sidebar?: boolean;
   } = $props();
 
   const windowTexts = photosTexts();
@@ -726,6 +729,7 @@
         {api}
         signal={controller.signal}
         id={route.kind === "detail" ? route.id : null}
+        {sidebar}
         onback={() => {
           onnavigate(ALBUMS_PATH);
         }}
