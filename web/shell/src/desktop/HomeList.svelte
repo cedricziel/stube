@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import type { IconName } from "@stube/tokens/icons";
+  import type { Snippet } from "svelte";
 
   export interface Row {
     readonly id: string;
@@ -8,6 +9,8 @@
     readonly name: string;
     /** What is said about it, in muted words below the name. */
     readonly about: string;
+    /** The first of these words, in the colour of something late. */
+    readonly late?: string | undefined;
   }
 
   let {
@@ -15,17 +18,20 @@
     title,
     rows,
     onopen,
+    more,
   }: {
     /** Names the part in the page. */
     part: string;
     title: string;
     rows: readonly Row[];
     onopen: (id: string) => void;
+    /** What follows the rows. */
+    more?: Snippet;
   } = $props();
 </script>
 
 <section aria-labelledby="home-{part}" {...{ [`data-${part}`]: true }}>
-  <h2 id="home-{part}">{title}</h2>
+  <h2 id="home-{part}" tabindex="-1">{title}</h2>
   <ul>
     {#each rows as row (row.id)}
       <li>
@@ -39,6 +45,7 @@
           <span class="words">
             <span class="name">{row.name}</span>
             <span class="about">
+              {#if row.late}<span class="late">{row.late}</span>{/if}
               {row.about}
             </span>
           </span>
@@ -46,6 +53,7 @@
       </li>
     {/each}
   </ul>
+  {#if more}<div class="more">{@render more()}</div>{/if}
 </section>
 
 <style>
@@ -57,6 +65,10 @@
     margin: 0 0 var(--space-2);
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
+  }
+
+  h2:focus {
+    outline: none;
   }
 
   ul {
@@ -101,5 +113,16 @@
     color: var(--ink-muted);
     font: var(--type-meta);
     letter-spacing: var(--type-meta-tracking);
+  }
+
+  /* The quiet buttons' words stand below the names. */
+  .more {
+    display: flex;
+    flex-wrap: wrap;
+    margin-inline-start: var(--space-4);
+  }
+
+  .late {
+    color: var(--danger);
   }
 </style>

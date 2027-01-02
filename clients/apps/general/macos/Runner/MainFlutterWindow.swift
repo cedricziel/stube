@@ -22,6 +22,7 @@ class MainFlutterWindow: NSWindow {
     CheckedCopy.register(flutterViewController.engine.binaryMessenger)
     FileChooser.register(flutterViewController.engine.binaryMessenger, views: flutterViewController)
     registerOffline(messenger: flutterViewController.engine.binaryMessenger)
+    registerZone(messenger: flutterViewController.engine.binaryMessenger)
     registerStorage(messenger: flutterViewController.engine.binaryMessenger)
     PrivateLinkInbox.shared.register(messenger: flutterViewController.engine.binaryMessenger)
     PageHandoff.shared.register(messenger: flutterViewController.engine.binaryMessenger)
@@ -62,6 +63,18 @@ class MainFlutterWindow: NSWindow {
   private func registerFilesPlace(messenger: FlutterBinaryMessenger) {
     guard #available(macOS 14, *), FilesPlaceHandler.isIncluded else { return }
     _ = FilesPlaceHandler(messenger: messenger)
+  }
+
+  /// Tells Dart the zone the device is in now. Dart cannot find out its name itself.
+  private func registerZone(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "dev.stube.general/zone", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      let zone = TimeZone.autoupdatingCurrent
+      result(
+        call.method == "now"
+          ? ["name": zone.identifier, "offset": zone.secondsFromGMT()] as [String: Any]
+          : FlutterMethodNotImplemented)
+    }
   }
 
   private func registerStorage(messenger: FlutterBinaryMessenger) {

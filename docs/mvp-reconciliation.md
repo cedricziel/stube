@@ -244,7 +244,7 @@ All other `Requires:` lines in the eight MVP changes (148 lines) match existing 
 
 **33. [minor] Export paths.** Music's M3U8 needs `files/<path>` (`music/design.md:577`); Files exports `files/<space dir>/<path>` (`files/design.md:398`). Owner: music (prefix the space dir).
 
-**34. [minor] Household hard-delete of module rows is unowned** (Files `files/design.md:471`, Photos `photos/design.md:439`). Owner: core-foundation amendment, carried by files group 17 ("Export and purge").
+**34. [minor] Household hard-delete of module rows is unowned** (Files `files/design.md:471`, Photos `photos/design.md:439`). Owner: `household-deletion`.
 
 **35. [minor] Photos drop targets for `files/file` images** (CA ask, `client-architecture/design.md:557`) are not in Photos (album add accepts `photos/asset` only, `photos/design.md:448`). Owner: photos (accept `files/file`, map via `GET /assets/by-file/{id}`).
 

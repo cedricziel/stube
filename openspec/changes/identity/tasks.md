@@ -194,8 +194,7 @@ Requires: jobs-and-events group 11 ("Event outbox")
 
 Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and `lanes_passed`); jobs-and-events group 6 ("Recurring jobs")
 
-- [ ] 28.1 `household.deleted` subscriber purging identity's household-bound rows in `InstanceTx`; prove with `tests/purge.rs::identity_rows_of_deleted_household_removed`
-- [ ] 28.2 Recurring instance job hard-deleting `core.households` only when `household_purge_after_days` have passed and `Events::lanes_passed` is true for the `household.deleted` event; prove with `tests/purge.rs::household_row_deleted_after_grace_period`, `tests/purge.rs::household_row_kept_before_grace_period` and `tests/purge.rs::household_row_kept_while_a_lane_lags`
+Replaced by `household-deletion` groups 2 to 5: one job for the whole household, by the clock and without an event.
 
 ## 29. Conformance and hardening
 

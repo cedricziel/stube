@@ -452,7 +452,7 @@ Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = 
 
 - `dev.stube.core.membership.removed` → `photos.member-removed`: deletes the account's `asset_account_state`; albums owned by the account get a new `owner` tuple for the household owner (the earliest `owner` from `list_subjects(core/household, own)`), and `owner_account_id` updated, so shared family albums survive. Assets follow their files (Files decides what happens to the member's files; Photos reacts to its events).
 - Module data purge: core-foundation's default purge (reverse FK order over `m_photos`) is enough; blob-storage releases Photos' blob references, authorization and search purge their rows. No `PurgeHook`.
-- Household deletion: Photos has no instance-scope work; the core purge of module rows for a deleted household is carried by files group 17 ("Export and purge", reconciliation finding 34).
+- Household deletion: Photos has no instance-scope work; the core purge of module rows for a deleted household is carried by `household-deletion` (reconciliation finding 34).
 
 ### D21. Web UI (on the client-architecture contract)
 

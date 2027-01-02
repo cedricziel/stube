@@ -433,39 +433,14 @@ The system SHALL let instance admins with scope `instance:admin` list jobs acros
 - **WHEN** an instance admin repeats `POST /api/v1/admin/jobs/{id}/cancel` with the same `Idempotency-Key`
 - **THEN** the stored first response is returned and the job is cancelled once
 
-### Requirement: Household deletion purge
+### Requirement: Jobs of a deleted household rest
 
-The system SHALL, on `dev.stube.core.household.deleted`, cancel and delete the household's household-scoped jobs and schedules without touching instance jobs and without deleting the household's events, which expire only through event retention. The purge SHALL request cancellation of the household's running jobs, SHALL refuse enqueue, promotion and claim of household jobs once the household is soft-deleted, and SHALL repeat until the household has no scheduled, pending or running household job.
+The system SHALL NOT claim a job or fire a schedule of a deleted household. They SHALL go on when the household is restored and SHALL be deleted with its data (`household-deletion`).
 
 #### Scenario: Household deleted
 
 - **WHEN** household H with pending jobs and a schedule is deleted
-- **THEN** no household job of H runs afterwards and H's schedules are gone, while household K's jobs remain
-
-#### Scenario: Running job is cancelled
-
-- **WHEN** a handler of household H is running when H is deleted and later returns `Retry`
-- **THEN** the job ends `cancelled`, is never claimed again, and the purge finishes only after it has stopped
-
-#### Scenario: Follow-up enqueue after deletion
-
-- **WHEN** a running handler of household H enqueues a follow-up job after H's `deleted_at` is set
-- **THEN** enqueue fails with error `household-deleted` and nothing is written
-
-#### Scenario: Racing follow-up is still purged
-
-- **WHEN** a handler commits a follow-up job for H whose enqueue read H before the delete committed
-- **THEN** the job is never claimed and the purge's next quiescence pass cancels and deletes it
-
-#### Scenario: Other purge work survives
-
-- **WHEN** another crate's instance purge job for H is pending as H is deleted
-- **THEN** that job still runs
-
-#### Scenario: Deletion event stays available
-
-- **WHEN** a Files subscriber's lane for H has not yet handled `household.deleted` and the purge has run
-- **THEN** Files still receives the `household.deleted` event
+- **THEN** none of H's pending jobs starts and its schedule does not fire, while household K's jobs run
 
 ### Requirement: Module purge
 

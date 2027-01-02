@@ -65,7 +65,7 @@ Requires: jobs-and-events group 6 ("Recurring jobs"); jobs-and-events group 15 (
 
 - [x] 22.1 Implement recurring per-household `core.notify-prune`; prove with failing tests `lifecycle::tests::ninety_one_day_old_notification_is_pruned`, `lifecycle::tests::prune_deletes_at_most_one_thousand_rows_per_transaction`
 - [x] 22.2 Implement subscriber `core.notify-member-removed` (notifications and preferences of that account in that household); prove with failing test `lifecycle::tests::removal_deletes_account_rows_in_that_household_only`
-- [x] 22.3 Implement `core.notify-household-purge` (instance scope, deduplicated resumable batches), the module purge (`stube_notify::purge_module`, in the purge's transaction) and `core.notify-subject-deleted`; prove with failing tests `lifecycle::tests::household_purge_leaves_no_rows_even_after_interruption`, `lifecycle::tests::module_purge_removes_only_that_modules_kinds`, `lifecycle::tests::deleted_object_removes_notifications_about_it`
+- [x] 22.3 Implement `core.notify-household-purge` (instance scope, deduplicated resumable batches), the module purge (`stube_notify::purge_module`, in the purge's transaction) and `core.notify-subject-deleted`; prove with failing tests `lifecycle::tests::household_purge_leaves_no_rows_even_after_interruption`, `lifecycle::tests::module_purge_removes_only_that_modules_kinds`, `lifecycle::tests::deleted_object_removes_notifications_about_it`. Amended: nothing ever started the household purge; `household-deletion` 5.3 removes it
 
 ## 19. `stube-notify`: preferences
 
@@ -173,7 +173,7 @@ Requires: jobs-and-events group 4 ("Claim, leases and fencing"); jobs-and-events
 
 - [ ] 12.1 Implement job `core.mail-send` with classification (`2xx` sent, `4xx` and connection errors retry, `5xx` and auth permanent, exhaustion), wiping sealed content with the status; prove with failing tests `delivery::tests::transient_failure_then_success_is_sent_after_two_attempts`, `delivery::tests::permanent_rejection_is_failed_without_retry`, `delivery::tests::retries_exhausted_after_six_attempts`, `delivery::tests::sealed_content_is_cleared_when_sent`, `delivery::tests::auth_failure_does_not_log_password`
 - [ ] 12.2 Implement in-process pacing (`send_per_minute`); prove with failing test `delivery::tests::two_hundred_messages_never_exceed_sixty_per_minute`
-- [ ] 12.3 Implement recurring `core.mail-prune` and the household purge subscriber `core.mail-household-purge` (instance scope, resumable batches); prove with failing tests `lifecycle::tests::finished_rows_are_deleted_after_retention`, `lifecycle::tests::household_purge_leaves_no_rows_and_resumes`
+- [ ] 12.3 Implement recurring `core.mail-prune`; prove with failing test `lifecycle::tests::finished_rows_are_deleted_after_retention`. A deleted household's rows go with `household-deletion`
 
 ## 13. `stube-mail`: admin REST
 

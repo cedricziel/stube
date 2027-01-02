@@ -1,4 +1,5 @@
 import type { SnapZone } from "../wm/index.ts";
+import { upToNine } from "./up-to-nine.ts";
 
 /** The desktop's texts in English, grouped by where they show. */
 export const en = {
@@ -26,6 +27,29 @@ export const en = {
       line: (count: number, album: string) =>
         `${String(count)} new in ${album}`,
       open: "Open album",
+    },
+    today: {
+      title: "Today",
+      /** Under the date. Leaves out an app that is off, and what there is none of. */
+      line: (events: number, tasks: number, overdue: boolean) =>
+        `Today: ${[
+          ...(events
+            ? [`${upToNine(events)} ${events === 1 ? "event" : "events"}`]
+            : []),
+          ...(tasks
+            ? [
+                `${upToNine(tasks)} ${tasks === 1 ? "task" : "tasks"} ${overdue ? "overdue" : "due"}`,
+              ]
+            : []),
+        ].join(", ")}`,
+      more: (count: number, app: string) => `${String(count)} more in ${app}`,
+      allDay: "All day",
+      until: (time: string) => `Until ${time}`,
+      birthday: "Birthday",
+      untitled: "Untitled event",
+      overdue: "Overdue",
+      due: "Due today",
+      nobody: "assigned to nobody",
     },
     recent: "Pick up where you left off",
     changed: (age: string) => `Changed ${age}`,

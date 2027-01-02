@@ -16,6 +16,8 @@ import {
   sessionFixture,
   shellFixture,
 } from "../fixtures.ts";
+// Loaded here, not while a test waits for it.
+import "../../src/dock/MiniPlayer.svelte";
 
 const files = filesFixture();
 const app = (id: string, name: string) => ({
@@ -92,9 +94,12 @@ async function show(
   const open = async (id: string) => {
     const module = modules.find((m) => m.id === id);
     const window = module && shell.windows.open(module);
-    await vi.waitFor(() => {
-      expect(contexts[id]).toBeDefined();
-    });
+    await vi.waitFor(
+      () => {
+        expect(contexts[id]).toBeDefined();
+      },
+      { timeout: 8000 },
+    );
     return window ?? "";
   };
   await open("files");

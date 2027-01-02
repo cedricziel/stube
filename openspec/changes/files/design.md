@@ -468,7 +468,7 @@ Format `{name: "files", standard: "plain files", ext: "*"}`. Household export wr
 
 - **Module purge** (R51): Files uses the default purge (all `m_files` tables in reverse FK order). Blob references, tuples, search documents and activities are purged by their owners' `module.purged` subscribers. Host directories of mounts are never touched.
 - **Member leaves** (`dev.stube.core.membership.removed`, household subscriber `files.member-removed`): the departed account's home space is handed to the household owners (`Authz::list_subjects(core/household:H, "own")` in the delivery transaction): `account_id = NULL`, `orphaned_from = <account>`, the root's `owner` tuple replaced by one `owner` tuple per current owner, written with `Authz::write_scoped` (D24). The space appears to household owners as "Home of <former member>"; they can move content out or delete it. The departed account's WebDAV locks are deleted. Blob charges move to the owner by blob-storage's own subscriber.
-- **Household deletion** (amends identity's hard delete, F34; implemented in group 17): before identity's recurring job hard-deletes a `core.households` row, it runs, for every compiled-in module, the module's `PurgeHook` or the default purge in a host-minted `HouseholdTx` for that household (module tables have no instance scope, so `InstanceTx` cannot see them), batch by batch; the row is deleted only when every module schema is empty for the household.
+- **Household deletion:** Files' rows go with `household-deletion`, which covers every module. Files in a mounted folder stay.
 
 ### D21. Web UI bundle
 
@@ -618,7 +618,7 @@ Server-side event data and snapshot records keep the full path and parent for tr
 - **core-foundation D3, D2 and blob-storage D1:** new contribution kind `ContentSource`, service `Content` with `read` and `read_for`, and the `Manifest.content_reads` declaration (D15), next minor; implemented in groups 1–2 and 33.
 - **authorization D1 and blob-storage D1:** `Authz::write_scoped`, `Authz::remove_object_scoped`, module-bound `ctx.authz()`, and `Blobs::reference_scoped` with `Grant::Receipt` (D24); group 34. Photos and Music cite that group.
 - **api-gateway D2 and core-foundation:** instance-admin module routes under `/api/v1/admin/<module>/` and `core.module_instance_settings` (D25); group 35.
-- **identity, household hard delete:** module schemas are purged before the household row is deleted (D20, F34); group 17.
+- **Household deletion:** owned by `household-deletion` (D20, F34).
 
 ## Cross-change needs
 

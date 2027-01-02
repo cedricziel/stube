@@ -382,10 +382,10 @@ interface notify {
 - **Consumes** (all `Household` scope except the purge which runs in an `InstanceTx` and only deletes):
   - `dev.stube.core.share.created` → the module's own subscriber (D13); `dev.stube.core.membership.created` → `core.notify-member-joined`.
   - `dev.stube.core.membership.removed` → `core.notify-member-removed`: delete that account's notifications, preferences and push subscriptions in that household and `Authz::remove_object` their tuples, so a removed member receives nothing more.
-  - `dev.stube.core.household.deleted` → `core.notify-household-purge` and `core.mail-household-purge` (instance scope; enqueue deduplicated batch jobs, as in search-and-activity D9).
+  - A deleted household emits no event; its rows go with `household-deletion`.
   - `dev.stube.core.module.purged` → `core.notify-module-purge`: delete notifications whose kind has that module's prefix.
   - `dev.stube.*.*.deleted` → `core.notify-subject-deleted`: delete notifications whose `subject` is the deleted object.
-- **Job kinds:** `core.notify-deliver`, `core.push-send`, `core.notify-prune` (recurring), `core.notify-household-purge`, `core.notify-module-purge`, `core.mail-send`, `core.mail-prune` (recurring), `core.mail-household-purge`. Queues `notify` and `mail` use the generic queue defaults of jobs-and-events.
+- **Job kinds:** `core.notify-deliver`, `core.push-send`, `core.notify-prune` (recurring), `core.notify-module-purge`, `core.mail-send`, `core.mail-prune` (recurring). Queues `notify` and `mail` use the generic queue defaults of jobs-and-events.
 - **Derivation details.** A module's "shared with you" kind derives from `dev.stube.core.share.created` as D13 describes for folders. `core.notify-member-joined`: recipients are `Authz::list_subjects(core/household:<id>, "manage")` minus the new member; title uses the new member's display name and the household name; `dedup_key` is the event id.
 - **Metrics:** `stube_notify_sent_total{kind,outcome}`, `stube_notify_skipped_total{channel,reason}`, `stube_push_deliveries_total{result}`, `stube_mail_deliveries_total{result}`, `stube_mail_outbox_depth`.
 

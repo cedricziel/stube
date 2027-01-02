@@ -135,11 +135,11 @@ Requires: core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"),
 
 ## 17. Export and purge
 
-Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"), core-foundation group 18 ("Module data purge (`stube`)"), identity group 28 ("Household purge and hard delete").
+Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"), core-foundation group 18 ("Module data purge (`stube`)").
 
 - [ ] 17.1 Contribute the `Exporter` (household and account targets, `files/index.json`, no external content, no trash); prove with `household_export_contains_original_bytes_under_space_paths`, `account_export_contains_only_home`, `export_index_lists_mounts_without_host_paths` and `username_with_separators_cannot_escape_files_dir`
 - [ ] 17.2 Prove the default purge with `module_purge_deletes_all_files_rows_of_household` and `module_purge_leaves_mount_directory_untouched`
-- [ ] 17.3 Amend identity's household hard-delete job (D20, F34): before deleting the `core.households` row, run every compiled-in module's `PurgeHook` or default purge in host-minted `HouseholdTx`s for that household, in batches, and delete the row only when every module schema is empty for it; prove with `hard_delete_removes_files_rows_before_household_row`, `hard_delete_resumes_module_purge_after_crash` and `hard_delete_leaves_other_households_rows`
+- 17.3 is replaced by `household-deletion` groups 3 and 5.
 
 ## 18. MCP read tools
 

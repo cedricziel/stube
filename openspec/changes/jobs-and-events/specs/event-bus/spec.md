@@ -171,11 +171,11 @@ The system SHALL not call a subscriber for events of a household that has disabl
 #### Scenario: Photos disabled
 
 - **WHEN** household H has disabled Photos and a file is created in H
-- **THEN** the Photos subscriber is not called for it, while H's `dev.stube.core.household.deleted` would still reach it
+- **THEN** the Photos subscriber is not called for it, while H's `dev.stube.core.module.purged` would still reach it
 
 ### Requirement: Event log retention
 
-The system SHALL retain events for a configurable period (default 7 days), SHALL not prune events an active subscriber has not handled unless older than a hard limit (default 30 days), SHALL never prune household-deletion or module-purge events before every active subscriber handled them, and SHALL count events dropped from lagging subscribers.
+The system SHALL retain events for a configurable period (default 7 days), SHALL not prune events an active subscriber has not handled unless older than a hard limit (default 30 days), SHALL never prune module-purge events before every active subscriber handled them, and SHALL count events dropped from lagging subscribers.
 
 #### Scenario: Old events pruned
 
@@ -187,21 +187,21 @@ The system SHALL retain events for a configurable period (default 7 days), SHALL
 - **WHEN** a subscriber's cursor for a household is 10 days behind
 - **THEN** that household's events newer than 30 days that it has not handled are kept
 
-#### Scenario: Deletion event outlives the hard limit
+#### Scenario: Purge event outlives the hard limit
 
-- **WHEN** a `dev.stube.core.household.deleted` event is 31 days old and one subscriber has not handled it
+- **WHEN** a `dev.stube.core.module.purged` event is 31 days old and one subscriber has not handled it
 - **THEN** the event is kept
 
-#### Scenario: Household row hard-deleted
+#### Scenario: Household deleted for good
 
-- **WHEN** identity hard-deletes a household row while its events are still retained
-- **THEN** the household's events remain and are delivered to lagging subscribers
+- **WHEN** the data of a deleted household is removed (`household-deletion`)
+- **THEN** its events and lanes are removed with it, and other households' lanes do not change
 
 ### Requirement: Instance subscribers never dead-letter
 The system SHALL retry a failing delivery to an instance-scope subscriber, such as a purge, indefinitely with exponential backoff capped at 15 minutes, never skipping the event, and SHALL raise an alert metric once it has failed for more than 1 hour.
 
 #### Scenario: Purge keeps retrying
-- **WHEN** an instance-scope purge subscriber fails on `dev.stube.core.household.deleted` for 2 hours
+- **WHEN** an instance-scope purge subscriber fails on `dev.stube.core.module.purged` for 2 hours
 - **THEN** no dead-letter job exists, the lane has not advanced, retries are at most 15 minutes apart, and the stuck-lane alert metric is set
 
 #### Scenario: Long purge work handed to a job
@@ -212,7 +212,7 @@ The system SHALL retry a failing delivery to an instance-scope subscriber, such 
 The system SHALL answer whether every subscriber lane matching an event has advanced past it, only for events of the caller's household or for instance-scope callers, and SHALL answer an unknown or foreign event id as not found.
 
 #### Scenario: All lanes passed
-- **WHEN** every subscriber matching `dev.stube.core.household.deleted` for H has handled that event
+- **WHEN** every subscriber matching `dev.stube.core.module.purged` for H has handled that event
 - **THEN** `lanes_passed` for it returns true
 
 #### Scenario: One lane behind

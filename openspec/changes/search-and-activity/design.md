@@ -367,7 +367,7 @@ Discovery adds the top-level object `"search": {"full_text": true, "languages": 
 
 ### D9. Purges, retention and module enablement
 
-- **Household deletion (R40, R69).** Subscriber `core.search-household-deleted` (`dev.stube.core.household.deleted`) runs in an `InstanceTx`. It only enqueues the instance job `core.search-household-purge` (`household_id` NULL, `dedup_key = "household-purge:<hh>"`). Like every instance-scope subscriber, it retries with capped backoff and never dead-letters. The job walks the seven tables and deletes ~1,000 rows per `InstanceTx` (`DELETE … WHERE ctid IN (SELECT ctid … WHERE household_id = $hh LIMIT 1000)`), committing after each batch so the xmin horizon keeps moving, until no rows remain. Instance jobs are never cancelled by the household purge (R40), so data cannot be stranded, and a rerun resumes where the last one stopped.
+- **Household deletion.** The index and the activities go with `household-deletion`. Until its task 5.3 the code still has the subscriber `core.search-household-deleted`, whose event nobody publishes.
 - **Module purge (R51).** The core deletes the module's queued rows, tombstones, documents (embeddings with them) and activities through `stube_search::purge_module`, inside the module purge's own transaction and under the (household, module) lock (core-foundation D14). Nothing is deleted after the purge: the module may be on again by then, and the rows carry no write time a cutoff could use.
   - The queue goes first. Deleting a row the drain has claimed waits for that drain, and the later statements see what it indexed.
   - A reindex run is a core job the purge does not wait for. It submits a page only while the module is on, holding the lock's shared side, so a page read before the purge is dropped. It also drops a page whose module choice was written since the page read began, so a read that spans a whole purge and the module being turned on again is not submitted: a purge needs the module turned off, and each write of the choice moves `updated_at`.
@@ -407,9 +407,8 @@ Core types used: `validation` 400, `unauthenticated` 401, `forbidden` 403, `hous
   - `dev.stube.core.reindex.completed` (subject = `stube:core:household:<id>`; client-visible, read permission `manage`; only for a run that a person started; data: the run and its type).
 - **Subscribers:**
   - `core.search-object-deleted` and `core.activity-object-deleted` (`dev.stube.*.*.deleted`);
-  - `core.search-household-deleted` (`dev.stube.core.household.deleted`, `InstanceTx`, enqueues only);
   - `core.search-module-purged` (`dev.stube.core.module.purged`).
-- **Job kinds:** `core.search-index`, `core.search-run`, `core.search-reindex`, `core.search-household-purge` (instance), `core.search-module-purge`, `core.search-purge` (recurring), `core.activity-purge` (recurring).
+- **Job kinds:** `core.search-index`, `core.search-run`, `core.search-reindex`, `core.search-module-purge`, `core.search-purge` (recurring), `core.activity-purge` (recurring).
 
 ### Data portability
 
@@ -422,7 +421,6 @@ Nothing is written to disk. The search index and embeddings are derived data, re
 - [Read-time aggregation and resolver calls cost per page] → bounded by `limit`, the check budget and one resolver call per module per page.
 - [Mixed-language households get stemming for one language only] → `simple` tokens keep exact matches working.
 - [Event-driven deletes use revision `i64::MAX`, so a recreated object with the same ID would stay tombstoned] → UUIDv7 IDs are never reused; tombstones expire after `tombstone_days`.
-- [A large household purge takes many batches] → 1,000-row transactions keep vacuum effective; the job is deduplicated and resumable.
 
 ## Migration Plan
 

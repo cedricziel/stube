@@ -269,6 +269,35 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get noApps => 'No apps are turned on for this household.';
   @override
+  String get today => 'Today';
+  @override
+  String todayLine(int events, int tasks, {required bool overdue}) {
+    final parts = [
+      if (events > 0) '${upToNine(events)} ${events == 1 ? 'event' : 'events'}',
+      if (tasks > 0)
+        '${upToNine(tasks)} ${tasks == 1 ? 'task' : 'tasks'} '
+            '${overdue ? 'overdue' : 'due'}',
+    ];
+    return 'Today: ${parts.join(', ')}';
+  }
+
+  @override
+  String todayMore(int count, String app) => '$count more in $app';
+  @override
+  String get allDay => 'All day';
+  @override
+  String until(String time) => 'Until $time';
+  @override
+  String get birthday => 'Birthday';
+  @override
+  String get untitledEvent => 'Untitled event';
+  @override
+  String get overdue => 'Overdue';
+  @override
+  String get dueToday => 'Due today';
+  @override
+  String get assignedToNobody => 'assigned to nobody';
+  @override
   String get recentFiles => 'Pick up where you left off';
   @override
   String get ownFiles => 'Home';

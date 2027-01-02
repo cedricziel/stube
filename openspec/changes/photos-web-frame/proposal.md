@@ -10,7 +10,7 @@ On a wide window the views and albums hide behind two tabs and two rows of radio
 
 - A wide window (over 720 px) has a sidebar with Timeline, Favourites, Archive, the person's albums, the albums shared with them, "New album" and one line about phone backups.
 - A one-line toolbar names the place and carries the media-type pills, Select and Upload.
-- A narrow window keeps the bottom tabs, with one title line and one line of pills; phone backups move to the Albums tab.
+- A narrow window has one line of sections and one line with Filter, Select and Upload; phone backups move to the Albums tab.
 
 Web only. URLs, the API and MCP stay as they are.
 

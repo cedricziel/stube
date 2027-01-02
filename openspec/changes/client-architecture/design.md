@@ -348,7 +348,7 @@ Version 1 still accepts the legacy `windows`, `order` and `focused` fields so ex
 - The shell stores open windows in `sessionStorage` under a versioned key that includes the signed-in account and household. The browser's tab boundary scopes the layout; a same-tab reload restores it, while a new tab starts empty. A sign-out or missing session clears the tab-scoped layout. A household switch or a different account starts empty for that identity. The shell drops windows of apps no longer in the manifest.
 - When the server state cannot be read (an error, or no answer within 5 s), the shell uses defaults and does not save preferences for the rest of the page's life. An unreadable or inaccessible session layout starts empty without blocking preference loading or saving.
 - Viewport-only clamps are temporary: the shell keeps the pre-shrink geometry in the tab's session state and restores it when the same tab grows wide enough again. Compact mode leaves desktop geometry untouched; windows opened there receive their default geometry when the tab returns to desktop width.
-- Purge: subscriber on `dev.stube.core.household.deleted` deletes the household's rows (`InstanceTx`); subscriber on `dev.stube.core.membership.removed` deletes the departed account's row in that household (`HouseholdTx`).
+- Purge: a deleted household's rows go with `household-deletion`; subscriber on `dev.stube.core.membership.removed` deletes the departed account's row in that household (`HouseholdTx`).
 
 ### D9. Dock, launcher and global search
 
@@ -590,7 +590,7 @@ The `web` namespace needs `web` to be a reserved module id (amendment C1).
 ### D23. Data, events and portability
 
 - Owned: `core.web_sessions` (instance scope, credentials), `core.web_desktops` (tenant), `core.web_handoffs` (instance scope, D28). Migrations `core/web` 1 to 4, forward-only and schema-only.
-- CloudEvents emitted: none. Consumed: `dev.stube.core.household.deleted` (delete desktops of the household), `dev.stube.core.membership.removed` (delete the account's desktop in that household). Web sessions need no subscriber: a revoked family fails at its next refresh, and identity's verifier rejects its access tokens.
+- CloudEvents emitted: none. Consumed: `dev.stube.core.membership.removed` (delete the account's desktop in that household). Web sessions need no subscriber: a revoked family fails at its next refresh, and identity's verifier rejects its access tokens.
 - Portability: desktop state is presentation state, excluded from exports like idempotency records; web sessions and handoff codes hold credentials and are never exported. Nothing new lands on disk; bundles are embedded in the binary.
 - SDK surface: `WebBundle` is additive and part of Rust module contract 1.0.0, because it landed before the first release (D4); the web contract starts at 1.0.0; `stube_tokens` is a new Dart package.
 

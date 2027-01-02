@@ -156,7 +156,7 @@ An account SHALL be able to list the households it is a member of through `GET /
 
 ### Requirement: Household management
 
-Owners SHALL be able to rename the current household (`PATCH /api/v1/household`) and delete it (`DELETE /api/v1/household`, step-up required); admins MAY rename it. Deletion sets `core.households.deleted_at`, revokes every token bound to the household and emits `dev.stube.core.household.deleted` so every data-owning crate purges its rows and blobs.
+Owners SHALL be able to rename the current household (`PATCH /api/v1/household`) and delete it (`DELETE /api/v1/household`, step-up required); admins MAY rename it. Deletion sets `core.households.deleted_at` and revokes every token bound to the household. `household-deletion` says what else it revokes and when the data goes.
 
 #### Scenario: Owner renames household
 
@@ -177,30 +177,6 @@ Owners SHALL be able to rename the current household (`PATCH /api/v1/household`)
 
 - **WHEN** the rename is retried with the same `Idempotency-Key`
 - **THEN** the stored response is returned and the household version advances once
-
-### Requirement: Household purge
-
-After a household is deleted, identity SHALL delete its own household-bound rows (memberships, invitations, join rules and blocks, consent grants, refresh families, PATs, app passwords) in an instance-scope job, and SHALL hard-delete the `core.households` row only when both `[identity] household_purge_after_days` (default 30) have passed since `deleted_at` and `Events::lanes_passed` is true for its `household.deleted` event.
-
-#### Scenario: Identity rows purged
-
-- **WHEN** the purge job runs for a deleted household H
-- **THEN** no membership, invitation, join rule, consent grant, refresh family, PAT or app password of H remains
-
-#### Scenario: Hard delete after the grace period
-
-- **WHEN** 30 days have passed since H's `deleted_at` and every subscriber lane has passed H's `household.deleted` event
-- **THEN** the `core.households` row of H is deleted and H's global ID resolves to 404 `urn:stube:problem:not-found` everywhere
-
-#### Scenario: Not yet due
-
-- **WHEN** H was deleted 10 days ago
-- **THEN** the `core.households` row of H still exists with `deleted_at` set
-
-#### Scenario: Subscriber still behind
-
-- **WHEN** 40 days have passed but one subscriber lane has not passed H's `household.deleted` event
-- **THEN** the `core.households` row of H still exists
 
 ### Requirement: Membership roles
 
@@ -736,7 +712,7 @@ While no instance admin exists, the server SHALL generate a one-time setup token
 - **THEN** exactly one account and one household are created and the other submission gets the setup-unavailable page
 
 ### Requirement: Identity change events
-Identity SHALL emit household-scoped CloudEvents (`source` = `/households/<id>/core`) in the transaction that makes the change: `dev.stube.core.household.created`, `dev.stube.core.household.deleted`, `dev.stube.core.membership.created`, `dev.stube.core.membership.updated` (role change) and `dev.stube.core.membership.removed`. Event data carries global IDs and roles, never credentials or email addresses. Account deletion emits one `membership.removed` per household.
+Identity SHALL emit household-scoped CloudEvents (`source` = `/households/<id>/core`) in the transaction that makes the change: `dev.stube.core.household.created`, `dev.stube.core.membership.created`, `dev.stube.core.membership.updated` (role change) and `dev.stube.core.membership.removed`. Event data carries global IDs and roles, never credentials or email addresses. Account deletion emits one `membership.removed` per household.
 
 #### Scenario: Member added
 - **WHEN** an invitation acceptance creates a membership in household H
@@ -745,10 +721,6 @@ Identity SHALL emit household-scoped CloudEvents (`source` = `/households/<id>/c
 #### Scenario: Member removed
 - **WHEN** an admin removes a member from household H
 - **THEN** one `dev.stube.core.membership.removed` event is committed with the deletion, and none is written if the transaction rolls back
-
-#### Scenario: Household deleted
-- **WHEN** an owner deletes household H
-- **THEN** one `dev.stube.core.household.deleted` event with `household` = H is committed with the soft delete
 
 ### Requirement: Deleted accounts are announced to former households
 Account deletion SHALL emit `dev.stube.core.account.deleted` once in every household the account is or was a member of, so a module can delete what it still keeps of that account.

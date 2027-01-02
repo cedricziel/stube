@@ -90,6 +90,7 @@ const radio = (name: string) =>
 
 describe("Photos media type filter in a real browser", () => {
   it("kind_filter_by_keyboard", async () => {
+    await page.viewport(1280, 844);
     start([
       tile(1, "photo"),
       tile(2, "video"),
@@ -145,12 +146,12 @@ describe("Photos media type filter in a real browser", () => {
     if (!header) throw new Error("expected the header");
     const box = header.getBoundingClientRect();
     const parts = [
-      ...header.querySelectorAll<HTMLElement>("h1, .pills, button, .count"),
+      ...header.querySelectorAll<HTMLElement>("h1, .filters, button, .count"),
     ].filter(
       (part) =>
         getComputedStyle(part).visibility !== "hidden" &&
         part.getBoundingClientRect().width > 0 &&
-        (part.closest(".pills") === null || part.matches(".pills")),
+        (part.closest(".filters") === null || part.matches(".filters")),
     );
     expect(parts.length).toBeGreaterThanOrEqual(3);
     for (const part of parts) {

@@ -237,7 +237,7 @@ describe("Photos bulk state in a real browser", () => {
     ).toBe("false");
   });
 
-  it("bulk_unfavourite_all_focuses_view_radio", async () => {
+  it("bulk_unfavourite_all_focuses_the_filter_button", async () => {
     const ctx = start(
       [tile(1), tile(2), tile(3)].map((item) => ({ ...item, favourite: true })),
       "/?view=favourites",
@@ -268,10 +268,10 @@ describe("Photos bulk state in a real browser", () => {
     await waitFor(() => {
       expect(ctx.calls.toast.at(-1)?.message).toBe("Unfavourited 3 photos");
     });
-    // Nothing is left in the view, so the focus goes to the view's own radio.
+    // Nothing is left in the view, so the focus goes to the button of the filters.
     await waitFor(() => {
       expect(document.activeElement).toBe(
-        screen.getByRole("radio", { name: "Favourites" }),
+        screen.getByRole("button", { name: "Filter" }),
       );
     });
     expect(options()).toHaveLength(0);
