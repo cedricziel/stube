@@ -107,7 +107,7 @@ test("music_narrow_song_rows_put_the_artist_below", async () => {
   expect(view?.scrollWidth).toBe(view?.clientWidth);
 });
 
-test("music_artists_are_round_and_start_where_the_views_do", async () => {
+test("music_artists_are_round_and_start_where_the_name_of_the_page_does", async () => {
   const ui = await open("/artists", 880);
   const cover = (await ui.findByText("Orchid Relay"))
     .closest("button")
@@ -117,12 +117,12 @@ test("music_artists_are_round_and_start_where_the_views_do", async () => {
   expect(parseFloat(getComputedStyle(cover).borderRadius)).toBeGreaterThan(
     box(cover).width / 2,
   );
-  const views = ui.getByRole("navigation", { name: "Library" });
-  expect(box(cover).left).toBeCloseTo(box(views).left, 0);
+  const name = ui.getByRole("heading", { name: "Artists" });
+  expect(box(cover).left).toBeCloseTo(box(name).left, 0);
 });
 
 test("music_the_chosen_view_is_marked_but_is_no_main_action", async () => {
-  const ui = await open("/artists", 880);
+  const ui = await open("/artists", 320);
   const chosen = ui.getByRole("button", { name: "Artists", current: "page" });
   const other = ui.getByRole("button", { name: "Albums" });
 

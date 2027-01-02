@@ -20,6 +20,7 @@
     provideUiTexts,
     TextField,
     EmptyState,
+    SectionNav,
     Spinner,
     ProblemView,
     type MenuItem,
@@ -39,6 +40,11 @@
   });
   const t = texts();
   const views = ["albums", "artists", "tracks"] as const;
+  const sections = [
+    { id: "albums", label: t.views.albums, icon: "grid" },
+    { id: "artists", label: t.views.artists, icon: "people" },
+    { id: "tracks", label: t.views.tracks, icon: "music" },
+  ] as const;
   type Schemas = components["schemas"];
   /** What a row, a page or the menu shows of a track, an album or an artist. */
   type Entry = { id: string } & Partial<
@@ -60,6 +66,8 @@
   let file = $state("");
   let query = $state("");
   let draft = $state("");
+  /** They opened the search, and have not looked for anything yet. */
+  let finding = $state(false);
   let rows = $state<Entry[]>([]);
   let detail = $state<Entry>();
   let cursor = $state<string>();
@@ -70,6 +78,9 @@
   let generation = 0;
   let player: PlayerHandle;
   let now = $state.raw<Now>();
+  const searching = $derived(
+    collection === "tracks" && !id && !file && (finding || query !== ""),
+  );
   const albumTracks = $derived<Entry[]>(
     detail?.discs?.flatMap((disc) => disc.tracks) ?? [],
   );
@@ -96,6 +107,33 @@
 
   const tracks = (count?: number) =>
     count === undefined ? "" : t.tracks(count);
+
+  const name = $derived(detail?.title ?? detail?.name);
+  $effect(() => {
+    ctx.window.setTitle(name ? `${t.app} · ${name}` : t.app);
+  });
+
+  const searchId = $props.id();
+  /** The songs are what can be searched, so from elsewhere it leads to them. */
+  function search() {
+    finding = true;
+    if (collection !== "tracks" || id || file) ctx.navigate("/tracks");
+  }
+  function endSearch() {
+    finding = false;
+    if (query) ctx.navigate("/tracks");
+    document.getElementById(searchId)?.focus();
+  }
+  const searchForm = (form: HTMLElement) => {
+    form.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      endSearch();
+    });
+    untrack(() => {
+      if (finding) form.querySelector("input")?.focus();
+    });
+  };
 
   function open(item: Entry) {
     ctx.navigate("/" + (item.id.split(":")[2] ?? "") + "/" + item.id);
@@ -125,7 +163,7 @@
 
   /** The track, album or artist whose menu is open, and where. */
   let asked = $state.raw<{ item: Entry; at: Point }>();
-  const menuId = $props.id();
+  const menuId = searchId;
   /** The tracks that play after one another from here. */
   const trackList = $derived(detail ? albumTracks : rows);
   const shown = $derived([
@@ -216,6 +254,14 @@
     opened: string;
   }
   let view: HTMLElement;
+  let whole = $state<HTMLElement>();
+  let width = $state(0);
+  /** Only a few words fit on a line: the bar scrolls with the page then, or the list had no room. */
+  const cramped = $derived(
+    whole !== undefined &&
+      width > 0 &&
+      width < 14 * parseFloat(getComputedStyle(whole).fontSize),
+  );
   /** The last place in each list, so that going back does not start at the top. */
   let places: Record<string, Place> = {};
 
@@ -409,6 +455,7 @@
         ? (route.query.get("q") ?? "")
         : "";
     draft = query;
+    if (collection !== "tracks" || id || file) finding = false;
     const place = id || file ? undefined : places[collection];
     if (place?.query === query) void comeBack(place);
     else {
@@ -510,146 +557,177 @@
   </div>
 {/snippet}
 
-<section class="music" aria-label={t.library}>
-  <div
-    class="view"
-    bind:this={view}
-    {@attach itemMenu({
-      items: "[data-item]",
-      ask: (element, at) => {
-        const id = element.getAttribute("data-item");
-        const item = shown.find((entry) => entry.id === id);
-        if (item) asked = { item, at };
-        return item !== undefined;
-      },
-    })}
-  >
-    <nav aria-label={t.views.label}>
-      {#each views as view (view)}
-        <Button
-          variant={collection === view ? "secondary" : "quiet"}
-          aria-current={collection === view ? "page" : undefined}
-          onclick={() => {
-            ctx.navigate("/" + view);
-          }}
-        >
-          {t.views[view]}
-        </Button>
-      {/each}
-    </nav>
-    {#if collection && !id && !file}<Mounted {ctx} />{/if}
-    {#if collection === "tracks" && !id && !file}
-      <form
-        onsubmit={(e) => {
-          e.preventDefault();
-          ctx.navigate(
-            "/tracks" +
-              (draft.trim()
-                ? "?" + new URLSearchParams({ q: draft.trim() }).toString()
-                : ""),
-          );
-        }}
+{#snippet nav(variant: "side" | "bar")}
+  <SectionNav
+    label={t.views.label}
+    {sections}
+    {variant}
+    current={collection}
+    onselect={(view: string) => {
+      ctx.navigate("/" + view);
+    }}
+  />
+{/snippet}
+
+{#snippet bar()}
+  <header>
+    <div class="switch">{@render nav("bar")}</div>
+    <h1>
+      {sections.find((view) => view.id === collection)?.label ?? t.app}
+    </h1>
+    <IconButton
+      id={searchId}
+      label={searching ? t.endSearch : t.search}
+      icon={searching ? "close" : "search"}
+      onclick={searching ? endSearch : search}
+    />
+  </header>
+  {#if searching}
+    <form
+      {@attach searchForm}
+      onsubmit={(event) => {
+        event.preventDefault();
+        ctx.navigate(
+          "/tracks" +
+            (draft.trim()
+              ? "?" + new URLSearchParams({ q: draft.trim() }).toString()
+              : ""),
+        );
+      }}
+    >
+      <TextField type="search" label={t.title} bind:value={draft} />
+      <Button type="submit">{t.find}</Button>
+    </form>
+  {/if}
+{/snippet}
+
+<section
+  class="music"
+  aria-label={t.library}
+  bind:this={whole}
+  bind:clientWidth={width}
+>
+  <div class="frame">
+    <div class="side">{@render nav("side")}</div>
+    <div class="main">
+      {#if !cramped}{@render bar()}{/if}
+      <div
+        class="view"
+        bind:this={view}
+        {@attach itemMenu({
+          items: "[data-item]",
+          ask: (element, at) => {
+            const id = element.getAttribute("data-item");
+            const item = shown.find((entry) => entry.id === id);
+            if (item) asked = { item, at };
+            return item !== undefined;
+          },
+        })}
       >
-        <TextField type="search" label={t.title} bind:value={draft} />
-        <Button type="submit">{t.find}</Button>
-      </form>
-    {/if}
-    {#if problem}
-      <ProblemView {problem} onretry={() => void load()} />
-    {:else if !collection || (file && !loading)}
-      <EmptyState
-        icon="music"
-        title={file ? t.noTrack : t.noPage}
-        description={t.chooseView}
-      />
-    {:else if detail}
-      <div class="head">
-        {#if detail.discs}
-          <div class="large">
-            <Cover
-              src={artworkUrl(ctx.api, detail.artwork, 600)}
-              icon="music"
-            />
-          </div>
-        {/if}
-        <div class="about">
-          <h2>{detail.title ?? detail.name}</h2>
-          {#if detail.year}<p>{detail.year}</p>{/if}
-          <div>
-            {#if albumTracks.length}
-              <Button
-                variant="primary"
-                onclick={() => {
-                  play(albumTracks);
-                }}
-              >
-                {t.playAlbum}
-              </Button>
-            {:else if detail.file_name}
-              <Button
-                variant="primary"
-                onclick={() => {
-                  if (detail) play([detail]);
-                }}
-              >
-                {t.play}
-              </Button>
+        {#if cramped}{@render bar()}{/if}
+        {#if collection && !id && !file}<Mounted {ctx} />{/if}
+        {#if problem}
+          <ProblemView {problem} onretry={() => void load()} />
+        {:else if !collection || (file && !loading)}
+          <EmptyState
+            icon="music"
+            title={file ? t.noTrack : t.noPage}
+            description={t.chooseView}
+          />
+        {:else if detail}
+          <div class="head">
+            {#if detail.discs}
+              <div class="large">
+                <Cover
+                  src={artworkUrl(ctx.api, detail.artwork, 600)}
+                  icon="music"
+                />
+              </div>
             {/if}
+            <div class="about">
+              <h2>{detail.title ?? detail.name}</h2>
+              {#if detail.year}<p>{detail.year}</p>{/if}
+              <div>
+                {#if albumTracks.length}
+                  <Button
+                    variant="primary"
+                    onclick={() => {
+                      play(albumTracks);
+                    }}
+                  >
+                    {t.playAlbum}
+                  </Button>
+                {:else if detail.file_name}
+                  <Button
+                    variant="primary"
+                    onclick={() => {
+                      if (detail) play([detail]);
+                    }}
+                  >
+                    {t.play}
+                  </Button>
+                {/if}
+              </div>
+            </div>
           </div>
-        </div>
+          {#if (detail.artists?.length ?? 0) > 0 || detail.album}
+            <div class="rows">
+              {#each detail.artists ?? [] as artist, position (position)}
+                {@render entry(artist)}
+              {/each}
+              {#if detail.album}{@render entry(detail.album)}{/if}
+            </div>
+          {/if}
+          {#if detail.file_name}<p>{detail.file_name}</p>{/if}
+          {#if detail.albums?.length}{@render albums(detail.albums)}{/if}
+          {#if detail.appears_on?.length}
+            <h3>{t.appearsOn}</h3>
+            {@render albums(detail.appears_on)}
+          {/if}
+          {#each detail.discs ?? [] as disc (disc.number)}
+            {#if (detail.discs?.length ?? 0) > 1}<h3>
+                {t.disc(disc.number)}
+              </h3>{/if}
+            <div class="rows">
+              {#each disc.tracks as track (track.id)}
+                {@render playable(track, albumTracks)}
+              {/each}
+            </div>
+          {/each}
+        {:else}
+          {#if collection === "albums"}
+            {#if rows.length}{@render albums(rows)}{/if}
+          {:else if rows.length}
+            <div class="rows">
+              {#each rows as row (row.id)}
+                {#if collection === "tracks"}{@render playable(row, rows)}
+                {:else}{@render entry(row)}{/if}
+              {/each}
+            </div>
+          {/if}
+          {#if loading}<Spinner label={t.loading} />
+          {:else if cursor}
+            {#if stalled}<p role="alert">{t.moreFailed}</p>{/if}
+            {#key cursor}
+              <!-- A new one for each page: an observer says nothing while its button stays in sight. -->
+              <div {@attach near}>
+                <Button onclick={() => void more()}>{t.more}</Button>
+              </div>
+            {/key}
+          {:else if !rows.length}
+            <EmptyState
+              icon="music"
+              title={query
+                ? t.empty.noMatch
+                : t.empty[
+                    views.find((view) => view === collection) ?? "albums"
+                  ]}
+              description={query ? t.empty.tryOther : t.empty.add}
+            />
+          {/if}
+        {/if}
       </div>
-      {#if (detail.artists?.length ?? 0) > 0 || detail.album}
-        <div class="rows">
-          {#each detail.artists ?? [] as artist, position (position)}
-            {@render entry(artist)}
-          {/each}
-          {#if detail.album}{@render entry(detail.album)}{/if}
-        </div>
-      {/if}
-      {#if detail.file_name}<p>{detail.file_name}</p>{/if}
-      {#if detail.albums?.length}{@render albums(detail.albums)}{/if}
-      {#if detail.appears_on?.length}
-        <h3>{t.appearsOn}</h3>
-        {@render albums(detail.appears_on)}
-      {/if}
-      {#each detail.discs ?? [] as disc (disc.number)}
-        {#if (detail.discs?.length ?? 0) > 1}<h3>{t.disc(disc.number)}</h3>{/if}
-        <div class="rows">
-          {#each disc.tracks as track (track.id)}
-            {@render playable(track, albumTracks)}
-          {/each}
-        </div>
-      {/each}
-    {:else}
-      {#if collection === "albums"}
-        {#if rows.length}{@render albums(rows)}{/if}
-      {:else if rows.length}
-        <div class="rows">
-          {#each rows as row (row.id)}
-            {#if collection === "tracks"}{@render playable(row, rows)}
-            {:else}{@render entry(row)}{/if}
-          {/each}
-        </div>
-      {/if}
-      {#if loading}<Spinner label={t.loading} />
-      {:else if cursor}
-        {#if stalled}<p role="alert">{t.moreFailed}</p>{/if}
-        {#key cursor}
-          <!-- A new one for each page: an observer says nothing while its button stays in sight. -->
-          <div {@attach near}>
-            <Button onclick={() => void more()}>{t.more}</Button>
-          </div>
-        {/key}
-      {:else if !rows.length}
-        <EmptyState
-          icon="music"
-          title={query
-            ? t.empty.noMatch
-            : t.empty[views.find((view) => view === collection) ?? "albums"]}
-          description={query ? t.empty.tryOther : t.empty.add}
-        />
-      {/if}
-    {/if}
+    </div>
   </div>
   <Menu
     id="{menuId}-item"
@@ -665,7 +743,7 @@
 
 <style>
   .music {
-    container-type: inline-size;
+    container: music / inline-size;
     box-sizing: border-box;
     height: 100%;
     display: flex;
@@ -674,6 +752,70 @@
     background: var(--surface);
     font: var(--type-body);
     overflow-wrap: anywhere;
+  }
+  .frame {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  /* The sidebar of a wide window; a narrow one has the switch where the name would be. */
+  .side {
+    display: none;
+    flex: none;
+    inline-size: 13rem;
+  }
+  .side > :global(nav) {
+    flex: 1;
+  }
+  .main {
+    container-type: inline-size;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+  header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    border-block-end: 1px solid var(--line);
+  }
+  .view > header {
+    margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-3)) 0;
+  }
+  .switch {
+    min-width: 0;
+  }
+  h1 {
+    margin: 0;
+    font: var(--type-heading);
+    letter-spacing: var(--type-heading-tracking);
+  }
+  @container music not ((min-width: 560px) and (min-width: 35rem)) {
+    h1 {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+  @container music (min-width: 560px) and (min-width: 35rem) {
+    .side {
+      display: flex;
+    }
+    .switch {
+      display: none;
+    }
+    header {
+      min-block-size: calc(var(--space-12) + var(--space-2));
+      box-sizing: border-box;
+      padding: var(--space-2) var(--space-6);
+    }
   }
   .view {
     flex: 1;
@@ -763,12 +905,21 @@
     padding: var(--space-1) calc(var(--space-2) - 1px);
     text-align: start;
   }
-  nav,
   form {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
     gap: var(--space-1);
     align-items: end;
+    padding: var(--space-2) var(--space-3) 0;
+  }
+  .view > form {
+    padding: 0;
+  }
+  @container music (min-width: 560px) and (min-width: 35rem) {
+    form {
+      padding: var(--space-3) var(--space-6) 0;
+    }
   }
   form > :global(:first-child) {
     /* Too narrow for the button beside it, the field takes the line. */

@@ -131,6 +131,27 @@ The mini-player SHALL show artwork, title and artist and offer play/pause, previ
 - **WHEN** the member presses the keyboard's next-track media key
 - **THEN** the next track in the queue plays
 
+### Requirement: Albums, artists and songs are found as in Photos
+
+A wide Music window SHALL have a sidebar with Albums, Artists and Tracks and a bar with the name of the page. A narrow one SHALL have the switch of web Photos in that bar instead. The bar SHALL offer the search for tracks from every page; with text so large that few words fit on a line, the bar SHALL scroll with the page. The window SHALL be named after the open album, artist or track.
+
+#### Scenario: Search from any page
+
+- **WHEN** a member chooses the search in the bar while looking at artists
+- **THEN** the tracks show with the cursor in the search field
+- **WHEN** they close the search or press Escape
+- **THEN** the field goes, all tracks show again and the search button has the focus
+
+#### Scenario: A narrow page
+
+- **WHEN** a member opens Music at 320 px
+- **THEN** the switch and the search stand on one line, and a screen reader still hears the name of the page
+
+#### Scenario: An open album
+
+- **WHEN** a member opens an album
+- **THEN** the window and its place among the open apps are named "Music" and the album's title
+
 ### Requirement: Songs are listed as files are
 
 The rows of songs and artists SHALL be as low as those of the web file list, with at least 44 px by touch. A song's row SHALL show its title, its artists and, when known, its length at the end; in an album also its number. A wide window SHALL show the artists in a column of their own, a narrow one below the title. Pictures of artists SHALL be round. The chosen view SHALL be marked as in the albums of web Photos, not as a main action.

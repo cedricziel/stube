@@ -1,5 +1,6 @@
 /** Music in English. */
 export const en = {
+  app: "Music",
   library: "Music library",
   /** The lists that a person can look at. */
   views: {
@@ -21,6 +22,8 @@ export const en = {
   albumFailed: "Couldn’t play this album. Try again.",
   title: "Track title",
   find: "Find",
+  search: "Search tracks",
+  endSearch: "Close search",
   loading: "Loading music",
   loadFailed: "Couldn’t load music",
   moreFailed: "Couldn’t load more.",
