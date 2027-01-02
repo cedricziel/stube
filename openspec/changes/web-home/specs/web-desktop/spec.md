@@ -32,6 +32,11 @@ Home SHALL be shown at once, and what is read later SHALL NOT move the tiles. Ho
 - **WHEN** the albums or recent files read fails, or returns 403 `urn:stube:problem:forbidden`
 - **THEN** that part is absent and the greeting and tiles stay
 
+#### Scenario: An app turned on after the sign-in
+
+- **WHEN** a member whose sign-in does not cover Photos yet comes to Home
+- **THEN** the photos are absent and no dialog asks for access until the member opens Photos
+
 #### Scenario: Household switch
 
 - **WHEN** the member switches household while Home is reading

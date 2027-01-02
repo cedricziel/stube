@@ -74,6 +74,8 @@ export interface Shell {
   /** The person's language and formats, as windows get them. */
   readonly locale: string;
   readonly api: ModuleContext["api"];
+  /** For what the shell reads by itself: a refusal is an answer, and nobody is asked to sign in. */
+  readonly quietApi: ModuleContext["api"];
   readonly objects: ModuleContext["objects"];
   readonly windows: Windows;
   readonly toasts: Toasts;
@@ -188,13 +190,17 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     }
     return true;
   };
-  const api = createApi({
+  const access = {
     origin: env.origin,
     fetch: env.fetch,
     csrfToken: () => session.csrf_token,
     newKey: env.newKey,
-    reauth,
     moduleIds: () => modules().map((m) => m.id),
+  };
+  const api = createApi({ ...access, reauth });
+  const quietApi = createApi({
+    ...access,
+    reauth: () => Promise.resolve(false),
   });
   const { objects, openModule } = createObjects({
     api,
@@ -259,6 +265,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   return {
     locale,
     api,
+    quietApi,
     objects,
     windows,
     toasts,
