@@ -1,3 +1,6 @@
+import type { ProblemError } from "@stube/sdk";
+import { upload } from "./upload-en.ts";
+
 /** Bills that only this person can read, in English. */
 export const bills = {
   title: "Private bills",
@@ -50,6 +53,7 @@ export const bills = {
     save: "Confirm and save encrypted bill",
     part: (folder: string) =>
       `Check Home/${folder} for an incomplete upload. Saving again creates a new folder.`,
+    full: (problem: ProblemError): string => upload.noSpace(problem),
     failed: "Check the image, key and access to a private Home.",
     back: "Back",
   },

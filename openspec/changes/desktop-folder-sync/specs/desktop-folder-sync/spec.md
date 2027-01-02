@@ -168,6 +168,12 @@ When the server answers 507, the Linux app SHALL say whether the person's, the h
 - **WHEN** an upload of an edit returns 507 `urn:stube:problem:insufficient-storage`
 - **THEN** its line says the upload is pending, names the level from `scope` and keeps the pending copy
 
+#### Scenario: A reviewed Mac edit without room
+
+- **WHEN** Hub for Mac sends a reviewed edit and the server answers `insufficient-storage` to the upload or the replacement
+- **THEN** Hub says that the edit stays on the Mac and which storage is full, in the words of an upload
+- **AND** the edit can be reviewed and sent again after room was made
+
 ### Requirement: Stop on permanent failures and loss of access
 
 The Linux command and window SHALL stop automatic checks without sending when tokens are revoked or missing, the account or household changes, the local folder was replaced, a pending draft is corrupt, certificate verification fails, downloaded content fails verification without a proven new revision, or Files denies access.
