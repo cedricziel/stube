@@ -189,7 +189,7 @@ The rules and the privacy invariants are in the [design-process spec](../../open
 | Web sign-in pages | Shipped: identity 6 (3 of 3), `server/crates/stube-identity/templates/login.html` | None: decided under Web sign-in pages | design-refresh 10.2 |
 | Public share page | Shipped: `web/shell/src/share`; client-architecture 38 has 10 of 10. It shows shared files and folders | None | Redemption is authorization 12 (3 of 3) |
 | Music web | Partly built: albums, artists, tracks and a player in the window (`server/crates/stube-music/web/src/Root.svelte`, `Player.svelte`; music 11 has 5 of 6). Music 26 and 27 have none ticked | None |  |
-| Files web | Partly built: `server/crates/stube-files/web/src` (`App.svelte`, `Sidebar.svelte`, `Items.svelte`, `LinkView.svelte`, `SharePanel.svelte`, `UploadPanel.svelte`); ticked are 28.1 to 28.3, 28.5, 29.1 to 29.6 and 30.1 to 30.5 (15 of 16); bundle embedding (28.4) is not | "Files and search"; retrofit planned in `files-web-frame` | Not mobile-apps 31 (iPad Files) |
+| Files web | Partly built: `server/crates/stube-files/web/src` (`App.svelte`, `Sidebar.svelte`, `Items.svelte`, `LinkView.svelte`, `SharePanel.svelte`, `UploadPanel.svelte`); ticked are 28.1 to 28.3, 28.5, 29.1 to 29.6 and 30.1 to 30.5 (15 of 16); bundle embedding (28.4) is not | "Files and search"; retrofit built in `files-web-frame` (9 of 9) | Not mobile-apps 31 (iPad Files) |
 
 ### Scope gaps
 

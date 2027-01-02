@@ -1,6 +1,7 @@
 import { waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import axe from "axe-core";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 import { mount } from "../../test/mount.ts";
@@ -30,12 +31,29 @@ const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
+  delete document.documentElement.dataset["theme"];
 });
 
+/** The words that are too faint to read on what is behind them. */
+async function faintWords(el: HTMLElement): Promise<string[]> {
+  const { passes, violations } = await axe.run(el, {
+    runOnly: ["color-contrast"],
+  });
+  expect(passes.length).toBeGreaterThan(0);
+  return violations.flatMap((rule) => rule.nodes.map((node) => node.html));
+}
+
 describe("The Files frame on a phone", () => {
-  it.each([320, 390, 520])(
-    "fits_%i_px_with_the_date_and_size_under_the_name",
-    async (width) => {
+  it.each([
+    [320, "light"],
+    [320, "dark"],
+    [390, "light"],
+    [390, "dark"],
+    [520, "light"],
+  ])(
+    "fits_%i_px_with_the_date_and_size_under_the_name_in_the_%s_theme",
+    async (width, theme) => {
+      document.documentElement.dataset["theme"] = theme;
       await page.viewport(width, 844);
       const el = document.createElement("div");
       el.style.height = "600px";
@@ -61,6 +79,7 @@ describe("The Files frame on a phone", () => {
       ).toBe(32);
       const under = row.querySelector<HTMLElement>(".under");
       expect(under?.getBoundingClientRect().height).toBeGreaterThan(0);
+      expect(await faintWords(el)).toEqual([]);
       // The narrow header names the active sort, and only that one.
       const header = (): string[] =>
         [...el.querySelectorAll<HTMLElement>(".header button")]
