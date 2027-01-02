@@ -27,5 +27,5 @@ Groups 2 to 6 are one PR each. Group 5 merges only when groups 2 and 6 are ready
 
 ## 6. Say what happens
 
-- [ ] 6.1 Start with `the_dialog_says_30_days_and_who_can_undo` in both languages. Change the dialog and the guide: access ends at once, the data goes after 30 days, who can undo it until then, and that backups and copies on devices stay. Update the modules skill.
-- [ ] 6.2 Run the focused checks and the `verify` skill.
+- [x] 6.1 Start with `the_dialog_says_30_days_and_who_can_undo` in both languages. Change the dialog and the guide: access ends at once, the data goes after 30 days, who can undo it until then, and that backups and copies on devices stay. Update the modules skill.
+- [x] 6.2 Run the focused checks and the `verify` skill.

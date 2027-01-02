@@ -178,10 +178,11 @@ export const en = {
       "Deletes the household and everything in it for every member. Export it first if you want to keep anything.",
     deleteQuestion: (household: string) => `Delete ${household}?`,
     deleteFinal:
-      "Every member loses access at once, and all of the household's data is deleted for good.",
+      "Everybody loses access at once. After 30 days, all data of the household is deleted for good. Until then, whoever runs the server can bring it back. Backups and copies on devices are not deleted.",
     typeToConfirm: (household: string) => `Type ${household} to confirm`,
     deleted: (household: string) => `The household ${household} was deleted.`,
-    accessEnds: "Members lose access now.",
+    accessEnds:
+      "Members lose access now. For 30 days, whoever runs the server can bring the household back.",
     toSignIn: "Go to sign-in",
   },
   storage: {
