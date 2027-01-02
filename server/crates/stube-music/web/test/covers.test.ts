@@ -67,7 +67,8 @@ function cover(ui: { getByText: (text: string) => HTMLElement }, name: string) {
 }
 const picture = (n: number, size: number) =>
   `/api/music/v1/artwork/${id("artwork", n)}?size=${String(size)}`;
-const tiles = (el: HTMLElement) => el.querySelectorAll("li > button").length;
+const tiles = (el: HTMLElement) =>
+  el.querySelectorAll(".view li > button").length;
 
 /** `count` albums in pages of 50, or of the limit asked for. */
 function shelf(

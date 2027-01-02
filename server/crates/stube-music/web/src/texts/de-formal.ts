@@ -7,7 +7,7 @@ export const deFormal: Texts = {
   albumGone: "Dieses Album ist für Sie nicht mehr verfügbar.",
   albumFailed:
     "Das Album konnte nicht abgespielt werden. Versuchen Sie es noch einmal.",
-  chooseView: "Wählen Sie oben Alben, Künstler oder Titel, um weiterzumachen.",
+  chooseView: "Wählen Sie Alben, Künstler oder Titel, um weiterzumachen.",
   empty: {
     ...de.empty,
     add: "Fügen Sie in Dateien Musikdateien hinzu, dann erscheinen sie hier.",

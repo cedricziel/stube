@@ -389,7 +389,8 @@ test("music_space_does_only_what_the_focused_control_does", async () => {
   await press("Play Moss");
   await playing(1);
   await userEvent.click(player().getByRole("button", { name: "Pause" }));
-  const search = ui.getByLabelText<HTMLInputElement>("Track title");
+  await press("Search tracks");
+  const search = await ui.findByLabelText<HTMLInputElement>("Track title");
   search.focus();
   await userEvent.keyboard("a b");
   expect(search.value).toBe("a b");

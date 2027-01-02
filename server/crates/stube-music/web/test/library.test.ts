@@ -1,3 +1,4 @@
+import "../../../../../web/packages/tokens/dist/tokens.css";
 import { createTestContext } from "@stube/sdk/testing";
 import { fireEvent, within } from "@testing-library/dom";
 import { expect, test } from "vitest";
@@ -47,6 +48,8 @@ function open(route = "/", fixtures: Record<string, unknown> = api) {
     ui,
     el,
     click: async (name: string) => fireEvent.click(await ui.findByText(name)),
+    view: async (name: string) =>
+      fireEvent.click(await ui.findByRole("button", { name })),
     close: async () => {
       await (await handle).unmount();
       el.remove();
@@ -78,18 +81,20 @@ test("tells who manages the household how far Music is with mounted folders", as
 });
 
 test("music_library_navigation", async () => {
-  const { ctx, ui, el, click, close } = open();
+  const { ctx, ui, el, click, view, close } = open();
   await ui.findByText(album.title);
   await ui.findByText("Second Arc");
   expect(asked(ctx)).toHaveLength(2);
-  await click("Artists");
+  await view("Artists");
   await click(artist.name);
   await click(album.title);
   await click(track.title);
   await ui.findByText(track.file_name);
   expect(ctx.calls.navigate.at(-1)?.path).toBe("/track/" + track.id);
-  await click("Tracks");
+  await view("Tracks");
   await ui.findByText("No tracks yet");
+  fireEvent.click(ui.getByRole("button", { name: "Search tracks" }));
+  await ui.findByRole("searchbox");
   fireEvent.input(ui.getByLabelText("Track title"), {
     target: { value: "Moss" },
   });
