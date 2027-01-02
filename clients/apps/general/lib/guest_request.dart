@@ -15,6 +15,9 @@ enum GuestFailure {
 
   /// The server declined the file.
   refused,
+
+  /// The server takes no more files. Which limit it was is not the guest's to know.
+  full,
 }
 
 /// A pasted link, held only until the guest approves the origin.
@@ -217,7 +220,8 @@ final class GuestGrant {
           const [401, 403, 404].contains(status)) {
         throw GuestFailure.closed;
       }
-      if (const [400, 413, 422, 507].contains(status)) {
+      if (status == 507) throw GuestFailure.full;
+      if (const [400, 413, 422].contains(status)) {
         throw GuestFailure.refused;
       }
       throw GuestFailure.uncertain;

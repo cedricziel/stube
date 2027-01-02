@@ -1,3 +1,4 @@
+import { upload } from "./upload-de.ts";
 import type { VersionsTexts } from "./versions-en.ts";
 
 /** The earlier saves of a file in German with "du"; `versions-de-formal.ts` has what differs. */
@@ -54,7 +55,12 @@ export const versions: VersionsTexts = {
     moreUnread: "Weitere Versionen konnten nicht geladen werden.",
     changed:
       "Die Datei wurde geändert. Lade die Versionen neu, bevor du eine wiederherstellst.",
-    full: "Der Speicherplatz ist voll. Es wurde nichts geändert.",
+    full: (problem) =>
+      `${
+        problem.extensions["scope"] === undefined
+          ? "Der Speicherplatz ist voll."
+          : upload.noSpace(problem)
+      } Es wurde nichts geändert.`,
     unsure:
       "Das Wiederherstellen wurde nicht bestätigt. Versuche es noch einmal.",
   },

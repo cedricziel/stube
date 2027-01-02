@@ -154,6 +154,7 @@ async function noteDetails(
   failure?: "full" | "denied",
   saves = hourly(),
   current?: object,
+  scope?: string,
 ) {
   const file = node(fileId(33), "List.md");
   const ctx = filesContext({
@@ -185,7 +186,12 @@ async function noteDetails(
       writes.push([url, new Headers(init.headers).get("if-match")]);
       if (failure === "full")
         return Promise.resolve(
-          problem(507, "urn:stube:problem:insufficient-storage"),
+          problem(
+            507,
+            "urn:stube:problem:insufficient-storage",
+            "Full",
+            scope ? { scope } : {},
+          ),
         );
     }
     return Promise.resolve(
@@ -256,6 +262,24 @@ it("says when storage is too full to restore a version", async () => {
   restoreRow(1);
   await click("Restore");
   await screen.findByText("Storage is full. Nothing was changed.");
+});
+
+it.each([
+  [
+    "account",
+    "Your storage is full. Delete files for good or ask a household admin for more space.",
+  ],
+  [
+    "household",
+    "This household's storage is full. Ask a household admin for more space.",
+  ],
+  ["instance", "The server is out of space. Ask whoever runs it to make room."],
+])("says which storage is full: %s", async (scope, why) => {
+  await noteDetails("full", hourly(), undefined, scope);
+  await screen.findByRole("list", { name: "Versions" });
+  restoreRow(1);
+  await click("Restore");
+  await screen.findByText(`${why} Nothing was changed.`);
 });
 
 it("shows no versions to someone who may not see them", async () => {

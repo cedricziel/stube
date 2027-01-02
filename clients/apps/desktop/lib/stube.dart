@@ -24,6 +24,21 @@ part 'tree.dart';
 /// The original household no longer has a usable session.
 final class SignedOut implements Exception {}
 
+String _full(Object? scope) => switch (scope) {
+  'account' =>
+    'Your storage is full. Delete files for good or ask a household admin '
+        'for more space.',
+  'household' =>
+    "This household's storage is full. Ask a household admin for more space.",
+  'instance' => 'The server is out of space. Ask whoever runs it to make room.',
+  _ => 'There is no space left for this upload. Ask a household admin.',
+};
+
+/// What to say when [error] is a lack of space, else null.
+String? spaceWords(Object error) => error is StubeProblem && error.status == 507
+    ? _full(error.extensions['scope'])
+    : null;
+
 /// Whether a failed pass may succeed on the next scheduled check.
 ///
 /// Access denials, account or household changes, replaced local folders,

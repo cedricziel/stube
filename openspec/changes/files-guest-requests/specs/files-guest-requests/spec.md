@@ -112,6 +112,11 @@ SHALL NOT be replayed to a retry.
 - **WHEN** a submission is refused because the link is full or the folder is locked
 - **THEN** no blob is stored for it
 
+#### Scenario: No room for a guest in Hub
+
+- **WHEN** a submission from Hub returns 507
+- **THEN** Hub says that the request can't take any more files right now and to tell the sender, naming no storage level and not blaming the file
+
 #### Scenario: Another link
 
 - **WHEN** one link is full and a second link exists for the same folder

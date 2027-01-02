@@ -63,6 +63,9 @@ abstract class TransfersTexts {
   /// The server does not take the file.
   String get guestRefused;
 
+  /// The request can take nothing more.
+  String get guestFull;
+
   /// The clipboard, the server's answer or the file could not be read.
   String get guestUnreadable;
 
@@ -211,6 +214,10 @@ class EnglishTransfersTexts extends TransfersTexts {
       'No receipt yet. Retry here to avoid sending a duplicate.';
   @override
   String get guestRefused => 'File not accepted. Choose a file up to 100 MB.';
+  @override
+  String get guestFull =>
+      "This request can't take any more files right now. Tell the person who "
+      'sent you the link.';
   @override
   String get guestUnreadable => 'Could not read the link or file. Try again.';
   @override

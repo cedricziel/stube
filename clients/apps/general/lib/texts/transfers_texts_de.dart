@@ -76,6 +76,11 @@ class GermanTransfersTexts extends TransfersTexts {
     'Der Server hat die Datei noch nicht bestätigt. Senden Sie sie von hier aus noch einmal, damit sie nicht doppelt ankommt.',
   );
   @override
+  String get guestFull =>
+      'Diese Anfrage kann gerade keine weiteren Dateien annehmen. '
+      '${_say('Sag der Person Bescheid, die dir', 'Sagen Sie der Person Bescheid, die Ihnen')} '
+      'den Link geschickt hat.';
+  @override
   String get guestRefused =>
       'Der Server nimmt diese Datei nicht an. $guestLimit';
   @override

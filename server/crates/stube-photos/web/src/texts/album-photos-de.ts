@@ -17,6 +17,9 @@ function words(polite: boolean): AlbumPhotosTexts {
   return {
     loading: "Inhalt des Albums wird geladen",
     grid: "Fotos in diesem Album",
+    arrange: "Fotos anordnen",
+    all: "Alle",
+    days: "Tage",
     none: "Keine Fotos in diesem Album",
     loadFailed: "Die Fotos konnten nicht geladen werden",
     moreFailed: "Weitere Fotos konnten nicht geladen werden",
