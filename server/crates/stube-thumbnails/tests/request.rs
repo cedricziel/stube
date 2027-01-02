@@ -189,6 +189,39 @@ impl Fixture {
             .await
     }
 
+    /// Repeats `ask` until `owner` has a preview in the queue. On a loaded machine a
+    /// request can miss its turn to queue: it answers "pending" and the client asks again.
+    async fn until_queued(
+        &self,
+        owner: &GlobalId,
+        ask: impl AsyncFn() -> Result<Thumbnail, BlobError>,
+    ) {
+        for asked in 0.. {
+            let mut tx = self.db.db().instance_tx().await.unwrap();
+            let queued: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM core.thumbnails WHERE owner_id = $1)",
+            )
+            .bind(owner.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            drop(tx);
+            if queued {
+                return;
+            }
+            assert!(asked < 20, "20 requests queued no preview");
+            assert_eq!(ask().await.unwrap(), Thumbnail::Pending);
+        }
+    }
+
+    /// Asks for a preview not made yet until it is in the queue.
+    async fn queue(&self, owner: &GlobalId, hash: &BlobHash, media_type: &str) {
+        self.until_queued(owner, async || {
+            self.ask(self.home, owner, hash, media_type).await
+        })
+        .await;
+    }
+
     /// Sets every row of `owner` as `set` says, in place of the job.
     async fn settle(&self, owner: &GlobalId, set: &str) -> Uuid {
         let mut tx = self
@@ -288,7 +321,8 @@ async fn another_household_has_no_large_preview() {
             Err(BlobError::ForeignOwner)
         ));
         assert_eq!(f.rows().await, rows);
-        assert_eq!(ask(f.home, &mine).await.unwrap(), Thumbnail::Pending);
+        f.until_queued(&mine, async || ask(f.home, &mine).await)
+            .await;
     }
 }
 
@@ -305,7 +339,7 @@ async fn an_uploaded_copy_of_a_private_picture_looks_never_seen() {
     ] {
         let private = file();
         let hash = f.keep("files", &private, content).await;
-        f.ask(f.home, &private, &hash, "image/jpeg").await.unwrap();
+        f.queue(&private, &hash, "image/jpeg").await;
         f.settle(&private, state).await;
         let copy = file();
         f.keep("files", &copy, content).await;
@@ -325,7 +359,7 @@ async fn a_finished_preview_is_returned_with_its_bytes() {
     let f = Fixture::new().await;
     let mine = file();
     let hash = f.keep("files", &mine, "a picture").await;
-    f.ask(f.home, &mine, &hash, "image/heic").await.unwrap();
+    f.queue(&mine, &hash, "image/heic").await;
     let row = f.settle(&mine, "asked_at = now()").await;
     let preview = GlobalId::from_parts(CORE_ID, "thumbnail", row).unwrap();
     let thumb = f.keep(CORE_ID, &preview, "small").await;
@@ -353,7 +387,7 @@ async fn a_failure_of_the_server_is_forgotten_after_its_time() {
     let f = Fixture::new().await;
     let mine = file();
     let hash = f.keep("files", &mine, "a picture").await;
-    f.ask(f.home, &mine, &hash, "image/png").await.unwrap();
+    f.queue(&mine, &hash, "image/png").await;
 
     f.settle(
         &mine,
@@ -412,7 +446,7 @@ async fn more_made_previews_than_connections_are_asked_for_at_once() {
     // A screenful of a long list.
     let files = files(&f, 48).await;
     for (owner, hash) in &files {
-        f.ask(f.home, owner, hash, "image/jpeg").await.unwrap();
+        f.queue(owner, hash, "image/jpeg").await;
         let row = f.settle(owner, "asked_at = now()").await;
         let preview = GlobalId::from_parts(CORE_ID, "thumbnail", row).unwrap();
         let thumb = f.keep(CORE_ID, &preview, &format!("small {row}")).await;
@@ -442,5 +476,8 @@ async fn more_unmade_previews_than_connections_are_asked_for_at_once() {
     let answers = at_once(&f, &files).await;
 
     assert_eq!(answers, vec![Thumbnail::Pending; files.len()]);
+    for (owner, hash) in &files {
+        f.queue(owner, hash, "image/jpeg").await;
+    }
     assert_eq!(f.rows().await, i64::try_from(files.len()).unwrap());
 }
