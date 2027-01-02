@@ -145,17 +145,15 @@
           {t.edit}
         </Button>
       {/if}
-      <Button onclick={done}>{t.close}</Button>
+      <span class="close"><Button onclick={done}>{t.close}</Button></span>
       {#if changes}
-        <span class="delete">
-          <Button variant="quiet" onclick={() => (deleting = true)}>
-            {one
-              ? t.menu.deleteOne
-              : opened.following
-                ? t.menu.deleteFollowing
-                : t.menu.delete}
-          </Button>
-        </span>
+        <Button variant="quiet" onclick={() => (deleting = true)}>
+          {one
+            ? t.menu.deleteOne
+            : opened.following
+              ? t.menu.deleteFollowing
+              : t.menu.delete}
+        </Button>
       {/if}
     </div>
   </div>
@@ -229,8 +227,9 @@
     flex-wrap: wrap;
     gap: var(--space-2);
   }
-  .delete {
-    margin-inline-start: auto;
+  /* Delete stands at the end, or at the start of a line of its own. */
+  .close {
+    margin-inline-end: auto;
   }
   .end {
     display: grid;
