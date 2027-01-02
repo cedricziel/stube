@@ -9,6 +9,7 @@
   import ToastRegion from "./context/ToastRegion.svelte";
   import Desktop from "./desktop/Desktop.svelte";
   import Home from "./desktop/Home.svelte";
+  import type { Counts } from "./desktop/today.ts";
   import {
     Button,
     EmptyState,
@@ -174,6 +175,12 @@
       shell.toasts.show(t.opening.noItem, { kind: "error" });
     });
   }
+  function openLink(link: string): void {
+    void shell.objects.open({ id: "", type: "", deep_link: link });
+  }
+  /** What Home says about today, once it is read. */
+  let today = $state.raw<Counts>();
+  const nameOfApp = (id: string) => apps.find((app) => app.id === id)?.name;
   function openBackups(): void {
     const app = apps.find((a) => a.id === "system:admin");
     const module = app && systemModule(app);
@@ -218,17 +225,25 @@
             name={booted.session.display_name}
             household={booted.manifest.household.name}
             locale={shell.locale}
+            {today}
             onopen={openApp}
           >
             {#snippet parts()}
               {#await import("./desktop/Parts.svelte") then { default: Parts }}
                 <Parts
                   api={shell.quietApi}
+                  account={booted.session.account_id}
                   household={booted.session.household_id}
                   locale={shell.locale}
                   photos={apps.some((app) => app.id === "photos")}
                   files={apps.some((app) => app.id === "files")}
+                  calendar={nameOfApp("calendar")}
+                  tasks={nameOfApp("tasks")}
                   onopen={openObject}
+                  onlink={openLink}
+                  ontoday={(counts: Counts | undefined) => {
+                    today = counts;
+                  }}
                 />
               {/await}
             {/snippet}

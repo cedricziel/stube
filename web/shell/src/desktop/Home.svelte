@@ -4,6 +4,7 @@
   import AppTile from "../apps/AppTile.svelte";
   import type { LauncherApp } from "../launcher/apps.ts";
   import { texts } from "../texts/index.ts";
+  import type { Counts } from "./today.ts";
 
   const t = texts();
 
@@ -12,6 +13,7 @@
     name,
     household,
     locale,
+    today,
     onopen,
     parts,
   }: {
@@ -20,6 +22,8 @@
     name: string;
     household: string;
     locale: string;
+    /** How much there is today, once it is known. */
+    today?: Counts | undefined;
     onopen: (app: LauncherApp) => void;
     /** What is read after Home shows, below the tiles so that they do not move. */
     parts?: Snippet;
@@ -39,6 +43,19 @@
       document.removeEventListener("visibilitychange", read);
     };
   });
+  const has = (id: string) => apps.some((app) => app.id === id);
+  /** The longest words there usually are; their room is kept, so that nothing moves. */
+  const room = $derived(
+    has("calendar") || has("tasks")
+      ? t.home.today.line(has("calendar") ? 8 : 0, has("tasks") ? 8 : 0, true)
+      : undefined,
+  );
+  let root = $state<HTMLElement>();
+  function toToday(): void {
+    const title = root?.querySelector<HTMLElement>("[data-today] h2");
+    title?.scrollIntoView({ block: "start" });
+    title?.focus({ preventScroll: true });
+  }
   const greeting = $derived.by(() => {
     const hour = now.getHours();
     const part =
@@ -54,7 +71,7 @@
   );
 </script>
 
-<div class="home" data-home>
+<div class="home" data-home bind:this={root}>
   <div class="column">
     <header>
       <h1 tabindex="-1" data-home-heading>{greeting}</h1>
@@ -63,6 +80,15 @@
         <span class="household">
           <Icon name="household" size="sm" />{household}
         </span>
+        {#if room}
+          <span class="today" data-room={room}>
+            {#if today}
+              <button type="button" class="line" onclick={toToday}>
+                {t.home.today.line(today.calendar, today.tasks, today.late)}
+              </button>
+            {/if}
+          </span>
+        {/if}
       </p>
     </header>
     {#if hasModules}
@@ -163,6 +189,22 @@
     min-inline-size: 0;
   }
 
+  /* As much room as its words will need, before they are there. */
+  .today {
+    display: grid;
+    min-inline-size: 0;
+  }
+
+  .today::before {
+    content: attr(data-room) / "";
+    visibility: hidden;
+  }
+
+  .today::before,
+  .line {
+    grid-area: 1 / 1;
+  }
+
   ul {
     /* The names need wider cells as the text grows. */
     --grow: max(1, var(--text-scale, 1));
@@ -202,7 +244,7 @@
     }
   }
 
-  button {
+  li button {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -218,7 +260,29 @@
     cursor: pointer;
   }
 
-  button:hover {
+  .line {
+    position: relative;
+    justify-self: start;
+    align-self: start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    text-align: start;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+
+  /* A finger needs more than the height of a line. */
+  .line::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--space-3)) calc(-1 * var(--space-2));
+  }
+
+  li button:hover {
     background: var(--surface-hover);
   }
 

@@ -28,6 +28,28 @@ export const de: Texts = {
         `${String(count)} neu in ${album}`,
       open: "Album öffnen",
     },
+    today: {
+      title: "Heute",
+      line: (events, tasks, overdue) =>
+        `Heute: ${[
+          ...(events
+            ? [`${String(events)} ${events === 1 ? "Termin" : "Termine"}`]
+            : []),
+          ...(tasks
+            ? [
+                `${String(tasks)} ${tasks === 1 ? "Aufgabe" : "Aufgaben"} ${overdue ? "überfällig" : "fällig"}`,
+              ]
+            : []),
+        ].join(", ")}`,
+      more: (count, app) => `Noch ${String(count)} in ${app}`,
+      allDay: "Ganztägig",
+      until: (time) => `Bis ${time}`,
+      birthday: "Geburtstag",
+      untitled: "Termin ohne Titel",
+      overdue: "Überfällig",
+      due: "Heute fällig",
+      nobody: "niemand eingetragen",
+    },
     recent: "Mach weiter, wo du warst",
     changed: (age: string) => `Geändert ${age}`,
     age: {
