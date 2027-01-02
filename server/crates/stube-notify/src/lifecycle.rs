@@ -1,30 +1,23 @@
 //! When notifications go (notifications-and-outbound design D13): after 90 days, with the
-//! membership, the household, the module's data or the object they are about. Dismissed
-//! ones go the same way.
+//! membership, the module's data or the object they are about. Dismissed ones go the same
+//! way. Those of a deleted household go with its other rows.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
-use stube_db::{Db, DbError, ModuleTxSource};
-use stube_sdk::events::{
-    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, SubscriberScope,
-};
-use stube_sdk::jobs::{
-    EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob,
-};
+use stube_db::{Db, ModuleTxSource};
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
+use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource as _};
 use stube_sdk::time::OffsetDateTime;
-use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdId, Problem};
+use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, Problem};
 use uuid::Uuid;
 
 use crate::http::ApiHandle;
 
 /// The daily household job that applies retention.
 const PRUNE_JOB: &str = "core.notify-prune";
-/// The instance job that deletes a household's rows.
-const HOUSEHOLD_PURGE_JOB: &str = "core.notify-household-purge";
 /// How long a notification is kept, from when it was written.
 const RETENTION_DAYS: i32 = 90;
 /// The rows one transaction deletes per table.
@@ -102,25 +95,6 @@ pub async fn purge_module(tx: &mut HouseholdTx, module: &str) -> Result<(), Prob
             Problem::core(CoreProblem::Internal)
         })?;
     Ok(())
-}
-
-/// One batch of a deleted household's rows; `true` while some may remain.
-async fn purge_household_batch(db: &Db, household: HouseholdId) -> Result<bool, DbError> {
-    let mut tx = db.instance_tx().await?;
-    let mut deleted = 0;
-    for table in ["core.notifications", "core.notification_preferences"] {
-        deleted += sqlx::query(AssertSqlSafe(format!(
-            "DELETE FROM {table} WHERE ctid IN \
-             (SELECT ctid FROM {table} WHERE household_id = $1 LIMIT $2)"
-        )))
-        .bind(household.uuid())
-        .bind(BATCH)
-        .execute(tx.conn())
-        .await?
-        .rows_affected();
-    }
-    tx.commit().await?;
-    Ok(deleted > 0)
 }
 
 fn code(name: &'static str) -> ErrorCode {
@@ -226,74 +200,6 @@ impl EventHandler for SubjectDeleted {
     }
 }
 
-/// Handles `dev.stube.core.household.deleted` in instance scope: enqueues the purge only.
-#[derive(Debug)]
-struct HouseholdDeleted(ApiHandle);
-
-impl EventHandler for HouseholdDeleted {
-    fn handle<'a>(
-        &'a self,
-        tx: &'a mut DeliveryTx,
-        event: &'a EventEnvelope,
-    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
-        Box::pin(async move {
-            let Ok(api) = self.0.get() else {
-                return Err(code("not-ready"));
-            };
-            let household = event.household;
-            let payload = json!({ "household": household.uuid().to_string() }).to_string();
-            stube_jobs::enqueue_instance_in(
-                tx.conn(),
-                &api.jobs,
-                EnqueueRequest::new(HOUSEHOLD_PURGE_JOB, payload)
-                    .dedup_key(format!("household-purge:{household}")),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| {
-                tracing::warn!(%household, %error, "queueing a notification purge failed");
-                code("notify-storage")
-            })
-        })
-    }
-}
-
-/// Deletes a household's rows until none remains; a repeat continues where it stopped.
-#[derive(Debug)]
-struct HouseholdPurge(ApiHandle);
-
-impl JobHandler for HouseholdPurge {
-    fn run(&self, _: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
-        let handle = self.0.clone();
-        Box::pin(async move {
-            let Ok(api) = handle.get() else {
-                return retry("not-ready");
-            };
-            let Some(household) = household_of(&payload) else {
-                return JobOutcome::Permanent {
-                    code: code("payload-invalid"),
-                };
-            };
-            loop {
-                match purge_household_batch(&api.db, household).await {
-                    Ok(true) => {}
-                    Ok(false) => return JobOutcome::Done,
-                    Err(error) => {
-                        tracing::warn!(%error, %household, "household notification purge failed");
-                        return retry("database-error");
-                    }
-                }
-            }
-        })
-    }
-}
-
-fn household_of(payload: &str) -> Option<HouseholdId> {
-    let parsed: Value = serde_json::from_str(payload).ok()?;
-    let uuid = parsed.get("household")?.as_str()?.parse().ok()?;
-    HouseholdId::from_uuid(uuid).ok()
-}
-
 /// Adds the lifecycle subscribers, job kinds and the daily schedule.
 pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
     contributions.add(EventSubscriber::new(
@@ -307,22 +213,7 @@ pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) 
         Arc::new(SubjectDeleted),
     ));
     contributions.add(
-        EventSubscriber::new(
-            "core.notify-household-deleted",
-            ["dev.stube.core.household.deleted"],
-            Arc::new(HouseholdDeleted(handle.clone())),
-        )
-        .scope(SubscriberScope::Instance),
-    );
-    contributions.add(
         JobKind::new(PRUNE_JOB, Arc::new(Prune(handle.clone()))).lease(Duration::from_secs(300)),
-    );
-    contributions.add(
-        JobKind::new(
-            HOUSEHOLD_PURGE_JOB,
-            Arc::new(HouseholdPurge(handle.clone())),
-        )
-        .lease(Duration::from_secs(300)),
     );
     contributions.add(RecurringJob::new(PRUNE_JOB, PRUNE_JOB, "30 3 * * *").per_household());
 }
@@ -333,6 +224,7 @@ mod tests {
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
     use stube_db::testing::TestDb;
+    use stube_sdk::HouseholdId;
 
     use super::*;
 
@@ -527,30 +419,6 @@ mod tests {
 
         let kinds: Vec<String> = world.left().await.into_iter().map(|row| row.2).collect();
         assert_eq!(kinds, ["a.after"]);
-    }
-
-    #[tokio::test]
-    async fn household_purge_leaves_no_rows_even_after_interruption() {
-        let world = world().await;
-        let account = Uuid::now_v7();
-        world.seed(world.home, account, "a.news", 1, 1_500).await;
-        world.seed(world.other, account, "a.news", 1, 1).await;
-        world.prefs(world.home, account).await;
-
-        // One batch, then the job stops and runs again.
-        assert!(
-            purge_household_batch(world.db.db(), world.home)
-                .await
-                .unwrap()
-        );
-        assert_eq!(world.count("core.notifications").await, 501);
-        while purge_household_batch(world.db.db(), world.home)
-            .await
-            .unwrap()
-        {}
-
-        assert_eq!(world.count("core.notifications").await, 1);
-        assert_eq!(world.count("core.notification_preferences").await, 0);
     }
 
     #[tokio::test]

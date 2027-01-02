@@ -1075,13 +1075,6 @@ mod lifecycle {
             )
             .await;
             assert!(remaining(&f, 1).await, "of a former member");
-            publish(
-                &f,
-                "dev.stube.core.household.deleted",
-                &id("household", f.home.uuid()),
-            )
-            .await;
-            assert!(remaining(&f, 0).await, "of a deleted household");
             f.stop().await;
         }
     }

@@ -6249,7 +6249,6 @@ dependencies = [
  "sqlx",
  "stube-db",
  "stube-identity",
- "stube-jobs",
  "stube-mcp",
  "stube-sdk",
  "tokio",

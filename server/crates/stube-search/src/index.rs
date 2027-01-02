@@ -2686,7 +2686,7 @@ pub fn contribute(
         crate::delete::contribute(&handle, contributions);
         crate::refold::contribute(&handle, contributions);
         crate::versions::contribute(&handle, contributions);
-        crate::purge::contribute(&handle, contributions);
+        crate::purge::contribute(contributions);
         crate::reindex::contribute(&handle, contributions);
         Ok(())
     }

@@ -275,6 +275,9 @@ async fn rename(
     Ok(with_etag(StatusCode::OK, &renamed))
 }
 
+/// Deletes the household, as the **Admin** page does. No MCP tool does this: it is a rare
+/// act of one owner that needs a fresh sign-in. `ParityExemption` names a tool without a
+/// route, so it cannot record this.
 async fn remove(
     State(ctx): State<ModuleCtx>,
     Extension(handle): Extension<ApiHandle>,
