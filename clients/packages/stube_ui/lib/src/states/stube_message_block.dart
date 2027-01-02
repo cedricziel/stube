@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../account/shown_address.dart';
 import '../stube_icon.dart';
+import '../theme/stube_theme.dart';
 import '../theme/tokens.dart';
 
 /// A message of a screen: an icon of the shared set and the words, so colour is never the only
@@ -14,11 +15,11 @@ class StubeMessageBlock extends StatelessWidget {
   /// A message that tells the person something.
   const StubeMessageBlock.info({
     required this.message,
-    this.plain = false,
     this.address = false,
     super.key,
   }) : icon = 'info',
-       isError = false;
+       isError = false,
+       plain = true;
 
   /// A message that says something went wrong.
   const StubeMessageBlock.error({
@@ -41,7 +42,8 @@ class StubeMessageBlock extends StatelessWidget {
   /// Whether the words may name a server, so a long address breaks at its dots.
   final bool address;
 
-  /// Whether the words are in the normal body weight, for more than a sentence or two.
+  /// Whether the words are in the normal body weight, as information always is. An error is strong,
+  /// except one of more than a sentence or two.
   final bool plain;
 
   @override
@@ -63,8 +65,8 @@ class StubeMessageBlock extends StatelessWidget {
 
   Widget _words(ThemeData theme, Color color) {
     final style =
-        (plain ? theme.textTheme.bodyLarge : theme.textTheme.bodyMedium)
-            ?.copyWith(color: color);
+        (plain ? theme.textTheme.bodyMedium! : theme.textTheme.bodyStrong)
+            .copyWith(color: color);
     return address
         ? AddressText(message, style: style)
         : Text(message, style: style);

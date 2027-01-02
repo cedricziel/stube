@@ -365,7 +365,13 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
             '@${member.username} · ${_says.memberRole(member.role, self: self)}',
       ),
       if (_removing?.id == member.id && _signOut) ...[
-        Semantics(header: true, child: Text(_says.signOutQuestion(name))),
+        Semantics(
+          header: true,
+          child: Text(
+            _says.signOutQuestion(name),
+            style: Theme.of(context).textTheme.bodyStrong,
+          ),
+        ),
         ..._confirmation(
           question: _says.signOutEffect(name, house),
           choice: CheckboxListTile(
@@ -388,7 +394,10 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       ] else if (_removing?.id == member.id) ...[
         Semantics(
           header: true,
-          child: Text(_says.removeQuestion(name, house, self: self)),
+          child: Text(
+            _says.removeQuestion(name, house, self: self),
+            style: Theme.of(context).textTheme.bodyStrong,
+          ),
         ),
         ..._confirmation(
           question: _says.removeEffect(name, house, self: self),
@@ -611,7 +620,10 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     }
     if (_confirming) {
       return [
-        Text(_says.inviteQuestion(widget.household.name)),
+        Text(
+          _says.inviteQuestion(widget.household.name),
+          style: Theme.of(context).textTheme.bodyStrong,
+        ),
         Text(_says.inviteEffect),
         if (_failure case final message?)
           StubeMessageBlock.error(message: message),

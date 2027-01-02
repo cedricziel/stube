@@ -84,6 +84,23 @@ void main() {
     },
   );
 
+  testWidgets('what_is_not_saved_yet_stays_strong', (tester) async {
+    await show(tester, held(since: DateTime(2026, 4, 20, 17, 58)));
+
+    FontWeight? weight(Finder words) =>
+        tester.widget<Text>(words).style!.fontWeight;
+    final theme = StubeTheme.light().textTheme;
+    expect(
+      weight(find.textContaining('keep them until backup finishes')),
+      theme.bodyStrong.fontWeight,
+    );
+    expect(
+      weight(find.text('Paused at 5:58 PM')),
+      theme.bodyMedium!.fontWeight,
+    );
+    expect(theme.bodyStrong.fontWeight, isNot(theme.bodyMedium!.fontWeight));
+  });
+
   testWidgets('a_held_backup_calls_them_objekte_in_german', (tester) async {
     status.value = held();
     await tester.pumpWidget(

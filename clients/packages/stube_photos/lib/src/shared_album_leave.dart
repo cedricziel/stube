@@ -200,6 +200,7 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
               forGood: _behind,
               own: widget.ownPhotos,
             ),
+            style: Theme.of(context).textTheme.bodyStrong,
           ),
         if (_notice case final notice?)
           Semantics(liveRegion: true, child: Text(notice(says))),

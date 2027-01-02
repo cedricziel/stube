@@ -131,6 +131,7 @@ class _SessionsPageState extends State<SessionsPage> {
                           session.client,
                           _date(session.createdAt),
                         ),
+                        style: Theme.of(context).textTheme.bodyStrong,
                       ),
                       TextButton(
                         onPressed: () => setState(() => _selected = null),

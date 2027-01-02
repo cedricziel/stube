@@ -43,10 +43,7 @@ class WatchDirectPage extends StatelessWidget {
                     message: says.watchDirectFailed(failure),
                   ),
                 ),
-              StubeMessageBlock.info(
-                message: says.watchDirectEnds,
-                plain: true,
-              ),
+              StubeMessageBlock.info(message: says.watchDirectEnds),
             ],
           ),
           actions: [_action(says)],

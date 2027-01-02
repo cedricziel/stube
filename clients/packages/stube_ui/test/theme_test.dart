@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_tokens/stube_tokens.dart';
@@ -24,6 +25,34 @@ void main() {
     expect(theme.colorScheme.onSurface, Color(StubeColors.dark.ink));
     expect(theme.colorScheme.primary, Color(StubeColors.dark.accent));
     expect(theme.extension<StubeTokens>()?.colors, StubeColors.dark);
+  });
+
+  testWidgets('only_headings_buttons_and_warnings_are_strong', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: const Scaffold(
+          body: Column(
+            children: [
+              Text('plain'),
+              ListTile(title: Text('name'), subtitle: Text('detail')),
+              StubeMessageBlock.info(message: 'told'),
+              StubeMessageBlock.error(message: 'failed'),
+            ],
+          ),
+        ),
+      ),
+    );
+    int weight(String words) => tester
+        .renderObject<RenderParagraph>(find.text(words))
+        .text
+        .style!
+        .fontWeight!
+        .value;
+    for (final words in ['plain', 'name', 'detail', 'told']) {
+      expect(weight(words), StubeText.body.fontWeight, reason: words);
+    }
+    expect(weight('failed'), StubeText.bodyStrong.fontWeight);
   });
 
   for (final (name, theme) in [

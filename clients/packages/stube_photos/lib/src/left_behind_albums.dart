@@ -242,7 +242,10 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
   ) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(says.deleteLeftBehind(album.title)),
+      Text(
+        says.deleteLeftBehind(album.title),
+        style: Theme.of(context).textTheme.bodyStrong,
+      ),
       if (_busy)
         StubeLoading(label: says.deletingLeftBehind)
       else

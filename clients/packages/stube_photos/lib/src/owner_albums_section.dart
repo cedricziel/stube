@@ -1562,7 +1562,10 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               ),
             ),
           if (_confirmDelete) ...[
-            Text(says.deleteQuestion(_original!.title)),
+            Text(
+              says.deleteQuestion(_original!.title),
+              style: Theme.of(context).textTheme.bodyStrong,
+            ),
             if (!_busy)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -480,7 +480,6 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
                   message: words.couldNotCheckShared,
                 )
               : StubeMessageBlock.info(
-                  plain: true,
                   message: [
                     for (final album in albums)
                       words.isShared(

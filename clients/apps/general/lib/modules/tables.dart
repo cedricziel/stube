@@ -3336,7 +3336,7 @@ class _RowEditorState extends State<_RowEditor> {
             if (_confirmingDelete)
               Text(
                 copy.confirmDeleteRow,
-                style: theme.textTheme.bodyMedium?.copyWith(
+                style: theme.textTheme.bodyStrong.copyWith(
                   color: theme.colorScheme.error,
                 ),
               )

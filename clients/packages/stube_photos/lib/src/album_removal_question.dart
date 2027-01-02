@@ -48,7 +48,7 @@ class AlbumRemovalQuestion extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(question),
+            Text(question, style: Theme.of(context).textTheme.bodyStrong),
             if (error case final error?)
               Semantics(liveRegion: true, child: Text(error)),
             if (removing)
