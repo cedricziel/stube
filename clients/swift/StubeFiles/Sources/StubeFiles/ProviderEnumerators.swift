@@ -1,5 +1,8 @@
 #if canImport(FileProvider)
     import FileProvider
+    import os
+
+    private let log = Logger(subsystem: "dev.stube.general.files", category: "changes")
 
     /// The system calls observers from any thread, but Apple's types do not say so.
     struct Unchecked<Value>: @unchecked Sendable { let value: Value }
@@ -89,8 +92,13 @@
         func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) {
             let done = Unchecked(value: completionHandler)
             Task { [place, shelf] in
-                let token = try? await shelf.token(for: place.anchor())
-                done.value(token.map { NSFileProviderSyncAnchor($0) })
+                do {
+                    done.value(NSFileProviderSyncAnchor(try await shelf.token(for: place.anchor())))
+                } catch {
+                    let error = error as NSError
+                    log.error("No sync anchor: \(error.domain, privacy: .public) \(error.code)")
+                    done.value(nil)
+                }
             }
         }
 
@@ -98,7 +106,7 @@
             let observer = Unchecked(value: observer)
             Task { [place, shelf] in
                 do {
-                    guard let known = shelf.anchor(for: anchor.rawValue) else { throw PlaceError.expired }
+                    let known = try await shelf.anchor(for: anchor.rawValue, in: place)
                     let changes = try await place.changes(since: known)
                     observer.value.didUpdate(changes.updated.map(ProviderItem.init))
                     observer.value.didDeleteItems(
