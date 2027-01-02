@@ -9,10 +9,27 @@ Only an owner can delete a household. Deleting your account or removing a
 member does not delete the household.
 
 1. Open Stube in a browser and choose **Admin**, then **Household data**.
-2. Choose **Export household** if you want to keep anything, and download the
-   file. You cannot do this after you delete the household.
+2. Save what you want to keep, as described below. You cannot do this after you
+   delete the household.
 3. Choose **Delete household**, type its name and choose **Delete household**
    again. Stube can ask you to confirm that it is you.
+
+## Save what you want to keep
+
+**Export household** does not contain files, notes, photos, music or tables, or
+what members keep private. Save these separately:
+
+| What | How |
+| --- | --- |
+| Calendars, contacts, tasks and workflows of the household | **Admin** → **Household data** → **Export household** |
+| Files, notes, photos and music | Each member opens Files and goes to **Home**. Choose **Details**, then **Download ZIP**. Do the same for each shared space. |
+| Tables | Open each table and choose **More actions**, then **Export** |
+| Private calendars, contacts, tasks and tables | Each member chooses **Settings** → **My data** → **Export my data** |
+
+You cannot open or save what another member keeps private. Ask every member to
+save their own things first, and open the ZIP files before you delete the
+household. Albums, favourites, names of people in photos and playlists are in
+none of these copies.
 
 ## What happens
 

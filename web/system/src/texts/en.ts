@@ -398,14 +398,16 @@ export const en = {
     intro: "Take a copy of your data, or delete your account.",
     export: "Export",
     exportAdvice:
-      "A ZIP archive of your account and of what you stored in this household, readable without Stube. The download stays available for 7 days.",
+      "A ZIP archive of your account and of your own calendars, contacts, tasks and tables in this household, readable without Stube. The download stays available for 7 days.",
+    exportMissing: "The export does not contain files, notes, photos or music.",
+    exportInstead:
+      "To save those, open Files, go to Home, then choose Details and Download ZIP. That ZIP holds your notes, photos and music too.",
     exportMine: "Export my data",
     delete: "Delete account",
     deleteEffect:
       "Deletes your account and signs you out everywhere. You leave every household; what you shared there stays with the household. If you are the only owner of a household, make someone else owner or delete the household first.",
     deleteQuestion: "Delete your account?",
-    deleteFinal:
-      "This cannot be undone. Export your data first if you want to keep it.",
+    deleteFinal: "This cannot be undone. Save what you want to keep first.",
     deletePrivate:
       "Your private calendar, contacts and task list, and any others that only you can see, are deleted at once, in every household. Those that you share stay for the people who can see them.",
     typeToConfirm: (username: string) => `Type ${username} to confirm`,

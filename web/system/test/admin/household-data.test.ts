@@ -53,6 +53,50 @@ describe("Admin: household data", () => {
     expect(bodies).toEqual([{ scope: "household" }]);
   });
 
+  it.each([
+    [
+      "en",
+      "Export household",
+      /does not contain files, notes, photos, music or tables/,
+      /Every member must save their own files: open Files/,
+      /everything the household stored/,
+    ],
+    [
+      "de",
+      "Haushalt exportieren",
+      /enthält keine Dateien, Notizen, Fotos, Musik oder Tabellen/,
+      /Jedes Mitglied muss die eigenen Dateien selbst sichern: Öffne/,
+      /mit allem, was der Haushalt gespeichert hat/,
+    ],
+    [
+      "de-x-formal",
+      "Haushalt exportieren",
+      /enthält keine Dateien, Notizen, Fotos, Musik oder Tabellen/,
+      /Jedes Mitglied muss die eigenen Dateien selbst sichern: Öffnen Sie/,
+      /mit allem, was der Haushalt gespeichert hat/,
+    ],
+  ])(
+    "the_page_says_what_the_export_leaves_out (%s)",
+    async (locale, button, missing, instead, never) => {
+      const opened = openAdmin({
+        ...owner,
+        session: { ...owner.session, locale },
+        api,
+      });
+      const handle = await opened.handle;
+      try {
+        await screen.findByRole("button", { name: button });
+        expect(opened.el.textContent).toMatch(missing);
+        expect(opened.el.textContent).toMatch(instead);
+        expect(opened.el.textContent).not.toMatch(never);
+      } finally {
+        await handle.unmount();
+        await loadTexts("en");
+        await loadAdminTexts("en");
+      }
+    },
+  );
+
   it("export_retry_reuses_idempotency_key", async () => {
     const user = userEvent.setup();
     const keys: (string | null)[] = [];
@@ -194,6 +238,7 @@ describe("Admin: household data", () => {
         /After 30 days, all data .* deleted for good/,
         /whoever runs the server can bring it back/,
         /Backups and copies on devices are not deleted/,
+        /The export does not contain files, notes, photos, music or tables/,
       ],
     ],
     [
@@ -204,6 +249,7 @@ describe("Admin: household data", () => {
         /Nach 30 Tagen werden alle Daten .* endgültig gelöscht/,
         /kann ihn zurückholen, wer den Server betreibt/,
         /Backups und Kopien auf Geräten werden nicht gelöscht/,
+        /Der Export enthält keine Dateien, Notizen, Fotos, Musik oder Tabellen/,
       ],
     ],
   ])(

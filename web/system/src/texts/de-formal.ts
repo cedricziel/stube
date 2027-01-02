@@ -210,12 +210,14 @@ export const deFormal: Texts = {
     ...de.data,
     intro: "Nehmen Sie eine Kopie Ihrer Daten mit oder löschen Sie Ihr Konto.",
     exportAdvice:
-      "Ein ZIP-Archiv mit Ihrem Konto und allem, was Sie in diesem Haushalt gespeichert haben. Es ist ohne Stube lesbar. Sie können es 7 Tage lang herunterladen.",
+      "Ein ZIP-Archiv mit Ihrem Konto und Ihren eigenen Kalendern, Kontakten, Aufgaben und Tabellen in diesem Haushalt. Es ist ohne Stube lesbar. Sie können es 7 Tage lang herunterladen.",
+    exportInstead:
+      "Um sie zu sichern, öffnen Sie Dateien, gehen Sie zu „Eigene Dateien“ und wählen Sie Details und dann „Als ZIP herunterladen“. In diesem ZIP sind auch Ihre Notizen, Fotos und Musik.",
     deleteEffect:
       "Löscht Ihr Konto und meldet Sie überall ab. Sie verlassen alle Haushalte. Was Sie dort geteilt haben, bleibt im Haushalt. Wenn nur Sie einen Haushalt leiten, geben Sie die Leitung vorher weiter oder löschen Sie den Haushalt.",
     deleteQuestion: "Ihr Konto löschen?",
     deleteFinal:
-      "Das lässt sich nicht rückgängig machen. Exportieren Sie Ihre Daten vorher, wenn Sie sie behalten wollen.",
+      "Das lässt sich nicht rückgängig machen. Sichern Sie vorher, was Sie behalten möchten.",
     deletePrivate:
       "Ihr privater Kalender, Ihre privaten Kontakte, Ihre private Aufgabenliste und alle weiteren, die nur Sie sehen, werden sofort gelöscht, in jedem Haushalt. Was Sie davon teilen, bleibt für alle, die es sehen können.",
     typeToConfirm: (username) => `Geben Sie zur Bestätigung ${username} ein`,
