@@ -42,6 +42,15 @@ class CoreApi {
   Future<void> cancelUpload({required String uploadId}) =>
       _client.delete<void>('/api/v1/uploads/${uploadId}');
 
+  /// changeTagAssignments
+  Future<TagAssignments> changeTagAssignments({
+    required TagAssignmentChange body,
+  }) => _client.post<TagAssignments>(
+    '/api/v1/tag-assignments',
+    body: body.toJson(),
+    decode: (json) => TagAssignments.fromJson(json as Map<String, dynamic>),
+  );
+
   /// checkAuthz
   Future<CheckResponse> checkAuthz({required CheckRequest body}) =>
       _client.post<CheckResponse>(
@@ -740,6 +749,14 @@ class CoreApi {
         '/api/v1/ui/desktop',
         body: body.toJson(),
         ifMatch: ifMatch,
+      );
+
+  /// readTagAssignments
+  Future<TagAssignments> readTagAssignments({required String objects}) =>
+      _client.get<TagAssignments>(
+        '/api/v1/tag-assignments',
+        query: {'objects': objects.toString()},
+        decode: (json) => TagAssignments.fromJson(json as Map<String, dynamic>),
       );
 
   /// redeemShareLink

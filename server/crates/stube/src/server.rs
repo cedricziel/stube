@@ -111,6 +111,7 @@ pub struct Loaded {
     search: stube_search::ApiHandle,
     /// The notification inbox's handle, filled once the core started.
     notify: stube_notify::http::ApiHandle,
+    tags: stube_tags::ApiHandle,
     /// The shared guarded outbound HTTP client.
     egress: Arc<dyn HttpOutbound>,
     /// The client that fetches modules, and reaches nothing else.
@@ -616,6 +617,7 @@ fn load_all(
         objects,
         search,
         notify,
+        tags,
     ) = handles;
     let scratch_modules: Vec<&'static str> = registry
         .manifests()
@@ -735,6 +737,7 @@ fn load_all(
         source_types,
         search,
         notify,
+        tags,
         egress,
         module_egress,
         beside: None,
@@ -916,6 +919,7 @@ type CoreHandles = (
     crate::objects::ApiHandle,
     stube_search::ApiHandle,
     stube_notify::http::ApiHandle,
+    stube_tags::ApiHandle,
 );
 
 /// A registry with the core's capabilities provided and its pseudo-module registered,
@@ -956,6 +960,7 @@ pub(crate) fn registry_with_core(
     let objects = crate::objects::ApiHandle::default();
     let search = stube_search::ApiHandle::default();
     let notify = stube_notify::http::ApiHandle::default();
+    let tags = stube_tags::ApiHandle::default();
     registry.register_core(Box::new(core_module(
         &identity_api,
         &manifest,
@@ -971,6 +976,7 @@ pub(crate) fn registry_with_core(
         &objects,
         &search,
         &notify,
+        &tags,
         blobs_max,
         public_url,
     )))?;
@@ -994,6 +1000,7 @@ pub(crate) fn registry_with_core(
             objects,
             search,
             notify,
+            tags,
         ),
     ))
 }
@@ -1080,6 +1087,7 @@ pub(crate) fn core_module(
     objects: &crate::objects::ApiHandle,
     search: &stube_search::ApiHandle,
     notify: &stube_notify::http::ApiHandle,
+    tags: &stube_tags::ApiHandle,
     blobs_max: u64,
     public_url: Option<&url::Url>,
 ) -> CoreModule {
@@ -1134,7 +1142,7 @@ pub(crate) fn core_module(
         )
         .with_part("mcp", stube_mcp::contribute)
         .with_part("notify", stube_notify::http::contribute(notify))
-        .with_part("tags", stube_tags::contribute)
+        .with_part("tags", stube_tags::contribute(tags))
         .with_tools(crate::core_module::CoreTools::new(
             authz_http.clone(),
             identity_api.clone(),
@@ -1142,6 +1150,7 @@ pub(crate) fn core_module(
             search.clone(),
             household_jobs.clone(),
             notify.clone(),
+            tags.clone(),
             settings.clone(),
             activity_public_url,
         ))
@@ -1272,6 +1281,7 @@ pub async fn serve(
         source_types,
         search,
         notify,
+        tags,
         egress,
         module_egress,
         beside,
@@ -1417,6 +1427,10 @@ pub async fn serve(
     }
     objects.set(services.objects.clone());
     search.set(Arc::clone(&services.search));
+    tags.set(Arc::new(Taggable {
+        objects: services.objects.clone(),
+        search: search.clone(),
+    }));
     notify.set(
         Arc::new(ObjectCatalog(services.objects.clone())),
         services.db.clone(),
@@ -1536,6 +1550,22 @@ async fn register_subscribers(
 
 /// The object resolver service for the share routes.
 struct ObjectCatalog(crate::objects::Api);
+
+/// What people can put tags on.
+struct Taggable {
+    objects: crate::objects::Api,
+    search: stube_search::ApiHandle,
+}
+
+impl stube_tags::Objects for Taggable {
+    fn openable<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        ids: &'a [stube_sdk::GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
+        Box::pin(self.objects.openable(&self.search, principal, ids))
+    }
+}
 
 /// The names in the questions of the MCP host.
 struct QuestionNames {
