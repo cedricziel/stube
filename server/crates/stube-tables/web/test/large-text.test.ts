@@ -76,6 +76,13 @@ test.each([1, 1.5, 2])(
   "the_filter_keeps_its_parts_apart at %s",
   async (scale) => {
     const view = await open(scale, `/table/${tableId}`, 740);
+    await view.findByRole("button", { name: "Neue Zeile" });
+    const toggle = view.queryByRole("button", {
+      name: "Filtern und sortieren",
+    });
+    // Only text of the usual size leaves room for all of it.
+    expect(toggle !== null).toBe(scale > 1);
+    if (toggle) await userEvent.click(toggle);
     const clear = await view.findByRole("button", { name: "Filter entfernen" });
     const parts = [
       view.getByRole("combobox", { name: "Spalte filtern" }),

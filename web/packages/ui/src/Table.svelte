@@ -1,5 +1,6 @@
 <script lang="ts" generics="T">
   import type { Snippet } from "svelte";
+  import Icon from "./Icon.svelte";
   import { uiTexts } from "./texts/index.ts";
   import type { TableColumn, TableSort } from "./types.ts";
 
@@ -7,6 +8,7 @@
 
   let {
     label,
+    labelHidden = false,
     columns,
     rows,
     sort = null,
@@ -29,6 +31,8 @@
     fit = false,
   }: {
     label: string;
+    /** For a screen whose heading right above names the table already; it is still read aloud. */
+    labelHidden?: boolean;
     columns: readonly TableColumn<T>[];
     rows: readonly T[];
     sort?: TableSort;
@@ -131,7 +135,7 @@
     </div>{/if}
   <div class="scroll">
     <table>
-      <caption>{label}</caption>
+      <caption class={{ "visually-hidden": labelHidden }}>{label}</caption>
       <thead>
         <tr>
           {#if selectable}<th scope="col">{t.table.select}</th>{/if}
@@ -148,7 +152,12 @@
                     toggleSort(column.id);
                   }}
                 >
-                  {column.header}
+                  {column.header}{#if sort?.column === column.id}<Icon
+                      name={sort.direction === "ascending"
+                        ? "chevron-up"
+                        : "chevron-down"}
+                      size="sm"
+                    />{/if}
                 </button>{:else}{column.header}{/if}
             </th>
           {/each}
@@ -293,6 +302,12 @@
     outline: none;
     box-shadow: var(--focus-ring);
   }
+  th button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    text-align: start;
+  }
   .scroll {
     max-height: 100%;
     overflow: auto;
@@ -343,6 +358,7 @@
     position: absolute;
     width: 1px;
     height: 1px;
+    padding: 0;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;

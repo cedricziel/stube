@@ -1,6 +1,7 @@
 import type { paths } from "@stube/sdk/openapi";
 import type { TableSort } from "@stube/ui";
 import type { Field } from "./client.ts";
+import { displayCell } from "./model.ts";
 import { texts } from "./texts/index.ts";
 
 export type RowParams = NonNullable<
@@ -52,6 +53,22 @@ export function hasQuery(
     (filter !== null && fields.some((field) => field.id === filter.field)) ||
     (sort !== null && fields.some((field) => field.id === sort.column))
   );
+}
+
+/** The filter as the rows write it: a number, a date or a yes the way the person reads it. */
+export function filterWords(
+  fields: readonly Field[],
+  filter: AppliedFilter,
+): string | undefined {
+  const field = fields.find((one) => one.id === filter.field);
+  if (!field) return undefined;
+  const { kind, name } = field;
+  const shown = displayCell(
+    kind === "boolean"
+      ? { kind, value: filter.value === "true" }
+      : { kind, value: filter.value },
+  );
+  return texts().filter.applied(name, shown);
 }
 
 export function rowParams(

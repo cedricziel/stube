@@ -108,6 +108,7 @@ test("lists long column names in a narrow window", async () => {
 test("shows the whole order of a sort in a narrow window", async () => {
   await page.viewport(320, 640);
   await open(household(), TABLE);
+  await press("Filtern und sortieren");
   const order = await screen.findByRole("combobox", { name: "Reihenfolge" });
   const words = document.createRange();
   words.selectNodeContents(order.firstElementChild ?? order);
