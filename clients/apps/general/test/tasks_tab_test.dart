@@ -23,6 +23,7 @@ import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
+import 'support/task_box.dart';
 
 class _Server extends NativeServer {
   _Server(super.households);
@@ -353,6 +354,16 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  Future<void> tick(
+    WidgetTester t,
+    String name, {
+    bool takeOver = false,
+  }) async {
+    await t.ensureVisible(taskBox(name, takeOver: takeOver));
+    await t.tap(taskBox(name, takeOver: takeOver));
+    await t.pumpAndSettle();
+  }
+
   Future<void> pickDate(WidgetTester t, String typed) async {
     await t.ensureVisible(find.textContaining('first due date'));
     await t.tap(find.textContaining('first due date'));
@@ -479,7 +490,7 @@ void main() {
       server.due = '2026-12-29';
       await start(t);
       refusing.refuses = true;
-      await t.tap(find.text('Complete'));
+      await t.tap(taskBox('Bins'));
       await until(t, find.byType(MaterialBanner), 'the offer to sign in');
       expect(find.text('Milk'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
@@ -498,7 +509,7 @@ void main() {
       server.due = '2026-12-29';
       await start(t);
       refusing.refuses = true;
-      await t.tap(find.text('Complete'));
+      await t.tap(taskBox('Bins'));
       await until(t, find.byType(MaterialBanner), 'the offer to sign in');
 
       await signInAgain(t, account: 'stube:identity:account:other');
@@ -821,7 +832,7 @@ void main() {
       await tap(t, 'Add');
       expect(server.assignedTo, 'own');
       expect(find.text('2026-12-29'), findsOneWidget);
-      expect(find.text('Complete'), findsOneWidget);
+      expect(taskBox('Bins'), findsOneWidget);
       await t.tap(find.byTooltip('Edit Bins'));
       await t.pumpAndSettle();
       expect(find.text('Assigned to'), findsNothing);
@@ -921,30 +932,30 @@ void main() {
     await open(t);
     double top(String label) => t.getTopLeft(find.text(label)).dy;
     expect(top('Milk'), lessThan(top('Rice')));
-    await t.tap(find.text('Done').first);
+    await t.tap(taskBox('Milk'));
     await t.pumpAndSettle();
     expect(top('Rice'), lessThan(top('Bins')));
     expect(top('Bins'), lessThan(top('Completed')));
     expect(top('Completed'), lessThan(top('Milk')));
     expect(top('Milk'), lessThan(top('Eggs')));
-    expect(find.text('Undo'), findsNWidgets(2));
-    await t.tap(find.text('Undo').first);
+    expect(taskBoxes(done: true), findsNWidgets(2));
+    await t.tap(taskBox('Milk'));
     await t.pumpAndSettle();
     expect(top('Milk'), lessThan(top('Rice')));
     expect(top('Rice'), lessThan(top('Bins')));
     expect(top('Bins'), lessThan(top('Completed')));
     expect(top('Completed'), lessThan(top('Eggs')));
-    expect(find.text('Undo'), findsOneWidget);
+    expect(taskBoxes(done: true), findsOneWidget);
   });
 
   testWidgets('completed only and undo', (t) async {
     await open(t);
-    await tap(t, 'Done');
+    await tick(t, 'Milk');
     expect(find.text('Completed'), findsOneWidget);
-    expect(find.text('Done'), findsNothing);
-    await tap(t, 'Undo');
+    expect(taskBoxes(done: false), findsNothing);
+    await tick(t, 'Milk');
     expect(find.text('Completed'), findsNothing);
-    expect(find.text('Done'), findsOneWidget);
+    expect(taskBoxes(done: false), findsOneWidget);
   });
 
   group('many at once', () {
@@ -1040,12 +1051,12 @@ void main() {
 
   testWidgets('native household tasks', (t) async {
     await open(t);
-    await tap(t, 'Done');
-    expect(find.text('Undo'), findsOneWidget);
+    await tick(t, 'Milk');
+    expect(taskBoxes(done: true), findsOneWidget);
     await assign(t);
-    await tap(t, 'Complete');
+    await tick(t, 'Bins');
     expect(find.text('Sam · 2027-01-05'), findsOneWidget);
-    expect(find.text('Undo'), findsOneWidget);
+    expect(taskBoxes(done: true), findsOneWidget);
   });
   testWidgets('weekly retry keeps the draft until confirmed', (t) async {
     await open(t);
@@ -1076,8 +1087,8 @@ void main() {
     await open(t);
     server.bought = true;
     server.status = 409;
-    await tap(t, 'Done');
-    expect(find.text('Undo'), findsOneWidget);
+    await tick(t, 'Milk');
+    expect(taskBoxes(done: true), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
     expect(find.textContaining('list changed'), findsOneWidget);
   });
@@ -1087,14 +1098,14 @@ void main() {
     await open(t);
     server.left = false;
     server.status = 409;
-    await tap(t, 'Complete and take over');
+    await tick(t, 'Bins', takeOver: true);
     expect(jsonDecode(server.writes.first.$2), {
       'due_on': '2026-12-29',
       'take_over': true,
     });
     expect(find.text('Sam · 2026-12-29'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
-    expect(find.text('Complete'), findsOneWidget);
+    expect(taskBox('Bins'), findsOneWidget);
   });
   testWidgets('roster denial clears draft', (t) async {
     server.due = '2026-12-29';
@@ -1112,7 +1123,7 @@ void main() {
     server.due = '2026-12-29';
     await open(t);
     server.status = 503;
-    await tap(t, 'Complete');
+    await tick(t, 'Bins');
     server.status = 403;
     await tap(t, 'Retry');
     expect(server.writes.first.$1, isNotEmpty);
@@ -1155,9 +1166,7 @@ void main() {
     expect(before, greaterThan(0));
     for (final act in [
       () => resume(t),
-      () => t
-          .widget<TextButton>(find.widgetWithText(TextButton, 'Done').first)
-          .onPressed!(),
+      () => t.widget<Checkbox>(taskBoxes(done: false).first).onChanged!(true),
     ]) {
       server.gate = Completer<void>();
       act();
@@ -1255,14 +1264,14 @@ void main() {
   testWidgets('lost change offline keeps one Retry', (t) async {
     await open(t);
     server.offline = true;
-    await tap(t, 'Done');
+    await tick(t, 'Milk');
     expect(find.text('Milk'), findsOneWidget);
     expect(find.text('Change unconfirmed.'), findsOneWidget);
     expect(find.text(stale), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     server.offline = false;
     await tap(t, 'Retry');
-    expect(find.text('Undo'), findsOneWidget);
+    expect(taskBoxes(done: true), findsOneWidget);
     expect(find.text(stale), findsNothing);
   });
 

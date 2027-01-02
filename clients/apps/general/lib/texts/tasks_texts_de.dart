@@ -91,6 +91,11 @@ class GermanTasksTexts extends TasksTexts {
   String complete({required bool takeOver}) =>
       takeOver ? 'Übernehmen und erledigen' : 'Erledigen';
   @override
+  String completeNamed(String name, {required bool takeOver}) =>
+      '$name ${takeOver ? 'übernehmen und erledigen' : 'erledigen'}';
+  @override
+  String get takes => 'Wer sie erledigt, übernimmt sie.';
+  @override
   String editList({required bool renameOnly}) =>
       renameOnly ? 'Umbenennen' : 'Liste bearbeiten';
   @override

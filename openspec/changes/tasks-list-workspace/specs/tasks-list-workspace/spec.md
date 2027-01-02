@@ -99,6 +99,29 @@ new task SHALL stay in sight as one line; its other choices SHALL show while som
 - **WHEN** a member clicks into the empty field for a new task and then on a task below
 - **THEN** **Repeat weekly** appears below the field, and the click reaches the task it was aimed at before the choices close
 
+### Requirement: Tick off a task in its row in Hub
+
+In the native Tasks screen of Hub each task, single or weekly, SHALL be one row: a checkbox named
+after the task, its name on the line of the box, its details below, and the button to edit it. By
+touch the checkbox SHALL take at least 48 by 48 px. What the box and the button draw SHALL end
+with the edges of the field for a new task. A list that the person may only look at SHALL show no
+boxes.
+
+#### Scenario: Both kinds of task
+
+- **WHEN** a member opens a list with a single and a weekly task, also with text twice the usual size
+- **THEN** both have the same row, and a screen reader says what each box does and offers the actions of the menu on the name
+
+#### Scenario: A task that the phone repeats
+
+- **WHEN** a task repeats in the app for reminders
+- **THEN** its box cannot be ticked, and its row says where to tick it off
+
+#### Scenario: A task that nobody has
+
+- **WHEN** a weekly task is unassigned
+- **THEN** its row says that whoever completes it takes it over
+
 ### Requirement: German names for the first lists
 
 With German texts the web and the Tasks screen of the Hub phone app SHALL show German names for

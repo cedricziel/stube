@@ -22,3 +22,8 @@ Chromium with a fresh disposable server and synthetic household at each size pas
 - [x] 3.1 Put a checkbox before each task and its details right below the title, keep the field for a new task to one line and shorten on a phone who sees the list. Start with `box_title_and_menu_share_a_row_with_who_and_when_below`, `a_refused_tick_is_taken_back` and `a_new_task_is_one_line_until_somebody_is_at_it` in `rows.test.ts`. Update the household guide and its pictures.
 - [x] 3.2 Take several ticks in quick succession over a slow connection. Start with `five_quick_ticks_are_all_taken_and_sent_one_after_another`, `a_refused_tick_goes_back_alone_and_is_named`, `the_others_wait_while_a_reply_is_lost` and `the_keyboard_stays_at_its_place_in_the_list` in `quick.test.ts`.
 - [x] 3.3 Send the ticks that wait after the window closed and open another list while they are sent. Start with `closing_the_window_still_sends_the_ticks_that_wait`, `a_lost_reply_after_closing_can_be_sent_again_from_its_toast`, `without_a_sign_in_the_ticks_that_wait_stop`, `a_window_opened_again_shows_the_ticks_that_wait` and `a_tap_on_another_list_works_with_*` in `quick.test.ts`.
+
+## 4. A task in one row in Hub
+
+- [x] 4.1 Put a checkbox before each task in Hub's native Tasks, with its details right below the name. Start with `a single and a weekly task have the same row` and `a box waits for the change before it without turning grey` in `tasks_corrections_test.dart`. Update the household guide and its pictures.
+- [ ] 4.2 Take several ticks in quick succession in Hub, as the web does.
