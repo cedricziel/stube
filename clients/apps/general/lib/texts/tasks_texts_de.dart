@@ -96,6 +96,14 @@ class GermanTasksTexts extends TasksTexts {
   @override
   String get takes => 'Wer sie erledigt, übernimmt sie.';
   @override
+  String tickRefused(String name, String why) => '„$name“: $why';
+  @override
+  String tickLost(String name, int waiting) => [
+    'Die Änderung an „$name“ wurde nicht bestätigt.',
+    if (waiting == 1) '1 weitere Änderung wartet.',
+    if (waiting > 1) '$waiting weitere Änderungen warten.',
+  ].join(' ');
+  @override
   String editList({required bool renameOnly}) =>
       renameOnly ? 'Umbenennen' : 'Liste bearbeiten';
   @override

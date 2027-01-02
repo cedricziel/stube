@@ -122,6 +122,35 @@ boxes.
 - **WHEN** a weekly task is unassigned
 - **THEN** its row says that whoever completes it takes it over
 
+### Requirement: Take several ticks at once in Hub
+
+In Hub's native Tasks a box SHALL change as soon as it is ticked. The changes SHALL be sent one
+after another, each with its own Idempotency-Key, and the list SHALL be read once after the last
+answer, so that no row moves under the next tick. Ticking a box again SHALL take back a change
+that was not sent yet.
+
+#### Scenario: One of several ticks fails
+
+- **WHEN** the server refuses one of them
+- **THEN** only that box goes back, Hub names the task with the reason, and the others go on
+- **AND** when an answer is lost instead, the others wait until the person chooses **Retry**, which sends the lost one with its first key
+
+#### Scenario: Another list while changes are sent
+
+- **WHEN** a person ticks a task and at once opens another list
+- **THEN** that list opens at once, and the changes that still wait are sent
+
+#### Scenario: The page closes or the person signs in again
+
+- **WHEN** the page closes before every tick was sent
+- **THEN** Hub sends the rest and says it if one is refused or its answer is lost
+- **AND** after signing in again with the same account, the page sends what was left only when the person chooses **Retry**
+
+#### Scenario: Access ends
+
+- **WHEN** the server says that the person has no access any more
+- **THEN** nothing more is sent
+
 ### Requirement: German names for the first lists
 
 With German texts the web and the Tasks screen of the Hub phone app SHALL show German names for

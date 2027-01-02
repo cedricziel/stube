@@ -47,6 +47,19 @@ class _Server extends NativeServer {
     'revision': listRevision,
     'legacy': id == 'home' ? 'shopping' : null,
   };
+  Map<String, Object?> get milk => {
+    'id': 'milk',
+    'label': 'Milk',
+    'checked': bought,
+    'revision': bought ? 4 : 3,
+  };
+  Map<String, Object?> bins(String list) => {
+    'id': 'bins',
+    'title': 'Bins',
+    'due_on': due,
+    'assignee': list == 'own' ? sessionAccount : 'sam',
+    'revision': 1,
+  };
   bool denyRoster = false, left = false, offline = false;
   int many = 0;
   Completer<void>? gate;
@@ -126,6 +139,7 @@ class _Server extends NativeServer {
           'checked': !bought,
         });
         bought = !bought;
+        return reply(milk);
       } else if (path.endsWith('/chores')) {
         assignedTo = input.remove('list_id') as String? ?? 'home';
         expect(input, {
@@ -138,6 +152,7 @@ class _Server extends NativeServer {
         expect(path, endsWith('/bins/complete'));
         expect(jsonDecode(body), {'due_on': due, 'take_over': false});
         due = '2027-01-05';
+        return reply(bins('home'));
       }
       return reply({});
     }
@@ -177,13 +192,7 @@ class _Server extends NativeServer {
     return reply({
       'items': switch (path) {
         '/api/tasks/v1/shopping' => [
-          if (id == 'home')
-            {
-              'id': 'milk',
-              'label': 'Milk',
-              'checked': bought,
-              'revision': bought ? 4 : 3,
-            },
+          if (id == 'home') milk,
           if (includeEggs && id == 'home')
             {'id': 'eggs', 'label': 'Eggs', 'checked': true, 'revision': 2},
           if (id == 'home')
@@ -201,14 +210,7 @@ class _Server extends NativeServer {
             {'id': 'rice', 'label': 'Rice', 'checked': false, 'revision': 1},
         ],
         '/api/tasks/v1/chores' => [
-          if (due != null && assignedTo == id)
-            {
-              'id': 'bins',
-              'title': 'Bins',
-              'due_on': due,
-              'assignee': id == 'own' ? sessionAccount : 'sam',
-              'revision': 1,
-            },
+          if (due != null && assignedTo == id) bins(id),
         ],
         '/api/v1/household/members' => [
           for (final role in [if (!left) 'member', 'guest'])
@@ -1266,8 +1268,7 @@ void main() {
     server.offline = true;
     await tick(t, 'Milk');
     expect(find.text('Milk'), findsOneWidget);
-    expect(find.text('Change unconfirmed.'), findsOneWidget);
-    expect(find.text(stale), findsOneWidget);
+    expect(find.text('Couldn’t confirm the change to “Milk”.'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     server.offline = false;
     await tap(t, 'Retry');
