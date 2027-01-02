@@ -160,3 +160,41 @@ it("a_long_name_in_the_sidebar_takes_two_lines", async () => {
   const row = long.closest("button");
   expect(row?.scrollHeight).toBeLessThanOrEqual(row?.clientHeight ?? 0);
 });
+
+it.each([320, 1280])(
+  "a_late_count_moves_nothing_under_an_album_without_a_cover_at_%i_px",
+  async (width) => {
+    await page.viewport(width, 844);
+    let arrive: () => void = () => undefined;
+    const held = new Promise<void>((done) => (arrive = done));
+    open(albumPath(A), {
+      detail: () => json(detailOf(1, { cover: null })),
+      assets: () =>
+        held.then(() =>
+          json({ items: [photo(1), photo(2)], next_cursor: null }),
+        ),
+    });
+    await waitFor(() => one("[data-album-header]"));
+    await document.fonts.ready;
+    const before = box("[data-album-header]").bottom;
+
+    arrive();
+    await waitFor(() => {
+      expect(one("[data-album-contents]").textContent).toMatch(/2\sphotos/);
+    });
+
+    expect(box("[data-album-header]").bottom).toBe(before);
+  },
+);
+
+it("an_album_known_to_be_empty_keeps_no_room_for_a_count", async () => {
+  await page.viewport(320, 844);
+  open(albumPath(A), {
+    detail: () => json(detailOf(1, { cover: null })),
+    assets: () => json({ items: [], next_cursor: null }),
+  });
+
+  await waitFor(() => {
+    expect(box("[data-album-header]").height).toBeLessThan(100);
+  });
+});

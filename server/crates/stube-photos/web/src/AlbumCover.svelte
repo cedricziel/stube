@@ -12,6 +12,7 @@
     people,
     everyone,
     narrow = false,
+    empty = false,
     heading = $bindable(),
   }: {
     api: ApiAccess;
@@ -24,6 +25,8 @@
     everyone: boolean;
     /** Too narrow for the people on the picture: whoever shows the cover puts them elsewhere. */
     narrow?: boolean;
+    /** The album is known to hold nothing, so no line about its contents will come. */
+    empty?: boolean;
     heading?: HTMLElement | undefined;
   } = $props();
 
@@ -33,7 +36,7 @@
   const pictured = $derived(source !== null && broken !== source);
 </script>
 
-<div class={["frame", { narrow }]}>
+<div class={["frame", { narrow, empty }]}>
   <div class="cover" data-album-header data-plain={pictured ? undefined : ""}>
     {#if pictured && source}
       <img
@@ -140,8 +143,7 @@
       min-height: 3lh;
     }
   }
-  /* An album without a picture is nearly always an empty one, which has nothing to say here. */
-  .frame .cover[data-plain] p {
+  .frame.empty p {
     min-height: 0;
   }
 </style>

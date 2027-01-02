@@ -575,6 +575,7 @@
         {people}
         everyone={album.audience?.everyone === true}
         narrow={slim}
+        empty={whole && listed.length === 0}
         bind:heading
       />
     </div>

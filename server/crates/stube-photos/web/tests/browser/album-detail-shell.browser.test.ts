@@ -217,6 +217,9 @@ describe.each([
     await userEvent.click(back(width));
 
     await waitFor(() => {
+      expect(document.querySelector("[data-albums-heading]")).not.toBeNull();
+    });
+    await waitFor(() => {
       expect(document.activeElement).toBe(
         focusedAfterBack(
           width,
@@ -239,6 +242,9 @@ describe.each([
 
     await userEvent.click(back(width));
 
+    await waitFor(() => {
+      expect(document.querySelector("[data-albums-heading]")).not.toBeNull();
+    });
     await waitFor(() => {
       expect(document.activeElement).toBe(
         focusedAfterBack(

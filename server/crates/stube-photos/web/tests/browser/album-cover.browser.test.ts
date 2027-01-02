@@ -27,6 +27,7 @@ async function show(
       people: ["Ada", "Bo"],
       everyone: false,
       narrow: width <= 480,
+      empty: cover === null,
     },
   });
   await new Promise((resolve) => setTimeout(resolve, 100));
