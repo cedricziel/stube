@@ -6,7 +6,7 @@
 
 A household is due 30 days after the later of `deleted_at` and `tracked_since`. The second is a new column, `timestamptz NOT NULL DEFAULT now()`. Rows that exist at the update get the time of the update, so their 30 days start there. A newer household gets the time of its creation, which is before its deletion.
 
-30 days is a constant. `[identity] household_purge_after_days` goes: nothing ever read it, and the dialog could not say a number that the operator can change. The server refuses unknown settings at start, so an operator who set this one removes the line with the update. The guide for operators says so.
+30 days is a constant, because the dialog names the number. `[identity] household_purge_after_days` never did anything. The server still accepts it with any value, ignores it, and logs one warning at start that it has no effect and can be removed.
 
 **Why the wait also makes the purge simple.** No request, upload or job of the household is still running after 30 days. The claim query and the scheduler skip a deleted household today. So nothing has to be stopped first.
 
@@ -35,7 +35,7 @@ Deleting members and access rows writes new rows through triggers. So the sweep 
 
 ## D4. Undo
 
-Both commands run on the server's host, like `stube admin recovery-link`. `restore-household` clears `deleted_at` and sets `tracked_since` to now. Members, roles, files and settings are as they were, and everybody signs in again. It refuses an unknown household, one that is not deleted and one whose purge has started.
+Both commands run on the server's host, like `stube admin recovery-link`. `restore-household` clears `deleted_at` and sets `tracked_since` to now. Members, roles, files and settings are as they were, and everybody signs in again. A household that is deleted again gets 30 days from then. Restoring refuses an unknown household, one that is not deleted and one whose purge has started.
 
 Deletion revokes share links, app passwords, access tokens and open invitations in its own transaction, next to the sign-ins that it revokes today.
 

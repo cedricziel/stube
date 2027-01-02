@@ -61,6 +61,11 @@ Until the deletion of its data starts, a command on the server's host SHALL brin
 - **WHEN** the operator restores H on day 20
 - **THEN** its members can sign in again and find their data as it was
 
+#### Scenario: Deleted again
+
+- **WHEN** H is deleted, restored on day 20 and deleted again
+- **THEN** its data stays for 30 days from the second deletion
+
 #### Scenario: Too late
 
 - **WHEN** the deletion of H's data has started
@@ -73,7 +78,7 @@ Until the deletion of its data starts, a command on the server's host SHALL brin
 
 ### Requirement: Deletion ends every way in
 
-Deleting a household SHALL revoke its sign-ins, share links, app passwords, access tokens and open invitations in the same transaction. An undo SHALL NOT make any of them valid again. Those of other households SHALL stay valid.
+Deleting a household SHALL revoke its sign-ins, share links, app passwords, access tokens and open invitations in the same transaction. This includes service accounts, sign-ins on a device that are not finished, and connected assistants. Mail and push messages that wait SHALL NOT be sent. An undo SHALL NOT make any of them valid again. Those of other households SHALL stay valid.
 
 #### Scenario: Links after an undo
 
