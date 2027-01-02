@@ -148,7 +148,7 @@ On a server with named lists, choose a list at the top. The picker groups your l
 
   ![Hub shows four pasted lines and the button Add 4 tasks](images/tasks/hub-paste.png)
 
-- For a weekly task, enter the task, select **Repeat weekly**, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Below its name a weekly task says who does it and when: **Overdue**, **Today**, **Tomorrow** or the date. Tick the box in front of a weekly task to see its next date. If nobody has the task, whoever ticks it takes it over.
+- For a weekly task, enter the task, select **Repeat weekly** below the field, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Below its name a weekly task says who does it and when: **Overdue**, **Today**, **Tomorrow** or the date. Tick the box in front of a weekly task to see its next date. If nobody has the task, whoever ticks it takes it over.
 - To fix a mistake, tap **…** beside a task, change it and tap **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
 - To put a task into another list, tap **…**, then **Move to …** and the list. Hub asks first if that changes who sees the task or whose it is.
 
