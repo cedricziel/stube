@@ -1,12 +1,16 @@
 //! The `[identity]` configuration section.
 
-use std::num::NonZeroU16;
-
 use serde::Deserialize;
 
 pub use crate::authn::ip::ForwardedHeader;
 
 use crate::oauth::clients::{APP_CALLBACK_PATH, APP_GENERAL_CALLBACK_PATH};
+
+/// Accepts any value for the old `household_purge_after_days` key.
+fn ignore_any<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    serde_json::Value::deserialize(deserializer)?;
+    Ok(true)
+}
 
 /// Who may create households through `POST /api/v1/households`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -26,9 +30,13 @@ pub enum HouseholdCreation {
 pub struct IdentityConfig {
     /// Who may create households.
     pub household_creation: HouseholdCreation,
-    /// Days a deleted household is kept before it is purged; at least 1, so
-    /// a deletion always has a grace period.
-    pub household_purge_after_days: NonZeroU16,
+    /// Whether the old `household_purge_after_days` key was set.
+    #[serde(
+        default,
+        rename = "household_purge_after_days",
+        deserialize_with = "ignore_any"
+    )]
+    pub legacy_purge_setting: bool,
     /// The forwarding header the proxies in `server.trusted_proxies` write
     /// (`x-forwarded-for` or `forwarded`); only that one is read.
     pub forwarded_header: ForwardedHeader,
@@ -327,7 +335,7 @@ impl Default for IdentityConfig {
     fn default() -> Self {
         Self {
             household_creation: HouseholdCreation::default(),
-            household_purge_after_days: NonZeroU16::MIN.saturating_add(29),
+            legacy_purge_setting: false,
             forwarded_header: ForwardedHeader::XForwardedFor,
             app_links: None,
             egress_deny: Vec::new(),
@@ -417,7 +425,7 @@ mod tests {
     fn household_creation_defaults_to_admins() {
         let empty: IdentityConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.household_creation, HouseholdCreation::Admins);
-        assert_eq!(empty.household_purge_after_days.get(), 30);
+        assert!(!empty.legacy_purge_setting);
         assert_eq!(empty, IdentityConfig::default());
         assert_eq!(empty.forwarded_header, ForwardedHeader::XForwardedFor);
         let deny: IdentityConfig =
@@ -447,15 +455,5 @@ mod tests {
         let anyone: IdentityConfig =
             serde_json::from_str(r#"{"household_creation":"anyone"}"#).unwrap();
         assert_eq!(anyone.household_creation, HouseholdCreation::Anyone);
-
-        for bad in [
-            r#"{"household_purge_after_days":0}"#,
-            r#"{"household_purge_after_days":65536}"#,
-        ] {
-            assert!(
-                serde_json::from_str::<IdentityConfig>(bad).is_err(),
-                "{bad}"
-            );
-        }
     }
 }

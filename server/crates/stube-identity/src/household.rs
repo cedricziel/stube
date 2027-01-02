@@ -6,7 +6,7 @@
 use stube_db::households::{Households, normalize_name};
 use stube_db::{Db, InstanceTx};
 use stube_sdk::{AccountId, HouseholdId, Role};
-use time::{Duration, OffsetDateTime};
+use time::{Date, Duration, OffsetDateTime};
 
 use crate::accounts::{AccountError, AccountKind, parse_role};
 use crate::oauth::token::REVOKED_SID_KEEP;
@@ -18,6 +18,9 @@ use crate::oauth::token::REVOKED_SID_KEEP;
 /// which every route that makes one keeps), with the 30 s `statement_timeout` of a database
 /// wait between them. Pages have no route limit: they read the household after the form.
 const RESTORE_AFTER: Duration = Duration::minutes(5);
+
+/// Days after a deletion before a household's data is deleted for good.
+pub const PURGE_AFTER_DAYS: i32 = 30;
 
 /// A household that is not deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +46,8 @@ pub struct DeletedHousehold {
     pub name: String,
     /// When it was deleted.
     pub deleted_at: OffsetDateTime,
+    /// The last whole day, in UTC, on which it can be brought back.
+    pub last_day: Date,
 }
 
 /// A member as the household lists it.
@@ -312,20 +317,23 @@ impl HouseholdStore {
     /// [`AccountError::Db`] when the database fails.
     pub async fn deleted(&self) -> Result<Vec<DeletedHousehold>, AccountError> {
         let mut tx = self.db.instance_tx().await?;
-        let rows: Vec<(HouseholdId, String, OffsetDateTime)> = sqlx::query_as(
-            "SELECT id, name, deleted_at FROM core.households \
-             WHERE deleted_at IS NOT NULL AND purge_started_at IS NULL \
+        let rows: Vec<(HouseholdId, String, OffsetDateTime, OffsetDateTime)> = sqlx::query_as(
+            "SELECT id, name, deleted_at, \
+                    greatest(deleted_at, tracked_since) + make_interval(days => $1 - 1) \
+             FROM core.households WHERE deleted_at IS NOT NULL AND purge_started_at IS NULL \
              ORDER BY deleted_at DESC, id DESC",
         )
+        .bind(PURGE_AFTER_DAYS)
         .fetch_all(tx.conn())
         .await?;
         tx.commit().await?;
         Ok(rows
             .into_iter()
-            .map(|(id, name, deleted_at)| DeletedHousehold {
+            .map(|(id, name, deleted_at, last)| DeletedHousehold {
                 id,
                 name,
                 deleted_at,
+                last_day: last.date(),
             })
             .collect())
     }

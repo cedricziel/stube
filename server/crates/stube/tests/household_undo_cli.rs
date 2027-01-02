@@ -35,8 +35,10 @@ async fn deleted_households_are_listed_with_their_day() {
     let cabin = households.create("Cabin").await.unwrap();
     let mut tx = test_db.db().instance_tx().await.unwrap();
     for sql in [
-        "UPDATE core.households SET deleted_at = '2027-01-01 12:00:00+00' WHERE name = 'Home'",
-        "UPDATE core.households SET deleted_at = '2027-01-03 12:00:00+00' WHERE name = 'Cabin'",
+        "UPDATE core.households SET deleted_at = '2027-01-01 12:00:00+00', \
+           tracked_since = '2027-01-01 12:00:00+00' WHERE name = 'Home'",
+        "UPDATE core.households SET deleted_at = '2027-01-03 12:00:00+00', \
+           tracked_since = '2027-01-03 12:00:00+00' WHERE name = 'Cabin'",
     ] {
         let q = sqlx::query(sql);
         q.execute(tx.conn()).await.unwrap();
@@ -45,7 +47,7 @@ async fn deleted_households_are_listed_with_their_day() {
     let listed = admin(test_db.url(), &["deleted-households"]);
     assert_eq!(listed.status.code(), Some(0), "{listed:?}");
     let expected = format!(
-        "{}  2027-01-03  Cabin\n{}  2027-01-01  Home\n",
+        "{}  2027-01-03  Cabin  2027-02-01\n{}  2027-01-01  Home  2027-01-30\n",
         cabin.id.uuid(),
         home.id.uuid()
     );
