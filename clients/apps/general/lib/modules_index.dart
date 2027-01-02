@@ -658,7 +658,7 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
     return StubeFilterField.withEscape(
       controller: _filter,
       onChanged: () => setState(() {}),
-      child: ListView(
+      child: StubeReadableList(
         children: <Widget>[
           if (rows.length > 1 || _filter.text.isNotEmpty)
             Padding(

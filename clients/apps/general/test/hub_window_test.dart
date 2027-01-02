@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/household_search_page.dart';
 import 'package:general/modules/hosted_module_page.dart';
+import 'package:general/modules_index.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -182,6 +183,8 @@ void main() {
         browser: 'Im Browser öffnen',
         signOut: 'Abmelden',
         greeting: 'Guten Morgen, Alex',
+        apps: 'Apps',
+        search: 'Im Haushalt suchen',
       ),
     ),
     (
@@ -196,6 +199,8 @@ void main() {
         browser: 'Open in browser',
         signOut: 'Sign out',
         greeting: 'Good morning, Alex',
+        apps: 'Modules',
+        search: 'Search household',
       ),
     ),
   ]) {
@@ -229,6 +234,45 @@ void main() {
         // The wheel works beside the column too.
         expect(tester.getRect(find.byType(ListView)).width, page(tester).width);
       });
+
+      for (final size in [phoneSize, macSize]) {
+        testWidgets(
+          'search_and_apps_have_a_readable_width_at_${size.width.round()}',
+          (tester) async {
+            await hub.open(tester, size: size, dark: dark, language: language);
+            // Both are pages above the whole window.
+            void readable(Type page) {
+              final list = find.descendant(
+                of: find.byType(page),
+                matching: find.byType(ListView),
+              );
+              final width = tester.getSize(list).width;
+              expect(width, size.width, reason: 'the wheel works beside it');
+              final field = tester.getRect(
+                find.descendant(of: list, matching: find.byType(TextField)),
+              );
+              expect(field.width, lessThanOrEqualTo(720));
+              expect(field.width, greaterThan(size == macSize ? 680 : 320));
+              expect(
+                field.center.dx,
+                moreOrLessEquals(size.width / 2, epsilon: 1),
+              );
+            }
+
+            await hub.show(tester, 'settings');
+            await tester.tap(find.text(words.apps));
+            await tester.pumpAndSettle();
+            readable(ModulesIndex);
+            Navigator.of(tester.element(find.byType(ModulesIndex))).pop();
+            await tester.pumpAndSettle();
+
+            await hub.show(tester, 'tasks');
+            await tester.tap(find.byTooltip(words.search));
+            await tester.pumpAndSettle();
+            readable(HouseholdSearchPage);
+          },
+        );
+      }
 
       testWidgets('a_status_page_has_buttons_of_their_own_width', (
         tester,
