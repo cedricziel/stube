@@ -19,13 +19,16 @@ use axum::Router;
 
 use axum::extract::{MatchedPath, Request};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
+use http::header::{AUTHORIZATION, CONTENT_LENGTH, WWW_AUTHENTICATE};
 use http::request::Parts;
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
-use stube_sdk::{AppPasswordVerifier, AuthMethods, CoreProblem, Principal, Problem, TokenVerifier};
+use stube_sdk::database::NamesFullStorage;
+use stube_sdk::{
+    AppPasswordVerifier, AuthMethods, CoreProblem, Principal, PrincipalKind, Problem, TokenVerifier,
+};
 use tracing::Instrument as _;
 
 use crate::cors::is_origin;
@@ -277,9 +280,12 @@ async fn authenticate(verifiers: &Verifiers, request: Request, next: Next) -> Re
         )
         .await
     };
+    // A guest, with a link or on the way to one, is not told whose storage is full.
+    let mut member = false;
     match found {
         Ok(None) => {}
         Ok(Some(principal)) => {
+            member = principal.kind() != PrincipalKind::Link;
             if entry.meta.counted_per_address
                 && let Err(limited) = unauthenticated.take()
             {
@@ -287,9 +293,26 @@ async fn authenticate(verifiers: &Verifiers, request: Request, next: Next) -> Re
             }
             parts.extensions.insert::<Principal>(principal);
         }
-        Err(refused) => return refused,
+        Err(refused) => return for_guest(refused),
     }
-    next.run(Request::from_parts(parts, body)).await
+    let response = next.run(Request::from_parts(parts, body)).await;
+    if member {
+        response
+    } else {
+        for_guest(response)
+    }
+}
+
+/// `response`, without which storage is full when it says that.
+fn for_guest(response: Response) -> Response {
+    if response.extensions().get::<NamesFullStorage>().is_none() {
+        return response;
+    }
+    let (mut parts, _dropped) = response.into_parts();
+    let bare = Problem::core(CoreProblem::InsufficientStorage).into_response();
+    parts.headers.remove(CONTENT_LENGTH);
+    parts.extensions.remove::<NamesFullStorage>();
+    Response::from_parts(parts, bare.into_body())
 }
 
 /// The principal of the request with `parts`, `None` for an anonymous one, or the
@@ -426,7 +449,7 @@ async fn settled(
     if !counts {
         return checking.await;
     }
-    tokio::spawn(checking.in_current_span())
+    tokio::spawn(stube_sdk::database::watch(checking).in_current_span())
         .await
         .unwrap_or_else(|error| {
             tracing::error!(%error, "a credential check did not finish");

@@ -615,6 +615,7 @@ fn require_manager(principal: &Principal) -> Result<(), Problem> {
 }
 
 fn reindex_write_problem(error: &sqlx::Error) -> Problem {
+    stube_sdk::database::note(error);
     let active_run = error.as_database_error().is_some_and(|database| {
         database.code().as_deref() == Some("23505")
             && database.constraint() == Some("search_reindex_active")

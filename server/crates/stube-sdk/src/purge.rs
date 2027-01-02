@@ -168,6 +168,7 @@ async fn require_empty(tx: &mut HouseholdTx, tables: &[(String, String)]) -> Res
     reason = "used as `map_err(internal)`, which passes the error by value"
 )]
 fn internal(error: sqlx::Error) -> Problem {
+    crate::database::note(&error);
     tracing::error!(%error, "module data purge failed");
     Problem::core(CoreProblem::Internal)
 }

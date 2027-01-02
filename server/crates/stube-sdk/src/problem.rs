@@ -244,6 +244,11 @@ impl Problem {
     /// A core problem with its fixed type, title and status.
     #[must_use]
     pub fn core(problem: CoreProblem) -> Self {
+        // A full database fails like anything else, and this is where every failure ends up.
+        if problem == CoreProblem::Internal && crate::database::full() {
+            return Self::core(CoreProblem::InsufficientStorage)
+                .with_extension("scope", crate::QuotaScope::Instance.as_str());
+        }
         Self::new(
             Cow::Borrowed(problem.type_uri()),
             problem.status(),
@@ -264,6 +269,7 @@ impl Problem {
             source = cause.source();
         }
         tracing::error!(error = %chain, "internal error");
+        crate::database::note(error);
         Self::core(CoreProblem::Internal)
     }
 
@@ -412,6 +418,13 @@ impl IntoResponse for Problem {
         // Serializing a map of strings and JSON values cannot fail.
         let body = serde_json::to_vec(&self).unwrap_or_default();
         let mut response = (self.0.status, body).into_response();
+        if self.0.type_ == CoreProblem::InsufficientStorage.type_uri()
+            && self.0.extensions.contains_key("scope")
+        {
+            response
+                .extensions_mut()
+                .insert(crate::database::NamesFullStorage);
+        }
         let headers = response.headers_mut();
         headers.extend(self.0.headers);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));

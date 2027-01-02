@@ -597,6 +597,7 @@ fn orphaned_name(name: &str) -> String {
 
 /// Maps the shared-name unique index to `409 files:name-conflict`.
 fn unique_name(error: &sqlx::Error) -> Problem {
+    stube_sdk::database::note(error);
     let taken = error
         .as_database_error()
         .and_then(|e| e.constraint())

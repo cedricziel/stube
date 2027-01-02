@@ -114,6 +114,7 @@ impl ModuleTxSource {
     reason = "used as `map_err(internal)`, which passes the error by value"
 )]
 fn internal(error: sqlx::Error) -> Problem {
+    stube_sdk::database::note(&error);
     tracing::error!(%error, "could not begin a household transaction");
     Problem::core(CoreProblem::Internal)
 }

@@ -63,7 +63,12 @@ fn failed() -> Problem {
 }
 
 // SQL diagnostics can include a contact's UID or a failing row.
-pub(crate) fn database_error(_: sqlx::Error) -> Problem {
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(database_error)`, which passes the error by value"
+)]
+pub(crate) fn database_error(error: sqlx::Error) -> Problem {
+    stube_sdk::database::note(&error);
     Problem::core(CoreProblem::Internal)
 }
 

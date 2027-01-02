@@ -268,6 +268,7 @@ fn problem(error: DbError) -> Problem {
     reason = "used as `map_err(internal)`, which passes the error by value"
 )]
 fn internal(error: sqlx::Error) -> Problem {
+    stube_sdk::database::note(&error);
     tracing::error!(%error, "household module choices failed");
     Problem::core(CoreProblem::Internal)
 }

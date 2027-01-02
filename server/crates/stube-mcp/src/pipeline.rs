@@ -390,6 +390,8 @@ pub fn jsonrpc_error(error: &PipelineError) -> Option<ErrorData> {
 pub async fn settle(
     call: impl Future<Output = Result<Output, PipelineError>>,
 ) -> (Result<CallToolResponse, ErrorData>, Option<Verdict>) {
+    // A tool call may run on a task of its own, outside the request that brought it.
+    let call = stube_sdk::database::watch(call);
     match AssertUnwindSafe(call).catch_unwind().await {
         Ok(result) => {
             let verdict = Verdict::of(&result);

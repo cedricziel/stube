@@ -726,6 +726,7 @@ impl AuthzError {
     #[doc(hidden)]
     #[must_use]
     pub fn of_wait(error: &sqlx::Error) -> Self {
+        crate::database::note(error);
         let code = error
             .as_database_error()
             .and_then(sqlx::error::DatabaseError::code);

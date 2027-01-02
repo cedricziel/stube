@@ -107,6 +107,11 @@ SHALL NOT be replayed to a retry.
 - **WHEN** a link has room for one file and four are submitted at once
 - **THEN** one is stored and the others return 507 urn:stube:problem:insufficient-storage, or 429 while that one is on the way
 
+#### Scenario: A storage is full
+
+- **WHEN** a submission does not fit because an account, the household or the server is full
+- **THEN** the guest gets 507 urn:stube:problem:insufficient-storage without a `scope`, which would say which of the three it is
+
 #### Scenario: Refused upload
 
 - **WHEN** a submission is refused because the link is full or the folder is locked

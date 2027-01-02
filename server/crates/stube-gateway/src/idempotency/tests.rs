@@ -1053,3 +1053,193 @@ mod layer {
             .await;
     }
 }
+
+/// A database that has no room, which PostgreSQL is asked to say (SQLSTATE 53100).
+mod full_database {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use axum::routing::{get, post};
+    use http::{Method, StatusCode};
+    use stube_db::testing::TestDb;
+    use stube_sdk::openapi::openapi::path::Operation;
+    use stube_sdk::principal::Jti;
+    use stube_sdk::problem::{CoreProblem, Problem};
+    use stube_sdk::{ClientId, Idempotency, Principal, RouteMeta, RouteSpec, ScopeLevel};
+
+    use crate::idempotency::PgIdempotency;
+    use crate::testing::{
+        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, send_body,
+    };
+    use crate::{RouteTable, Verifiers, with_error_rendering};
+
+    async fn save(db: stube_db::Db, full: Arc<AtomicBool>) -> Result<StatusCode, Problem> {
+        let mut tx = db.instance_tx().await.map_err(|e| Problem::internal(&e))?;
+        if full.load(Ordering::SeqCst) {
+            sqlx::query("DO $$ BEGIN RAISE SQLSTATE '53100'; END $$")
+                .execute(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
+        }
+        Ok(StatusCode::CREATED)
+    }
+
+    /// A guest reads that there is no room, and not whose storage is full: not on a link's
+    /// own routes, and not before there is a link, as when redeeming one.
+    #[tokio::test]
+    async fn only_a_member_is_told_which_storage_is_full() {
+        let test = TestDb::migrated().await.unwrap();
+        stube_db::migrate::migrate(test.db(), &[stube_identity::migrations()])
+            .await
+            .unwrap();
+        let household = stube_db::households::Households::new(test.db().clone())
+            .create("A")
+            .await
+            .unwrap()
+            .id;
+        let full = Arc::new(AtomicBool::new(true));
+        let module = TestModule::new("core", {
+            let db = test.db().clone();
+            move |c| {
+                for (path, scope) in [
+                    ("/listing", ScopeLevel::Read),
+                    ("/open", ScopeLevel::ExtraOnly),
+                ] {
+                    let (db, full) = (db.clone(), Arc::clone(&full));
+                    c.add(
+                        RouteSpec::new(
+                            1,
+                            Method::GET,
+                            path,
+                            get(move || save(db.clone(), Arc::clone(&full))),
+                            Operation::new(),
+                        )
+                        .with_meta(RouteMeta::rest(&Method::GET).with_scope(scope)),
+                    );
+                }
+            }
+        });
+        let member = crate::testing::user("alice", &["core:read"]).with_household_id(household);
+        let guest = Principal::mint_link(
+            "stube:core:link:018f0000-0000-7000-8000-000000000001"
+                .parse()
+                .unwrap(),
+            household,
+            Jti::new("link-1"),
+            ["core:read"].into_iter().collect(),
+        );
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(
+                FakeVerifier::default()
+                    .accept("alice", member)
+                    .accept("guest", guest),
+            ))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
+        let store: Arc<dyn Idempotency> =
+            Arc::new(PgIdempotency::new(test.db().clone(), crate::testing::sealer()).unwrap());
+        let app = with_error_rendering(
+            RouteTable::build(&contributions(vec![module]).unwrap())
+                .unwrap()
+                .router(
+                    &crate::testing::ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    &crate::testing::rate_limits(),
+                    &store,
+                ),
+        );
+
+        for (path, token, told) in [
+            ("/api/v1/listing", Some("Bearer alice"), true),
+            ("/api/v1/listing", Some("Bearer guest"), false),
+            ("/api/v1/open", None, false),
+        ] {
+            let headers: Vec<_> = token.map(|t| ("authorization", t)).into_iter().collect();
+            let (status, _, body) = send_body(app.clone(), "GET", path, &headers, "").await;
+            assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE, "{path}: {body}");
+            assert!(
+                body.contains(CoreProblem::InsufficientStorage.type_uri()),
+                "{body}"
+            );
+            assert_eq!(body.contains("scope"), told, "{path} {token:?}: {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_says_there_is_no_room_and_runs_again_once_there_is() {
+        let test = TestDb::migrated().await.unwrap();
+        stube_db::migrate::migrate(
+            test.db(),
+            &[stube_identity::migrations(), crate::migrations()],
+        )
+        .await
+        .unwrap();
+        let household = stube_db::households::Households::new(test.db().clone())
+            .create("A")
+            .await
+            .unwrap()
+            .id;
+        let full = Arc::new(AtomicBool::new(true));
+        let module = TestModule::new("files", {
+            let (db, full) = (test.db().clone(), Arc::clone(&full));
+            move |c| {
+                let (db, full) = (db.clone(), Arc::clone(&full));
+                c.add(RouteSpec::new(
+                    1,
+                    Method::POST,
+                    "/notes",
+                    post(move || save(db.clone(), Arc::clone(&full))),
+                    Operation::new(),
+                ));
+            }
+        });
+        let alice = crate::testing::user("alice", &["files:write"])
+            .with_household_id(household)
+            .with_client_id(ClientId::new("phone"));
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(FakeVerifier::default().accept("alice", alice)))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
+        let store: Arc<dyn Idempotency> =
+            Arc::new(PgIdempotency::new(test.db().clone(), crate::testing::sealer()).unwrap());
+        let app = with_error_rendering(
+            RouteTable::build(&contributions(vec![module]).unwrap())
+                .unwrap()
+                .router(
+                    &crate::testing::ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    &crate::testing::rate_limits(),
+                    &store,
+                ),
+        );
+        let send = || {
+            send_body(
+                app.clone(),
+                "POST",
+                "/api/files/v1/notes",
+                &[
+                    ("authorization", "Bearer alice"),
+                    ("idempotency-key", "\"one\""),
+                ],
+                "text",
+            )
+        };
+
+        let (status, _, body) = send().await;
+        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE, "{body}");
+        assert!(
+            body.contains(CoreProblem::InsufficientStorage.type_uri()),
+            "{body}"
+        );
+        assert!(body.contains(r#""scope":"instance""#), "{body}");
+
+        full.store(false, Ordering::SeqCst);
+        let (status, headers, body) = send().await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert!(!headers.contains_key("idempotency-replayed"));
+    }
+}
