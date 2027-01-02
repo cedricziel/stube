@@ -4,6 +4,8 @@ export interface Playable {
   readonly title: string;
   readonly artists: string;
   readonly album: string;
+  /** The album's id, where the song has one. */
+  readonly albumId: string | undefined;
   readonly artwork: string | null;
 }
 

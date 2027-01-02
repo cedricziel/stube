@@ -32,6 +32,8 @@ interface Options {
   status?: () => number | Promise<number>;
   route?: string;
   artwork?: string;
+  /** The songs of the list belong to no album. */
+  single?: boolean;
 }
 
 function open({
@@ -40,6 +42,7 @@ function open({
   status = () => 200,
   route = "/album/" + album.id,
   artwork,
+  single = false,
 }: Options = {}) {
   const head = async () => new Response(null, { status: await status() });
   const ctx = createTestContext({
@@ -55,7 +58,9 @@ function open({
       "GET /api/music/v1/tracks": {
         items: tracks.map((item) => ({
           ...item,
-          album: { id: id("album", 2), title: "Salt Road", artwork: null },
+          album: single
+            ? null
+            : { id: id("album", 2), title: "Salt Road", artwork: null },
         })),
       },
       [stream(1)]: head,
@@ -633,15 +638,63 @@ test("the_host_is_told_what_plays_and_can_steer_it", async () => {
   expect(told()).not.toHaveProperty("next");
 });
 
-test("the_album_of_the_song_stays_when_the_host_asks_for_it", async () => {
-  const { ctx, press, playing } = open();
-  await press("Play album");
-  await playing(1);
+test("the_song_is_in_view_on_its_album_when_the_host_asks_for_it", async () => {
+  const { ctx, el, ui, press, playing } = open();
+  el.style.height = "340px";
+  await press("Play Sage");
+  await playing(3);
   const show = () => lastPlaying(ctx)?.show();
-  show();
-  expect(ctx.route.path).toBe("/album/" + album.id);
+  const inView = () =>
+    vi.waitFor(() => {
+      const row = ui.getByText("Sage", { selector: ".track *" });
+      const song = row.closest(".track")?.getBoundingClientRect();
+      const view = el.querySelector(".view")?.getBoundingClientRect();
+      if (!song || !view) throw new Error("no list");
+      expect(row.closest(".held")).not.toBeNull();
+      expect(song.top).toBeGreaterThanOrEqual(view.top);
+      expect(song.bottom).toBeLessThanOrEqual(view.bottom + 0.5);
+    });
 
   ctx.navigate("/artists");
+  await vi.waitFor(() => {
+    expect(el.querySelector(".track")).toBeNull();
+  });
   show();
-  expect(ctx.route.path).toBe("/track/" + id("track", 1));
+  expect(ctx.route.path).toBe("/album/" + album.id);
+  await inView();
+
+  // The album is open already, at its top.
+  el.querySelector(".view")?.scrollTo(0, 0);
+  const opened = ctx.calls.navigate.length;
+  show();
+  await inView();
+  expect(ctx.calls.navigate).toHaveLength(opened);
+});
+
+test("a_song_without_an_album_opens_by_itself_when_the_host_asks_for_it", async () => {
+  const { ctx, press, playing } = open({ route: "/tracks", single: true });
+  await press("Play Sage");
+  await playing(3);
+  ctx.navigate("/artists");
+  lastPlaying(ctx)?.show();
+  expect(ctx.route.path).toBe("/track/" + id("track", 3));
+});
+
+test("the_big_button_keeps_its_light_icon_under_the_pointer", async () => {
+  const { player, press, playing } = open();
+  await press("Play album");
+  await playing(1);
+  const button = player().getByRole("button", { name: "Pause" });
+  const style = getComputedStyle(button);
+  await userEvent.unhover(button);
+  await vi.waitFor(() => {
+    expect(button.getAnimations()).toHaveLength(0);
+  });
+  const { color, backgroundColor } = style;
+  await userEvent.hover(button);
+  await vi.waitFor(() => {
+    expect(style.backgroundColor).not.toBe(backgroundColor);
+    expect(button.getAnimations()).toHaveLength(0);
+  });
+  expect(style.color).toBe(color);
 });
