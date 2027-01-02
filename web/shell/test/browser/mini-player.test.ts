@@ -16,6 +16,8 @@ import {
   sessionFixture,
   shellFixture,
 } from "../fixtures.ts";
+// Loaded here, not while a test waits for it.
+import "../../src/dock/MiniPlayer.svelte";
 
 const files = filesFixture();
 const app = (id: string, name: string) => ({

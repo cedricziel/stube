@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../../../packages/ui/test/axe.ts";
 import NotificationTray from "../../src/dock/NotificationTray.svelte";
+// Loaded here, not while a test waits for it.
+import "../../src/dock/NotificationList.svelte";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {

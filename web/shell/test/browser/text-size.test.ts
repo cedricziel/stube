@@ -3,6 +3,8 @@ import { cdp } from "vitest/browser";
 import "@stube/tokens/tokens.css";
 import "../../src/shell.css";
 import { reflectTextSize } from "../../src/context/services.ts";
+// Loaded here, not while a test waits for it.
+import "../../src/boot/boot.ts";
 
 const root = document.documentElement;
 const scale = () => Number(root.style.getPropertyValue("--text-scale"));
