@@ -81,9 +81,9 @@ impl ContributionValidator for TagSubjectValidator {
         let mut errors = Vec::new();
         for (module, subject) in all.get::<Box<dyn TagSubject>>() {
             let original = subject.original_type();
-            let is_type = original
-                .split_once('/')
-                .is_some_and(|(owner, _)| is_own_type(owner, original));
+            let is_type = original.split_once('/').is_some_and(|(owner, kind)| {
+                GlobalId::from_parts(owner, kind, uuid::Uuid::now_v7()).is_ok()
+            });
             let reason = if !is_own_type(module, subject.object_type()) {
                 format!("the object type must be `{module}/<type>`")
             } else if !is_type {
@@ -171,6 +171,11 @@ mod tests {
         for (wrong, reason) in [
             (&[("files/file", "photos/asset")], "must be `photos/<type>`"),
             (&[("photos/asset", "file")], "`file` is no object type"),
+            (&[("photos/asset", "/file")], "`/file` is no object type"),
+            (
+                &[("photos/asset", "Files/file")],
+                "`Files/file` is no object type",
+            ),
             (&[("photos/asset", "photos/asset")], "is itself made from"),
         ] {
             let found = reasons(wrong);

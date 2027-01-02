@@ -228,7 +228,10 @@ async fn forms(
     let originals: Vec<GlobalId> = hidden
         .filter_map(|place| place.subject.parse().ok())
         .collect();
-    let made = handle.objects()?.made_from(principal, &originals).await?;
+    // What is made from an object of the wanted type has another type.
+    let may_be_made = |id: &&GlobalId| only.kind.is_none() || !only.holds(id);
+    let asked: Vec<GlobalId> = originals.iter().filter(may_be_made).cloned().collect();
+    let made = handle.objects()?.made_from(principal, &asked).await?;
     let itself = originals.into_iter().map(|id| (id.clone(), id));
     let others = itself.chain(made);
     let others = others.map(|(original, form)| (original.to_string(), form));
