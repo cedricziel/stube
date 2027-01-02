@@ -114,13 +114,17 @@
     justify-content: flex-end;
     min-height: calc(var(--space-16) * 4);
     overflow: hidden;
-    border-radius: var(--radius-lg);
     background: var(--media);
     color: var(--on-media);
   }
-  .cover[data-plain] {
-    background: var(--accent);
-    color: var(--on-accent);
+  /* Without a picture there is nothing to make room for. */
+  .frame .cover[data-plain] {
+    min-height: 0;
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+  .cover[data-plain] .caption {
+    padding-block: var(--space-6);
   }
   img {
     position: absolute;
@@ -136,7 +140,7 @@
     gap: var(--space-3);
     align-items: flex-end;
     justify-content: space-between;
-    padding: var(--space-10) var(--space-4) var(--space-4);
+    padding: var(--space-10) var(--space-6) var(--space-4);
   }
   /* Dark enough behind every line for white text on a white photo. */
   .cover:not([data-plain]) .caption {
@@ -193,6 +197,9 @@
   .cover:not([data-plain]) :is(.initials > span, .all) {
     border: 1px solid var(--on-media);
   }
+  .narrow > .people {
+    padding-inline: var(--space-6);
+  }
   .narrow .cover {
     min-height: calc(var(--space-10) * 5);
   }
@@ -205,5 +212,9 @@
     .narrow p {
       min-height: 3lh;
     }
+  }
+  /* An album without a picture is nearly always an empty one, which has nothing to say here. */
+  .frame .cover[data-plain] p {
+    min-height: 0;
   }
 </style>

@@ -252,7 +252,7 @@ Choose **Open album** to check the photos. Only **Download album** starts a tran
 Current `main`, unreleased: Photos on the web can download photos you can see.
 
 - **Photos you pick.** Choose **Select**, pick up to 500 photos, then choose **Download** in the bar above them.
-- **An album.** Open the album and choose **Download album**. On a narrow screen it is in **More album actions** (⋯), with **Edit album** or **Leave album**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
+- **An album.** Open the album, then choose **More album actions** (⋯) and **Download album**. Anyone who can see the album can do this, not only its owner. It is not offered for an album that shows no photos.
 
 On iPhone, iPad or Mac, if your assistant suggested an album, open **Hub → Photos → Albums → Review from assistant** within two minutes. Check the server, account and household. Compare the full album ID with the assistant’s choice, especially when titles match. **Cancel** returns to Albums. **Open album** checks access again and opens the album without downloading it. If the suggestion is unavailable, check your account and ask for a new suggestion.
 
@@ -271,7 +271,7 @@ Photos says what is coming, below the buttons, for example "Downloading 12 items
 
 ![Synthetic photos selected on the web, with what Download says](images/photos-getting-started/download-selection-web.png)
 
-![A synthetic album with Download album](images/photos-getting-started/download-album-web.png)
+![A synthetic album after choosing Download album](images/photos-getting-started/download-album-web.png)
 
 One photo or video you pick is saved as the file itself, not as a ZIP. A Live Photo is saved as its photo and then its video.
 

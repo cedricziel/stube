@@ -7,6 +7,8 @@ import "../../../../../../web/packages/tokens/dist/typography.css";
 
 async function show(
   width: number,
+  cover:
+    string | null = "stube:photos:asset:01a2b519-71ee-7348-8375-98a210f9ff25",
 ): Promise<{ cover: DOMRect; people: DOMRect }> {
   const container = document.createElement("div");
   container.style.width = `${String(width)}px`;
@@ -16,11 +18,12 @@ async function show(
     props: {
       api: {
         fetch: () => new Promise<Response>(() => undefined),
-        mediaUrl: () => "data:,",
+        mediaUrl: () =>
+          "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==",
       } as ApiAccess,
       title: "Summer",
-      cover: null,
-      contents: "Jul 12, 2026 · 2 photos",
+      cover,
+      contents: cover ? "Jul 12, 2026 · 2 photos" : "",
       people: ["Ada", "Bo"],
       everyone: false,
     },
@@ -47,6 +50,15 @@ it("a_wide_window_has_the_people_on_a_256_px_cover", async () => {
   expect(cover.height).toBe(256);
   expect(people.bottom).toBeLessThanOrEqual(cover.bottom);
 });
+
+it.each([358, 900])(
+  "an_album_without_a_cover_has_a_low_top_at_%i_px",
+  async (width) => {
+    const { cover } = await show(width, null);
+
+    expect(cover.height).toBeLessThan(100);
+  },
+);
 
 it("the_title_takes_focus_from_the_page_without_a_ring", async () => {
   await show(900);

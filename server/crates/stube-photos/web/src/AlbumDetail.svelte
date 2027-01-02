@@ -52,6 +52,7 @@
     api,
     signal,
     id,
+    sidebar = false,
     onback,
     openFile,
     onannounce,
@@ -68,6 +69,8 @@
     api: ApiAccess;
     signal: AbortSignal;
     id: string | null;
+    /** The sidebar leads back to the albums, so the page does not. */
+    sidebar?: boolean;
     onback: () => void;
     /** Opens a Files file by its global id in the app that shows it. */
     openFile: (fileId: string) => Promise<void>;
@@ -271,6 +274,17 @@
 
   let sharing: { show: () => void } | undefined = $state();
   let leaving: { ask: () => Promise<void> } | undefined = $state();
+  // The window is named after the open album too, for its title line and its place in the dock.
+  const photos = windowTexts.timeline.photos;
+  const named = $derived.by(() =>
+    album ? `${photos} · ${album.title}` : photos,
+  );
+  $effect(() => {
+    ctx.window.setTitle(named);
+  });
+  $effect(() => () => {
+    ctx.window.setTitle(photos);
+  });
   /** What the page and the menu of the album both offer. */
   const offered = $derived.by(() =>
     status === "ready" && album
@@ -281,7 +295,7 @@
       : [],
   );
 
-  /** Below the compact breakpoint there is room for Add photos and Share; the rest goes into a menu. */
+  /** Below the compact breakpoint the way back is an icon, and the row reaches into the margins. */
   let width = $state(0);
   const narrow = $derived(width > 0 && width < 496);
   function measured(node: HTMLElement): (() => void) | undefined {
@@ -465,12 +479,14 @@
   {@attach measured}
 >
   <div class={["head", { narrow }]} data-album-actions>
-    {#if narrow}
-      <span>
-        <IconButton label={texts.back} icon="chevron-left" onclick={onback} />
+    {#if !sidebar}
+      <span class="back">
+        {#if narrow}
+          <IconButton label={texts.back} icon="chevron-left" onclick={onback} />
+        {:else}
+          <Button variant="quiet" onclick={onback}>{texts.back}</Button>
+        {/if}
       </span>
-    {:else}
-      <Button variant="quiet" onclick={onback}>{texts.back}</Button>
     {/if}
     {#if album && offered.includes("add") && offersAdding(album)}
       <Button
@@ -482,15 +498,6 @@
       </Button>
     {/if}
     {#if album && offered.includes("edit")}
-      {#if !narrow}
-        <Button
-          onclick={() => {
-            editing = true;
-          }}
-        >
-          {labels.edit}
-        </Button>
-      {/if}
       {#if offered.includes("share")}
         <ShareAlbum
           bind:this={sharing}
@@ -516,7 +523,6 @@
         id={album.id}
         title={album.title}
         notShown={album.not_shown_to_others}
-        button={!narrow}
         behind={!!album.owner && !!names?.size && !names.has(album.owner)}
         onleft={() => {
           onannounce(texts.left(album?.title));
@@ -524,13 +530,12 @@
         }}
       />
     {/if}
-    {#if narrow && album && more.length > 0}
+    {#if album && more.length > 0}
       <span>
         <MenuButton label={texts.moreActions} icon="more" items={more} />
       </span>
     {/if}
-    <!-- Last, so that it moves none of the buttons when the photos arrive. On a phone the menu starts
-         it, and only what comes of it shows here. -->
+    <!-- The menu starts it; only what comes of it shows here. -->
     {#if album && offered.includes("download")}
       <Download
         bind:this={download}
@@ -539,28 +544,30 @@
         target={{ album: album.id }}
         label={labels.download}
         locale={ctx.session.locale}
-        opener={narrow ? menuButton : undefined}
+        opener={menuButton}
       />
     {/if}
   </div>
   {#if status === "loading"}
     <div class="state"><Spinner label={texts.loading} /></div>
   {:else if status === "ready" && album}
-    <AlbumCover
-      {api}
-      title={album.title}
-      cover={album.cover ?? null}
-      contents={withNews(
-        whole
-          ? contentsLine(listed, ctx.session.locale, texts)
-          : totalsLine(totals, ctx.session.locale, texts),
-        totals,
-        windowTexts,
-      )}
-      {people}
-      everyone={album.audience?.everyone === true}
-      bind:heading
-    />
+    <div class="top">
+      <AlbumCover
+        {api}
+        title={album.title}
+        cover={album.cover ?? null}
+        contents={withNews(
+          whole
+            ? contentsLine(listed, ctx.session.locale, texts)
+            : totalsLine(totals, ctx.session.locale, texts),
+          totals,
+          windowTexts,
+        )}
+        {people}
+        everyone={album.audience?.everyone === true}
+        bind:heading
+      />
+    </div>
     {#if album.role !== "owner" && ownerName}<p class="owner">
         {texts.sharedBy(ownerName)}
       </p>{/if}
@@ -695,10 +702,13 @@
   }
   .head {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
     gap: var(--space-2);
     align-items: center;
     justify-content: flex-end;
+    /* Kept while the album loads, so that nothing under it moves. */
+    min-block-size: var(--control-md);
   }
   /* The row reaches into the side margins, so that it is one row at 320 px too; what is said below
      it stays in line with the page. */
@@ -711,8 +721,13 @@
     padding-inline: var(--space-3);
   }
   /* The way back on one side, what one can do with the album on the other. */
-  .head > :global(:first-child) {
+  .back {
     margin-inline-end: auto;
+  }
+  /* The cover reaches both sides of the page. */
+  .top {
+    flex: none;
+    margin-inline: calc(-1 * var(--space-6));
   }
   .title {
     margin: 0;

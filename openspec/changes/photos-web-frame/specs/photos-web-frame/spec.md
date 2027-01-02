@@ -16,7 +16,7 @@ A window wider than 720 px SHALL show a sidebar with Timeline, Favourites and Ar
 
 ### Requirement: Albums in the sidebar
 
-The sidebar SHALL show "All albums", at most 12 of the person's albums with cover, name and item count, and at most 12 albums shared with them with what is new, those with something new first and each group in the server's order. An open album without a row SHALL mark "All albums".
+The sidebar SHALL show "All albums", at most 12 of the person's albums with cover, name and item count, and at most 12 albums shared with them with what is new, those with something new first and each group in the server's order. A long name SHALL take two lines, and SHALL be whole in the row's tooltip. An open album without a row SHALL mark "All albums".
 
 #### Scenario: Many albums
 

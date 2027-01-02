@@ -11,6 +11,11 @@ import {
   problem,
 } from "./albums-helpers.ts";
 import { A, day, label, viewer } from "./album-remove-helpers.ts";
+import {
+  albumActions,
+  chooseAction,
+  offersAction,
+} from "./album-action-helpers.ts";
 
 beforeAll(polyfillDialog);
 
@@ -63,10 +68,15 @@ function server(shares: unknown[] = [share(OWN_SHARE, BEA)], owner = SAM) {
 }
 
 const leave = async () => {
-  await fireEvent.click(
-    await screen.findByRole("button", { name: "Leave album" }),
-  );
-  return screen.findByRole("dialog", { name: "Leave album" });
+  await chooseAction("Leave album");
+  const dialog = await screen.findByRole("dialog", { name: "Leave album" });
+  // The dialog is there first; what leaving means is looked up behind it.
+  await waitFor(() => {
+    expect(
+      within(dialog).getByRole("button", { name: "Leave" }),
+    ).toHaveProperty("disabled", false);
+  });
+  return dialog;
 };
 
 describe("A shared album as its viewer sees it", () => {
@@ -75,8 +85,8 @@ describe("A shared album as its viewer sees it", () => {
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
     await screen.findByRole("listbox", { name: "Photos in this album" });
 
-    expect(screen.queryByRole("button", { name: "Edit album" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Leave album" })).not.toBeNull();
+    await offersAction("Leave album");
+    expect(albumActions()).not.toContain("Edit album");
 
     const view = await viewer(1, label(1));
     for (const name of [
@@ -124,10 +134,8 @@ describe("A shared album as its viewer sees it", () => {
       assets: () => pageOf([day(1)]),
     });
 
-    expect(
-      await screen.findByRole("button", { name: "Edit album" }),
-    ).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "Leave album" })).toBeNull();
+    await offersAction("Edit album");
+    expect(albumActions()).not.toContain("Leave album");
     expect(screen.queryByText(/Shared by/)).toBeNull();
   });
 });
@@ -279,9 +287,7 @@ describe("Leaving a shared album", () => {
     };
     const { app, deleted } = server([other]);
 
-    await fireEvent.click(
-      await screen.findByRole("button", { name: "Leave album" }),
-    );
+    await chooseAction("Leave album");
 
     await waitFor(() => {
       expect(app.ctx.calls.navigate).toEqual([

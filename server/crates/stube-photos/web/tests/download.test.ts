@@ -20,6 +20,11 @@ import {
   photo,
   problem,
 } from "./albums-helpers.ts";
+import {
+  albumActions,
+  chooseAction,
+  offersAction,
+} from "./album-action-helpers.ts";
 
 const made = (extra: Record<string, unknown> = {}) => ({
   download: "/api/photos/v1/downloads/tok-1",
@@ -366,9 +371,7 @@ describe("Download on the album screen", () => {
     });
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
 
-    await fireEvent.click(
-      await screen.findByRole("button", { name: "Download album" }),
-    );
+    await chooseAction("Download album");
 
     await waitFor(() => {
       expect(links).toHaveLength(1);
@@ -385,9 +388,7 @@ describe("Download on the album screen", () => {
     });
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
 
-    expect(
-      await screen.findByRole("button", { name: "Download album" }),
-    ).not.toBeNull();
+    await offersAction("Download album");
   });
 
   it("an_album_that_shows_no_photos_offers_no_download", async () => {
@@ -399,7 +400,7 @@ describe("Download on the album screen", () => {
     await screen.findByText("Photos added to it show up here.");
 
     await vi.dynamicImportSettled();
-    expect(screen.queryByRole("button", { name: "Download album" })).toBeNull();
+    expect(albumActions()).not.toContain("Download album");
   });
 
   it("the_hub_offers_no_download_for_an_album", async () => {
@@ -409,10 +410,10 @@ describe("Download on the album screen", () => {
       assets: photosIn(2),
     });
     await screen.findByRole("heading", { level: 1, name: "Album 1" });
-    await screen.findByRole("button", { name: /Edit/ });
+    await offersAction("Edit album");
 
     await vi.dynamicImportSettled();
-    expect(screen.queryByRole("button", { name: "Download album" })).toBeNull();
+    expect(albumActions()).not.toContain("Download album");
   });
 });
 

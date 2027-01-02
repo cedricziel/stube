@@ -1242,6 +1242,10 @@
 {/snippet}
 
 <style>
+  .select {
+    display: flex;
+    justify-content: flex-end;
+  }
   .photos {
     display: flex;
     flex-direction: column;

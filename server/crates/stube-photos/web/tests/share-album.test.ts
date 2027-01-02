@@ -5,6 +5,7 @@ import { features } from "../src/features.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { A, held, settle } from "./album-remove-helpers.ts";
 import { album, detailOf, json, open, pageOf } from "./albums-helpers.ts";
+import { offersAction } from "./album-action-helpers.ts";
 
 beforeAll(() => {
   polyfillDialog();
@@ -524,7 +525,7 @@ describe("The share screen of an album", () => {
       owner: "stube:core:account:0190aa00-0000-7000-8000-0000000000a1",
     });
 
-    await screen.findByRole("button", { name: "Leave album" });
+    await offersAction("Leave album");
 
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
   });
@@ -533,7 +534,7 @@ describe("The share screen of an album", () => {
     features.sharing = false;
     server();
 
-    await screen.findByRole("button", { name: "Edit album" });
+    await offersAction("Edit album");
 
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
   });

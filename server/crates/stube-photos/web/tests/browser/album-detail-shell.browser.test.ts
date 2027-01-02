@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { back, focusedAfterBack } from "./album-head.ts";
 
 const gid = (n: number) =>
   `stube:photos:album:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -116,8 +117,6 @@ const presentTile = (n: number): HTMLElement => {
   return found;
 };
 const heading = () => document.querySelector<HTMLElement>("h1");
-const back = () =>
-  page.getByRole("button", { name: "Back to Albums", exact: true });
 
 describe.each([
   ["desktop", 1280],
@@ -141,9 +140,9 @@ describe.each([
     expect(ctx.calls.navigate.at(-1)?.path).toBe(path(2));
     expect(document.body.textContent).toContain("About album 2");
 
-    await userEvent.click(back());
+    await userEvent.click(back(width));
     await waitFor(() => {
-      expect(document.activeElement).toBe(tileOf(2));
+      expect(document.activeElement).toBe(focusedAfterBack(width, tileOf(2)));
     });
     tileOf(1)?.focus();
     await userEvent.keyboard(" ");
@@ -167,10 +166,10 @@ describe.each([
       expect(heading()?.textContent).toBe("Album 1");
     });
 
-    await userEvent.click(back());
+    await userEvent.click(back(width));
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(tileOf(1));
+      expect(document.activeElement).toBe(focusedAfterBack(width, tileOf(1)));
     });
   });
 
@@ -198,10 +197,13 @@ describe.each([
     });
     expect(lists).toHaveLength(0);
 
-    await userEvent.click(back());
+    await userEvent.click(back(width));
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(tileOf(2));
+      expect(document.activeElement).toBe(focusedAfterBack(width, tileOf(2)));
+    });
+    await waitFor(() => {
+      expect(tileOf(2)).not.toBeNull();
     });
     expect(lists).toHaveLength(1);
   });
@@ -212,11 +214,14 @@ describe.each([
       expect(heading()?.textContent).toBe("Album 3");
     });
 
-    await userEvent.click(back());
+    await userEvent.click(back(width));
 
     await waitFor(() => {
       expect(document.activeElement).toBe(
-        document.querySelector("[data-albums-heading]"),
+        focusedAfterBack(
+          width,
+          document.querySelector("[data-albums-heading]"),
+        ),
       );
     });
     expect(tileOf(3)).toBeNull();
@@ -232,11 +237,14 @@ describe.each([
       expect(document.activeElement).toBe(heading());
     });
 
-    await userEvent.click(back());
+    await userEvent.click(back(width));
 
     await waitFor(() => {
       expect(document.activeElement).toBe(
-        document.querySelector("[data-albums-heading]"),
+        focusedAfterBack(
+          width,
+          document.querySelector("[data-albums-heading]"),
+        ),
       );
     });
   });
