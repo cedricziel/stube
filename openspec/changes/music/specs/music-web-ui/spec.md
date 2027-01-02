@@ -119,12 +119,12 @@ The module SHALL register a background surface `player` that the shell keeps for
 
 ### Requirement: Mini-player controls
 
-The mini-player SHALL show artwork, title and artist and offer play/pause, previous, next, seek with elapsed and remaining time, volume, shuffle, repeat, a queue popover and an action that opens or focuses a Music window at the current track, and SHALL integrate with the Media Session API for operating-system media controls.
+The mini-player SHALL show artwork, title and artist and offer play/pause, previous, next, seek with elapsed and remaining time, volume, shuffle, repeat, a queue popover and an action that opens or focuses a Music window at the current track's album, and SHALL integrate with the Media Session API for operating-system media controls.
 
 #### Scenario: Open in Music
 
 - **WHEN** no Music window is open and the member activates the mini-player's title
-- **THEN** a Music window opens at the current track
+- **THEN** a Music window opens at the album of the current track, with the track marked and in view, or at the track when it has no album
 
 #### Scenario: Media keys
 

@@ -30,7 +30,13 @@
   import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
   import { artworkUrl } from "./artwork.ts";
-  import { clock, lasting, type Now, type PlayerHandle } from "./player.ts";
+  import {
+    clock,
+    lasting,
+    type Now,
+    type Playable,
+    type PlayerHandle,
+  } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
   let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } =
@@ -99,6 +105,7 @@
         title: track.title ?? "",
         artists: names(track.artists),
         album: track.album?.title ?? (from?.discs ? from.title : "") ?? "",
+        albumId: track.album?.id ?? (from?.discs ? from.id : undefined),
         artwork: track.album?.artwork ?? from?.artwork ?? null,
       })),
       start,
@@ -142,6 +149,18 @@
 
   /** The list they came from, and what they opened one after another from there. */
   let trail: string[] = [];
+  /** The song to bring into view once its album is on screen. */
+  let sought = $state.raw<{ albumId: string; song: string }>();
+  $effect(() => {
+    const wanted = sought;
+    if (wanted?.albumId !== id || loading) return;
+    const row = `.track[data-item="${CSS.escape(wanted.song)}"]`;
+    sought = undefined;
+    // A window that was away has no size before the next frame.
+    requestAnimationFrame(() => {
+      view.querySelector(row)?.scrollIntoView({ block: "nearest" });
+    });
+  });
   function goBack() {
     ctx.navigate(trail.at(-2) ?? "/" + collection);
   }
@@ -788,10 +807,11 @@
     bind:this={player}
     {ctx}
     onnow={(next?: Now) => (now = next)}
-    onshow={(track: string) => {
-      // What shows it already stays as they left it.
-      if (id !== track && !albumTracks.some((item) => item.id === track))
-        ctx.navigate("/track/" + track);
+    onshow={({ id: song, albumId }: Playable) => {
+      const opened = albumId ?? song;
+      if (id !== opened)
+        ctx.navigate((albumId ? "/album/" : "/track/") + opened);
+      sought = albumId ? { albumId, song } : undefined;
     }}
   />
 </section>

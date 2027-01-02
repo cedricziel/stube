@@ -14,8 +14,8 @@
   }: {
     ctx: ModuleContext;
     onnow: (now?: Now) => void;
-    /** Shows the track `id`, which they asked for outside this window. */
-    onshow: (id: string) => void;
+    /** Shows the song, which they asked for outside this window. */
+    onshow: (song: Playable) => void;
   } = $props();
   const t = texts().player;
   let audio: HTMLAudioElement;
@@ -59,7 +59,7 @@
               },
             }),
             show: () => {
-              onshow(current.id);
+              onshow(current);
             },
           }
         : null,
@@ -443,6 +443,7 @@
   }
   .transport > :global(.main:hover) {
     background: var(--accent-hover);
+    color: var(--on-accent);
   }
   .seek {
     grid-area: seek;
