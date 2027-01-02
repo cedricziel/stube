@@ -73,6 +73,7 @@
   /** Every photo found, empty while only those among the results are known. */
   let photos = $state<Hit[]>([]);
   let morePhotos = $state(false);
+  let moreAlbums = $state(false);
   let pending = $state(false);
   let failure = $state("");
   /** How much of the results is shown, and whether the search has any beyond that. */
@@ -153,7 +154,7 @@
           return [
             ...rows,
             {
-              key: "photos",
+              key: `all:${id}`,
               group,
               app: id,
               item: { photos: morePhotos ? null : photos.length },
@@ -166,13 +167,18 @@
             ]
           : rows;
       }),
-      ...((only === "photos" && photos.length > 0 ? morePhotos : hasMore)
+      ...((
+        only === "photos" && photos.length > 0
+          ? morePhotos || moreAlbums
+          : hasMore
+      )
         ? [{ key: "more", group: "", item: { more: true } as const }]
         : []),
     ];
   });
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
+  const goesOn = $derived(options.some((option) => option.key === "more"));
 
   const client = $derived(createApiClient<paths>(shell.api));
   const fresh = () => new Details(shell.api, shell.locale, new SvelteMap());
@@ -229,8 +235,7 @@
       const counted = await counts;
       for (const hit of page.items) {
         // A wide page can hold more than is wanted.
-        if (limit > want && missing === 0 && counted(hit))
-          return { items, more: true };
+        if (missing === 0 && counted(hit)) return { items, more: true };
         items.push(hit);
         if (counted(hit)) missing -= 1;
       }
@@ -274,6 +279,7 @@
     signal.throwIfAborted();
     photos = pictures.items.filter((hit) => hit.type === PHOTO);
     morePhotos = pictures.more;
+    moreAlbums = named.more;
     albums = named.items.filter((hit) => hit.type === ALBUM);
     results = found.items.filter((hit) => hit.type !== ALBUM);
     hasMore = found.more || named.more;
@@ -313,13 +319,13 @@
     try {
       await ask(
         query.trim(),
-        among
-          ? { ...wanted, photos: wanted.photos + FIRST.photos }
-          : {
-              ...wanted,
-              results: wanted.results + STEP,
-              albums: wanted.albums + STEP,
-            },
+        {
+          ...wanted,
+          albums: wanted.albums + STEP,
+          ...(among
+            ? { photos: wanted.photos + FIRST.photos }
+            : { results: wanted.results + STEP }),
+        },
         signal,
       );
     } catch {
@@ -335,7 +341,7 @@
     active =
       next < 0 ? Math.max(0, Math.min(active, options.length - 1)) : next;
     more = "idle";
-    ended = !options.some((option) => option.key === "more");
+    ended = !goesOn;
     await tick();
     reveal();
   }
@@ -363,6 +369,7 @@
     albums = [];
     photos = [];
     morePhotos = false;
+    moreAlbums = false;
     only = "all";
     failure = "";
     hasMore = false;
@@ -634,7 +641,7 @@
       <p class="empty">{failure}</p>
     {:else if !options.length}
       <p class="empty">{t.launcher.noMatch(query.trim())}</p>
-    {:else if ended}
+    {:else if ended && !goesOn}
       <p class="empty">{t.launcher.end}</p>
     {/if}
     {#if reading && searched && !pending && !failure && (only === "all" || only === "photos")}

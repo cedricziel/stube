@@ -684,11 +684,20 @@ describe("launcher panel", () => {
       ...trip[0],
       id: `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
     }));
-    showLauncher(answer([], many), withModules);
+    const files = paged(() => many);
+    showLauncher(
+      (url) => (url.includes("type=photos") ? answer([], [])(url) : files(url)),
+      withModules,
+    );
     typeQuery("Marienplatz");
-    await expect
-      .poll(() => document.querySelectorAll("[role=option]").length)
-      .toBeGreaterThan(29);
+    const rows = () => document.querySelectorAll("[role=option]").length;
+    await expect.poll(rows).toBeGreaterThan(8);
+    while (moreRow()) {
+      const before = rows();
+      await userEvent.click(moreRow() ?? document.body);
+      await expect.poll(rows).toBeGreaterThan(before);
+    }
+    expect(rows()).toBeGreaterThan(29);
     const dialog = document.querySelector("dialog");
     const hints = document.querySelector("dialog .keys");
     if (!dialog || !hints) throw new Error("no hints");
@@ -1142,5 +1151,88 @@ describe("launcher photos", () => {
     await expect.poll(shownNotes).toBe(12);
     expect(titles()).toEqual(named(0, 4));
     expect(moreRow()).toBeUndefined();
+  });
+
+  const notes = (count: number) =>
+    Array.from({ length: count }, (_, n) => ({
+      ...trip[0],
+      id: `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
+      title: `Note ${String(n)}.md`,
+    }));
+  const shownNotes = () =>
+    texts("[role=option]").filter((text) => text.startsWith("Note ")).length;
+  /** A search with a list of its own for photos, for albums and for everything. */
+  const lists =
+    (found: { photos?: unknown[]; albums?: unknown[]; all: unknown[] }) =>
+    (url: string) => {
+      const type = new URL(url, "https://stube.test").searchParams.get("type");
+      const list =
+        type === "photos/asset"
+          ? found.photos
+          : type === "photos/album"
+            ? found.albums
+            : found.all;
+      return paged(() => list ?? [])(url.replace(/&type=[^&]*/, ""));
+    };
+  const filter = (name: string) =>
+    userEvent.click(
+      page.getByRole("radiogroup").getByText(name, { exact: true }),
+    );
+
+  it("shows_all_photos_beside_the_app_of_the_same_name", async () => {
+    showLauncher(
+      mixed(() => titled(38)),
+      withModules,
+    );
+    typeQuery("Photos");
+    await expect.poll(() => titles()).toEqual(named(0, 4));
+    expect(texts("[role=option]")[0]).toBe("Photos");
+
+    await userEvent.click(allRow() ?? document.body);
+
+    await expect.poll(() => titles()).toEqual(named(0, 38));
+    expect(chosenRow()).toContain("Photo 4");
+  });
+
+  it("offers_further_albums_among_the_photos", async () => {
+    const albums = Array.from({ length: 6 }, (_, n) => ({
+      ...album,
+      id: album.id.replace(/5$/, String(n)),
+      title: `Album ${String(n)}`,
+    }));
+    const shownAlbums = () =>
+      texts("[role=option]").filter((text) => /^Album \d/.test(text)).length;
+    await shown(lists({ photos: titled(5), albums, all: titled(3) }));
+    await filter("Photos");
+    expect(shownAlbums()).toBe(4);
+
+    await userEvent.click(moreRow() ?? document.body);
+
+    await expect.poll(shownAlbums).toBe(6);
+    expect(titles()).toEqual(named(0, 5));
+    expect(moreRow()).toBeUndefined();
+  });
+
+  it("adds_twenty_results_however_many_there_are", async () => {
+    const photos = titled(60);
+    await shown(lists({ photos, all: [...photos, ...notes(300)] }));
+    for (const count of [28, 48, 68, 88, 108]) {
+      await userEvent.click(moreRow() ?? document.body);
+      await expect.poll(shownNotes).toBe(count);
+    }
+  });
+
+  it("says_that_all_are_shown_only_where_nothing_more_is_offered", async () => {
+    await shown(
+      lists({ photos: titled(130), all: [...titled(3), ...notes(30)] }),
+    );
+    await userEvent.click(allRow() ?? document.body);
+    await userEvent.click(moreRow() ?? document.body);
+    await expect.poll(status).toBe("All results shown.");
+
+    await filter("All");
+
+    expect(moreRow()).toBeDefined();
+    expect(status()).toBe("");
   });
 });
