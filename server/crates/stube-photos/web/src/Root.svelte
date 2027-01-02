@@ -28,6 +28,7 @@
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
   import Lazy from "./Lazy.svelte";
+  import { showInFiles } from "./asset.ts";
   import DayHeading from "./DayHeading.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import {
@@ -1792,6 +1793,24 @@
           ]
         : []),
       ...menuOf(actionsOn([asset], asset.id)),
+      ...(members
+        ? [
+            {
+              id: "files",
+              label: texts.details.showInFiles,
+              onselect: () =>
+                void showInFiles(
+                  ctx.api,
+                  asset,
+                  ctx.signal,
+                  (id) => ctx.objects.open(id),
+                  () => {
+                    ctx.toast(texts.details.filesFailed, { kind: "error" });
+                  },
+                ),
+            },
+          ]
+        : []),
     ];
   });
 

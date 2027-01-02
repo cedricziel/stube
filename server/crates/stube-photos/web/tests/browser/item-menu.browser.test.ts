@@ -27,12 +27,18 @@ const photo = (n: number) => ({
   thumbhash: null,
   thumb_v: "1",
 });
+const FILE = "stube:files:file:00000000-0000-7000-8000-000000000009";
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), {
     headers: { "content-type": "application/json", etag: '"x"' },
   });
 
-async function open(route: string, role = "owner") {
+async function open(
+  route: string,
+  role = "owner",
+  read: () => Response | Promise<Response> = () =>
+    json({ source: { file: FILE } }),
+) {
   await page.viewport(1280, 800);
   const element = document.createElement("div");
   document.body.append(element);
@@ -41,6 +47,12 @@ async function open(route: string, role = "owner") {
     route,
   });
   const writes: { path: string; body: unknown }[] = [];
+  const reads: string[] = [];
+  const opened: unknown[] = [];
+  ctx.objects.open = (target) => {
+    opened.push(target);
+    return Promise.resolve();
+  };
   ctx.api.fetch = (target, init) => {
     const url = new URL(target, location.origin);
     if (init?.method && init.method !== "GET") {
@@ -62,6 +74,10 @@ async function open(route: string, role = "owner") {
       return Promise.resolve(
         json({ items: [photo(1), photo(2)], next_cursor: null }),
       );
+    if (/\/v1\/assets\/[^/]+$/.test(url.pathname)) {
+      reads.push(url.pathname);
+      return Promise.resolve(read());
+    }
     if (/\/albums\/[^/]+$/.test(url.pathname))
       return Promise.resolve(
         json({
@@ -87,7 +103,15 @@ async function open(route: string, role = "owner") {
   await waitFor(() => {
     expect(tiles()).toHaveLength(2);
   });
-  return { writes, toasts };
+  return {
+    writes,
+    toasts,
+    reads,
+    opened,
+    close: () => {
+      ctx.window.close();
+    },
+  };
 }
 
 const tiles = () => [
@@ -138,6 +162,7 @@ describe("The menu of an item", () => {
       "Add to album",
       "Favourite F",
       "Archive",
+      "Show in Files",
     ]);
     await choose(/^\s*Favourite/);
     await waitFor(() => {
@@ -288,6 +313,7 @@ describe("The menu of an item", () => {
       "Set as album cover",
       "Add to album",
       "Favourite F",
+      "Show in Files",
       "Remove from album",
     ]);
     expect(menu()?.querySelector('[role="separator"]')).not.toBeNull();
@@ -306,5 +332,66 @@ describe("The menu of an item", () => {
 
     expect(offered()).not.toContain("Set as album cover");
     expect(offered()).not.toContain("Remove from album");
+  });
+
+  it.each(["/", `/albums/${encodeURIComponent(ALBUM)}`])(
+    "shows_the_file_of_that_photo_at_%s_and_reads_it_only_then",
+    async (route) => {
+      const { reads, opened, toasts } = await open(route);
+      await rightClick(1);
+      expect(reads).toEqual([]);
+
+      await choose(/Show in Files/);
+
+      await waitFor(() => {
+        expect(opened).toEqual([FILE]);
+      });
+      expect(reads).toEqual([
+        "/api/photos/v1/assets/00000000-0000-7000-8000-000000000002",
+      ]);
+      expect(toasts).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["the_read_fails", "/", () => new Response(null, { status: 500 })],
+    ["no_file_is_named", "/", () => json({ source: null })],
+    [
+      "the_read_fails_in_an_album",
+      `/albums/${encodeURIComponent(ALBUM)}`,
+      () => new Response(null, { status: 500 }),
+    ],
+  ])("says_so_and_stays_when_%s", async (_, route, read) => {
+    const { opened, toasts } = await open(route, "owner", read);
+    await rightClick(0);
+
+    await choose(/Show in Files/);
+
+    await waitFor(() => {
+      expect(toasts).toEqual(["Files couldn't open this file"]);
+    });
+    expect(opened).toEqual([]);
+    expect(tiles()).toHaveLength(2);
+  });
+
+  it("opens_nothing_once_its_window_is_closed", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const { opened, toasts, close } = await open(
+      "/",
+      "owner",
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await rightClick(0);
+    await choose(/Show in Files/);
+    close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    answer(json({ source: { file: FILE } }));
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(opened).toEqual([]);
+    expect(toasts).toEqual([]);
   });
 });
