@@ -301,6 +301,18 @@ abstract class TasksTexts {
 
   /// A day given as `2026-12-31`.
   String day(String date);
+
+  /// That a task comes back every week, beside who does it and when.
+  String get weekly;
+
+  /// When a task is due: on [date], which is past.
+  String overdue(String date);
+
+  /// When a task is due: this day.
+  String get today;
+
+  /// When a task is due: the next day.
+  String get tomorrow;
 }
 
 /// English.
@@ -547,4 +559,12 @@ class EnglishTasksTexts extends TasksTexts {
   String listName(String name, {required bool private, String? first}) => name;
   @override
   String day(String date) => date;
+  @override
+  String get weekly => 'Weekly';
+  @override
+  String overdue(String date) => 'Overdue · $date';
+  @override
+  String get today => 'Today';
+  @override
+  String get tomorrow => 'Tomorrow';
 }

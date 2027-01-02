@@ -266,6 +266,14 @@ class GermanTasksTexts extends TasksTexts {
 
   @override
   String day(String date) => date.split('-').reversed.join('.');
+  @override
+  String get weekly => 'Jede Woche';
+  @override
+  String overdue(String date) => 'Überfällig · $date';
+  @override
+  String get today => 'Heute';
+  @override
+  String get tomorrow => 'Morgen';
 }
 
 /// German with "Sie": only the texts that differ.
