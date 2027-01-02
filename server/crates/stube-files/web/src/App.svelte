@@ -1141,6 +1141,7 @@
     if (past && shownFolder !== null) paneEl?.scrollTo({ top: 0 });
   });
   // A finger scrolls on past the list's end; the keys get there with its last item.
+  let landed: number | null = null;
   $effect(() => {
     const pane = paneEl;
     if (!past || !pane) return;
@@ -1152,6 +1153,7 @@
       if (!item) return;
       const last = item.getAttribute("aria-posinset") === String(shown.length);
       pane.scrollTop = last ? pane.scrollHeight : 0;
+      landed = last ? pane.scrollTop : null;
     };
     // The list moves to another item after this has heard the key.
     const onkeydown = () => requestAnimationFrame(follow);
@@ -1842,6 +1844,15 @@
   /** What the bar offers for the selected items. */
   const offered = $derived(actionsOn(chosenItems));
   const moveAction = $derived(offered.find((action) => action.id === "move"));
+  // Whoever is at the end stays there when what is below the list changes: who can see the folder
+  // and whether its items can be moved are answered late.
+  const below = $derived([shared.line, moveAction?.label].join("\n"));
+  $effect(() => {
+    const pane = paneEl;
+    if (!past || below === "" || pane?.scrollTop !== landed) return;
+    pane.scrollTop = pane.scrollHeight;
+    landed = pane.scrollTop;
+  });
   const editAction = $derived(
     offered.find((action) => action.id === "edit-note"),
   );
