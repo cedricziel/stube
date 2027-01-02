@@ -70,7 +70,7 @@ test("says in words and colour which tasks are due", async () => {
     chore("far", "2028-02-01"),
   ]);
   await view.findByText("late");
-  const due = [...container.querySelectorAll("li small")].map((meta) =>
+  const due = [...container.querySelectorAll("li small:has(em)")].map((meta) =>
     meta.textContent.replace(/\s+/g, " ").trim(),
   );
   expect(due).toEqual([

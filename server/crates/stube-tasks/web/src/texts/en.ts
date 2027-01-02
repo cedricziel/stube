@@ -128,8 +128,11 @@ export const en = {
     done: "Complete",
     takeOver: "Complete and take over",
     undo: "Undo",
-    /** The same button for a screen reader. */
-    named: (action: string, name: string) => `${action} ${name}`,
+    /** The box before the task, for a screen reader. */
+    named: (name: string, takeOver: boolean) =>
+      `${takeOver ? "Complete and take over" : "Complete"} ${name}`,
+    /** Under a weekly task that nobody has. */
+    takes: "Whoever completes it takes it over.",
     onPhone: (done: boolean): string =>
       done
         ? "Reopen it in your reminders or calendar app."

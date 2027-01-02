@@ -103,7 +103,7 @@ test("a right click on a task opens its actions", async () => {
 test("the menu names an action as the row does", async () => {
   const { view } = await start();
   expect(
-    view.getByRole("button", { name: "Complete and take over Bins" }),
+    view.getByRole("checkbox", { name: "Complete and take over Bins" }),
   ).toBeTruthy();
   await rightClick(view.getByText("Bins"));
   expect(offered()[0]).toBe("Complete and take over");

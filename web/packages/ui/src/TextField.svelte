@@ -8,6 +8,8 @@
 
   interface Props extends Omit<HTMLInputAttributes, "value" | "id" | "type"> {
     label: string;
+    /** Only names the field for a screen reader, where a placeholder says it in sight. */
+    hideLabel?: boolean;
     value?: string;
     /** Text-like types only: `bind:value` stays a string. */
     type?:
@@ -33,6 +35,7 @@
 
   let {
     label,
+    hideLabel = false,
     value = $bindable(""),
     type = "text",
     rows,
@@ -64,7 +67,7 @@
 </script>
 
 <div class="field">
-  <label for={id}>{label}</label>
+  <label for={id} class={{ hidden: hideLabel }}>{label}</label>
   {#if rows === undefined}
     <input
       {...rest}
@@ -97,6 +100,7 @@
 
 <style>
   .field {
+    position: relative;
     display: grid;
     gap: var(--space-1);
     font: var(--type-body);
@@ -106,6 +110,14 @@
   label {
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
+  }
+  .hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .input {
     box-sizing: border-box;

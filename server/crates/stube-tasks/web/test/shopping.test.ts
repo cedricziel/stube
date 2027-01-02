@@ -49,7 +49,7 @@ test("shopping_phone_shows_confirmed_state", async () => {
   const view = phone(fetch);
   await view.findByText(/except guests/i);
   await fireEvent.click(
-    await view.findByRole("button", { name: "Complete Milk" }),
+    await view.findByRole("checkbox", { name: "Complete Milk" }),
   );
   const retry = await view.findByText("Retry");
   expect(view.queryByText("Completed (1)")).toBeNull();
@@ -83,8 +83,8 @@ test("asks_for_200_rows_at_once", async () => {
     ctx: { ...ctx, api: { ...api, fetch } },
   });
   const view = within(container);
-  await view.findByRole("button", { name: "Complete Bread" });
-  view.getByRole("button", { name: "Complete Milk" });
+  await view.findByRole("checkbox", { name: "Complete Bread" });
+  view.getByRole("checkbox", { name: "Complete Milk" });
   const limits = (kind: string) =>
     asked
       .map((path) => new URL(path, "http://stube.test"))
@@ -149,12 +149,12 @@ test("two_members_confirm_purchase", async () => {
   await alex.findByText("Milk");
   const sam = phone(fetch, "sam");
   await fireEvent.click(
-    await sam.findByRole("button", { name: "Complete Milk" }),
+    await sam.findByRole("checkbox", { name: "Complete Milk" }),
   );
   await sam.findByText("Completed (1)");
   expect(alex.queryByText("Completed (1)")).toBeNull();
   await press(alex, "Refresh");
-  await alex.findByRole("button", { name: "Undo Milk" });
+  await alex.findByRole("checkbox", { name: "Complete Milk", checked: true });
 });
 
 test("in-flight add retains its key through a failed refresh", async () => {

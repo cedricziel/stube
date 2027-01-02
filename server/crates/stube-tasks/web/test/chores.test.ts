@@ -97,7 +97,7 @@ test("weekly_chore_on_two_phones", async () => {
   await alex.findByText(meta("Weekly · Sam · Dec 29"));
   const second = phone(sam);
   await fireEvent.click(
-    await second.findByRole("button", { name: "Complete Bins" }),
+    await second.findByRole("checkbox", { name: "Complete Bins" }),
   );
   await second.findByText(meta("Weekly · Sam · Jan 5"));
   await press(alex, "Refresh");
@@ -108,7 +108,8 @@ test("denied_chore_clears_names", async () => {
   const home = household();
   const view = home.phone(sam);
   await view.findByText("Your list is empty.");
-  await fireEvent.click(view.getByLabelText("Repeat weekly"));
+  view.getByLabelText("Task").focus();
+  await fireEvent.click(await view.findByLabelText("Repeat weekly"));
   await fireEvent.click(view.getByRole("combobox", { name: "Assigned to" }));
   await view.findByRole("option", { name: "Sam" });
   home.revoke();
@@ -162,7 +163,7 @@ test("a departed member requires explicit takeover", async () => {
   const view = render(Root, { ctx: { ...ctx, api: { ...ctx.api, fetch } } });
   await view.findByText(meta("Weekly · Unassigned · Dec 29"));
   await fireEvent.click(
-    view.getByRole("button", { name: "Complete and take over Bins" }),
+    view.getByRole("checkbox", { name: "Complete and take over Bins" }),
   );
   expect(body).toBe(JSON.stringify({ due_on: "2026-12-29", take_over: true }));
 });

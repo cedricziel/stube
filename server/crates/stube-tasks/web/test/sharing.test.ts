@@ -257,15 +257,9 @@ test("opens without Save when I can only see it", async () => {
   view.getByText(/Weekly · Bert/);
   view.getByText("Keys");
   expect(view.queryByText(/in your reminders or calendar app\.$/)).toBeNull();
-  for (const name of [
-    /^Complete/,
-    /^Edit/,
-    /^Undo/,
-    "Add",
-    "Share",
-    "Clear completed",
-  ])
+  for (const name of [/^Edit/, "Add", "Share", "Clear completed"])
     expect(view.queryByRole("button", { name })).toBeNull();
+  expect(view.queryByRole("checkbox")).toBeNull();
   expect(view.queryByLabelText("Task")).toBeNull();
   expect(await offered(view)).not.toContain("Recently deleted");
   await view.findByRole("button", { name: "Leave list" });
@@ -276,12 +270,9 @@ test("changes tasks of others, and does not rename their list", async () => {
   const { view, press, dialog } = start({ ...others, people: [ANNA] });
   await view.findByText("You and Anna can see the tasks in this list.");
   view.getByText(/Anna can share it with more people/);
-  view.getByRole("button", { name: "Complete Boxes" });
+  view.getByRole("checkbox", { name: "Complete Boxes" });
   view.getByText("Tick it off in your reminders or calendar app.");
-  const icon = view
-    .getByRole("button", { name: "Undo Van" })
-    .querySelector("use");
-  expect(icon?.getAttribute("href")).toMatch(/#icon-undo$/);
+  view.getByRole("checkbox", { name: "Complete Van", checked: true });
   expect(await offered(view)).not.toContain("Edit list");
   await press("Recently deleted");
   (await dialog()).getByText(

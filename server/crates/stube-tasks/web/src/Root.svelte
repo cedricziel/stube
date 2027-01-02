@@ -23,13 +23,7 @@
     provideUiTexts,
     type UiTexts,
   } from "@stube/ui";
-  import {
-    changes,
-    completeWord,
-    listName,
-    onPhone,
-    type Menus,
-  } from "./item-actions.ts";
+  import { changes, listName, onPhone, type Menus } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
   import Recent from "./Recent.svelte";
   import TaskEditor from "./TaskEditor.svelte";
@@ -192,6 +186,9 @@
   let changed = $state("");
   let focusNext = $state<string>();
   let notice = $state.raw<Notice>();
+  /** The list whose sentence about who sees it is open on a phone. */
+  let told = $state<string>();
+  let ticked = $state.raw<{ id: string; to: boolean }>();
   let message = $state("");
   /** The task that `message` says is gone. */
   let missing: string | undefined;
@@ -245,6 +242,13 @@
   }
   let rows = $state<Row[]>();
   let label = $state("");
+  /** Somebody is at the field for a new task, which shows its choices. */
+  let adding = $state(false);
+  let adder: HTMLElement | undefined = $state();
+  /** After the click: what it was aimed at does not move away under it. */
+  function leaveAdder(event: Event) {
+    if (!event.composedPath().includes(adder as EventTarget)) adding = false;
+  }
   /** Several tasks pasted at once, one on each line. */
   let many = $state<string>();
   const items = $derived(many === undefined ? [] : pastedItems(many));
@@ -269,7 +273,7 @@
     if (blocked || !selected || !items.length || tooMuch) return;
     const { signal } = ctx;
     const body = { labels: items, list_id: selected.id };
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/shopping/batch", {
           params: { header },
@@ -462,36 +466,45 @@
       if (current === generation) reading = false;
     }
   }
-  function submit(item?: Row) {
+  async function complete(row: Row) {
+    if (blocked) return;
+    const { signal } = ctx;
+    const params = { path: { id: row.id } };
+    const write = { item: row, gone };
+    if ("checked" in row) {
+      const body = { checked: !row.checked, revision: row.revision };
+      await send(
+        (header) =>
+          client.PUT("/api/tasks/v1/shopping/{id}/checked", {
+            params: { ...params, header },
+            body,
+            signal,
+          }),
+        write,
+      );
+    } else {
+      const body = { due_on: row.due_on, take_over: row.assignee === null };
+      await send(
+        (header) =>
+          client.POST("/api/tasks/v1/chores/{id}/complete", {
+            params: { ...params, header },
+            body,
+            signal,
+          }),
+        write,
+      );
+    }
+  }
+  /** Its box shows what was asked until the answer is there, and then what the list says. */
+  async function check(row: Row) {
+    ticked = { id: row.id, to: !isDone(row) };
+    await complete(row);
+    ticked = undefined;
+  }
+  function add() {
     if (blocked || !selected) return;
     const { signal } = ctx;
     const list_id = selected.id;
-    if (item && "checked" in item) {
-      const body = { checked: !item.checked, revision: item.revision };
-      send(
-        (header) =>
-          client.PUT("/api/tasks/v1/shopping/{id}/checked", {
-            params: { path: { id: item.id }, header },
-            body,
-            signal,
-          }),
-        { item, gone },
-      );
-      return;
-    }
-    if (item) {
-      const body = { due_on: item.due_on, take_over: item.assignee === null };
-      send(
-        (header) =>
-          client.POST("/api/tasks/v1/chores/{id}/complete", {
-            params: { path: { id: item.id }, header },
-            body,
-            signal,
-          }),
-        { item, gone },
-      );
-      return;
-    }
     const text = label.trim();
     const person = mine ? ctx.session.accountId : assignee;
     if (!text) return;
@@ -508,7 +521,7 @@
     };
     if (!weekly) {
       const body = { label: text, list_id };
-      send(
+      void send(
         (header) =>
           client.POST("/api/tasks/v1/shopping", {
             params: { header },
@@ -521,7 +534,7 @@
     }
     if (!due || !person) return;
     const body = { title: text, due_on: due, assignee: person, list_id };
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/chores", {
           params: { header },
@@ -560,7 +573,7 @@
         assignee: draft.assignee ?? ctx.session.accountId ?? "",
         revision,
       };
-      send(
+      void send(
         (header) =>
           client.PUT("/api/tasks/v1/chores/{id}", {
             params: { ...params, header },
@@ -571,7 +584,7 @@
       );
     } else {
       const body = { label: draft.name, revision };
-      send(
+      void send(
         (header) =>
           client.PUT("/api/tasks/v1/shopping/{id}", {
             params: { ...params, header },
@@ -612,7 +625,7 @@
             params: { ...params, header },
             signal,
           });
-    send(remove, {
+    void send(remove, {
       item: row,
       gone,
       focus: "[data-undo]",
@@ -674,7 +687,7 @@
       },
     };
     if ("title" in row)
-      send(
+      void send(
         (header) =>
           client.POST("/api/tasks/v1/chores/{id}/move", {
             params: { ...params, header },
@@ -684,7 +697,7 @@
         write,
       );
     else
-      send(
+      void send(
         (header) =>
           client.POST("/api/tasks/v1/shopping/{id}/move", {
             params: { ...params, header },
@@ -709,7 +722,7 @@
   function clearCompleted() {
     if (!selected) return;
     const list = selected.id;
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/shopping/clear-completed", {
           params: { header },
@@ -742,7 +755,7 @@
         params: { path: { id: deletion }, header },
         signal: ctx.signal,
       });
-    send(restore, {
+    void send(restore, {
       gone: t.problems.undoGone,
       done: () => false,
     });
@@ -757,7 +770,7 @@
   }
   function restoreList(list: List) {
     restoring = false;
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/lists/{id}/restore", {
           params: { path: { id: list.id }, header },
@@ -798,7 +811,7 @@
         params: { path: { id }, query: { revision }, header },
         signal: ctx.signal,
       });
-    send(remove, {
+    void send(remove, {
       list: true,
       gone: t.problems.listAlreadyGone,
       done: () => {
@@ -822,7 +835,7 @@
         params: { path: { id }, header },
         signal: ctx.signal,
       });
-    send(end, {
+    void send(end, {
       gone: t.problems.notShared,
       done: () => {
         notice = { text: t.did.left(list.name) };
@@ -834,7 +847,7 @@
   }
   function takeOver({ id, name }: List) {
     taking = undefined;
-    send(
+    void send(
       (header) =>
         client.POST("/api/tasks/v1/lists/{id}/take-over", {
           params: { path: { id }, header },
@@ -855,7 +868,7 @@
     const name = title.trim();
     const made = kind;
     if (editing === "new")
-      send(
+      void send(
         (header) =>
           client.POST("/api/tasks/v1/lists", {
             params: { header },
@@ -875,7 +888,7 @@
       editing = undefined;
     } else {
       const { id, revision } = editing;
-      send(
+      void send(
         (header) =>
           client.PUT("/api/tasks/v1/lists/{id}", {
             params: { path: { id }, header },
@@ -908,7 +921,7 @@
     notice = undefined;
     focusNext = undefined;
     const header = { "Idempotency-Key": '"' + crypto.randomUUID() + '"' };
-    void save({
+    return save({
       ...write,
       send: async () => {
         const reply = await answered(ask(header));
@@ -1085,6 +1098,12 @@
     if (!document.hidden) void refresh();
   }}
 />
+<svelte:window
+  onclick={leaveAdder}
+  onkeyup={(event: KeyboardEvent) => {
+    if (event.key === "Tab") leaveAdder(event);
+  }}
+/>
 <section aria-label={t.page} bind:this={root} {@attach formAboveKeyboard}>
   {#if denied}
     <p role="alert">{t.lists.denied}</p>
@@ -1257,7 +1276,29 @@
               size="sm"
             />
             <span>
-              <span class="sentence">
+              <span class="short">
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  aria-expanded={told === selected.id}
+                  aria-describedby="{uid}-seen"
+                  onclick={() => {
+                    told = told === selected.id ? undefined : selected.id;
+                  }}
+                >
+                  {t.groups[
+                    mine ? "you" : isChosen(selected) ? "people" : "household"
+                  ]}
+                  <Icon
+                    name={told === selected.id ? "chevron-up" : "chevron-down"}
+                    size="sm"
+                  />
+                </Button>
+              </span>
+              <span
+                id="{uid}-seen"
+                class={["sentence", { told: told === selected.id }]}
+              >
                 {#if mine}
                   {t.audience.you(!looks)}
                 {:else if isChosen(selected)}
@@ -1267,11 +1308,6 @@
                 {:else}
                   {t.audience.edit(!!(own.length || chosen.length))}
                 {/if}
-              </span>
-              <span class="short" aria-hidden="true">
-                {t.groups[
-                  mine ? "you" : isChosen(selected) ? "people" : "household"
-                ]}
               </span>
               {#if ownerless(selected)}
                 {t.audience.ownerless(looks && !mine, !!selected.can_take_over)}
@@ -1347,10 +1383,12 @@
         {:else if selected && !looks}
           <form
             data-new
+            bind:this={adder}
+            onfocusin={() => (adding = true)}
             onpaste={(e) => void paste(e)}
             onsubmit={(e) => {
               e.preventDefault();
-              if (many === undefined) submit();
+              if (many === undefined) add();
               else addMany();
             }}
           >
@@ -1378,6 +1416,7 @@
               <div class="grow">
                 <TextField
                   label={t.task.label}
+                  hideLabel
                   placeholder={t.task.placeholder}
                   maxlength={200}
                   disabled={blocked}
@@ -1393,32 +1432,34 @@
               >
                 {t.task.add}
               </Button>
-              <div class="details">
-                <Checkbox
-                  label={t.task.weekly}
-                  disabled={blocked}
-                  bind:checked={weekly}
-                />
-                {#if weekly}
-                  <TextField
-                    type="date"
-                    label={t.task.due}
-                    min="0001-01-01"
-                    max="9999-12-31"
-                    required
+              {#if adding || weekly || label.trim()}
+                <div class="details">
+                  <Checkbox
+                    label={t.task.weekly}
                     disabled={blocked}
-                    bind:value={due}
+                    bind:checked={weekly}
                   />
-                  {#if !mine}
-                    <Select
-                      label={t.task.assigned}
-                      {options}
+                  {#if weekly}
+                    <TextField
+                      type="date"
+                      label={t.task.due}
+                      min="0001-01-01"
+                      max="9999-12-31"
+                      required
                       disabled={blocked}
-                      bind:value={assignee}
+                      bind:value={due}
                     />
+                    {#if !mine}
+                      <Select
+                        label={t.task.assigned}
+                        {options}
+                        disabled={blocked}
+                        bind:value={assignee}
+                      />
+                    {/if}
                   {/if}
-                {/if}
-              </div>
+                </div>
+              {/if}
             {/if}
           </form>
         {:else if !selected && !reading && !stale}
@@ -1493,7 +1534,6 @@
                 {const title = $derived(
                   "title" in item ? item.title : item.label,
                 )}
-                {const action = $derived(completeWord(item))}
                 <li
                   data-item={looks || edited?.id === item.id
                     ? undefined
@@ -1532,6 +1572,29 @@
                       oncancel={() => void closeEditor()}
                     />
                   {:else}
+                    {const why = $derived(
+                      item.repeats_on_phone
+                        ? onPhone(item)
+                        : "assignee" in item && item.assignee === null
+                          ? t.complete.takes
+                          : undefined,
+                    )}
+                    {#if !looks}
+                      <Checkbox
+                        label={t.complete.named(
+                          title,
+                          why === t.complete.takes,
+                        )}
+                        hideLabel
+                        checked={ticked?.id === item.id ? ticked.to : done}
+                        disabled={blocked ||
+                          !!editing ||
+                          !!edited ||
+                          !!item.repeats_on_phone}
+                        aria-describedby={why && `${uid}-why-${item.id}`}
+                        onchange={() => void check(item)}
+                      />
+                    {/if}
                     <span class={{ done }}>
                       <b>{title}</b>
                       {#if "title" in item}
@@ -1548,43 +1611,22 @@
                           {t.task.due_on(
                             mine ? undefined : name(item.assignee),
                           )}<em class={when.tone}>{when.text}</em>
-                        </small>{/if}{#if item.repeats_on_phone && !looks}<small
-                          id="{uid}-phone-{item.id}"
+                        </small>{/if}{#if why && !looks}<small
+                          id="{uid}-why-{item.id}"
                         >
-                          {onPhone(item)}
+                          {why}
                         </small>{/if}
                     </span>
                     {#if !looks}
-                      <div class="actions">
-                        <Button
-                          variant="quiet"
-                          disabled={blocked ||
-                            !!editing ||
-                            !!edited ||
-                            !!item.repeats_on_phone}
-                          aria-label={t.complete.named(action, title)}
-                          aria-describedby={item.repeats_on_phone
-                            ? `${uid}-phone-${item.id}`
-                            : undefined}
-                          onclick={() => {
-                            submit(item);
-                          }}
-                        >
-                          <Icon
-                            name={done ? "undo" : "check"}
-                            size="sm"
-                          />{action}
-                        </Button>
-                        <IconButton
-                          icon="more"
-                          label={t.editNamed(title)}
-                          data-edit={item.id}
-                          disabled={blocked || !!editing || !!edited}
-                          onclick={() => {
-                            editTask(item);
-                          }}
-                        />
-                      </div>
+                      <IconButton
+                        icon="more"
+                        label={t.editNamed(title)}
+                        data-edit={item.id}
+                        disabled={blocked || !!editing || !!edited}
+                        onclick={() => {
+                          editTask(item);
+                        }}
+                      />
                     {/if}
                   {/if}
                 </li>
@@ -1765,7 +1807,7 @@
       current={selected}
       busy={locked || !!editing || !!edited}
       ready={!blocked}
-      complete={submit}
+      complete={check}
       edit={editTask}
       move={movesTo}
       remove={deleteTask}
@@ -1883,6 +1925,7 @@
     padding: 0;
   }
   li {
+    gap: var(--space-3);
     border-top: 1px solid var(--line);
     padding-block: var(--space-2);
   }
@@ -1890,17 +1933,9 @@
     flex: 1;
     min-width: 0;
   }
-  li > span {
-    flex-basis: 7rem;
-  }
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin-inline-start: auto;
-  }
   small {
     display: block;
+    margin-block: var(--space-1) 0;
   }
   b {
     font-weight: inherit;
@@ -1954,40 +1989,18 @@
       padding: var(--space-4);
       overflow: visible;
     }
-    li {
-      flex-wrap: wrap;
-    }
-    /* The line under a weekly task has the whole width, below the buttons too. */
-    li:has(> .actions) > span {
-      display: contents;
-    }
-    li:has(> .actions) > span > b {
-      flex: 1 1 7rem;
-      min-width: 0;
-    }
-    li > .actions {
-      order: 1;
-    }
-    li > span > small {
-      order: 2;
-      flex-basis: 100%;
-      /* Up into the room that the buttons take below the title. */
-      margin-block: calc(-1 * var(--space-2)) 0;
-    }
-  }
-  /* Measured in the text's own size: large text on a phone, where the sentence fills the
-     screen. The groups' words say it instead, and a screen reader still gets the sentence. */
-  @container (max-width: 17em) {
-    .sentence {
-      position: absolute;
-      inline-size: 1px;
-      block-size: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
+    /* The groups' words say it, and the button opens the sentence. */
     .short {
-      display: inline;
+      display: block;
+      /* The words stand where the sentence does, and the room for a finger is around them. */
+      margin: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2))
+        calc(-1 * var(--space-3));
+    }
+    .short :global(button) {
+      text-align: start;
+    }
+    .sentence:not(.told) {
+      display: none;
     }
   }
 </style>

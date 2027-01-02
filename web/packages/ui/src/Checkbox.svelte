@@ -10,6 +10,7 @@
     disabled = false,
     swatch,
     onchange,
+    "aria-describedby": describedBy,
   }: {
     label: string;
     /** Only names the box for a screen reader, where its words stand beside it already. */
@@ -23,6 +24,8 @@
     /** The box has this colour, which belongs to what the label names. The tick stays the sign. */
     swatch?: Swatch | undefined;
     onchange?: (checked: boolean) => void;
+    /** The id of words elsewhere that say more about it, in place of a `description`. */
+    "aria-describedby"?: string | undefined;
   } = $props();
   const id = $props.id();
 </script>
@@ -39,7 +42,7 @@
     bind:indeterminate
     {disabled}
     aria-label={hideLabel ? label : undefined}
-    aria-describedby={description ? `${id}-description` : undefined}
+    aria-describedby={description ? `${id}-description` : describedBy}
     onchange={() => onchange?.(checked)}
   />
   {#if !hideLabel || description}

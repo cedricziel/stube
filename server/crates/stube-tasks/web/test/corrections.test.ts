@@ -258,7 +258,7 @@ test("delete and undo", async () => {
 
   server.items.push(milk ?? { id: "", label: "", checked: false, revision: 0 });
   await view.click("Refresh");
-  await view.findByRole("button", { name: "Complete Mlik" });
+  await view.findByRole("checkbox", { name: "Complete Mlik" });
   server.items.splice(0);
   await view.click("Complete Mlik");
   await view.findByText("That task was already removed.");
@@ -271,7 +271,7 @@ test("a task that is back is not said to be removed", async () => {
   const view = open(server);
   for (const edits of [true, false]) {
     if (edits) await view.click("Edit Mlik");
-    else await view.findByRole("button", { name: "Complete Mlik" });
+    else await view.findByRole("checkbox", { name: "Complete Mlik" });
     const milk = server.items.splice(0);
     if (edits) await view.reread();
     else await view.click("Complete Mlik");
@@ -280,7 +280,7 @@ test("a task that is back is not said to be removed", async () => {
     await view.findByText(removed);
     server.items.push(...milk);
     await view.click("Refresh");
-    await view.findByRole("button", { name: "Complete Mlik" });
+    await view.findByRole("checkbox", { name: "Complete Mlik" });
     await waitFor(() => {
       expect(view.queryByText(removed)).toBeNull();
     });
@@ -384,7 +384,7 @@ test("typing survives another member completing the task", async () => {
   Object.assign(server.items[0] ?? {}, { checked: true, revision: 2 });
   server.items.push({ id: "jam", label: "Jam", checked: false, revision: 1 });
   await view.reread();
-  await view.findByRole("button", { name: "Complete Jam" });
+  await view.findByRole("checkbox", { name: "Complete Jam" });
   expect(view.value("Name")).toBe("Milk");
 });
 
