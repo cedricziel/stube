@@ -60,6 +60,9 @@ class _Server extends NativeServer {
   int status = 200;
   String problem = 'conflict';
 
+  /// Answers writes that [gate] held with this status.
+  int lateStatus = 200;
+
   /// Who can edit the household.
   var members = ['Sam', 'Alex'];
 
@@ -335,6 +338,12 @@ class _Server extends NativeServer {
     }
     await gate?.future;
     if (lose) throw http.ClientException('lost');
+    if (lateStatus != 200) {
+      return _json({
+        'type': 'urn:stube:problem:$problem',
+        'status': lateStatus,
+      }, lateStatus);
+    }
     return _json(reply);
   }
 }
@@ -387,6 +396,7 @@ void main() {
 
   /// The language of the running app, which a test can change under an open page.
   final spoken = ValueNotifier(StubeLanguage.english);
+  final scale = ValueNotifier(1.0);
   setUp(() async {
     phone = await Phone.create();
     final home = HouseholdServer();
@@ -424,12 +434,17 @@ void main() {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     spoken.value = language;
+    scale.value = textScale;
     await t.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: TextScaler.linear(textScale)),
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: scale,
+          builder: (context, scale, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
           child: ValueListenableBuilder(
             valueListenable: spoken,
             child: child,
@@ -824,6 +839,35 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('the field takes more words without a tap as its form changes', (
+    t,
+  ) async {
+    await open(t);
+    await press(t, find.byType(TextField));
+    Future<void> type(String text) async {
+      expect(t.testTextInput.hasAnyClients, isTrue, reason: text);
+      t.testTextInput.enterText(text);
+      await t.pumpAndSettle();
+      expect(
+        t.widget<TextField>(find.byType(TextField)).controller!.text,
+        text,
+      );
+    }
+
+    await type('Rice\nBread');
+    await type('Rice\nBread\nEggs');
+    await press(t, find.text('Cancel'));
+    await type('Salt');
+    await type('Salt\nTea');
+    await press(t, find.text('Add 2 tasks'));
+    await type('Oil');
+    for (final size in [2.0, 1.0]) {
+      scale.value = size;
+      await t.pumpAndSettle();
+      await type('Oil $size');
+    }
+  });
+
   testWidgets('a weekly task says when it is due', (t) async {
     for (final (day, english, german) in [
       (27, 'Dec 29', '29. Dez.'),
@@ -957,7 +1001,10 @@ void main() {
       expect(ticked(t, 'Salt'), isFalse);
 
       server.lose = false;
-      await tap(t, 'Retry');
+      // The second tap comes before the button is gone.
+      await t.tap(find.text('Retry'));
+      await t.tap(find.text('Retry'));
+      await t.pumpAndSettle();
       // The server knew the key of the first one.
       expect(server.writes, [
         'PUT shopping/milk/checked',
@@ -1024,7 +1071,7 @@ void main() {
                 : signedOut == 1,
             what: leaving,
           );
-          if (refused) server.status = 409;
+          if (refused) server.lateStatus = 409;
           answer();
           for (var i = 0; i < 10; i++) {
             await t.pump(const Duration(milliseconds: 100));

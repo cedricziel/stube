@@ -228,8 +228,13 @@ class _TasksState extends State<_Tasks> {
   final label = TextEditingController();
   final labelFocus = FocusNode();
 
-  /// Whether the form for a new task is in use, and of which list it is said at length who sees it.
+  /// Keeps the keyboard, the cursor and the undo history as the form around the field changes.
+  final labelField = GlobalKey();
+
+  /// Whether the form for a new task is in use.
   bool adding = false;
+
+  /// The list of which the page says at length who sees it.
   String? told;
 
   /// Whether the field holds several pasted tasks, one on each line.
@@ -1103,7 +1108,10 @@ class _TasksState extends State<_Tasks> {
   }
 
   void retryTick() {
-    if (!isTooOld(ticks.lost!.started)) return ticks.retry();
+    // A second tap can come before the button is gone.
+    final lost = ticks.lost;
+    if (lost == null) return;
+    if (!isTooOld(lost.started)) return ticks.retry();
     ticks.drop();
     unawaited(refresh(message: says.retryExpired));
   }
@@ -2014,6 +2022,7 @@ class _TasksState extends State<_Tasks> {
     final large = stubeLargeText(context);
     final used = adding || weekly || label.text.trim().isNotEmpty;
     final field = TextField(
+      key: labelField,
       controller: label,
       focusNode: labelFocus,
       enabled: enabled,
