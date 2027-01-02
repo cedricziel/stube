@@ -130,8 +130,9 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
 
     let mut request = Request::from_parts(parts, Body::from(body));
     request.extensions_mut().insert(completion.clone());
-    let run = execute(completion, next, request, timeout).in_current_span();
-    match tokio::spawn(run).await {
+    // A task of its own does not inherit what the request's `watch` remembers.
+    let run = stube_sdk::database::watch(execute(completion, next, request, timeout));
+    match tokio::spawn(run.in_current_span()).await {
         Ok(response) => response,
         // The record was abandoned; the outer catcher answers the panic.
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),

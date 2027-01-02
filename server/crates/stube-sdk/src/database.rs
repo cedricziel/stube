@@ -25,11 +25,12 @@ pub fn note(error: &(dyn Error + 'static)) {
     while let Some(current) = cause {
         // A transparent wrapper skips `sqlx::Error` in its chain, so the server's own error
         // is looked for too.
-        let code = match current.downcast_ref::<sqlx::Error>() {
-            Some(sqlx::Error::Database(database)) => database.code(),
-            _ => current
+        let code = if let Some(sqlx::Error::Database(database)) = current.downcast_ref() {
+            database.code()
+        } else {
+            current
                 .downcast_ref::<PgDatabaseError>()
-                .map(|database| database.code().into()),
+                .map(|database| database.code().into())
         };
         if code.is_some_and(|code| code == DISK_FULL) {
             // Outside `watch`, such as in a background job, nobody reads the answer.

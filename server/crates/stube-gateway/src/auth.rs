@@ -426,7 +426,7 @@ async fn settled(
     if !counts {
         return checking.await;
     }
-    tokio::spawn(checking.in_current_span())
+    tokio::spawn(stube_sdk::database::watch(checking).in_current_span())
         .await
         .unwrap_or_else(|error| {
             tracing::error!(%error, "a credential check did not finish");

@@ -1086,9 +1086,12 @@ mod full_database {
     #[tokio::test]
     async fn a_save_says_there_is_no_room_and_runs_again_once_there_is() {
         let test = TestDb::migrated().await.unwrap();
-        stube_db::migrate::migrate(test.db(), &[stube_identity::migrations()])
-            .await
-            .unwrap();
+        stube_db::migrate::migrate(
+            test.db(),
+            &[stube_identity::migrations(), crate::migrations()],
+        )
+        .await
+        .unwrap();
         let household = stube_db::households::Households::new(test.db().clone())
             .create("A")
             .await
