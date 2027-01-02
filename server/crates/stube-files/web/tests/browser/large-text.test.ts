@@ -113,7 +113,11 @@ it("large_text_keeps_the_rows_of_the_trash_apart", async () => {
 });
 
 /** A shared folder with more files than a phone shows, and a sentence and a count below them. */
-async function openLong(scale: number, root = FAMILY) {
+async function openLong(
+  scale: number,
+  root = FAMILY,
+  sharing: Promise<void> = Promise.resolve(),
+) {
   await page.viewport(320, 640);
   document.body.style.cssText = "margin: 0; font: var(--type-body)";
   document.documentElement.style.fontSize = `${String(16 * scale)}px`;
@@ -148,7 +152,8 @@ async function openLong(scale: number, root = FAMILY) {
           },
         }),
         ...folder(node(root, ""), files),
-        "POST /api/v1/authz/check": { allowed: root === HOME },
+        "POST /api/v1/authz/check": () =>
+          sharing.then(() => Response.json({ allowed: root === HOME })),
       },
     }),
   );
@@ -193,7 +198,8 @@ it("large_text_on_a_phone_gives_the_list_the_room_of_the_lines_below_it", async 
 });
 
 it("large_text_lets_the_keys_reach_the_lines_below_the_list", async () => {
-  const { list, bar, count, edge, top, bottom } = await openLong(2);
+  const { list, bar, count, edge, top, bottom, ...rest } = await openLong(2);
+  await rest.line();
   await waitFor(() => {
     expect(bottom(count)).toBeGreaterThan(edge);
   });
@@ -207,6 +213,45 @@ it("large_text_lets_the_keys_reach_the_lines_below_the_list", async () => {
     expect(bar.getBoundingClientRect().top).toBe(top);
   });
 });
+
+it.each([
+  ["keeps_the_end_in_view_at_the_end", "{End}", true],
+  ["moves_nothing_elsewhere", "{End}{ArrowUp}", false],
+])(
+  "large_text_and_a_late_word_on_who_can_see_it_%s",
+  async (_, keys, follows) => {
+    let answer: () => void = () => undefined;
+    const held = new Promise<void>((done) => (answer = done));
+    const { list, main, count, edge, bottom, ...rest } = await openLong(
+      2,
+      FAMILY,
+      held,
+    );
+    await waitFor(() => {
+      expect(main.classList).toContain("past");
+    });
+    list.focus();
+    await userEvent.keyboard(keys);
+    await waitFor(() => {
+      expect(
+        list.querySelector(
+          `#${CSS.escape(list.getAttribute("aria-activedescendant") ?? "none")}`,
+        )?.ariaPosInSet,
+      ).toBe(follows ? "12" : "11");
+    });
+    // The pane follows the keys a frame later.
+    for (let frame = 0; frame < 2; frame += 1)
+      await new Promise((done) => requestAnimationFrame(done));
+    expect(bottom(count)).toBeLessThanOrEqual(edge + 1);
+
+    answer();
+    await rest.line();
+    await new Promise((done) => requestAnimationFrame(done));
+
+    if (follows) expect(bottom(count)).toBeLessThanOrEqual(edge + 1);
+    else expect(main.scrollTop).toBe(0);
+  },
+);
 
 it("large_text_keeps_the_actions_of_a_selection_in_view", async () => {
   const { list, count, edge, bottom } = await openLong(2, HOME);

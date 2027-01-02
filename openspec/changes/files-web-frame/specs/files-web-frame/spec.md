@@ -196,6 +196,11 @@ The folder and its ancestors SHALL be asked together. When any of them is shared
 - **WHEN** the line comes while a person presses a row
 - **THEN** every row stays where it is, and the press selects that row
 
+#### Scenario: The answer comes late at the end of the list
+
+- **WHEN** a person with large text on a phone pressed End before the line came
+- **THEN** the line and the count are in view once it is there
+
 ### Requirement: A shared space says who it is for
 
 In a shared space the line SHALL say who the space is for, "Household members can see what's in here" or "Everyone at home can see what's in here", whether or not the caller may share there, but only once it is known that the caller may not share, or the first read of the folder and its ancestors has answered.
