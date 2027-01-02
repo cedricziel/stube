@@ -7,8 +7,16 @@
   import { clock, type Now, type Playable } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx, onnow }: { ctx: ModuleContext; onnow: (now?: Now) => void } =
-    $props();
+  let {
+    ctx,
+    onnow,
+    onshow,
+  }: {
+    ctx: ModuleContext;
+    onnow: (now?: Now) => void;
+    /** Shows the track `id`, which they asked for outside this window. */
+    onshow: (id: string) => void;
+  } = $props();
   const t = texts().player;
   let audio: HTMLAudioElement;
   let channel: BroadcastChannel;
@@ -35,6 +43,27 @@
   const current = $derived(queue[index]);
   $effect(() => {
     onnow(current ? { id: current.id, paused } : undefined);
+  });
+  $effect(() => {
+    ctx.window.setPlaying?.(
+      current
+        ? {
+            title: current.title,
+            by: current.artists,
+            cover: artworkUrl(ctx.api, current.artwork, 128),
+            paused,
+            toggle,
+            ...(index + 1 < queue.length && {
+              next: () => {
+                go(index + 1);
+              },
+            }),
+            show: () => {
+              onshow(current.id);
+            },
+          }
+        : null,
+    );
   });
   const keysOf = mediaKeys({
     play: () => {

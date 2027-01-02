@@ -189,6 +189,20 @@ Until the background surface exists, the Music window SHALL open as wide as the 
 - **WHEN** an album has a single disc
 - **THEN** the album page shows no disc heading
 
+### Requirement: The song outside the Music window
+
+Until the background surface exists, the Music window SHALL tell its host what it plays, so that the host can show it beside other apps, pause it and go on to the next track. Closing the window ends the music. When the host asks for the song, the window SHALL stay as it is if it shows the song or its album, and otherwise open the track's page.
+
+#### Scenario: Another app in front
+
+- **WHEN** a song plays and the member opens Files
+- **THEN** title, cover and a pause button stay in sight: in the dock on the desktop, above the bottom bar on a phone
+
+#### Scenario: Back to the album
+
+- **WHEN** the window shows the song's album, scrolled down, and the member chooses the song outside it
+- **THEN** the window comes to the front where the member left it
+
 ### Requirement: The row of the track the player holds
 
 The row of the track the player holds SHALL be marked by more than colour, and its button SHALL pause and resume it.

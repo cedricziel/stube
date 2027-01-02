@@ -123,6 +123,13 @@ export const en = {
     tasksShort: "Tasks",
     tasksRunning: (count: number) => `Tasks, ${String(count)} running`,
   },
+  player: {
+    label: "Now playing",
+    show: (song: string, app: string) => `${song}: show in ${app}`,
+    play: "Play",
+    pause: "Pause",
+    next: "Next track",
+  },
   account: {
     short: "Account",
     menu: (person: string) => `Account: ${person}`,

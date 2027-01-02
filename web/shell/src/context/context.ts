@@ -5,6 +5,7 @@
 import type {
   BaseContext,
   ModuleContext,
+  Playing,
   ProgressState,
   Route,
   Unsubscribe,
@@ -28,6 +29,13 @@ export interface ContextOptions {
   readonly services: ModuleServices;
   /** Aborted by the loader after `unmount`. */
   readonly signal: AbortSignal;
+}
+
+/** `url` when this server serves it, else nothing: no module makes the shell ask another one. */
+function ownAddress(url: string | null): string | null {
+  if (url === null || !URL.canParse(url, location.href)) return null;
+  const { href } = new URL(url, location.href);
+  return href.startsWith(`${location.origin}/`) ? href : null;
 }
 
 export function createModuleContext({
@@ -60,6 +68,11 @@ export function createModuleContext({
     };
   };
 
+  let playing: Playing | null = null;
+  signal.addEventListener("abort", () => {
+    windows.endPlaying(playing);
+  });
+
   const handle: WindowHandle = {
     id: windowId,
     get presentation() {
@@ -76,6 +89,12 @@ export function createModuleContext({
     },
     setBadge: (count) => {
       windows.setBadge(windowId, count);
+    },
+    setPlaying: (sound) => {
+      if (signal.aborted) return;
+      if (sound) windows.setPlaying(windowId, sound, ownAddress(sound.cover));
+      else windows.endPlaying(playing);
+      playing = sound;
     },
     focus: () => {
       windows.focus(windowId);
