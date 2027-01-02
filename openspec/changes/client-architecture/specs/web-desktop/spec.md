@@ -243,6 +243,25 @@ The launcher SHALL be a panel over a dimmed desktop. It SHALL show matching albu
 - **WHEN** a member picks "Show all in Files"
 - **THEN** a Files window opens its search with the same words
 
+### Requirement: Matching photos are shown with their number
+
+Where the results of a search hold photos, the launcher SHALL show the first four of all matching ones beside each other, and below them a choice that shows the rest in place. That choice SHALL name how many there are when this is known. These photos SHALL NOT take the place of other results.
+
+#### Scenario: Show all photos
+
+- **WHEN** 38 photos match and the member picks "Show all 38"
+- **THEN** the Photos filter is on and all 38 are shown, with the fifth one chosen
+
+#### Scenario: Many photos before a file
+
+- **WHEN** 60 photos match better than the 12 files that match
+- **THEN** four photos and the first eight files are shown
+
+#### Scenario: More photos than are counted
+
+- **WHEN** more than 100 photos match
+- **THEN** the choice names no number, and "More results" reads on
+
 ### Requirement: A search result says more about what was found
 
 The launcher SHALL show the subtitle the search sends, such as where a file lies. It SHALL show photos with their picture and date, and albums with cover, count and who shared them, asking the owning module only for results in view and only for what this person may see. Results SHALL show at once, and rows SHALL NOT move when details arrive.

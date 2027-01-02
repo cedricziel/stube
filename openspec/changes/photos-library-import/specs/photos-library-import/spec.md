@@ -273,6 +273,7 @@ A stopped import SHALL continue where it stopped. After a reload, picking the sa
 
 - **WHEN** the server answers 507 `urn:stube:problem:insufficient-storage`
 - **THEN** the import stops with that reason and can be continued
+- **AND** the reason says whether the person's, the household's or the server's storage is full, by the problem's `scope`
 
 ### Requirement: Receipt
 

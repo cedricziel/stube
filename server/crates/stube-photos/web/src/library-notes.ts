@@ -53,6 +53,9 @@ export const NOTES = {
   tooMany: "This selection has too many files. Choose fewer parts at a time.",
   lost: "The connection was lost",
   full: "Your Stube storage is full. Free up space, then continue.",
+  fullHousehold:
+    "This household's storage is full. Ask a household admin for more space.",
+  fullInstance: "The server is out of space. Ask whoever runs it to make room.",
   tooLarge: "Too large for this Stube server",
   nothing: "There are no photos or videos in this selection.",
   empty: "This file is empty",

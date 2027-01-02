@@ -1,3 +1,6 @@
+import type { ProblemError } from "@stube/sdk";
+import { upload } from "./upload-en.ts";
+
 /** The earlier saves of a file, in English. */
 export const versions = {
   title: "Versions",
@@ -57,7 +60,12 @@ export const versions = {
     unread: "Could not load earlier saves.",
     moreUnread: "Could not load more versions.",
     changed: "The file changed. Refresh history before restoring.",
-    full: "Storage is full. Nothing was changed.",
+    full: (problem: ProblemError): string =>
+      `${
+        problem.extensions["scope"] === undefined
+          ? "Storage is full."
+          : upload.noSpace(problem)
+      } Nothing was changed.`,
     unsure: "Could not confirm the restore. Try again.",
   },
   /** The text of one version. */

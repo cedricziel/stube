@@ -45,6 +45,11 @@ draft through offline editing, **Resume note** and the locked device copy.
 - **WHEN** a save returns HTTP 507 `urn:stube:problem:insufficient-storage` or does not reach the server
 - **THEN** the note is unchanged, the draft stays and Save note can be chosen again
 
+#### Scenario: Which storage is full
+
+- **WHEN** a note save returns that 507 with `scope` `account`, `household` or `instance`
+- **THEN** the window says whose storage is full and whether to free space, ask a household admin or ask who runs the server, and that the text is still there, in the window's language
+
 #### Scenario: Unknown base version
 
 - **WHEN** the text comes from a local file or a locked copy saved without a version

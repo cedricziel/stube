@@ -8,7 +8,7 @@ Shell services shared by every app on the web desktop: global search in the laun
 
 ### Requirement: The launcher searches across modules
 
-When the launcher query has at least two characters, the shell SHALL query the core search API for eight results and four matching albums, render them from their object summaries with snippets as plain text, and open the chosen result at its deep link. While the search has further results, the launcher SHALL offer to show more, following the search cursor. Each request for more SHALL read from the first result again, so that every row shown has passed the current access check.
+When the launcher query has at least two characters, the shell SHALL query the core search API for eight results, four albums and up to 100 photos, render them from their object summaries with snippets as plain text, and open the chosen result at its deep link. While the search has further results, the launcher SHALL offer to show more, following the search cursor. Each request for more SHALL read from the first result again, so that every row shown has passed the current access check.
 
 #### Scenario: Find a file and open it
 

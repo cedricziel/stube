@@ -30,8 +30,8 @@ const items = (key: string) =>
     thumb_v: "v1",
   }));
 
-/** German photos of the longest day and month there are. */
-function september() {
+/** Photos of the longest day and month there are. */
+function september(locale = "de") {
   const element = document.createElement("div");
   element.style.height = "100vh";
   document.body.append(element);
@@ -39,7 +39,7 @@ function september() {
   const base = createTestContext({ module });
   const ctx = createTestContext({
     module,
-    session: { ...base.session, locale: "de" },
+    session: { ...base.session, locale },
   });
   const key = "2026-09";
   const photos = items(key).map((item) => ({
@@ -195,6 +195,39 @@ describe("The rows of the timeline", () => {
       });
       const { scrollWidth, clientWidth } = document.documentElement;
       expect(scrollWidth).toBe(clientWidth);
+    },
+  );
+
+  it.each([
+    ["en-US", "-0.1em", "Wed, September 30"],
+    ["en-US", "0.1em", "Wed, Sep 30"],
+    ["en-US", "0.2em", "Wed, Sep 30"],
+    ["de", "-0.1em", "Mi., 30. September"],
+    ["de", "0.1em", "Mi., 30. Sept."],
+  ])(
+    "a_day_keeps_its_number_in_%s_with_letters_%s_apart",
+    async (locale, spacing, words) => {
+      await page.viewport(320, 640);
+      document.documentElement.style.setProperty("--text-scale", "2");
+      const sheet = document.createElement("style");
+      sheet.textContent = `* { letter-spacing: ${spacing} !important; }`;
+      document.head.append(sheet);
+      mounted.push(() => {
+        sheet.remove();
+      });
+      const { element } = september(locale);
+      await waitFor(() => {
+        const day = element.querySelector<HTMLElement>(".day h3");
+        if (!day) throw new Error("no day yet");
+        expect(day.textContent.trim()).toBe(words);
+        expect(day.scrollWidth).toBeLessThanOrEqual(day.clientWidth);
+      });
+      for (
+        let box = element.querySelector(".day")?.parentElement;
+        box;
+        box = box.parentElement
+      )
+        expect(box.scrollWidth, box.className).toBe(box.clientWidth);
     },
   );
 

@@ -75,7 +75,7 @@ A preview SHALL be made only after a person looks at a picture, or be offered by
 
 ### Requirement: Asking is bounded
 
-A queued preview that nobody asked for during the last 15 seconds SHALL be dropped before it starts, and at most 200 previews per account, 50 for all requests without an account together, of them at most 30 small ones, and 1000 on the server SHALL be pending. Beyond that a request SHALL answer pending and queue nothing. A preview asked for without an account SHALL have a lower priority than a member's.
+A queued preview that nobody asked for during the last 15 seconds SHALL be dropped before it starts, and at most 200 previews per account, 50 for all requests without an account together, of them at most 30 small ones, and 1000 on the server SHALL be pending. Beyond that a request SHALL answer pending and queue nothing, except as "What is on screen comes first" says. A preview asked for without an account SHALL have a lower priority than a member's.
 
 #### Scenario: Scrolling through 10,000 pictures
 
@@ -96,6 +96,20 @@ A queued preview that nobody asked for during the last 15 seconds SHALL be dropp
 
 - **WHEN** a member scrolls back to a picture whose job was dropped
 - **THEN** it is queued again and its preview appears
+
+### Requirement: What is on screen comes first
+
+A preview asked for in the last 5 seconds SHALL be made before one of the same priority that was not, and neither SHALL be dropped for that. A preview that is being tried again SHALL keep its turn, so that no other inherits its failed tries. A new preview without an account that a cap refuses SHALL take the place of the one of its household that was unasked longest, if for more than 5 seconds. A member's request SHALL NOT wait in turn behind more than one request without an account.
+
+#### Scenario: Scrolled past in a shared folder
+
+- **WHEN** a guest scrolls past pictures that wait and stops at others
+- **THEN** those now on screen are made first, and the others later or when asked for again
+
+#### Scenario: A late second ask
+
+- **WHEN** a picture on screen is asked for again only after 8 seconds
+- **THEN** its preview is still made
 
 ### Requirement: A picture over a limit is remembered
 

@@ -7,6 +7,9 @@ const photos = (count: number): string =>
 export const albumPhotosEn = {
   loading: "Loading photos",
   grid: "Photos in this album",
+  arrange: "Arrange photos",
+  all: "All",
+  days: "Days",
   none: "No photos in this album yet",
   loadFailed: "The photos could not be loaded",
   moreFailed: "More photos could not be loaded",
