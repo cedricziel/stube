@@ -132,6 +132,37 @@ pub(crate) async fn revoke_families(
     Ok(())
 }
 
+/// Ends every way in to `household`: sign-ins before `now`, refresh families,
+/// device sign-ins, credentials of all accounts, consents, open invitations
+/// and service account secrets. Share links follow by a trigger on the household. The caller holds the household row lock.
+async fn end_access(
+    tx: &mut InstanceTx,
+    household: HouseholdId,
+    now: OffsetDateTime,
+) -> Result<(), AccountError> {
+    sqlx::query(
+        "UPDATE core.memberships SET signed_out_at = greatest(signed_out_at, $2) \
+         WHERE household_id = $1",
+    )
+    .bind(household)
+    .bind(now)
+    .execute(tx.conn())
+    .await?;
+    // Setups before passwords and families, as signing out does.
+    crate::sign_out::revoke_app_credentials(tx, None, Some(household)).await?;
+    revoke_families(tx, household, None).await?;
+    for sql in [
+        "DELETE FROM core.consent_grants WHERE household_id = $1",
+        "UPDATE core.invitations SET revoked_at = now() \
+         WHERE household_id = $1 AND revoked_at IS NULL",
+        "UPDATE core.oauth_clients c SET secret_hash = NULL FROM core.memberships m \
+         WHERE m.household_id = $1 AND m.account_id = c.service_account_id",
+    ] {
+        sqlx::query(sql).bind(household).execute(tx.conn()).await?;
+    }
+    Ok(())
+}
+
 impl HouseholdStore {
     /// The store on `db`.
     #[must_use]
@@ -193,20 +224,23 @@ impl HouseholdStore {
         })
     }
 
-    /// Soft-deletes `household` and revokes every refresh family bound to
-    /// it, recording their `sid`s so their access tokens stop at once.
+    /// Soft-deletes `household` and ends every way in to it.
     ///
     /// # Errors
     ///
     /// [`AccountError::NotFound`] for an unknown or already deleted
     /// household.
-    pub async fn delete(&self, household: HouseholdId) -> Result<(), AccountError> {
+    pub async fn delete(
+        &self,
+        household: HouseholdId,
+        now: OffsetDateTime,
+    ) -> Result<(), AccountError> {
         let mut tx = self.db.instance_tx().await?;
         read(&mut tx, household, true)
             .await?
             .ok_or(AccountError::NotFound)?;
         Households::soft_delete_in(&mut tx, household).await?;
-        revoke_families(&mut tx, household, None).await?;
+        end_access(&mut tx, household, now).await?;
         tx.commit().await?;
         Ok(())
     }

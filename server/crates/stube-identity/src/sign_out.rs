@@ -16,7 +16,7 @@ pub(crate) async fn end_sign_ins(
     account: AccountId,
     keep: Option<Uuid>,
 ) -> Result<(), sqlx::Error> {
-    end_device_setups(tx, account, None).await?;
+    end_device_setups(tx, Some(account), None).await?;
     // Before the families: a code being redeemed holds its session's row, so
     // this waits for the family it begins, and the next statement ends that.
     sqlx::query(
@@ -111,17 +111,18 @@ pub(crate) async fn end_device_requests(
     Ok(())
 }
 
-/// Deletes `account`'s open device setup links, of `household` only when given. Before
-/// its app passwords: a link being redeemed holds its row, so this waits for the
-/// password it makes, and the next statement sees that.
+/// Deletes the open device setup links of `account` and for `household`, of either when
+/// not given. Before the app passwords: a link being redeemed holds its row, so this
+/// waits for the password it makes, and the next statement sees that.
 pub(crate) async fn end_device_setups(
     tx: &mut InstanceTx,
-    account: AccountId,
+    account: Option<AccountId>,
     household: Option<HouseholdId>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "DELETE FROM core.device_setups \
-         WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
+         WHERE ($1::uuid IS NULL OR account_id = $1) \
+           AND ($2::uuid IS NULL OR household_id = $2)",
     )
     .bind(account)
     .bind(household)
@@ -130,19 +131,21 @@ pub(crate) async fn end_device_setups(
     Ok(())
 }
 
-/// Deletes `account`'s app passwords and personal access tokens, of
-/// `household` only when given.
+/// Deletes the device setup links, app passwords and personal access tokens of `account`
+/// and for `household`, of either when not given.
 pub(crate) async fn revoke_app_credentials(
     tx: &mut InstanceTx,
-    account: AccountId,
+    account: Option<AccountId>,
     household: Option<HouseholdId>,
 ) -> Result<(), sqlx::Error> {
     end_device_setups(tx, account, household).await?;
     for sql in [
         "DELETE FROM core.app_passwords \
-         WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
+         WHERE ($1::uuid IS NULL OR account_id = $1) \
+           AND ($2::uuid IS NULL OR household_id = $2)",
         "DELETE FROM core.personal_access_tokens \
-         WHERE account_id = $1 AND ($2::uuid IS NULL OR household_id = $2)",
+         WHERE ($1::uuid IS NULL OR account_id = $1) \
+           AND ($2::uuid IS NULL OR household_id = $2)",
     ] {
         sqlx::query(sql)
             .bind(account)

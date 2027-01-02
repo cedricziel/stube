@@ -259,7 +259,7 @@ impl Passwords {
             return Err(PasswordError::NotFound);
         }
         // Whoever knew the old password may have made them.
-        crate::sign_out::end_device_setups(&mut tx, account, None).await?;
+        crate::sign_out::end_device_setups(&mut tx, Some(account), None).await?;
         // The replay floor carries over only for the same authenticator: a
         // new secret's codes have never been used.
         let stored: Option<(i64, Vec<u8>)> = sqlx::query_as(

@@ -43,6 +43,23 @@ async fn two_workers_racing_one_job_only_one_wins() {
 }
 
 #[tokio::test]
+async fn a_deleted_households_waiting_job_does_not_run() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    fx.enqueue_n("files", a, "files.thumbnail", 1).await;
+    fx.promote().await;
+    let households = stube_db::households::Households::new(fx.db().clone());
+    households.soft_delete(a).await.unwrap();
+    assert_eq!(fx.claim_one("default").await, None);
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let sql = "UPDATE core.households SET deleted_at = NULL WHERE id = $1";
+    let q = sqlx::query(sql).bind(a);
+    q.execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(fx.claim_one("default").await, Some(a));
+}
+
+#[tokio::test]
 async fn worker_does_not_claim_kind_without_handler() {
     let fx = Fixture::with_kinds(&[
         ("files", "files.thumbnail", "default", 0),
