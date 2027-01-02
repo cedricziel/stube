@@ -21,16 +21,22 @@ The Tasks web client SHALL show list navigation alongside tasks in a new desktop
 
 ### Requirement: Read a list at a glance
 
-On the web, a weekly task SHALL say when it is due: **Overdue** with the date for a past day,
-**Today** and **Tomorrow** in words, and otherwise the date, with its year only when that is
-neither this year nor within six weeks. Overdue and Today SHALL also differ in colour. The
-actions that are about the whole list and are used now and then SHALL be in **More actions**
+On the web and in Hub, a weekly task SHALL say when it is due: **Overdue** with the date for a past
+day, **Today** and **Tomorrow** in words, and otherwise the date, with its year only when that is
+neither this year nor within six weeks. Overdue and Today SHALL also differ in colour. On the web,
+the actions that are about the whole list and are used now and then SHALL be in **More actions**
 beside the list's name.
 
 #### Scenario: What is due
 
 - **WHEN** a list has weekly tasks due last week, today, tomorrow and next year
 - **THEN** they say Overdue with its date, Today, Tomorrow, and a date with its year
+
+#### Scenario: The same words in Hub
+
+- **WHEN** a member opens a shared list in Hub with a weekly task of Sam that is due today
+- **THEN** its details say "Weekly · Sam · Today"
+- **AND** a list that only they see says "Weekly · Today"
 
 #### Scenario: Actions of the list
 

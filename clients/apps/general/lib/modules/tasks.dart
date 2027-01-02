@@ -14,6 +14,7 @@ import '../texts/tasks_texts.dart';
 import 'chip_label.dart';
 import 'held_form.dart';
 import 'module_status_page.dart';
+import 'task_due.dart';
 import 'task_lines.dart';
 import 'task_share.dart';
 import 'task_ticks.dart';
@@ -22,27 +23,42 @@ import 'task_ticks.dart';
 class TasksModule implements host.NativeModule {
   /// Uses the client supplied by the active native mount. [held] carries what [account] typed,
   /// and an unsent change, across signing in again.
-  const TasksModule({this.held, this.account});
+  const TasksModule({this.held, this.account, this.now = DateTime.now});
 
   /// Where what is typed or unsent waits while the person signs in again.
   final HeldForm? held;
 
   /// The account they belong to, as the app stores it.
   final String? account;
+
+  /// The clock that says which task is due today.
+  final DateTime Function() now;
   @override
   String get id => 'tasks';
   @override
   String get contract => '^1';
   @override
-  Widget build(BuildContext context, host.NativeModuleContext ctx) =>
-      _Tasks(key: ObjectKey(ctx), ctx: ctx, held: held, account: account);
+  Widget build(BuildContext context, host.NativeModuleContext ctx) => _Tasks(
+    key: ObjectKey(ctx),
+    ctx: ctx,
+    held: held,
+    account: account,
+    now: now,
+  );
 }
 
 class _Tasks extends StatefulWidget {
-  const _Tasks({required this.ctx, this.held, this.account, super.key});
+  const _Tasks({
+    required this.ctx,
+    required this.now,
+    this.held,
+    this.account,
+    super.key,
+  });
   final host.NativeModuleContext ctx;
   final HeldForm? held;
   final String? account;
+  final DateTime Function() now;
   host.StubeClient get api => ctx.api;
   @override
   State<_Tasks> createState() => _TasksState();
@@ -2082,14 +2098,26 @@ class _TasksState extends State<_Tasks> {
             done: done,
             details: [
               if (chore != null)
-                [
-                  if (!mine) names[chore.assignee] ?? says.unassigned,
-                  says.day(chore.dueOn),
-                ].join(' · '),
+                TextSpan(
+                  text: [
+                    says.weekly,
+                    if (!mine) names[chore.assignee] ?? says.unassigned,
+                    '',
+                  ].join(' · '),
+                  children: [
+                    dueWords(
+                      chore.dueOn,
+                      now: widget.now(),
+                      says: says,
+                      dates: MaterialLocalizations.of(context),
+                      theme: Theme.of(context),
+                    ),
+                  ],
+                ),
               if (onPhone && (item != null || !looks))
-                says.onPhone(done: done)
+                TextSpan(text: says.onPhone(done: done))
               else if (takeOver && !looks)
-                says.takes,
+                TextSpan(text: says.takes),
             ],
             box: looks
                 ? null
@@ -2401,7 +2429,7 @@ class _TaskRow extends StatelessWidget {
   final String name;
   final Key? nameKey;
   final bool done;
-  final List<String> details;
+  final List<TextSpan> details;
   final Widget? box;
   final Widget? more;
 
@@ -2440,7 +2468,7 @@ class _TaskRow extends StatelessWidget {
                       : style,
                 ),
                 for (final detail in details)
-                  Text(
+                  Text.rich(
                     detail,
                     style: theme.textTheme.bodySmall!.copyWith(color: quiet),
                   ),
