@@ -35,8 +35,10 @@ void main() {
   late AccountSessions sessions;
   late HostPageAssets assets;
   Map<String, Object>? zone;
+  late DateTime now;
 
   setUp(() async {
+    now = _now;
     phone = await Phone.create();
     households = HouseholdServer();
     households.modules[homeId] = [
@@ -92,7 +94,7 @@ void main() {
           httpClient: client,
           webSession: WebSessionCleanup(FakeCookieStore()),
           nativeModules: hubNativeModules,
-          now: () => _now,
+          now: () => now,
           loadHostPage: () async => assets,
           openInBrowser: (_) async => true,
           onSignInAgain: () {},
@@ -317,6 +319,48 @@ void main() {
         expect(asked['by'], '2026-03-21');
       }
     }
+  });
+
+  testWidgets('a_page_left_open_shows_the_next_day', (tester) async {
+    fullDay();
+    await open(tester);
+    await waitFor(tester, list());
+    server.todayReads.clear();
+
+    now = _now.add(const Duration(hours: 14));
+    await tester.pump(const Duration(minutes: 1));
+    await settle(tester);
+    expect(server.todayReads, isEmpty, reason: 'still the same day');
+
+    // In the background nothing is read.
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    now = _now.add(const Duration(hours: 24));
+    await tester.pump(const Duration(minutes: 5));
+    await settle(tester);
+    expect(server.todayReads, isEmpty);
+    await resume(tester);
+    await settle(tester, done: () => server.todayReads.length == 2);
+    expect(server.todayReads, hasLength(2));
+    server.todayReads.clear();
+
+    now = _now.add(const Duration(hours: 48));
+    await tester.pump(const Duration(minutes: 1));
+    await settle(tester, done: () => server.todayReads.length == 2);
+    await tester.pump(const Duration(minutes: 1));
+    await settle(tester);
+    expect(server.todayReads, hasLength(2));
+    for (final read in server.todayReads) {
+      expect(
+        read.queryParameters[read.path.contains('calendar') ? 'from' : 'by'],
+        '2026-03-22',
+      );
+    }
+    expect(find.textContaining('March 22'), findsOneWidget);
   });
 
   testWidgets('without_a_zone_only_the_appointments_are_missing', (

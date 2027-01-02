@@ -8,6 +8,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../day_watch.dart';
 import '../device_zone.dart';
 import '../texts/hub_texts.dart';
 import '../texts/list_share_texts.dart';
@@ -140,7 +141,7 @@ typedef _Left = ({
   List<TaskTick<Object>> ticks,
 });
 
-class _TasksState extends State<_Tasks> {
+class _TasksState extends State<_Tasks> with DayWatch {
   /// Kept, so an answer that arrives after the page closed can still be worded.
   late TasksTexts says;
   late ListShareTexts share;
@@ -609,6 +610,12 @@ class _TasksState extends State<_Tasks> {
     loaded = null;
     stale = false;
   }
+
+  @override
+  DateTime clock() => widget.now();
+
+  @override
+  void newDay(DeviceZone? zone) => setState(() => this.zone = zone);
 
   /// Apart from the lists, as the day is another one without a connection too.
   Future<void> learnZone() async {

@@ -933,6 +933,21 @@ void main() {
     expect(find.text('Weekly · Sam · Tomorrow'), findsOneWidget);
   });
 
+  testWidgets('a page left open follows the day', (t) async {
+    now = DateTime(2026, 12, 28, 23, 59);
+    final messages = t.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(deviceZoneChannel, (_) async => null);
+    addTearDown(
+      () => messages.setMockMethodCallHandler(deviceZoneChannel, null),
+    );
+    await open(t);
+    expect(find.text('Weekly · Sam · Tomorrow'), findsOneWidget);
+    now = DateTime(2026, 12, 29);
+    await t.pump(const Duration(minutes: 1));
+    await t.pump();
+    expect(find.text('Weekly · Sam · Today'), findsOneWidget);
+  });
+
   group('several ticks', () {
     setUp(() {
       server.items.addAll([

@@ -3277,6 +3277,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       stale: _homeStale,
       onRetry: () => unawaited(_readHomeAgain()),
       onRefresh: _readHomeAgain,
+      onNewDay: () => unawaited(_loadToday()),
       parts: _homeParts,
       today: _today,
       todayApps: (
