@@ -429,6 +429,29 @@ async fn submit(
     headers: HeaderMap,
     body: Body,
 ) -> Result<(StatusCode, HeaderMap), Problem> {
+    take(ctx, uploads, guest, parent, input, headers, body)
+        .await
+        .map_err(for_a_guest)
+}
+
+/// Which storage is full is the household's business, not a guest's.
+fn for_a_guest(problem: Problem) -> Problem {
+    let full = CoreProblem::InsufficientStorage;
+    if problem.type_uri() == full.type_uri() && problem.extensions().contains_key("scope") {
+        return Problem::core(full);
+    }
+    problem
+}
+
+async fn take(
+    ctx: ModuleCtx,
+    uploads: Arc<Semaphore>,
+    guest: HouseholdPrincipal,
+    parent: Uuid,
+    input: Submission,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<(StatusCode, HeaderMap), Problem> {
     let scope = TxScope::from_principal(&guest)?;
     let name = Name::parse(&input.name, "/name")?;
     let key = idempotency_key(&headers)?;

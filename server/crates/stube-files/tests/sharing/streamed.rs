@@ -181,6 +181,27 @@ async fn a_declared_length_is_refused_before_anything_is_read() {
     assert_eq!(f.stored().await, (0, 0));
 }
 
+/// A guest learns that nothing fits, not whose storage or which disk is full.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_storage_does_not_tell_a_guest_whose_it_is() {
+    let f = submission_fixture().await;
+    execute(
+        &f,
+        "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+         VALUES (core.current_household(), NULL, 1, gen_random_uuid())",
+    )
+    .await;
+
+    let refused = open(&f, &f.tokens[0], "a", &[("content-length", "5")]);
+    refused.chunk(b"12345").await;
+    let (status, problem) = answered(refused.answer).await;
+
+    assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:insufficient-storage");
+    assert_eq!(problem.get("scope"), None, "{problem}");
+    assert_eq!(f.stored().await, (0, 0));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_body_without_a_length_stops_where_the_link_ends() {
     let f = submission_fixture().await;

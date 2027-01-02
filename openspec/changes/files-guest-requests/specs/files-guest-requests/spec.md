@@ -98,7 +98,8 @@ without disclosing secrets, deleting files or needing household administration.
 Each upload link SHALL accept at most 500 files, 500 MiB and 60 files a minute,
 links that already exist included. Bytes on the way SHALL count like stored ones.
 The count SHALL be checked and recorded in the transaction that publishes the file.
-A full link SHALL answer 507 without saying how much it took. An upload that fits
+A full link SHALL answer 507 without saying how much it took. A 507 to a guest
+SHALL NOT say whether an account, the household or the server is full. An upload that fits
 only once another on the way has ended SHALL answer 429 with Retry-After. A refusal
 SHALL NOT be replayed to a retry.
 
