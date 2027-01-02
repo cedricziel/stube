@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/gestures.dart' show kSecondaryButton;
@@ -18,6 +19,7 @@ import 'support/german_screen.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'support/refusing_client.dart';
+import 'support/task_box.dart';
 
 typedef _Row = Map<String, Object?>;
 
@@ -46,6 +48,9 @@ class _Server extends NativeServer {
 
   /// Applies writes and drops their replies.
   bool lose = false;
+
+  /// Holds the replies to writes until it completes.
+  Completer<void>? gate;
 
   /// Fails writes with this status and problem type.
   int status = 200;
@@ -323,6 +328,7 @@ class _Server extends NativeServer {
       }
       reply = _replies[key] = jsonDecode(jsonEncode(reply)) as Object;
     }
+    await gate?.future;
     if (lose) throw http.ClientException('lost');
     return _json(reply);
   }
@@ -668,9 +674,15 @@ void main() {
     t,
   ) async {
     await open(t);
-    final done = Focus.of(t.element(find.text('Done')));
-    done.requestFocus();
-    await t.pump();
+    FocusNode focus() => FocusManager.instance.primaryFocus!;
+    bool onBox() =>
+        focus().context?.findAncestorWidgetOfExactType<Checkbox>() ==
+        t.widget(taskBox('Mlik'));
+    for (var presses = 0; presses < 20 && !onBox(); presses++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      await t.pump();
+    }
+    expect(onBox(), isTrue);
     await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     await t.sendKeyEvent(LogicalKeyboardKey.f10);
     await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
@@ -679,7 +691,7 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pumpAndSettle();
     expect(offered(t), isEmpty);
-    expect(done.hasFocus, isTrue);
+    expect(onBox(), isTrue);
   });
 
   testWidgets('a screen reader finds the buttons of a task and its actions', (
@@ -699,10 +711,53 @@ void main() {
       ),
     );
     expect(
-      t.getSemantics(find.text('Done')),
-      isSemantics(label: 'Done', isButton: true, hasTapAction: true),
+      t.getSemantics(taskBox('Mlik')),
+      isSemantics(
+        label: 'Complete Mlik',
+        hasCheckedState: true,
+        isChecked: false,
+        hasTapAction: true,
+      ),
     );
     semantics.dispose();
+  });
+
+  testWidgets('a single and a weekly task have the same row', (t) async {
+    server.chores.single['assignee'] = null;
+    for (final scale in [1.0, 2.0]) {
+      await open(t, textScale: scale);
+      final field = t.getRect(find.byType(TextField).first);
+      for (final (name, box) in [
+        ('Mlik', taskBox('Mlik')),
+        ('Bins', taskBox('Bins', takeOver: true)),
+      ]) {
+        await t.ensureVisible(box);
+        await t.pumpAndSettle();
+        final touch = t.getRect(box);
+        expect(touch.size, const Size.square(kMinInteractiveDimension));
+        expect(touch.center.dx - Checkbox.width / 2, field.left);
+        final words = t.getRect(find.text(name));
+        expect(words.top, lessThan(touch.center.dy));
+        expect(words.left, touch.right);
+      }
+      expect(find.text('Whoever completes it takes it over.'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('a box waits for the change before it without turning grey', (
+    t,
+  ) async {
+    await open(t);
+    server.gate = Completer<void>();
+    await t.tap(taskBox('Mlik'));
+    await t.pump();
+    expect(t.widget<Checkbox>(taskBox('Bins')).onChanged, isNotNull);
+    await t.tap(taskBox('Bins'));
+    server.gate!.complete();
+    server.gate = null;
+    await t.pumpAndSettle();
+    expect(server.writes, ['PUT shopping/milk/checked']);
   });
 
   testWidgets('the menu of a list leaves out what the list does not allow', (
@@ -1012,8 +1067,7 @@ void main() {
         find.text('Tick it off in your reminders or calendar app.'),
         findsOneWidget,
       );
-      final done = find.widgetWithText(TextButton, 'Done');
-      expect(t.widget<TextButton>(done).enabled, isFalse);
+      expect(t.widget<Checkbox>(taskBox('Mlik')).onChanged, isNull);
       await rightClick(t, find.text('Mlik'));
       expect(offered(t), ['Edit', 'Move to …', 'Delete']);
     });
@@ -1043,16 +1097,10 @@ void main() {
         expect(find.textContaining('Sam'), findsOneWidget);
         expect(find.textContaining(tick), findsOneWidget);
         final english = language == StubeLanguage.english;
-        final done = find.descendant(
-          of: find.ancestor(
-            of: find.text('Bins'),
-            matching: find.byType(Column),
-          ),
-          matching: find.byWidgetPredicate(
-            (w) => w is TextButton && w.onPressed == null,
-          ),
+        final held = find.byWidgetPredicate(
+          (w) => w is Checkbox && w.onChanged == null,
         );
-        expect(done, findsOneWidget);
+        expect(held, findsOneWidget);
         await rightClick(t, find.text('Bins'));
         expect(offered(t), hasLength(3));
         await choose(t, english ? 'Edit' : 'Bearbeiten');
@@ -1566,16 +1614,10 @@ void main() {
       );
       expect(find.text('Mlik'), findsOneWidget);
       expect(find.text('Bins'), findsOneWidget);
-      for (final word in [
-        'Add',
-        'Done',
-        'Complete',
-        'Edit list',
-        'Share',
-        'Recently deleted',
-      ]) {
+      for (final word in ['Add', 'Edit list', 'Share', 'Recently deleted']) {
         expect(find.text(word), findsNothing, reason: word);
       }
+      expect(find.byType(Checkbox), findsNothing);
       expect(find.byTooltip('Edit Mlik'), findsNothing);
       await rightClick(t, find.text('Mlik'));
       expect(offered(t), isEmpty);
@@ -1590,7 +1632,7 @@ void main() {
       );
       expect(find.text('Edit list'), findsNothing);
       expect(find.text('Share'), findsNothing);
-      await tap(t, 'Done');
+      await press(t, taskBox('Mlik'));
       expect(server.writes, ['PUT shopping/milk/checked']);
       // Moved to the private list, it is gone for the others.
       await edit(t, 'Mlik');
@@ -1663,13 +1705,13 @@ void main() {
         ..status = 403
         ..problem = 'forbidden';
       house['can_change'] = false;
-      await tap(t, 'Done');
+      await press(t, taskBox('Mlik'));
       expect(
         find.text('You cannot do this any more, so nothing was changed.'),
         findsOneWidget,
       );
       expect(find.text('Mlik'), findsOneWidget);
-      expect(find.text('Done'), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
     });
 
     for (final (language, save, said) in [
@@ -2124,8 +2166,8 @@ void main() {
   String? marked(WidgetTester t) {
     if (found.evaluate().isEmpty) return null;
     if (t.widget<Material>(found).color!.a == 0) return null;
-    final tile = find.descendant(of: found, matching: find.byType(ListTile));
-    return (t.widget<ListTile>(tile).title! as Text).data;
+    final words = find.descendant(of: found, matching: find.byType(Text));
+    return t.widget<Text>(words.first).data;
   }
 
   /// Tasks enough to fill several screens, the last of them done.
@@ -2165,9 +2207,7 @@ void main() {
 
         // The next touch ends it, and no row moves.
         final before = t.getRect(find.text(title).last);
-        final touch = await t.startGesture(
-          page.centerLeft + const Offset(4, 0),
-        );
+        final touch = await t.startGesture(before.center);
         await touch.up();
         await t.pump();
         expect(marked(t), isNull);
@@ -2199,10 +2239,9 @@ void main() {
 
     expect(marked(t), isNull);
     final at = FocusManager.instance.primaryFocus!.context!;
-    expect(at.findAncestorWidgetOfExactType<TextButton>(), isNotNull);
     expect(
-      at.findAncestorWidgetOfExactType<ListTile>()?.title,
-      isA<Text>().having((title) => title.data, 'words', 'Task 30'),
+      at.findAncestorWidgetOfExactType<Checkbox>()?.semanticLabel,
+      'Complete Task 30',
     );
   });
 
@@ -2214,7 +2253,7 @@ void main() {
     await open(t);
     await searchFor(t, 'Task 30');
 
-    await t.tap(find.descendant(of: found, matching: find.text('Done')));
+    await t.tap(find.descendant(of: found, matching: taskBox('Task 30')));
     await t.pumpAndSettle();
 
     expect(

@@ -1973,197 +1973,196 @@ class _TasksState extends State<_Tasks> {
     bool open(String id) => task != null && idOf(task!) == id;
     bool completed(ShoppingItem item) =>
         open(item.id) ? taskDone : item.checked;
-    Widget itemTile(ShoppingItem item) => open(item.id)
-        ? taskForm(enabled)
-        : taskMenu(
-            item,
-            _ActionTile(
-              title: Text(
-                item.label,
-                key: item.id == found ? foundTitle : null,
-              ),
-              subtitle: item.repeatsOnPhone == true
-                  ? Text(says.onPhone(done: item.checked))
-                  : null,
-              actions: [
-                if (!looks)
-                  TextButton(
-                    onPressed: idle && item.repeatsOnPhone != true
-                        ? () => check(item)
-                        : null,
-                    child: Text(checkWord(item)),
+    List<Widget> inset(List<Widget> children) => [
+      for (final child in children)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: _TaskRow.reach),
+          child: child,
+        ),
+    ];
+    Widget rowOf(Object row) {
+      final id = idOf(row);
+      if (open(id)) return inset([taskForm(enabled)]).single;
+      final item = row is ShoppingItem ? row : null;
+      final chore = row is WeeklyChore ? row : null;
+      final name = item?.label ?? chore!.title;
+      final done = item?.checked ?? false;
+      final onPhone = (item?.repeatsOnPhone ?? chore?.repeatsOnPhone) == true;
+      final takeOver = chore != null && chore.assignee == null;
+      return findable(
+        id,
+        taskMenu(
+          row,
+          _TaskRow(
+            name: name,
+            nameKey: id == found ? foundTitle : null,
+            done: done,
+            details: [
+              if (chore != null)
+                [
+                  if (!mine) names[chore.assignee] ?? says.unassigned,
+                  says.day(chore.dueOn),
+                ].join(' · '),
+              if (onPhone && (item != null || !looks))
+                says.onPhone(done: done)
+              else if (takeOver && !looks)
+                says.takes,
+            ],
+            box: looks
+                ? null
+                : Checkbox(
+                    semanticLabel: says.completeNamed(name, takeOver: takeOver),
+                    visualDensity: VisualDensity.standard,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    value: done,
+                    // While a change is sent, the boxes wait without turning grey.
+                    onChanged: onPhone || !idle && !busy
+                        ? null
+                        : (_) {
+                            if (!idle) return;
+                            item != null ? check(item) : complete(chore!);
+                          },
                   ),
-                if (corrections && !looks) more(item, item.label),
-              ],
-            ),
-          );
+            more: corrections && !looks ? more(row, name) : null,
+          ),
+        ),
+      );
+    }
 
     Widget list(double gutter) => ListView(
       scrollCacheExtent: arriving
           ? const ScrollCacheExtent.pixels(100000)
           : null,
+      // A row's box and button reach out of the column, so that what they draw ends with it.
       padding: EdgeInsets.symmetric(
-        horizontal: gutter,
+        horizontal: gutter - _TaskRow.reach,
         vertical: tokens.space4,
       ),
       children: [
-        if (items != null && !originalApi && editing == null)
-          listMenu(
-            chosen,
-            readableChoice(
-              DropdownButton<String>(
-                icon: const StubeIcon('chevron-down'),
-                value: selected,
-                itemHeight: null,
-                isExpanded: true,
-                items: listChoices(),
-                onChanged: idle
-                    ? (id) {
-                        if (id == null || id == selected) return;
-                        selected = id;
-                        clearDraft();
-                        unawaited(refresh());
-                      }
-                    : null,
+        ...inset([
+          if (items != null && !originalApi && editing == null)
+            listMenu(
+              chosen,
+              readableChoice(
+                DropdownButton<String>(
+                  icon: const StubeIcon('chevron-down'),
+                  value: selected,
+                  itemHeight: null,
+                  isExpanded: true,
+                  items: listChoices(),
+                  onChanged: idle
+                      ? (id) {
+                          if (id == null || id == selected) return;
+                          selected = id;
+                          clearDraft();
+                          unawaited(refresh());
+                        }
+                      : null,
+                ),
               ),
             ),
-          ),
-        Wrap(
-          alignment: wide ? WrapAlignment.start : WrapAlignment.spaceBetween,
-          spacing: wide ? tokens.space2 : 0,
-          children: [
-            if (items != null && !originalApi && editing == null) ...[
-              // A guest makes no list for the household.
-              if (lists.any((list) => !isFixed(list) && list.kind != 'added'))
-                TextButton(
-                  onPressed: idle ? () => beginEdit(_Edit.create) : null,
-                  child: Text(says.newList),
-                ),
-              if (chosen != null && canShare(chosen))
-                TextButton(
-                  onPressed: idle ? () => unawaited(shareList(chosen)) : null,
-                  child: Text(share.share),
-                ),
-              if (chosen != null && chosen.canTakeOver)
-                TextButton(
-                  onPressed: idle ? () => unawaited(takeOver(chosen)) : null,
-                  child: Text(share.takeOver),
-                ),
-              if (chosen == null || canName(chosen))
-                TextButton(
-                  onPressed: idle ? () => beginEdit(_Edit.rename) : null,
-                  child: Text(editListWord),
-                ),
-              if (chosen != null)
-                if (shares[objectOf(chosen)] case final id?)
-                  TextButton(
-                    onPressed: idle
-                        ? () => unawaited(leaveList(chosen, id))
-                        : null,
-                    child: Text(share.leave),
-                  ),
-              if (deleted.isNotEmpty)
-                TextButton(
-                  onPressed: idle ? () => unawaited(restoreList()) : null,
-                  child: Text(says.deletedLists),
-                ),
-            ],
-            TextButton(
-              onPressed: busy ? null : refresh,
-              child: Text(says.refresh),
-            ),
-          ],
-        ),
-        // The form of a new list asks who sees it.
-        if (items != null &&
-            (lists.any(isOwn) || lists.any(isChosen)) &&
-            !(adds && editing == _Edit.create))
-          audience(tokens),
-        if (items != null && editing != null) ...[
-          if (changed != null) conflictNote(),
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: tokens.space2),
-            child: TextField(
-              controller: listName,
-              enabled: enabled,
-              autofocus: true,
-              decoration: InputDecoration(labelText: says.listNameLabel),
-              onSubmitted: enabled ? (_) => saveName() : null,
-            ),
-          ),
-          if (adds && editing == _Edit.create) whoSeesIt(tokens, enabled),
           Wrap(
+            alignment: wide ? WrapAlignment.start : WrapAlignment.spaceBetween,
+            spacing: wide ? tokens.space2 : 0,
             children: [
-              if (editing == _Edit.rename && chosen?.deletable == true)
-                TextButton(
-                  onPressed: enabled ? () => removeList(chosen!) : null,
-                  child: Text(says.deleteList),
-                ),
+              if (items != null && !originalApi && editing == null) ...[
+                // A guest makes no list for the household.
+                if (lists.any((list) => !isFixed(list) && list.kind != 'added'))
+                  TextButton(
+                    onPressed: idle ? () => beginEdit(_Edit.create) : null,
+                    child: Text(says.newList),
+                  ),
+                if (chosen != null && canShare(chosen))
+                  TextButton(
+                    onPressed: idle ? () => unawaited(shareList(chosen)) : null,
+                    child: Text(share.share),
+                  ),
+                if (chosen != null && chosen.canTakeOver)
+                  TextButton(
+                    onPressed: idle ? () => unawaited(takeOver(chosen)) : null,
+                    child: Text(share.takeOver),
+                  ),
+                if (chosen == null || canName(chosen))
+                  TextButton(
+                    onPressed: idle ? () => beginEdit(_Edit.rename) : null,
+                    child: Text(editListWord),
+                  ),
+                if (chosen != null)
+                  if (shares[objectOf(chosen)] case final id?)
+                    TextButton(
+                      onPressed: idle
+                          ? () => unawaited(leaveList(chosen, id))
+                          : null,
+                      child: Text(share.leave),
+                    ),
+                if (deleted.isNotEmpty)
+                  TextButton(
+                    onPressed: idle ? () => unawaited(restoreList()) : null,
+                    child: Text(says.deletedLists),
+                  ),
+              ],
               TextButton(
-                onPressed: enabled
-                    ? () => setState(() {
-                        endEdit();
-                        notice = null;
-                      })
-                    : null,
-                child: Text(says.cancel),
-              ),
-              FilledButton(
-                onPressed: enabled ? saveName : null,
-                child: Text(editing == _Edit.create ? says.create : says.save),
+                onPressed: busy ? null : refresh,
+                child: Text(says.refresh),
               ),
             ],
           ),
-        ] else if (items != null) ...[
-          if (!looks) ...addForm(tokens, enabled, lines, refusal),
-          for (final item in items)
-            if (!completed(item)) findable(item.id, itemTile(item)),
-          for (final chore in chores)
-            if (open(chore.id))
-              taskForm(enabled)
-            else
-              findable(
-                chore.id,
-                taskMenu(
-                  chore,
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ListTile(
-                        title: Text(
-                          chore.title,
-                          key: chore.id == found ? foundTitle : null,
-                        ),
-                        subtitle: Text(
-                          [
-                            mine
-                                ? says.day(chore.dueOn)
-                                : '${names[chore.assignee] ?? says.unassigned} · ${says.day(chore.dueOn)}',
-                            if (chore.repeatsOnPhone == true && !looks)
-                              says.onPhone(done: false),
-                          ].join('\n'),
-                        ),
-                        trailing: corrections && !looks
-                            ? more(chore, chore.title)
-                            : null,
-                      ),
-                      if (!looks)
-                        TextButton(
-                          onPressed: idle && chore.repeatsOnPhone != true
-                              ? () => complete(chore)
-                              : null,
-                          child: Text(completeWord(chore)),
-                        ),
-                    ],
+          // The form of a new list asks who sees it.
+          if (items != null &&
+              (lists.any(isOwn) || lists.any(isChosen)) &&
+              !(adds && editing == _Edit.create))
+            audience(tokens),
+          if (items != null && editing != null) ...[
+            if (changed != null) conflictNote(),
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: tokens.space2),
+              child: TextField(
+                controller: listName,
+                enabled: enabled,
+                autofocus: true,
+                decoration: InputDecoration(labelText: says.listNameLabel),
+                onSubmitted: enabled ? (_) => saveName() : null,
+              ),
+            ),
+            if (adds && editing == _Edit.create) whoSeesIt(tokens, enabled),
+            Wrap(
+              children: [
+                if (editing == _Edit.rename && chosen?.deletable == true)
+                  TextButton(
+                    onPressed: enabled ? () => removeList(chosen!) : null,
+                    child: Text(says.deleteList),
+                  ),
+                TextButton(
+                  onPressed: enabled
+                      ? () => setState(() {
+                          endEdit();
+                          notice = null;
+                        })
+                      : null,
+                  child: Text(says.cancel),
+                ),
+                FilledButton(
+                  onPressed: enabled ? saveName : null,
+                  child: Text(
+                    editing == _Edit.create ? says.create : says.save,
                   ),
                 ),
-              ),
+              ],
+            ),
+          ] else if (items != null) ...[
+            if (!looks) ...addForm(tokens, enabled, lines, refusal),
+          ],
+        ]),
+        if (items != null && editing == null) ...[
+          for (final item in items)
+            if (!completed(item)) rowOf(item),
+          for (final chore in chores) rowOf(chore),
           if (items.any(completed)) ...[
             Padding(
               padding: EdgeInsets.fromLTRB(
+                _TaskRow.reach,
                 tokens.space4,
-                tokens.space4,
-                tokens.space4,
+                _TaskRow.reach,
                 tokens.space2,
               ),
               child: Wrap(
@@ -2186,23 +2185,25 @@ class _TasksState extends State<_Tasks> {
               ),
             ),
             for (final item in items)
-              if (completed(item)) findable(item.id, itemTile(item)),
+              if (completed(item)) rowOf(item),
           ],
-          if (corrections && !looks)
+          ...inset([
+            if (corrections && !looks)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  onPressed: idle ? () => unawaited(restoreRecent()) : null,
+                  child: Text(says.recentlyDeleted),
+                ),
+              ),
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton(
-                onPressed: idle ? () => unawaited(restoreRecent()) : null,
-                child: Text(says.recentlyDeleted),
+                onPressed: idle ? () => unawaited(connectPhone()) : null,
+                child: Text(says.connectPhone),
               ),
             ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton(
-              onPressed: idle ? () => unawaited(connectPhone()) : null,
-              child: Text(says.connectPhone),
-            ),
-          ),
+          ]),
         ],
       ],
     );
@@ -2281,6 +2282,76 @@ class _TasksState extends State<_Tasks> {
         },
         child: page,
       ),
+    );
+  }
+}
+
+/// A task: its box, its name on the line of the box with the details below, and its button.
+class _TaskRow extends StatelessWidget {
+  const _TaskRow({
+    required this.name,
+    required this.done,
+    required this.details,
+    this.nameKey,
+    this.box,
+    this.more,
+  });
+
+  /// How far the touch area of a box goes beyond what it draws.
+  static const reach = (kMinInteractiveDimension - Checkbox.width) / 2;
+
+  final String name;
+  final Key? nameKey;
+  final bool done;
+  final List<String> details;
+  final Widget? box;
+  final Widget? more;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
+    final quiet = theme.colorScheme.onSurfaceVariant;
+    final style = theme.textTheme.bodyLarge!;
+    final line = MediaQuery.textScalerOf(context)
+        .scale(style.fontSize! * style.height!);
+    // The name stands beside the box, however large it is.
+    final above = max(0.0, (kMinInteractiveDimension - line) / 2);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Apart from the name, which has the actions of the menu.
+        if (box != null)
+          Semantics(container: true, child: box)
+        else
+          const SizedBox(width: reach),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(top: above, bottom: tokens.space2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  key: nameKey,
+                  style: done
+                      ? style.copyWith(
+                          color: quiet,
+                          decoration: TextDecoration.lineThrough,
+                        )
+                      : style,
+                ),
+                for (final detail in details)
+                  Text(
+                    detail,
+                    style: theme.textTheme.bodySmall!.copyWith(color: quiet),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        ?more,
+      ],
     );
   }
 }

@@ -105,6 +105,12 @@ abstract class TasksTexts {
   /// The button that completes a weekly task, or a task of nobody.
   String complete({required bool takeOver});
 
+  /// The box before the task [name], for a screen reader.
+  String completeNamed(String name, {required bool takeOver});
+
+  /// What completing a task of nobody means.
+  String get takes;
+
   /// The button to the form of a list.
   String editList({required bool renameOnly});
 
@@ -377,6 +383,11 @@ class EnglishTasksTexts extends TasksTexts {
   @override
   String complete({required bool takeOver}) =>
       takeOver ? 'Complete and take over' : 'Complete';
+  @override
+  String completeNamed(String name, {required bool takeOver}) =>
+      '${complete(takeOver: takeOver)} $name';
+  @override
+  String get takes => 'Whoever completes it takes it over.';
   @override
   String editList({required bool renameOnly}) =>
       renameOnly ? 'Rename' : 'Edit list';

@@ -143,12 +143,12 @@ On a server with named lists, choose a list at the top. The picker groups your l
 ![The list picker in Hub with Private under Only you and Shopping under Shared with the household](images/tasks/hub-lists.png)
 
 - Tap **New list**, enter up to 80 characters, choose **Only you** or **Everyone in your household** under **Who sees it** and tap **Create**. An older server does not ask and makes the list for the household. Use **Edit list** and **Save** to change the selected list’s name.
-- Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
+- Enter a task and tap **Add**. Tick the box in front of a task to move it to **Completed** below the open and weekly tasks. Clear the box to return it to its original position.
 - To add many tasks at once, paste a list with one task on each line into **Task** and tap **Add** with the number of tasks.
 
   ![Hub shows four pasted lines and the button Add 4 tasks](images/tasks/hub-paste.png)
 
-- For a weekly task, enter the task, select **Repeat weekly**, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
+- For a weekly task, enter the task, select **Repeat weekly**, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Tick the box in front of a weekly task to see its next date. If nobody has the task, whoever ticks it takes it over.
 - To fix a mistake, tap **…** beside a task, change it and tap **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
 - To put a task into another list, tap **…**, then **Move to …** and the list. Hub asks first if that changes who sees the task or whose it is.
 
