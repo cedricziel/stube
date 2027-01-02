@@ -85,6 +85,27 @@ const summary = (id: string, type: string, deep: string, mime?: string) => ({
 });
 
 describe("ctx.objects", () => {
+  it.each(["item", "chore"])("a_task_opens_at_its_row: %s", async (kind) => {
+    const { objects, opened } = setup({}, undefined, [app("tasks", [], false)]);
+    const uuid = "0190aa00-0000-7000-8000-00000000000b";
+    const list = `/tasks/lists/stube:tasks:list:${uuid}`;
+    const id = `stube:tasks:${kind}:0190aa00-0000-7000-8000-00000000000c`;
+    const type = `tasks/${kind}`;
+
+    await objects.open({ id, type, deep_link: list });
+    expect(opened()).toEqual([
+      ["tasks", `${list}?task=0190aa00-0000-7000-8000-00000000000c`],
+    ]);
+    // A list has no row, and an address that names one already stays.
+    for (const ref of [
+      { id: list.slice(13), type: "tasks/list", deep_link: list },
+      { id, type, deep_link: `${list}?task=x` },
+    ]) {
+      await objects.open(ref);
+      expect(opened()).toEqual([["tasks", ref.deep_link]]);
+    }
+  });
+
   it("open_with_prefers_specific_mime", async () => {
     const { objects, opened } = setup({
       [FILE]: summary(FILE, "files/file", `/files/file/${FILE}`),

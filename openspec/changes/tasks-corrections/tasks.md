@@ -52,3 +52,8 @@ Start each task with the named failing test. Land groups in order, one PR each. 
 
 - [x] 10.1 `correct a task`, `a renamed list keeps the typed name`, `cleared counts come from the server`, `focus follows a save and a delete`, `typing survives another member completing the task` and `a lost delete reply tells one story` cover conflicts, counts, focus, kept typing and lost replies on web.
 - [x] 10.2 `correct an item and a chore`, `stale rename`, `an assignee who left is cleared from the open form`, `cleared counts come from the server`, `cancel waits for an unconfirmed change`, `a lost delete reply tells one story` and `rows of a deleted list never show under another` cover the same in Hub.
+
+## 11. The address of a task
+
+- [x] 11.1 Web: `address.test.ts` covers the row in view, the mark, the focus and what has no row; `a_task_opens_at_its_row` in `objects.test.ts` covers search and `today_shows_what_is_left_and_what_is_due` covers Home.
+- [ ] 11.2 Hub: the native Tasks screen does the same, from Home and from search.

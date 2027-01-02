@@ -145,7 +145,7 @@ async function dueTasks(
         ...(task.assignee ? [] : [t.nobody]),
       ].join(" · "),
       ...(task.due_on < today ? { late: `${t.overdue} ·` } : {}),
-      link: `/tasks/lists/stube:tasks:list:${task.list_id}`,
+      link: `/tasks/lists/stube:tasks:list:${task.list_id}?task=${task.id}`,
     }));
 }
 

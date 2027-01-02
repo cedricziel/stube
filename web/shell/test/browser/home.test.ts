@@ -1063,7 +1063,7 @@ describe("Home: today", () => {
       open.mock.calls.map(([to]) => (to as { deep_link: string }).deep_link),
     ).toEqual([
       `/calendar/event/${uuid(4)}?day=2027-03-17`,
-      `/tasks/lists/stube:tasks:list:${uuid(52)}`,
+      `/tasks/lists/stube:tasks:list:${uuid(52)}?task=${uuid(13)}`,
     ]);
   });
 
