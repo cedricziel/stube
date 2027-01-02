@@ -287,6 +287,10 @@ pub(crate) enum PutWithoutCondition {
 }
 
 // A database diagnostic can contain the submitted event.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(database_error)`, which passes the error by value"
+)]
 fn database_error(error: sqlx::Error) -> Problem {
     stube_sdk::database::note(&error);
     Problem::core(CoreProblem::Internal)
